@@ -763,7 +763,8 @@ private fun SubGhzScanStatusCard(status: FlipperSubGhzScanStatus) {
                 )
                 StatItem(
                     label = "Uptime",
-                    value = formatUptime(status.timestamp),
+                    // status.timestamp is the Flipper uptime in milliseconds
+                    value = formatUptime(status.timestamp / 1000),
                     modifier = Modifier.weight(1f)
                 )
             }

@@ -93,7 +93,10 @@ fun ActiveProbesScreen(
                     enabled = settings.activeProbesEnabled,
                     authorizationNote = settings.authorizationNote,
                     authorizationTimestamp = settings.authorizationTimestamp,
-                    onToggle = { scope.launch { viewModel.setActiveProbesEnabled(it) } }
+                    authorizationExpiresAt = settings.authorizationTimestamp + settings.authorizationExpirationMs,
+                    authorizationExpired = needsProbeReauthorization(settings),
+                    onToggle = { scope.launch { viewModel.setActiveProbesEnabled(it) } },
+                    onReauthorize = { viewModel.requestReauthorization() }
                 )
             }
 
@@ -243,7 +246,10 @@ private fun MasterToggleCard(
     enabled: Boolean,
     authorizationNote: String,
     authorizationTimestamp: Long,
-    onToggle: (Boolean) -> Unit
+    authorizationExpiresAt: Long,
+    authorizationExpired: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onReauthorize: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -308,6 +314,28 @@ private fun MasterToggleCard(
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    val expiresText = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                        .format(java.util.Date(authorizationExpiresAt))
+                    Text(
+                        text = if (authorizationExpired) "Expired: $expiresText" else "Expires: $expiresText",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (authorizationExpired) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Expired (or missing) consent blocks every probe; offer re-authorisation here
+            if (enabled && authorizationExpired) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Authorization has expired. Active probes are blocked until you re-authorize.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+                TextButton(onClick = onReauthorize) {
+                    Text("Re-authorize")
                 }
             }
         }

@@ -740,8 +740,9 @@ fun FlipperDisconnectedCardEnhanced(
         ) {
             Text("Learn more about Flipper Zero integration")
             Spacer(modifier = Modifier.width(4.dp))
+            // Opens the in-app setup guide (no external link)
             Icon(
-                imageVector = Icons.Default.OpenInNew,
+                imageVector = Icons.Default.Info,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp)
             )
@@ -780,4 +781,37 @@ private fun FlipperFeatureHighlight(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+/**
+ * Offline troubleshooting checklist for a Flipper that will not connect.
+ */
+@Composable
+fun FlipperTroubleshootingDialog(onDismiss: () -> Unit) {
+    val steps = listOf(
+        "Flock Bridge must be installed on the Flipper (Apps > Tools) and running before you connect.",
+        "USB: use a data-capable cable, and accept the USB permission prompt on the phone.",
+        "Bluetooth: turn Bluetooth on for both devices and grant the Nearby devices permission to Flock You.",
+        "Bluetooth: close the official Flipper mobile app; only one app can hold the Flipper's Bluetooth link.",
+        "If the Flipper was paired before, try forgetting it in Android Bluetooth settings and reconnecting.",
+        "Still stuck: restart Flock Bridge on the Flipper, then tap Connect again."
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.Help, contentDescription = null) },
+        title = { Text("Connection troubleshooting") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                steps.forEachIndexed { index, step ->
+                    Text(
+                        text = "${index + 1}. $step",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
 }
