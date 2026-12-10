@@ -96,6 +96,9 @@ object ScanningServiceState {
     // WiFi monitor-mode capture (OEM only): Idle = off, Active = capturing, Error = why not
     val wifiMonitorStatus = MutableStateFlow<SubsystemStatus>(SubsystemStatus.Idle)
 
+    // ESP32 USB sniffer boards: which are plugged in and what each is capturing
+    val espSnifferStatus = MutableStateFlow(com.flockyou.scanner.esp.EspSnifferStatus())
+
     // GNSS satellite monitoring data
     val gnssStatus = MutableStateFlow<com.flockyou.monitoring.GnssSatelliteMonitor.GnssEnvironmentStatus?>(null)
     val gnssSatellites = MutableStateFlow<List<com.flockyou.monitoring.GnssSatelliteMonitor.SatelliteInfo>>(emptyList())
