@@ -72,6 +72,7 @@ Compose Navigation in `MainActivity.kt` (`AppNavigation()` composable). Routes i
 
 ### Key Dependencies
 
+- AGP 8.7.3, Gradle 8.10.2 (newest Gradle that Kotlin plugin 2.1.0 supports)
 - Kotlin 2.1.0, Compose BOM 2023.10.01, Hilt 2.54, Room 2.6.1 (KSP)
 - SQLCipher 4.12.0 for encrypted DB
 - MediaPipe 0.10.22 + LiteRT 1.0.1 for on-device LLM
@@ -591,5 +592,5 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 
 ## Project Setup
 
-- Android Studio Hedgehog (2023.1.1)+, JDK 17, Android SDK 34
+- Android Studio Ladybug (2024.2.1)+, JDK 17, Android SDK 34
 - CI: GitHub Actions (`.github/workflows/android-ci.yml`), uses `SKIP_FLIPPER_BUILD=true` in CI

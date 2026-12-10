@@ -60,7 +60,8 @@ fun SettingsScreen(
     onNavigateToAllDetections: () -> Unit = {},
     onNavigateToAiSettings: () -> Unit = {},
     onNavigateToServiceHealth: () -> Unit = {},
-    onNavigateToTestMode: () -> Unit = {}
+    onNavigateToTestMode: () -> Unit = {},
+    onNavigateToFlipperSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -935,6 +936,16 @@ fun SettingsScreen(
                         title = "AI-Powered Analysis",
                         subtitle = "On-device LLM for threat insights",
                         onClick = onNavigateToAiSettings
+                    )
+                }
+
+                // Flipper Zero
+                if (OemFeatureFlags.FLIPPER_ZERO_ENABLED) item {
+                    SettingsItem(
+                        icon = Icons.Default.Usb,
+                        title = "Flipper Zero",
+                        subtitle = "Connection, scan modules and active probes",
+                        onClick = onNavigateToFlipperSettings
                     )
                 }
 

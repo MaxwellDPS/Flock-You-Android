@@ -579,7 +579,8 @@ fun AppNavigation(
                 onNavigateToAllDetections = { navController.navigateSingleTop("all_detections") },
                 onNavigateToAiSettings = { navController.navigateSingleTop("ai_settings") },
                 onNavigateToServiceHealth = { navController.navigateSingleTop("service_health") },
-                onNavigateToTestMode = { navController.navigateSingleTop("test_mode") }
+                onNavigateToTestMode = { navController.navigateSingleTop("test_mode") },
+                onNavigateToFlipperSettings = { navController.navigateSingleTop("flipper_settings") }
             )
         }
         composable("nearby") {
@@ -654,7 +655,7 @@ fun AppNavigation(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
-        // Flipper settings (scan modules, WIPS, connection). No screen links here yet.
+        // Flipper settings (scan modules, WIPS, connection); linked from Settings.
         if (OemFeatureFlags.FLIPPER_ZERO_ENABLED) composable("flipper_settings") {
             com.flockyou.ui.screens.FlipperSettingsScreen(
                 onNavigateBack = { navController.popBackGuarded() },
