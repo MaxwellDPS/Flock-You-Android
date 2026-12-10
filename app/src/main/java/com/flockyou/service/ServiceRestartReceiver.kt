@@ -46,6 +46,8 @@ class ServiceRestartReceiver : BroadcastReceiver() {
         // Set on alarms scheduled as exact: their firing carries the Android 12+ exemption to
         // start a foreground service from the background, inexact ones do not
         private const val EXTRA_EXACT = "exact_alarm"
+        // Set on the watchdog alarm, which is one-shot and re-armed by the receiver
+        private const val EXTRA_WATCHDOG = "watchdog"
         
         /**
          * Schedule a service restart using AlarmManager
@@ -107,39 +109,57 @@ class ServiceRestartReceiver : BroadcastReceiver() {
         }
         
         /**
-         * Schedule a periodic watchdog to ensure service stays running
+         * Schedule the watchdog: one alarm [WATCHDOG_INTERVAL_MS] from now that restarts the
+         * service if it is no longer running. The running service pushes it forward (start and
+         * every 10 scan cycles), and the receiver re-arms it each time it fires.
+         *
+         * It used to be `setInexactRepeating`. An inexact alarm without allow-while-idle is
+         * held back by Doze: in deep idle the next delivery was measured about 57 minutes out
+         * (dumpsys alarm, policy device_idle), so a dead service stayed dead for that long.
+         * It also carried no exemption to start a foreground service from the background.
+         * Now it is exact and allowed while idle when exact alarms may be scheduled, else
+         * inexact but still allowed while idle.
          */
         fun scheduleWatchdog(context: Context) {
             Log.d(TAG, "Scheduling watchdog alarm")
-            
+
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val exact = BackgroundRestartSupport.canScheduleExactAlarms(context)
             val intent = Intent(context, ServiceRestartReceiver::class.java).apply {
                 action = ACTION_RESTART
-                putExtra("watchdog", true)
+                putExtra(EXTRA_WATCHDOG, true)
+                putExtra(EXTRA_EXACT, exact)
             }
-            
+
             val pendingIntent = PendingIntent.getBroadcast(
                 context,
-                1, // Different request code for watchdog
+                REQUEST_CODE_WATCHDOG,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            
+
             val triggerTime = SystemClock.elapsedRealtime() + WATCHDOG_INTERVAL_MS
-            
+
             try {
-                alarmManager.setInexactRepeating(
-                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    triggerTime,
-                    WATCHDOG_INTERVAL_MS,
-                    pendingIntent
-                )
-                Log.d(TAG, "Watchdog alarm scheduled")
+                if (exact) {
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerTime,
+                        pendingIntent
+                    )
+                } else {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerTime,
+                        pendingIntent
+                    )
+                }
+                Log.d(TAG, "Watchdog alarm scheduled (exact=$exact)")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to schedule watchdog alarm", e)
             }
         }
-        
+
         /**
          * Cancel the watchdog alarm
          */
@@ -332,6 +352,10 @@ class ServiceRestartReceiver : BroadcastReceiver() {
                 scheduleHeartbeat(context)
             }
             ACTION_RESTART -> {
+                // The watchdog is a one-shot alarm: arm the next one before anything else
+                if (intent.getBooleanExtra(EXTRA_WATCHDOG, false)) {
+                    scheduleWatchdog(context)
+                }
                 // Check if service is already running
                 if (ScanningService.isScanning.value && !isServiceSilent(context)) {
                     Log.d(TAG, "Service is already running and responsive")

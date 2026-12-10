@@ -89,4 +89,13 @@ class BleScanFilterPolicyTest {
             BleScanFilterPolicy.FilteredScanFallback.SCAN_FAILED_ALREADY_STARTED, wasFiltered = true
         ))
     }
+
+    @Test
+    fun `the start-rate limit does not disable screen-off filters`() {
+        val fallback = BleScanFilterPolicy.FilteredScanFallback()
+        assertFalse(fallback.shouldFallBack(
+            BleScanFilterPolicy.FilteredScanFallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY, wasFiltered = true
+        ))
+        assertTrue(fallback.filtersUsable())
+    }
 }
