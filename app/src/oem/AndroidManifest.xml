@@ -9,6 +9,7 @@
     Placeholders (set in the oem flavor block of app/build.gradle.kts):
       oemPersistentProcess          <- -POEM_PERSISTENT_PROCESS            (default false)
       featureDirectBootScanEnabled  <- -POEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED (default false)
+      featureWifiMonitorEnabled     <- -POEM_FEATURE_WIFI_MONITOR_ENABLED  (default true)
     -->
 
     <!--
@@ -41,6 +42,25 @@
             <intent-filter>
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!--
+        Test hook for WiFi monitor-mode capture until the settings screen has the switch:
+          adb shell am broadcast -a com.flockyou.SET_WIFI_MONITOR \-\-ez enabled true -p com.flockyou
+        (two plain hyphens before "ez").
+
+        Exported so the shell can reach it, and guarded by DUMP (signature|privileged|
+        development): the shell and the system hold it, an installed app cannot. It writes
+        one boolean setting and nothing else. See WifiMonitorShellReceiver.
+        -->
+        <receiver
+            android:name="com.flockyou.monitor.WifiMonitorShellReceiver"
+            android:enabled="${featureWifiMonitorEnabled}"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.flockyou.SET_WIFI_MONITOR" />
             </intent-filter>
         </receiver>
 
