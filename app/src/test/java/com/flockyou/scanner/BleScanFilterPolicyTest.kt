@@ -26,27 +26,39 @@ class BleScanFilterPolicyTest {
     }
 
     @Test
-    fun `every screen-off list starts with a match-all filter so no advert is dropped`() {
-        for (sdk in listOf(26, 27, 30, 32, 33, 34, 35, 36)) {
+    fun `API 33 and later never mix an empty filter into the list`() {
+        // v0.0.6 test on an Android 16 QPR2 based stack: with one empty filter in the list the
+        // whole scan counted as unfiltered and was suspended with the screen off.
+        for (sdk in listOf(33, 34, 35, 36)) {
             val specs = BleScanFilterPolicy.screenOffFilterSpecs(sdk)
-            assertEquals("sdk $sdk", FilterSpec.MatchAll, specs.first())
-            assertEquals("sdk $sdk: one match-all only", 1, specs.count { it == FilterSpec.MatchAll })
+            assertTrue("sdk $sdk", specs.isNotEmpty())
+            assertTrue("sdk $sdk: no empty filter", specs.none { it == FilterSpec.MatchAll })
+            assertTrue("sdk $sdk: only non-empty filters", specs.all { it is FilterSpec.AdTypePresent })
         }
     }
 
     @Test
     fun `before API 33 only the empty filter is used (it counts as filtered on those stacks)`() {
-        assertEquals(listOf(FilterSpec.MatchAll), BleScanFilterPolicy.screenOffFilterSpecs(32))
-        assertEquals(listOf(FilterSpec.MatchAll), BleScanFilterPolicy.screenOffFilterSpecs(26))
+        for (sdk in listOf(26, 27, 30, 32)) {
+            assertEquals("sdk $sdk", listOf(FilterSpec.MatchAll), BleScanFilterPolicy.screenOffFilterSpecs(sdk))
+        }
     }
 
     @Test
-    fun `API 33 and later add a non-empty filter for every AD type the detectors read`() {
+    fun `API 33 and later filter on every AD type the detectors read`() {
         val adTypes = BleScanFilterPolicy.screenOffFilterSpecs(33)
             .filterIsInstance<FilterSpec.AdTypePresent>().map { it.adType }.toSet()
         // Names (name regexes), service UUID lists, service data, manufacturer data, flags
         val required = setOf(0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x16, 0x20, 0x21, 0xFF)
-        assertEquals(required, adTypes)
+        assertTrue(adTypes.containsAll(required))
+        assertEquals(BleScanFilterPolicy.SCREEN_OFF_AD_TYPES.toSet(), adTypes)
+    }
+
+    @Test
+    fun `adverts without a detector AD type are still covered by the other listed types`() {
+        // e.g. an advert made only of TX power or appearance: address, rate and signal still count
+        assertTrue(BleScanFilterPolicy.OTHER_AD_TYPES.containsAll(listOf(0x0A, 0x19)))
+        assertTrue(BleScanFilterPolicy.OTHER_AD_TYPES.none { it in BleScanFilterPolicy.DETECTOR_AD_TYPES })
     }
 
     @Test
