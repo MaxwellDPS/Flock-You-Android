@@ -64,6 +64,7 @@ fun MainScreen(
     onNavigateToWifiSecurity: () -> Unit = {},
     onNavigateToServiceHealth: () -> Unit = {},
     onNavigateToActiveProbes: () -> Unit = {},
+    onNavigateToBugSweep: () -> Unit = {},
     deepLink: com.flockyou.DeepLink? = null,
     onDeepLinkHandled: () -> Unit = {}
 ) {
@@ -433,6 +434,7 @@ fun MainScreen(
                                 onNavigateToUltrasonicDetection = onNavigateToUltrasonicDetection,
                                 onNavigateToSatelliteDetection = onNavigateToSatelliteDetection,
                                 onNavigateToWifiSecurity = onNavigateToWifiSecurity,
+                                onNavigateToBugSweep = onNavigateToBugSweep,
                                 wifiAnomalyCount = filteredRogueWifiAnomalies.size,
                                 rfAnomalyCount = viewModel.getFilteredRfAnomalies().size,
                                 ultrasonicBeaconCount = uiState.ultrasonicBeacons.size,

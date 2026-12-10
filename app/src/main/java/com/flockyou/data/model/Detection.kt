@@ -182,7 +182,10 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     // Law enforcement detection methods
     ACOUSTIC_SENSOR("Acoustic Sensor", "ShotSpotter or similar acoustic gunshot sensor"),
     FORENSIC_DEVICE("Forensic Device", "Mobile forensics device detected"),
-    SURVEILLANCE_SYSTEM("Surveillance System", "General surveillance system detected")
+    SURVEILLANCE_SYSTEM("Surveillance System", "General surveillance system detected"),
+    // Manual bug sweep findings (saved by the user from the Bug Sweep tool)
+    MANUAL_MAGNETIC_SWEEP("Magnetic Sweep Finding", "Magnetic anomaly the user saved during a manual magnetometer sweep"),
+    MANUAL_IR_SWEEP("IR Sweep Finding", "Infrared light source the user saved during a manual camera sweep")
 }
 
 enum class DeviceType(val displayName: String, val emoji: String) {
@@ -315,6 +318,7 @@ enum class DetectionSource(val displayName: String) {
     GNSS("GNSS/Satellite"),
     AUDIO("Audio Analysis"),
     SHANNON_SDM("Shannon Modem SDM"),
+    MANUAL_SWEEP("Manual Bug Sweep"),
     UNKNOWN("Unknown Source")
 }
 

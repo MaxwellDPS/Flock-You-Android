@@ -61,6 +61,7 @@ internal fun DetectionModulesGrid(
     onNavigateToUltrasonicDetection: () -> Unit,
     onNavigateToSatelliteDetection: () -> Unit,
     onNavigateToWifiSecurity: () -> Unit,
+    onNavigateToBugSweep: () -> Unit = {},
     wifiAnomalyCount: Int,
     rfAnomalyCount: Int,
     ultrasonicBeaconCount: Int,
@@ -119,6 +120,17 @@ internal fun DetectionModulesGrid(
                 onClick = onNavigateToSatelliteDetection
             )
         }
+
+        // Third row: manual sweep tools (magnetometer + IR spotter)
+        DetectionModuleCard(
+            modifier = Modifier.fillMaxWidth(),
+            title = "Bug Sweep",
+            description = "Manual magnet & infrared sweep",
+            icon = Icons.Default.Explore,
+            badgeCount = 0,
+            iconTint = Color(0xFF00BCD4),
+            onClick = onNavigateToBugSweep
+        )
     }
 }
 
