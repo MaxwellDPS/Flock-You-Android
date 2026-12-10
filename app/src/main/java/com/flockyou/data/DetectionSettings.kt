@@ -518,7 +518,11 @@ class DetectionSettingsRepository @Inject constructor(
 
         val prefs = context.detectionDataStore.data.first()
         if (prefs[Keys.ULTRASONIC_SOURCE_MIGRATED] == true) return
-        val detectionFlag = prefs[Keys.ENABLE_ULTRASONIC] ?: false
+        // Only a stored "off" counts as the user's choice. The old flag defaulted to off and
+        // was never obeyed, so an absent key means the user never touched it; reading that as
+        // "off" would silently disable ultrasonic detection for everyone who had opted in on
+        // the Privacy screen.
+        val detectionFlag = prefs[Keys.ENABLE_ULTRASONIC] ?: true
         val privacyFlag = privacySettingsRepository.settings.first().ultrasonicDetectionEnabled
         if (privacyFlag && !PatternStateCodec.migratedUltrasonicEnabled(detectionFlag, privacyFlag)) {
             privacySettingsRepository.disableUltrasonic()
