@@ -291,6 +291,8 @@ internal fun ScanningService.updateForegroundServiceType(includeMicrophone: Bool
 /** Single entry point for every location fix the service receives. */
 internal fun ScanningService.onLocationUpdated(location: Location) {
     currentLocation = location
+    // Scan capture tap (dropped or coarsened by the recorder according to the capture options)
+    com.flockyou.capture.CaptureTaps.recorder?.let { recorder -> captureLocation(recorder, location) }
     // Learned-signature detections carry the location like every other detection
     learnedSignatureHandler.updateLocation(location.latitude, location.longitude)
     locationStatus.value = SubsystemStatus.Active

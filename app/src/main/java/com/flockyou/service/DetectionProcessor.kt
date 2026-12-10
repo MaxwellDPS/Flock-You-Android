@@ -130,8 +130,12 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         // New row, or an existing row raised to a more serious level/method (e.g. a known
         // tracker now following the user). `stored` keeps the existing row's id on escalation.
         val stored = upsert.detection
+        // Replayed captures (and any other test-mode data) are stored and shown like real
+        // detections but must not alert, trigger automations or feed the following/correlation
+        // history, which would mix recorded devices into the live picture.
+        val isTestData = com.flockyou.data.repository.DetectionUpsertPolicy.isTestMode(detection)
         // Every real sighting feeds the per-device history used for following detection
-        if (upsert.outcome != UpsertResult.Outcome.THROTTLED) {
+        if (upsert.outcome != UpsertResult.Outcome.THROTTLED && !isTestData) {
             crossDomainAnalyzer.recordSighting(stored, detectionWithFp)
         }
 
@@ -147,7 +151,7 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
 
             // Register with cross-domain analyzer for correlation analysis
             try {
-                crossDomainAnalyzer.registerDetection(stored)
+                if (!isTestData) crossDomainAnalyzer.registerDetection(stored)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to register detection with correlation analyzer: ${e.message}")
             }
@@ -173,7 +177,9 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
             // Only alert user if FP score is below HIGH_CONFIDENCE_FP_THRESHOLD (0.8f)
             // High FP confidence means it's likely a false positive - suppress the alert
             val fpScore = detectionWithFp.fpScore
-            if (fpScore == null || fpScore < com.flockyou.ai.FalsePositiveAnalyzer.HIGH_CONFIDENCE_FP_THRESHOLD) {
+            if (isTestData) {
+                Log.d(TAG, "Test/replay detection stored without alert: ${detectionWithFp.deviceType}")
+            } else if (fpScore == null || fpScore < com.flockyou.ai.FalsePositiveAnalyzer.HIGH_CONFIDENCE_FP_THRESHOLD) {
                 // Widget / tiles: counted whether or not a notification is allowed
                 com.flockyou.surface.SurfaceUpdater.onDetection(this, stored)
                 // "This is my device" lowers alerting only (never for behavioural detections).

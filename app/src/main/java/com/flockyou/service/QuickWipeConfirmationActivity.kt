@@ -82,6 +82,9 @@ class QuickWipeConfirmationActivity : ComponentActivity() {
                 // The own-device list holds the user's own MACs/SSIDs: wipe it too
                 ownDeviceRepository.clear()
 
+                // Recorded scan captures (debug feature) hold raw scan data as well
+                com.flockyou.capture.CaptureControlRepository(applicationContext).wipeCaptures()
+
                 // Clear ephemeral storage
                 ephemeralRepository.clearAll()
 
