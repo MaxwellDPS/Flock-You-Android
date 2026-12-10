@@ -120,7 +120,7 @@ gets ACK status `2`.
 | 6 | i8 | RSSI, dBm |
 | 7 | i8 | noise floor, dBm (0 = unknown) |
 | 8 | u8 | flags: bit 0 frame bytes end with the FCS, bit 1 FCS was bad, bit 2 frame truncated |
-| 9 | u8 | reserved, 0 |
+| 9 | u8 | frames like this one that thinning held back since the last one forwarded (same BSSID for beacons, same transmitter and receiver for data), stopping at 255 |
 | 10 | u16 | length of the frame on air |
 | 12 | bytes | 802.11 frame from the frame control field |
 
@@ -142,7 +142,8 @@ thinned or dropped in favour of other frames.
 | 15 | u8 | secondary PHY: 0 none, 1 = 1M, 2 = 2M, 3 = coded |
 | 16 | u8 | advertising set id (255 = none) |
 | 17 | u16 | data length |
-| 19 | bytes | advertising data (AD structures) |
+| 19 | u8 | identical advertisements that thinning held back since the last one forwarded, stopping at 255 |
+| 20 | bytes | advertising data (AD structures) |
 
 **IEEE154_FRAME (0x12)**
 
