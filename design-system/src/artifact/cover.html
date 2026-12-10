@@ -1,0 +1,58 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flock You</title>
+<style>
+  html, body.fy-cover { margin: 0; padding: 0; height: 100%; }
+  body.fy-cover { background: var(--fy-background); color: var(--fy-on-background); font-family: var(--fy-font-default); overflow: hidden; }
+  .cover { position: relative; width: 960px; height: 288px; overflow: hidden; }
+  /* the composition: a 480-wide box on the right half of the 960 layout, clear of the name */
+  .art { position: absolute; top: 0; left: 480px; width: 480px; height: 288px; overflow: hidden; }
+  .art svg { display: block; width: 480px; height: 288px; }
+  .brand { fill: var(--fy-primary); }
+  .tint { fill: var(--fy-primary-container); }
+  .deep { fill: var(--fy-inverse-surface); }
+  .crit { fill: var(--fy-threat-critical-accent); }
+  .amber { fill: var(--fy-threat-medium-accent); }
+  .blk { rx: var(--fy-radius-lg); }
+  .tag-blk { rx: var(--fy-radius-sm); }
+  .ring { fill: none; stroke: var(--fy-background); stroke-width: var(--fy-space-xs); }
+  .words { position: absolute; left: var(--fy-space-xl); bottom: var(--fy-space-xl); max-width: 440px; }
+  .name { margin: 0; font-size: 96px; line-height: .95; font-weight: 700; letter-spacing: -.02em; color: var(--fy-on-background); }
+  .name span { display: block; }
+  .tag { margin: var(--fy-space-sm) 0 0 var(--fy-space-xs); font-size: 14px; line-height: 20px; color: var(--fy-on-surface-variant); }
+</style>
+</head>
+<body class="fy-cover">
+<div class="cover">
+<div class="art" aria-hidden="true">
+<svg viewBox="0 0 480 288" width="480" height="288">
+<!--
+  blocks      fy-primary 144x208 bled off the top (the signal green, the brand) · fy-inverse-surface 288x216 bleeding off the right edge (the deep field) · fy-primary-container 144x56 (the tint) · fy-threat-critical-accent 64x48 and fy-threat-medium-accent 96x48 bled off the top, small (they only ever mean a severity) - about 37% of 960x288
+  arrangement one tall green slab with satellites; bottoms on one line fy-space-xl above the edge, fy-space-lg gutters, the severity pair riding above the field
+  pattern     the literal motif row: quarter-circle radar rings, from "Watch the Watchers" and the scanning radar the app opens on - four rings cut out of the field in the ground colour
+  scales      sides in fy-space-lg multiples; gutters fy-space-lg; ring radii in fy-space-xxxl steps (48, 96, 144, 192), ring stroke fy-space-xs; corners fy-radius-lg, severity pair fy-radius-sm
+-->
+<defs><clipPath id="field"><rect x="192" y="48" width="304" height="216" rx="16"/></clipPath></defs>
+<rect class="brand blk" x="32" y="-16" width="144" height="208" rx="16"/>
+<rect class="tint blk" x="32" y="208" width="144" height="56" rx="16"/>
+<rect class="crit tag-blk" x="192" y="-16" width="64" height="48" rx="8"/>
+<rect class="amber tag-blk" x="272" y="-16" width="96" height="48" rx="8"/>
+<rect class="deep blk" x="192" y="48" width="304" height="216" rx="16"/>
+<g clip-path="url(#field)">
+<circle class="ring" cx="480" cy="264" r="48"/>
+<circle class="ring" cx="480" cy="264" r="96"/>
+<circle class="ring" cx="480" cy="264" r="144"/>
+<circle class="ring" cx="480" cy="264" r="192"/>
+</g>
+</svg>
+</div>
+<div class="words">
+<h1 class="name"><span>Flock</span> <span>You</span></h1>
+<p class="tag">Watch the Watchers.</p>
+</div>
+</div>
+</body>
+</html>

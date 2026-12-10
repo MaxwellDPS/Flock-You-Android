@@ -10,6 +10,7 @@ on:
     paths:
       - 'design-system/**'
       - 'scripts/design_tokens.py'
+      - 'scripts/design_system_artifact.py'
       - 'app/src/main/java/com/flockyou/ui/theme/**'
       - 'app/src/main/res/values/colors.xml'
       - 'app/src/main/res/values/design_tokens_colors.xml'
@@ -19,6 +20,7 @@ on:
     paths:
       - 'design-system/**'
       - 'scripts/design_tokens.py'
+      - 'scripts/design_system_artifact.py'
       - 'app/src/main/java/com/flockyou/ui/theme/**'
       - 'app/src/main/res/values/colors.xml'
       - 'app/src/main/res/values/design_tokens_colors.xml'
@@ -38,3 +40,5 @@ jobs:
           python-version: '3.x'
       - name: Check generated files and contrast
         run: python3 scripts/design_tokens.py --check
+      - name: Build and validate the Design System page files (nothing is published)
+        run: python3 scripts/design_system_artifact.py --out "$RUNNER_TEMP/design-system-artifact"

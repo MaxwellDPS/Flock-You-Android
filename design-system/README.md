@@ -17,6 +17,7 @@ design-system/
     base.css           component CSS; may only use --fy-* tokens
     icons.json         inline SVG stand-ins for the Material icons the app uses
     cards/*.html       card bodies (component and pattern cards)
+    artifact/          brand book (README.md) and cover (cover.html) of the page on claude.ai
   preview/*.html       generated: the cards /design-sync indexes and uploads
 ```
 
@@ -40,6 +41,40 @@ python3 scripts/design_tokens.py --check     # or: make design-check
 ```
 
 The sync is incremental, so only cards whose content changed are uploaded again.
+
+## Publishing to Claude
+
+The same library is published as a Design System page on claude.ai, so other agents and people can read it.
+The page is **synced from code**: its index carries `"editing": "code"`, which makes the page read-only.
+To change anything on it, change the code here and publish again. An edit made on the page would be replaced
+by the next publish and would no longer match the app.
+
+`scripts/design_system_artifact.py` (standard library only, uploads nothing) writes the page's file tree:
+
+```bash
+python3 scripts/design_system_artifact.py --out build/design-system-artifact \
+    --by "<your name>" --ref "$(git rev-parse --abbrev-ref HEAD)@$(git rev-parse --short HEAD)"
+# or: make design-artifact
+```
+
+| Written to `<out>/project/` | From |
+|---|---|
+| `tokens.json` | `tokens/tokens.json`, turned into the page's list shape (`{"tokens": [{"name", "value", "usage"}]}`), `dark` theme first. Token names are the CSS names without `--` (`fy-primary`, `fy-space-lg`); type styles are `t-title-small` etc. Every token has a usage note; the script fails when one is missing. |
+| `tokens.css` | the same tokens as `--<name>` custom properties, a block per theme |
+| `README.md` | `src/artifact/README.md` (the brand book) plus the motion table |
+| `ADOPTION.md` | `ADOPTION.md`, shown as a further section |
+| `components/bundle.css` | `src/base.css`; loaded into every preview after `tokens.css` |
+| `components/<Name>/preview.html`, `README.md` | one per card in `src/cards/` (body rendered once; the page supplies the theme), plus `Iconography` from `src/icons.json`. `height:` in a card's front matter is the preview's row height. |
+| `components/Cover/preview.html` | `src/artifact/cover.html` |
+| `design-system.json` | the index, with `lastChange` |
+
+Then publish every file as `project/<path>` to the Design System artifact with Claude's artifact tools, the
+index `project/design-system.json` **last**. When the artifact already has an index, pass its
+`createdOnFiles.at` as `--created-at` so the marker is kept. `/design-sync` may publish the same tree.
+
+Not carried over, because the page's token format has no place for them: motion durations (listed in the
+brand book, declared in `bundle.css`), and the token cards under `preview/` (the page draws colours, type,
+spacing and radii from `tokens.json` itself). Elevation is published as CSS shadows.
 
 ## How tokens map to Kotlin
 

@@ -419,24 +419,26 @@ def card_color_protocol(tokens, mode, icons):
     return "".join(out)
 
 
+FAMILY_LABELS = {
+    "status": {"active": "Active", "error": "Error", "warning": "Warning", "disabled": "Disabled", "inactive": "Inactive"},
+    "signal": {"excellent": "Excellent", "good": "Good", "medium": "Medium", "weak": "Weak", "veryWeak": "Very weak", "unknown": "Unknown"},
+    "network": {"gen5": "5G", "gen4": "4G / LTE", "gen3": "3G", "gen2": "2G"},
+}
+FAMILY_TITLES = {"status": "Subsystem status", "signal": "Signal strength", "network": "Network generation"}
+
+
 def card_color_status(tokens, mode, icons):
     c = tokens["color"][mode]
     surface, tint = c["scheme"]["surface"], tokens["opacity"]["tint"]
-    labels = {
-        "status": {"active": "Active", "error": "Error", "warning": "Warning", "disabled": "Disabled", "inactive": "Inactive"},
-        "signal": {"excellent": "Excellent", "good": "Good", "medium": "Medium", "weak": "Weak", "veryWeak": "Very weak", "unknown": "Unknown"},
-        "network": {"gen5": "5G", "gen4": "4G / LTE", "gen3": "3G", "gen2": "2G"},
-    }
-    titles = {"status": "Subsystem status", "signal": "Signal strength", "network": "Network generation"}
     out = []
     for family in ("status", "signal", "network"):
-        out.append(f'<h3 class="ds-sub">{titles[family]}</h3><div class="sw-grid">')
+        out.append(f'<h3 class="ds-sub">{FAMILY_TITLES[family]}</h3><div class="sw-grid">')
         for key, value in c[family].items():
-            out.append(swatch(labels[family][key], value, best_on(c, value),
+            out.append(swatch(FAMILY_LABELS[family][key], value, best_on(c, value),
                               f"{contrast(value, surface):.1f}:1 on surface"))
         out.append('</div><div class="row wrap">')
         for key, value in c[family].items():
-            out.append(chip(labels[family][key], value, surface, tint, icons))
+            out.append(chip(FAMILY_LABELS[family][key], value, surface, tint, icons))
         out.append("</div>")
     return "".join(out)
 
@@ -478,15 +480,17 @@ def card_type(tokens, mode, icons):
     return "".join(out)
 
 
+SPACING_USE = {"none": "-", "xxs": "icon to label in dense metadata", "xs": "inside chips, between stacked labels",
+    "sm": "between related elements", "md": "card inner padding (dense), list gaps",
+    "lg": "screen edge, card padding, row padding", "xl": "between sections", "xxl": "empty-state padding",
+    "xxxl": "hero spacing"}
+
+
 def card_spacing(tokens, mode, icons):
-    use = {"none": "-", "xxs": "icon to label in dense metadata", "xs": "inside chips, between stacked labels",
-           "sm": "between related elements", "md": "card inner padding (dense), list gaps",
-           "lg": "screen edge, card padding, row padding", "xl": "between sections", "xxl": "empty-state padding",
-           "xxxl": "hero spacing"}
     out = ['<table class="tok"><thead><tr><th>Token</th><th>dp</th><th></th><th>Use</th></tr></thead><tbody>']
     for key, value in tokens["spacing"].items():
         out.append(f'<tr><td><code>spacing.{key}</code></td><td>{value}</td>'
-                   f'<td><span class="bar" style="width:{max(value, 1)}px"></span></td><td>{esc(use.get(key, ""))}</td></tr>')
+                   f'<td><span class="bar" style="width:{max(value, 1)}px"></span></td><td>{esc(SPACING_USE.get(key, ""))}</td></tr>')
     out.append('</tbody></table><h3 class="ds-sub">Sizes</h3><table class="tok"><thead><tr><th>Token</th><th>dp</th>'
                '<th></th></tr></thead><tbody>')
     for key, value in tokens["size"].items():
@@ -496,42 +500,48 @@ def card_spacing(tokens, mode, icons):
     return "".join(out)
 
 
+RADIUS_USE = {"none": "full-bleed", "xs": "badges, inline tags, progress", "sm": "chips, small buttons, insets",
+    "md": "cards, icon tiles, text fields", "lg": "hero cards, banners", "xl": "sheets, dialogs",
+    "full": "pills, dots, FAB"}
+
+
 def card_shapes(tokens, mode, icons):
-    use = {"none": "full-bleed", "xs": "badges, inline tags, progress", "sm": "chips, small buttons, insets",
-           "md": "cards, icon tiles, text fields", "lg": "hero cards, banners", "xl": "sheets, dialogs",
-           "full": "pills, dots, FAB"}
     out = ['<div class="shape-grid">']
     for key, value in tokens["radius"].items():
         out.append(f'<div class="shape"><div class="shape-box" style="border-radius:{min(value, 40)}px"></div>'
                    f'<code>radius.{key}</code><small>{value if value < 999 else "50%"}'
-                   f'{" dp" if value < 999 else ""} - {esc(use.get(key, ""))}</small></div>')
+                   f'{" dp" if value < 999 else ""} - {esc(RADIUS_USE.get(key, ""))}</small></div>')
     out.append("</div>")
     return "".join(out)
 
 
+ELEVATION_USE = {"level0": "flat lists, cards on background", "level1": "cards, badges for high severity",
+    "level2": "raised cards, app bars on scroll", "level3": "dialogs, menus, FAB", "level4": "active threat header"}
+
+
 def card_elevation(tokens, mode, icons):
-    use = {"level0": "flat lists, cards on background", "level1": "cards, badges for high severity",
-           "level2": "raised cards, app bars on scroll", "level3": "dialogs, menus, FAB", "level4": "active threat header"}
     out = ['<p class="ds-note">The dark theme leans on surface colour steps (background, surface, surfaceVariant); '
            'shadows are a secondary cue.</p><div class="shape-grid">']
     for key, value in tokens["elevation"].items():
         out.append(f'<div class="shape"><div class="elev-box" style="box-shadow:var(--fy-elevation-{kebab(key)})"></div>'
-                   f'<code>elevation.{key}</code><small>{value} dp - {esc(use.get(key, ""))}</small></div>')
+                   f'<code>elevation.{key}</code><small>{value} dp - {esc(ELEVATION_USE.get(key, ""))}</small></div>')
     out.append("</div>")
     return "".join(out)
 
 
+MOTION_USE = {"fast": "state layers, chip selection, icon swaps", "standard": "expand / collapse, fades",
+    "emphasized": "sheets, screen transitions", "pulse": "active-threat pulse (half cycle)",
+    "sweep": "radar sweep (one revolution)"}
+
+
 def card_motion(tokens, mode, icons):
-    use = {"fast": "state layers, chip selection, icon swaps", "standard": "expand / collapse, fades",
-           "emphasized": "sheets, screen transitions", "pulse": "active-threat pulse (half cycle)",
-           "sweep": "radar sweep (one revolution)"}
     out = ['<p class="ds-note">Animations are decorative only; state is always readable without them. The cards '
            'honour <code>prefers-reduced-motion</code>.</p><table class="tok"><thead><tr><th>Token</th><th>ms</th>'
            '<th></th><th>Use</th></tr></thead><tbody>']
     for key, value in tokens["motion"].items():
         out.append(f'<tr><td><code>motion.{key}</code></td><td>{value}</td><td><span class="motion-track">'
                    f'<span class="motion-dot" style="animation-duration:{value * 2}ms"></span></span></td>'
-                   f'<td>{esc(use.get(key, ""))}</td></tr>')
+                   f'<td>{esc(MOTION_USE.get(key, ""))}</td></tr>')
     out.append("</tbody></table>")
     return "".join(out)
 
