@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.util.CopyText
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
@@ -216,7 +217,7 @@ internal fun BugSweepIrTab(viewModel: BugSweepViewModel) {
 
     if (showSave) {
         SaveFindingDialog(
-            summary = "Infrared source seen with the camera (${state.spots.size} point(s) currently marked).",
+            summary = "Infrared source seen with the camera (${CopyText.count(state.spots.size, "point")} currently marked).",
             onSave = {
                 showSave = false
                 viewModel.saveIrFinding(it)
@@ -287,7 +288,7 @@ private fun IrStatus(state: IrUiState) {
         !result.sceneDarkEnough ->
             "The room is too bright for a reliable check (night-vision LEDs are off in the light). Darken it." to true
         state.spots.isEmpty() -> "Dark enough. No steady infrared-like points in view. Keep sweeping slowly." to false
-        else -> "${state.spots.size} steady bright point(s) marked. Check each one with your own eyes: " +
+        else -> "${CopyText.count(state.spots.size, "steady bright point")} marked. Check each one with your own eyes: " +
             "invisible to the eye but bright on screen means infrared. Blue circles: pink-violet tint, " +
             "typical of infrared. Amber circles: plain white point." to false
     }

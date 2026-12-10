@@ -1,5 +1,6 @@
 package com.flockyou.ai.correlation
 
+import com.flockyou.util.CopyText
 import android.util.Log
 import com.flockyou.ai.LlmEngineManager
 import com.flockyou.ai.PromptTemplates
@@ -898,13 +899,12 @@ class CrossDomainAnalyzer @Inject constructor(
         return buildString {
             appendLine("## Device Following You: $deviceType")
             appendLine()
-            appendLine("A ${deviceType.lowercase()} with identifier '$deviceId' has been detected ")
-            appendLine("at ${metadata.locationCount} distinct locations where you have been.")
+            // Wording via CopyText: "An Apple AirTag", "1 distinct location", "about 41 minutes".
+            appendLine("${CopyText.withIndefiniteArticle(deviceType, capitalize = true)} with identifier '$deviceId' has been detected ")
+            appendLine("at ${CopyText.count(metadata.locationCount ?: 0, "distinct location")} where you have been.")
             appendLine()
             if (metadata.followingDurationMs != null) {
-                val hours = metadata.followingDurationMs / (1000 * 60 * 60)
-                val minutes = (metadata.followingDurationMs / (1000 * 60)) % 60
-                appendLine("This device has been following for approximately ${hours}h ${minutes}m.")
+                appendLine("It has been seen with you for about ${CopyText.duration(metadata.followingDurationMs)}.")
             }
             appendLine()
             appendLine("### This Could Indicate")
@@ -926,7 +926,7 @@ class CrossDomainAnalyzer @Inject constructor(
             appendLine()
             for (protocol in protocols) {
                 val count = detections.count { it.protocol == protocol }
-                appendLine("- **${protocol.displayName}**: $count detection(s)")
+                appendLine("- **${protocol.displayName}**: ${CopyText.count(count, "detection")}")
             }
             appendLine()
             appendLine("### Assessment")
@@ -944,7 +944,7 @@ class CrossDomainAnalyzer @Inject constructor(
         return buildString {
             appendLine("## Multiple Trackers Detected")
             appendLine()
-            appendLine("${metadata.trackerCount} tracking devices detected with similar characteristics:")
+            appendLine("${CopyText.count(metadata.trackerCount ?: 0, "tracking device")} detected with similar characteristics:")
             appendLine()
             metadata.trackerTypes?.forEach { type ->
                 appendLine("- $type")
@@ -966,11 +966,12 @@ class CrossDomainAnalyzer @Inject constructor(
         val high = correlations.count { it.combinedThreatLevel == ThreatLevel.HIGH }
 
         return buildString {
-            append("Analyzed $totalDetections detections. ")
-            append("Found ${correlations.size} correlation pattern(s)")
+            append("Analyzed ${CopyText.count(totalDetections, "detection")}. ")
+            append("Found ${CopyText.count(correlations.size, "correlation pattern")}")
             if (critical > 0) append(" including $critical CRITICAL")
             if (high > 0) append(if (critical > 0) " and $high HIGH" else " including $high HIGH")
-            append(" threat(s).")
+            if (critical + high > 0) append(" ${CopyText.noun(critical + high, "threat")}")
+            append(".")
         }
     }
 

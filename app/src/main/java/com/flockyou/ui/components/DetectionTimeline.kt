@@ -1,5 +1,6 @@
 package com.flockyou.ui.components
 
+import com.flockyou.util.CopyText
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -256,7 +257,7 @@ fun DetectionTimeline(
                 if (hasMultipleEvents) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = "${sortedEvents.size} events",
+                            text = CopyText.count(sortedEvents.size, "event"),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
