@@ -9,12 +9,18 @@ import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.rssiToSignalStrength
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -44,9 +50,16 @@ import javax.inject.Singleton
  * @author Flock You Android Team
  */
 @Singleton
-class LearnedSignatureHandler @Inject constructor(
-    @ApplicationContext private val context: Context
+class LearnedSignatureHandler internal constructor(
+    private val store: LearnedSignatureStore?,
+    private val persistScope: CoroutineScope
 ) {
+
+    @Inject
+    constructor(@ApplicationContext context: Context) : this(
+        LearnedSignatureStore(context),
+        CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    )
 
     companion object {
         private const val TAG = "LearnedSignatureHandler"
@@ -97,8 +110,56 @@ class LearnedSignatureHandler @Inject constructor(
     /** Last detection time per MAC address for rate limiting */
     private val lastDetectionTime = ConcurrentHashMap<String, Long>()
 
-    private var currentLatitude: Double? = null
-    private var currentLongitude: Double? = null
+    @Volatile private var currentLatitude: Double? = null
+    @Volatile private var currentLongitude: Double? = null
+
+    // ==================== Persistence ====================
+    // Learned signatures are a watch list the user built on purpose: they are kept in a
+    // multi-process DataStore (LearnedSignatureStore) so a restart of the `:scanning` process
+    // does not silently forget them.
+
+    private val persistMutex = Mutex()
+    private val signatureLock = Any()
+    /** Bumped by clearSignatures(), so a load that started before a clear cannot undo it. */
+    @Volatile private var clearGeneration = 0
+
+    init {
+        if (store != null) {
+            val generation = clearGeneration
+            persistScope.launch {
+                val loaded = try {
+                    store.load()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to load learned signatures", e)
+                    return@launch
+                }
+                if (loaded.isEmpty()) return@launch
+                synchronized(signatureLock) {
+                    if (generation != clearGeneration) return@launch
+                    // Anything learned while loading stays on top
+                    val current = _learnedSignatures.value
+                    val currentIds = current.map { it.id }.toSet()
+                    _learnedSignatures.value =
+                        (current + loaded.filter { it.id !in currentIds }).take(MAX_LEARNED_SIGNATURES)
+                }
+                Log.d(TAG, "Loaded ${loaded.size} learned signatures")
+            }
+        }
+    }
+
+    /** Write the current list; writes are serialised, so the last one always wins. */
+    private fun persist() {
+        val target = store ?: return
+        persistScope.launch {
+            persistMutex.withLock {
+                try {
+                    target.save(_learnedSignatures.value)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to save learned signatures", e)
+                }
+            }
+        }
+    }
 
     /**
      * All signatures to match against: the handler's own plus the ones learned through
@@ -193,7 +254,10 @@ class LearnedSignatureHandler @Inject constructor(
             macPrefix = macAddress.take(8).uppercase(),
             serviceUuids = serviceUuids,
             manufacturerIds = manufacturerIds,
-            notes = notes
+            notes = notes,
+            // A random (locally administered) address rotates, so its prefix identifies
+            // nothing; matching then relies on name / service UUIDs / manufacturer IDs.
+            macIsRandomized = isPossiblyRandomBleAddress(macAddress)
         )
         addSignature(signature)
     }
@@ -227,20 +291,23 @@ class LearnedSignatureHandler @Inject constructor(
      * Add a signature to the learned list.
      */
     private fun addSignature(signature: LearnedSignature) {
-        val current = _learnedSignatures.value.toMutableList()
+        synchronized(signatureLock) {
+            val current = _learnedSignatures.value.toMutableList()
 
-        // Remove existing signature for same device if present
-        current.removeAll { it.id == signature.id }
+            // Remove existing signature for same device if present
+            current.removeAll { it.id == signature.id }
 
-        // Add new signature at the beginning
-        current.add(0, signature)
+            // Add new signature at the beginning
+            current.add(0, signature)
 
-        // Limit total signatures
-        while (current.size > MAX_LEARNED_SIGNATURES) {
-            current.removeAt(current.lastIndex)
+            // Limit total signatures
+            while (current.size > MAX_LEARNED_SIGNATURES) {
+                current.removeAt(current.lastIndex)
+            }
+
+            _learnedSignatures.value = current
         }
-
-        _learnedSignatures.value = current
+        persist()
         Log.i(TAG, "Learned signature for ${signature.name ?: signature.id}: ${signature.protocol.name}")
     }
 
@@ -250,10 +317,12 @@ class LearnedSignatureHandler @Inject constructor(
      * @param signatureId The ID of the signature to remove
      */
     fun removeSignature(signatureId: String) {
-        val current = _learnedSignatures.value.toMutableList()
-        val removed = current.removeAll { it.id == signatureId }
+        val removed = synchronized(signatureLock) {
+            val current = _learnedSignatures.value.toMutableList()
+            current.removeAll { it.id == signatureId }.also { if (it) _learnedSignatures.value = current }
+        }
         if (removed) {
-            _learnedSignatures.value = current
+            persist()
             Log.d(TAG, "Removed learned signature: $signatureId")
         }
     }
@@ -262,7 +331,11 @@ class LearnedSignatureHandler @Inject constructor(
      * Clear all learned signatures.
      */
     fun clearSignatures() {
-        _learnedSignatures.value = emptyList()
+        synchronized(signatureLock) {
+            clearGeneration++
+            _learnedSignatures.value = emptyList()
+        }
+        persist()
         lastDetectionTime.clear()
         Log.d(TAG, "Cleared all learned signatures")
     }
@@ -271,15 +344,18 @@ class LearnedSignatureHandler @Inject constructor(
      * Import signatures from external source.
      */
     fun importSignatures(signatures: List<LearnedSignature>) {
-        val current = _learnedSignatures.value.toMutableList()
-        for (sig in signatures) {
-            current.removeAll { it.id == sig.id }
-            current.add(0, sig)
+        synchronized(signatureLock) {
+            val current = _learnedSignatures.value.toMutableList()
+            for (sig in signatures) {
+                current.removeAll { it.id == sig.id }
+                current.add(0, sig)
+            }
+            while (current.size > MAX_LEARNED_SIGNATURES) {
+                current.removeAt(current.lastIndex)
+            }
+            _learnedSignatures.value = current
         }
-        while (current.size > MAX_LEARNED_SIGNATURES) {
-            current.removeAt(current.lastIndex)
-        }
-        _learnedSignatures.value = current
+        persist()
         Log.i(TAG, "Imported ${signatures.size} signatures, total: ${_learnedSignatures.value.size}")
     }
 
@@ -311,7 +387,9 @@ class LearnedSignatureHandler @Inject constructor(
             // Only check BLE signatures
             if (signature.protocol != DetectionProtocol.BLUETOOTH_LE) continue
 
-            val matchesPrefix = signature.macPrefix.equals(macPrefix, ignoreCase = true)
+            // The prefix of a random address is meaningless once it rotates
+            val prefixIsStable = !signature.macIsRandomized && !isPossiblyRandomBleAddress(signature.macPrefix)
+            val matchesPrefix = prefixIsStable && signature.macPrefix.equals(macPrefix, ignoreCase = true)
             // Every learned service UUID must be present (case-insensitive); one shared
             // generic UUID is not a match.
             val matchesUuids = signature.serviceUuids.isNotEmpty() &&
@@ -325,10 +403,18 @@ class LearnedSignatureHandler @Inject constructor(
             // A manufacturer ID on its own identifies a vendor (learning one iPhone would flag
             // every Apple device), and a MAC prefix on its own is only an OUI. Require two
             // agreeing factors unless the signature has nothing but the prefix.
+            //
+            // A device learned from a random address is keyed on its stable features: service
+            // UUIDs as above; otherwise its advertised name (with the manufacturer ID too when
+            // one was learned), so it is still recognised after its address rotates.
+            val matchesExactMac = signature.id.equals(context.macAddress, ignoreCase = true)
             val isMatch = when {
+                matchesExactMac -> true
                 matchesUuids -> matchesMfg || matchesPrefix || matchesName ||
                     signature.manufacturerIds.isEmpty()
                 matchesPrefix -> matchesMfg || matchesName || !signatureHasPayloadInfo
+                !prefixIsStable && matchesName -> signature.serviceUuids.isEmpty() &&
+                    (signature.manufacturerIds.isEmpty() || matchesMfg)
                 else -> false
             }
 
@@ -337,9 +423,11 @@ class LearnedSignatureHandler @Inject constructor(
                 lastDetectionTime[context.macAddress] = now
 
                 val matchReasons = mutableListOf<String>()
+                if (matchesExactMac) matchReasons.add("Exact MAC address match")
                 if (matchesPrefix) matchReasons.add("MAC prefix match")
                 if (matchesUuids) matchReasons.add("Service UUID match")
                 if (matchesMfg) matchReasons.add("Manufacturer ID match")
+                if (matchesName) matchReasons.add("Device name match")
 
                 val detection = createDetection(
                     protocol = DetectionProtocol.BLUETOOTH_LE,
@@ -387,14 +475,23 @@ class LearnedSignatureHandler @Inject constructor(
             // Only check WiFi signatures
             if (signature.protocol != DetectionProtocol.WIFI) continue
 
-            val matchesPrefix = signature.macPrefix == macPrefix
-            val matchesSsid = signature.ssid != null && signature.ssid == context.ssid
+            val matchesBssid = signature.id.equals(context.bssid, ignoreCase = true)
+            val matchesPrefix = signature.macPrefix.equals(macPrefix, ignoreCase = true)
+            val matchesSsid = !signature.ssid.isNullOrEmpty() && signature.ssid == context.ssid
 
-            if (matchesPrefix || matchesSsid) {
+            // The learned access point itself; or the same network name from the same vendor
+            // or from a randomised BSSID (phone hotspots change BSSID between sessions). An
+            // OUI alone would flag every router of that brand, and a name alone every network
+            // that shares a common name, so neither matches on its own.
+            val isMatch = matchesBssid || (matchesSsid &&
+                (matchesPrefix || isLocallyAdministeredMac(context.bssid) || isLocallyAdministeredMac(signature.id)))
+
+            if (isMatch) {
                 Log.w(TAG, "LEARNED SIGNATURE MATCH: ${context.bssid} matches ${signature.id}")
                 lastDetectionTime[context.bssid] = now
 
                 val matchReasons = mutableListOf<String>()
+                if (matchesBssid) matchReasons.add("BSSID match")
                 if (matchesPrefix) matchReasons.add("MAC prefix match")
                 if (matchesSsid) matchReasons.add("SSID match")
 
@@ -596,8 +693,31 @@ data class LearnedSignature(
     val manufacturerIds: List<Int> = emptyList(),
     val ssid: String? = null,
     val learnedAt: Long = System.currentTimeMillis(),
-    val notes: String? = null
+    val notes: String? = null,
+    /** True when learned from a locally administered (random, rotating) address. */
+    val macIsRandomized: Boolean = false
 )
+
+/**
+ * True for a locally administered MAC address (bit 1 of the first octet), which is what BLE
+ * random addresses and randomised WiFi BSSIDs use. Accepts "AA:BB:..." or a bare prefix.
+ */
+internal fun isLocallyAdministeredMac(mac: String): Boolean {
+    val firstOctet = mac.take(2).toIntOrNull(16) ?: return false
+    return firstOctet and 0x02 != 0
+}
+
+/**
+ * True when a BLE address may be a random one: the BLE random formats are marked by the top
+ * two bits (01 resolvable private, 11 static), and some stacks also use the locally
+ * administered bit. Android does not report the address type on older APIs, so this errs on
+ * the side of "random": such a prefix is not used as an identity.
+ */
+internal fun isPossiblyRandomBleAddress(mac: String): Boolean {
+    val firstOctet = mac.take(2).toIntOrNull(16) ?: return false
+    val topBits = firstOctet and 0xC0
+    return topBits == 0x40 || topBits == 0xC0 || isLocallyAdministeredMac(mac)
+}
 
 /**
  * Sealed class for learned signature detection contexts.

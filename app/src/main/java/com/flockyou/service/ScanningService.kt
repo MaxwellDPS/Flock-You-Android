@@ -2144,6 +2144,8 @@ class ScanningService : Service() {
     /** Single entry point for every location fix the service receives. */
     private fun onLocationUpdated(location: Location) {
         currentLocation = location
+        // Learned-signature detections carry the location like every other detection
+        learnedSignatureHandler.updateLocation(location.latitude, location.longitude)
         locationStatus.value = SubsystemStatus.Active
         try {
             // Geofence nuke trigger: this is the only place the app receives location updates
