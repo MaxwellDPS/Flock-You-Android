@@ -162,6 +162,8 @@ internal fun ScanningService.performHealthCheck() {
         // BLE "success" means an advertisement was received; a quiet area legitimately has
         // none for minutes. BLE is judged on its scan heartbeat below instead.
         if (detectorName == DetectorHealthStatus.DETECTOR_BLE) continue
+        // Device idle: the system refuses WiFi scans, so no results is not a stall
+        if (WifiIdleStallGuard.excusesStall(detectorName, now)) continue
 
         val lastSuccess = status.lastSuccessfulScan
         if (lastSuccess != null && (now - lastSuccess) > DETECTOR_STALE_THRESHOLD_MS) {

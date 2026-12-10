@@ -294,6 +294,9 @@ class ScanningService : Service() {
     // with filters, the fallback to unfiltered scans after a filtered start failed, and the
     // screen on/off receiver that restarts the scan with the matching filter list.
     @Volatile internal var bleScanFiltered = false
+    @Volatile internal var bleFilterStateLogged = false
+    // Last screen-off scan state written to the log (logBleScreenOffScanState)
+    @Volatile internal var lastLoggedScreenOffScanState: String? = null
     internal val bleFilterFallback = com.flockyou.scanner.BleScanFilterPolicy.FilteredScanFallback()
     internal var bleScreenStateReceiver: BroadcastReceiver? = null
 
@@ -1100,8 +1103,17 @@ class ScanningService : Service() {
                 screenInteractive = isScreenInteractive(),
                 filtersUsable = bleFilterFallback.filtersUsable()
             )
-            bleScanFiltered = filters != null
+            val filtered = filters != null
+            // Warning level on purpose: release builds strip debug logs, and whether the scan
+            // is filtered decides whether it survives screen-off.
+            if (filtered != bleScanFiltered || !bleFilterStateLogged) {
+                bleFilterStateLogged = true
+                Log.w(TAG, "[BLE] scan filters: ${filters?.size ?: 0} (" +
+                    (if (filtered) "screen off, filtered" else "unfiltered") + ")")
+            }
+            bleScanFiltered = filtered
             bleScanner?.startScan(filters, scanSettings, bleScanCallback)
+            logBleScreenOffScanState(filters?.size ?: 0)
             isBleScanningActive = true
             bleStatus.value = SubsystemStatus.Active
             // Scan heartbeat for the watchdog

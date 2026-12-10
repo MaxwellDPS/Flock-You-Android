@@ -114,12 +114,15 @@ object TelephonyRejectCauses {
      * @param corroborated another cellular anomaly (downgrade, unknown cell, modem security event)
      *        was seen in the last few minutes
      * @param repeatCount how many times this same cause was seen inside the caller's repeat window (>= 1)
+     * @param registration the phone's own registration state around the reject; see
+     *        [explainedByNoRegistration]. The default (unknown) changes nothing.
      */
     fun classify(
         causeCode: Int,
         isHomePlmn: Boolean,
         corroborated: Boolean,
-        repeatCount: Int = 1
+        repeatCount: Int = 1,
+        registration: ModemSecurityEvents.RegistrationContext = ModemSecurityEvents.RegistrationContext.UNKNOWN
     ): Assessment {
         val info = CAUSES[causeCode]
         val name = causeName(causeCode)
@@ -156,8 +159,42 @@ object TelephonyRejectCauses {
             }
         }
 
+        // Precision rule (v0.0.5/v0.0.6 test drives: a SIM the carrier refuses on cellular,
+        // emergency-only on every tower while registered over WiFi calling, raised
+        // "Suspicious Network Reject" MEDIUM again and again, armed the 2G lockout and
+        // corroborated other findings). The severities above are written for the published
+        // attack: a phone WITH service is told its subscription is not allowed and falls off
+        // LTE/5G. A phone that has had no cellular registration for the whole window cannot
+        // be pushed off anything, and a subscription / area refusal is exactly what a real
+        // network answers to such a SIM on every attempt, so home network and repeats are no
+        // evidence there. The reject is still recorded, at LOW.
+        // Unchanged (see TelephonyRejectCausesTest): any reject to a phone that had normal
+        // cellular service inside the window, unknown registration state, causes outside the
+        // subscription / area set (#9, #20, #23, #26, ...), and any reject that lines up with
+        // an anomaly that is neither a reject nor an identifier disclosure (cipher, downgrade,
+        // unknown cell: what a catcher adds on top of the reject).
+        if (severity != null && severity.severity > ThreatLevel.LOW.severity &&
+            !registration.corroboratedBesidesReject && explainedByNoRegistration(causeCode, registration)
+        ) {
+            return Assessment(causeCode, name, category, ThreatLevel.LOW,
+                "$rationale The phone had no cellular registration before this reject " +
+                    "(emergency calls only / no service), which is what a network answers to a SIM it does not serve.")
+        }
+
         return Assessment(causeCode, name, category, severity, rationale)
     }
+
+    /**
+     * True when a reject is explained by the phone's own state rather than by an attack on a
+     * working registration: the phone had NO normal cellular registration in the window
+     * (emergency only, out of service, or registered over WiFi calling / IWLAN only) and the
+     * cause refuses the subscription or the area
+     * ([ModemSecurityEvents.SUBSCRIPTION_OR_AREA_REJECT_CAUSES]). Unknown registration state
+     * (null) never explains anything.
+     */
+    fun explainedByNoRegistration(causeCode: Int, registration: ModemSecurityEvents.RegistrationContext): Boolean =
+        registration.registeredRecently == false &&
+            causeCode in ModemSecurityEvents.SUBSCRIPTION_OR_AREA_REJECT_CAUSES
 
     /** NAS domain bitmask from `NetworkRegistrationInfo.DOMAIN_*` to text. */
     fun domainName(domain: Int): String = when (domain) {

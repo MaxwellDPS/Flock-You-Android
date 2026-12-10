@@ -1,0 +1,111 @@
+package com.flockyou.shannon
+
+import com.flockyou.shannon.ShannonReconnectTracker.Companion.ACCESS_RECHECK_MS
+import com.flockyou.shannon.ShannonReconnectTracker.Companion.MAX_DELAY_MS
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ShannonReconnectPolicyTest {
+
+    private val readOnlyEof = DiagSessionEnd.Ended(DiagAccess.READ_ONLY, sessionStarted = false, bytesRead = 0L)
+    private val readWriteEof = DiagSessionEnd.Ended(DiagAccess.READ_WRITE, sessionStarted = true, bytesRead = 0L)
+
+    @Test
+    fun `read-only node with no session is one stable state, not five failures`() {
+        // Device log: write open EACCES, read-only open succeeds, first read is end of stream,
+        // on every attempt. Old behaviour: five errors, then the monitor stopped for good.
+        val tracker = ShannonReconnectTracker()
+        val decisions = (1..20).map { tracker.onSessionEnd(readOnlyEof) }
+
+        assertTrue(decisions.all { it.health == DiagHealth.NO_WRITE_ACCESS })
+        assertEquals("reported once", 1, decisions.count { it.announce })
+        assertTrue(decisions.first().announce)
+        assertTrue(decisions.first().reason.contains("cannot be started: no write access"))
+        assertTrue("re-checked rarely", decisions.all { it.delayMs == ACCESS_RECHECK_MS })
+        assertEquals("does not use up a failure budget", 0, tracker.failures)
+    }
+
+    @Test
+    fun `faults back off exponentially to a ceiling and never stop`() {
+        val tracker = ShannonReconnectTracker()
+        val delays = (1..40).map { tracker.onSessionEnd(readWriteEof).delayMs }
+        assertEquals(listOf(5_000L, 10_000L, 20_000L, 40_000L, 80_000L, 160_000L, 320_000L, 640_000L),
+            delays.take(8))
+        assertTrue(delays.drop(8).all { it == MAX_DELAY_MS })
+        assertTrue(delays.zipWithNext().all { (a, b) -> b >= a })
+    }
+
+    @Test
+    fun `backoff is bounded for any failure count`() {
+        assertEquals(5_000L, ShannonReconnectTracker.backoffMs(0))
+        assertEquals(5_000L, ShannonReconnectTracker.backoffMs(1))
+        assertEquals(MAX_DELAY_MS, ShannonReconnectTracker.backoffMs(1_000))
+        assertEquals(MAX_DELAY_MS, ShannonReconnectTracker.backoffMs(Int.MAX_VALUE))
+    }
+
+    @Test
+    fun `end of stream right after open is announced once per run of faults`() {
+        val tracker = ShannonReconnectTracker()
+        val decisions = (1..6).map { tracker.onSessionEnd(readWriteEof) }
+        assertTrue(decisions.all { it.health == DiagHealth.RECONNECTING })
+        assertEquals(1, decisions.count { it.announce })
+    }
+
+    @Test
+    fun `data resets the backoff and the next fault is announced again`() {
+        val tracker = ShannonReconnectTracker()
+        repeat(6) { tracker.onSessionEnd(readWriteEof) }
+        tracker.onDataReceived()
+        val next = tracker.onSessionEnd(DiagSessionEnd.Ended(DiagAccess.READ_WRITE, true, 4096L, error = "EIO"))
+        assertEquals(5_000L, next.delayMs)
+        assertTrue(next.announce)
+        assertTrue(next.reason.contains("EIO"))
+    }
+
+    @Test
+    fun `read-only session that delivered data and ended is retried soon`() {
+        val tracker = ShannonReconnectTracker()
+        tracker.onDataReceived()
+        val d = tracker.onSessionEnd(DiagSessionEnd.Ended(DiagAccess.READ_ONLY, false, 9_000L))
+        assertEquals(DiagHealth.RECONNECTING, d.health)
+        assertEquals(5_000L, d.delayMs)
+        // and once that client is gone for good it settles into the stable state
+        val later = tracker.onSessionEnd(readOnlyEof)
+        assertEquals(DiagHealth.NO_WRITE_ACCESS, later.health)
+        assertTrue(later.announce)
+    }
+
+    @Test
+    fun `no access at all is a stable state, a missing node is a fault`() {
+        val denied = ShannonReconnectTracker().onSessionEnd(DiagSessionEnd.OpenFailed(true, "EACCES"))
+        assertEquals(DiagHealth.ACCESS_DENIED, denied.health)
+        assertEquals(ACCESS_RECHECK_MS, denied.delayMs)
+
+        val tracker = ShannonReconnectTracker()
+        val gone = tracker.onSessionEnd(DiagSessionEnd.OpenFailed(false, "ENOENT"))
+        assertEquals(DiagHealth.RECONNECTING, gone.health)
+        assertEquals(5_000L, gone.delayMs)
+        assertEquals(10_000L, tracker.onSessionEnd(DiagSessionEnd.OpenFailed(false, "ENOENT")).delayMs)
+    }
+
+    @Test
+    fun `access granted later leaves the stable state`() {
+        val tracker = ShannonReconnectTracker()
+        tracker.onSessionEnd(readOnlyEof)
+        tracker.onDataReceived() // a later attempt opened read-write and data arrived
+        val d = tracker.onSessionEnd(DiagSessionEnd.Ended(DiagAccess.READ_WRITE, true, 100L))
+        assertEquals(DiagHealth.RECONNECTING, d.health)
+        assertEquals(5_000L, d.delayMs)
+    }
+
+    @Test
+    fun `radio events cannot make the monitor spin`() {
+        assertFalse(ShannonReconnectTracker.eventRetryAllowed(DiagHealth.RECONNECTING, 59_000L))
+        assertTrue(ShannonReconnectTracker.eventRetryAllowed(DiagHealth.RECONNECTING, 60_000L))
+        assertFalse(ShannonReconnectTracker.eventRetryAllowed(DiagHealth.NO_WRITE_ACCESS, 4 * 60_000L))
+        assertTrue(ShannonReconnectTracker.eventRetryAllowed(DiagHealth.NO_WRITE_ACCESS, 5 * 60_000L))
+        assertFalse(ShannonReconnectTracker.eventRetryAllowed(DiagHealth.ACCESS_DENIED, 60_000L))
+    }
+}

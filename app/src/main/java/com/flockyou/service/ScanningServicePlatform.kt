@@ -129,6 +129,7 @@ internal fun ScanningService.buildStatusText(): String {
         is SubsystemStatus.Error -> parts.add("WiFi: Error")
         is SubsystemStatus.PermissionDenied -> parts.add("WiFi: No permission")
         is SubsystemStatus.Disabled -> parts.add("WiFi: Disabled")
+        is SubsystemStatus.Paused -> parts.add("WiFi: Paused (device idle)")
         else -> {}
     }
 

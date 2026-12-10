@@ -160,7 +160,8 @@ fun CellularStatusCard(
                 }
                 
                 // Cell status
-                if (!cellStatus.isTrustedCell) {
+                val untrustedNote = com.flockyou.service.CellTrust.untrustedNote(cellStatus.trustScore)
+                if (!cellStatus.isTrustedCell && untrustedNote != null) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Surface(
                         shape = MaterialTheme.shapes.small,
@@ -178,7 +179,7 @@ fun CellularStatusCard(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "New cell tower - not previously seen",
+                                text = untrustedNote,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer
                             )
