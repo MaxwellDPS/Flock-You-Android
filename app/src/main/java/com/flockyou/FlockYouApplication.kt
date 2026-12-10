@@ -76,9 +76,6 @@ class FlockYouApplication : Application(), Configuration.Provider {
         // Create all notification channels at app startup
         createNotificationChannels()
 
-        // Initialize OEM defaults and auto-start service for OEM builds
-        initializeOemBackground()
-
         // Wipe triggers that need runtime registration (connectivity, USB state).
         // Wanted in every process so they keep working while only :scanning is alive.
         NukeTriggerMonitor.start(this)
@@ -90,6 +87,10 @@ class FlockYouApplication : Application(), Configuration.Provider {
             Log.d(TAG, "Secondary process - skipping main-process initialization")
             return
         }
+
+        // OEM first-run defaults and auto-start. Main process only: run from the :scanning
+        // process this started the service from inside itself on every (re)start.
+        initializeOemBackground()
 
         // Initialize OUI database updates
         applicationScope.launch {
@@ -130,10 +131,17 @@ class FlockYouApplication : Application(), Configuration.Provider {
         // Set OEM defaults on first run
         BootReceiver.initializeOemDefaults(this)
 
-        // For OEM builds, auto-start the scanning service
+        // For OEM builds, auto-start the scanning service - but only while it is enabled.
+        // The enabled flag defaults to true on OEM (one-time defaults above) and is cleared
+        // when the user stops scanning; starting unconditionally here overrode that stop
+        // every time the app process was created.
         if (BuildConfig.IS_OEM_BUILD) {
-            Log.i(TAG, "OEM build detected - starting background scanning service")
-            startScanningService()
+            if (BootReceiver.isServiceEnabled(this)) {
+                Log.i(TAG, "OEM build, service enabled - starting background scanning service")
+                startScanningService()
+            } else {
+                Log.i(TAG, "OEM build, scanning stopped by user - not auto-starting")
+            }
         }
     }
 
@@ -152,9 +160,8 @@ class FlockYouApplication : Application(), Configuration.Provider {
                 startService(serviceIntent)
             }
 
-            // Mark service as enabled for restart mechanisms
-            BootReceiver.setServiceEnabled(this, true)
-
+            // The enabled flag is not written here: it is owned by the service (start/stop
+            // commands) and by the one-time OEM defaults.
             Log.i(TAG, "Scanning service start requested")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start scanning service", e)

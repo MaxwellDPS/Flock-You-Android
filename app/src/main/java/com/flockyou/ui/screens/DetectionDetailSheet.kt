@@ -226,15 +226,22 @@ fun DetectionDetailSheet(
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
-                                    // Show "Pending LLM" indicator if not yet LLM analyzed
-                                    if (!detection.llmAnalyzed) {
+                                    // A rule-based result is final unless an LLM engine is
+                                    // active; only then is an LLM pass still outstanding.
+                                    val llmEngineActive by com.flockyou.ai.EnrichmentStatus.llmEngineActive.collectAsState()
+                                    val llmStillPossible = com.flockyou.ai.EnrichmentStatus.canPrioritize(
+                                        com.flockyou.ai.EnrichmentStatus.stateOf(detection.analyzedAt, detection.llmAnalyzed),
+                                        llmEngineActive,
+                                        com.flockyou.ai.EnrichmentStatus.hasUserVerdict(detection.fpCategory)
+                                    )
+                                    if (!detection.llmAnalyzed && detection.analyzedAt != null && llmStillPossible) {
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Surface(
                                             shape = RoundedCornerShape(4.dp),
                                             color = MaterialTheme.colorScheme.secondaryContainer
                                         ) {
                                             Text(
-                                                text = "LLM pending",
+                                                text = "AI analysis not run yet",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -278,7 +285,10 @@ fun DetectionDetailSheet(
                                             color = verdictColor
                                         )
                                         Text(
-                                            text = "$fpPercent% confidence",
+                                            // fpScore is the false-positive likelihood, not
+                                            // confidence in the verdict above ("Likely genuine
+                                            // threat - 0% confidence" was this number mislabelled).
+                                            text = com.flockyou.ai.EnrichmentStatus.fpLikelihoodText(detection.fpScore!!),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = verdictColor.copy(alpha = 0.8f)
                                         )

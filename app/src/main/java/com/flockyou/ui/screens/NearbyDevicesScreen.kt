@@ -1739,10 +1739,12 @@ private fun SatelliteStatusContent(
                 }
             }
             
-            items(
+            // Two anomalies of one type can share a millisecond timestamp, and a duplicate
+            // LazyColumn key crashes the list: include the position in the key.
+            itemsIndexed(
                 items = satelliteAnomalies.take(20),
-                key = { "${it.type}-${it.timestamp}" }
-            ) { anomaly ->
+                key = { index, anomaly -> "sat-${anomaly.type}-${anomaly.timestamp}-$index" }
+            ) { _, anomaly ->
                 SatelliteAnomalyListCard(anomaly = anomaly, dateFormat = dateFormat)
             }
         }

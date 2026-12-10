@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.SecuritySettings
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.privilege.PrivilegeModeDetector
@@ -435,6 +436,12 @@ class MainActivity : FragmentActivity() {
 
 /** Navigate without stacking a duplicate when the button is tapped twice. */
 private fun androidx.navigation.NavController.navigateSingleTop(route: String) {
+    // Routes of features this build compiles out are not registered in the NavHost;
+    // navigating to one would throw IllegalArgumentException.
+    if (!OemFeatureFlags.isRouteEnabled(route)) {
+        Log.w("AppNavigation", "Route '$route' is disabled in this build")
+        return
+    }
     navigate(route) { launchSingleTop = true }
 }
 
@@ -468,6 +475,7 @@ fun AppNavigation(
                 // Small delay to ensure navigation is ready
                 kotlinx.coroutines.delay(100)
                 try {
+                    if (!OemFeatureFlags.isRouteEnabled(pendingRoute)) return@LaunchedEffect
                     navController.navigate(pendingRoute) {
                         // Clear back stack to route for clean screenshots
                         popUpTo("main") { inclusive = pendingRoute == "main" }
@@ -496,7 +504,7 @@ fun AppNavigation(
                 onNavigateToActiveProbes = { navController.navigateSingleTop("active_probes") }
             )
         }
-        composable("map") {
+        if (OemFeatureFlags.MAP_ENABLED) composable("map") {
             MapScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
@@ -549,7 +557,7 @@ fun AppNavigation(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
-        composable("nuke_settings") {
+        if (OemFeatureFlags.NUKE_ENABLED) composable("nuke_settings") {
             NukeSettingsScreen(
                 nukeSettingsRepository = nukeSettingsRepository,
                 appLockManager = appLockManager,
@@ -562,7 +570,7 @@ fun AppNavigation(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
-        composable("ultrasonic_detection") {
+        if (OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) composable("ultrasonic_detection") {
             UltrasonicDetectionScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
@@ -577,7 +585,7 @@ fun AppNavigation(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
-        composable("ai_settings") {
+        if (OemFeatureFlags.AI_ENABLED) composable("ai_settings") {
             AiSettingsScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )

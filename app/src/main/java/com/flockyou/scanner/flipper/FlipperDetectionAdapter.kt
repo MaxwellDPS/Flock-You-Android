@@ -210,7 +210,10 @@ class FlipperDetectionAdapter {
             serviceUuids = device.serviceUuids,
             rssi = device.rssi,
             latitude = latitude,
-            longitude = longitude
+            longitude = longitude,
+            // The Flipper reports the advertiser address type; use it instead of guessing
+            // randomisation from the address bits.
+            isRandomAddress = device.addressType != BleAddressType.PUBLIC
         )
 
         // Process for unwanted tracking (AirTag stalking detection)

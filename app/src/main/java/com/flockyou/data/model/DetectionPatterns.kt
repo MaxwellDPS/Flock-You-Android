@@ -82,7 +82,7 @@ object DetectionPatterns {
             networkType = NetworkType.APPLE_FIND_MY, stalkingRisk = StalkingRisk.HIGH
         ),
         DeviceType.TILE_TRACKER to TrackerSpecification(
-            manufacturerId = 0x00C7, manufacturerName = "Tile (Life360)",
+            manufacturerId = 0x067C, manufacturerName = "Tile (Life360)",
             models = listOf(
                 TrackerModel("Tile Pro", "400ft", "Loudest", false, "CR2032", "~1 year", "42x42x6.5mm", "12g"),
                 TrackerModel("Tile Mate", "250ft", "Medium", false, "CR1632", "~3 years", "38x38x7.2mm", "7.5g"),
@@ -369,8 +369,13 @@ object DetectionPatterns {
         // Quectel - Common LTE modem manufacturer
         MacPrefix("50:29:4D", DeviceType.FLOCK_SAFETY_CAMERA, "Quectel (LTE Modem)", 70,
             "Quectel LTE modem - commonly used in Flock cameras"),
-        MacPrefix("86:25:19", DeviceType.FLOCK_SAFETY_CAMERA, "Quectel (LTE Modem)", 70,
-            "Quectel cellular module"),
+        // "86:25:19" was listed here as Quectel. It is a locally-administered address (not an
+        // IEEE assignment); its universal form 84:25:19 is Samsung Electronics, i.e. Samsung
+        // phone hotspots / Wi-Fi Direct, which were being reported as Flock cameras. Removed.
+
+        // Flock Safety's own IEEE MA-L assignment (standards-oui.ieee.org, bundled assets/oui.csv)
+        MacPrefix("B4:1E:52", DeviceType.FLOCK_SAFETY_CAMERA, "Flock Safety", 90,
+            "Flock Safety registered OUI"),
 
         // Telit - Another common IoT/LTE modem maker
         MacPrefix("00:14:2D", DeviceType.UNKNOWN_SURVEILLANCE, "Telit (LTE Modem)", 65,
@@ -405,9 +410,11 @@ object DetectionPatterns {
         MacPrefix("00:07:F9", DeviceType.FLEET_VEHICLE, "CalAmp", 80,
             "CalAmp - vehicle tracking and fleet management"),
 
-        // Geotab - Fleet telematics
-        MacPrefix("00:1E:C0", DeviceType.FLEET_VEHICLE, "Geotab", 75,
-            "Geotab - fleet telematics device"),
+        // Listed as Geotab, but the IEEE registry assigns 00:1E:C0 to Microchip Technology
+        // (embedded Wi-Fi modules used by many products, fleet telematics among them).
+        // Kept as a fleet indicator with the correct vendor name.
+        MacPrefix("00:1E:C0", DeviceType.FLEET_VEHICLE, "Microchip Technology (Wi-Fi module)", 75,
+            "Microchip Wi-Fi module - used in fleet telematics devices and other embedded equipment"),
 
         // u-blox - GPS/cellular modules
         MacPrefix("D4:CA:6E", DeviceType.UNKNOWN_SURVEILLANCE, "u-blox", 60,
@@ -924,7 +931,7 @@ object DetectionPatterns {
                 return DeviceType.AIRTAG
             }
         }
-        if (manufacturerData.containsKey(0x00C7)) return DeviceType.TILE_TRACKER
+        if (manufacturerData.containsKey(0x067C)) return DeviceType.TILE_TRACKER
         if (manufacturerData.containsKey(0x0075)) return DeviceType.SAMSUNG_SMARTTAG
 
         // Check service UUIDs
@@ -2297,7 +2304,7 @@ object DetectionPatterns {
             manufacturer = "Flock Safety",
             wifiPatterns = listOf("(?i)^flock.*", "(?i)^falcon.*", "(?i)^sparrow.*", "(?i)^condor.*"),
             blePatterns = listOf("(?i)^flock.*"),
-            macPrefixes = listOf("50:29:4D", "86:25:19"), // Quectel modems
+            macPrefixes = listOf("50:29:4D", "B4:1E:52"), // field-observed prefix, Flock Safety IEEE OUI
             capabilities = listOf(
                 "License plate capture",
                 "Vehicle fingerprint (make/model/color)",

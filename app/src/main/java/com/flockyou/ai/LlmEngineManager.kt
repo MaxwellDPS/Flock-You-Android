@@ -55,6 +55,42 @@ class LlmEngineManager @Inject constructor(
         // Timeout constants for AI operations
         private const val ANALYSIS_TIMEOUT_MS = 60_000L     // 60 seconds for detection analysis
         private const val GENERATION_TIMEOUT_MS = 45_000L   // 45 seconds for text generation
+
+        /**
+         * Explain, for the settings screen, why [active] is not what the user asked for.
+         * Returns null when the active engine matches the request (so nothing to explain).
+         *
+         * @param notes per-engine reason it could not be used, as recorded during init
+         */
+        internal fun describeFallback(
+            preference: LlmEnginePreference,
+            active: LlmEngine,
+            notes: Map<LlmEngine, String>
+        ): String? {
+            val wanted = when (preference) {
+                LlmEnginePreference.RULE_BASED -> return null
+                LlmEnginePreference.GEMINI_NANO -> listOf(LlmEngine.GEMINI_NANO)
+                LlmEnginePreference.MEDIAPIPE -> listOf(LlmEngine.MEDIAPIPE)
+                LlmEnginePreference.AUTO -> listOf(LlmEngine.GEMINI_NANO, LlmEngine.MEDIAPIPE)
+            }
+            if (preference == LlmEnginePreference.AUTO && active != LlmEngine.RULE_BASED) return null
+            if (active in wanted) return null
+
+            // Ended on rule-based: every LLM engine was tried, so explain each of them.
+            val toExplain = if (active == LlmEngine.RULE_BASED) {
+                listOf(LlmEngine.GEMINI_NANO, LlmEngine.MEDIAPIPE)
+            } else {
+                wanted
+            }
+            val reasons = toExplain.mapNotNull { engine ->
+                notes[engine]?.let { "${engine.displayName}: $it" }
+            }
+            return if (reasons.isEmpty()) {
+                "Using ${active.displayName}."
+            } else {
+                "Using ${active.displayName}. " + reasons.joinToString("; ")
+            }
+        }
     }
 
     // Current engine status
@@ -64,6 +100,26 @@ class LlmEngineManager @Inject constructor(
     // Active engine tracking
     private val _activeEngine = MutableStateFlow<LlmEngine>(LlmEngine.RULE_BASED)
     val activeEngine: StateFlow<LlmEngine> = _activeEngine.asStateFlow()
+
+    // Every change of the active engine goes through here so the process-wide
+    // "is an LLM active" flag used by the detection cards can never drift from it.
+    private var activeEngineValue: LlmEngine
+        get() = _activeEngine.value
+        set(value) {
+            _activeEngine.value = value
+            EnrichmentStatus.setLlmEngineActive(value != LlmEngine.RULE_BASED)
+        }
+
+    // Why each LLM engine is not in use (last init or inference problem), for the UI.
+    private val engineNotes = java.util.concurrent.ConcurrentHashMap<LlmEngine, String>()
+
+    private val _engineNote = MutableStateFlow<String?>(null)
+
+    /**
+     * Human-readable reason the active engine is not the one the user asked for, or the
+     * last inference failure of an LLM engine. Null when everything is as requested.
+     */
+    val engineNote: StateFlow<String?> = _engineNote.asStateFlow()
 
     // Engine health tracking
     private val engineHealth = mutableMapOf<LlmEngine, EngineHealth>()
@@ -176,7 +232,7 @@ class LlmEngineManager @Inject constructor(
         }
 
         if (finalResult != null && finalResult.success) {
-            _activeEngine.value = finalResult.engine
+            activeEngineValue = finalResult.engine
             _currentModel = finalResult.model ?: when (finalResult.engine) {
                 LlmEngine.GEMINI_NANO -> AiModel.GEMINI_NANO
                 LlmEngine.MEDIAPIPE -> AiModel.GEMMA3_1B // Default MediaPipe model
@@ -184,15 +240,17 @@ class LlmEngineManager @Inject constructor(
             }
             _engineStatus.value = EngineStatus.Ready(finalResult.engine)
             isInitialized = true
+            _engineNote.value = describeFallback(enginePreference, finalResult.engine, engineNotes)
             Log.i(TAG, "Engine manager initialized successfully with: ${finalResult.engine}, model: ${_currentModel.displayName}")
             return@withLock true
         }
 
         // Always have rule-based as final fallback
-        _activeEngine.value = LlmEngine.RULE_BASED
+        activeEngineValue = LlmEngine.RULE_BASED
         _currentModel = AiModel.RULE_BASED
         _engineStatus.value = EngineStatus.Ready(LlmEngine.RULE_BASED)
         isInitialized = true
+        _engineNote.value = describeFallback(enginePreference, LlmEngine.RULE_BASED, engineNotes)
         Log.w(TAG, "No LLM engine available, using rule-based fallback")
         return@withLock true
     }
@@ -207,12 +265,15 @@ class LlmEngineManager @Inject constructor(
         val health = engineHealth[LlmEngine.GEMINI_NANO]
         if (health != null && !health.isHealthy()) {
             Log.w(TAG, "Gemini Nano engine marked unhealthy, skipping (failures: ${health.consecutiveFailures})")
+            engineNotes[LlmEngine.GEMINI_NANO] =
+                "paused after ${health.consecutiveFailures} failures (${health.lastError ?: "unknown error"})"
             return@withContext null
         }
 
         // Check device support
         if (!geminiNanoClient.isDeviceSupported()) {
             Log.d(TAG, "Device does not support Gemini Nano")
+            engineNotes[LlmEngine.GEMINI_NANO] = "needs a Pixel 8 or newer on Android 14+"
             return@withContext null
         }
 
@@ -228,8 +289,22 @@ class LlmEngineManager @Inject constructor(
             return@withContext EngineInitResult(LlmEngine.GEMINI_NANO, true)
         }
 
-        Log.w(TAG, "Gemini Nano initialization failed")
-        recordFailure(LlmEngine.GEMINI_NANO, "Initialization failed")
+        val nanoStatus = geminiNanoClient.getStatus()
+        Log.w(TAG, "Gemini Nano initialization failed: $nanoStatus")
+        val reason = when {
+            geminiNanoClient.isFeatureUnavailable() -> "not available on this device"
+            nanoStatus is GeminiNanoStatus.NeedsDownload -> "model not downloaded yet"
+            nanoStatus is GeminiNanoStatus.Downloading -> "model is still downloading"
+            nanoStatus is GeminiNanoStatus.NotSupported -> "not available on this device"
+            else -> geminiNanoClient.getLastError() ?: "initialization failed"
+        }
+        // Only a real error counts against the engine's health. "Not on this device" and
+        // "not downloaded yet" are states, and counting them paused the engine for five
+        // minutes right when the user finished the download.
+        if (nanoStatus is GeminiNanoStatus.Error) {
+            recordFailure(LlmEngine.GEMINI_NANO, reason)
+        }
+        engineNotes[LlmEngine.GEMINI_NANO] = reason
         null
     }
 
@@ -246,6 +321,8 @@ class LlmEngineManager @Inject constructor(
         val health = engineHealth[LlmEngine.MEDIAPIPE]
         if (health != null && !health.isHealthy()) {
             Log.w(TAG, "MediaPipe engine marked unhealthy, skipping (failures: ${health.consecutiveFailures})")
+            engineNotes[LlmEngine.MEDIAPIPE] =
+                "paused after ${health.consecutiveFailures} failures (${health.lastError ?: "unknown error"})"
             return@withContext null
         }
 
@@ -279,8 +356,11 @@ class LlmEngineManager @Inject constructor(
         }
 
         if (attemptedLoad) {
-            recordFailure(LlmEngine.MEDIAPIPE, "Model file present but failed to load")
+            val loadError = (mediaPipeLlmClient.getStatus() as? MediaPipeLlmStatus.Error)?.message
+            recordFailure(LlmEngine.MEDIAPIPE, loadError ?: "Model file present but failed to load")
+            engineNotes[LlmEngine.MEDIAPIPE] = "model failed to load" + (loadError?.let { " ($it)" } ?: "")
         } else {
+            engineNotes[LlmEngine.MEDIAPIPE] = "no model downloaded"
             // Nothing downloaded yet. That is not an engine fault: counting it as one
             // marked MediaPipe "unhealthy" and made the init that runs right after the
             // user downloads a model skip it for the next five minutes.
@@ -353,21 +433,46 @@ class LlmEngineManager @Inject constructor(
         // Honour an explicit Rule-Based choice: never upgrade away from it.
         if (ruleBasedOnly) return
 
+        // The active engine went away (AICore withdrew the feature, the model was
+        // unloaded): stop reporting it as active. The upgrade rules below then pick
+        // whatever is still ready.
+        if (currentActive != LlmEngine.RULE_BASED && !isEngineReady(currentActive)) {
+            val replacement = when {
+                geminiReady -> LlmEngine.GEMINI_NANO
+                mediaPipeReady -> LlmEngine.MEDIAPIPE
+                else -> LlmEngine.RULE_BASED
+            }
+            Log.w(TAG, "Active engine $currentActive is no longer ready, switching to $replacement")
+            activeEngineValue = replacement
+            _currentModel = when (replacement) {
+                LlmEngine.GEMINI_NANO -> AiModel.GEMINI_NANO
+                LlmEngine.MEDIAPIPE -> if (_currentModel.modelFormat == ModelFormat.TASK) _currentModel else AiModel.GEMMA3_1B
+                LlmEngine.RULE_BASED -> AiModel.RULE_BASED
+            }
+            _engineStatus.value = EngineStatus.Ready(replacement)
+            _engineNote.value = "${currentActive.displayName} stopped being available" +
+                (engineNotes[currentActive]?.let { " ($it)" } ?: "") +
+                ". Using ${replacement.displayName}."
+            return
+        }
+
         // Upgrade to better engine if available
         when {
             geminiReady && currentActive != LlmEngine.GEMINI_NANO -> {
                 Log.i(TAG, "Upgrading active engine from $currentActive to GEMINI_NANO")
-                _activeEngine.value = LlmEngine.GEMINI_NANO
+                activeEngineValue = LlmEngine.GEMINI_NANO
                 _currentModel = AiModel.GEMINI_NANO
                 _engineStatus.value = EngineStatus.Ready(LlmEngine.GEMINI_NANO)
+                _engineNote.value = null
             }
             mediaPipeReady && currentActive == LlmEngine.RULE_BASED -> {
                 Log.i(TAG, "Upgrading active engine from RULE_BASED to MEDIAPIPE")
-                _activeEngine.value = LlmEngine.MEDIAPIPE
+                activeEngineValue = LlmEngine.MEDIAPIPE
                 if (_currentModel == AiModel.RULE_BASED) {
                     _currentModel = AiModel.GEMMA3_1B
                 }
                 _engineStatus.value = EngineStatus.Ready(LlmEngine.MEDIAPIPE)
+                _engineNote.value = null
             }
         }
     }
@@ -427,7 +532,7 @@ class LlmEngineManager @Inject constructor(
                             // Update active engine if fallback succeeded with a better engine
                             if (engine != LlmEngine.RULE_BASED && engine != currentEngine) {
                                 Log.i(TAG, "Updating active engine to $engine after successful fallback")
-                                _activeEngine.value = engine
+                                activeEngineValue = engine
                             }
                             break
                         }
@@ -662,6 +767,10 @@ class LlmEngineManager @Inject constructor(
             health.consecutiveFailures = 0
             health.lastSuccessTime = System.currentTimeMillis()
         }
+        // The engine works again: drop its stale failure note.
+        if (engineNotes.remove(engine) != null && activeEngineValue == engine) {
+            _engineNote.value = null
+        }
     }
 
     /**
@@ -673,6 +782,14 @@ class LlmEngineManager @Inject constructor(
             health.lastFailureTime = System.currentTimeMillis()
             health.lastError = error
             Log.w(TAG, "Engine $engine failure #${health.consecutiveFailures}: $error")
+        }
+        if (engine != LlmEngine.RULE_BASED) {
+            engineNotes[engine] = error
+            // Surface runtime failures too: the result the user just got came from a
+            // fallback, and the settings screen should say why.
+            if (isInitialized) {
+                _engineNote.value = "${engine.displayName} failed: $error"
+            }
         }
     }
 
@@ -697,7 +814,19 @@ class LlmEngineManager @Inject constructor(
      */
     suspend fun resetEngineHealth(engine: LlmEngine) = healthMutex.withLock {
         engineHealth[engine] = EngineHealth()
+        engineNotes.remove(engine)
         Log.i(TAG, "Reset health for engine: $engine")
+    }
+
+    /**
+     * Forget every recorded failure so the next [initialize] tries all engines again.
+     * Backs the "Retry AI engine" action in AI settings.
+     */
+    suspend fun resetAllEngineHealth() = healthMutex.withLock {
+        LlmEngine.entries.forEach { engineHealth[it] = EngineHealth() }
+        engineNotes.clear()
+        _engineNote.value = null
+        Log.i(TAG, "Reset health for all engines")
     }
 
     /**
@@ -709,10 +838,12 @@ class LlmEngineManager @Inject constructor(
     suspend fun unloadLlmEngines() {
         geminiNanoClient.cleanup()
         mediaPipeLlmClient.cleanup()
-        _activeEngine.value = LlmEngine.RULE_BASED
+        activeEngineValue = LlmEngine.RULE_BASED
         _currentModel = AiModel.RULE_BASED
         isInitialized = true
         _engineStatus.value = EngineStatus.Ready(LlmEngine.RULE_BASED)
+        // Rule-based is what the user asked for here, so there is no fallback to explain
+        _engineNote.value = null
         Log.i(TAG, "LLM engines unloaded; using rule-based analysis")
     }
 
@@ -724,7 +855,7 @@ class LlmEngineManager @Inject constructor(
         mediaPipeLlmClient.cleanup()
         isInitialized = false
         _engineStatus.value = EngineStatus.NotInitialized
-        _activeEngine.value = LlmEngine.RULE_BASED
+        activeEngineValue = LlmEngine.RULE_BASED
         _currentModel = AiModel.RULE_BASED
     }
 
@@ -736,7 +867,7 @@ class LlmEngineManager @Inject constructor(
         mediaPipeLlmClient.cleanupSync()
         isInitialized = false
         _engineStatus.value = EngineStatus.NotInitialized
-        _activeEngine.value = LlmEngine.RULE_BASED
+        activeEngineValue = LlmEngine.RULE_BASED
         _currentModel = AiModel.RULE_BASED
     }
 }

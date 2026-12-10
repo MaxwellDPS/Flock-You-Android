@@ -232,6 +232,19 @@ class SatelliteDetectionHandler @Inject constructor(
         private const val TAG = "SatelliteDetectionHandler"
 
         /**
+         * True when [detection] is the stored detection for a satellite anomaly of
+         * [anomalyType]. Every satellite detection records the anomaly type in `rawData`
+         * (see buildRawData), which survives re-sightings; the detection timestamp does not
+         * (a re-seen anomaly updates the existing row), so matching on time alone misses.
+         * Used by the UI's "hide false positives" filter for satellite anomalies.
+         */
+        fun detectionMatchesAnomalyType(detection: Detection, anomalyType: SatelliteAnomalyType): Boolean {
+            if (detection.protocol != DetectionProtocol.SATELLITE) return false
+            val raw = detection.rawData ?: return false
+            return Regex("\\banomalyType\\W{1,4}${Regex.escape(anomalyType.name)}\\b").containsMatchIn(raw)
+        }
+
+        /**
          * == Rate Limiting / Cooldown Architecture ==
          *
          * Satellite detection events are rate-limited at multiple levels:

@@ -148,6 +148,13 @@ object ScanningServiceIpc {
     const val MSG_CLEAR_EPHEMERAL_DETECTIONS = 16
     // Client -> service: request enriched detector data for one detection (KEY_DETECTION_ID)
     const val MSG_REQUEST_ENRICHED_DATA = 17
+    // Client -> service: replace one in-memory detection (KEY_DETECTION_JSON)
+    const val MSG_UPDATE_EPHEMERAL_DETECTION = 18
+    // Client -> service: delete one in-memory detection (KEY_DETECTION_ID)
+    const val MSG_DELETE_EPHEMERAL_DETECTION = 19
+    // Client -> service: learn the signature of a stored detection (KEY_DETECTION_ID)
+    const val MSG_LEARN_DEVICE_SIGNATURE = 20
+    const val KEY_DETECTION_JSON = "detection_json"
     // Service -> client: in-memory detections (ephemeral mode / database unavailable)
     const val MSG_EPHEMERAL_DETECTIONS = 136
     // Service -> client: reply to MSG_REQUEST_ENRICHED_DATA
@@ -1022,6 +1029,40 @@ class ScanningServiceConnection(private val context: Context) {
         }
         // Also clear local state immediately for responsive UI
         _ephemeralDetections.update { emptyList() }
+    }
+
+    /** Replace one service-side in-memory detection (review / false-positive / note edits). */
+    fun updateEphemeralDetection(detection: com.flockyou.data.model.Detection) {
+        val sent = sendDetectionCommand(ScanningServiceIpc.MSG_UPDATE_EPHEMERAL_DETECTION) {
+            putString(ScanningServiceIpc.KEY_DETECTION_JSON, ScanningServiceIpc.gson.toJson(detection))
+        }
+        if (sent) _ephemeralDetections.update { list -> list.map { if (it.id == detection.id) detection else it } }
+    }
+
+    /** Delete one service-side in-memory detection. */
+    fun deleteEphemeralDetection(id: String) {
+        val sent = sendDetectionCommand(ScanningServiceIpc.MSG_DELETE_EPHEMERAL_DETECTION) {
+            putString(ScanningServiceIpc.KEY_DETECTION_ID, id)
+        }
+        if (sent) _ephemeralDetections.update { list -> list.filterNot { it.id == id } }
+    }
+
+    /** Ask the service to learn the signature of a detection so the device is flagged again. */
+    fun learnDeviceSignature(detectionId: String): Boolean =
+        sendDetectionCommand(ScanningServiceIpc.MSG_LEARN_DEVICE_SIGNATURE) {
+            putString(ScanningServiceIpc.KEY_DETECTION_ID, detectionId)
+        }
+
+    private fun sendDetectionCommand(what: Int, fill: Bundle.() -> Unit): Boolean {
+        val messenger = serviceMessenger ?: return false
+        return try {
+            messenger.send(Message.obtain(null, what).apply { data = Bundle().apply(fill) })
+            true
+        } catch (e: Exception) {
+            // RemoteException, or TransactionTooLargeException for an oversized detection
+            Log.e(tag, "Failed to send detection command $what", e)
+            false
+        }
     }
 
     /**

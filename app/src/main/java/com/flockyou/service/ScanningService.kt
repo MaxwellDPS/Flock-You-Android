@@ -177,6 +177,10 @@ class ScanningService : Service() {
     @Inject
     lateinit var threadingMonitor: com.flockyou.monitoring.ScannerThreadingMonitor
 
+    /** Privilege-dependent scan parameters and the WiFi throttle bypass (system/OEM builds). */
+    @Inject
+    lateinit var scannerModeHelper: com.flockyou.scanner.ScannerModeHelper
+
     // ==================== Detection Handler System ====================
     //
     // These handlers implement the standardized DetectionHandler interface for
@@ -271,10 +275,11 @@ class ScanningService : Service() {
 
     // WiFi
     private lateinit var wifiManager: WifiManager
-    private var wifiScanReceiver: BroadcastReceiver? = null
+    // WiFi scan requests, pacing and receiver live in WifiScanController.kt
+    private lateinit var wifiScanController: WifiScanController
 
-    // Location
-    private lateinit var fusedLocationClient: FusedLocationProviderClient
+    // Location (update registration lives in LocationUpdatesController.kt)
+    private lateinit var locationUpdates: LocationUpdatesController
     internal var currentLocation: Location? = null
 
     // Vibration
@@ -284,11 +289,12 @@ class ScanningService : Service() {
     private var scanJob: Job? = null
 
     // Settings collector jobs (for proper lifecycle management)
-    private var broadcastSettingsJob: Job? = null
-    private var privacySettingsJob: Job? = null
-    private var scanSettingsJob: Job? = null
-    private var notificationSettingsJob: Job? = null
-    private var detectionSettingsJob: Job? = null
+    // internal: installed by ServiceSettingsCollectors.kt
+    internal var broadcastSettingsJob: Job? = null
+    internal var privacySettingsJob: Job? = null
+    internal var scanSettingsJob: Job? = null
+    internal var notificationSettingsJob: Job? = null
+    internal var detectionSettingsJob: Job? = null
 
     // Location update jobs (for proper lifecycle management)
     internal var cellularLocationJob: Job? = null
@@ -521,16 +527,18 @@ class ScanningService : Service() {
                         val previous = currentSettings.value
                         // Only overwrite the fields the client actually sent; everything else
                         // (timeouts, cooldown, aggressive mode) keeps its current value.
+                        // Values are clamped to the same ranges ScanSettingsRepository
+                        // enforces: an unchecked 0 here would spin the scan loop.
                         currentSettings.update { cfg ->
                             cfg.copy(
                                 wifiScanInterval = if (data.containsKey(ScanningServiceIpc.KEY_WIFI_INTERVAL))
-                                    data.getInt(ScanningServiceIpc.KEY_WIFI_INTERVAL) * 1000L else cfg.wifiScanInterval,
+                                    data.getInt(ScanningServiceIpc.KEY_WIFI_INTERVAL).coerceIn(20, 120) * 1000L else cfg.wifiScanInterval,
                                 bleScanDuration = if (data.containsKey(ScanningServiceIpc.KEY_BLE_DURATION))
-                                    data.getInt(ScanningServiceIpc.KEY_BLE_DURATION) * 1000L else cfg.bleScanDuration,
+                                    data.getInt(ScanningServiceIpc.KEY_BLE_DURATION).coerceIn(5, 30) * 1000L else cfg.bleScanDuration,
                                 inactiveTimeout = if (data.containsKey(ScanningServiceIpc.KEY_INACTIVE_TIMEOUT))
-                                    data.getInt(ScanningServiceIpc.KEY_INACTIVE_TIMEOUT) * 1000L else cfg.inactiveTimeout,
+                                    data.getInt(ScanningServiceIpc.KEY_INACTIVE_TIMEOUT).coerceIn(30, 300) * 1000L else cfg.inactiveTimeout,
                                 seenDeviceTimeout = if (data.containsKey(ScanningServiceIpc.KEY_SEEN_DEVICE_TIMEOUT))
-                                    data.getInt(ScanningServiceIpc.KEY_SEEN_DEVICE_TIMEOUT) * 60 * 1000L else cfg.seenDeviceTimeout,
+                                    data.getInt(ScanningServiceIpc.KEY_SEEN_DEVICE_TIMEOUT).coerceIn(1, 30) * 60 * 1000L else cfg.seenDeviceTimeout,
                                 enableBle = data.getBoolean(ScanningServiceIpc.KEY_ENABLE_BLE, cfg.enableBle),
                                 enableWifi = data.getBoolean(ScanningServiceIpc.KEY_ENABLE_WIFI, cfg.enableWifi),
                                 enableCellular = data.getBoolean(ScanningServiceIpc.KEY_ENABLE_CELLULAR, cfg.enableCellular),
@@ -563,7 +571,9 @@ class ScanningService : Service() {
                     ScanningServiceIpc.MSG_REQUEST_BOOST_STATUS -> {
                         broadcastBoostStatus()
                     }
-                    else -> super.handleMessage(msg)
+                    // Per-detection commands (ephemeral update/delete, learn signature):
+                    // ScanningServiceIpcExtras.kt
+                    else -> if (!handleDetectionIpcMessage(msg)) super.handleMessage(msg)
                 }
             } catch (e: Exception) {
                 // Log the error but don't let it crash the handler thread
@@ -589,9 +599,26 @@ class ScanningService : Service() {
 
         // Initialize WiFi
         wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        wifiScanController = WifiScanController(
+            service = this,
+            wifiManager = wifiManager,
+            scannerModeHelper = scannerModeHelper,
+            isEnabled = { currentSettings.value.enableWifi },
+            configuredIntervalMs = {
+                val multiplier = if (isBoostModeActive) 0.6f else getBatteryMultipliers().first
+                (currentSettings.value.wifiScanInterval * multiplier).toLong()
+            },
+            onResultsAvailable = { processWifiScanResults() }
+        )
 
         // Initialize Location
-        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
+        locationUpdates = LocationUpdatesController(
+            context = applicationContext,
+            hasPermission = { hasLocationPermissions() },
+            onLocation = { onLocationUpdated(it) },
+            onStatus = { locationStatus.value = it },
+            onError = { logError("Location", -1, it, recoverable = true) }
+        )
 
         // Initialize Vibrator
         vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -751,7 +778,6 @@ class ScanningService : Service() {
         releaseWakeLock()
 
         stopScanning()
-        stopPlatformLocationUpdates()
         cellularMonitor?.destroy()
         cellularMonitor = null
         satelliteMonitor?.stopMonitoring()
@@ -900,146 +926,12 @@ class ScanningService : Service() {
         // unusable the first failed write flips this back and we fall back to in-memory storage.
         isDatabaseAvailable.value = true
 
-        // Cancel any collectors left over from a previous run before launching new ones
-        broadcastSettingsJob?.cancel()
-        privacySettingsJob?.cancel()
-        scanSettingsJob?.cancel()
-        notificationSettingsJob?.cancel()
-        detectionSettingsJob?.cancel()
         scanJob?.cancel()
 
-        // Collect broadcast settings
-        broadcastSettingsJob = serviceScope.launch {
-            broadcastSettingsRepository.settings.collect { settings ->
-                currentBroadcastSettings = settings
-            }
-        }
-
-        // Collect privacy settings for ephemeral mode, location-optional storage, and ultrasonic opt-in
-        privacySettingsJob = serviceScope.launch {
-            var isFirstEmission = true
-            privacySettingsRepository.settings.collect { settings ->
-                val previousSettings = currentPrivacySettings
-                currentPrivacySettings = settings
-
-                // Clear ephemeral data on service (re)start and whenever the mode is toggled.
-                // Not on every emission: any unrelated privacy-setting change used to wipe the
-                // whole in-memory detection list.
-                val ephemeralToggled = settings.ephemeralModeEnabled != previousSettings.ephemeralModeEnabled
-                if ((isFirstEmission && settings.ephemeralModeEnabled) || (!isFirstEmission && ephemeralToggled)) {
-                    ephemeralRepository.clearAll()
-                    enrichedDataCache.clear() // Also clear enriched data for privacy
-                    Log.d(TAG, "Ephemeral mode ${if (settings.ephemeralModeEnabled) "active - in-memory storage only" else "disabled - in-memory data cleared"}")
-                    broadcastEphemeralDetections(force = true)
-                }
-
-                // Update cellular monitor ephemeral mode
-                cellularMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
-
-                // Handle ultrasonic detection opt-in/opt-out changes
-                // On first emission, start if enabled (handles service restart with ultrasonic already enabled)
-                // On subsequent emissions, only react to actual changes
-                val shouldStart = settings.ultrasonicDetectionEnabled && settings.ultrasonicConsentAcknowledged
-                val settingChanged = settings.ultrasonicDetectionEnabled != previousSettings.ultrasonicDetectionEnabled
-
-                if (isFirstEmission && shouldStart) {
-                    Log.i(TAG, "Ultrasonic detection enabled on startup - starting monitoring")
-                    updateForegroundServiceType(includeMicrophone = true)
-                    startUltrasonicDetection()
-                } else if (!isFirstEmission && settingChanged) {
-                    if (shouldStart) {
-                        Log.i(TAG, "Ultrasonic detection enabled by user - starting monitoring")
-                        updateForegroundServiceType(includeMicrophone = true)
-                        startUltrasonicDetection()
-                    } else {
-                        Log.i(TAG, "Ultrasonic detection disabled by user - stopping monitoring")
-                        stopUltrasonicDetection()
-                        updateForegroundServiceType(includeMicrophone = false)
-                    }
-                }
-
-                isFirstEmission = false
-            }
-        }
-
-        // Collect scan settings and update detector timings
-        scanSettingsJob = serviceScope.launch {
-            scanSettingsRepository.settings.collect { settings ->
-                Log.d(TAG, "Scan settings updated - applying to detectors")
-
-                // Store current settings for battery-adaptive calculations
-                currentScanSettings = settings
-
-                // Update ultrasonic detector timing
-                ultrasonicDetector?.updateScanTiming(
-                    intervalSeconds = settings.ultrasonicScanIntervalSeconds,
-                    durationSeconds = settings.ultrasonicScanDurationSeconds
-                )
-
-                // Update GNSS satellite monitor timing
-                gnssSatelliteMonitor?.updateScanTiming(settings.gnssScanIntervalSeconds)
-
-                // Update satellite monitor timing
-                satelliteMonitor?.updateScanTiming(settings.satelliteScanIntervalSeconds)
-
-                // Update cellular monitor timing
-                cellularMonitor?.updateScanTiming(settings.cellularScanIntervalSeconds)
-
-                // Update WiFi/BLE scan config (these are used by the scan loop)
-                // copy() rather than a fresh ScanConfig so fields ScanSettings does not carry
-                // (enableCellular, bleCooldown, aggressiveBleMode) are not reset to defaults.
-                currentSettings.update { cfg ->
-                    cfg.copy(
-                        wifiScanInterval = settings.wifiScanIntervalSeconds * 1000L,
-                        bleScanDuration = settings.bleScanDurationSeconds * 1000L,
-                        inactiveTimeout = settings.inactiveTimeoutSeconds * 1000L,
-                        seenDeviceTimeout = settings.seenDeviceTimeoutMinutes * 60 * 1000L,
-                        enableBle = settings.enableBleScanning,
-                        enableWifi = settings.enableWifiScanning,
-                        trackSeenDevices = settings.trackSeenDevices
-                    )
-                }
-
-                // Recalculate effective battery mode when settings change
-                updateEffectiveBatteryMode()
-            }
-        }
-
-        // Collect notification settings for emergency popup feature
-        notificationSettingsJob = serviceScope.launch {
-            notificationSettingsRepository.settings.collect { settings ->
-                currentNotificationSettings = settings
-                Log.d(TAG, "Notification settings updated - emergency popup: ${settings.emergencyPopupEnabled}")
-            }
-        }
-
-        // Collect detection settings for RF anomaly and tracking thresholds
-        detectionSettingsJob = serviceScope.launch {
-            var isFirstEmission = true
-            detectionSettingsRepository.settings.collect { settings ->
-                val previous = currentDetectionSettings
-                currentDetectionSettings = settings
-
-                // RF and GNSS monitoring are gated on these settings, so they can only be
-                // started once the settings have loaded (starting them synchronously in
-                // startScanning() only ever saw the defaults, where both are off), and must
-                // follow later toggles.
-                if (isFirstEmission || previous.enableRfDetection != settings.enableRfDetection) {
-                    stopRfSignalAnalysis()
-                    if (settings.enableRfDetection) startRfSignalAnalysis()
-                }
-                if (isFirstEmission || previous.enableGnssDetection != settings.enableGnssDetection) {
-                    stopGnssMonitoring()
-                    startGnssMonitoring() // sets Disabled status itself when off
-                }
-                isFirstEmission = false
-                // Update RF signal analyzer with hidden network anomaly setting
-                rfSignalAnalyzer?.enableHiddenNetworkRfAnomaly = settings.enableHiddenNetworkRfAnomaly
-                // Update rogue WiFi monitor with tracking distance threshold
-                rogueWifiMonitor?.minTrackingDistanceMeters = settings.wifiThresholds.minTrackingDistanceMeters
-                Log.d(TAG, "Detection settings updated - hidden network RF anomaly: ${settings.enableHiddenNetworkRfAnomaly}, min tracking distance: ${settings.wifiThresholds.minTrackingDistanceMeters}m")
-            }
-        }
+        // Install the broadcast / privacy / scan / notification / detection settings
+        // collectors (ServiceSettingsCollectors.kt). They also start the subsystems that are
+        // gated on settings: ultrasonic, RF and GNSS.
+        startSettingsCollectors()
 
         // Register screen lock receiver for auto-purge feature (Priority 5)
         try {
@@ -1076,13 +968,12 @@ class ScanningService : Service() {
         broadcastScanningStarted()
         broadcastSubsystemStatus()
 
-        // Get initial location
-        updateLocation()
+        // Register the location update request (cached fix is only the first value)
+        locationUpdates.ensureStarted()
 
-        // Register WiFi scan receiver
-        if (config.enableWifi) {
-            registerWifiReceiver()
-        }
+        // WiFi scanning runs on its own loop so the configured interval is honoured whether
+        // or not BLE scanning is enabled; it also applies the privileged throttle bypass.
+        wifiScanController.start()
 
         // Start cellular monitoring
         if (config.enableCellular) {
@@ -1126,7 +1017,10 @@ class ScanningService : Service() {
 
         // Warm up the LLM engine in the background for faster FP analysis
         // This is non-blocking and failures are logged but don't crash the service
-        warmUpLlmEngine()
+        // Skipped entirely on builds with the AI feature compiled out
+        if (com.flockyou.config.OemFeatureFlags.AI_ENABLED) {
+            warmUpLlmEngine()
+        }
 
         // Start heartbeat monitoring - sends periodic heartbeats to watchdog
         ServiceRestartReceiver.scheduleHeartbeat(this)
@@ -1158,13 +1052,24 @@ class ScanningService : Service() {
                 val effectiveDurationMultiplier = boostMultiplier * batteryDurationMultiplier
                 val effectiveIntervalMultiplier = if (isBoostModeActive) boostMultiplier else batteryIntervalMultiplier
 
+                // Privileged (system/OEM) builds are not subject to the BLE duty-cycle the
+                // burst pattern works around: scan longer with a minimal gap. Only ever
+                // lengthens the scan / shortens the gap, so detection coverage never drops.
+                val continuousBle = scannerModeHelper.privilegeMode.hasContinuousBleScan
+                val baseBleScanDuration = if (continuousBle) {
+                    maxOf(scanConfig.bleScanDuration, scannerModeHelper.getRecommendedBleScanDuration())
+                } else scanConfig.bleScanDuration
+                val baseBleCooldown = if (continuousBle) {
+                    minOf(scanConfig.bleCooldown, scannerModeHelper.getRecommendedBleCooldown())
+                } else scanConfig.bleCooldown
+
                 // Apply multipliers to BLE scan duration
-                val effectiveBleScanDuration = (scanConfig.bleScanDuration * effectiveDurationMultiplier).toLong()
+                val effectiveBleScanDuration = (baseBleScanDuration * effectiveDurationMultiplier).toLong()
                     .coerceAtLeast(5_000L) // Minimum 5 seconds
 
                 // Apply multipliers to BLE cooldown
-                val effectiveBleCooldown = (scanConfig.bleCooldown * effectiveIntervalMultiplier).toLong()
-                    .coerceAtLeast(2_000L) // Minimum 2 seconds
+                val effectiveBleCooldown = (baseBleCooldown * effectiveIntervalMultiplier).toLong()
+                    .coerceAtLeast(if (continuousBle) 1_000L else 2_000L)
 
                 if (isBoostModeActive) {
                     Log.d(TAG, "Boost mode active - using ${effectiveBleScanDuration}ms scan, ${effectiveBleCooldown}ms cooldown")
@@ -1216,19 +1121,11 @@ class ScanningService : Service() {
                         delay(wifiInterval)
                     }
 
-                    // === WiFi SCAN ===
-                    if (scanConfig.enableWifi) {
-                        try {
-                            startWifiScan()
-                        } catch (e: Exception) {
-                            Log.e(TAG, "WiFi scan error", e)
-                            logError("WiFi", -1, "Scan error: ${e.message}", recoverable = true)
-                        }
-                    }
+                    // WiFi scans are requested by wifiScanController on its own loop.
 
-                    // Update location
+                    // Keep the location update request registered (no-op when it already is)
                     try {
-                        updateLocation()
+                        locationUpdates.ensureStarted()
                     } catch (e: Exception) {
                         Log.e(TAG, "Location update error", e)
                     }
@@ -1300,21 +1197,14 @@ class ScanningService : Service() {
         broadcastScanningStopped()
 
         // Cancel settings collector jobs
-        broadcastSettingsJob?.cancel()
-        broadcastSettingsJob = null
-        privacySettingsJob?.cancel()
-        privacySettingsJob = null
-        scanSettingsJob?.cancel()
-        scanSettingsJob = null
-        notificationSettingsJob?.cancel()
-        notificationSettingsJob = null
-        detectionSettingsJob?.cancel()
-        detectionSettingsJob = null
+        stopSettingsCollectors()
 
         scanJob?.cancel()
         scanJob = null
         stopBleScan()
-        unregisterWifiReceiver()
+        // Also restores the system WiFi scan throttle if the privileged bypass changed it
+        wifiScanController.stop()
+        locationUpdates.stop()
         stopCellularMonitoring()
         stopShannonDiagMonitoring()
         stopSatelliteMonitoring()
@@ -1736,133 +1626,7 @@ class ScanningService : Service() {
 
     // ==================== WiFi Scanning ====================
 
-    // WiFi scan optimization: track last successful scan to avoid wasted API calls
-    private var lastSuccessfulWifiScanTime: Long = 0L
-    private var wifiScanAttemptsSinceSuccess: Int = 0
-
-    private val MIN_WIFI_SCAN_INTERVAL_MS = 20_000L
-    private val MAX_WIFI_SCAN_INTERVAL_MS = 120_000L
-
-    @SuppressLint("MissingPermission")
-    private fun startWifiScan() {
-        if (!hasLocationPermissions()) {
-            wifiStatus.value = SubsystemStatus.PermissionDenied("ACCESS_FINE_LOCATION")
-            Log.w(TAG, "Missing location permissions for WiFi scan")
-            return
-        }
-
-        if (!wifiManager.isWifiEnabled) {
-            wifiStatus.value = SubsystemStatus.Disabled
-            Log.w(TAG, "WiFi is disabled")
-            return
-        }
-
-        // Optimization: Skip scan if we're within the throttle window
-        val now = System.currentTimeMillis()
-        val timeSinceLastScan = now - lastSuccessfulWifiScanTime
-
-        val adaptiveInterval = if (wifiScanAttemptsSinceSuccess > 0) {
-            (MIN_WIFI_SCAN_INTERVAL_MS * (1 shl wifiScanAttemptsSinceSuccess.coerceAtMost(3)))
-                .coerceAtMost(MAX_WIFI_SCAN_INTERVAL_MS)
-        } else {
-            MIN_WIFI_SCAN_INTERVAL_MS
-        }
-
-        if (timeSinceLastScan < adaptiveInterval) {
-            val remainingMs = adaptiveInterval - timeSinceLastScan
-            Log.d(TAG, "WiFi scan skipped (throttle optimization): ${remainingMs}ms until next allowed scan")
-            return
-        }
-
-        // Update total scan attempts
-        scanStats.value = scanStats.value.copy(
-            totalWifiScans = scanStats.value.totalWifiScans + 1
-        )
-        broadcastScanStats()
-
-        try {
-            @Suppress("DEPRECATION")
-            val started = wifiManager.startScan()
-            if (started) {
-                wifiStatus.value = SubsystemStatus.Active
-                Log.d(TAG, "WiFi scan started (attempt ${wifiScanAttemptsSinceSuccess + 1})")
-            } else {
-                wifiScanAttemptsSinceSuccess++
-                Log.d(TAG, "WiFi scan request rejected (throttled, backoff level: $wifiScanAttemptsSinceSuccess)")
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to start WiFi scan", e)
-            wifiStatus.value = SubsystemStatus.Error(-1, e.message ?: "Unknown error")
-            logError("WiFi", -1, "Failed to start scan: ${e.message}", recoverable = true)
-        }
-    }
-
-    private fun registerWifiReceiver() {
-        if (wifiScanReceiver != null) return
-
-        wifiScanReceiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == WifiManager.SCAN_RESULTS_AVAILABLE_ACTION) {
-                    val success = intent.getBooleanExtra(WifiManager.EXTRA_RESULTS_UPDATED, false)
-                    if (success) {
-                        lastSuccessfulWifiScanTime = System.currentTimeMillis()
-                        wifiScanAttemptsSinceSuccess = 0
-
-                        wifiStatus.value = SubsystemStatus.Active
-                        serviceScope.launch {
-                            processWifiScanResults()
-                        }
-
-                        val stats = scanStats.value
-                        scanStats.value = stats.copy(
-                            successfulWifiScans = stats.successfulWifiScans + 1,
-                            lastWifiSuccessTime = lastSuccessfulWifiScanTime
-                        )
-                        broadcastScanStats()
-
-                        detectorCallbackImpl.onScanSuccess(DetectorHealthStatus.DETECTOR_WIFI)
-
-                        Log.d(TAG, "WiFi scan successful, backoff reset")
-                    } else {
-                        wifiScanAttemptsSinceSuccess++
-
-                        val stats = scanStats.value
-                        scanStats.value = stats.copy(
-                            throttledWifiScans = stats.throttledWifiScans + 1
-                        )
-                        broadcastScanStats()
-
-                        val lastThrottle = lastWifiThrottleLogTime
-                        val now = System.currentTimeMillis()
-                        if (lastThrottle == null || now - lastThrottle > 60000) {
-                            lastWifiThrottleLogTime = now
-                            val nextAllowedIn = MIN_WIFI_SCAN_INTERVAL_MS * (1 shl wifiScanAttemptsSinceSuccess.coerceAtMost(3))
-                            wifiStatus.value = SubsystemStatus.Error(-2, "Throttled (backoff: ${nextAllowedIn/1000}s)")
-                            logError("WiFi", -2, "WiFi scan throttled by system (next attempt in ${nextAllowedIn/1000}s)", recoverable = true)
-                        }
-                    }
-                }
-            }
-        }
-
-        val intentFilter = IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
-        registerReceiver(wifiScanReceiver, intentFilter)
-        detectorCallbackImpl.onDetectorStarted(DetectorHealthStatus.DETECTOR_WIFI)
-    }
-
-    private var lastWifiThrottleLogTime: Long? = null
-
-    private fun unregisterWifiReceiver() {
-        wifiScanReceiver?.let {
-            try {
-                unregisterReceiver(it)
-                detectorCallbackImpl.onDetectorStopped(DetectorHealthStatus.DETECTOR_WIFI)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error unregistering WiFi receiver", e)
-            }
-        }
-        wifiScanReceiver = null
-    }
+    // Scan requests, throttle-aware pacing and the results receiver: WifiScanController.kt
 
     @SuppressLint("MissingPermission")
     private suspend fun processWifiScanResults() {
@@ -2060,7 +1824,7 @@ class ScanningService : Service() {
         updateEffectiveBatteryMode()
     }
 
-    private fun updateEffectiveBatteryMode() {
+    internal fun updateEffectiveBatteryMode() {
         val effectiveMode = if (isCharging) {
             com.flockyou.data.BatteryAdaptiveMode.PERFORMANCE
         } else {
@@ -2082,92 +1846,8 @@ class ScanningService : Service() {
 
     // ==================== Location ====================
 
-    @SuppressLint("MissingPermission")
-    private fun updateLocation() {
-        if (!hasLocationPermissions()) {
-            locationStatus.value = SubsystemStatus.PermissionDenied("ACCESS_FINE_LOCATION")
-            return
-        }
-
-        // Without Google Play services (e.g. GrapheneOS without sandboxed Play) the fused
-        // provider always fails, so go straight to the platform LocationManager.
-        if (usePlatformLocation) {
-            updatePlatformLocation()
-            return
-        }
-
-        try {
-            fusedLocationClient.lastLocation
-                .addOnSuccessListener { location ->
-                    if (location != null) {
-                        onLocationUpdated(location)
-                    } else {
-                        updatePlatformLocation()
-                    }
-                }
-                .addOnFailureListener { e ->
-                    Log.w(TAG, "Fused location unavailable, using platform LocationManager: ${e.message}")
-                    usePlatformLocation = true
-                    updatePlatformLocation()
-                }
-        } catch (e: Exception) {
-            Log.w(TAG, "Fused location client failed, using platform LocationManager: ${e.message}")
-            usePlatformLocation = true
-            updatePlatformLocation()
-        }
-    }
-
-    // ---- Platform LocationManager fallback (no Google Play services) ----
-
-    @Volatile
-    private var usePlatformLocation = false
-    private var platformLocationListener: android.location.LocationListener? = null
-
-    @SuppressLint("MissingPermission")
-    private fun updatePlatformLocation() {
-        val lm = getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
-        if (lm == null) {
-            locationStatus.value = SubsystemStatus.Error(-1, "LocationManager unavailable")
-            return
-        }
-        try {
-            val providers = lm.getProviders(true)
-                .filter { it != android.location.LocationManager.PASSIVE_PROVIDER }
-            // Keep a low-rate listener registered so last-known locations stay fresh.
-            if (platformLocationListener == null && providers.isNotEmpty()) {
-                val listener = android.location.LocationListener { loc ->
-                    onLocationUpdated(loc)
-                }
-                providers.forEach { provider ->
-                    lm.requestLocationUpdates(provider, 30_000L, 25f, listener, Looper.getMainLooper())
-                }
-                platformLocationListener = listener
-            }
-            val best = (providers + android.location.LocationManager.PASSIVE_PROVIDER)
-                .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
-                .maxByOrNull { it.time }
-            if (best != null) {
-                onLocationUpdated(best)
-            } else if (currentLocation == null) {
-                locationStatus.value = SubsystemStatus.Error(-1, "No location available")
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Platform location failed", e)
-            locationStatus.value = SubsystemStatus.Error(-1, e.message ?: "Location error")
-            logError("Location", -1, "Failed to get location: ${e.message}", recoverable = true)
-        }
-    }
-
-    private fun stopPlatformLocationUpdates() {
-        val listener = platformLocationListener ?: return
-        platformLocationListener = null
-        try {
-            (getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager)
-                ?.removeUpdates(listener)
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to remove platform location updates: ${e.message}")
-        }
-    }
+    // Update registration (fused / platform LocationManager): LocationUpdatesController.kt
+    // Every fix arrives in onLocationUpdated().
 
     // ==================== Detector Health Management ====================
 
@@ -2400,42 +2080,10 @@ class ScanningService : Service() {
     }
 
     private fun restartSettingsCollectionJobs() {
-        broadcastSettingsJob?.cancel()
-        privacySettingsJob?.cancel()
-        scanSettingsJob?.cancel()
-        notificationSettingsJob?.cancel()
-        detectionSettingsJob?.cancel()
-
         try {
-            broadcastSettingsJob = serviceScope.launch {
-                broadcastSettingsRepository.settings.collect { settings ->
-                    currentBroadcastSettings = settings
-                }
-            }
-
-            privacySettingsJob = serviceScope.launch {
-                privacySettingsRepository.settings.collect { settings ->
-                    currentPrivacySettings = settings
-                }
-            }
-
-            scanSettingsJob = serviceScope.launch {
-                scanSettingsRepository.settings.collect { settings ->
-                    currentScanSettings = settings
-                }
-            }
-
-            notificationSettingsJob = serviceScope.launch {
-                notificationSettingsRepository.settings.collect { settings ->
-                    currentNotificationSettings = settings
-                }
-            }
-
-            detectionSettingsJob = serviceScope.launch {
-                detectionSettingsRepository.settings.collect { settings ->
-                    currentDetectionSettings = settings
-                }
-            }
+            // Same collectors startScanning() installs. isRestart: the first emission is
+            // diffed against what is already applied instead of re-running start-up effects.
+            startSettingsCollectors(isRestart = isScanning.value)
 
             Log.i(TAG, "Settings collection jobs restarted")
         } catch (e: Exception) {

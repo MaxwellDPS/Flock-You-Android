@@ -296,6 +296,51 @@ class CellularMonitor(
     private val maxEventHistory = 200
     
     private val detectedAnomalies = java.util.concurrent.CopyOnWriteArrayList<CellularAnomaly>()
+
+    // ---- Privileged telephony features (system / OEM builds). All logic lives in
+    // service/telephony/; this class only hosts it. Inert on sideload builds.
+    private val oemTelephonyHost = object : com.flockyou.service.telephony.OemTelephonyHost {
+        override fun servingCell(): com.flockyou.service.telephony.OemTelephonyHost.ServingCell? =
+            lastKnownCell?.let { cell ->
+                com.flockyou.service.telephony.OemTelephonyHost.ServingCell(
+                    cellId = cell.cellId,
+                    mcc = cell.mcc,
+                    mnc = cell.mnc,
+                    signalDbm = cell.signalStrength,
+                    networkTypeName = getNetworkTypeName(cell.networkType),
+                    isTrusted = cell.cellId?.let { isCellTrusted(it.toString()) } ?: false,
+                    latitude = currentLatitude,
+                    longitude = currentLongitude
+                )
+            }
+
+        override fun publishAnomaly(anomaly: CellularAnomaly) {
+            detectedAnomalies.add(anomaly)
+            _anomalies.value = detectedAnomalies.toList()
+            addTimelineEvent(
+                type = CellularEventType.ANOMALY_DETECTED,
+                title = "${anomaly.type.emoji} ${anomaly.type.displayName}",
+                description = anomaly.description,
+                cellId = anomaly.cellId?.toString(),
+                networkType = anomaly.networkType,
+                signalStrength = anomaly.signalStrength,
+                isAnomaly = true,
+                threatLevel = anomaly.severity
+            )
+        }
+
+        override fun addTimelineNote(title: String, description: String) {
+            addTimelineEvent(
+                type = CellularEventType.NETWORK_CHANGE,
+                title = title,
+                description = description,
+                cellId = lastKnownCell?.cellId?.toString()
+            )
+        }
+    }
+    private val oemTelephonyMonitor by lazy {
+        com.flockyou.service.telephony.OemTelephonyMonitor(context, oemTelephonyHost)
+    }
     
     // Track known/trusted cells with location context
     private val trustedCells = java.util.concurrent.ConcurrentHashMap<String, TrustedCellInfo>()
@@ -479,8 +524,9 @@ class CellularMonitor(
         val confidence: AnomalyConfidence,
         val description: String,
         val technicalDetails: String,
-        val cellId: Int?,
-        val previousCellId: Int?,
+        // Long: a 5G NCI is 36 bits and does not fit an Int
+        val cellId: Long?,
+        val previousCellId: Long?,
         val signalStrength: Int,
         val previousSignalStrength: Int?,
         val networkType: String,
@@ -537,7 +583,22 @@ class CellularMonitor(
         LAC_TAC_ANOMALY("Location Area Anomaly", 20, "📍", true,
             "The cell tower's location area code changed without actually changing towers. This is technically unusual and can indicate network manipulation."),
         STATIONARY_CELL_CHANGE("Cell Changed While Stationary", 15, "🚫", true,
-            "Your phone switched towers even though you weren't moving. Single occurrences are often normal (network load balancing), but repeated changes are suspicious.")
+            "Your phone switched towers even though you weren't moving. Single occurrences are often normal (network load balancing), but repeated changes are suspicious."),
+
+        // ---- Privileged (system / OEM build) sources, raised by service/telephony/OemTelephonyMonitor.
+        // These carry their own severity; they are not scored by the IMSI heuristics above.
+        MODEM_NULL_CIPHER("Modem Reported Weak/No Encryption", 80, "🔓", false,
+            "The phone's modem reported that the connection is using no encryption or a broken cipher. This comes from the modem itself rather than from guesswork."),
+        IDENTIFIER_DISCLOSURE("Identity Sent Unencrypted", 40, "🪪", false,
+            "The modem reported that a permanent identifier (IMSI or IMEI) was sent to the network without encryption. This happens occasionally on real networks, and is also how IMSI catchers collect identities."),
+        REGISTRATION_REJECT("Suspicious Network Reject", 40, "⛔", false,
+            "The network refused the phone's registration with a cause that can be used to push a phone off 4G/5G or deny it service. The same causes are sent to deactivated SIMs."),
+        CELL_BARRING_ANOMALY("Cell Barring Anomaly", 20, "🚧", true,
+            "The serving cell announced that normal services are barred. Usually congestion control or maintenance; noted because it can also be used to steer phones."),
+        NETWORK_SCAN_FINDING("Network Scan Finding", 25, "🔎", true,
+            "A scan of nearby cells run after an anomaly found something that supports it, such as a test network identifier or a 2G cell outshouting every modern cell."),
+        SUSPICIOUS_EMERGENCY_ALERT("Suspicious Emergency Alert", 50, "🚨", false,
+            "An emergency alert arrived with signs of not coming from your real network. Fake base stations can broadcast forged alerts.")
     }
     
     /**
@@ -660,10 +721,22 @@ class CellularMonitor(
                 recoverable = true
             )
         }
+
+        // Privileged extras (no-op without system/OEM privileges)
+        try {
+            oemTelephonyMonitor.start(persistenceScope)
+        } catch (e: Exception) {
+            Log.w(TAG, "OEM telephony monitor failed to start", e)
+        }
     }
 
     fun stopMonitoring() {
         isMonitoring = false
+        try {
+            oemTelephonyMonitor.stop()
+        } catch (e: Exception) {
+            Log.w(TAG, "OEM telephony monitor failed to stop", e)
+        }
         try {
             unregisterCellListener()
         } catch (e: Exception) {
@@ -1353,8 +1426,8 @@ class CellularMonitor(
             confidence = confidence,
             description = enrichedDescription,
             technicalDetails = technicalDetails,
-            cellId = current.cellId?.toInt(),
-            previousCellId = previous.cellId?.toInt(),
+            cellId = current.cellId,
+            previousCellId = previous.cellId,
             signalStrength = current.signalStrength,
             previousSignalStrength = previous.signalStrength,
             networkType = getNetworkTypeName(current.networkType),
@@ -1368,6 +1441,8 @@ class CellularMonitor(
 
         detectedAnomalies.add(anomaly)
         _anomalies.value = detectedAnomalies.toList()
+        // Let the privileged features react (network scan, optional 2G lockout)
+        oemTelephonyMonitor.onHeuristicAnomaly(anomaly)
 
         // Add to timeline with enriched info
         val timelineTitle = if (analysis != null && analysis.imsiCatcherScore >= 50) {
@@ -2607,6 +2682,12 @@ class CellularMonitor(
             AnomalyType.SIGNAL_SPIKE -> DetectionMethod.CELL_SIGNAL_ANOMALY
             AnomalyType.LAC_TAC_ANOMALY -> DetectionMethod.CELL_LAC_TAC_ANOMALY
             AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA -> DetectionMethod.CELL_TOWER_CHANGE
+            AnomalyType.MODEM_NULL_CIPHER -> DetectionMethod.CELL_MODEM_NULL_CIPHER
+            AnomalyType.IDENTIFIER_DISCLOSURE -> DetectionMethod.CELL_IDENTIFIER_DISCLOSURE
+            AnomalyType.REGISTRATION_REJECT -> DetectionMethod.CELL_REGISTRATION_REJECT
+            AnomalyType.CELL_BARRING_ANOMALY -> DetectionMethod.CELL_BARRING_ANOMALY
+            AnomalyType.NETWORK_SCAN_FINDING -> DetectionMethod.CELL_NETWORK_SCAN_FINDING
+            AnomalyType.SUSPICIOUS_EMERGENCY_ALERT -> DetectionMethod.CELL_FAKE_EMERGENCY_ALERT
         }
         
         val deviceName = "${anomaly.type.emoji} ${anomaly.type.displayName}"

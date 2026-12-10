@@ -1,8 +1,12 @@
 package com.flockyou.scanner
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
+import android.os.Build
+import android.provider.Settings
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.flockyou.BuildConfig
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.privilege.PrivilegeModeDetector
@@ -27,7 +31,10 @@ class ScannerModeHelper(private val context: Context) {
 
         // Hidden API method names
         private const val METHOD_SET_SCAN_THROTTLE = "setScanThrottleEnabled"
-        private const val METHOD_IS_SCAN_THROTTLE_ENABLED = "isScanThrottleEnabled"
+        private const val PERMISSION_NETWORK_SETTINGS = "android.permission.NETWORK_SETTINGS"
+        private const val SETTING_SCAN_THROTTLE = "wifi_scan_throttle_enabled"
+        private const val PREFS_NAME = "scanner_mode_helper"
+        private const val KEY_PRIOR_THROTTLE_ENABLED = "wifi_throttle_prior_enabled"
     }
 
     /**
@@ -65,23 +72,43 @@ class ScannerModeHelper(private val context: Context) {
 
     // Cached reflection methods
     private var setThrottleMethod: Method? = null
-    private var isThrottleEnabledMethod: Method? = null
 
     // Track if we've disabled throttling
+    @Volatile
     private var throttlingDisabled = false
+
+    /** True while this process has switched the system WiFi scan throttle off. */
+    val isThrottleBypassActive: Boolean
+        get() = throttlingDisabled
+
+    private val prefs by lazy {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    private fun hasNetworkSettingsPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, PERMISSION_NETWORK_SETTINGS) ==
+            PackageManager.PERMISSION_GRANTED
 
     /**
      * Attempt to disable WiFi scan throttling.
      *
-     * This only works when the app has system/OEM privileges.
-     * For sideload mode, this will log a warning and return false.
+     * Needs API 30+ and the signature-level NETWORK_SETTINGS permission (platform-signed
+     * builds only). The value found before the change is persisted, so it can be restored
+     * by [enableWifiThrottling] - including after a process death, where the persisted
+     * value (not the "off" state we left behind) is kept as the one to restore.
      *
-     * @return true if throttling was disabled, false otherwise
+     * @return true if throttling is confirmed off afterwards, false otherwise
      */
+    @Synchronized
     fun disableWifiThrottling(): Boolean {
         if (throttlingDisabled) {
             Log.d(TAG, "WiFi throttling already disabled")
             return true
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            Log.d(TAG, "setScanThrottleEnabled needs API 30+")
+            return false
         }
 
         if (!privilegeMode.canDisableWifiThrottling) {
@@ -89,59 +116,92 @@ class ScannerModeHelper(private val context: Context) {
             return false
         }
 
+        if (!hasNetworkSettingsPermission()) {
+            Log.w(TAG, "NETWORK_SETTINGS not granted - WiFi scan throttle left as is")
+            return false
+        }
+
         return try {
             val method = getSetThrottleMethod()
-            if (method != null) {
-                method.invoke(wifiManager, false)
-                throttlingDisabled = true
-                Log.i(TAG, "WiFi scan throttling DISABLED")
-                true
-            } else {
+            if (method == null) {
                 Log.w(TAG, "setScanThrottleEnabled method not available")
-                false
+                return false
             }
+            // A persisted value means an earlier process died with the bypass active:
+            // the current "off" state is ours, so keep the older value as the one to restore.
+            if (!prefs.contains(KEY_PRIOR_THROTTLE_ENABLED)) {
+                val prior = isWifiThrottlingEnabled() ?: true
+                prefs.edit().putBoolean(KEY_PRIOR_THROTTLE_ENABLED, prior).commit()
+            }
+            method.invoke(wifiManager, false)
+            // setScanThrottleEnabled is asynchronous on some releases, so a "true" read-back
+            // right away is not proof of failure; only an exception is.
+            throttlingDisabled = true
+            Log.i(TAG, "WiFi scan throttling DISABLED (read-back: ${isWifiThrottlingEnabled()})")
+            true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to disable WiFi throttling", e)
+            // Nothing was changed, so there is nothing to restore later
+            runCatching { prefs.edit().remove(KEY_PRIOR_THROTTLE_ENABLED).apply() }
             false
         }
     }
 
     /**
-     * Re-enable WiFi scan throttling.
+     * Restore the WiFi scan throttle setting found before [disableWifiThrottling].
      *
-     * Should be called when the service is stopped to restore normal behavior.
+     * Called when scanning stops. Also restores after a process death (persisted value
+     * present although this instance never disabled anything).
      */
+    @Synchronized
     fun enableWifiThrottling(): Boolean {
-        if (!throttlingDisabled) {
+        val hasPersistedPrior = try {
+            prefs.contains(KEY_PRIOR_THROTTLE_ENABLED)
+        } catch (e: Exception) {
+            false
+        }
+        if (!throttlingDisabled && !hasPersistedPrior) {
             return true
         }
 
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !hasNetworkSettingsPermission()) {
+            throttlingDisabled = false
+            return false
+        }
+
         return try {
+            val prior = prefs.getBoolean(KEY_PRIOR_THROTTLE_ENABLED, true)
             val method = getSetThrottleMethod()
             if (method != null) {
-                method.invoke(wifiManager, true)
+                method.invoke(wifiManager, prior)
                 throttlingDisabled = false
-                Log.i(TAG, "WiFi scan throttling re-enabled")
+                prefs.edit().remove(KEY_PRIOR_THROTTLE_ENABLED).apply()
+                Log.i(TAG, "WiFi scan throttling restored to enabled=$prior")
                 true
             } else {
                 false
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to re-enable WiFi throttling", e)
+            Log.e(TAG, "Failed to restore WiFi throttling", e)
             false
         }
     }
 
     /**
-     * Check if WiFi scan throttling is currently enabled.
+     * Whether the system WiFi scan throttle (4 scans / 2 minutes) is on.
+     *
+     * API 30+: public WifiManager.isScanThrottleEnabled. API 29: the Developer-options
+     * toggle is a global setting. API 28: always on. Older: no such throttle.
+     * Null when it cannot be determined.
      */
     fun isWifiThrottlingEnabled(): Boolean? {
         return try {
-            val method = getIsThrottleEnabledMethod()
-            if (method != null) {
-                method.invoke(wifiManager) as? Boolean
-            } else {
-                null // Unknown
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> wifiManager.isScanThrottleEnabled
+                Build.VERSION.SDK_INT == Build.VERSION_CODES.Q ->
+                    Settings.Global.getInt(context.contentResolver, SETTING_SCAN_THROTTLE, 1) == 1
+                Build.VERSION.SDK_INT == Build.VERSION_CODES.P -> true
+                else -> false
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to check throttling state", e)
@@ -254,17 +314,15 @@ class ScannerModeHelper(private val context: Context) {
      * Called when the service is stopping - restore normal behavior.
      */
     fun onServiceStop() {
-        // Re-enable throttling if we disabled it
-        if (throttlingDisabled) {
-            enableWifiThrottling()
-        }
+        // Restore the throttle setting we found (no-op when we never changed it)
+        enableWifiThrottling()
     }
 
     private fun getSetThrottleMethod(): Method? {
         setThrottleMethod?.let { return it }
 
         return try {
-            val method = wifiManager.javaClass.getDeclaredMethod(
+            val method = WifiManager::class.java.getMethod(
                 METHOD_SET_SCAN_THROTTLE,
                 Boolean::class.javaPrimitiveType
             )
@@ -276,23 +334,6 @@ class ScannerModeHelper(private val context: Context) {
             null
         } catch (e: Exception) {
             Log.e(TAG, "Error getting $METHOD_SET_SCAN_THROTTLE", e)
-            null
-        }
-    }
-
-    private fun getIsThrottleEnabledMethod(): Method? {
-        isThrottleEnabledMethod?.let { return it }
-
-        return try {
-            val method = wifiManager.javaClass.getDeclaredMethod(METHOD_IS_SCAN_THROTTLE_ENABLED)
-            method.isAccessible = true
-            isThrottleEnabledMethod = method
-            method
-        } catch (e: NoSuchMethodException) {
-            Log.d(TAG, "$METHOD_IS_SCAN_THROTTLE_ENABLED not found")
-            null
-        } catch (e: Exception) {
-            Log.e(TAG, "Error getting $METHOD_IS_SCAN_THROTTLE_ENABLED", e)
             null
         }
     }

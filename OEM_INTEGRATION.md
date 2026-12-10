@@ -47,24 +47,77 @@ Notes:
 - Battery optimization exemption requires user action
 - MAC addresses may be randomized
 
-> **Implementation status.** The lists below describe what each mode's permissions *allow*. Items marked **(declared, not yet wired)** are permitted and detected by `PrivilegeModeDetector`, and privileged scanner classes exist under `scanner/system/`, but `ScanningService` does not use them yet: it currently runs the same BLE/WiFi/cellular scan code in every mode. Do not rely on these until they are wired in.
+> **Implementation status.** The scanning service now selects its behaviour from the detected privilege mode: the WiFi scan-throttle bypass and continuous BLE scanning are wired into `ScanningService` for system/OEM installs. Every privileged call is still guarded by a permission check, an SDK gate and a fallback, so a missing grant degrades to sideload behaviour instead of failing. Items that remain unfinished are marked explicitly below.
 
 ### System Mode (priv-app)
 - Many permissions pre-granted via privapp-permissions whitelist
-- Can disable WiFi scan throttling via hidden API **(declared, not yet wired)** — note `setScanThrottleEnabled` needs `NETWORK_SETTINGS`, a signature permission a non-platform-signed priv-app cannot hold
-- BLE continuous scanning with BLUETOOTH_PRIVILEGED **(declared, not yet wired)**
-- Real MAC addresses available **(declared, not yet wired)**
-- Process can be more persistent
+- WiFi scan throttling disabled via `WifiManager.setScanThrottleEnabled` **only when `NETWORK_SETTINGS` is held**. That is a signature permission, so a priv-app that is not platform-signed does not get it and keeps throttled scanning
+- BLE continuous scanning with BLUETOOTH_PRIVILEGED
+- Real MAC addresses where `PEERS_MAC_ADDRESS` / `LOCAL_MAC_ADDRESS` are granted
 - Still no IMEI/IMSI (requires platform signature)
 
 ### OEM Mode (platform-signed)
 - All privileged permissions in the manifest are granted by signature
-- Runtime permission wizard is skipped (grants come from `default-permissions-flockyou.xml`)
-- WiFi throttle bypass, continuous BLE scanning, real MAC addresses **(declared, not yet wired)**
-- IMEI/IMSI access for enhanced IMSI catcher detection **(declared, not yet wired)**
+- Runtime permission wizard is skipped **only if the core runtime permissions are actually granted** (normally via `default-permissions-flockyou.xml`); otherwise the normal permission flow runs
+- WiFi throttle bypass and continuous BLE scanning
+- Privileged telephony for IMSI-catcher detection (`READ_PRIVILEGED_PHONE_STATE`, `READ_PRECISE_PHONE_STATE`, `MODIFY_PHONE_STATE`, `READ_CELL_BROADCASTS`)
+- SatelliteManager listeners (modem state, NTN signal strength, provisioning, enablement) via `SATELLITE_COMMUNICATION`; a live satellite modem link reported by the platform is treated as authoritative
 - Real-time modem access via Shannon diagnostics: experimental, needs extra SELinux policy, unverified on real hardware (see `oem/SHANNON_INTEGRATION.md`)
-- Maximum process persistence **(declared, not yet wired)**: the manifest does not set `android:persistent`; the Doze exemption in `sysconfig-flockyou.xml` is what keeps the scanning service from being throttled
-- OEM feature flags (`OEM_FEATURE_*`): only `OEM_FEATURE_SHANNON_DIAG_ENABLED` is enforced in code today; the other seven are **declared, not yet wired** (setting them to `false` does not remove the feature, its permissions, or its manifest components)
+- Process persistence: **opt-in**. `android:persistent` is declared only by the OEM manifest overlay and only when built with `-POEM_PERSISTENT_PROCESS=true` (default `false`). The app reports "Persistent Process" only when the installed app really carries `FLAG_PERSISTENT`. Without it, the Doze exemption in `sysconfig-flockyou.xml` is what keeps the scanning service from being throttled
+- Pre-unlock (direct boot) BLE capture: **skeleton, disabled** (`OEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED=false`). See "Direct boot capture" below before enabling
+
+### Privileged permissions requested
+
+Every one of these must be in the privapp allowlist (`system/privapp-permissions-flockyou.xml`, which is also the template for `./gradlew generateOemSystemFiles`):
+
+| Permission | Used for |
+|------------|----------|
+| `BLUETOOTH_PRIVILEGED` | Continuous BLE scanning |
+| `PEERS_MAC_ADDRESS`, `LOCAL_MAC_ADDRESS` | Real MAC addresses |
+| `READ_PRIVILEGED_PHONE_STATE` | IMEI/IMSI, privileged telephony reads |
+| `READ_PRECISE_PHONE_STATE` | Precise data/call state, physical channel config, registration failures |
+| `MODIFY_PHONE_STATE` | OEM cellular hardening controls (e.g. allowed network types) |
+| `READ_CELL_BROADCASTS` | Reading cell-broadcast (WEA/CMAS/ETWS) history to correlate alerts with cell anomalies |
+| `CONNECTIVITY_INTERNAL`, `NETWORK_SETTINGS` | WiFi scan-throttle control |
+| `SATELLITE_COMMUNICATION` | SatelliteManager listeners |
+| `PERSISTENT_ACTIVITY`, `START_ACTIVITIES_FROM_BACKGROUND` | Full-screen emergency alert from the background |
+
+`INTERACT_ACROSS_USERS`, `MANAGE_USERS` and `PACKAGE_USAGE_STATS` are **no longer requested** (no code used them); remove them from any allowlist copied from an older release.
+
+`MODIFY_PHONE_STATE` and `READ_CELL_BROADCASTS` are signature|privileged. The code that uses them checks the grant first and falls back, so a pre-signed (non-platform) build that is denied them still runs.
+
+### OEM feature flags
+
+Set in `gradle.properties` or with `-P` on the command line; they affect the `oem` flavor only.
+
+| Flag | Default | When `false` |
+|------|---------|--------------|
+| `OEM_FEATURE_FLIPPER_ENABLED` | true | Flipper alert receiver built `android:enabled="false"`; Flipper routes refused |
+| `OEM_FEATURE_ULTRASONIC_ENABLED` | true | Ultrasonic settings card and detail route removed; `RECORD_AUDIO` left out of the generated default-permissions file |
+| `OEM_FEATURE_ANDROID_AUTO_ENABLED` | true | `FlockYouCarAppService` built `android:enabled="false"` |
+| `OEM_FEATURE_NUKE_ENABLED` | true | Emergency Wipe settings entry and route removed; `UsbWatchdogReceiver`, `SimStateReceiver`, `NetworkIsolationReceiver`, `BootWatcher` built `android:enabled="false"` |
+| `OEM_FEATURE_AI_ENABLED` | true | AI settings entry and route removed |
+| `OEM_FEATURE_TOR_ENABLED` | true | Tor / Orbot settings section removed |
+| `OEM_FEATURE_MAP_ENABLED` | true | Map route removed |
+| `OEM_FEATURE_SHANNON_DIAG_ENABLED` | true | Shannon diagnostic monitor not started |
+| `OEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED` | **false** | Direct-boot receiver built `android:enabled="false"` |
+| `OEM_PERSISTENT_PROCESS` | **false** | `android:persistent="false"` |
+
+Limits that still apply: the manifest keeps requesting `RECORD_AUDIO` and the `microphone` foreground-service type when ultrasonic detection is off (the permission is simply never used), and code for a disabled feature is still present in the APK; the flags gate it at runtime rather than stripping it.
+
+### Direct boot capture (skeleton)
+
+`app/src/oem` adds a direct-boot-aware receiver, `com.flockyou.directboot.DirectBootReceiver`, that can run a Bluetooth-stack-owned BLE scan between boot and first unlock and append raw observations (time, address, name, RSSI) to a bounded file in device-protected storage (`DirectBootObservationBuffer`, 2000 entries / 512 KB).
+
+It is **off by default and must stay off for now**:
+
+- Android creates `FlockYouApplication` in every process, including the receiver's `:directboot` process. The application's start-up path uses credential-protected storage, which is unavailable before first unlock, so enabling the receiver today crashes that process on every boot. The application must first be made safe before unlock.
+- Nothing drains the buffer into the detection pipeline yet.
+- Device-protected storage is not protected by the user's credential, so the buffer is readable on a seized device that has been booted but never unlocked. It holds no location and is deleted when drained.
+
+### A note on `.debug` builds
+
+The `debug` build type appends `.debug` to the application ID. `oemDebug` / `systemDebug` therefore install as `com.flockyou.debug`, which the allowlist, default-permissions and sysconfig files (all keyed on `com.flockyou`) do not match: such a build gets no privileged permissions. Put release builds in system images.
 
 ## System App Installation
 
@@ -294,7 +347,7 @@ If privileged permissions aren't granted:
 
 ### WiFi Throttling Not Disabled
 
-**Status: declared, not yet wired** — the scanning service does not call the throttle-bypass helper yet, so throttled scanning is the current behaviour in every mode. Once wired:
+The bypass is wired into the scanning service and needs `NETWORK_SETTINGS` (platform signature). If scans are still throttled:
 
 The hidden API `setScanThrottleEnabled` may not be available on all ROMs:
 
@@ -304,7 +357,7 @@ The hidden API `setScanThrottleEnabled` may not be available on all ROMs:
 
 ### BLE Duty Cycling Still Active
 
-**Status: declared, not yet wired** — the scanning service uses the same BLE scan/cooldown cycle in every mode today. Once wired:
+Continuous BLE scanning is wired into the scanning service for system/OEM installs.
 
 Without BLUETOOTH_PRIVILEGED, the OS will still duty-cycle scans:
 
@@ -449,9 +502,9 @@ Impact: Attacker gains access beyond app's intended scope
        <deny-permission name="android.permission.NETWORK_SETTINGS"/>
        <deny-permission name="android.permission.PERSISTENT_ACTIVITY"/>
        <deny-permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"/>
-       <deny-permission name="android.permission.INTERACT_ACROSS_USERS"/>
-       <deny-permission name="android.permission.MANAGE_USERS"/>
-       <deny-permission name="android.permission.PACKAGE_USAGE_STATS"/>
+       <deny-permission name="android.permission.READ_PRECISE_PHONE_STATE"/>
+       <deny-permission name="android.permission.MODIFY_PHONE_STATE"/>
+       <deny-permission name="android.permission.READ_CELL_BROADCASTS"/>
        <deny-permission name="android.permission.SATELLITE_COMMUNICATION"/>
    </privapp-permissions>
    ```

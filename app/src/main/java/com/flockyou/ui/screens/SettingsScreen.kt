@@ -29,6 +29,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.flockyou.config.NetworkConfig
+import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.NetworkSettings
 import com.flockyou.data.OuiSettings
 import com.flockyou.data.PrivacySettings
@@ -516,8 +517,8 @@ fun SettingsScreen(
                     )
                 }
 
-                // Ultrasonic Category Card
-                item {
+                // Ultrasonic Category Card (hidden when the build compiles the feature out)
+                if (OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) item {
                     DetectionCategoryCard(
                         category = DetectionCategory.AUDIO,
                         categoryEnabled = enableUltrasonic,
@@ -616,8 +617,15 @@ fun SettingsScreen(
             }
 
             if (privacyExpanded) {
+                if (OemFeatureFlags.TOR_ENABLED) {
+                    item {
+                        NetworkPrivacySection(viewModel = viewModel)
+                    }
+                }
+
+                // Privileged cellular options (renders nothing on sideload)
                 item {
-                    NetworkPrivacySection(viewModel = viewModel)
+                    OemCellularSettingsSection()
                 }
 
                 item {
@@ -911,7 +919,7 @@ fun SettingsScreen(
                 }
 
                 // AI Analysis
-                item {
+                if (OemFeatureFlags.AI_ENABLED) item {
                     SettingsItem(
                         icon = Icons.Default.Psychology,
                         title = "AI-Powered Analysis",
@@ -1797,20 +1805,23 @@ fun DangerZoneSection(
             title = "Privacy & Data",
             subtitle = "Ephemeral mode, data retention, quick wipe",
             consequenceText = "Can immediately delete all detection history",
-            onClick = onNavigateToPrivacy
+            onClick = onNavigateToPrivacy,
+            isLast = !OemFeatureFlags.NUKE_ENABLED
         )
 
-        Spacer(modifier = Modifier.height(1.dp))
+        // Emergency Wipe Settings Card (absent when the build compiles the nuke feature out)
+        if (OemFeatureFlags.NUKE_ENABLED) {
+            Spacer(modifier = Modifier.height(1.dp))
 
-        // Emergency Wipe Settings Card
-        DangerousSettingCard(
-            icon = Icons.Default.DeleteForever,
-            title = "Emergency Wipe",
-            subtitle = "Auto-nuke triggers, duress PIN, dead man's switch",
-            consequenceText = "Can automatically wipe data based on triggers",
-            onClick = onNavigateToNuke,
-            isLast = true
-        )
+            DangerousSettingCard(
+                icon = Icons.Default.DeleteForever,
+                title = "Emergency Wipe",
+                subtitle = "Auto-nuke triggers, duress PIN, dead man's switch",
+                consequenceText = "Can automatically wipe data based on triggers",
+                onClick = onNavigateToNuke,
+                isLast = true
+            )
+        }
     }
 }
 

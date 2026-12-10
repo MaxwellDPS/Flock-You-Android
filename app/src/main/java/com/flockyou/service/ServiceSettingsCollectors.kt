@@ -1,0 +1,190 @@
+package com.flockyou.service
+
+import android.util.Log
+import com.flockyou.config.OemFeatureFlags
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * Settings collectors for [ScanningService], extracted for file-size management.
+ *
+ * One function installs all five collectors, used both by startScanning() and by the
+ * watchdog restart path. (The watchdog used to install reduced collectors that only cached
+ * the values, so after a restart settings changes no longer reached the detectors.)
+ */
+
+private const val TAG = "ScanningService"
+
+/**
+ * (Re)install the broadcast / privacy / scan / notification / detection settings collectors.
+ *
+ * @param isRestart true when the collectors are being re-installed while scanning is already
+ *   running (watchdog). The first emission is then treated as an ordinary update: it is
+ *   diffed against the values already applied, so nothing is wiped or restarted needlessly.
+ */
+internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false) {
+    // Cancel any collectors left over from a previous run before launching new ones
+    broadcastSettingsJob?.cancel()
+    privacySettingsJob?.cancel()
+    scanSettingsJob?.cancel()
+    notificationSettingsJob?.cancel()
+    detectionSettingsJob?.cancel()
+
+    // Collect broadcast settings
+    broadcastSettingsJob = serviceScope.launch {
+        broadcastSettingsRepository.settings.collect { settings ->
+            currentBroadcastSettings = settings
+        }
+    }
+
+    // Collect privacy settings for ephemeral mode, location-optional storage, and ultrasonic opt-in
+    privacySettingsJob = serviceScope.launch {
+        var isFirstEmission = !isRestart
+        privacySettingsRepository.settings.collect { settings ->
+            val previousSettings = currentPrivacySettings
+            currentPrivacySettings = settings
+
+            // Clear ephemeral data on service (re)start and whenever the mode is toggled.
+            // Not on every emission: any unrelated privacy-setting change used to wipe the
+            // whole in-memory detection list.
+            val ephemeralToggled = settings.ephemeralModeEnabled != previousSettings.ephemeralModeEnabled
+            if ((isFirstEmission && settings.ephemeralModeEnabled) || (!isFirstEmission && ephemeralToggled)) {
+                ephemeralRepository.clearAll()
+                enrichedDataCache.clear() // Also clear enriched data for privacy
+                Log.d(TAG, "Ephemeral mode ${if (settings.ephemeralModeEnabled) "active - in-memory storage only" else "disabled - in-memory data cleared"}")
+                broadcastEphemeralDetections(force = true)
+            }
+
+            // Update cellular monitor ephemeral mode
+            cellularMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
+
+            // Handle ultrasonic detection opt-in/opt-out changes
+            // On first emission, start if enabled (handles service restart with ultrasonic already enabled)
+            // On subsequent emissions, only react to actual changes
+            // Builds with the ultrasonic feature compiled out never start it (nor claim the
+            // microphone foreground-service type).
+            val shouldStart = OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED &&
+                settings.ultrasonicDetectionEnabled && settings.ultrasonicConsentAcknowledged
+            val settingChanged = settings.ultrasonicDetectionEnabled != previousSettings.ultrasonicDetectionEnabled
+
+            if (isFirstEmission && shouldStart) {
+                Log.i(TAG, "Ultrasonic detection enabled on startup - starting monitoring")
+                updateForegroundServiceType(includeMicrophone = true)
+                startUltrasonicDetection()
+            } else if (!isFirstEmission && settingChanged) {
+                if (shouldStart) {
+                    Log.i(TAG, "Ultrasonic detection enabled by user - starting monitoring")
+                    updateForegroundServiceType(includeMicrophone = true)
+                    startUltrasonicDetection()
+                } else {
+                    Log.i(TAG, "Ultrasonic detection disabled by user - stopping monitoring")
+                    stopUltrasonicDetection()
+                    updateForegroundServiceType(includeMicrophone = false)
+                }
+            }
+
+            isFirstEmission = false
+        }
+    }
+
+    // Collect scan settings and update detector timings
+    scanSettingsJob = serviceScope.launch {
+        scanSettingsRepository.settings.collect { settings ->
+            Log.d(TAG, "Scan settings updated - applying to detectors")
+
+            // Store current settings for battery-adaptive calculations
+            currentScanSettings = settings
+
+            // Update ultrasonic detector timing
+            ultrasonicDetector?.updateScanTiming(
+                intervalSeconds = settings.ultrasonicScanIntervalSeconds,
+                durationSeconds = settings.ultrasonicScanDurationSeconds
+            )
+
+            // Update GNSS satellite monitor timing
+            gnssSatelliteMonitor?.updateScanTiming(settings.gnssScanIntervalSeconds)
+
+            // Update satellite monitor timing
+            satelliteMonitor?.updateScanTiming(settings.satelliteScanIntervalSeconds)
+
+            // Update cellular monitor timing
+            cellularMonitor?.updateScanTiming(settings.cellularScanIntervalSeconds)
+
+            // Update WiFi/BLE scan config (these are used by the scan loops)
+            // copy() rather than a fresh ScanConfig so fields ScanSettings does not carry
+            // (enableCellular, bleCooldown, aggressiveBleMode) are not reset to defaults.
+            ScanningServiceState.currentSettings.update { cfg ->
+                cfg.copy(
+                    wifiScanInterval = settings.wifiScanIntervalSeconds * 1000L,
+                    bleScanDuration = settings.bleScanDurationSeconds * 1000L,
+                    inactiveTimeout = settings.inactiveTimeoutSeconds * 1000L,
+                    seenDeviceTimeout = settings.seenDeviceTimeoutMinutes * 60 * 1000L,
+                    enableBle = settings.enableBleScanning,
+                    enableWifi = settings.enableWifiScanning,
+                    trackSeenDevices = settings.trackSeenDevices
+                )
+            }
+
+            // Recalculate effective battery mode when settings change
+            updateEffectiveBatteryMode()
+        }
+    }
+
+    // Collect notification settings for emergency popup feature
+    notificationSettingsJob = serviceScope.launch {
+        notificationSettingsRepository.settings.collect { settings ->
+            currentNotificationSettings = settings
+            Log.d(TAG, "Notification settings updated - emergency popup: ${settings.emergencyPopupEnabled}")
+        }
+    }
+
+    // Collect detection settings for RF anomaly and tracking thresholds
+    detectionSettingsJob = serviceScope.launch {
+        var isFirstEmission = !isRestart
+        detectionSettingsRepository.settings.collect { settings ->
+            val previous = currentDetectionSettings
+            currentDetectionSettings = settings
+
+            // RF and GNSS monitoring are gated on these settings, so they can only be
+            // started once the settings have loaded (starting them synchronously in
+            // startScanning() only ever saw the defaults, where both are off), and must
+            // follow later toggles.
+            if (isFirstEmission || previous.enableRfDetection != settings.enableRfDetection) {
+                stopRfSignalAnalysis()
+                if (settings.enableRfDetection) startRfSignalAnalysis()
+            }
+            if (isFirstEmission || previous.enableGnssDetection != settings.enableGnssDetection) {
+                stopGnssMonitoring()
+                startGnssMonitoring() // sets Disabled status itself when off
+            }
+            isFirstEmission = false
+            // Update RF signal analyzer with hidden network anomaly setting
+            rfSignalAnalyzer?.enableHiddenNetworkRfAnomaly = settings.enableHiddenNetworkRfAnomaly
+            // Update rogue WiFi monitor with tracking distance threshold
+            rogueWifiMonitor?.minTrackingDistanceMeters = settings.wifiThresholds.minTrackingDistanceMeters
+            // Apply the user's threshold sliders to the detectors (they were saved but never
+            // read). Default sliders reproduce the built-in thresholds exactly.
+            bleDetectionHandler.applyThresholds(settings.bleThresholds)
+            wifiDetectionHandler.applyThresholds(settings.wifiThresholds)
+            rogueWifiMonitor?.applyThresholds(settings.wifiThresholds)
+            gnssSatelliteMonitor?.applyThresholds(settings.gnssThresholds)
+            rfSignalAnalyzer?.applyThresholds(settings.rfThresholds)
+            ultrasonicDetector?.applyThresholds(settings.ultrasonicThresholds)
+            Log.d(TAG, "Detection settings updated - hidden network RF anomaly: ${settings.enableHiddenNetworkRfAnomaly}, min tracking distance: ${settings.wifiThresholds.minTrackingDistanceMeters}m")
+        }
+    }
+}
+
+/** Cancel and clear all settings collectors (scan stop). */
+internal fun ScanningService.stopSettingsCollectors() {
+    broadcastSettingsJob?.cancel()
+    broadcastSettingsJob = null
+    privacySettingsJob?.cancel()
+    privacySettingsJob = null
+    scanSettingsJob?.cancel()
+    scanSettingsJob = null
+    notificationSettingsJob?.cancel()
+    notificationSettingsJob = null
+    detectionSettingsJob?.cancel()
+    detectionSettingsJob = null
+}

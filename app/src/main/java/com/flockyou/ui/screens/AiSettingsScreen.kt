@@ -48,6 +48,9 @@ fun AiSettingsScreen(
     val downloadError by viewModel.downloadError.collectAsState()
     val downloadedModels by viewModel.downloadedModels.collectAsState()
     val activeEngine by viewModel.activeEngine.collectAsState()
+    val engineNote by viewModel.engineNote.collectAsState()
+    val isRetryingEngine by viewModel.isRetryingEngine.collectAsState()
+    val geminiNanoStatus by viewModel.geminiNanoStatus.collectAsState()
 
     // Model selection dialog
     var showModelSelector by remember { mutableStateOf(false) }
@@ -112,7 +115,15 @@ fun AiSettingsScreen(
                     downloadError = downloadError,
                     downloadedModels = downloadedModels,
                     activeEngineName = activeEngine,
-                    onSelectModel = { showModelSelector = true },
+                    engineNote = engineNote,
+                    geminiNanoUnavailable = geminiNanoStatus is com.flockyou.ai.GeminiNanoStatus.NotSupported,
+                    isRetryingEngine = isRetryingEngine,
+                    onRetryEngine = { viewModel.retryAiEngine() },
+                    onSelectModel = {
+                        // The list of downloaded models may have changed since the screen opened
+                        viewModel.refreshDownloadedModels()
+                        showModelSelector = true
+                    },
                     onDownload = { viewModel.downloadModel(AiModel.fromId(settings.selectedModel)) },
                     onDelete = { viewModel.deleteModel() },
                     onInitialize = { viewModel.initializeModel() },
@@ -261,7 +272,9 @@ fun AiSettingsScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                "Models download from public repositories. No authentication required.",
+                                "Models download from Hugging Face. Gemma models are gated: accept the licence on " +
+                                    "huggingface.co and enter your access token below if the download is refused. " +
+                                    "The download follows your Tor setting.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.tertiary
                             )
@@ -467,6 +480,10 @@ private fun ModelSelectionCard(
     downloadError: String?,
     downloadedModels: Set<String>,
     activeEngineName: String,
+    engineNote: String?,
+    geminiNanoUnavailable: Boolean,
+    isRetryingEngine: Boolean,
+    onRetryEngine: () -> Unit,
     onSelectModel: () -> Unit,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
@@ -575,8 +592,11 @@ private fun ModelSelectionCard(
                 }
             }
 
-            // Show active engine info when ready
-            AnimatedVisibility(visible = modelStatus is AiModelStatus.Ready && settings.enabled) {
+            // Always show the engine that is actually doing the analysis. It can differ
+            // from the selected model (fallback), and it stays valid when a download of
+            // another model fails, so it is not tied to the model status above.
+            val engineBusy = modelStatus is AiModelStatus.Downloading || modelStatus is AiModelStatus.Initializing
+            AnimatedVisibility(visible = settings.enabled && !engineBusy) {
                 Column {
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
@@ -590,7 +610,7 @@ private fun ModelSelectionCard(
                             .padding(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.CheckCircle,
+                            imageVector = if (engineNote == null) Icons.Default.CheckCircle else Icons.Default.Info,
                             contentDescription = "Engine active",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
@@ -601,6 +621,36 @@ private fun ModelSelectionCard(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
+                    }
+                    // Why the active engine is not the requested one / last LLM failure
+                    if (engineNote != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = engineNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        TextButton(
+                            onClick = onRetryEngine,
+                            enabled = !isRetryingEngine,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            if (isRetryingEngine) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Retry AI engine")
+                        }
                     }
                 }
             }
@@ -736,6 +786,23 @@ private fun ModelSelectionCard(
                             }
                             OutlinedButton(onClick = onImport) {
                                 Icon(Icons.Default.FileOpen, contentDescription = "Import model")
+                            }
+                        }
+                        // Gemini Nano does not exist on this device (AICore 606 / unsupported
+                        // hardware): there is nothing to download, so offer another model.
+                        currentModel == AiModel.GEMINI_NANO && geminiNanoUnavailable -> {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Gemini Nano is not available on this device.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                OutlinedButton(onClick = onSelectModel) {
+                                    Icon(Icons.Default.Memory, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Choose another model")
+                                }
                             }
                         }
                         // Gemini Nano: show download button if not ready (managed by AICore, sizeMb=0)

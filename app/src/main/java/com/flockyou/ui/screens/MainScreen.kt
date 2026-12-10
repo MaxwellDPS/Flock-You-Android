@@ -72,6 +72,7 @@ fun MainScreen(
     val flipperIsInstalling by viewModel.flipperIsInstalling.collectAsState()
     val flipperInstallProgress by viewModel.flipperInstallProgress.collectAsState()
     val relatedDetections by viewModel.relatedDetections.collectAsState()
+    val ownDeviceKeys by viewModel.ownDeviceKeys.collectAsState()
 
     // Filtered anomalies (excludes FP-marked detections)
     val filteredCellularAnomalies = remember(uiState.cellularAnomalies, uiState.detections, uiState.hideFalsePositives, uiState.fpFilterThreshold) {
@@ -844,6 +845,7 @@ fun MainScreen(
                                             items = uncorrelated,
                                             key = { it.id }
                                         ) { detection ->
+                                            if (viewModel.isOwnDevice(detection, ownDeviceKeys)) OwnDeviceMarker()
                                             SwipeableDetectionCard(
                                                 detection = detection,
                                                 onClick = { selectedDetection = detection },
@@ -890,6 +892,7 @@ fun MainScreen(
                                             items = detections,
                                             key = { it.id }
                                         ) { detection ->
+                                            if (viewModel.isOwnDevice(detection, ownDeviceKeys)) OwnDeviceMarker()
                                             SwipeableDetectionCard(
                                                 detection = detection,
                                                 onClick = { selectedDetection = detection },
@@ -1110,6 +1113,16 @@ fun MainScreen(
             viewModel.loadRelatedDetections(detection)
         }
 
+        // "This is mine" / "Not mine" for the action bar; null when the detection cannot be
+        // tied to a device or is behavioural (following, evil twin, deauth, spam).
+        val ownDeviceAction = if (viewModel.canMarkAsOwnDevice(detection)) {
+            val isOwn = viewModel.isOwnDevice(detection, ownDeviceKeys)
+            OwnDeviceAction(isOwn) {
+                if (isOwn) viewModel.unmarkOwnDevice(detection) else viewModel.markAsOwnDevice(detection)
+            }
+        } else null
+
+        CompositionLocalProvider(LocalOwnDeviceAction provides ownDeviceAction) {
         DetectionDetailSheet(
             detection = detection,
             enrichedData = viewModel.getEnrichedData(detection.id)
@@ -1173,6 +1186,7 @@ fun MainScreen(
             },
             onSeeAllRelatedClick = null
         )
+        }
     }
 
     // AI Analysis result dialog

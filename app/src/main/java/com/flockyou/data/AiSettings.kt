@@ -132,7 +132,7 @@ enum class AiModel(
     GEMMA3_1B(
         id = "gemma3-1b",
         displayName = "Gemma 3 1B",
-        description = "Official Gemma 3 1B model with GPU/CPU support. ~529MB. No authentication required.",
+        description = "Official Gemma 3 1B model with GPU/CPU support. ~529MB. Gated on Hugging Face: accept the licence there and add your access token in AI settings, or import the file.",
         sizeMb = 529,
         capabilities = listOf("Text generation", "Reasoning", "Summarization"),
         minAndroidVersion = 26,
@@ -147,7 +147,7 @@ enum class AiModel(
     GEMMA_2B_CPU(
         id = "gemma-2b-cpu",
         displayName = "Gemma 2B (CPU)",
-        description = "Google's Gemma 2B optimized for CPU. ~1.35GB download. No authentication required.",
+        description = "Google's Gemma 2B optimized for CPU. ~1.35GB download. If the download is refused, add a Hugging Face token in AI settings or import the file.",
         sizeMb = 1350,
         capabilities = listOf("Text generation", "Reasoning", "Summarization"),
         minAndroidVersion = 26,

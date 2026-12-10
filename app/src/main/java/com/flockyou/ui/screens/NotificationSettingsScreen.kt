@@ -55,7 +55,12 @@ fun NotificationSettingsScreen(
     val settings by viewModel.settings.collectAsState()
     var showVibratePatternDialog by remember { mutableStateOf(false) }
     var showQuietHoursDialog by remember { mutableStateOf(false) }
-    
+    var showAlertCustomization by remember { mutableStateOf(false) }
+
+    if (showAlertCustomization) {
+        AlertCustomizationDialog(onDismiss = { showAlertCustomization = false })
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -311,6 +316,27 @@ fun NotificationSettingsScreen(
                         viewModel.updateSettings { it.copy(emergencyPopupEnabled = enabled) }
                     }
                 )
+            }
+
+            item {
+                EmergencyPopupOptionsCard(
+                    settings = settings,
+                    onUpdate = { update -> viewModel.updateSettings(update) }
+                )
+            }
+
+            // Per-device-type alert handling and "my devices"
+            item {
+                OutlinedButton(
+                    onClick = { showAlertCustomization = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val customised = settings.deviceTypeAlertModes.size
+                    Text(
+                        if (customised > 0) "Alerts by device type & my devices ($customised customised)"
+                        else "Alerts by device type & my devices"
+                    )
+                }
             }
 
             // Quiet Hours section

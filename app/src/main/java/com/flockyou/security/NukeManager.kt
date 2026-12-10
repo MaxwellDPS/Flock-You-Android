@@ -101,6 +101,12 @@ class NukeManager @Inject constructor(
         private const val DB_KEY_PREFS_NAME = "flockyou_secure_prefs"
         private val DB_KEYSTORE_ALIASES = listOf("flockyou_db_key_v2", "flockyou_db_key")
 
+        /** Marks a quarantined database copy (DatabaseKeyMigration.preserveUnreadableDatabase). */
+        private const val UNREADABLE_DB_MARKER = ".unreadable-"
+
+        /** Files in no_backup/ that describe the database key (DatabaseKeyMigration, Database). */
+        private val DB_KEY_STATE_FILES = listOf("db_key_verified", "db_rekey_failed", "db_key.lock")
+
         // Keys protecting the encrypted settings files
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val MASTER_KEY_ALIAS = "_androidx_security_master_key_"
@@ -414,8 +420,35 @@ class NukeManager @Inject constructor(
                 }
             }
 
+            // Quarantined copies of a database that could not be opened
+            // ("<name>[-wal|-shm|-journal].unreadable-<timestamp>", see DatabaseKeyMigration)
+            // still hold every detection recorded before the key problem: wipe them too.
+            val quarantined = context.getDatabasePath(DATABASE_NAME).parentFile
+                ?.listFiles { file -> file.isFile && file.name.contains(UNREADABLE_DB_MARKER) }
+                ?.toList()
+                ?: emptyList()
+            for (file in quarantined) {
+                val fileDeleted = if (secureWipe) secureDeleteFile(file, passes) else file.delete()
+                if (fileDeleted) {
+                    filesDeleted++
+                } else {
+                    filesFailed++
+                    success = false
+                    Log.e(TAG, "Failed to delete quarantined database file")
+                }
+            }
+
+            // Key bookkeeping for the database that no longer exists. Left behind, a stale
+            // "verified" marker would vouch for a key that has just been destroyed.
+            for (name in DB_KEY_STATE_FILES) {
+                val file = File(context.noBackupFilesDir, name)
+                if (file.exists() && !file.delete()) {
+                    Log.w(TAG, "Failed to delete database key state file")
+                }
+            }
+
             // Verify files are actually deleted
-            val remainingFiles = databaseFiles.filter { it.exists() }
+            val remainingFiles = (databaseFiles + quarantined).filter { it.exists() }
             if (remainingFiles.isNotEmpty()) {
                 Log.e(TAG, "Database files still exist after wipe: ${remainingFiles.map { it.name }}")
                 success = false

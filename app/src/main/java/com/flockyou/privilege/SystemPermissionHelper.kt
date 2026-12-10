@@ -84,7 +84,13 @@ object SystemPermissionHelper {
         "android.permission.LOCAL_MAC_ADDRESS",
         "android.permission.READ_PRIVILEGED_PHONE_STATE",
         "android.permission.CONNECTIVITY_INTERNAL",
-        "android.permission.PERSISTENT_ACTIVITY"
+        "android.permission.NETWORK_SETTINGS",
+        "android.permission.PERSISTENT_ACTIVITY",
+        "android.permission.START_ACTIVITIES_FROM_BACKGROUND",
+        "android.permission.SATELLITE_COMMUNICATION",
+        "android.permission.READ_PRECISE_PHONE_STATE",
+        "android.permission.MODIFY_PHONE_STATE",
+        "android.permission.READ_CELL_BROADCASTS"
     )
 
     /**

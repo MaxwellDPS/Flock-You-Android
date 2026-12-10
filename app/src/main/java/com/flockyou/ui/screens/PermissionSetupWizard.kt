@@ -10,6 +10,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -85,10 +89,32 @@ fun PermissionSetupWizard(
     // Total pages = welcome + permission categories + final (but no final if no missing permissions)
     val totalPages = if (permissionCategories.isEmpty()) 1 else permissionCategories.size + 2
 
+    // Swipe left/right to move between pages (users expect the dots to be swipeable).
+    // The final page is only left via its buttons, so a swipe never skips the grant step.
+    val lastPage = totalPages - 1
+    var dragTotal by remember { mutableFloatStateOf(0f) }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            // Keep the pinned buttons clear of the status/navigation bars and cutouts.
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .pointerInput(lastPage) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragTotal = 0f },
+                    onDragCancel = { dragTotal = 0f },
+                    onDragEnd = {
+                        val threshold = 64.dp.toPx()
+                        if (dragTotal <= -threshold && currentPage < lastPage) {
+                            currentPage++
+                        } else if (dragTotal >= threshold && currentPage > 0) {
+                            currentPage--
+                        }
+                        dragTotal = 0f
+                    }
+                ) { _, dragAmount -> dragTotal += dragAmount }
+            }
     ) {
         // Progress indicator
         LinearProgressIndicator(
@@ -167,9 +193,18 @@ private fun WelcomePage(
         modifier = Modifier
             .fillMaxSize()
             .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+      // Content scrolls; the button below stays pinned so it can never be pushed
+      // off-screen on small displays or with a large font / screen zoom.
+      Column(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
-    ) {
+      ) {
         Icon(
             imageVector = Icons.Default.Security,
             contentDescription = null,
@@ -246,7 +281,9 @@ private fun WelcomePage(
             }
         }
 
-        Spacer(modifier = Modifier.weight(1f))
+      }
+
+        Spacer(modifier = Modifier.height(16.dp))
 
         Button(
             onClick = onNext,
@@ -554,6 +591,14 @@ private fun FinalPage(
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+      // Content scrolls; the action buttons below stay pinned.
+      Column(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally
+      ) {
         Spacer(modifier = Modifier.height(32.dp))
 
         Icon(
@@ -636,7 +681,9 @@ private fun FinalPage(
             }
         }
 
-        Spacer(modifier = Modifier.weight(1f))
+      }
+
+        Spacer(modifier = Modifier.height(16.dp))
 
         Button(
             onClick = onGrantPermissions,

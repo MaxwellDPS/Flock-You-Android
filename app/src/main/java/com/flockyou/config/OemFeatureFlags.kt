@@ -116,6 +116,33 @@ object OemFeatureFlags {
         get() = BuildConfig.FEATURE_SHANNON_DIAG_ENABLED
 
     /**
+     * Pre-unlock (direct boot) observation capture. OEM builds only, default FALSE.
+     *
+     * When enabled, the OEM manifest overlay's direct-boot-aware receiver/service
+     * (`com.flockyou.directboot`) may run before the first unlock and buffer raw
+     * observations in device-protected storage. Everything else in the app keeps its state
+     * in credential-protected storage and stays off until the user unlocks.
+     */
+    val DIRECT_BOOT_SCAN_ENABLED: Boolean
+        get() = BuildConfig.FEATURE_DIRECT_BOOT_SCAN_ENABLED
+
+    /**
+     * Navigation routes that are compiled out of this build. The NavHost does not register
+     * them and [isRouteEnabled] lets callers skip navigation instead of crashing on an
+     * unknown destination.
+     */
+    private val routeFlags: Map<String, () -> Boolean> = mapOf(
+        "map" to { MAP_ENABLED },
+        "nuke_settings" to { NUKE_ENABLED },
+        "ai_settings" to { AI_ENABLED },
+        "ultrasonic_detection" to { ULTRASONIC_DETECTION_ENABLED },
+        "flipper_settings" to { FLIPPER_ZERO_ENABLED }
+    )
+
+    /** True unless [route] belongs to a feature this build disables. */
+    fun isRouteEnabled(route: String): Boolean = routeFlags[route]?.invoke() ?: true
+
+    /**
      * Returns a list of all enabled features for diagnostic purposes.
      */
     fun getEnabledFeatures(): List<String> = buildList {
@@ -127,6 +154,7 @@ object OemFeatureFlags {
         if (TOR_ENABLED) add("Tor")
         if (MAP_ENABLED) add("Map")
         if (SHANNON_DIAG_ENABLED) add("Shannon Diagnostics")
+        if (DIRECT_BOOT_SCAN_ENABLED) add("Direct Boot Capture")
     }
 
     /**
@@ -141,6 +169,7 @@ object OemFeatureFlags {
         if (!TOR_ENABLED) add("Tor")
         if (!MAP_ENABLED) add("Map")
         if (!SHANNON_DIAG_ENABLED) add("Shannon Diagnostics")
+        if (!DIRECT_BOOT_SCAN_ENABLED) add("Direct Boot Capture")
     }
 
     /**
@@ -169,5 +198,6 @@ object OemFeatureFlags {
         appendLine("  Tor: $TOR_ENABLED")
         appendLine("  Map: $MAP_ENABLED")
         appendLine("  Shannon Diagnostics: $SHANNON_DIAG_ENABLED")
+        appendLine("  Direct Boot Capture: $DIRECT_BOOT_SCAN_ENABLED")
     }
 }

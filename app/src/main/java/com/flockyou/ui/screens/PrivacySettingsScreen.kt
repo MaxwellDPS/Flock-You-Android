@@ -151,8 +151,11 @@ fun PrivacySettingsScreen(
                                     } else {
                                         scope.launch {
                                             privacySettingsRepository.setEphemeralModeEnabled(false)
-                                            // Clear ephemeral storage when disabling
+                                            // Clear ephemeral storage when disabling. The live copy
+                                            // is held by the :scanning process, so this process's
+                                            // repository alone clears nothing the service holds.
                                             ephemeralRepository.clearAll()
+                                            viewModel.serviceConnection.clearEphemeralDetections()
                                         }
                                     }
                                 }

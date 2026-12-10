@@ -29,15 +29,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import okhttp3.ConnectionPool
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
-import java.io.FileOutputStream
-import java.io.IOException
 import java.util.ArrayDeque
 import java.util.Collections
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
@@ -124,31 +118,31 @@ sealed class ProgressiveAnalysisResult {
  */
 @Singleton
 class DetectionAnalyzer @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val aiSettingsRepository: AiSettingsRepository,
+    // `internal` members below are shared with the extension-function files this class is
+    // split into (DetectionAnalyzerModels.kt, PatternAnalyzer.kt, AnalysisHelpers.kt).
+    @ApplicationContext internal val context: Context,
+    internal val aiSettingsRepository: AiSettingsRepository,
     private val detectionRepository: DetectionRepository,
-    private val geminiNanoClient: GeminiNanoClient,
-    private val mediaPipeLlmClient: MediaPipeLlmClient,
+    internal val geminiNanoClient: GeminiNanoClient,
+    internal val mediaPipeLlmClient: MediaPipeLlmClient,
     private val falsePositiveAnalyzer: FalsePositiveAnalyzer,
-    private val llmEngineManager: LlmEngineManager,
+    internal val llmEngineManager: LlmEngineManager,
     private val detectionRegistry: DetectionRegistry,
     private val feedbackTracker: AnalysisFeedbackTracker,
     private val ruleBasedAnalyzer: RuleBasedAnalyzer,
-    private val enrichedDataCache: EnrichedDataCache
+    private val enrichedDataCache: EnrichedDataCache,
+    internal val torAwareHttpClient: com.flockyou.network.TorAwareHttpClient
 ) {
     companion object {
         private const val TAG = "DetectionAnalyzer"
         private const val MAX_FEEDBACK_HISTORY_SIZE = 500
-        private const val DOWNLOAD_TIMEOUT_SECONDS = 300L
-        private const val MAX_DOWNLOAD_RETRIES = 3
         private const val DEGRADED_RESULT_CACHE_MS = 60_000L // rule-based fallback while an LLM is loaded
-        private const val INITIAL_RETRY_DELAY_MS = 1000L
     }
 
     private val scopeJob = SupervisorJob()
-    private val scope = CoroutineScope(scopeJob + Dispatchers.Default)
+    internal val scope = CoroutineScope(scopeJob + Dispatchers.Default)
 
-    private val _modelStatus = MutableStateFlow<AiModelStatus>(AiModelStatus.NotDownloaded)
+    internal val _modelStatus = MutableStateFlow<AiModelStatus>(AiModelStatus.NotDownloaded)
     val modelStatus: StateFlow<AiModelStatus> = _modelStatus.asStateFlow()
 
     private val _isAnalyzing = MutableStateFlow(false)
@@ -171,18 +165,10 @@ class DetectionAnalyzer @Inject constructor(
     private val feedbackHistory = ArrayDeque<AnalysisFeedback>(MAX_FEEDBACK_HISTORY_SIZE)
     private val feedbackMutex = Mutex()
 
-    // Reusable HTTP client with connection pooling for model downloads
-    // In-flight model download, so cancelDownload() can abort it
-    @Volatile private var activeDownloadCall: okhttp3.Call? = null
-    private val downloadCancelled = AtomicBoolean(false)
-
-    private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(DOWNLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .connectionPool(ConnectionPool(maxIdleConnections = 2, keepAliveDuration = 5, TimeUnit.MINUTES))
-            .build()
-    }
+    // In-flight model download, so cancelDownload() can abort it.
+    // (The HTTP client itself comes from TorAwareHttpClient - see DetectionAnalyzerModels.kt.)
+    @Volatile internal var activeDownloadCall: okhttp3.Call? = null
+    internal val downloadCancelled = AtomicBoolean(false)
 
     // Privilege mode for feasibility-aware analysis
     private val privilegeMode: PrivilegeMode = PrivilegeModeDetector.detect(context)
@@ -194,15 +180,15 @@ class DetectionAnalyzer @Inject constructor(
     private val modelStateMutex = Mutex()
 
     // Current model accessor (for backward compatibility)
-    private var currentModel: AiModel
+    internal var currentModel: AiModel
         get() = currentModelRef.get()
         set(value) = currentModelRef.set(value)
 
-    private var isModelLoaded: Boolean
+    internal var isModelLoaded: Boolean
         get() = isModelLoadedRef.get()
         set(value) = isModelLoadedRef.set(value)
 
-    private var geminiNanoInitialized: Boolean
+    internal var geminiNanoInitialized: Boolean
         get() = geminiNanoInitializedRef.get()
         set(value) = geminiNanoInitializedRef.set(value)
 
@@ -406,132 +392,6 @@ class DetectionAnalyzer @Inject constructor(
                 false
             }
         }
-    }
-
-    @Suppress("UNUSED_PARAMETER")
-    private suspend fun tryInitializeGeminiNano(settings: AiSettings): Boolean {
-        Log.d(TAG, "Attempting to initialize Gemini Nano via ML Kit GenAI...")
-
-        // First check device support
-        if (!geminiNanoClient.isDeviceSupported()) {
-            Log.d(TAG, "Device does not support Gemini Nano (requires Pixel 8+ with Android 14+)")
-            return false
-        }
-
-        // Initialize via GeminiNanoClient (uses ML Kit GenAI)
-        val initialized = geminiNanoClient.initialize()
-
-        if (initialized) {
-            geminiNanoInitialized = true
-            isModelLoaded = true
-            Log.i(TAG, "Gemini Nano initialized successfully via ML Kit GenAI")
-            return true
-        }
-
-        // Check if download is needed
-        val status = geminiNanoClient.getStatus()
-        Log.w(TAG, "Gemini Nano initialization status: $status")
-
-        when (status) {
-            is GeminiNanoStatus.NeedsDownload -> {
-                Log.i(TAG, "Gemini Nano model needs to be downloaded first")
-                _modelStatus.value = AiModelStatus.NotDownloaded
-            }
-            is GeminiNanoStatus.Downloading -> {
-                Log.i(TAG, "Gemini Nano model is currently downloading")
-                _modelStatus.value = AiModelStatus.Downloading(0)
-            }
-            is GeminiNanoStatus.NotSupported -> {
-                Log.w(TAG, "Gemini Nano is not supported on this device")
-                _modelStatus.value = AiModelStatus.Error("Gemini Nano not supported on this device")
-            }
-            is GeminiNanoStatus.Error -> {
-                Log.e(TAG, "Gemini Nano error: ${status.message}")
-                _modelStatus.value = AiModelStatus.Error(status.message)
-            }
-            else -> {
-                Log.w(TAG, "Unexpected Gemini Nano status: $status")
-            }
-        }
-
-        return false
-    }
-
-    /**
-     * Download the Gemini Nano model via ML Kit GenAI.
-     * This is only needed on Pixel 8+ devices with AICore support.
-     */
-    suspend fun downloadGeminiNanoModel(onProgress: (Int) -> Unit): Boolean {
-        if (!geminiNanoClient.isDeviceSupported()) {
-            Log.w(TAG, "Cannot download Gemini Nano - device not supported")
-            return false
-        }
-
-        Log.i(TAG, "Starting Gemini Nano model download...")
-        val success = geminiNanoClient.downloadModel(onProgress)
-
-        if (success) {
-            Log.i(TAG, "Gemini Nano download completed, initializing...")
-            // After download, initialize the model
-            return geminiNanoClient.initialize()
-        }
-
-        return false
-    }
-
-    private suspend fun tryInitializeMediaPipeModel(settings: AiSettings): Boolean {
-        val modelDir = context.getDir("ai_models", Context.MODE_PRIVATE)
-        // Get the correct file extension based on model's download URL
-        val fileExtension = AiModel.getFileExtension(currentModel)
-        val modelFile = File(modelDir, "${currentModel.id}$fileExtension")
-
-        // Also check for alternate extension if primary doesn't exist
-        val alternateFile = if (fileExtension == ".task") {
-            File(modelDir, "${currentModel.id}.bin")
-        } else {
-            File(modelDir, "${currentModel.id}.task")
-        }
-
-        Log.d(TAG, "Looking for model files:")
-        Log.d(TAG, "  Primary: ${modelFile.absolutePath} (exists=${modelFile.exists()}, size=${if (modelFile.exists()) modelFile.length() else 0})")
-        Log.d(TAG, "  Alternate: ${alternateFile.absolutePath} (exists=${alternateFile.exists()}, size=${if (alternateFile.exists()) alternateFile.length() else 0})")
-
-        // Also list all files in the model directory for debugging
-        val allFiles = modelDir.listFiles()
-        Log.d(TAG, "  All files in model dir: ${allFiles?.map { "${it.name} (${it.length() / 1024 / 1024}MB)" } ?: "none"}")
-
-        val actualModelFile = when {
-            modelFile.exists() && modelFile.length() > 1000 -> modelFile
-            alternateFile.exists() && alternateFile.length() > 1000 -> alternateFile
-            else -> {
-                Log.w(TAG, "Model file not found!")
-                Log.w(TAG, "  Expected: ${modelFile.absolutePath}")
-                Log.w(TAG, "  Or: ${alternateFile.absolutePath}")
-                Log.w(TAG, "  To use this model, download it first.")
-                return false
-            }
-        }
-
-        Log.i(TAG, "Found model file: ${actualModelFile.absolutePath} (${actualModelFile.length() / 1024 / 1024} MB)")
-        Log.d(TAG, "Initializing MediaPipe LLM client...")
-
-        // Initialize the MediaPipe LLM client with the model
-        val config = InferenceConfig.fromSettings(settings)
-        val success = mediaPipeLlmClient.initialize(actualModelFile, config)
-
-        if (success) {
-            isModelLoaded = true
-            Log.i(TAG, "MediaPipe model initialized successfully!")
-            Log.i(TAG, "  Model: ${currentModel.displayName}")
-            Log.i(TAG, "  File: ${actualModelFile.name}")
-            Log.i(TAG, "  isModelLoaded: $isModelLoaded")
-            Log.i(TAG, "  mediaPipeLlmClient.isReady(): ${mediaPipeLlmClient.isReady()}")
-        } else {
-            Log.e(TAG, "Failed to initialize MediaPipe model!")
-            Log.e(TAG, "  Status: ${mediaPipeLlmClient.getStatus()}")
-        }
-
-        return success
     }
 
     /**
@@ -767,7 +627,8 @@ class DetectionAnalyzer @Inject constructor(
 
             // Run false positive analysis if enabled
             val fpResult = if (settings.enableFalsePositiveFiltering) {
-                val contextInfo = buildFpContextInfo(detection, contextualInsights)
+                // Real context (user-marked safe area, time of day) from the FP analyzer
+                val contextInfo = falsePositiveAnalyzer.contextFor(detection)
                 falsePositiveAnalyzer.analyzeForFalsePositive(detection, contextInfo)
             } else null
 
@@ -1265,340 +1126,8 @@ class DetectionAnalyzer @Inject constructor(
     }
 
     // ==================== MODEL DOWNLOAD & MANAGEMENT ====================
-
-    /**
-     * Download selected model with retry logic and resumable download support.
-     * Progress callbacks are dispatched to the Main thread for UI safety.
-     */
-    suspend fun downloadModel(
-        modelId: String = currentModel.id,
-        onProgress: (Int) -> Unit
-    ): Boolean = withContext(Dispatchers.IO) {
-        // Wrap progress callback to ensure it runs on Main thread for UI safety
-        val safeProgress: suspend (Int) -> Unit = { progress ->
-            withContext(Dispatchers.Main) {
-                onProgress(progress)
-            }
-        }
-
-        try {
-            val model = AiModel.fromId(modelId)
-
-            if (model == AiModel.RULE_BASED) {
-                // No download needed
-                safeProgress(100)
-                return@withContext true
-            }
-
-            if (model == AiModel.GEMINI_NANO) {
-                // Gemini Nano is managed by Google Play Services via ML Kit GenAI
-                // Download and initialize the model
-                _modelStatus.value = AiModelStatus.Downloading(0)
-                val success = downloadGeminiNanoModel { progress ->
-                    kotlinx.coroutines.runBlocking {
-                        safeProgress(progress)
-                    }
-                    _modelStatus.value = AiModelStatus.Downloading(progress)
-                }
-
-                if (success) {
-                    geminiNanoInitialized = true
-                    isModelLoaded = true
-                    _modelStatus.value = AiModelStatus.Ready
-                    aiSettingsRepository.setEnabled(true)
-                    aiSettingsRepository.setSelectedModel(model.id)
-                    Log.i(TAG, "Gemini Nano download and initialization completed")
-                } else {
-                    _modelStatus.value = AiModelStatus.Error("Failed to download Gemini Nano model")
-                    Log.w(TAG, "Gemini Nano download/init failed")
-                }
-                return@withContext success
-            }
-
-            // Get download URL via NetworkConfig for OEM customization support
-            val downloadUrl = AiModel.getDownloadUrl(model)
-            if (downloadUrl == null) {
-                // Model requires manual download (e.g., from Kaggle)
-                Log.w(TAG, "Model ${model.id} requires manual download. ${AiModel.getDownloadInstructions(model)}")
-                _modelStatus.value = AiModelStatus.Error("Model requires manual download from Kaggle. See instructions in app.")
-                return@withContext false
-            }
-
-            _modelStatus.value = AiModelStatus.Downloading(0)
-            safeProgress(0)
-
-            val modelDir = context.getDir("ai_models", Context.MODE_PRIVATE)
-            // Use the appropriate file extension based on model format
-            val fileExtension = AiModel.getFileExtension(model)
-            val modelFile = File(modelDir, "${model.id}$fileExtension")
-            val tempFile = File(modelDir, "${model.id}$fileExtension.tmp")
-
-            // Get HF token from settings for authenticated downloads
-            val hfToken = aiSettingsRepository.settings.first().huggingFaceToken.takeIf { it.isNotBlank() }
-
-            downloadCancelled.set(false)
-            // A new or re-downloaded model deserves a clean slate: stale failure counts
-            // would make the engine manager skip it for minutes.
-            llmEngineManager.resetEngineHealth(LlmEngine.MEDIAPIPE)
-            // Importing/downloading a model is the user action that re-enables MediaPipe
-            // after it was disabled for repeated native crashes.
-            mediaPipeLlmClient.resetCrashTracking()
-
-            // Retry logic with exponential backoff
-            var lastException: Exception? = null
-            repeat(MAX_DOWNLOAD_RETRIES) { attempt ->
-                try {
-                    val success = downloadWithResume(downloadUrl, tempFile, modelFile, model.sizeMb * 1024 * 1024, safeProgress, hfToken)
-                    if (success) {
-                        // Update settings - enable AI and set model
-                        aiSettingsRepository.setEnabled(true)  // Enable AI so initializeModel() works
-                        aiSettingsRepository.setSelectedModel(model.id)
-                        aiSettingsRepository.setModelDownloaded(true, modelFile.length() / (1024 * 1024))
-                        currentModel = model
-                        Log.i(TAG, "Model download completed, selected model: ${model.displayName}")
-                        return@withContext true
-                    }
-                } catch (e: IOException) {
-                    if (downloadCancelled.get()) throw IOException("Download cancelled")
-                    lastException = e
-                    Log.w(TAG, "Download attempt ${attempt + 1} failed: ${e.message}")
-                    if (attempt < MAX_DOWNLOAD_RETRIES - 1) {
-                        val delayMs = INITIAL_RETRY_DELAY_MS * (1 shl attempt) // Exponential backoff
-                        Log.d(TAG, "Retrying in ${delayMs}ms...")
-                        kotlinx.coroutines.delay(delayMs)
-                    }
-                }
-            }
-
-            throw lastException ?: Exception("Download failed after $MAX_DOWNLOAD_RETRIES attempts")
-        } catch (e: CancellationException) {
-            _modelStatus.value = AiModelStatus.Error("Download cancelled")
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Model download failed", e)
-            _modelStatus.value = AiModelStatus.Error(e.message ?: "Download failed")
-            false
-        }
-    }
-
-    /**
-     * Download with resume support for interrupted downloads.
-     * Progress callback is invoked from IO thread but should be safe (wrapped by caller).
-     * @param hfToken Optional Hugging Face token for authenticated downloads
-     */
-    private suspend fun downloadWithResume(
-        downloadUrl: String,
-        tempFile: File,
-        finalFile: File,
-        expectedSize: Long,
-        onProgress: suspend (Int) -> Unit,
-        hfToken: String? = null
-    ): Boolean {
-        // Check for existing partial download
-        val existingBytes = if (tempFile.exists()) tempFile.length() else 0L
-        val requestBuilder = Request.Builder()
-            .url(downloadUrl)
-            .addHeader("User-Agent", context.getString(R.string.user_agent))
-
-        // Add Hugging Face authorization header if token is provided
-        if (!hfToken.isNullOrBlank()) {
-            requestBuilder.addHeader("Authorization", "Bearer $hfToken")
-            Log.d(TAG, "Using Hugging Face token for authenticated download")
-        }
-
-        // Add Range header for resume if we have partial data
-        if (existingBytes > 0 && existingBytes < expectedSize) {
-            requestBuilder.addHeader("Range", "bytes=$existingBytes-")
-            Log.d(TAG, "Resuming download from byte $existingBytes")
-        }
-
-        val request = requestBuilder.build()
-
-        if (downloadCancelled.get()) throw IOException("Download cancelled")
-        val call = httpClient.newCall(request)
-        activeDownloadCall = call
-        try {
-        call.execute().use { response ->
-            // Handle resume response (206) or fresh download (200)
-            if (!response.isSuccessful && response.code != 206) {
-                // If resume fails with 416 (Range Not Satisfiable), start fresh
-                if (response.code == 416) {
-                    tempFile.delete()
-                    return downloadWithResume(downloadUrl, tempFile, finalFile, expectedSize, onProgress, hfToken)
-                }
-                // Handle authentication errors (shouldn't happen with public repos)
-                if (response.code == 401 || response.code == 403) {
-                    throw IOException("Download failed: Authentication required (HTTP ${response.code}). Try using 'Import Model' to load a manually downloaded file.")
-                }
-                throw IOException("Download failed: HTTP ${response.code}")
-            }
-
-            val body = response.body ?: throw IOException("Empty response")
-            val contentLength = body.contentLength()
-            val totalSize = if (response.code == 206) existingBytes + contentLength else contentLength
-
-            // Use append mode for resume, otherwise create fresh
-            val appendMode = response.code == 206
-            var lastProgressUpdate = 0L
-            FileOutputStream(tempFile, appendMode).use { output ->
-                body.byteStream().use { input ->
-                    val buffer = ByteArray(8192)
-                    var downloadedBytes = existingBytes
-                    var read: Int
-
-                    while (input.read(buffer).also { read = it } != -1) {
-                        coroutineContext.ensureActive()
-                        output.write(buffer, 0, read)
-                        downloadedBytes += read
-
-                        val progress = if (totalSize > 0) {
-                            ((downloadedBytes * 100) / totalSize).toInt().coerceIn(0, 99)
-                        } else {
-                            ((downloadedBytes / (expectedSize.toDouble())) * 100).toInt().coerceIn(0, 99)
-                        }
-
-                        // Throttle progress updates to avoid overwhelming the UI (max once per 100ms)
-                        val now = System.currentTimeMillis()
-                        if (now - lastProgressUpdate > 100) {
-                            _modelStatus.value = AiModelStatus.Downloading(progress)
-                            onProgress(progress)
-                            lastProgressUpdate = now
-                        }
-                    }
-                }
-            }
-
-            // Rename temp file to final file atomically
-            if (tempFile.renameTo(finalFile)) {
-                _modelStatus.value = AiModelStatus.Ready
-                onProgress(100)
-                Log.i(TAG, "Model downloaded: ${finalFile.name} (${finalFile.length() / 1024 / 1024} MB)")
-                return true
-            } else {
-                throw IOException("Failed to rename temp file to final file")
-            }
-        }
-        } finally {
-            activeDownloadCall = null
-        }
-    }
-
-    /**
-     * Import a model file from a Uri (e.g., from file picker).
-     * Copies the file to the app's internal storage and sets it as the selected model.
-     */
-    suspend fun importModel(
-        uri: android.net.Uri,
-        modelId: String,
-        onProgress: (Int) -> Unit
-    ): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val model = AiModel.fromId(modelId)
-            if (model == AiModel.RULE_BASED || model == AiModel.GEMINI_NANO) {
-                Log.w(TAG, "Cannot import ${model.id} - not a file-based model")
-                return@withContext false
-            }
-
-            _modelStatus.value = AiModelStatus.Downloading(0)
-            onProgress(0)
-
-            val modelDir = context.getDir("ai_models", Context.MODE_PRIVATE)
-            val fileExtension = AiModel.getFileExtension(model)
-            val modelFile = File(modelDir, "${model.id}$fileExtension")
-            // Copy to a temp file and rename when complete: a cancelled or failed copy
-            // must not leave a truncated file under the real model name (it would pass
-            // the size checks and then fail, or crash, at load time).
-            val importTemp = File(modelDir, "${model.id}$fileExtension.import")
-            importTemp.delete()
-
-            // input.available() is not the file size; ask the provider instead
-            val declaredSize = try {
-                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-            } catch (e: Exception) {
-                -1L
-            }
-
-            // Copy from Uri to internal storage
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                val fileSize = if (declaredSize > 0) declaredSize else input.available().toLong().coerceAtLeast(1L)
-                var lastImportProgress = -1
-                FileOutputStream(importTemp).use { output ->
-                    val buffer = ByteArray(8192)
-                    var bytesRead: Int
-                    var totalRead = 0L
-
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        coroutineContext.ensureActive()
-                        output.write(buffer, 0, bytesRead)
-                        totalRead += bytesRead
-                        val progress = ((totalRead * 100) / fileSize).toInt().coerceIn(0, 99)
-                        if (progress != lastImportProgress) {
-                            lastImportProgress = progress
-                            _modelStatus.value = AiModelStatus.Downloading(progress)
-                            onProgress(progress)
-                        }
-                    }
-                }
-            } ?: run {
-                _modelStatus.value = AiModelStatus.Error("Could not open file")
-                return@withContext false
-            }
-
-            // Verify the copy before it replaces anything
-            if (!importTemp.exists() || importTemp.length() < 1000 ||
-                (declaredSize > 0 && importTemp.length() != declaredSize)
-            ) {
-                importTemp.delete()
-                _modelStatus.value = AiModelStatus.Error("File copy failed or file too small")
-                return@withContext false
-            }
-
-            // Release the session that may have the old file open, then swap files
-            mediaPipeLlmClient.cleanup()
-            if (modelFile.exists() && !modelFile.delete()) {
-                importTemp.delete()
-                _modelStatus.value = AiModelStatus.Error("Could not replace existing model file")
-                return@withContext false
-            }
-            if (!importTemp.renameTo(modelFile)) {
-                importTemp.delete()
-                _modelStatus.value = AiModelStatus.Error("Could not move imported model into place")
-                return@withContext false
-            }
-            llmEngineManager.resetEngineHealth(LlmEngine.MEDIAPIPE)
-            // Importing/downloading a model is the user action that re-enables MediaPipe
-            // after it was disabled for repeated native crashes.
-            mediaPipeLlmClient.resetCrashTracking()
-
-            Log.i(TAG, "Model imported: ${modelFile.name} (${modelFile.length() / 1024 / 1024} MB)")
-
-            // Update settings - enable AI and set model
-            aiSettingsRepository.setEnabled(true)  // Enable AI so initializeModel() works
-            aiSettingsRepository.setModelDownloaded(true, modelFile.length() / (1024 * 1024))
-            aiSettingsRepository.setSelectedModel(modelId)
-            currentModel = model
-            _modelStatus.value = AiModelStatus.Ready
-            onProgress(100)
-
-            // Initialize the model (AI is now enabled)
-            initializeModel()
-        } catch (e: CancellationException) {
-            // The partial ".import" file is removed at the start of the next import
-            _modelStatus.value = AiModelStatus.Error("Import cancelled")
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Error importing model", e)
-            _modelStatus.value = AiModelStatus.Error("Import failed: ${e.message}")
-            false
-        }
-    }
-
-    /**
-     * Get the path to the models directory for manual placement.
-     */
-    fun getModelsDirectory(): File {
-        return context.getDir("ai_models", Context.MODE_PRIVATE)
-    }
+    // Download / import / delete / storage queries and the Gemini Nano diagnostics live in
+    // DetectionAnalyzerModels.kt as extension functions on this class.
 
     /**
      * Get the name of the currently active LLM engine.
@@ -1608,103 +1137,10 @@ class DetectionAnalyzer @Inject constructor(
         .stateIn(scope, SharingStarted.Eagerly, llmEngineManager.activeEngine.value.displayName)
 
     /**
-     * Cancel an ongoing model download.
+     * Why the active engine is not the one that was asked for, or the last LLM failure.
+     * Null when the engine in use is the one the user selected.
      */
-    fun cancelDownload() {
-        geminiNanoClient.cancelDownload()
-        // Abort the HTTP model download too: cancelling the OkHttp call makes the blocked
-        // read throw, and the flag stops the retry loop from starting again. The partial
-        // .tmp file is kept so a later download resumes.
-        downloadCancelled.set(true)
-        activeDownloadCall?.cancel()
-        Log.i(TAG, "Download cancellation requested")
-    }
-
-    /**
-     * Get the set of downloaded model IDs.
-     */
-    suspend fun getDownloadedModelIds(): Set<String> = withContext(Dispatchers.IO) {
-        val downloadedModels = mutableSetOf<String>()
-
-        // Rule-based is always "downloaded"
-        downloadedModels.add(AiModel.RULE_BASED.id)
-
-        // Check Gemini Nano availability
-        if (geminiNanoClient.isReady() || geminiNanoClient.getStatus() == GeminiNanoStatus.Ready) {
-            downloadedModels.add(AiModel.GEMINI_NANO.id)
-        }
-
-        // Check for downloaded MediaPipe models
-        val modelDir = context.getDir("ai_models", Context.MODE_PRIVATE)
-        AiModel.entries.filter { it.modelFormat == ModelFormat.TASK }.forEach { model ->
-            val taskFile = File(modelDir, "${model.id}.task")
-            val binFile = File(modelDir, "${model.id}.bin")
-            if ((taskFile.exists() && taskFile.length() > 10_000_000) ||
-                (binFile.exists() && binFile.length() > 10_000_000)) {
-                downloadedModels.add(model.id)
-            }
-        }
-
-        downloadedModels
-    }
-
-    /**
-     * Get storage info for a downloaded model.
-     * Returns a human-readable string like "529 MB" or null if not downloaded.
-     */
-    fun getModelStorageInfo(modelId: String): String? {
-        val model = AiModel.fromId(modelId)
-
-        when (model.modelFormat) {
-            ModelFormat.NONE -> return "Built-in"
-            ModelFormat.MLKIT_GENAI, ModelFormat.AICORE -> {
-                return if (geminiNanoClient.isReady()) "Managed by AICore" else null
-            }
-            ModelFormat.TASK -> {
-                val modelDir = context.getDir("ai_models", Context.MODE_PRIVATE)
-                val taskFile = File(modelDir, "${model.id}.task")
-                val binFile = File(modelDir, "${model.id}.bin")
-
-                val file = when {
-                    taskFile.exists() -> taskFile
-                    binFile.exists() -> binFile
-                    else -> return null
-                }
-
-                val sizeMb = file.length() / (1024 * 1024)
-                return "$sizeMb MB"
-            }
-        }
-    }
-
-    /**
-     * Delete downloaded model.
-     */
-    suspend fun deleteModel(): Boolean = withContext(Dispatchers.IO) {
-        try {
-            // Close the native session before removing the file it has mapped
-            llmEngineManager.unloadLlmEngines()
-
-            val modelDir = context.getDir("ai_models", Context.MODE_PRIVATE)
-            modelDir.listFiles()?.forEach { it.delete() }
-
-            aiSettingsRepository.setModelDownloaded(false, 0)
-            aiSettingsRepository.setSelectedModel("rule-based")
-            currentModel = AiModel.RULE_BASED
-            isModelLoaded = true
-            _modelStatus.value = AiModelStatus.Ready
-            analysisCache.clear()
-            fastPathCache.clear()
-
-            Log.i(TAG, "Model deleted, using rule-based analysis")
-            true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Error deleting model", e)
-            false
-        }
-    }
+    val engineNote: StateFlow<String?> = llmEngineManager.engineNote
 
     /**
      * Switch to a different model.
@@ -1924,72 +1360,7 @@ What is an IMSI catcher? Reply in one sentence.
 
     // ==================== GEMINI NANO DIAGNOSTICS ====================
 
-    /**
-     * Get detailed diagnostics for Gemini Nano / AICore troubleshooting.
-     * Returns comprehensive information about device support, AICore status, and model availability.
-     */
-    suspend fun getGeminiNanoDiagnostics(): GeminiNanoDiagnostics {
-        return geminiNanoClient.getDiagnostics()
-    }
-
-    /**
-     * Get the current Gemini Nano status.
-     */
-    fun getGeminiNanoStatus(): GeminiNanoStatus {
-        return geminiNanoClient.getStatus()
-    }
-
-    /**
-     * Get a user-friendly status message for Gemini Nano.
-     */
-    fun getGeminiNanoStatusMessage(): String {
-        return geminiNanoClient.getStatusMessage()
-    }
-
-    /**
-     * Force retry Gemini Nano model download and initialization.
-     * Use this when the user wants to retry after a failed download/initialization.
-     *
-     * @param onProgress Callback for download progress updates (0-100)
-     * @return true if Gemini Nano is ready for inference after this call
-     */
-    suspend fun forceRetryGeminiNano(onProgress: (Int) -> Unit = {}): Boolean {
-        Log.i(TAG, "Force retry Gemini Nano requested")
-
-        val result = geminiNanoClient.forceRetryDownload(onProgress)
-
-        if (result) {
-            // Update local state
-            geminiNanoInitialized = true
-            isModelLoaded = true
-            currentModel = AiModel.GEMINI_NANO
-            _modelStatus.value = AiModelStatus.Ready
-
-            // Save the model selection
-            aiSettingsRepository.setSelectedModel(AiModel.GEMINI_NANO.id)
-            aiSettingsRepository.setEnabled(true)
-
-            Log.i(TAG, "Gemini Nano force retry succeeded!")
-        } else {
-            Log.w(TAG, "Gemini Nano force retry failed")
-        }
-
-        return result
-    }
-
-    /**
-     * Check if Gemini Nano is supported on this device.
-     */
-    fun isGeminiNanoSupported(): Boolean {
-        return geminiNanoClient.isDeviceSupported()
-    }
-
-    /**
-     * Check if AICore service is available on this device.
-     */
-    suspend fun isAiCoreAvailable(): Boolean {
-        return geminiNanoClient.isAiCoreAvailable()
-    }
+    // Diagnostics / retry helpers are extension functions in DetectionAnalyzerModels.kt.
 
     /**
      * Expose Gemini Nano model status flow for UI observation.

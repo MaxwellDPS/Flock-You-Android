@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 import kotlin.math.abs
-import kotlin.math.log10
 import kotlin.math.sqrt
 
 /**
@@ -556,6 +555,31 @@ class UltrasonicDetector(
     }
 
     /**
+     * Analysed band and detection threshold. Defaults are the built-in values
+     * (ULTRASONIC_LOW..ULTRASONIC_HIGH, DETECTION_THRESHOLD_DB above the noise floor).
+     */
+    @Volatile
+    private var analysisBand: com.flockyou.detection.config.ThresholdMapping.UltrasonicEffective =
+        com.flockyou.detection.config.ThresholdMapping.ultrasonic(
+            com.flockyou.data.UltrasonicThresholds(), NYQUIST_LIMIT
+        )
+
+    /**
+     * Apply the user's ultrasonic sliders (minimum amplitude, frequency range). The upper
+     * edge is clamped to the Nyquist limit of the capture sample rate. Default sliders leave
+     * behaviour unchanged; see [com.flockyou.detection.config.ThresholdMapping].
+     */
+    fun applyThresholds(thresholds: com.flockyou.data.UltrasonicThresholds) {
+        val effective = com.flockyou.detection.config.ThresholdMapping.ultrasonic(thresholds, NYQUIST_LIMIT)
+        if (effective == analysisBand) return
+        analysisBand = effective
+        // The noise floor is the median of the analysed band, so it must be re-learned.
+        noiseFloorSeeded = false
+        Log.d(TAG, "Ultrasonic thresholds: ${effective.lowHz}-${effective.highHz} Hz, " +
+            "${effective.detectionThresholdDb} dB above floor")
+    }
+
+    /**
      * Perform a single ultrasonic scan with secure encrypted audio processing.
      *
      * SECURITY: Audio samples are encrypted in memory using AES-256-GCM.
@@ -637,8 +661,8 @@ class UltrasonicDetector(
                                 samples = samples,
                                 count = samples.size,
                                 sampleRate = SAMPLE_RATE,
-                                lowHz = ULTRASONIC_LOW,
-                                highHz = minOf(ULTRASONIC_HIGH, NYQUIST_LIMIT)
+                                lowHz = analysisBand.lowHz,
+                                highHz = analysisBand.highHz
                             )
                         }
 
@@ -656,7 +680,7 @@ class UltrasonicDetector(
 
                         // Check for ultrasonic content
                         for (peak in spectrum.peaks) {
-                            if ((peak.amplitudeDb - noiseFloorDb) > DETECTION_THRESHOLD_DB) {
+                            if ((peak.amplitudeDb - noiseFloorDb) > analysisBand.detectionThresholdDb) {
                                 detectedFrequencies.getOrPut(peak.bucketHz) { mutableListOf() }
                                     .add(peak.amplitudeDb)
                                 detectedPeakFrequencies.getOrPut(peak.bucketHz) { mutableListOf() }
@@ -712,27 +736,6 @@ class UltrasonicDetector(
                 // CRITICAL: Always destroy secure buffer to wipe encryption keys
                 secureBuffer?.destroy()
             }
-        }
-    }
-
-    /**
-     * Frequency analysis for the ultrasonic range.
-     * Returns the strongest level (dBFS) per 100Hz bucket; see [UltrasonicSpectrum].
-     */
-    @Suppress("unused")
-    private fun analyzeFrequencies(samples: ShortArray, count: Int): List<FrequencyBin> {
-        return UltrasonicSpectrum.analyze(
-            samples = samples,
-            count = count,
-            sampleRate = SAMPLE_RATE,
-            lowHz = ULTRASONIC_LOW,
-            highHz = minOf(ULTRASONIC_HIGH, NYQUIST_LIMIT)
-        ).peaks.map {
-            FrequencyBin(
-                frequency = it.bucketHz,
-                amplitudeDb = it.amplitudeDb,
-                isUltrasonic = it.bucketHz >= ULTRASONIC_LOW
-            )
         }
     }
 

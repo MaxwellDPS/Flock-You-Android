@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.flockyou.worker.DeadManSwitchWorker
@@ -14,7 +13,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
-private val Context.nukeSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "nuke_settings")
+private val Context.nukeSettingsDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "nuke_settings")
 
 /**
  * Represents a geographic danger zone that triggers a nuke when entered.

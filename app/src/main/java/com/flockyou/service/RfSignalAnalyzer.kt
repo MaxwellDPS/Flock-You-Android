@@ -42,6 +42,27 @@ class RfSignalAnalyzer(
     // this WiFi-proxy RF analysis, which operates independently of SDR hardware.
     var enableHiddenNetworkRfAnomaly: Boolean = false
 
+    /** Thresholds derived from the user's RF sliders; defaults equal the built-in constants. */
+    @Volatile
+    private var effectiveThresholds: com.flockyou.detection.config.ThresholdMapping.RfEffective =
+        com.flockyou.detection.config.ThresholdMapping.rf(com.flockyou.data.RfThresholds())
+
+    /**
+     * Sub-GHz frequencies (MHz) the user asked to monitor. This analyzer only infers RF
+     * conditions from WiFi/BLE scans; the list is kept here for whichever sub-GHz source
+     * (Flipper Zero) feeds it.
+     */
+    val monitoredSubGhzFrequenciesMhz: List<Int> get() = effectiveThresholds.subGhzFrequenciesMhz
+
+    /**
+     * Apply the user's RF sliders (jammer signal drop, hidden network count, sub-GHz
+     * frequencies). Default sliders leave behaviour unchanged; see
+     * [com.flockyou.detection.config.ThresholdMapping].
+     */
+    fun applyThresholds(thresholds: com.flockyou.data.RfThresholds) {
+        effectiveThresholds = com.flockyou.detection.config.ThresholdMapping.rf(thresholds)
+    }
+
     companion object {
         private const val TAG = "RfSignalAnalyzer"
 
@@ -95,12 +116,21 @@ class RfSignalAnalyzer(
             "60:60:1F", // DJI
             "34:D2:62", // DJI
             "48:1C:B9", // DJI
-            "60:C7:98", // DJI (Phantom/Mavic)
+            // "60:C7:98" was listed as DJI; the IEEE registry (assets/oui.csv) assigns it
+            // to Verifone, Inc. (payment terminals), so it was removed.
+            "8C:58:23", // DJI (IEEE: SZ DJI Technology)
+            "0C:9A:E6", // DJI
+            "E4:7A:2C", // DJI
+            "88:29:85", // DJI
+            "58:B8:58", // DJI
+            "04:A8:5A", // DJI
+            "4C:43:F6", // DJI
             "A0:14:3D", // Parrot
             "90:03:B7", // Parrot
             "00:12:1C", // Parrot
             "00:26:7E", // Parrot
-            "A0:14:3D", // Parrot
+            "90:3A:E6", // Parrot
+            "38:1D:14", // Skydio
         )
 
         // Surveillance area indicators (many cameras/IoT in one place)
@@ -668,7 +698,8 @@ class RfSignalAnalyzer(
         val newBssids = currentHiddenBssids.count { it !in lastHiddenBssidSet }
 
         // Check for simultaneous appearance (many new hidden networks at once)
-        val simultaneousAppearance = newBssids >= 5 && lastHiddenBssidSet.isNotEmpty()
+        val simultaneousAppearance = newBssids >= effectiveThresholds.hiddenNetworkBurstCount &&
+            lastHiddenBssidSet.isNotEmpty()
 
         // Update tracking for next scan
         lastHiddenBssidSet = currentHiddenBssids
@@ -747,7 +778,7 @@ class RfSignalAnalyzer(
         // placeholder), so the network drop alone has to carry it. Otherwise a jammer that
         // wipes out every network is undetectable whenever the baseline signal was weak.
         val signalDropped = current == 0 ||
-            snapshot.averageSignalStrength < baselineSignal - JAMMER_SIGNAL_DROP_THRESHOLD
+            snapshot.averageSignalStrength < baselineSignal - effectiveThresholds.jammerSignalDropDb
         val looksLikeJamming = baseline >= NORMAL_NETWORK_FLOOR &&
             current <= networkDropThreshold &&
             signalDropped
@@ -948,7 +979,8 @@ class RfSignalAnalyzer(
             val hiddenRatio = snapshot.hiddenNetworkCount.toFloat() / snapshot.wifiNetworkCount
 
             // Stricter threshold: 40% hidden AND at least 15 hidden networks
-            if (hiddenRatio > HIDDEN_NETWORK_SUSPICIOUS_RATIO && snapshot.hiddenNetworkCount >= 15) {
+            if (hiddenRatio > HIDDEN_NETWORK_SUSPICIOUS_RATIO &&
+                snapshot.hiddenNetworkCount >= effectiveThresholds.hiddenNetworkMinCount) {
                 val analysis = snapshot.hiddenNetworkAnalysis
 
                 // Calculate confidence based on multiple indicators
@@ -1442,7 +1474,7 @@ class RfSignalAnalyzer(
         sb.appendLine("=== DETECTION THRESHOLDS ===")
         sb.appendLine("Jammer Detection Window: ${JAMMER_DETECTION_WINDOW_MS}ms")
         sb.appendLine("Normal Network Floor: $NORMAL_NETWORK_FLOOR networks")
-        sb.appendLine("Jammer Signal Drop Threshold: ${JAMMER_SIGNAL_DROP_THRESHOLD}dBm")
+        sb.appendLine("Jammer Signal Drop Threshold: ${effectiveThresholds.jammerSignalDropDb}dBm (built-in ${JAMMER_SIGNAL_DROP_THRESHOLD}dBm)")
         sb.appendLine("Jammer Network Drop Ratio: $JAMMER_NETWORK_DROP_RATIO")
         sb.appendLine("Anomaly Cooldown: ${ANOMALY_COOLDOWN_MS}ms")
         sb.appendLine("Dense Network Threshold: $DENSE_NETWORK_THRESHOLD")

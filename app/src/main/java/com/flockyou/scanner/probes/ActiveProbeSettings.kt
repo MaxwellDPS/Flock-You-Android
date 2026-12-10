@@ -3,14 +3,14 @@ package com.flockyou.scanner.probes
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
+import com.flockyou.data.multiProcessPreferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.activeProbeDataStore: DataStore<Preferences> by preferencesDataStore(name = "active_probe_settings")
+private val Context.activeProbeDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "active_probe_settings")
 
 /**
  * Settings for Active Probe features.

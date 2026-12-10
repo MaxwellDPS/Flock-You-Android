@@ -200,8 +200,16 @@ class MainViewModel @Inject constructor(
     internal val flipperUiSettingsRepository: FlipperUiSettingsRepository,  // Flipper UI settings
     internal val flipperOnboardingRepository: FlipperOnboardingRepository,  // Flipper onboarding
     internal val flipperSettingsRepository: FlipperSettingsRepository,  // Flipper settings (scan modules, WIPS, etc.)
-    internal val enrichedDataCache: com.flockyou.ai.EnrichedDataCache  // Enriched detector data cache
+    internal val enrichedDataCache: com.flockyou.ai.EnrichedDataCache,  // Enriched detector data cache
+    internal val ownDeviceRepository: com.flockyou.data.repository.OwnDeviceRepository  // "This is my device" list
 ) : AndroidViewModel(application) {
+
+    /** Match keys of devices the user marked as their own (see MainViewModelOwnDevices.kt). */
+    val ownDeviceKeys: StateFlow<Set<String>> = ownDeviceRepository.ownDevices
+        .map { com.flockyou.data.repository.OwnDeviceMatcher.keySet(it) }
+        // Database locked / wiped: treat as "no own devices" rather than failing the screen
+        .catch { emit(emptySet()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     internal val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()

@@ -121,78 +121,45 @@ class RfDetectionHandler @Inject constructor() {
             "9C:28:B3", "00:02:D1"
         )
 
-        // Drone manufacturer OUIs - comprehensive list
+        // Drone manufacturer OUIs.
+        //
+        // Every entry was checked against the bundled IEEE registry (assets/oui.csv, the
+        // MA-L list from standards-oui.ieee.org). The previous list was mostly wrong: it
+        // attributed prefixes owned by Apple, Huawei, Samsung, Intel, Google, Amazon, ASUS,
+        // D-Link, Tenda, Xiaomi, NVIDIA, Raspberry Pi and chip vendors (Espressif, Texas
+        // Instruments, Silicon Labs) to drone makers, so ordinary phones, routers and IoT
+        // devices were reported as drones with HIGH confidence. Those were removed; drones
+        // built on such chips are still caught by DRONE_SSID_PATTERNS.
         private val DRONE_OUIS = setOf(
-            // DJI (Shenzhen DJI Sciences and Technologies)
-            "60:60:1F", "34:D2:62", "48:1C:B9", "60:C7:98",
-            "D8:71:4D", "F0:76:1C", "F8:8A:3C", "70:4D:7B",
-            "98:3E:B4", "C8:F0:9E", "40:A2:DB", "B4:E0:8C",
-            "CC:50:E3", "AC:67:84", "D4:D9:19", "24:0D:C2",
-            "2C:D1:46", "1C:CC:D6", "90:8D:78", "64:D4:BD",
+            // SZ DJI Technology Co., Ltd (IEEE MA-L)
+            "60:60:1F", "34:D2:62", "48:1C:B9", "8C:58:23",
+            "0C:9A:E6", "E4:7A:2C", "88:29:85", "58:B8:58",
+            "04:A8:5A", "4C:43:F6",
+            // DJI Baiwang Technology Co Ltd (IEEE MA-L)
+            "9C:5A:8A", "C8:A1:62", "EC:72:F7", "34:91:F0",
 
-            // Parrot SA
-            "A0:14:3D", "90:03:B7", "00:12:1C", "00:26:7E",
-            "00:26:7D", "90:3A:E6", "D0:3A:E3", "A0:94:69",
+            // Parrot SA (IEEE MA-L)
+            "A0:14:3D", "90:03:B7", "00:12:1C", "00:26:7E", "90:3A:E6",
 
-            // Autel Robotics
-            "30:84:54", "58:D5:6E", "84:D4:7E",
+            // Skydio Inc. (IEEE MA-L)
+            "38:1D:14",
 
-            // Yuneec International
-            "00:1B:C5", "00:1C:12", "1C:1B:B5", "64:1C:AE",
+            // Powervision Tech Inc. (IEEE MA-L)
+            "54:7D:40",
 
-            // Skydio
-            "84:71:27", "3C:A9:F4",
+            // Hangzhou Zero Zero Technology (Hover camera drones) (IEEE MA-L)
+            "84:83:19",
 
-            // Holy Stone / HS (Shenzhen)
-            "88:3F:4A", "84:C9:B2", "E8:65:D4",
+            // GoPro (IEEE MA-L) - kept from the original list for the Karma drone; these
+            // prefixes are also used by GoPro cameras.
+            "D8:96:85", "D4:D9:19",
 
-            // Hubsan
-            "48:02:2A", "78:A5:04", "A4:E4:2E",
-
-            // Syma
-            "C8:3A:35", "D4:22:3F",
-
-            // JJRC
-            "E8:AB:F3", "AC:12:2F",
-
-            // Walkera
-            "00:1E:10", "64:69:BC",
-
-            // Eachine
-            "84:F3:EB", "10:08:B1",
-
-            // MJX
-            "74:DF:BF", "D4:36:DB",
-
-            // EHang
-            "58:7A:62",
-
-            // PowerVision
-            "00:04:4B", "B4:E6:2A",
-
-            // GoPro Karma
-            "D8:96:85", "24:D9:21",
-
-            // Intel Falcon / Aero
-            "7C:D1:C3", "94:EB:CD",
-
-            // 3D Robotics (Solo)
-            "74:DA:EA", "84:CC:A8",
-
-            // Xiaomi / FIMI
-            "64:CC:2E", "78:11:DC", "B0:E2:35", "F8:A4:5F",
-
-            // Potensic
-            "CC:D2:81",
-
-            // Snaptain
-            "48:BF:6B",
-
-            // Ruko
-            "E4:5F:01",
-
-            // DroneX Pro / Eachine rebrands
-            "D4:D9:00", "B0:6E:BF"
+            // NOT in the IEEE registry (unassigned or private): could not be confirmed or
+            // refuted, kept from the original list.
+            "98:3E:B4", "B4:E0:8C", "2C:D1:46", // listed as DJI
+            "D0:3A:E3", "A0:94:69",             // listed as Parrot
+            "A4:E4:2E",                         // listed as Hubsan
+            "D4:D9:00"                          // listed as DroneX Pro / Eachine rebrand
         )
 
         // Drone SSID patterns
@@ -212,44 +179,38 @@ class RfDetectionHandler @Inject constructor() {
         // Manufacturer-specific OUI sets for identifyDroneManufacturer()
         // These are cached in companion object to avoid allocation on every call
 
-        // DJI OUIs (Shenzhen DJI Sciences and Technologies)
+        // DJI OUIs (IEEE: SZ DJI Technology, DJI Baiwang; last three unverified, see DRONE_OUIS)
         private val DJI_OUIS = setOf(
-            "60:60:1F", "34:D2:62", "48:1C:B9", "60:C7:98",
-            "D8:71:4D", "F0:76:1C", "F8:8A:3C", "70:4D:7B",
-            "98:3E:B4", "C8:F0:9E", "40:A2:DB", "B4:E0:8C",
-            "CC:50:E3", "AC:67:84", "D4:D9:19", "24:0D:C2",
-            "2C:D1:46", "1C:CC:D6", "90:8D:78", "64:D4:BD"
+            "60:60:1F", "34:D2:62", "48:1C:B9", "8C:58:23",
+            "0C:9A:E6", "E4:7A:2C", "88:29:85", "58:B8:58",
+            "04:A8:5A", "4C:43:F6",
+            "9C:5A:8A", "C8:A1:62", "EC:72:F7", "34:91:F0",
+            "98:3E:B4", "B4:E0:8C", "2C:D1:46"
         )
 
-        // Parrot SA OUIs
+        // Parrot SA OUIs (IEEE; last two unverified, see DRONE_OUIS)
         private val PARROT_OUIS = setOf(
-            "A0:14:3D", "90:03:B7", "00:12:1C", "00:26:7E",
-            "00:26:7D", "90:3A:E6", "D0:3A:E3", "A0:94:69"
+            "A0:14:3D", "90:03:B7", "00:12:1C", "00:26:7E", "90:3A:E6",
+            "D0:3A:E3", "A0:94:69"
         )
 
-        // Autel Robotics OUIs
-        private val AUTEL_OUIS = setOf("30:84:54", "58:D5:6E", "84:D4:7E")
+        // No IEEE assignment found for Autel Robotics, Yuneec, Holy Stone, Xiaomi/FIMI or
+        // 3D Robotics: the prefixes previously listed belong to unrelated vendors. These
+        // makers are identified by SSID only.
+        private val AUTEL_OUIS = emptySet<String>()
+        private val YUNEEC_OUIS = emptySet<String>()
+        private val HOLY_STONE_OUIS = emptySet<String>()
+        private val XIAOMI_OUIS = emptySet<String>()
+        private val THREEDR_OUIS = emptySet<String>()
 
-        // Yuneec International OUIs
-        private val YUNEEC_OUIS = setOf("00:1B:C5", "00:1C:12", "1C:1B:B5", "64:1C:AE")
+        // Skydio Inc. (IEEE)
+        private val SKYDIO_OUIS = setOf("38:1D:14")
 
-        // Skydio OUIs
-        private val SKYDIO_OUIS = setOf("84:71:27", "3C:A9:F4")
+        // Hubsan (unverified, not in the IEEE registry)
+        private val HUBSAN_OUIS = setOf("A4:E4:2E")
 
-        // Holy Stone / HS (Shenzhen) OUIs
-        private val HOLY_STONE_OUIS = setOf("88:3F:4A", "84:C9:B2", "E8:65:D4")
-
-        // Hubsan OUIs
-        private val HUBSAN_OUIS = setOf("48:02:2A", "78:A5:04", "A4:E4:2E")
-
-        // Xiaomi / FIMI OUIs
-        private val XIAOMI_OUIS = setOf("64:CC:2E", "78:11:DC", "B0:E2:35", "F8:A4:5F")
-
-        // GoPro Karma OUIs
-        private val GOPRO_OUIS = setOf("D8:96:85", "24:D9:21")
-
-        // 3D Robotics (Solo) OUIs
-        private val THREEDR_OUIS = setOf("74:DA:EA", "84:CC:A8")
+        // GoPro (IEEE) - Karma drone and cameras
+        private val GOPRO_OUIS = setOf("D8:96:85", "D4:D9:19")
     }
 
     // Current location for geo-tagging detections

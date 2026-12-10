@@ -108,15 +108,28 @@
     <uses-permission android:name="android.permission.NETWORK_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- INTERACT ACROSS USERS: For multi-user support on tablets/work profiles
+    <!-- READ PRECISE PHONE STATE: precise call/data connection state, PhysicalChannelConfig
+         and (hidden) registration-failure / barring callbacks for cellular anomaly detection.
          Protection level: signature|privileged -->
-    <uses-permission android:name="android.permission.INTERACT_ACROSS_USERS"
+    <uses-permission android:name="android.permission.READ_PRECISE_PHONE_STATE"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- MANAGE USERS: For device owner scenarios
+    <!-- MODIFY PHONE STATE: needed by privileged TelephonyManager controls used by the OEM
+         cellular hardening settings (e.g. allowed network types / 2G disable, null-cipher
+         and identifier-disclosure transparency toggles).
          Protection level: signature|privileged -->
-    <uses-permission android:name="android.permission.MANAGE_USERS"
+    <uses-permission android:name="android.permission.MODIFY_PHONE_STATE"
         tools:ignore="ProtectedPermissions" />
+
+    <!-- READ CELL BROADCASTS: read cell-broadcast (WEA/CMAS/ETWS) history to
+         correlate fake-alert injection with cell anomalies.
+         Protection level: signature|privileged -->
+    <uses-permission android:name="android.permission.READ_CELL_BROADCASTS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- INTERACT_ACROSS_USERS, MANAGE_USERS and PACKAGE_USAGE_STATS were requested here but
+         never used by any code path; removed so the privapp allowlist is not wider than
+         what the app exercises. -->
 
     <!-- PERSISTENT ACTIVITY: Keep process alive (OEM only)
          Prevents system from killing the service.
@@ -127,11 +140,6 @@
     <!-- START ACTIVITIES FROM BACKGROUND: Launch activities from background
          Protection level: signature|privileged|development -->
     <uses-permission android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"
-        tools:ignore="ProtectedPermissions" />
-
-    <!-- PACKAGE USAGE STATS: Access to usage stats for battery attribution
-         Protection level: signature|privileged|development|appop -->
-    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
     
     <!-- Feature declarations -->
@@ -153,7 +161,7 @@
         android:fullBackupOnly="false"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="${appLabel}"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.FlockYou"
@@ -301,7 +309,7 @@
         <!-- Flipper Alert Quick Action Receiver -->
         <receiver
             android:name=".scanner.flipper.FlipperAlertBroadcastReceiver"
-            android:enabled="true"
+            android:enabled="${featureFlipperEnabled}"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.flockyou.ACTION_DISMISS_FLIPPER_DETECTION" />
@@ -312,11 +320,15 @@
         <!-- ================================================================== -->
         <!-- NUKE/EMERGENCY WIPE SYSTEM RECEIVERS                              -->
         <!-- ================================================================== -->
+        <!-- android:enabled comes from manifest placeholders set in app/build.gradle.kts:
+             "true" for sideload/system, and the OEM_FEATURE_* gradle properties for the oem
+             flavor, so a build with the feature off does not ship live components for it.
+             Same scheme for the Flipper receiver above and the Car App service below. -->
 
         <!-- USB Watchdog Receiver - Detects USB/ADB connections -->
         <receiver
             android:name=".service.nuke.UsbWatchdogReceiver"
-            android:enabled="true"
+            android:enabled="${featureNukeEnabled}"
             android:exported="false">
             <intent-filter>
                 <!-- USB_DEVICE_ATTACHED (host mode: a peripheral plugged into this phone) is
@@ -330,7 +342,7 @@
         <!-- SIM State Receiver - Detects SIM removal -->
         <receiver
             android:name=".service.nuke.SimStateReceiver"
-            android:enabled="true"
+            android:enabled="${featureNukeEnabled}"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.SIM_STATE_CHANGED" />
@@ -340,7 +352,7 @@
         <!-- Network Isolation Receiver - Detects airplane mode/network loss -->
         <receiver
             android:name=".service.nuke.NetworkIsolationReceiver"
-            android:enabled="true"
+            android:enabled="${featureNukeEnabled}"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.net.conn.CONNECTIVITY_CHANGE" />
@@ -351,7 +363,7 @@
         <!-- Boot Watcher - Detects rapid reboots -->
         <receiver
             android:name=".service.nuke.BootWatcher"
-            android:enabled="true"
+            android:enabled="${featureNukeEnabled}"
             android:exported="true">
             <!-- Only the protected BOOT_COMPLETED: the unprotected QUICKBOOT actions let any
                  app fake reboots and trip the rapid-reboot wipe -->
@@ -367,6 +379,7 @@
         <!-- Android Auto Car App Service -->
         <service
             android:name=".auto.FlockYouCarAppService"
+            android:enabled="${featureAndroidAutoEnabled}"
             android:exported="true">
             <intent-filter>
                 <action android:name="androidx.car.app.CarAppService" />

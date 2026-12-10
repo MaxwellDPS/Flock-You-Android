@@ -3,14 +3,14 @@ package com.flockyou.scanner.flipper
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
+import com.flockyou.data.multiProcessPreferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.flipperOnboardingDataStore: DataStore<Preferences> by preferencesDataStore(name = "flipper_onboarding")
+private val Context.flipperOnboardingDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "flipper_onboarding")
 
 /**
  * Settings for Flipper Zero onboarding experience.

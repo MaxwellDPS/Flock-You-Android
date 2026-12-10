@@ -55,8 +55,14 @@ object DetectionConstants {
         /** Samsung manufacturer ID */
         const val MANUFACTURER_ID_SAMSUNG = 0x0075
 
-        /** Tile manufacturer ID */
-        const val MANUFACTURER_ID_TILE = 0x00C7
+        /**
+         * Tile manufacturer ID. Bluetooth SIG company identifier 0x067C = "Tile, Inc."
+         * (bitbucket.org/bluetooth-SIG/public: assigned_numbers/company_identifiers/
+         * company_identifiers.yaml, checked 2026-12-09). The value used before, 0x00C7, is
+         * assigned to Quuppa Oy (indoor positioning tags), not Tile. Tile's member service
+         * UUIDs in the same registry are 0xFEED, 0xFEEC, 0xFD84 and 0xFD83.
+         */
+        const val MANUFACTURER_ID_TILE = 0x067C
 
         /** Google manufacturer ID (used in Fast Pair) */
         const val MANUFACTURER_ID_GOOGLE = 0x00E0

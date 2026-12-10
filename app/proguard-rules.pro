@@ -720,3 +720,66 @@
 # JNI library (libdatastore_shared_counter.so). datastore-core ships no consumer rules,
 # so pin the class whose native methods that library binds to by name.
 -keep class androidx.datastore.core.NativeSharedCounter { *; }
+
+# ============================================================
+# GSON-OVER-IPC AND GSON DTO CLASSES (explicit)
+# ============================================================
+# These are (de)serialized by Gson reflection, and the enriched-data classes are also
+# resolved by name with Class.forName() on the receiving side of the :scanning <-> UI
+# Messenger IPC (ScanningServiceConnection.deliverEnrichedData). Field names are the wire
+# format, so both processes must see identical, unrenamed, unstripped members. The broad
+# package rules above already cover most of these; they are pinned here by name so a later
+# narrowing of those rules cannot silently break IPC.
+
+# Enriched detector data: sealed parent, every subclass, and the analysis classes they hold
+-keep class com.flockyou.ai.EnrichedDetectorData { *; }
+-keep class com.flockyou.ai.EnrichedDetectorData$* { *; }
+-keep class com.flockyou.ai.BleAnalysisData { *; }
+-keep class com.flockyou.ai.BleAnalysisData$* { *; }
+-keep class com.flockyou.service.CellularMonitor$CellularAnomalyAnalysis { *; }
+-keep class com.flockyou.service.CellularMonitor$* { *; }
+-keep class com.flockyou.monitoring.GnssSatelliteMonitor$GnssAnomalyAnalysis { *; }
+-keep class com.flockyou.monitoring.GnssSatelliteMonitor$* { *; }
+-keep class com.flockyou.service.UltrasonicDetector$BeaconAnalysis { *; }
+-keep class com.flockyou.service.UltrasonicDetector$* { *; }
+-keep class com.flockyou.service.RogueWifiMonitor$FollowingNetworkAnalysis { *; }
+-keep class com.flockyou.service.RogueWifiMonitor$* { *; }
+-keep class com.flockyou.service.RfSignalAnalyzer$* { *; }
+-keep class com.flockyou.shannon.ShannonAnomaly { *; }
+-keep class com.flockyou.shannon.ShannonAnomalyType { *; }
+-keep class com.flockyou.shannon.** { *; }
+
+# Correlated threats sent to the UI process
+-keep class com.flockyou.ai.correlation.CorrelatedThreat { *; }
+-keep class com.flockyou.ai.correlation.CorrelatedThreat$* { *; }
+-keep class com.flockyou.ai.correlation.CorrelationMetadata { *; }
+-keep class com.flockyou.ai.correlation.CorrelationMetadata$* { *; }
+-keep class com.flockyou.ai.correlation.** { *; }
+
+# Pattern import/export DTOs (private nested classes parsed by Gson)
+-keep class com.flockyou.data.patterns.PatternUpdateService$PatternExportDto { *; }
+-keep class com.flockyou.data.patterns.PatternUpdateService$PatternDto { *; }
+-keep class com.flockyou.data.patterns.PatternUpdateService$* { *; }
+
+# Enums inside the classes above are written by name
+-keepclassmembers enum com.flockyou.** { *; }
+
+# ============================================================
+# OEM / REFLECTION HELPERS
+# ============================================================
+# Reflective SatelliteManager bridge: its listener interface is implemented by an anonymous
+# object and invoked from a java.lang.reflect.Proxy handler.
+-keep class com.flockyou.monitoring.SatelliteManagerBridge { *; }
+-keep class com.flockyou.monitoring.SatelliteManagerBridge$* { *; }
+# Direct-boot buffer (shared by the oem receiver and the scanning service) and the
+# oem-flavor receiver named in app/src/oem/AndroidManifest.xml
+-keep class com.flockyou.monitoring.DirectBootObservationBuffer { *; }
+-keep class com.flockyou.monitoring.DirectBootObservationBuffer$* { *; }
+-keep class com.flockyou.directboot.** { *; }
+
+# OEM telephony transparency listeners: compile-time stubs for hidden platform types
+-keep class android.telephony.TelephonyCallback$* { *; }
+-keep class android.telephony.SecurityAlgorithmUpdate { *; }
+-keep class android.telephony.CellularIdentifierDisclosure { *; }
+-keep class com.flockyou.service.telephony.OemSecurityCallback { *; }
+-keep interface com.flockyou.service.telephony.OemSecuritySink { *; }

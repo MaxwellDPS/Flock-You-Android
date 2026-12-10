@@ -191,7 +191,9 @@ internal fun ScanningService.startSatelliteMonitoring() {
     ScanningServiceState.satelliteStatus.value = SubsystemStatus.Active
     broadcastSubsystemStatus()
 
-    satelliteMonitor?.startMonitoring()
+    // The monitor is started at the end of this function, after the collectors below are
+    // subscribed: `anomalies` is a SharedFlow without replay, so anything emitted during
+    // startMonitoring() before the collector subscribed was lost.
 
     // Collect satellite state updates
     satelliteStateJob = serviceScope.launch {
@@ -218,7 +220,8 @@ internal fun ScanningService.startSatelliteMonitoring() {
     // - NTN parameter analysis and timing validation
     // - Device type classification (SATELLITE_NTN vs STINGRAY_IMSI)
     // - AI prompt generation for satellite anomalies
-    satelliteAnomalyJob = serviceScope.launch {
+    // UNDISPATCHED: runs up to the collect() subscription before launch() returns
+    satelliteAnomalyJob = serviceScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
         satelliteMonitor?.anomalies?.collect { anomaly ->
             Log.d(TAG, "Satellite anomaly detected: ${anomaly.type} - ${anomaly.severity}")
 
@@ -246,6 +249,9 @@ internal fun ScanningService.startSatelliteMonitoring() {
             }
         }
     }
+
+    // Collectors are subscribed - now start the monitor
+    satelliteMonitor?.startMonitoring()
 }
 
 internal fun ScanningService.stopSatelliteMonitoring() {
@@ -572,6 +578,12 @@ internal fun ScanningService.stopRfSignalAnalysis() {
 // ==================== Ultrasonic Detection ====================
 
 internal fun ScanningService.startUltrasonicDetection() {
+    // Feature compiled out of this build (OEM_FEATURE_ULTRASONIC_ENABLED=false)
+    if (!com.flockyou.config.OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) {
+        Log.d(TAG, "Ultrasonic detection disabled by build feature flag")
+        return
+    }
+
     // Double-check that user has opted in with consent
     if (!currentPrivacySettings.ultrasonicDetectionEnabled || !currentPrivacySettings.ultrasonicConsentAcknowledged) {
         Log.w(TAG, "Ultrasonic detection not enabled - user must opt-in via Privacy settings")

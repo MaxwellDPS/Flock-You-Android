@@ -4,8 +4,8 @@ import android.content.Context
 import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
 import com.flockyou.data.AiAnalysisResult
+import com.flockyou.data.multiProcessPreferencesDataStore
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DeviceType
 import com.google.gson.Gson
@@ -19,7 +19,9 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.feedbackDataStore: DataStore<Preferences> by preferencesDataStore(
+// Multi-process: feedback is written from the UI process and read by analysis running in
+// both the UI and the :scanning process. Same file name as before, so history carries over.
+private val Context.feedbackDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(
     name = "analysis_feedback"
 )
 

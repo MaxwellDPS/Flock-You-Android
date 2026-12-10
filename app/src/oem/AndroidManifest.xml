@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+    OEM-flavor manifest overlay. Merged on top of app/src/main/AndroidManifest.xml for the
+    "oem" product flavor only; sideload and system builds never see anything in this file.
+
+    Placeholders (set in the oem flavor block of app/build.gradle.kts):
+      oemPersistentProcess          <- -POEM_PERSISTENT_PROCESS            (default false)
+      featureDirectBootScanEnabled  <- -POEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED (default false)
+    -->
+
+    <!--
+    android:persistent is honoured only for system apps. It keeps the app's MAIN process
+    (not ":scanning") alive and restarts it immediately if it dies. Because the application
+    is not directBootAware, the system starts it after the first unlock, not before.
+
+    Left off by default on purpose: crashes of a persistent process are counted by the
+    platform's RescueParty / crash-loop handling, so a startup bug in a persistent app can
+    escalate well beyond this app. Turn it on only after the build has been soaked on a
+    device.
+    -->
+    <application android:persistent="${oemPersistentProcess}">
+
+        <!--
+        Pre-unlock BLE capture (OEM feature 11). SKELETON, disabled by default. See the
+        class comment in com.flockyou.directboot.DirectBootReceiver for why it must stay
+        disabled until FlockYouApplication is safe to create before first unlock.
+
+        Not exported: LOCKED_BOOT_COMPLETED / BOOT_COMPLETED come from the system (which may
+        deliver to non-exported receivers) and scan batches arrive through this app's own
+        PendingIntent.
+        -->
+        <receiver
+            android:name="com.flockyou.directboot.DirectBootReceiver"
+            android:enabled="${featureDirectBootScanEnabled}"
+            android:exported="false"
+            android:directBootAware="true"
+            android:process=":directboot">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+    </application>
+
+</manifest>

@@ -101,7 +101,9 @@ class UnwantedTrackingDetector {
 
         // Check for Tile
         val hasTile = serviceUuids.any {
-            is16BitUuid(it, "FEED") || is16BitUuid(it, "FEEC")
+            // All four are Bluetooth SIG member UUIDs assigned to Tile, Inc.
+            is16BitUuid(it, "FEED") || is16BitUuid(it, "FEEC") ||
+                is16BitUuid(it, "FD84") || is16BitUuid(it, "FD83")
         } || manufacturerId == ManufacturerIds.TILE
 
         // Generate device identifier (survives MAC rotation)

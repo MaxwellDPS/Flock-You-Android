@@ -27,7 +27,10 @@ import javax.inject.Singleton
 @Singleton
 class FalsePositiveAnalyzer @Inject constructor(
     private val mediaPipeLlmClient: MediaPipeLlmClient,
-    private val llmEngineManager: LlmEngineManager
+    private val llmEngineManager: LlmEngineManager,
+    // Lazy: only touched when context is actually built, and never at construction time
+    // (the encrypted database may be locked or wiped when this singleton is created).
+    private val detectionRepository: dagger.Lazy<com.flockyou.data.repository.DetectionRepository>
 ) {
     companion object {
         private const val TAG = "FalsePositiveAnalyzer"
@@ -53,9 +56,124 @@ class FalsePositiveAnalyzer @Inject constructor(
         /** Categories backed by something the remote device cannot choose. */
         private val CORROBORATING_CATEGORIES = setOf(
             FpCategory.HOME_LOCATION,
-            FpCategory.WORK_LOCATION
+            FpCategory.WORK_LOCATION,
+            FpCategory.MARKED_SAFE_AREA
         )
+
+        /** `fpCategory` value written when the user marks a detection as a false positive. */
+        internal const val USER_MARKED_FP_CATEGORY = "USER_MARKED_FP"
+
+        /**
+         * "Known safe area" = the user has personally marked at least [SAFE_AREA_MIN_MARKS]
+         * other detections as false positives within [SAFE_AREA_RADIUS_M] of this one.
+         *
+         * This is the only location corroboration the app can make today (there is no
+         * home/work setting), and it rests on the user's own decisions, which a
+         * transmitting device cannot influence. It is deliberately NOT derived from how
+         * many detections exist nearby: density also describes a surveillance hotspot.
+         */
+        internal const val SAFE_AREA_RADIUS_M = 75.0
+        internal const val SAFE_AREA_MIN_MARKS = 3
+        private const val SAFE_AREA_CACHE_MS = 5 * 60_000L
+
+        /**
+         * Build the false-positive context for [detection] from real data.
+         * Pure: no clock, no database.
+         *
+         * @param userMarkedFalsePositives detections the user marked as false positives
+         * @param hourOfDay local hour, 0-23
+         */
+        internal fun buildContextInfo(
+            detection: Detection,
+            userMarkedFalsePositives: List<Detection>,
+            hourOfDay: Int
+        ): FpContextInfo {
+            val lat = detection.latitude
+            val lon = detection.longitude
+            val marksNearby = if (lat != null && lon != null) {
+                userMarkedFalsePositives.count { other ->
+                    val oLat = other.latitude
+                    val oLon = other.longitude
+                    other.id != detection.id &&
+                        other.fpCategory == USER_MARKED_FP_CATEGORY &&
+                        oLat != null && oLon != null &&
+                        distanceMeters(lat, lon, oLat, oLon) <= SAFE_AREA_RADIUS_M
+                }
+            } else {
+                0 // No location (or location storage disabled): no location corroboration
+            }
+            return FpContextInfo(
+                isKnownSafeArea = marksNearby >= SAFE_AREA_MIN_MARKS,
+                isNightTime = hourOfDay < 6 || hourOfDay >= 22
+            )
+        }
+
+        private fun distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+            val r = 6371000.0
+            val dLat = Math.toRadians(lat2 - lat1)
+            val dLon = Math.toRadians(lon2 - lon1)
+            val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) *
+                Math.sin(dLon / 2) * Math.sin(dLon / 2)
+            return r * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+        }
     }
+
+    // User-marked false positives with a location, refreshed at most every SAFE_AREA_CACHE_MS
+    @Volatile private var safeAreaMarks: List<Detection> = emptyList()
+    @Volatile private var safeAreaMarksLoadedAt = 0L
+
+    /**
+     * Context for the false-positive checks, built from what the app really knows:
+     * the time of day and whether the user has repeatedly marked detections at this spot
+     * as false positives. Never throws; with no database it returns time-of-day only.
+     */
+    suspend fun contextFor(detection: Detection): FpContextInfo {
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val marks = if (detection.latitude != null && detection.longitude != null) {
+            loadSafeAreaMarks()
+        } else {
+            emptyList()
+        }
+        return buildContextInfo(detection, marks, hour)
+    }
+
+    /**
+     * [quickRuleBasedCheck] with real context. Use this from the detection pipeline: a
+     * check without context can never reach the alert-suppression threshold.
+     */
+    suspend fun quickCheckWithContext(detection: Detection): QuickFpResult =
+        quickRuleBasedCheck(detection, contextFor(detection))
+
+    private suspend fun loadSafeAreaMarks(): List<Detection> {
+        val now = System.currentTimeMillis()
+        if (safeAreaMarksLoadedAt != 0L && now - safeAreaMarksLoadedAt < SAFE_AREA_CACHE_MS) {
+            return safeAreaMarks
+        }
+        return try {
+            val marks = withContext(Dispatchers.IO) {
+                detectionRepository.get().getAllDetectionsSnapshot().filter {
+                    it.fpCategory == USER_MARKED_FP_CATEGORY && it.latitude != null && it.longitude != null
+                }
+            }
+            safeAreaMarks = marks
+            safeAreaMarksLoadedAt = now
+            marks
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Database locked / wiped / ephemeral mode: no corroboration available
+            Log.d(TAG, "Could not load user-marked false positives: ${e.message}")
+            emptyList()
+        }
+    }
+
+    /**
+     * True for detections that are never auto-flagged as false positives (known
+     * surveillance and attack-tool types, HIGH/CRITICAL threats). They still deserve a
+     * descriptive analysis; callers use this to route them to [DetectionAnalyzer] instead.
+     */
+    fun isExcludedFromFpAnalysis(detection: Detection): Boolean = shouldExcludeFromFpAnalysis(detection)
 
     /**
      * Optional callback to lazily initialize MediaPipe if not already ready.
@@ -126,6 +244,10 @@ class FalsePositiveAnalyzer @Inject constructor(
             try {
                 val initialized = lazyInitCallback?.invoke() ?: false
                 if (initialized) {
+                    // The callback loads the model directly; tell the engine manager, or the
+                    // "active engine" read below still says rule-based and the model that
+                    // was just loaded is never used.
+                    llmEngineManager.syncActiveEngine()
                     Log.i(TAG, "Lazy initialization successful, LLM now ready for FP analysis")
                 } else {
                     Log.w(TAG, "Lazy initialization failed, falling back to rule-based FP analysis")
@@ -695,6 +817,17 @@ class FalsePositiveAnalyzer @Inject constructor(
             )
         }
 
+        // The user has repeatedly marked detections at this spot as false positives
+        if (context.isKnownSafeArea) {
+            return FpReason(
+                category = FpCategory.MARKED_SAFE_AREA,
+                description = "Detected where you have marked several detections as false positives",
+                weight = 0.3f,
+                technicalDetail = "At least $SAFE_AREA_MIN_MARKS user-marked false positives within " +
+                    "${SAFE_AREA_RADIUS_M.toInt()}m"
+            )
+        }
+
         return null
     }
 
@@ -1008,6 +1141,7 @@ enum class FpCategory(val displayName: String) {
     PUBLIC_INFRASTRUCTURE("Public Infrastructure"),
     HOME_LOCATION("Home Location"),
     WORK_LOCATION("Work Location"),
+    MARKED_SAFE_AREA("Area You Marked Safe"),
     WEAK_SIGNAL("Weak Signal"),
     TRANSIENT("Transient Detection"),
     LOW_THREAT("Low Threat Profile"),

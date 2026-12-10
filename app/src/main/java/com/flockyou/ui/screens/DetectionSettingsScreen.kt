@@ -241,7 +241,12 @@ fun DetectionSettingsScreen(
 
     var showResetDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
-    
+    // Per-device-type alert handling + "my devices" (AlertCustomizationScreen.kt)
+    var showAlertCustomization by remember { mutableStateOf(false) }
+    if (showAlertCustomization) {
+        AlertCustomizationDialog(onDismiss = { showAlertCustomization = false })
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -261,6 +266,9 @@ fun DetectionSettingsScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showAlertCustomization = true }) {
+                        Icon(Icons.Default.NotificationsActive, contentDescription = "Alerts by device type and my devices")
+                    }
                     IconButton(onClick = { showHelpDialog = true }) {
                         Icon(Icons.Default.Info, contentDescription = "Help")
                     }

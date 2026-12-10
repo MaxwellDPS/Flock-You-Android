@@ -23,6 +23,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.flockyou.ai.EnrichmentState
+import com.flockyou.ai.EnrichmentStatus
 import com.flockyou.data.model.*
 import com.flockyou.ui.theme.*
 import java.text.SimpleDateFormat
@@ -41,9 +43,17 @@ private fun EnrichmentStatusRow(
     // Determine enrichment state
     val hasBasicEnrichment = detection.fpScore != null && detection.analyzedAt != null
     val isLlmEnriched = detection.llmAnalyzed
-    // Detection needs LLM enrichment if it hasn't been LLM analyzed yet
-    // (even if it has basic rule-based analysis)
-    val needsLlmEnrichment = !isLlmEnriched
+    // "Pending" means nothing has analysed the detection yet. A finished rule-based
+    // analysis is a result, not a pending LLM run: most devices have no LLM at all, and
+    // keying this on llmAnalyzed showed "Pending AI analysis" forever.
+    val enrichmentState = EnrichmentStatus.stateOf(detection.analyzedAt, detection.llmAnalyzed)
+    val llmEngineActive by EnrichmentStatus.llmEngineActive.collectAsState()
+    val canPrioritize = onPrioritizeEnrichment != null && EnrichmentStatus.canPrioritize(
+        enrichmentState,
+        llmEngineActive,
+        EnrichmentStatus.hasUserVerdict(detection.fpCategory)
+    )
+    val needsLlmEnrichment = enrichmentState == EnrichmentState.PENDING
 
     // FP thresholds (matching FalsePositiveAnalyzer)
     val isFalsePositive = hasBasicEnrichment && (detection.fpScore ?: 0f) >= 0.4f
@@ -122,7 +132,7 @@ private fun EnrichmentStatusRow(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = if (isLlmEnriched) "AI analyzed" else "Analyzed",
+                    text = EnrichmentStatus.label(enrichmentState),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                 )
@@ -134,6 +144,26 @@ private fun EnrichmentStatusRow(
                             text = "\u2022 FP: ${(score * 100).toInt()}%",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        )
+                    }
+                }
+                // An LLM pass is only offered when an LLM engine is actually active
+                if (canPrioritize) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = { onPrioritizeEnrichment?.invoke(detection) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = "Run AI analysis",
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "AI analysis",
+                            style = MaterialTheme.typography.labelSmall
                         )
                     }
                 }
@@ -182,12 +212,12 @@ private fun EnrichmentStatusRow(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Pending AI analysis",
+                        text = EnrichmentStatus.label(enrichmentState),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.weight(1f))
-                    if (onPrioritizeEnrichment != null) {
+                    if (canPrioritize && onPrioritizeEnrichment != null) {
                         TextButton(
                             onClick = { onPrioritizeEnrichment(detection) },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),

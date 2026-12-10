@@ -29,6 +29,18 @@ val oemFeatureAiEnabled = getOemFeatureFlag("OEM_FEATURE_AI_ENABLED")
 val oemFeatureTorEnabled = getOemFeatureFlag("OEM_FEATURE_TOR_ENABLED")
 val oemFeatureMapEnabled = getOemFeatureFlag("OEM_FEATURE_MAP_ENABLED")
 val oemFeatureShannonDiagEnabled = getOemFeatureFlag("OEM_FEATURE_SHANNON_DIAG_ENABLED")
+// Pre-unlock capture skeleton: default OFF. Do not enable before FlockYouApplication is safe
+// to create before first unlock (see app/src/oem/.../directboot/DirectBootReceiver.kt).
+val oemFeatureDirectBootScanEnabled = getOemFeatureFlag("OEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED", false)
+// android:persistent for the OEM build's main process: default OFF (see app/src/oem/AndroidManifest.xml).
+val oemPersistentProcess = getOemFeatureFlag("OEM_PERSISTENT_PROCESS", false)
+if (oemFeatureDirectBootScanEnabled) {
+    logger.warn(
+        "WARNING: OEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED=true enables a direct-boot-aware receiver. " +
+            "FlockYouApplication.onCreate() is not yet safe before first unlock; expect a crash " +
+            "in the :directboot process on every boot until that is fixed."
+    )
+}
 
 android {
     namespace = "com.flockyou"
@@ -50,6 +62,17 @@ android {
         buildConfigField("boolean", "IS_SYSTEM_BUILD", "false")
         buildConfigField("boolean", "IS_OEM_BUILD", "false")
         buildConfigField("String", "BUILD_MODE", "\"sideload\"")
+
+        // Pre-unlock (direct boot) capture exists only in the oem flavor; off everywhere else.
+        buildConfigField("boolean", "FEATURE_DIRECT_BOOT_SCAN_ENABLED", "false")
+
+        // Manifest placeholders for android:enabled on feature-specific components
+        // (nuke receivers, Flipper alert receiver, Car App service). The oem flavor
+        // overrides these from the OEM_FEATURE_* properties.
+        manifestPlaceholders["featureNukeEnabled"] = "true"
+        manifestPlaceholders["featureFlipperEnabled"] = "true"
+        manifestPlaceholders["featureAndroidAutoEnabled"] = "true"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
 
         // ================================================================
         // Network URL Configuration (OEM-overridable)
@@ -173,9 +196,19 @@ android {
             buildConfigField("boolean", "FEATURE_TOR_ENABLED", "$oemFeatureTorEnabled")
             buildConfigField("boolean", "FEATURE_MAP_ENABLED", "$oemFeatureMapEnabled")
             buildConfigField("boolean", "FEATURE_SHANNON_DIAG_ENABLED", "$oemFeatureShannonDiagEnabled")
+            buildConfigField("boolean", "FEATURE_DIRECT_BOOT_SCAN_ENABLED", "$oemFeatureDirectBootScanEnabled")
 
             // OEM app label suffix
             manifestPlaceholders["appLabel"] = "@string/app_name_oem"
+
+            // Components of features compiled out of this build are disabled in the manifest
+            // too, so the system never starts them (see android:enabled in the manifests).
+            manifestPlaceholders["featureNukeEnabled"] = "$oemFeatureNukeEnabled"
+            manifestPlaceholders["featureFlipperEnabled"] = "$oemFeatureFlipperEnabled"
+            manifestPlaceholders["featureAndroidAutoEnabled"] = "$oemFeatureAndroidAutoEnabled"
+            // Used only by app/src/oem/AndroidManifest.xml
+            manifestPlaceholders["featureDirectBootScanEnabled"] = "$oemFeatureDirectBootScanEnabled"
+            manifestPlaceholders["oemPersistentProcess"] = "$oemPersistentProcess"
 
             // Optional: restrict bundled native ABIs for OEM images, e.g.
             //   ./gradlew assembleOemRelease -POEM_ABI_FILTERS=arm64-v8a
@@ -190,6 +223,12 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
+            // NOTE for system/oem flavors: this makes oemDebug/systemDebug install as
+            // "<package>.debug". The privapp allowlist, default-permissions and sysconfig
+            // files name "<package>" (no suffix), so a debug APK dropped into priv-app gets
+            // NO privileged permissions (and fails the allowlist check on user builds), and
+            // BuildConfig.OEM_PACKAGE_NAME no longer equals the runtime package name. Use
+            // release builds for images, or regenerate the system files for the ".debug" id.
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
         }
@@ -676,6 +715,23 @@ afterEvaluate {
 // ================================================================
 
 /**
+ * Render one of the system/ XML templates for the configured package name.
+ * The templates are the checked-in files for the default package (com.flockyou), so the
+ * permission lists exist in exactly one place.
+ */
+fun renderOemSystemTemplate(template: File, packageName: String): String {
+    if (!template.exists()) {
+        throw GradleException("OEM system template not found: ${template.absolutePath}")
+    }
+    val text = template.readText()
+    val marker = "package=\"$defaultPackageName\""
+    if (!text.contains(marker)) {
+        throw GradleException("${template.name} has no $marker attribute to substitute")
+    }
+    return text.replace(marker, "package=\"$packageName\"")
+}
+
+/**
  * Generate privapp-permissions XML file dynamically based on the configured application ID.
  * This is required for OEM partners who use custom package names.
  *
@@ -688,65 +744,20 @@ tasks.register("generatePrivappPermissions") {
     group = "oem"
     description = "Generate privapp-permissions XML with the configured OEM package name"
 
-    val systemDir = file("${rootDir}/system")
+    val templateFile = file("${rootDir}/system/privapp-permissions-flockyou.xml")
     val outputFile = file("${layout.buildDirectory.get()}/generated/oem/privapp-permissions-${oemPackageName.replace(".", "-")}.xml")
 
     inputs.property("packageName", oemPackageName)
+    inputs.file(templateFile)
     outputs.file(outputFile)
 
     doLast {
         // Create output directory
         outputFile.parentFile.mkdirs()
 
-        val xmlContent = """<?xml version="1.0" encoding="utf-8"?>
-<!--
-    Privileged permission whitelist for ${if (oemPackageName != defaultPackageName) "OEM partner build" else "Flock You"}.
-    Generated automatically by: ./gradlew generatePrivappPermissions
-
-    Package: $oemPackageName
-
-    This file should be placed in:
-    /system/etc/permissions/privapp-permissions-flockyou.xml
-
-    or for newer Android versions:
-    /system_ext/etc/permissions/privapp-permissions-flockyou.xml
-
-    The APK should be installed to:
-    /system/priv-app/FlockYou/FlockYou.apk
-
-    or for newer Android versions:
-    /system_ext/priv-app/FlockYou/FlockYou.apk
--->
-<permissions>
-    <privapp-permissions package="$oemPackageName">
-        <!-- Bluetooth privileged: Bypass BLE duty cycling for continuous scanning -->
-        <permission name="android.permission.BLUETOOTH_PRIVILEGED"/>
-
-        <!-- MAC address access: Get real hardware addresses instead of randomized ones -->
-        <permission name="android.permission.PEERS_MAC_ADDRESS"/>
-        <permission name="android.permission.LOCAL_MAC_ADDRESS"/>
-
-        <!-- Privileged phone state: Access IMEI/IMSI for IMSI catcher detection -->
-        <permission name="android.permission.READ_PRIVILEGED_PHONE_STATE"/>
-
-        <!-- Internal connectivity: Control WiFi scan throttling -->
-        <permission name="android.permission.CONNECTIVITY_INTERNAL"/>
-        <permission name="android.permission.NETWORK_SETTINGS"/>
-
-        <!-- Process management: Keep service running persistently -->
-        <permission name="android.permission.PERSISTENT_ACTIVITY"/>
-        <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"/>
-
-        <!-- Multi-user support for shared devices -->
-        <permission name="android.permission.INTERACT_ACROSS_USERS"/>
-        <permission name="android.permission.MANAGE_USERS"/>
-
-        <!-- Usage stats for battery optimization -->
-        <permission name="android.permission.PACKAGE_USAGE_STATS"/>
-    </privapp-permissions>
-</permissions>
-"""
-        outputFile.writeText(xmlContent)
+        // Templated from system/privapp-permissions-flockyou.xml so the permission list is
+        // maintained in one place (the hand-written copy here had drifted from the manifest).
+        outputFile.writeText(renderOemSystemTemplate(templateFile, oemPackageName))
 
         println("Generated privapp-permissions XML:")
         println("  Package: $oemPackageName")
@@ -772,56 +783,54 @@ tasks.register("generateDefaultPermissions") {
     group = "oem"
     description = "Generate default-permissions XML with the configured OEM package name"
 
+    val templateFile = file("${rootDir}/system/default-permissions-flockyou.xml")
     val outputFile = file("${layout.buildDirectory.get()}/generated/oem/default-permissions-${oemPackageName.replace(".", "-")}.xml")
 
     inputs.property("packageName", oemPackageName)
+    inputs.property("ultrasonicEnabled", oemFeatureUltrasonicEnabled)
+    inputs.file(templateFile)
     outputs.file(outputFile)
 
     doLast {
         outputFile.parentFile.mkdirs()
 
-        val xmlContent = """<?xml version="1.0" encoding="utf-8"?>
-<!--
-    Default runtime permissions for ${if (oemPackageName != defaultPackageName) "OEM partner build" else "Flock You"} on first boot.
-    Generated automatically by: ./gradlew generateDefaultPermissions
-
-    Package: $oemPackageName
-
-    This file pre-grants runtime permissions so users don't need to
-    manually grant them after installing. This is optional but recommended
-    for OEM/system app deployments.
-
-    Installation path:
-    /system_ext/etc/default-permissions/default-permissions-flockyou.xml
-
-    Note: This requires the ROM to support default permission grants.
-    GrapheneOS and most AOSP-based ROMs support this.
--->
-<exceptions>
-    <exception package="$oemPackageName">
-        <!-- Location permissions for WiFi/cellular scanning -->
-        <permission name="android.permission.ACCESS_FINE_LOCATION" fixed="false"/>
-        <permission name="android.permission.ACCESS_COARSE_LOCATION" fixed="false"/>
-        <permission name="android.permission.ACCESS_BACKGROUND_LOCATION" fixed="false"/>
-
-        <!-- Bluetooth permissions for BLE scanning -->
-        <permission name="android.permission.BLUETOOTH_SCAN" fixed="false"/>
-        <permission name="android.permission.BLUETOOTH_CONNECT" fixed="false"/>
-
-        <!-- Phone state for cellular monitoring -->
-        <permission name="android.permission.READ_PHONE_STATE" fixed="false"/>
-
-        <!-- Notifications -->
-        <permission name="android.permission.POST_NOTIFICATIONS" fixed="false"/>
-
-        <!-- Nearby devices (Android 12+) -->
-        <permission name="android.permission.NEARBY_WIFI_DEVICES" fixed="false"/>
-    </exception>
-</exceptions>
-"""
-        outputFile.writeText(xmlContent)
+        // Templated from system/default-permissions-flockyou.xml (includes RECORD_AUDIO).
+        var xml = renderOemSystemTemplate(templateFile, oemPackageName)
+        if (!oemFeatureUltrasonicEnabled) {
+            // No ultrasonic detection in this build: do not pre-grant the microphone.
+            xml = xml.lines()
+                .filterNot { it.contains("name=\"android.permission.RECORD_AUDIO\"") }
+                .joinToString("\n")
+        }
+        outputFile.writeText(xml)
 
         println("Generated default-permissions XML:")
+        println("  Package: $oemPackageName")
+        println("  Output: ${outputFile.absolutePath}")
+    }
+}
+
+/**
+ * Generate the sysconfig XML (Doze / App Standby exemption) for the configured application ID.
+ *
+ * Output: build/generated/oem/sysconfig-<package>.xml
+ */
+tasks.register("generateSysconfig") {
+    group = "oem"
+    description = "Generate sysconfig XML (allow-in-power-save) with the configured OEM package name"
+
+    val templateFile = file("${rootDir}/system/sysconfig-flockyou.xml")
+    val outputFile = file("${layout.buildDirectory.get()}/generated/oem/sysconfig-${oemPackageName.replace(".", "-")}.xml")
+
+    inputs.property("packageName", oemPackageName)
+    inputs.file(templateFile)
+    outputs.file(outputFile)
+
+    doLast {
+        outputFile.parentFile.mkdirs()
+        outputFile.writeText(renderOemSystemTemplate(templateFile, oemPackageName))
+
+        println("Generated sysconfig XML:")
         println("  Package: $oemPackageName")
         println("  Output: ${outputFile.absolutePath}")
     }
@@ -836,7 +845,7 @@ tasks.register("generateDefaultPermissions") {
 tasks.register("generateOemSystemFiles") {
     group = "oem"
     description = "Generate all system integration files for OEM deployment"
-    dependsOn("generatePrivappPermissions", "generateDefaultPermissions")
+    dependsOn("generatePrivappPermissions", "generateDefaultPermissions", "generateSysconfig")
 
     val outputDir = file("${layout.buildDirectory.get()}/generated/oem")
     val scriptFile = file("${outputDir}/setup-oem-integration.sh")
@@ -891,6 +900,7 @@ mkdir -p "${'$'}TARGET_DIR"
 echo "Copying permission files..."
 cp "${'$'}SCRIPT_DIR/privapp-permissions-${oemPackageName.replace(".", "-")}.xml" "${'$'}TARGET_DIR/privapp-permissions-flockyou.xml"
 cp "${'$'}SCRIPT_DIR/default-permissions-${oemPackageName.replace(".", "-")}.xml" "${'$'}TARGET_DIR/default-permissions-flockyou.xml"
+cp "${'$'}SCRIPT_DIR/sysconfig-${oemPackageName.replace(".", "-")}.xml" "${'$'}TARGET_DIR/sysconfig-flockyou.xml"
 
 echo ""
 echo "Files copied successfully!"
@@ -911,6 +921,7 @@ echo "4. Build your ROM"
         println("Files:")
         println("  - privapp-permissions-${oemPackageName.replace(".", "-")}.xml")
         println("  - default-permissions-${oemPackageName.replace(".", "-")}.xml")
+        println("  - sysconfig-${oemPackageName.replace(".", "-")}.xml")
         println("  - setup-oem-integration.sh")
         println("")
         println("Run the setup script:")

@@ -746,9 +746,10 @@ object DatabaseKeyManager {
         OuiEntry::class,
         SeenCellTowerEntity::class,
         TrustedCellEntity::class,
-        CellularEventEntity::class
+        CellularEventEntity::class,
+        OwnDevice::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -756,6 +757,7 @@ abstract class FlockYouDatabase : RoomDatabase() {
     abstract fun detectionDao(): DetectionDao
     abstract fun ouiDao(): OuiDao
     abstract fun cellularDao(): CellularDao
+    abstract fun ownDeviceDao(): OwnDeviceDao
 
     companion object {
         private const val TAG = "FlockYouDatabase"
@@ -890,6 +892,28 @@ abstract class FlockYouDatabase : RoomDatabase() {
             }
         }
 
+        // Migration from version 10 to 11 - adds the "this is my device" table
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS own_devices (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        matchType TEXT NOT NULL,
+                        matchValue TEXT NOT NULL,
+                        label TEXT,
+                        deviceType TEXT,
+                        protocol TEXT,
+                        groupId TEXT NOT NULL,
+                        addedAt INTEGER NOT NULL
+                    )
+                """)
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_own_devices_matchType_matchValue " +
+                        "ON own_devices(matchType, matchValue)"
+                )
+            }
+        }
+
         fun getDatabase(context: Context): FlockYouDatabase {
             return INSTANCE ?: synchronized(this) {
                 // Re-check inside the lock: another thread may have built it meanwhile.
@@ -924,7 +948,7 @@ abstract class FlockYouDatabase : RoomDatabase() {
                     // The UI process and the :scanning process each hold their own Room
                     // instance. Without this, Flows in one never see the other's writes.
                     .enableMultiInstanceInvalidation()
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                     .fallbackToDestructiveMigration() // Only as last resort
                     .build()
                 INSTANCE = instance

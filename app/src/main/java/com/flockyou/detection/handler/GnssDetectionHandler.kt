@@ -872,23 +872,21 @@ class GnssDetectionHandler @Inject constructor() {
      * Perform constellation fingerprinting
      */
     fun fingerprintConstellations(context: GnssDetectionContext): ConstellationFingerprint {
-        val observed = context.constellations
-        val expected = getExpectedConstellations(context.latitude, context.longitude)
-
-        val missing = expected - observed
-        val unexpected = observed - expected - setOf(ConstellationType.UNKNOWN)
-
-        val matchScore = if (expected.isNotEmpty()) {
-            ((observed.intersect(expected).size.toFloat() / expected.size) * 100).toInt()
-        } else 100
+        // An empty constellation set (anomalies that carry none) is "unknown", not a 0% match.
+        val match = com.flockyou.detection.gnss.GnssConstellationMatcher.match(
+            observedConstellations = context.constellations,
+            trackedSatelliteCount = context.satelliteCount.takeIf { it > 0 },
+            lat = context.latitude,
+            lon = context.longitude
+        )
 
         return ConstellationFingerprint(
-            observed = observed,
-            expected = expected,
-            missing = missing,
-            unexpected = unexpected,
-            matchScore = matchScore,
-            isSuspicious = matchScore < 50 || unexpected.isNotEmpty()
+            observed = match.observed,
+            expected = match.expected,
+            missing = match.missing,
+            unexpected = match.unexpected,
+            matchScore = match.matchScore,
+            isSuspicious = match.isMissingExpected || match.unexpected.isNotEmpty()
         )
     }
 
@@ -1095,31 +1093,6 @@ class GnssDetectionHandler @Inject constructor() {
         }
     }
 
-    private fun getExpectedConstellations(lat: Double?, lon: Double?): Set<ConstellationType> {
-        // GPS and GLONASS are globally available
-        val expected = mutableSetOf(
-            ConstellationType.GPS,
-            ConstellationType.GLONASS,
-            ConstellationType.GALILEO,  // EU system, globally available
-            ConstellationType.BEIDOU    // BeiDou-3 (BDS-3) has provided global coverage since 2020
-        )
-
-        if (lat != null && lon != null) {
-            // QZSS primarily covers Japan and surrounding area
-            if (lat > 20 && lat < 50 && lon > 120 && lon < 150) {
-                expected.add(ConstellationType.QZSS)
-            }
-            // NavIC/IRNSS covers India
-            if (lat > 0 && lat < 40 && lon > 60 && lon < 100) {
-                expected.add(ConstellationType.IRNSS)
-            }
-        }
-
-        // SBAS is generally expected in most regions
-        expected.add(ConstellationType.SBAS)
-
-        return expected
-    }
 
     private fun buildBasicGnssPrompt(context: GnssDetectionContext): String {
         return buildString {

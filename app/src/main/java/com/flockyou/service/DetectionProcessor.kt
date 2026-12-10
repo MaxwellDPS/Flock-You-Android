@@ -97,7 +97,7 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
 
         // Run quick false positive check before storage
         val detectionWithFp = try {
-            val quickFpResult = falsePositiveAnalyzer.quickRuleBasedCheck(privacyAwareDetection)
+            val quickFpResult = falsePositiveAnalyzer.quickCheckWithContext(privacyAwareDetection)
             privacyAwareDetection.copy(
                 fpScore = quickFpResult.confidence,
                 fpReason = quickFpResult.primaryReason,
@@ -156,7 +156,9 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
             // High FP confidence means it's likely a false positive - suppress the alert
             val fpScore = detectionWithFp.fpScore
             if (fpScore == null || fpScore < com.flockyou.ai.FalsePositiveAnalyzer.HIGH_CONFIDENCE_FP_THRESHOLD) {
-                alertUser(detectionWithFp)
+                // "This is my device" lowers alerting only (never for behavioural detections).
+                // Per-device-type alert overrides are applied inside alertUser().
+                alertUser(detectionWithFp, isOwnDevice = isOwnDeviceForAlerting(detectionWithFp))
             } else {
                 Log.i(TAG, "Alert suppressed due to high FP confidence: ${detectionWithFp.deviceType} - " +
                         "${detectionWithFp.macAddress ?: detectionWithFp.ssid} " +
@@ -273,34 +275,39 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
 
 // ==================== User Alerts ====================
 
-internal fun ScanningService.alertUser(detection: Detection) {
+/**
+ * Alert the user about a detection.
+ *
+ * @param isOwnDevice the user marked the device behind this detection as their own. Only
+ *   lowers alerting (silent notification, no popup); callers must not pass true for
+ *   behavioural detections (see [com.flockyou.data.repository.OwnDeviceMatcher]).
+ */
+internal fun ScanningService.alertUser(detection: Detection, isOwnDevice: Boolean = false) {
     val notifSettings = currentNotificationSettings
 
     // Automation broadcasts have their own settings and are independent of notifications
     sendDetectionBroadcast(detection)
 
-    // Honour the user's notification settings: master switch and per-threat-level toggles.
-    // (The detection itself is always stored and shown in the app regardless.)
-    val levelEnabled = when (detection.threatLevel) {
-        ThreatLevel.CRITICAL -> notifSettings.criticalAlertsEnabled
-        ThreatLevel.HIGH -> notifSettings.highAlertsEnabled
-        ThreatLevel.MEDIUM -> notifSettings.mediumAlertsEnabled
-        ThreatLevel.LOW -> notifSettings.lowAlertsEnabled
-        ThreatLevel.INFO -> notifSettings.infoAlertsEnabled
-    }
-    if (!notifSettings.enabled || !levelEnabled) {
-        Log.d(TAG, "Alert suppressed by notification settings (${detection.threatLevel})")
+    // All notification settings (master switch, per-level toggles, per-device-type overrides,
+    // own devices, Do Not Disturb, quiet hours, emergency popup rules) are evaluated in one
+    // pure function. The detection itself is always stored and shown in the app regardless.
+    val decision = com.flockyou.data.AlertPolicy.decide(
+        settings = notifSettings,
+        threatLevel = detection.threatLevel,
+        deviceTypeName = detection.deviceType.name,
+        protocolName = detection.protocol.name,
+        isOwnDevice = isOwnDevice,
+        inQuietHours = isInQuietHours(notifSettings),
+        dndActive = isDoNotDisturbActive(),
+        canShowPopup = Settings.canDrawOverlays(this)
+    )
+
+    if (!decision.notify) {
+        Log.d(TAG, "Alert suppressed (${decision.reason}) for ${detection.deviceType} ${detection.threatLevel}")
         return
     }
 
-    // Quiet hours silence everything except CRITICAL threats (never hide those)
-    val quiet = detection.threatLevel != ThreatLevel.CRITICAL && isInQuietHours(notifSettings)
-
-    // Check if we should show emergency popup for CRITICAL threats
-    if (detection.threatLevel == ThreatLevel.CRITICAL &&
-        notifSettings.emergencyPopupEnabled &&
-        Settings.canDrawOverlays(this)
-    ) {
+    if (decision.popup) {
         try {
             showEmergencyPopup(detection)
             // Emergency popup handles its own sound and vibration, skip regular alert
@@ -311,29 +318,59 @@ internal fun ScanningService.alertUser(detection: Detection) {
         }
     }
 
-    if (notifSettings.vibrate && !quiet) {
-        // Vibrate based on threat level
-        val pattern = when (detection.threatLevel) {
-            ThreatLevel.CRITICAL -> longArrayOf(0, 200, 100, 200, 100, 200)
-            ThreatLevel.HIGH -> longArrayOf(0, 150, 100, 150, 100, 150)
-            ThreatLevel.MEDIUM -> longArrayOf(0, 100, 100, 100)
-            else -> longArrayOf(0, 100, 100)
-        }
-
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(pattern, -1)
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Vibration failed: ${e.message}")
-        }
+    if (decision.vibrate) {
+        vibrateForAlert(com.flockyou.data.AlertPolicy.vibrationPattern(notifSettings, decision.alertLevel))
     }
 
     // Send notification
-    sendDetectionNotification(detection, silent = quiet)
+    sendDetectionNotification(detection, silent = decision.silent, alertLevel = decision.alertLevel)
+}
+
+/** Vibrate once with [pattern]; never throws. */
+internal fun ScanningService.vibrateForAlert(pattern: LongArray) {
+    try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator.vibrate(pattern, -1)
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "Vibration failed: ${e.message}")
+    }
+}
+
+/** True when the system is in any Do Not Disturb mode. */
+internal fun ScanningService.isDoNotDisturbActive(): Boolean {
+    return try {
+        val filter = getSystemService(NotificationManager::class.java).currentInterruptionFilter
+        filter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+            filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+    } catch (e: Exception) {
+        false
+    }
+}
+
+/**
+ * Whether the device behind [detection] was marked "This is mine" and the detection is one
+ * that may have its alert lowered. Any failure (database wiped, locked, unavailable) answers
+ * false so the alert is delivered normally.
+ */
+internal suspend fun ScanningService.isOwnDeviceForAlerting(detection: Detection): Boolean {
+    if (!com.flockyou.data.repository.OwnDeviceMatcher.canMark(detection)) return false
+    if (!ScanningServiceState.isDatabaseAvailable.value) return false
+    return try {
+        val own = com.flockyou.data.repository.FlockYouDatabase.getDatabase(this).ownDeviceDao().getAll()
+        own.isNotEmpty() && com.flockyou.data.repository.OwnDeviceMatcher.shouldLowerAlert(
+            detection,
+            com.flockyou.data.repository.OwnDeviceMatcher.keySet(own)
+        )
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Own-device lookup failed, alerting normally: ${e.message}")
+        false
+    }
 }
 
 /**
@@ -343,16 +380,7 @@ internal fun ScanningService.alertUser(detection: Detection) {
 internal fun isInQuietHours(
     settings: com.flockyou.data.NotificationSettings,
     hourOfDay: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-): Boolean {
-    if (!settings.quietHoursEnabled) return false
-    val start = settings.quietHoursStart
-    val end = settings.quietHoursEnd
-    return when {
-        start == end -> false
-        start < end -> hourOfDay in start until end
-        else -> hourOfDay >= start || hourOfDay < end
-    }
-}
+): Boolean = com.flockyou.data.AlertPolicy.isInQuietHours(settings, hourOfDay)
 
 /**
  * Shows a full-screen CMAS/WEA-style emergency alert popup for critical threats.
@@ -391,7 +419,11 @@ internal fun ScanningService.showEmergencyPopup(detection: Detection) {
     startActivity(intent)
 }
 
-internal fun ScanningService.sendDetectionNotification(detection: Detection, silent: Boolean = false) {
+internal fun ScanningService.sendDetectionNotification(
+    detection: Detection,
+    silent: Boolean = false,
+    alertLevel: ThreatLevel = detection.threatLevel
+) {
     val notifSettings = currentNotificationSettings
     val pendingIntent = PendingIntent.getActivity(
         this,
@@ -406,7 +438,7 @@ internal fun ScanningService.sendDetectionNotification(detection: Detection, sil
     // Quiet-hours alerts stay on the silent scanning channel.
     val channelId = when {
         silent -> ScanningService.CHANNEL_ID
-        detection.threatLevel == ThreatLevel.CRITICAL ->
+        alertLevel == ThreatLevel.CRITICAL ->
             com.flockyou.util.NotificationChannelIds.CRITICAL_ALERTS
         else -> com.flockyou.util.NotificationChannelIds.DETECTION_ALERTS
     }
@@ -794,21 +826,32 @@ internal fun ScanningService.warmUpLlmEngine() {
  */
 internal fun ScanningService.alertUserOfCorrelation(correlation: com.flockyou.ai.correlation.CorrelatedThreat) {
     // Create an alert notification for critical correlations
-    if (!currentNotificationSettings.enabled || !currentNotificationSettings.criticalAlertsEnabled) return
+    val notifSettings = currentNotificationSettings
+    if (!notifSettings.enabled || !notifSettings.criticalAlertsEnabled) return
+
+    // Correlations are CRITICAL: quiet hours do not silence them, but Do Not Disturb does
+    // unless the user allowed critical alerts to bypass it. Sound/vibrate switches apply.
+    val dndSilenced = isDoNotDisturbActive() && !notifSettings.bypassDnd
+    val audible = notifSettings.sound && !dndSilenced
+    val vibrateNow = notifSettings.vibrate && !dndSilenced
 
     try {
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
 
         // Create high-priority alert channel if needed
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // The original channel was created with a fixed vibration pattern, which Android
+            // does not let an app change afterwards. Replace it.
+            notificationManager.deleteNotificationChannel("flockyou_correlation_alert")
             val alertChannel = NotificationChannel(
-                "flockyou_correlation_alert",
+                "flockyou_correlation_alert_v2",
                 "Correlation Alerts",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Critical cross-domain surveillance correlation alerts"
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 500, 200, 500)
+                // Vibration is done directly (below) so the user's vibrate switch and pattern
+                // are honoured; a channel-level pattern cannot be changed after creation.
+                enableVibration(false)
             }
             notificationManager.createNotificationChannel(alertChannel)
         }
@@ -822,7 +865,7 @@ internal fun ScanningService.alertUserOfCorrelation(correlation: com.flockyou.ai
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(this, "flockyou_correlation_alert")
+        val notification = NotificationCompat.Builder(this, "flockyou_correlation_alert_v2")
             .setSmallIcon(R.drawable.ic_warning)
             .setContentTitle("CRITICAL: ${correlation.correlationType.displayName}")
             .setContentText(correlation.primaryThreatIndicator)
@@ -836,10 +879,17 @@ internal fun ScanningService.alertUserOfCorrelation(correlation: com.flockyou.ai
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
-            .setVibrate(longArrayOf(0, 500, 200, 500))
+            .setVisibility(
+                if (notifSettings.showOnLockScreen) NotificationCompat.VISIBILITY_PUBLIC
+                else NotificationCompat.VISIBILITY_SECRET
+            )
+            .setSilent(!audible)
             .build()
 
         notificationManager.notify(correlation.id.hashCode(), notification)
+        if (vibrateNow) {
+            vibrateForAlert(com.flockyou.data.AlertPolicy.vibrationPattern(notifSettings, ThreatLevel.CRITICAL))
+        }
         Log.i(TAG, "Sent correlation alert notification: ${correlation.correlationType.displayName}")
     } catch (e: Exception) {
         Log.e(TAG, "Failed to send correlation alert: ${e.message}", e)

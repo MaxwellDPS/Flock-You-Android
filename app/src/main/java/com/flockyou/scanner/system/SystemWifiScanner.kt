@@ -142,10 +142,11 @@ class SystemWifiScanner(
     }
 
     override fun canDisableThrottling(): Boolean {
-        // Check if we have system-level permissions that would allow throttling control
-        return hasPermission(PERMISSION_PEERS_MAC) ||
-               hasPermission(PERMISSION_LOCAL_MAC) ||
-               hasPermission("android.permission.CONNECTIVITY_INTERNAL") ||
+        // WifiManager.setScanThrottleEnabled() (API 30+) is guarded by the signature-level
+        // NETWORK_SETTINGS permission. MAC / CONNECTIVITY_INTERNAL permissions say nothing
+        // about it, and the method merely existing does not mean the call is allowed.
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+               hasPermission("android.permission.NETWORK_SETTINGS") &&
                isThrottleMethodAvailable()
     }
 

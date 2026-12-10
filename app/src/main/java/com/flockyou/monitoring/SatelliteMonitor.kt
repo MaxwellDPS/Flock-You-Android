@@ -86,7 +86,9 @@ import java.time.Duration
  *
  * SatelliteManager (API 34+/Android 14, reflection-based):
  *   requestIsEnabled(), requestIsProvisioned(), requestIsSupported()
- *   registerForModemStateChanged() (TODO: full callback implementation)
+ *   registerForModemStateChanged() / NTN signal strength / provisioning / enablement
+ *   listeners via SatelliteManagerBridge (needs SATELLITE_COMMUNICATION; a live modem link
+ *   is treated as authoritative in applySatelliteDetermination())
  *   requestNtnSignalStrength() (API 35+/Android 15)
  *
  * CellInfoNr extraction:
@@ -471,6 +473,21 @@ class SatelliteMonitor(
      */
     @Volatile
     private var lastRegInfoNtn: Boolean? = null
+
+    /** Reflective SatelliteManager listener registrations; null until support is probed. */
+    private var satelliteManagerBridge: SatelliteManagerBridge? = null
+
+    /**
+     * Platform modem state says the modem holds a satellite link: true / false once a
+     * SatelliteManager modem-state callback has fired, null when none has (no permission,
+     * API absent). Only `true` is treated as authoritative; see [applySatelliteDetermination].
+     */
+    @Volatile
+    private var modemReportsSatelliteLink: Boolean? = null
+
+    /** True once [currentModemState] comes from a real modem-state callback. */
+    @Volatile
+    private var modemStateFromPlatform = false
 
     /** NRARFCN already reported as outside the NTN bands for the current connection. */
     @Volatile
@@ -1056,6 +1073,16 @@ class SatelliteMonitor(
             Log.e(TAG, "Error unregistering telephony callback", e)
         }
 
+        // Unregister SatelliteManager listeners (they hold a reference to this monitor)
+        try {
+            satelliteManagerBridge?.unregisterAll()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error unregistering SatelliteManager listeners", e)
+        }
+        satelliteManagerBridge = null
+        modemReportsSatelliteLink = null
+        modemStateFromPlatform = false
+
         // Cancel and recreate scope for potential restart
         coroutineScope.cancel()
         coroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -1299,11 +1326,22 @@ class SatelliteMonitor(
         networkName: String,
         simOperatorName: String,
         plmn: String,
-        radioTechnology: Int?
+        radioTechnology: Int?,
+        force: Boolean = false
     ) {
+        if (connectionType == SatelliteConnectionType.NONE && modemReportsSatelliteLink == true) {
+            // SatelliteManager modem state is authoritative when it reports a live link: the
+            // name/registration heuristics saying "not satellite" must not clear the state
+            // (and make it flap) while the platform says the modem is on a satellite.
+            applySatelliteDetermination(
+                modemSessionConnectionType(), networkName, simOperatorName, plmn, radioTechnology
+            )
+            return
+        }
         if (connectionType == SatelliteConnectionType.NONE) {
             // No service / no operator info and no explicit terrestrial flag: nothing to conclude
-            if (networkName.isBlank() && plmn.isBlank() && lastRegInfoNtn != false) return
+            // (unless the platform modem state just told us the satellite link is gone)
+            if (!force && networkName.isBlank() && plmn.isBlank() && lastRegInfoNtn != false) return
 
             var disconnected = false
             _satelliteState.update { cur ->
@@ -2144,22 +2182,100 @@ class SatelliteMonitor(
         }
     }
 
+    /**
+     * Register SatelliteManager listeners (modem state, NTN signal strength, provisioning,
+     * enablement) through [SatelliteManagerBridge]. Needs SATELLITE_COMMUNICATION for all but
+     * the Android 16 public enablement listener, so on sideload installs this registers
+     * nothing and the telephony heuristics remain the only source.
+     */
     private fun tryRegisterModemStateCallback(manager: Any, managerClass: Class<*>, executor: java.util.concurrent.Executor) {
         try {
-            // Look for registerForModemStateChanged or registerForSatelliteModemStateChanged
-            val method = managerClass.methods.find {
-                it.name.contains("registerFor") && it.name.contains("ModemState")
-            }
-            if (method != null) {
-                Log.i(TAG, "  Found modem state callback method: ${method.name}")
-                // TODO: Implement callback registration when we understand the callback interface
-            } else {
-                Log.d(TAG, "  No modem state callback method found")
-            }
+            satelliteManagerBridge?.unregisterAll()
+            val bridge = SatelliteManagerBridge(context, manager, managerClass, satelliteManagerListener)
+            satelliteManagerBridge = bridge
+            val count = bridge.registerAll(executor)
+            Log.i(TAG, "  SatelliteManager listeners registered: $count")
         } catch (e: Exception) {
-            Log.w(TAG, "  Error registering modem state callback: ${e.message}")
+            Log.w(TAG, "  Error registering SatelliteManager listeners: ${e.message}")
         }
     }
+
+    private val satelliteManagerListener = object : SatelliteManagerBridge.Listener {
+        override fun onModemState(rawState: Int, stateName: String) {
+            val mapped = SatelliteManagerBridge.toMonitorState(stateName)
+            val linkActive = SatelliteManagerBridge.isLinkActive(stateName)
+            val wasActive = modemReportsSatelliteLink == true
+            Log.i(TAG, "Satellite modem state: $stateName ($rawState) linkActive=$linkActive")
+
+            modemStateFromPlatform = true
+            currentModemState = mapped
+            modemReportsSatelliteLink = linkActive
+            _satelliteState.update { it.copy(modemState = mapped, satelliteManagerSupported = true) }
+
+            if (linkActive != wasActive) {
+                // Positive: the platform itself says the modem is on a satellite link.
+                // Negative: the satellite session ended; re-run the shared determination, and
+                // force the cleared state through even when the device has no service at all.
+                // A session that is merely off never suppresses carrier-roaming NTN, which is
+                // still detected from the registration info / operator names.
+                coroutineScope.launch { redetermineAfterModemChange(force = !linkActive) }
+            }
+        }
+
+        override fun onNtnSignalLevel(level: Int) {
+            _satelliteState.update { cur ->
+                if (cur.isConnected) {
+                    cur.copy(
+                        ntnSignalStrength = NtnSignalStrength(level = level, dbm = cur.ntnSignalStrength?.dbm),
+                        signalStrength = cur.signalStrength ?: level,
+                        lastUpdate = System.currentTimeMillis()
+                    )
+                } else {
+                    cur
+                }
+            }
+        }
+
+        override fun onProvisionedChanged(provisioned: Boolean) {
+            satelliteProvisioned = provisioned
+            updateModemStateInUI()
+        }
+
+        override fun onEnabledChanged(enabled: Boolean) {
+            satelliteEnabled = enabled
+            updateModemStateInUI()
+        }
+    }
+
+    /**
+     * Re-run the shared determination after the platform modem state changed.
+     */
+    @SuppressLint("MissingPermission")
+    private suspend fun redetermineAfterModemChange(force: Boolean) {
+        val operatorName = try { telephonyManager.networkOperatorName ?: "" } catch (_: Exception) { "" }
+        val simOperator = try { telephonyManager.simOperatorName ?: "" } catch (_: Exception) { "" }
+        val plmn = try { telephonyManager.networkOperator ?: "" } catch (_: Exception) { "" }
+        applySatelliteDetermination(
+            connectionType = detectSatelliteConnectionType(operatorName, simOperator, plmn),
+            networkName = operatorName,
+            simOperatorName = simOperator,
+            plmn = plmn,
+            radioTechnology = null,
+            force = force
+        )
+    }
+
+    /**
+     * Connection type to report when only the platform modem state says "on satellite" (no
+     * operator name or registration flag identifies the provider). The SatelliteManager
+     * session on Pixel is Skylo; elsewhere the provider is not knowable from this signal.
+     */
+    private fun modemSessionConnectionType(): SatelliteConnectionType =
+        if (Build.MANUFACTURER.equals("Google", ignoreCase = true)) {
+            SatelliteConnectionType.SKYLO_NTN
+        } else {
+            SatelliteConnectionType.GENERIC_NTN
+        }
 
     private fun tryQuerySatelliteCapabilities(manager: Any, managerClass: Class<*>, executor: java.util.concurrent.Executor) {
         try {
@@ -2219,8 +2335,8 @@ class SatelliteMonitor(
     }
 
     private fun updateModemStateInUI() {
-        // Determine modem state based on available information
-        val modemState = when {
+        // A real modem-state callback beats the enabled/provisioned inference below
+        val modemState = if (modemStateFromPlatform) currentModemState else when {
             satelliteEnabled == true -> SatelliteModemState.IDLE
             satelliteEnabled == false -> SatelliteModemState.DISABLED
             satelliteProvisioned == false -> SatelliteModemState.NOT_CONNECTED

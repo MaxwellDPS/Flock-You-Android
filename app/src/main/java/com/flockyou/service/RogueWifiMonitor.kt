@@ -35,17 +35,32 @@ class RogueWifiMonitor(
     // Default: 1609 meters (1 mile) - can be configured via settings
     var minTrackingDistanceMeters: Double = 1609.0
 
+    /** Thresholds derived from the user's WiFi sliders; defaults equal the built-in constants. */
+    @Volatile
+    private var effectiveThresholds: com.flockyou.detection.config.ThresholdMapping.WifiEffective =
+        com.flockyou.detection.config.ThresholdMapping.wifi(com.flockyou.data.WifiThresholds())
+
+    /**
+     * Apply the user's WiFi threshold sliders (strong signal, tracking duration, sightings,
+     * tracking distance). Default sliders leave behaviour unchanged; see
+     * [com.flockyou.detection.config.ThresholdMapping].
+     */
+    fun applyThresholds(thresholds: com.flockyou.data.WifiThresholds) {
+        minTrackingDistanceMeters = thresholds.minTrackingDistanceMeters
+        effectiveThresholds = com.flockyou.detection.config.ThresholdMapping.wifi(thresholds)
+    }
+
     companion object {
         private const val TAG = "RogueWifiMonitor"
 
         // Thresholds
         private const val EVIL_TWIN_SIGNAL_DIFF_THRESHOLD = 15 // dBm difference to flag
-        private const val STRONG_SIGNAL_THRESHOLD = -40 // dBm - suspiciously close
+        // "Suspiciously close" signal (-40 dBm) and the 5 minute tracking duration are
+        // user-tunable: see applyThresholds() / ThresholdMapping.wifi().
         private const val NETWORK_HISTORY_SIZE = 500
         private const val DEAUTH_WINDOW_MS = 60_000L // 1 minute
         private const val DEAUTH_THRESHOLD = 5 // 5 disconnects in 1 minute
         private const val ANOMALY_COOLDOWN_MS = 120_000L // 2 minutes between same type
-        private const val TRACKING_DURATION_MS = 300_000L // 5 minutes
         // How long sightings are kept for following detection. Must be well above the
         // duration thresholds in buildFollowingAnalysis (5 and 10 minutes), otherwise the
         // tracking duration can never exceed them and following is undetectable.
@@ -399,6 +414,21 @@ class RogueWifiMonitor(
     @Volatile private var lastHistoryPruneTime = 0L
     // Last known WiFi link state, so only a real CONNECTED -> DISCONNECTED edge counts
     @Volatile private var wasWifiConnected = false
+    /** RSSI of the network we are (or were last) connected to; null when unknown. */
+    @Volatile private var lastConnectedRssi: Int? = null
+    private val anomalyReportLock = Any()
+
+    /** Remember the connected network's RSSI so a later deauth anomaly can report a real value. */
+    @Suppress("DEPRECATION")
+    private fun refreshConnectedRssi() {
+        val rssi = try {
+            wifiManager.connectionInfo?.takeIf { it.networkId != -1 }?.rssi
+        } catch (e: Exception) {
+            null
+        }
+        // -127 is WifiInfo.INVALID_RSSI; 0 and above are not valid readings either
+        if (rssi != null && rssi in -126..-1) lastConnectedRssi = rssi
+    }
 
     // Tracking networks that appear to be following - use concurrent map
     private val followingNetworks = java.util.concurrent.ConcurrentHashMap<String, MutableList<NetworkSighting>>()
@@ -783,6 +813,7 @@ class RogueWifiMonitor(
         checkForFollowingNetworks()
 
         // Check for deauth attacks (sudden disconnect + many networks)
+        if (wasWifiConnected) refreshConnectedRssi()
         checkDeauthIndicators()
 
         // Update status
@@ -887,7 +918,7 @@ class RogueWifiMonitor(
         }
 
         // Check for suspiciously strong signals from unknown networks
-        if (result.level > STRONG_SIGNAL_THRESHOLD && history.seenCount <= 2) {
+        if (result.level > effectiveThresholds.suspiciouslyStrongRssi && history.seenCount <= 2) {
             val isLegitimate = COMMON_LEGITIMATE_SSIDS.any {
                 ssid.lowercase().contains(it)
             }
@@ -1316,7 +1347,7 @@ class RogueWifiMonitor(
         for ((bssid, sightings) in followingNetworks) {
             // Take a defensive copy of sightings for analysis
             val sightingsSnapshot = synchronized(sightings) { sightings.toList() }
-            if (sightingsSnapshot.size < 3) continue
+            if (sightingsSnapshot.size < effectiveThresholds.minSightingsForTracking) continue
 
             // Build enriched following analysis using the snapshot
             val analysis = buildFollowingAnalysis(bssid, sightingsSnapshot)
@@ -1428,7 +1459,8 @@ class RogueWifiMonitor(
                     "This may indicate a deauth attack to force you onto a rogue AP.",
                 ssid = null,
                 bssid = null,
-                rssi = null,
+                // Signal of the network we kept being dropped from, if it was ever read
+                rssi = lastConnectedRssi,
                 confidence = AnomalyConfidence.MEDIUM,
                 contributingFactors = listOf(
                     "${disconnectHistory.size} disconnects in 60 seconds",
@@ -1481,12 +1513,15 @@ class RogueWifiMonitor(
         followingAnalysis: FollowingNetworkAnalysis? = null
     ) {
         val now = System.currentTimeMillis()
-        val lastTime = lastAnomalyTimes[type] ?: 0
-
-        if (now - lastTime < ANOMALY_COOLDOWN_MS) {
-            return
+        // Check-and-set must be atomic: the disconnect receiver and the scan thread can both
+        // reach here for the same event, which produced duplicate anomalies milliseconds apart.
+        synchronized(anomalyReportLock) {
+            val lastTime = lastAnomalyTimes[type] ?: 0
+            if (now - lastTime < ANOMALY_COOLDOWN_MS) {
+                return
+            }
+            lastAnomalyTimes[type] = now
         }
-        lastAnomalyTimes[type] = now
 
         val severity = when (confidence) {
             AnomalyConfidence.CRITICAL -> ThreatLevel.CRITICAL
@@ -1584,7 +1619,10 @@ class RogueWifiMonitor(
                         return
                     }
                     when (state) {
-                        android.net.NetworkInfo.DetailedState.CONNECTED -> wasWifiConnected = true
+                        android.net.NetworkInfo.DetailedState.CONNECTED -> {
+                            wasWifiConnected = true
+                            refreshConnectedRssi()
+                        }
                         android.net.NetworkInfo.DetailedState.DISCONNECTED -> {
                             if (wasWifiConnected) {
                                 wasWifiConnected = false
@@ -1603,6 +1641,7 @@ class RogueWifiMonitor(
         } catch (e: Exception) {
             false
         }
+        if (wasWifiConnected) refreshConnectedRssi()
 
         context.registerReceiver(
             connectionReceiver,
@@ -1664,7 +1703,9 @@ class RogueWifiMonitor(
             "00:07:F9" -> "CalAmp (Vehicle Tracking)"
 
             // === LTE/Cellular modems (common in surveillance) ===
-            "50:29:4D", "86:25:19" -> "Quectel (LTE Modem)"
+            // 86:25:19 removed: locally-administered form of Samsung's 84:25:19, not Quectel
+            "50:29:4D" -> "Quectel (LTE Modem)"
+            "B4:1E:52" -> "Flock Safety"
             "00:14:2D", "D8:C7:71" -> "Telit (LTE Modem)"
             "D4:CA:6E" -> "u-blox (GPS/Cellular)"
 
@@ -2058,7 +2099,8 @@ class RogueWifiMonitor(
         if (vehicleMounted) riskIndicators.add("Movement pattern suggests vehicle")
         if (footSurveillance) riskIndicators.add("Pattern suggests foot surveillance (close, walking pace)")
         if (signalTrend == SignalTrend.APPROACHING) riskIndicators.add("Signal strength increasing (approaching)")
-        if (trackingDuration > 300_000) riskIndicators.add("Tracking for ${trackingDuration / 60_000}+ minutes")  // Raised to 5 min
+        val trackingDurationThresholdMs = effectiveThresholds.trackingDurationMs  // 5 min by default
+        if (trackingDuration > trackingDurationThresholdMs) riskIndicators.add("Tracking for ${trackingDuration / 60_000}+ minutes")
         if (timePattern == TimePattern.CORRELATED) riskIndicators.add("Appearance pattern correlated with user movement")
 
         // ==================== CONFIDENCE CALCULATION ====================
@@ -2087,8 +2129,8 @@ class RogueWifiMonitor(
         if (footSurveillance) confidence += 15f  // Kept high - this is more concerning
 
         // Time-based factors (require sustained tracking for high confidence)
-        if (trackingDuration > 600_000) confidence += 15f  // 10+ minutes = significant
-        else if (trackingDuration > 300_000) confidence += 8f  // 5-10 minutes = moderate
+        if (trackingDuration > trackingDurationThresholdMs * 2) confidence += 15f  // 10+ minutes = significant
+        else if (trackingDuration > trackingDurationThresholdMs) confidence += 8f  // 5-10 minutes = moderate
         // Under 5 minutes gets no time bonus
 
         // Pattern correlation
@@ -2218,6 +2260,10 @@ class RogueWifiMonitor(
         }
 
         return Detection(
+            // Stable id: converting the same anomaly twice (the anomaly list is re-emitted on
+            // every change) must yield the same detection, not a new row each time.
+            id = anomaly.id,
+            timestamp = anomaly.timestamp,
             deviceType = deviceType,
             protocol = DetectionProtocol.WIFI,
             detectionMethod = detectionMethod,

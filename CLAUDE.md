@@ -97,6 +97,11 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `detection/ThreatScoring.kt` | 658 | Threat score calculation: impact factors, confidence adjustments, severity levels |
 | `detection/config/DetectionConfig.kt` | 997 | Unified detection configuration: per-protocol configs, device overrides, import/export |
 | `detection/config/DetectionConstants.kt` | ~450 | Centralized threshold and timing constants for all 7 detection protocols |
+| `detection/config/ThresholdMapping.kt` | ~240 | Maps user threshold sliders to detector thresholds (defaults = built-in constants) |
+| `detection/config/ProtocolConfigGson.kt` | ~90 | Gson adapters for per-protocol config import/export |
+| `detection/handler/BleSpamAttribution.kt` | ~160 | BLE spam: which adverts count (excludes bonded / steady long-lived accessories), source attribution, median RSSI |
+| `detection/gnss/GnssConstellationMatcher.kt` | ~110 | Expected vs observed GNSS constellations; not scored when too few satellites are tracked |
+| `detection/profile/HackingToolProfiles.kt` | ~260 | Device type profiles for hacking tools (split from `DeviceTypeProfile.kt`) |
 | `detection/DetectionDeduplicator.kt` | ~550 | Multi-level deduplication: MAC match, UUID similarity, composite key, location proximity, SSID fuzzy |
 | `detection/profile/DeviceTypeProfile.kt` | 1,790 | Centralized device type profiles for rule-based analysis and LLM context |
 | `detection/framework/TrackerDatabase.kt` | 1,026 | Tracker sighting history, following detection, location correlation |
@@ -144,7 +149,10 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `service/ScanningServiceState.kt` | ~200 | Shared state flows for cross-process communication (process-local, synced via IPC) |
 | `service/ScanningServiceModels.kt` | ~150 | Data classes: ScanConfig, SeenDevice, ScanStatus (extracted for testability) |
 | `service/CellularMonitor.kt` | 2,794 | Cell tower monitoring: IMSI catcher scoring, encryption tracking, anomaly analysis |
-| `service/UltrasonicDetector.kt` | 2,491 | Audio capture and FFT analysis for ultrasonic beacon detection |
+| `service/UltrasonicDetector.kt` | 2,533 | Audio capture and ultrasonic beacon detection (spectrum maths in `UltrasonicSpectrum.kt`) |
+| `service/UltrasonicSpectrum.kt` | ~140 | Hann-windowed spectrum of the ultrasonic band: dBFS peaks per 100 Hz bucket, median noise floor |
+| `service/ServiceSettingsCollectors.kt` | ~190 | Settings collectors of the scanning service; applies detection settings and threshold sliders to detectors |
+| `service/nuke/NukeTriggerMonitor.kt` | ~130 | Runtime relay of connectivity / USB-state events (not delivered to manifest receivers) to the nuke trigger receivers |
 | `service/RogueWifiMonitor.kt` | 2,115 | Rogue AP detection: evil twin, deauth, following network, surveillance van analysis |
 | `service/RfSignalAnalyzer.kt` | 1,610 | RF spectrum analysis for Flipper Zero data: jammer, drone, hidden transmitter detection |
 
@@ -223,6 +231,10 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `security/AppLockManager.kt` | 753 | App lock: PIN, biometrics, duress PIN detection |
 | `worker/BackgroundAnalysisWorker.kt` | 698 | Hourly background LLM analysis: batch FP scoring, enrichment prioritization |
 | `data/AiSettings.kt` | 654 | AI settings DataStore: engine selection, model paths, analysis preferences |
+| `data/MultiProcessDataStore.kt` | ~80 | `multiProcessPreferencesDataStore(name)` delegate; required for every preferences store |
+| `data/repository/DatabaseKeyMigration.kt` | ~280 | SQLCipher key migration/verification; quarantines an unreadable DB as `*.unreadable-<ts>` |
+| `ai/PromptSanitizer.kt` | ~70 | Strips prompt-injection markers from detection text before it reaches the LLM |
+| `monitoring/SatelliteNameMatcher.kt` | ~60 | Token-based satellite-operator name matching (avoids "INDOSAT"/"COMCAST" substring false matches) |
 
 ## Sideload vs System vs OEM Variants
 
@@ -284,7 +296,7 @@ Each protocol has a `DetectionHandler<T : DetectionContext>` with methods: `anal
 
 **1. BLUETOOTH_LE** (`BleDetectionHandler` - 2,934 lines)
 - **Context**: `DetectionContext.BluetoothLe` - deviceName, macAddress, serviceUuids, manufacturerData, advertisementData, isConnectable, txPowerLevel
-- **Pattern matching**: BLE name regex, service UUID lookup, manufacturer ID (Apple 0x004C, Samsung 0x0075, Tile 0x00C7, Google 0x00E0, Nordic 0x0059), Raven gunshot detector UUIDs
+- **Pattern matching**: BLE name regex, service UUID lookup, manufacturer ID (Apple 0x004C, Samsung 0x0075, Tile 0x067C, Google 0x00E0, Nordic 0x0059; Tile also by SIG member UUIDs 0xFEED/0xFEEC/0xFD84/0xFD83), Raven gunshot detector UUIDs
 - **Behavioral detection**: Advertising rate spikes (Axon Signal: 20+ pps), BLE spam (Flipper: 30+ Apple devices in 20s), tracker following (sighting history across locations), RSSI history for proximity
 - **Thresholds**: RSSI min -90, proximity alert -50, immediate proximity -40, rate limit 30s
 - **Detects**: AirTag, Tile, SmartTag, Flipper Zero (all firmware variants), body cameras (Axon, Motorola), Raven gunshot detectors, police radios, Hak5 tools, Proxmark, HackRF, smart home IoT
@@ -322,7 +334,7 @@ Each protocol has a `DetectionHandler<T : DetectionContext>` with methods: `anal
 **7. SATELLITE** (`SatelliteDetectionHandler`)
 - **Context**: `DetectionContext.Satellite` - satelliteId, orbitType, elevation, azimuth, expectedTiming, actualTiming, handoffReason
 - **Detection methods**: Unexpected NTN connection, forced handoff, suspicious NTN parameters, timing anomaly, downgrade to satellite
-- **Analysis**: Orbital type detection (LEO/MEO/GEO), round-trip time validation, provider identification (Starlink etc.), terrestrial coverage assessment
+- **Analysis**: Orbital type from provider (LEO/MEO/GEO), provider identification (Starlink etc.), terrestrial coverage assessment. There is no RTT measurement: the network RTT probe was removed (it sent traffic off-device and Android exposes no radio RTT for NTN), so `measuredRttMs` is always null and `estimatedOrbit` stays UNKNOWN; the UI hides those rows.
 
 ### Detection Patterns Database (4 files, originally `DetectionPatterns.kt`)
 
@@ -371,7 +383,9 @@ Additional pattern types in `DetectionPatterns.kt`:
 
 ### Detection Display & Settings UI
 
-**Settings flow**: User toggles pattern in `DetectionSettingsScreen` → `DetectionSettingsViewModel` → `DetectionSettingsRepository` (DataStore) → `MainViewModel` observes changes → `ScanningService` receives via IPC.
+**Settings flow**: User changes a setting in `DetectionSettingsScreen` → `DetectionSettingsViewModel` → `DetectionSettingsRepository` (multi-process DataStore). The `:scanning` process reads the same DataStore file directly: `ScanningService.startSettingsCollectors()` (`service/ServiceSettingsCollectors.kt`) collects `detectionSettingsRepository.settings` and pushes changes into the detectors. Settings do not travel over the Messenger IPC.
+
+**Threshold sliders**: the collector calls `applyThresholds(...)` on `BleDetectionHandler`, `WifiDetectionHandler`, `RogueWifiMonitor`, `GnssSatelliteMonitor`, `RfSignalAnalyzer` and `UltrasonicDetector`. `detection/config/ThresholdMapping.kt` converts slider values to detector thresholds relative to the slider's own default (additive for dBm/dB/Hz, proportional for durations/counts), so default sliders reproduce the built-in constants exactly. A new slider needs a mapping there plus a use in the detector, otherwise it is saved but has no effect.
 
 **DetectionSettingsScreen**: Tab-based UI with 7 categories (Cellular, Satellite, BLE, WiFi, GNSS, RF, Ultrasonic). Each category has a `DetectionCategoryCard` showing: master toggle, "X of Y patterns enabled" badge, expandable individual pattern toggles with descriptions, collapsible threshold sliders (RSSI, timing, signal), and reset-to-defaults button.
 
@@ -562,6 +576,9 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 - **Privilege awareness**: Code must handle all three privilege modes (sideload/system/OEM). Use `ScannerFactory` and `PrivilegeMode` for capability branching.
 - **ProGuard rules** (`app/proguard-rules.pro`): Uses conservative `keepnames` for entire app package. Add keep rules for any new classes involved in serialization, reflection, or IPC.
 - **Database migrations**: Room DB is SQLCipher-encrypted. Schema changes require proper migration handling.
+- **ThreatLevel comparisons**: the enum is declared `CRITICAL, HIGH, MEDIUM, LOW, INFO`, so `ordinal` and `compareTo` run backwards. Always compare and sort with `ThreatLevel.severity` (INFO = 0 … CRITICAL = 4), e.g. `a.severity >= ThreatLevel.HIGH.severity`, `sortedByDescending { it.threatLevel.severity }`.
+- **DataStore is multi-process**: the UI and the `:scanning` service are separate processes. Declare every preferences store with `by multiProcessPreferencesDataStore(name = "...")` (`data/MultiProcessDataStore.kt`), never the stock `preferencesDataStore`; a single-process store caches per process and the other process never sees the change.
+- **Registry values**: take OUIs from the bundled IEEE list (`assets/oui.csv`) and Bluetooth company IDs / member UUIDs from the Bluetooth SIG assigned numbers, and cite the source in a comment. Do not write them from memory.
 - **Android scan throttling**: BLE (duty cycling on Android 8+) and WiFi (4 scans per 2 minutes on Android 9+) are throttled on sideload; system/OEM modes bypass these limits.
 - **Detection accuracy**: False positives are annoying but false negatives can be dangerous. Err on the side of detection. Never reduce thresholds without documented justification and confirmation that real threats won't be masked.
 

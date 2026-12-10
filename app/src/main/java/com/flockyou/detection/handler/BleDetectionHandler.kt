@@ -67,6 +67,9 @@ class BleDetectionHandler @Inject constructor(
     companion object {
         private const val TAG = "BleDetectionHandler"
 
+        /** Shown instead of a MAC when BLE spam comes from several rotating addresses. */
+        const val MULTIPLE_SPAM_SOURCES_LABEL = "multiple randomised sources"
+
         // ==================== CENTRALIZED CONSTANTS (see DetectionConstants) ====================
         // Thresholds and timing constants are defined in DetectionConstants.Common and
         // DetectionConstants.Ble. Local aliases are provided for backward compatibility.
@@ -307,6 +310,55 @@ class BleDetectionHandler @Inject constructor(
     private var lastSpamAlertTime: Long = 0L
     private val spamAlertCooldownMs = 180_000L // 3 minute cooldown between spam alerts (was 1 minute)
 
+    /** How long each spam-candidate address has been continuously present (see BleSpamAttribution). */
+    private val spamSourceTracker = BleSpamSourceTracker(BLE_SPAM_DETECTION_WINDOW_MS)
+
+    /** Addresses of devices bonded with this phone; their adverts are never spam. */
+    @Volatile
+    private var bondedMacs: Set<String> = emptySet()
+    @Volatile
+    private var bondedMacsRefreshedAt: Long = 0L
+    private val bondedMacsRefreshIntervalMs = 60_000L
+
+    /**
+     * Bonded device addresses, refreshed at most once a minute. Uses only BLUETOOTH_CONNECT
+     * (already declared; pre-Android 12 needs no runtime permission) and yields an empty set
+     * when it is not granted.
+     */
+    @android.annotation.SuppressLint("MissingPermission") // checked below; SecurityException caught
+    private fun currentBondedMacs(now: Long): Set<String> {
+        if (now - bondedMacsRefreshedAt < bondedMacsRefreshIntervalMs) return bondedMacs
+        bondedMacsRefreshedAt = now
+        bondedMacs = try {
+            val granted = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S ||
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    context, android.Manifest.permission.BLUETOOTH_CONNECT
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                emptySet()
+            } else {
+                val manager = context.getSystemService(Context.BLUETOOTH_SERVICE)
+                    as? android.bluetooth.BluetoothManager
+                manager?.adapter?.bondedDevices
+                    ?.mapNotNullTo(HashSet()) { it.address?.uppercase() }
+                    ?: emptySet()
+            }
+        } catch (e: Exception) {
+            emptySet()
+        }
+        return bondedMacs
+    }
+
+    /** Events in the window that may be spam: bonded and steady long-lived accessories removed. */
+    private fun spamCandidates(events: List<BleSpamEvent>, now: Long): List<BleSpamEvent> =
+        BleSpamAttribution.spamCandidates(
+            events = events,
+            firstSeenByMac = spamSourceTracker.firstSeenSnapshot(now),
+            now = now,
+            windowMs = BLE_SPAM_DETECTION_WINDOW_MS,
+            bondedMacs = currentBondedMacs(now)
+        )
+
     // ==================== BLE Spam Confirmation System ====================
     // Require sustained spam detection before alerting to prevent false positives
     // from transient BLE activity in crowded environments
@@ -405,6 +457,7 @@ class BleDetectionHandler @Inject constructor(
         axonActivations.entries.removeIf { entry -> entry.value.none { it.timestamp >= trackerCutoff } }
         trackerFirstSeen.keys.removeIf { !rssiHistory.containsKey(it) }
         deviceNameHistory.entries.removeIf { entry -> entry.value.none { it.timestamp >= spamCutoff } }
+        spamSourceTracker.prune(now)
     }
 
     // ==================== Tracker Detection Thresholds ====================
@@ -412,7 +465,7 @@ class BleDetectionHandler @Inject constructor(
     // Note: These constants are defined as private to avoid conflicts with companion object
 
     /** Minimum distinct locations to consider a tracker "following" */
-    private val MIN_LOCATIONS_FOR_FOLLOWING = 3
+    private val MIN_LOCATIONS_FOR_FOLLOWING: Int get() = effectiveThresholds.minLocationsForFollowing
 
     /** Maximum distance (meters) between sightings to be considered same location */
     private val SAME_LOCATION_RADIUS_METERS = 50.0
@@ -426,11 +479,11 @@ class BleDetectionHandler @Inject constructor(
     /** Gap without sightings after which a tracker's "continuous presence" clock restarts */
     private val TRACKER_PRESENCE_GAP_MS = 20 * 60 * 1000L
 
-    /** Strong signal threshold indicating tracker is on your person/in your bag */
-    private val TRACKER_POSSESSION_RSSI = -55
+    /** Strong signal threshold indicating tracker is on your person/in your bag (user-tunable) */
+    private val TRACKER_POSSESSION_RSSI: Int get() = effectiveThresholds.trackerPossessionRssi
 
-    /** Duration (minutes) a strong-signal tracker must be present to be suspicious */
-    private val SUSPICIOUS_DURATION_MINUTES = 30
+    /** Duration (minutes) a strong-signal tracker must be present to be suspicious (user-tunable) */
+    private val SUSPICIOUS_DURATION_MINUTES: Int get() = effectiveThresholds.suspiciousDurationMinutes
 
     /** RSSI variance threshold - low variance = tracker moving with you */
     private val LOW_RSSI_VARIANCE_THRESHOLD = 10.0
@@ -472,6 +525,23 @@ class BleDetectionHandler @Inject constructor(
                 "spikeThreshold=${config.advertisingRateSpikeThreshold}")
     }
 
+    /** Thresholds derived from the user's BLE sliders; defaults equal the built-in constants. */
+    @Volatile
+    private var effectiveThresholds: com.flockyou.detection.config.ThresholdMapping.BleEffective =
+        com.flockyou.detection.config.ThresholdMapping.ble(com.flockyou.data.BleThresholds())
+
+    /**
+     * Apply the user's BLE threshold sliders (min RSSI, proximity RSSI, tracking duration,
+     * sightings). See [com.flockyou.detection.config.ThresholdMapping] for how slider values
+     * map onto the handler's thresholds; default sliders leave behaviour unchanged.
+     */
+    fun applyThresholds(thresholds: com.flockyou.data.BleThresholds) {
+        val effective = com.flockyou.detection.config.ThresholdMapping.ble(thresholds)
+        if (effective == effectiveThresholds && config.rssiThreshold == effective.rssiThreshold) return
+        effectiveThresholds = effective
+        updateConfig(config.copy(rssiThreshold = effective.rssiThreshold))
+    }
+
     // ==================== Lifecycle ====================
 
     fun startMonitoring() {
@@ -500,6 +570,7 @@ class BleDetectionHandler @Inject constructor(
         appleAdvertisements.clear()
         fastPairAdvertisements.clear()
         deviceNameHistory.clear()
+        spamSourceTracker.clear()
         lastSpamAlertTime = 0L
         Log.d(TAG, "BLE detection history cleared (including tracker tracking data and spam detection)")
     }
@@ -1452,11 +1523,13 @@ Analyze this MAC prefix detection and provide assessment of:
             // These are the types of ads Flipper uses for popup spam
             if (isAppleAccessoryAdvertisement(data)) {
                 val events = appleAdvertisements.computeIfAbsent("aggregate") { CopyOnWriteArrayList() }
+                spamSourceTracker.noteSeen(context.macAddress, now)
                 events.add(BleSpamEvent(
                     timestamp = now,
                     macAddress = context.macAddress,
                     deviceName = context.deviceName,
-                    manufacturerData = data
+                    manufacturerData = data,
+                    rssi = context.rssi
                 ))
                 // Prune old events
                 events.removeIf { it.timestamp < cutoff }
@@ -1467,11 +1540,13 @@ Analyze this MAC prefix detection and provide assessment of:
         if (context.serviceUuids.any { it == UUID_GOOGLE_FAST_PAIR } ||
             context.manufacturerData.containsKey(MANUFACTURER_ID_GOOGLE)) {
             val events = fastPairAdvertisements.computeIfAbsent("aggregate") { CopyOnWriteArrayList() }
+            spamSourceTracker.noteSeen(context.macAddress, now)
             events.add(BleSpamEvent(
                 timestamp = now,
                 macAddress = context.macAddress,
                 deviceName = context.deviceName,
-                manufacturerData = context.manufacturerData[MANUFACTURER_ID_GOOGLE] ?: ""
+                manufacturerData = context.manufacturerData[MANUFACTURER_ID_GOOGLE] ?: "",
+                rssi = context.rssi
             ))
             // Prune old events
             events.removeIf { it.timestamp < cutoff }
@@ -1525,7 +1600,11 @@ Analyze this MAC prefix detection and provide assessment of:
 
         // Check for Apple device spam (iOS popup attack)
         val spamCutoff = now - BLE_SPAM_DETECTION_WINDOW_MS
-        val appleEvents = appleAdvertisements["aggregate"]?.filter { it.timestamp >= spamCutoff } ?: emptyList()
+        // Adverts from bonded devices and steady long-lived accessories (the user's own earbuds)
+        // are not spam events: they neither count towards the threshold nor get attributed.
+        val appleEvents = spamCandidates(
+            appleAdvertisements["aggregate"]?.filter { it.timestamp >= spamCutoff } ?: emptyList(), now
+        )
         if (appleEvents.size >= APPLE_SPAM_THRESHOLD) {
             val uniqueMacs = appleEvents.map { it.macAddress }.toSet().size
             val spamAnalysis = analyzeBleSpam(appleEvents, "Apple/iOS Popup")
@@ -1541,15 +1620,18 @@ Analyze this MAC prefix detection and provide assessment of:
                         "${appleEvents.size} Apple ads from $uniqueMacs sources in ${BLE_SPAM_DETECTION_WINDOW_MS}ms")
 
                 return createBleSpamDetection(
-                    context = contextForSpamSource(context, appleEvents),
+                    context = context,
                     spamType = BleSpamType.APPLE_POPUP,
-                    analysis = spamAnalysis
+                    analysis = spamAnalysis,
+                    attribution = BleSpamAttribution.attribute(appleEvents)
                 )
             }
         }
 
         // Check for Fast Pair spam (Android notification attack)
-        val fastPairEvents = fastPairAdvertisements["aggregate"]?.filter { it.timestamp >= spamCutoff } ?: emptyList()
+        val fastPairEvents = spamCandidates(
+            fastPairAdvertisements["aggregate"]?.filter { it.timestamp >= spamCutoff } ?: emptyList(), now
+        )
         if (fastPairEvents.size >= FAST_PAIR_SPAM_THRESHOLD) {
             val uniqueMacs = fastPairEvents.map { it.macAddress }.toSet().size
             val spamAnalysis = analyzeBleSpam(fastPairEvents, "Fast Pair/Android")
@@ -1565,9 +1647,10 @@ Analyze this MAC prefix detection and provide assessment of:
                         "${fastPairEvents.size} Fast Pair ads from $uniqueMacs sources in ${BLE_SPAM_DETECTION_WINDOW_MS}ms")
 
                 return createBleSpamDetection(
-                    context = contextForSpamSource(context, fastPairEvents),
+                    context = context,
                     spamType = BleSpamType.FAST_PAIR,
-                    analysis = spamAnalysis
+                    analysis = spamAnalysis,
+                    attribution = BleSpamAttribution.attribute(fastPairEvents)
                 )
             }
         }
@@ -1629,25 +1712,6 @@ Analyze this MAC prefix detection and provide assessment of:
         return null
     }
 
-    /**
-     * Aggregate spam checks fire on whichever packet happens to cross the threshold, which is
-     * often an unrelated device. Attribute the detection to the most frequent source MAC among
-     * the spam events instead of that packet's MAC/name/UUIDs.
-     */
-    private fun contextForSpamSource(
-        context: BleDetectionContext,
-        events: List<BleSpamEvent>
-    ): BleDetectionContext {
-        val sourceMac = events.groupingBy { it.macAddress }.eachCount()
-            .maxByOrNull { it.value }?.key ?: return context
-        if (sourceMac == context.macAddress) return context
-        return context.copy(
-            macAddress = sourceMac,
-            deviceName = events.lastOrNull { it.macAddress == sourceMac }?.deviceName,
-            serviceUuids = emptyList(),
-            manufacturerData = emptyMap()
-        )
-    }
 
     /**
      * Analyze BLE spam events to determine if it's a real attack.
@@ -1735,8 +1799,23 @@ Analyze this MAC prefix detection and provide assessment of:
     private fun createBleSpamDetection(
         context: BleDetectionContext,
         spamType: BleSpamType,
-        analysis: BleSpamAnalysis
+        analysis: BleSpamAnalysis,
+        attribution: BleSpamAttribution.Attribution? = null
     ): BleDetectionResult {
+        // Aggregate spam checks fire on whichever packet happens to cross the threshold, which
+        // is usually an unrelated device: never report that packet's MAC/name/UUIDs/RSSI.
+        // With several (randomised) sources there is no single MAC to report at all.
+        val triggerContext = context
+        @Suppress("NAME_SHADOWING")
+        val context = if (attribution == null) triggerContext else triggerContext.copy(
+            macAddress = attribution.macAddress ?: MULTIPLE_SPAM_SOURCES_LABEL,
+            deviceName = attribution.deviceName,
+            rssi = attribution.rssi ?: triggerContext.rssi,
+            serviceUuids = emptyList(),
+            manufacturerData = emptyMap()
+        )
+        val detectionMac = if (attribution == null) context.macAddress else attribution.macAddress
+
         val (deviceType, detectionMethod) = when (spamType) {
             BleSpamType.APPLE_POPUP -> DeviceType.FLIPPER_ZERO_SPAM to DetectionMethod.FLIPPER_APPLE_SPAM
             BleSpamType.FAST_PAIR -> DeviceType.FLIPPER_ZERO_SPAM to DetectionMethod.FLIPPER_FAST_PAIR_SPAM
@@ -1755,13 +1834,16 @@ Analyze this MAC prefix detection and provide assessment of:
         patterns.add("Total events: ${analysis.totalEvents} in ${BLE_SPAM_DETECTION_WINDOW_MS / 1000}s")
         patterns.add("Unique sources: ${analysis.uniqueSources}")
         patterns.add("Rate: ${String.format("%.1f", analysis.eventsPerSecond)} events/sec")
+        if (attribution?.isMultiSource == true) {
+            patterns.add("Source: $MULTIPLE_SPAM_SOURCES_LABEL (${attribution.sourceCount} addresses, median RSSI shown)")
+        }
 
         val detection = Detection(
             protocol = DetectionProtocol.BLUETOOTH_LE,
             detectionMethod = detectionMethod,
             deviceType = deviceType,
             deviceName = displayName,
-            macAddress = context.macAddress,
+            macAddress = detectionMac,
             rssi = context.rssi,
             signalStrength = rssiToSignalStrength(context.rssi),
             latitude = context.latitude,
@@ -2594,7 +2676,7 @@ and personalized recommendations based on the user's situation.
         // Adjust for signal strength
         when {
             context.rssi > IMMEDIATE_PROXIMITY_RSSI -> confidence += 0.05f
-            context.rssi > STRONG_SIGNAL_RSSI -> confidence += 0.02f
+            context.rssi > effectiveThresholds.strongSignalRssi -> confidence += 0.02f
             context.rssi < -80 -> confidence -= 0.05f
         }
 
@@ -2783,7 +2865,7 @@ data class BleDetectionContext(
         return when {
             manufacturerData.containsKey(0x004C) -> "Apple Device"
             manufacturerData.containsKey(0x0075) -> "Samsung Device"
-            manufacturerData.containsKey(0x00C7) -> "Tile Device"
+            manufacturerData.containsKey(0x067C) -> "Tile Device"
             manufacturerData.containsKey(0x0059) -> "Nordic Device"
             manufacturerData.containsKey(0x0006) -> "Microsoft Device"
             manufacturerData.containsKey(0x00E0) -> "Google Device"
@@ -2941,7 +3023,9 @@ data class BleSpamEvent(
     val timestamp: Long,
     val macAddress: String,
     val deviceName: String?,
-    val manufacturerData: String
+    val manufacturerData: String,
+    /** RSSI of this advertisement, used for the median RSSI of a spam detection. */
+    val rssi: Int? = null
 )
 
 /**

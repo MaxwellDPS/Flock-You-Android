@@ -379,7 +379,9 @@ fun MainViewModel.getFilteredSatelliteAnomalies(): List<com.flockyou.monitoring.
     return state.satelliteAnomalies.filter { anomaly ->
         val matchesFpDetection = fpSatelliteDetections.any { detection ->
             val timeDiff = kotlin.math.abs(anomaly.timestamp - detection.timestamp)
-            timeDiff < 5000
+            timeDiff < 5000 &&
+                com.flockyou.detection.handler.SatelliteDetectionHandler
+                    .detectionMatchesAnomalyType(detection, anomaly.type)
         }
         !matchesFpDetection
     }

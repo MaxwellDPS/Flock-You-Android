@@ -634,7 +634,15 @@ fun EnrichmentStatusRowPublic(
 ) {
     val hasBasicEnrichment = detection.fpScore != null && detection.analyzedAt != null
     val isLlmEnriched = detection.llmAnalyzed
-    val needsLlmEnrichment = !isLlmEnriched
+    // Pending only while nothing has analysed the detection; see EnrichmentStatus.
+    val enrichmentState = com.flockyou.ai.EnrichmentStatus.stateOf(detection.analyzedAt, detection.llmAnalyzed)
+    val llmEngineActive by com.flockyou.ai.EnrichmentStatus.llmEngineActive.collectAsState()
+    val canPrioritize = onPrioritizeEnrichment != null && com.flockyou.ai.EnrichmentStatus.canPrioritize(
+        enrichmentState,
+        llmEngineActive,
+        com.flockyou.ai.EnrichmentStatus.hasUserVerdict(detection.fpCategory)
+    )
+    val needsLlmEnrichment = enrichmentState == com.flockyou.ai.EnrichmentState.PENDING
 
     // Only show if there's something to display
     if (!needsLlmEnrichment && !isAnalyzing && !isEnrichmentPending) {
@@ -651,7 +659,7 @@ fun EnrichmentStatusRowPublic(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = if (isLlmEnriched) "AI analyzed" else "Analyzed",
+                    text = com.flockyou.ai.EnrichmentStatus.label(enrichmentState),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                 )
@@ -662,6 +670,26 @@ fun EnrichmentStatusRowPublic(
                         style = MaterialTheme.typography.labelSmall,
                         color = if (score >= 0.4f) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                     )
+                }
+                // An LLM pass is only offered when an LLM engine is actually active
+                if (canPrioritize) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = { onPrioritizeEnrichment?.invoke(detection) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = "Run AI analysis",
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "AI analysis",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
                 }
             }
         }
@@ -706,12 +734,12 @@ fun EnrichmentStatusRowPublic(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Pending AI analysis",
+                        text = com.flockyou.ai.EnrichmentStatus.label(enrichmentState),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.weight(1f))
-                    if (onPrioritizeEnrichment != null) {
+                    if (canPrioritize && onPrioritizeEnrichment != null) {
                         TextButton(
                             onClick = { onPrioritizeEnrichment(detection) },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
