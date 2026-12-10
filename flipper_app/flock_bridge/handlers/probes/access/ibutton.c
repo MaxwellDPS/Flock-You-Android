@@ -6,20 +6,20 @@
 
 #include "../probes.h"
 #include <furi.h>
-#include <furi_hal_ibutton.h>
 #include <string.h>
 
 #define TAG "ProbeIButton"
 
 void handle_ibutton_emulate(FlockBridgeApp* app, const uint8_t* buffer, size_t length) {
+    // Authorisation gate: refuse before parsing unless armed on the Flipper
+    if (!flock_probe_check_armed(app)) return;
+
     notification_message(app->notifications, &sequence_blink_magenta_10);
     notification_message(app->notifications, &sequence_blink_magenta_10);
 
     FlockIButtonPayload ibutton_payload;
     if (!flock_protocol_parse_ibutton(buffer, length, &ibutton_payload)) {
-        size_t len = flock_protocol_create_error(FLOCK_ERR_INVALID_PARAM,
-            "Invalid iButton parameters", app->tx_buffer, sizeof(app->tx_buffer));
-        if (len > 0) flock_bridge_send_data(app, app->tx_buffer, len);
+        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "Invalid iButton parameters");
         return;
     }
 
@@ -50,61 +50,11 @@ void handle_ibutton_emulate(FlockBridgeApp* app, const uint8_t* buffer, size_t l
             crc, ibutton_payload.key_id[7]);
     }
 
-    // Emulation duration
-    const uint32_t EMULATE_DURATION_MS = 10000;
-    FURI_LOG_I(TAG, "iButton: starting emulation for %lu ms", EMULATE_DURATION_MS);
-
-    // Store key data for emulation
-    static uint8_t s_ibutton_key[8];
-    memcpy(s_ibutton_key, ibutton_payload.key_id, 8);
-
-    // Configure 1-Wire pin
-    furi_hal_ibutton_pin_configure();
-
-    uint32_t start_tick = furi_get_tick();
-    uint32_t end_tick = start_tick + furi_ms_to_ticks(EMULATE_DURATION_MS);
-    uint32_t contacts_detected = 0;
-
-    // Emulation loop
-    while (furi_get_tick() < end_tick) {
-        furi_hal_ibutton_pin_write(true);
-        furi_delay_us(10);
-
-        // Respond to reset pulses periodically
-        if ((furi_get_tick() - start_tick) % furi_ms_to_ticks(500) < furi_ms_to_ticks(10)) {
-            // Presence pulse
-            furi_hal_ibutton_pin_write(false);
-            furi_delay_us(120);
-            furi_hal_ibutton_pin_write(true);
-            furi_delay_us(300);
-
-            // Send 64 bits of ROM data (LSB first)
-            for (int byte_idx = 0; byte_idx < 8; byte_idx++) {
-                uint8_t byte_val = s_ibutton_key[byte_idx];
-                for (int bit_idx = 0; bit_idx < 8; bit_idx++) {
-                    if (byte_val & (1 << bit_idx)) {
-                        // Write 1: short low, long high
-                        furi_hal_ibutton_pin_write(false);
-                        furi_delay_us(6);
-                        furi_hal_ibutton_pin_write(true);
-                        furi_delay_us(64);
-                    } else {
-                        // Write 0: long low, short high
-                        furi_hal_ibutton_pin_write(false);
-                        furi_delay_us(60);
-                        furi_hal_ibutton_pin_write(true);
-                        furi_delay_us(10);
-                    }
-                }
-            }
-            contacts_detected++;
-        }
-        furi_delay_ms(1);
-    }
-
-    furi_hal_ibutton_pin_write(true);
-    FURI_LOG_I(TAG, "iButton: emulation complete, %lu cycles", contacts_detected);
-
-    size_t len = flock_protocol_create_heartbeat(app->tx_buffer, sizeof(app->tx_buffer));
-    if (len > 0) flock_bridge_send_data(app, app->tx_buffer, len);
+    // Not implemented: a real DS1990A emulation must act as a 1-Wire slave
+    // (wait for the reader's reset pulse, answer with presence, then serve the
+    // ROM on a Read/Search ROM command with microsecond timing). The previous
+    // code just clocked the ROM out on a timer and reported success. Until it
+    // is built on the firmware's 1-Wire slave / iButton worker, refuse.
+    FURI_LOG_W(TAG, "iButton emulation not implemented");
+    flock_probe_send_error(app, FLOCK_ERR_NOT_IMPLEMENTED, "iButton emulation not implemented");
 }

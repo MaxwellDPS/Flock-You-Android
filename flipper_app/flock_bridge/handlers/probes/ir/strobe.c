@@ -10,18 +10,41 @@
 
 #define TAG "ProbeIR"
 
+// Strobe timing state consumed by the IR async TX data callback (ISR context)
+typedef struct {
+    uint32_t mark_us;
+    uint32_t space_us;
+    uint32_t cycles_left;
+    bool next_is_mark;
+} IrStrobeTxState;
+
+static FuriHalInfraredTxGetDataState
+    ir_strobe_tx_callback(void* context, uint32_t* duration, bool* level) {
+    IrStrobeTxState* st = context;
+    if (st->next_is_mark) {
+        st->next_is_mark = false;
+        *level = true;  // carrier on
+        *duration = st->mark_us;
+        return FuriHalInfraredTxGetDataStateOk;
+    }
+    st->next_is_mark = true;
+    *level = false;  // carrier off
+    *duration = st->space_us;
+    if (st->cycles_left > 0) st->cycles_left--;
+    return (st->cycles_left == 0) ? FuriHalInfraredTxGetDataStateLastDone :
+                                    FuriHalInfraredTxGetDataStateOk;
+}
+
 void handle_ir_strobe_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t length) {
+    // Authorisation gate: refuse before parsing unless armed on the Flipper
+    if (!flock_probe_check_armed(app)) return;
+
     notification_message(app->notifications, &sequence_blink_magenta_10);
     notification_message(app->notifications, &sequence_blink_magenta_10);
 
     FlockIrStrobePayload ir_payload;
     if (!flock_protocol_parse_ir_strobe(buffer, length, &ir_payload)) {
-        size_t len = flock_protocol_create_error(
-            FLOCK_ERR_INVALID_PARAM, "Invalid IR strobe parameters",
-            app->tx_buffer, sizeof(app->tx_buffer));
-        if (len > 0) {
-            flock_bridge_send_data(app, app->tx_buffer, len);
-        }
+        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "Invalid IR strobe parameters");
         return;
     }
 
@@ -31,13 +54,8 @@ void handle_ir_strobe_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t leng
     // Validate parameters
     if (ir_payload.frequency_hz < 1 || ir_payload.frequency_hz > 100 ||
         ir_payload.duty_cycle < 1 || ir_payload.duty_cycle > 100 ||
-        ir_payload.duration_ms < 100 || ir_payload.duration_ms > 30000) {
-        size_t len = flock_protocol_create_error(
-            FLOCK_ERR_INVALID_PARAM, "IR strobe params out of range",
-            app->tx_buffer, sizeof(app->tx_buffer));
-        if (len > 0) {
-            flock_bridge_send_data(app, app->tx_buffer, len);
-        }
+        ir_payload.duration_ms < 100 || ir_payload.duration_ms > FLOCK_PROBE_MAX_AIRTIME_MS) {
+        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "IR strobe params out of range");
         return;
     }
 
@@ -49,6 +67,7 @@ void handle_ir_strobe_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t leng
 
     if (on_time_ms < 1) on_time_ms = 1;
     if (off_time_ms < 1) off_time_ms = 1;
+    if (total_cycles < 1) total_cycles = 1;
 
     FURI_LOG_I(TAG, "IR Strobe: %lu cycles, %lu ms on, %lu ms off",
         total_cycles, on_time_ms, off_time_ms);
@@ -58,36 +77,38 @@ void handle_ir_strobe_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t leng
     const uint32_t IR_CARRIER_FREQ = 38000;
     const float IR_DUTY_CYCLE = 0.33f;
 
-    notification_message(app->notifications, &sequence_blink_red_10);
+    // The IR receiver (scheduler's IR scanner) and the transmitter share the
+    // IR timer: park RX first. Starting TX while RX is active furi_check-fails.
+    bool ir_parked = flock_probe_ir_acquire(app);
 
-    // Generate strobe pattern
-    for (uint32_t cycle = 0; cycle < total_cycles; cycle++) {
-        // Note: For a true strobe, we want visible/near-IR light
-        // Flipper's IR LED is at 940nm (invisible), but this tests the concept
-        // For visible strobe testing, an external LED array would be needed
-
-        // Toggle carrier for strobe effect
-        furi_hal_infrared_async_tx_start(IR_CARRIER_FREQ, IR_DUTY_CYCLE);
-        furi_delay_ms(on_time_ms);
-        furi_hal_infrared_async_tx_stop();
-        furi_delay_ms(off_time_ms);
-
-        // Periodic LED feedback
-        if (cycle % 10 == 0) {
-            notification_message(app->notifications, &sequence_blink_red_10);
-        }
+    if (furi_hal_infrared_is_busy()) {
+        flock_probe_ir_release(app, ir_parked);
+        FURI_LOG_E(TAG, "IR hardware busy - cannot strobe");
+        flock_probe_send_error(app, FLOCK_ERR_BUSY, "IR hardware busy");
+        return;
     }
 
-    // Ensure IR is stopped
-    furi_hal_infrared_async_tx_stop();
+    notification_message(app->notifications, &sequence_blink_red_10);
+
+    // Async TX needs a data callback before start; it yields the strobe
+    // timings and ends with LastDone, after which TX stops by itself.
+    IrStrobeTxState st = {
+        .mark_us = on_time_ms * 1000,
+        .space_us = off_time_ms * 1000,
+        .cycles_left = total_cycles,
+        .next_is_mark = true,
+    };
+    furi_hal_infrared_async_tx_set_data_isr_callback(ir_strobe_tx_callback, &st);
+    furi_hal_infrared_async_tx_start(IR_CARRIER_FREQ, IR_DUTY_CYCLE);
+    furi_hal_infrared_async_tx_wait_termination();
+    furi_hal_infrared_async_tx_set_data_isr_callback(NULL, NULL);
+
+    flock_probe_ir_release(app, ir_parked);
 
     FURI_LOG_I(TAG, "IR Strobe TX complete: %lu cycles at %u Hz",
         total_cycles, ir_payload.frequency_hz);
     notification_message(app->notifications, &sequence_blink_red_100);
 
     // Send success response
-    size_t len = flock_protocol_create_heartbeat(app->tx_buffer, sizeof(app->tx_buffer));
-    if (len > 0) {
-        flock_bridge_send_data(app, app->tx_buffer, len);
-    }
+    flock_probe_send_ok(app);
 }

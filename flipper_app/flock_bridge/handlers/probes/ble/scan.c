@@ -12,17 +12,15 @@
 #define TAG "ProbeBLE"
 
 void handle_ble_active_scan(FlockBridgeApp* app, const uint8_t* buffer, size_t length) {
+    // Authorisation gate: refuse before parsing unless armed on the Flipper
+    if (!flock_probe_check_armed(app)) return;
+
     notification_message(app->notifications, &sequence_blink_magenta_10);
     notification_message(app->notifications, &sequence_blink_magenta_10);
 
     FlockBleActiveScanPayload ble_payload;
     if (!flock_protocol_parse_ble_active_scan(buffer, length, &ble_payload)) {
-        size_t len = flock_protocol_create_error(
-            FLOCK_ERR_INVALID_PARAM, "Invalid BLE scan parameters",
-            app->tx_buffer, sizeof(app->tx_buffer));
-        if (len > 0) {
-            flock_bridge_send_data(app, app->tx_buffer, len);
-        }
+        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "Invalid BLE scan parameters");
         return;
     }
 
@@ -34,19 +32,15 @@ void handle_ble_active_scan(FlockBridgeApp* app, const uint8_t* buffer, size_t l
         uint32_t caps = external_radio_get_capabilities(app->external_radio);
         if (caps & EXT_RADIO_CAP_BLE_SCAN) {
             uint8_t cmd_data[1] = { ble_payload.active_mode };
-            if (external_radio_send_command(
-                    app->external_radio,
+            // Report the radio's actual ACK/NACK rather than "bytes queued"
+            if (flock_probe_ext_command(app,
                     ble_payload.active_mode ? ExtRadioCmdBleScanStart : ExtRadioCmdBleScanStop,
-                    cmd_data, 1)) {
+                    cmd_data, 1, FLOCK_PROBE_EXT_ACK_TIMEOUT_MS)) {
                 FURI_LOG_I(TAG, "BLE Active Scan: configured via external radio");
                 notification_message(app->notifications, &sequence_blink_blue_100);
-
-                size_t len = flock_protocol_create_heartbeat(app->tx_buffer, sizeof(app->tx_buffer));
-                if (len > 0) {
-                    flock_bridge_send_data(app, app->tx_buffer, len);
-                }
-                return;
+                flock_probe_send_ok(app);
             }
+            return;
         }
     }
 
@@ -64,19 +58,11 @@ void handle_ble_active_scan(FlockBridgeApp* app, const uint8_t* buffer, size_t l
             detection_scheduler_pause_ble(app->detection_scheduler, true);
         }
 
-        size_t len = flock_protocol_create_heartbeat(app->tx_buffer, sizeof(app->tx_buffer));
-        if (len > 0) {
-            flock_bridge_send_data(app, app->tx_buffer, len);
-        }
+        flock_probe_send_ok(app);
         return;
     }
 
     // No BLE capability available
     FURI_LOG_E(TAG, "BLE Active Scan: No BLE radio available");
-    size_t len = flock_protocol_create_error(
-        FLOCK_ERR_HARDWARE_FAIL, "No BLE radio available",
-        app->tx_buffer, sizeof(app->tx_buffer));
-    if (len > 0) {
-        flock_bridge_send_data(app, app->tx_buffer, len);
-    }
+    flock_probe_send_error(app, FLOCK_ERR_HARDWARE_FAIL, "No BLE radio available");
 }
