@@ -159,6 +159,8 @@
         android:name=".FlockYouApplication"
         android:allowBackup="false"
         android:fullBackupOnly="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="${appLabel}"
@@ -343,7 +345,10 @@
         <receiver
             android:name=".service.nuke.SimStateReceiver"
             android:enabled="${featureNukeEnabled}"
-            android:exported="false">
+            android:exported="true">
+            <!-- Exported because SIM_STATE_CHANGED comes from the telephony process, not the
+                 system uid; it is a protected broadcast, so no app can send it. The receiver
+                 ignores any other action. -->
             <intent-filter>
                 <action android:name="android.intent.action.SIM_STATE_CHANGED" />
             </intent-filter>

@@ -44,7 +44,31 @@ class UsbWatchdogReceiver : BroadcastReceiver() {
         private const val USB_CONNECTED = "connected"
         private const val USB_CONFIGURED = "configured"
         private const val USB_DATA_UNLOCKED = "unlocked"
-        private val USB_DATA_FUNCTIONS = listOf("mtp", "ptp", "rndis", "midi", "accessory", "ncm", "uvc")
+        private const val USB_FUNCTION_ACCESSORY = "accessory"
+        private const val USB_FUNCTION_ADB = "adb"
+
+        // Functions that expose data to the USB host. Android Open Accessory ("accessory")
+        // is deliberately not one: it is how wired Android Auto head units connect.
+        internal val USB_DATA_FUNCTIONS = listOf("mtp", "ptp", "rndis", "midi", "ncm", "uvc")
+
+        /**
+         * True when the USB link is in Android Open Accessory mode only (e.g. an Android
+         * Auto head unit) - no file transfer, tethering or debugging function is exposed.
+         */
+        internal fun isAccessoryOnly(functions: Set<String>): Boolean =
+            USB_FUNCTION_ACCESSORY in functions &&
+                USB_DATA_FUNCTIONS.none { it in functions } &&
+                USB_FUNCTION_ADB !in functions
+
+        /** True when a function that exposes data to the host is active. */
+        internal fun hasDataFunction(functions: Set<String>, dataUnlocked: Boolean): Boolean =
+            USB_DATA_FUNCTIONS.any { it in functions } ||
+                (dataUnlocked && !isAccessoryOnly(functions))
+
+        private fun activeFunctions(state: Intent): Set<String> =
+            (USB_DATA_FUNCTIONS + USB_FUNCTION_ACCESSORY + USB_FUNCTION_ADB)
+                .filter { state.getBooleanExtra(it, false) }
+                .toSet()
     }
 
     @Inject
@@ -87,13 +111,14 @@ class UsbWatchdogReceiver : BroadcastReceiver() {
         val shouldTrigger = when {
             // Check for ADB debugging
             settings.usbTriggerOnAdbConnection && isAdbEnabled(context) &&
-                (isUsbConnected(context) || isConnectedToUsbHost(context)) -> {
-                Log.w(TAG, "ADB debugging detected while USB connected!")
+                (isUsbConnected(context) || isConnectedToUsbHost(context)) &&
+                !isAccessoryOnlyConnection(context) -> {
+                Log.d(TAG, "ADB debugging detected while USB connected!")
                 true
             }
             // Check for USB data connection
             settings.usbTriggerOnDataConnection && isUsbDataMode(context) -> {
-                Log.w(TAG, "USB data transfer mode detected!")
+                Log.d(TAG, "USB data transfer mode detected!")
                 true
             }
             else -> false
@@ -147,6 +172,12 @@ class UsbWatchdogReceiver : BroadcastReceiver() {
         return usbState(context)?.getBooleanExtra(USB_CONNECTED, false) == true
     }
 
+    /** An Android Auto head unit (AOA host) with no data/debug function exposed. */
+    private fun isAccessoryOnlyConnection(context: Context): Boolean {
+        val state = usbState(context) ?: return false
+        return state.getBooleanExtra(USB_CONNECTED, false) && isAccessoryOnly(activeFunctions(state))
+    }
+
     private fun isUsbDataMode(context: Context): Boolean {
         // Data transfer mode vs charge-only.
         //
@@ -160,20 +191,14 @@ class UsbWatchdogReceiver : BroadcastReceiver() {
                 state.getBooleanExtra(USB_CONNECTED, false) &&
                 state.getBooleanExtra(USB_CONFIGURED, false)
             ) {
-                val dataFunctionActive = USB_DATA_FUNCTIONS.any { state.getBooleanExtra(it, false) }
-                if (dataFunctionActive || state.getBooleanExtra(USB_DATA_UNLOCKED, false)) {
+                if (hasDataFunction(activeFunctions(state), state.getBooleanExtra(USB_DATA_UNLOCKED, false))) {
                     Log.d(TAG, "USB data function active")
                     return true
                 }
             }
 
-            // Accessory mode: the other side is the host
-            val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager
-            val accessoryList = usbManager?.accessoryList
-            if (accessoryList != null && accessoryList.isNotEmpty()) {
-                Log.d(TAG, "USB accessories detected: ${accessoryList.size}")
-                return true
-            }
+            // Android Open Accessory mode alone (UsbManager.accessoryList, the "accessory"
+            // function) is not a data connection: wired Android Auto head units use it.
             false
         } catch (e: Exception) {
             Log.e(TAG, "Failed to check USB data mode", e)
@@ -185,10 +210,10 @@ class UsbWatchdogReceiver : BroadcastReceiver() {
         val delaySeconds = settings.usbTriggerDelaySeconds
 
         if (delaySeconds > 0) {
-            Log.w(TAG, "Scheduling nuke in ${delaySeconds}s due to USB trigger")
+            Log.d(TAG, "Scheduling nuke in ${delaySeconds}s due to USB trigger")
             NukeWorker.scheduleUsbNuke(context, delaySeconds)
         } else {
-            Log.w(TAG, "Executing immediate nuke due to USB trigger")
+            Log.d(TAG, "Executing immediate nuke due to USB trigger")
             // Persist the request first: the receiver's process may not live long enough
             NukeWorker.scheduleUsbNuke(context, 0)
             nukeManager.executeNuke(NukeTriggerSource.USB_CONNECTION)

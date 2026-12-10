@@ -783,3 +783,16 @@
 -keep class android.telephony.CellularIdentifierDisclosure { *; }
 -keep class com.flockyou.service.telephony.OemSecurityCallback { *; }
 -keep interface com.flockyou.service.telephony.OemSecuritySink { *; }
+
+# ============================================================
+# STRIP VERBOSE / DEBUG / INFO LOGGING FROM RELEASE BUILDS
+# ============================================================
+# Debug-level logs print MAC addresses, SSIDs, hosts, locations and wipe activity. Release
+# builds run R8 with optimisation (proguard-android-optimize.txt, isMinifyEnabled = true),
+# which removes these calls. Warnings and errors are kept for diagnosing failures; keep
+# them free of identifiers.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

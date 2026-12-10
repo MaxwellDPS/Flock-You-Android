@@ -31,6 +31,45 @@ class SimStateReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "SimStateReceiver"
+
+        const val ACTION_SIM_STATE_CHANGED = "android.intent.action.SIM_STATE_CHANGED"
+        const val ACTION_SIM_CARD_STATE_CHANGED = "android.telephony.action.SIM_CARD_STATE_CHANGED"
+
+        /**
+         * Explicit in-app relay of a SIM state change received at runtime by
+         * [NukeTriggerMonitor] (the protected system action cannot be re-sent by the app).
+         * Carries the original extras.
+         */
+        const val ACTION_CHECK_SIM = "com.flockyou.nuke.CHECK_SIM"
+
+        /** Extra-reported state mapped from the legacy "ss" string, or -1. */
+        internal fun stateFromLegacyExtra(value: String?): Int = when (value) {
+            "ABSENT" -> TelephonyManager.SIM_STATE_ABSENT
+            "READY", "LOADED", "IMSI" -> TelephonyManager.SIM_STATE_READY
+            "PIN_REQUIRED", "LOCKED" -> TelephonyManager.SIM_STATE_PIN_REQUIRED
+            "PUK_REQUIRED" -> TelephonyManager.SIM_STATE_PUK_REQUIRED
+            "NETWORK_LOCKED" -> TelephonyManager.SIM_STATE_NETWORK_LOCKED
+            "NOT_READY" -> TelephonyManager.SIM_STATE_NOT_READY
+            else -> -1
+        }
+
+        /**
+         * Decide the SIM state to act on. The TelephonyManager state is authoritative; the
+         * broadcast extras are only used when it is unavailable (-1) or indeterminate
+         * (UNKNOWN / NOT_READY) and the extras report a removal, so that a genuine removal
+         * is not missed while telephony is still settling.
+         */
+        internal fun resolveSimState(telephonyState: Int, extrasState: Int): Int {
+            val indeterminate = telephonyState == -1 ||
+                telephonyState == TelephonyManager.SIM_STATE_UNKNOWN ||
+                telephonyState == TelephonyManager.SIM_STATE_NOT_READY
+            return when {
+                !indeterminate -> telephonyState
+                extrasState == TelephonyManager.SIM_STATE_ABSENT -> TelephonyManager.SIM_STATE_ABSENT
+                telephonyState == -1 -> extrasState
+                else -> -1
+            }
+        }
         private const val PREFS_NAME = "sim_state_prefs"
         private const val KEY_SIM_WAS_PRESENT = "sim_was_present"
         private const val KEY_LAST_SIM_STATE = "last_sim_state"
@@ -63,9 +102,10 @@ class SimStateReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         // Support both legacy and new SIM state change actions
-        val isSimStateChange = intent.action == "android.intent.action.SIM_STATE_CHANGED" ||
+        val isSimStateChange = intent.action == ACTION_SIM_STATE_CHANGED ||
+            intent.action == ACTION_CHECK_SIM ||
             (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
-             intent.action == "android.telephony.action.SIM_CARD_STATE_CHANGED")
+             intent.action == ACTION_SIM_CARD_STATE_CHANGED)
 
         if (!isSimStateChange) {
             return
@@ -97,7 +137,7 @@ class SimStateReceiver : BroadcastReceiver() {
 
         // Get current SIM state
         val slot = slotIndex(intent)
-        val simState = getSimState(context, intent)
+        val simState = getSimState(context, intent, slot)
         val previousSimState = prefs.getInt(lastStateKey(slot), -1)
         val simWasPresent = prefs.getBoolean(wasPresentKey(slot), false)
 
@@ -140,7 +180,7 @@ class SimStateReceiver : BroadcastReceiver() {
                     return
                 }
 
-                Log.w(TAG, "SIM CARD REMOVED - Potential forensic extraction!")
+                Log.d(TAG, "SIM card removed")
                 prefs.edit().putInt(KEY_PENDING_SLOT, slot).apply()
                 triggerNuke(context, settings)
             }
@@ -158,46 +198,36 @@ class SimStateReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun getSimState(context: Context, intent: Intent): Int {
-        // Try to get from intent first (API 29+)
+    private fun getSimState(context: Context, intent: Intent, slot: Int): Int {
+        // What the broadcast claims
+        var extrasState = -1
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            val stateFromIntent = intent.getIntExtra("android.telephony.extra.SIM_STATE", -1)
-            if (stateFromIntent != -1) {
-                return stateFromIntent
-            }
+            extrasState = intent.getIntExtra("android.telephony.extra.SIM_STATE", -1)
+        }
+        if (extrasState == -1) {
+            extrasState = stateFromLegacyExtra(intent.getStringExtra("ss"))
         }
 
-        // Try legacy extra
-        val legacyExtra = intent.getStringExtra("ss")
-        if (legacyExtra != null) {
-            return when (legacyExtra) {
-                "ABSENT" -> TelephonyManager.SIM_STATE_ABSENT
-                "READY" -> TelephonyManager.SIM_STATE_READY
-                "PIN_REQUIRED" -> TelephonyManager.SIM_STATE_PIN_REQUIRED
-                "PUK_REQUIRED" -> TelephonyManager.SIM_STATE_PUK_REQUIRED
-                "NETWORK_LOCKED" -> TelephonyManager.SIM_STATE_NETWORK_LOCKED
-                else -> -1
-            }
-        }
-
-        // Fall back to TelephonyManager
-        return try {
+        // What telephony reports for the slot right now
+        val telephonyState = try {
             val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
-            telephonyManager.simState
+            telephonyManager.getSimState(slot)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to get SIM state", e)
             -1
         }
+
+        return resolveSimState(telephonyState, extrasState)
     }
 
     private suspend fun triggerNuke(context: Context, settings: com.flockyou.data.NukeSettings) {
         val delaySeconds = settings.simRemovalDelaySeconds
 
         if (delaySeconds > 0) {
-            Log.w(TAG, "Scheduling nuke in ${delaySeconds}s due to SIM removal")
+            Log.d(TAG, "Scheduling nuke in ${delaySeconds}s due to SIM removal")
             NukeWorker.scheduleSimNuke(context, delaySeconds)
         } else {
-            Log.w(TAG, "Executing immediate nuke due to SIM removal")
+            Log.d(TAG, "Executing immediate nuke due to SIM removal")
             // Persist the request first: the receiver's process may not live long enough
             NukeWorker.scheduleSimNuke(context, 0)
             nukeManager.executeNuke(NukeTriggerSource.SIM_REMOVAL)
