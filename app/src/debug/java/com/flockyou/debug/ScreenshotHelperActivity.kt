@@ -26,12 +26,12 @@ import javax.inject.Inject
  *        --es route settings \
  *        -n com.flockyou.debug/.debug.ScreenshotHelperActivity
  *
- * 3. Using deep links:
+ * 3. flockyou:// URIs still work, but only with an explicit component (the VIEW/BROWSABLE
+ *    intent filters were removed so web pages and other apps cannot reach this activity;
+ *    the manifest also requires the caller to hold DUMP, which the adb shell has):
  *    adb shell am start -a android.intent.action.VIEW \
- *        -d "flockyou://testmode?scenario=high_threat_environment"
- *
- *    adb shell am start -a android.intent.action.VIEW \
- *        -d "flockyou://navigate?route=settings"
+ *        -d "flockyou://testmode?scenario=high_threat_environment" \
+ *        -n com.flockyou.debug/.debug.ScreenshotHelperActivity
  *
  * Available Scenarios:
  *   - tracker_following (HIGH threat)
