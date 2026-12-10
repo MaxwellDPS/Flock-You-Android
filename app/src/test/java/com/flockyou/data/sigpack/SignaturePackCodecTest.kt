@@ -53,6 +53,12 @@ class SignaturePackCodecTest {
     }
 
     @Test
+    fun `leading byte order mark is tolerated`() {
+        val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+        assertTrue(SignaturePackCodec.parse(bom + pack().toByteArray(), 1) is PackParseResult.Ok)
+    }
+
+    @Test
     fun `envelope carries payload and signature`() {
         val payload = pack().toByteArray()
         val envelope = """{"format":"flockyou-sigpack","formatVersion":1,

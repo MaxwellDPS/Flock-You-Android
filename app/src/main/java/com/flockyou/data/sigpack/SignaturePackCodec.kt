@@ -28,6 +28,8 @@ import java.util.Base64
 object SignaturePackCodec {
 
     private val COMPANY_ID_FORMAT = Regex("^(0[xX])?[0-9A-Fa-f]{1,4}$")
+    /** U+FEFF, which some editors put in front of UTF-8 files. */
+    private val BYTE_ORDER_MARK = 0xFEFF.toChar()
     private val HEX_64 = Regex("^[0-9a-fA-F]{64}$")
     /** A regex that matches all of these matches practically anything. */
     private val OVERBROAD_PROBES = listOf("a", "0", "Zz9_-x")
@@ -77,7 +79,7 @@ object SignaturePackCodec {
     }
 
     private fun parseObject(bytes: ByteArray): JsonObject? {
-        val text = bytes.toString(Charsets.UTF_8).removePrefix("﻿")
+        val text = bytes.toString(Charsets.UTF_8).trimStart(BYTE_ORDER_MARK)
         val element: JsonElement = JsonParser.parseString(text)
         return element.takeIf { it.isJsonObject }?.asJsonObject
     }
