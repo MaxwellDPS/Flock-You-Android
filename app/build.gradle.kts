@@ -43,6 +43,45 @@ if (oemFeatureDirectBootScanEnabled) {
 }
 
 // ================================================================
+// Release version
+// ================================================================
+// Local builds (and the ChaOS image build, which calls Gradle directly) keep the defaults
+// below: versionName "1.0.0" (+ flavor suffix), versionCode 1. Release builds pass the
+// release version so the installed APK identifies itself (the v0.0.5 OEM build reported
+// "1.0.0-oem", versionCode 1):
+//   FLOCKYOU_VERSION_NAME  e.g. "0.0.6" or "0.0.6-rc1" (a leading "v" from a tag is dropped)
+//   FLOCKYOU_VERSION_CODE  optional; derived from the name when absent
+// as a Gradle property (-PFLOCKYOU_VERSION_NAME=0.0.6) or an environment variable (what the
+// workflows set). A blank value counts as absent.
+//
+// Derived versionCode, monotonic over semantic versions:
+//   major * 1_000_000 + minor * 10_000 + patch * 100 + (99 for a final release,
+//   1..98 for a pre-release such as -rc3 / -beta2, the trailing number capped at 98)
+// so 0.0.5 -> 599, 0.0.6-rc1 -> 601, 0.0.6 -> 699, 1.2.3 -> 1020399. Always above the local
+// default of 1, so a release installs over a local build.
+fun releaseSetting(name: String): String? =
+    (project.findProperty(name)?.toString() ?: System.getenv(name))?.trim()?.takeIf { it.isNotEmpty() }
+
+val releaseVersionName: String? = releaseSetting("FLOCKYOU_VERSION_NAME")?.removePrefix("v")
+
+fun deriveVersionCode(name: String): Int {
+    val match = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.]+))?(?:\+.*)?$""").matchEntire(name)
+        ?: throw GradleException(
+            "FLOCKYOU_VERSION_NAME '$name' is not MAJOR.MINOR.PATCH[-pre]; pass FLOCKYOU_VERSION_CODE as well"
+        )
+    val (major, minor, patch, pre) = match.destructured
+    val ma = major.toInt()
+    val mi = minor.toInt()
+    val pa = patch.toInt()
+    require(mi < 100 && pa < 100 && ma < 2100) { "Version $name is out of range for the derived versionCode" }
+    val suffix = if (pre.isEmpty()) 99 else (Regex("(\\d+)$").find(pre)?.value?.toInt() ?: 1).coerceIn(1, 98)
+    return ma * 1_000_000 + mi * 10_000 + pa * 100 + suffix
+}
+
+val releaseVersionCode: Int? = releaseSetting("FLOCKYOU_VERSION_CODE")?.toInt()
+    ?: releaseVersionName?.let { deriveVersionCode(it) }
+
+// ================================================================
 // Optional release signing (sideload and system flavors only)
 // ================================================================
 // Used only when ALL of these environment variables are set and the keystore exists:
@@ -83,6 +122,9 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0.0"
+        // Release builds: version from the release tag / input (see "Release version" above)
+        releaseVersionName?.let { versionName = it }
+        releaseVersionCode?.let { versionCode = it }
 
         testInstrumentationRunner = "com.flockyou.HiltTestRunner"
         vectorDrawables {

@@ -100,9 +100,12 @@ internal class CorroborationTracker(
         if (severity.severity >= ThreatLevel.MEDIUM.severity) recent[type] = clock()
     }
 
-    fun isCorroborated(excluding: AnomalyType): Boolean {
+    fun isCorroborated(excluding: AnomalyType): Boolean = isCorroborated(setOf(excluding))
+
+    /** Like [isCorroborated] but ignoring every type in [excluding]. */
+    fun isCorroborated(excluding: Set<AnomalyType>): Boolean {
         val now = clock()
-        return recent.any { (type, at) -> type != excluding && now - at in 0..windowMs }
+        return recent.any { (type, at) -> type !in excluding && now - at in 0..windowMs }
     }
 
     fun describe(excluding: AnomalyType): String? {

@@ -626,6 +626,7 @@ Format as:
     /** Build an enriched prompt for standard WiFi SSID/MAC pattern match detections. */
     fun buildWifiSsidEnrichedPrompt(detection: Detection, enrichedData: EnrichedDetectorData.WifiSsidMatch): String {
         val proximityAssessment = when {
+            !com.flockyou.data.model.isMeasuredRssi(enrichedData.rssiDbm) -> "UNKNOWN: no signal measurement for this sighting"
             enrichedData.rssiDbm > -40 -> "VERY CLOSE: Device within 5-10 meters"
             enrichedData.rssiDbm > -50 -> "CLOSE: Device within 10-25 meters"
             enrichedData.rssiDbm > -65 -> "MODERATE: Device within 25-50 meters"

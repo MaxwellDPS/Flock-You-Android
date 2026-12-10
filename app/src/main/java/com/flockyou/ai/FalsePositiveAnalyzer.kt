@@ -951,6 +951,8 @@ class FalsePositiveAnalyzer @Inject constructor(
         contextInfo: FpContextInfo?,
         ruleBasedResult: FalsePositiveResult
     ): FalsePositiveResult? {
+        // No LLM loaded: skip building a prompt; the rule-based result stands
+        if (!llmEngineManager.isGenerationAvailable()) return null
         val prompt = buildFpAnalysisPrompt(detection, contextInfo, ruleBasedResult)
 
         return try {

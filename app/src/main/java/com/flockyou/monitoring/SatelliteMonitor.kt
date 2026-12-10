@@ -1334,7 +1334,10 @@ class SatelliteMonitor(
             threatLevel = threatLevel,
             threatScore = threatScore,
             manufacturer = formatProviderName(_satelliteState.value.provider),
-            matchedPatterns = if (detailsStr.isNotEmpty()) detailsStr else anomaly.description
+            matchedPatterns = if (detailsStr.isNotEmpty()) detailsStr else anomaly.description,
+            // Seen through the telephony stack (NTN is a cellular registration); there is no
+            // separate satellite source value
+            detectionSource = com.flockyou.data.model.DetectionSource.CELLULAR
         )
     }
 

@@ -171,8 +171,9 @@ object ThreatScoring {
         // Step 1: Calculate confidence adjustments
         var confidence = 0.5  // Start at neutral confidence
 
-        // Signal strength adjustments
-        when {
+        // Signal strength adjustments, only for a real measurement: rssi 0 means "unknown"
+        // (subsystem / anomaly detections), not "stronger than -50 dBm" (isMeasuredRssi)
+        if (com.flockyou.data.model.isMeasuredRssi(input.rssi)) when {
             input.rssi > -50 -> {
                 confidence += ConfidenceAdjustments.HIGH_SIGNAL_STRENGTH
                 confidenceFactors.add("+signal_strength_excellent")
@@ -309,6 +310,48 @@ object ThreatScoring {
         score >= 50 -> ThreatLevel.MEDIUM
         score >= 30 -> ThreatLevel.LOW
         else -> ThreatLevel.INFO
+    }
+
+    // ============================================================================
+    // Level / score consistency (one rule for every stored or alerted detection)
+    // ============================================================================
+
+    /** Scores that belong to [level] in the table of [scoreToSeverity]. */
+    fun scoreBand(level: ThreatLevel): IntRange = when (level) {
+        ThreatLevel.CRITICAL -> 90..100
+        ThreatLevel.HIGH -> 70..89
+        ThreatLevel.MEDIUM -> 50..69
+        ThreatLevel.LOW -> 30..49
+        ThreatLevel.INFO -> 0..29
+    }
+
+    /**
+     * The rule: a detection's threat LEVEL is authoritative, and its score is kept inside the
+     * band of that level.
+     *
+     * Why the level and not the score: the level is the judgement every alert decision is
+     * made on (notification toggles, subsystem "alert on HIGH/CRITICAL", popups, automation
+     * minimum level). Several sources set it deliberately below what a raw type score says,
+     * e.g. RogueWifiMonitor derives it from its confidence in the evidence while the score is
+     * the anomaly type's base score, and KnownCameraProximity caps a dataset boost at HIGH.
+     * Deriving the level from the score instead would turn those MEDIUM rows (shown as
+     * "85 / MEDIUM" in the v0.0.5 test drive) into HIGH alerts without any new evidence.
+     * Clamping the score changes no alert and no level; it only stops the score shown next
+     * to a level from contradicting it.
+     */
+    fun alignScore(score: Int, level: ThreatLevel): Int {
+        val band = scoreBand(level)
+        return score.coerceIn(band.first, band.last)
+    }
+
+    /**
+     * [detection] with its score moved into its level's band (see [alignScore]). Applied by the
+     * repositories on every write (insert, escalation, update) and by the alert path, so a
+     * stored or alerted detection never shows a score from another level's band.
+     */
+    fun reconcile(detection: com.flockyou.data.model.Detection): com.flockyou.data.model.Detection {
+        val aligned = alignScore(detection.threatScore, detection.threatLevel)
+        return if (aligned == detection.threatScore) detection else detection.copy(threatScore = aligned)
     }
 
     /**

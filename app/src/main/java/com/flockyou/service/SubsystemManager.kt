@@ -157,7 +157,9 @@ internal fun ScanningService.startCellularMonitoring() {
                             Log.e(TAG, "Error saving cellular detection: ${e.message}", e)
                         }
                     } else {
-                        // Already in database, mark as processed
+                        // Already stored (e.g. before a service restart): record the
+                        // re-sighting instead of dropping it, then mark as processed
+                        recordSubsystemResighting(existing, detWithId)
                         processedCellularAnomalyIds.add(anomaly.id)
                         cellularMonitor?.markAnomalyHandled(anomaly.id)
                     }
@@ -548,6 +550,9 @@ internal fun ScanningService.startRfSignalAnalysis() {
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving drone detection: ${e.message}", e)
                         }
+                    } else {
+                        // Same drone still in range: advance last seen / seen count (DetectionProcessor.kt)
+                        recordSubsystemResighting(existing, det)
                     }
                 }
             }
@@ -600,6 +605,8 @@ internal fun ScanningService.startRfSignalAnalysis() {
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving RF detection: ${e.message}", e)
                         }
+                    } else {
+                        recordSubsystemResighting(existing, det)
                     }
                 }
             }
@@ -730,6 +737,9 @@ internal fun ScanningService.startUltrasonicDetection() {
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving ultrasonic detection: ${e.message}", e)
                         }
+                    } else {
+                        // Same beacon frequency heard again: refresh last seen / count / analysis
+                        recordSubsystemResighting(existing, det)
                     }
                 }
                 // Processed for good: the detector may now trim it from its bounded list
@@ -868,6 +878,8 @@ internal fun ScanningService.startGnssMonitoring() {
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving GNSS detection: ${e.message}", e)
                         }
+                    } else {
+                        recordSubsystemResighting(existing, detWithId)
                     }
                 }
             }

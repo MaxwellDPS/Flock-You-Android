@@ -403,13 +403,18 @@ class CrossDomainAnalyzer @Inject constructor(
                 val deviceId = history.latest.macAddress ?: history.latest.deviceName ?: history.deviceKey
                 val detections = listOf(history.latest)
 
-                // Calculate correlation score based on location count and duration.
-                // Meeting the minimum location count is already the documented pattern
-                // ("same device at 3+ locations"), so it must clear minCorrelationScore
-                // on its own; extra locations and longer duration raise it further.
-                val extraLocations = distinctLocations.size - config.followingPatternMinLocations
-                val durationScore = (followingDuration.toFloat() / (4 * 60 * 60 * 1000L)).coerceAtMost(1f)
-                val correlationScore = (0.5f + extraLocations * 0.1f + durationScore * 0.2f).coerceIn(0f, 1f)
+                // Score from the evidence, not from the location count alone (which reached
+                // 100% at 8 places); meeting the minimum still clears minCorrelationScore.
+                // See FollowingEvidenceScore.
+                val movingWithUser = FollowingEvidenceScore.isConfirmedMovingWithUser(history.latest)
+                val sightings = maxOf(history.latest.seenCount, stops.size)
+                val correlationScore = FollowingEvidenceScore.score(
+                    distinctLocations = distinctLocations.size,
+                    minLocations = config.followingPatternMinLocations,
+                    sightings = sightings,
+                    spanMs = followingDuration,
+                    movingWithUser = movingWithUser
+                )
 
                 val isTracker = detections.any { isTracker(it) }
                 val threatLevel = if (isTracker) ThreatLevel.HIGH else ThreatLevel.MEDIUM
@@ -421,6 +426,8 @@ class CrossDomainAnalyzer @Inject constructor(
                     confidenceFactors = buildList {
                         add("Same device seen at ${distinctLocations.size} distinct locations")
                         add("Following duration: ${followingDuration / 60000} minutes")
+                        add("$sightings sightings behind those locations")
+                        if (movingWithUser) add("Detector confirmed the device moves with you")
                         if (isTracker) add("Device type is a known tracker")
                     }
                 )
@@ -801,6 +808,9 @@ class CrossDomainAnalyzer @Inject constructor(
      */
     private suspend fun enhanceWithLlm(correlation: CorrelatedThreat): CorrelatedThreat {
         if (!config.enableLlmEnhancement) return correlation
+        // No LLM loaded: do not build a prompt nobody can answer (it ran twice a minute in the
+        // scanning process and logged a bogus generation timeout each time)
+        if (!llmEngineManager.isGenerationAvailable()) return correlation
 
         return try {
             withTimeout(config.llmAnalysisTimeoutMs) {

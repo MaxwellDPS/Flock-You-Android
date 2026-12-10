@@ -237,55 +237,71 @@ internal fun ScanningService.getBatteryMultipliers(): Pair<Float, Float> {
 }
 
 /**
- * Enter the foreground state. Prefers the location FGS type; if that is refused (location
- * permission revoked by the user -> SecurityException on Android 14+), falls back to the
- * specialUse type declared in the manifest so BLE/WiFi/cellular scanning continues.
- * Returns false if the service could not be made foreground at all.
+ * Enter the foreground state with the types the running work needs (ForegroundServiceTypes):
+ * location, plus microphone while ultrasonic detection is on. Falls back step by step
+ * (without microphone, then specialUse on Android 14+) when the system refuses a type
+ * (location revoked, a while-in-use type started from the background or at boot), so BLE /
+ * WiFi / cellular scanning continues. Returns false if the service could not be made
+ * foreground at all.
  */
-internal fun ScanningService.startForegroundSafely(notification: Notification): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-        startForeground(NOTIFICATION_ID, notification)
-        return true
-    }
-    return try {
-        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-        true
-    } catch (e: Exception) {
-        Log.w(TAG, "Location FGS type refused: ${e.message}")
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
-        try {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            true
-        } catch (e2: Exception) {
-            Log.e(TAG, "specialUse FGS type refused: ${e2.message}")
-            false
-        }
-    }
-}
+internal fun ScanningService.startForegroundSafely(notification: Notification): Boolean =
+    startForegroundWithTypes(notification, wantMicrophone = microphoneWorkEnabled())
 
 /**
  * Add (or drop) the microphone foreground-service type while ultrasonic detection is running.
  * Android 14+ silences AudioRecord in a foreground service that did not declare the
- * microphone type. Falls back to the plain location/specialUse type if the system refuses
- * (e.g. started from the background, RECORD_AUDIO revoked, type missing from the manifest).
+ * microphone type.
  */
 internal fun ScanningService.updateForegroundServiceType(includeMicrophone: Boolean) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-    val notification = createNotification(buildStatusText())
-    if (includeMicrophone && hasAudioPermissions()) {
+    startForegroundWithTypes(createNotification(buildStatusText()), wantMicrophone = includeMicrophone && hasAudioPermissions())
+}
+
+/** Ultrasonic detection is compiled in, opted into with consent, and RECORD_AUDIO is held. */
+internal fun ScanningService.microphoneWorkEnabled(): Boolean =
+    com.flockyou.config.OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED &&
+        currentPrivacySettings.ultrasonicDetectionEnabled &&
+        currentPrivacySettings.ultrasonicConsentAcknowledged &&
+        hasAudioPermissions()
+
+private fun ScanningService.startForegroundWithTypes(notification: Notification, wantMicrophone: Boolean): Boolean {
+    for (mask in ForegroundServiceTypes.attempts(Build.VERSION.SDK_INT, wantMicrophone)) {
         try {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-            Log.d(TAG, "Foreground service type now includes microphone")
-            return
+            if (mask == ForegroundServiceTypes.NONE || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification)
+            } else {
+                startForeground(NOTIFICATION_ID, notification, mask)
+            }
+            reportMicrophoneForegroundState(wantMicrophone, ForegroundServiceTypes.includesMicrophone(mask))
+            return true
         } catch (e: Exception) {
-            Log.w(TAG, "Microphone FGS type refused (ultrasonic capture may be silenced): ${e.message}")
+            // SecurityException (while-in-use type from the background, permission revoked) or
+            // ForegroundServiceStartNotAllowedException (microphone from BOOT_COMPLETED)
+            Log.w(TAG, "Foreground service type 0x${Integer.toHexString(mask)} refused: ${e.message}")
         }
     }
-    startForegroundSafely(notification)
+    Log.e(TAG, "No foreground service type accepted")
+    return false
+}
+
+/**
+ * Tell the user once per change when ultrasonic detection is on but the microphone type
+ * could not be taken: capture is then silenced while the app is in the background.
+ */
+private fun ScanningService.reportMicrophoneForegroundState(wanted: Boolean, granted: Boolean) {
+    val refused = wanted && !granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+    if (ScanningServiceState.microphoneForegroundRefused.value == refused) return
+    ScanningServiceState.microphoneForegroundRefused.value = refused
+    if (refused) {
+        logError(
+            "Ultrasonic", 2101,
+            "Ultrasonic detection is unavailable in the background: Android refused the microphone " +
+                "foreground-service type (started from the background or at boot). It works while the app " +
+                "is open; reopen the app or toggle ultrasonic detection to retry."
+        )
+    } else {
+        Log.i(TAG, "Foreground service now includes the microphone type")
+    }
 }
 
 /** Single entry point for every location fix the service receives. */

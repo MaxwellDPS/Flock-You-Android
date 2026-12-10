@@ -151,6 +151,7 @@ class DetectionUpsertTest {
                 id = storedLow.id,
                 timestamp = high.timestamp,
                 rssi = high.rssi,
+                signalStrength = "GOOD",
                 latitude = null,
                 longitude = null,
                 threatLevel = ThreatLevel.HIGH,
@@ -159,7 +160,7 @@ class DetectionUpsertTest {
                 matchedPatterns = null
             )
         }
-        coVerify(exactly = 0) { dao.updateSeenById(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { dao.updateSeenById(any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -174,8 +175,8 @@ class DetectionUpsertTest {
 
         assertEquals(UpsertResult.Outcome.SEEN_AGAIN, result.outcome)
         assertEquals(ThreatLevel.HIGH, result.detection.threatLevel)
-        coVerify { dao.updateSeenById(storedHigh.id, low.timestamp, low.rssi, null, null) }
-        coVerify(exactly = 0) { dao.updateEscalationById(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify { dao.updateSeenById(storedHigh.id, low.timestamp, low.rssi, "GOOD", null, null) }
+        coVerify(exactly = 0) { dao.updateEscalationById(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -224,8 +225,146 @@ class DetectionUpsertTest {
 
     @Test
     fun `policy - matched patterns are merged`() {
-        assertEquals("[a,b]", DetectionUpsertPolicy.mergeMatchedPatterns("[a]", "[b, a]"))
+        assertEquals("[\"a\",\"b\"]", DetectionUpsertPolicy.mergeMatchedPatterns("[a]", "[b, a]"))
         assertEquals("x", DetectionUpsertPolicy.mergeMatchedPatterns(null, "x"))
         assertEquals("x", DetectionUpsertPolicy.mergeMatchedPatterns("x", null))
+        // A pattern containing a comma is not cut in two by the merge
+        assertEquals(
+            listOf("Strong consistent signal (-48dBm, low variance)", "b"),
+            com.flockyou.data.model.MatchedPatterns.parse(
+                DetectionUpsertPolicy.mergeMatchedPatterns("[\"Strong consistent signal (-48dBm, low variance)\"]", "[\"b\"]")
+            )
+        )
+    }
+
+    // ---------------- Re-sighting bookkeeping (test drive item 7) ----------------
+
+    /** Real merge rules without the 5 s rapid-detection throttle, so re-sightings get through. */
+    private fun noThrottle(): DetectionDeduplicator = mockk(relaxed = true) {
+        every { shouldThrottle(any()) } returns false
+        every { findMatch(any(), any()) } returns null
+    }
+
+    @Test
+    fun `ephemeral - re-sighting advances last seen and count even when timestamp is first seen`() = runTest {
+        val repo = EphemeralDetectionRepository(noThrottle())
+        val t0 = 1_000_000L
+        repo.upsertDetectionWithResult(airTag(ThreatLevel.HIGH, DetectionMethod.TRACKER_FOLLOWING, 80,
+            patterns = "[\"Detected at 3 distinct locations\",\"Present for extended period\"]", timestamp = t0))
+        // Handler shape: timestamp = when first seen, lastSeenTimestamp = now
+        val later = airTag(ThreatLevel.HIGH, DetectionMethod.TRACKER_FOLLOWING, 80,
+            patterns = "[\"Detected at 5 distinct locations\",\"Present for 31 minutes\"]", timestamp = t0)
+            .copy(lastSeenTimestamp = t0 + 600_000L)
+        val r = repo.upsertDetectionWithResult(later)
+        assertEquals(UpsertResult.Outcome.SEEN_AGAIN, r.outcome)
+
+        val stored = repo.getAllDetectionsSnapshot().single()
+        assertEquals(2, stored.seenCount)
+        assertEquals(t0, stored.timestamp)
+        assertEquals(t0 + 600_000L, stored.lastSeenTimestamp)
+        assertEquals(
+            listOf("Detected at 5 distinct locations", "Present for 31 minutes"),
+            com.flockyou.data.model.MatchedPatterns.parse(stored.matchedPatterns)
+        )
+    }
+
+    @Test
+    fun `db - same-method re-sighting stores refreshed patterns, other methods leave them`() = runTest {
+        val dao = mockk<DetectionDao>(relaxed = true)
+        val repo = DetectionRepository(dao, noThrottle())
+        val t0 = 2_000_000L
+        val stored = airTag(ThreatLevel.HIGH, DetectionMethod.TRACKER_FOLLOWING, 80,
+            patterns = "[\"Detected at 3 distinct locations\"]", timestamp = t0)
+        coEvery { dao.getUpsertMatchByMac(stored.macAddress!!, false) } returns stored
+
+        val again = airTag(ThreatLevel.HIGH, DetectionMethod.TRACKER_FOLLOWING, 80,
+            patterns = "[\"Detected at 5 distinct locations\"]", timestamp = t0).copy(lastSeenTimestamp = t0 + 5_000L)
+        repo.upsertDetectionWithResult(again)
+        coVerify {
+            dao.updateSeenWithPatternsById(stored.id, t0 + 5_000L, again.rssi, "GOOD", null, null, "[\"Detected at 5 distinct locations\"]")
+        }
+
+        val nameOnly = airTag(ThreatLevel.LOW, DetectionMethod.BLE_DEVICE_NAME, 30, patterns = "[\"AirTag name\"]", timestamp = t0 + 9_000L)
+        repo.upsertDetectionWithResult(nameOnly)
+        coVerify { dao.updateSeenById(stored.id, t0 + 9_000L, nameOnly.rssi, "GOOD", null, null) }
+    }
+
+    @Test
+    fun `subsystem re-sighting is recorded instead of dropped`() = runTest {
+        val repo = EphemeralDetectionRepository(noThrottle())
+        val t0 = 3_000_000L
+        val first = airTag(ThreatLevel.MEDIUM, DetectionMethod.WIFI_FOLLOWING, 60, patterns = "Seen at 3 distinct locations", timestamp = t0)
+        repo.insertDetection(first)
+        val again = first.copy(id = "other-anomaly-id", timestamp = t0 + 300_000L, lastSeenTimestamp = t0 + 300_000L,
+            matchedPatterns = "Seen at 16 distinct locations", rssi = -30)
+        val updated = repo.recordResighting(first, again)
+
+        val stored = repo.getAllDetectionsSnapshot().single()
+        assertEquals(updated, stored)
+        assertEquals(first.id, stored.id)
+        assertEquals(t0, stored.timestamp)
+        assertEquals(t0 + 300_000L, stored.lastSeenTimestamp)
+        assertEquals(2, stored.seenCount)
+        assertEquals(-30, stored.rssi)
+        assertEquals(listOf("Seen at 16 distinct locations"), com.flockyou.data.model.MatchedPatterns.parse(stored.matchedPatterns))
+
+        val dao = mockk<DetectionDao>(relaxed = true)
+        DetectionRepository(dao, noThrottle()).recordResighting(first, again)
+        coVerify {
+            dao.updateResightingById(first.id, t0 + 300_000L, -30, "GOOD", null, null,
+                "[\"Seen at 16 distinct locations\"]", null, 60)
+        }
+    }
+
+    @Test
+    fun `unknown signal on a re-sighting keeps the stored rssi and strength`() = runTest {
+        val repo = EphemeralDetectionRepository(noThrottle())
+        val t0 = 4_000_000L
+        val first = airTag(ThreatLevel.HIGH, DetectionMethod.TRACKER_FOLLOWING, 80, timestamp = t0)
+            .copy(rssi = -71, signalStrength = SignalStrength.MEDIUM)
+        repo.insertDetection(first)
+        // A subsystem / anomaly sighting with no measurement
+        val noSignal = first.copy(timestamp = t0 + 1_000L, lastSeenTimestamp = t0 + 1_000L,
+            rssi = 0, signalStrength = SignalStrength.UNKNOWN)
+        repo.upsertDetectionWithResult(noSignal)
+        var stored = repo.getAllDetectionsSnapshot().single()
+        assertEquals(-71, stored.rssi)
+        assertEquals(SignalStrength.MEDIUM, stored.signalStrength)
+        assertEquals(2, stored.seenCount)
+
+        // A measured sighting moves rssi and strength together
+        repo.upsertDetectionWithResult(first.copy(timestamp = t0 + 2_000L, lastSeenTimestamp = t0 + 2_000L,
+            rssi = -45, signalStrength = SignalStrength.UNKNOWN))
+        stored = repo.getAllDetectionsSnapshot().single()
+        assertEquals(-45, stored.rssi)
+        assertEquals(SignalStrength.EXCELLENT, stored.signalStrength)
+
+        val dao = mockk<DetectionDao>(relaxed = true)
+        coEvery { dao.getUpsertMatchByMac(first.macAddress!!, false) } returns first
+        DetectionRepository(dao, noThrottle()).upsertDetectionWithResult(noSignal)
+        coVerify { dao.updateSeenById(first.id, t0 + 1_000L, null, null, null, null) }
+    }
+
+    @Test
+    fun `subsystem re-sighting never lowers the score and keeps level and id`() = runTest {
+        val repo = EphemeralDetectionRepository(noThrottle())
+        val first = airTag(ThreatLevel.HIGH, DetectionMethod.TRACKER_FOLLOWING, 85, timestamp = 5_000_000L)
+            .copy(rawData = "analysis v1")
+        repo.insertDetection(first)
+        val weaker = first.copy(id = "x", threatLevel = ThreatLevel.LOW, threatScore = 35, rawData = "analysis v2",
+            timestamp = 5_100_000L, lastSeenTimestamp = 5_100_000L)
+        repo.recordResighting(first, weaker)
+        var stored = repo.getAllDetectionsSnapshot().single()
+        assertEquals(first.id, stored.id)
+        assertEquals(ThreatLevel.HIGH, stored.threatLevel)
+        assertEquals(85, stored.threatScore)
+        assertEquals("analysis v2", stored.rawData)
+
+        // A higher score is kept, but inside the HIGH band (level stays authoritative)
+        repo.recordResighting(stored, weaker.copy(threatScore = 97))
+        stored = repo.getAllDetectionsSnapshot().single()
+        assertEquals(ThreatLevel.HIGH, stored.threatLevel)
+        assertEquals(89, stored.threatScore)
+        assertEquals(3, stored.seenCount)
     }
 }
