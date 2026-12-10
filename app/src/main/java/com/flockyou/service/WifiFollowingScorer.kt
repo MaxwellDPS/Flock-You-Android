@@ -1,0 +1,357 @@
+package com.flockyou.service
+
+import com.flockyou.service.RogueWifiMonitor.FollowingNetworkAnalysis
+import com.flockyou.service.RogueWifiMonitor.NetworkSighting
+import com.flockyou.service.RogueWifiMonitor.SignalTrend
+import com.flockyou.service.RogueWifiMonitor.TimePattern
+
+/**
+ * Following-network scoring for [RogueWifiMonitor], kept free of Android types so the scoring
+ * and the reporting decision can be unit tested.
+ */
+object WifiFollowingScorer {
+
+    /**
+     * Gap between two sightings that ends a "presence episode". Inside one episode the gaps
+     * between sightings are set by the app's own scan and location cadence (10 s - 2 min), so
+     * they carry no information about the network. Only the spacing of separate episodes can
+     * show a periodic (commute / timetable) pattern.
+     */
+    const val EPISODE_GAP_MS = 5 * 60_000L
+
+    /** Reporting bar for following confidence. */
+    const val REPORT_MIN_CONFIDENCE = 60f
+
+    /**
+     * The reporting decision: distance travelled, confidence, distinct locations, and no
+     * overwhelming false-positive pattern.
+     */
+    fun shouldReport(analysis: FollowingNetworkAnalysis, minTrackingDistanceMeters: Double): Boolean {
+        val meetsDistanceThreshold = analysis.totalDistanceTraveledMeters >= minTrackingDistanceMeters
+        val meetsConfidenceThreshold = analysis.followingConfidence >= REPORT_MIN_CONFIDENCE
+        // If FP likelihood is very high (>70%), suppress unless confidence is also very high
+        val suppressDueToFP = analysis.falsePositiveLikelihood > 70f && analysis.followingConfidence < 80f
+        // At least 3 truly distinct locations (100m apart)
+        val meetsLocationThreshold = analysis.distinctLocations >= 3
+        return meetsDistanceThreshold && meetsConfidenceThreshold && meetsLocationThreshold && !suppressDueToFP
+    }
+
+    fun haversineDistanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val earthRadiusMeters = 6_371_000.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = kotlin.math.sin(dLat / 2) * kotlin.math.sin(dLat / 2) +
+                kotlin.math.cos(Math.toRadians(lat1)) * kotlin.math.cos(Math.toRadians(lat2)) *
+                kotlin.math.sin(dLon / 2) * kotlin.math.sin(dLon / 2)
+        val c = 2 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1 - a))
+        return earthRadiusMeters * c
+    }
+
+    /**
+     * Classify when the network appears.
+     *
+     * Sightings are first grouped into presence episodes (see [EPISODE_GAP_MS]). The intervals
+     * between sightings within an episode are the scanner's own pacing: measuring their
+     * regularity classed every continuously present network as PERIODIC (a "commute"), which
+     * is backwards: a network seen in nearly every scan while the user moves is the strongest
+     * following signal. So:
+     *  - one or two episodes while the user moved: CORRELATED with the user;
+     *  - one or two episodes without movement: UNKNOWN;
+     *  - three or more episodes: the regularity of the episode start times decides
+     *    PERIODIC / CORRELATED / RANDOM.
+     */
+    fun detectTimePattern(sightings: List<NetworkSighting>): TimePattern {
+        if (sightings.size < 3) return TimePattern.UNKNOWN
+
+        val episodeStarts = mutableListOf(sightings.first().timestamp)
+        sightings.zipWithNext { a, b ->
+            if (b.timestamp - a.timestamp > EPISODE_GAP_MS) episodeStarts.add(b.timestamp)
+        }
+
+        if (episodeStarts.size < 3) {
+            val first = sightings.first()
+            val moved = sightings.any {
+                haversineDistanceMeters(first.latitude, first.longitude, it.latitude, it.longitude) >= 100.0
+            }
+            return if (moved) TimePattern.CORRELATED else TimePattern.UNKNOWN
+        }
+
+        val intervals = episodeStarts.zipWithNext { a, b -> (b - a).toDouble() }
+        val avgInterval = intervals.average()
+        val variance = intervals.map { (it - avgInterval) * (it - avgInterval) }.average()
+        val stdDev = kotlin.math.sqrt(variance)
+        val coefficientOfVariation = if (avgInterval > 0) stdDev / avgInterval else 0.0
+
+        return when {
+            coefficientOfVariation < 0.3 -> TimePattern.PERIODIC
+            coefficientOfVariation > 1.0 -> TimePattern.RANDOM
+            else -> TimePattern.CORRELATED
+        }
+    }
+
+    /** How closely the network follows the user's path. */
+    private fun calculatePathCorrelation(sightings: List<NetworkSighting>): Float {
+        if (sightings.size < 3) return 0f
+        val sightingsWithUserLoc = sightings.filter { it.userLatitude != null && it.userLongitude != null }
+        if (sightingsWithUserLoc.size < 2) return 0f
+
+        val distances = sightingsWithUserLoc.map { sighting ->
+            haversineDistanceMeters(
+                sighting.latitude, sighting.longitude,
+                sighting.userLatitude!!, sighting.userLongitude!!
+            )
+        }
+        val avgDistance = distances.average()
+        val variance = distances.map { (it - avgDistance) * (it - avgDistance) }.average()
+
+        val consistentRange = avgDistance < 200 && kotlin.math.sqrt(variance) < 100
+        val moderateRange = avgDistance < 500 && kotlin.math.sqrt(variance) < 200
+        return when {
+            consistentRange -> 0.9f
+            moderateRange -> 0.6f
+            avgDistance < 1000 -> 0.3f
+            else -> 0.1f
+        }
+    }
+
+    private fun analyzeSignalTrend(sightings: List<NetworkSighting>): SignalTrend {
+        if (sightings.size < 3) return SignalTrend.STABLE
+        val signals = sightings.map { it.rssi }
+        val firstHalf = signals.take(signals.size / 2).average()
+        val secondHalf = signals.drop(signals.size / 2).average()
+        val variance = signals.map { (it - signals.average()) * (it - signals.average()) }.average()
+        return when {
+            variance > 100 -> SignalTrend.ERRATIC
+            secondHalf - firstHalf > 10 -> SignalTrend.APPROACHING
+            firstHalf - secondHalf > 10 -> SignalTrend.DEPARTING
+            else -> SignalTrend.STABLE
+        }
+    }
+
+    private fun isLikelyMobile(sightings: List<NetworkSighting>): Boolean {
+        if (sightings.size < 3) return false
+        val locations = sightings.map { it.latitude to it.longitude }
+        val centerLat = locations.map { it.first }.average()
+        val centerLon = locations.map { it.second }.average()
+        val maxDistance = locations.maxOfOrNull { (lat, lon) ->
+            haversineDistanceMeters(lat, lon, centerLat, centerLon)
+        } ?: 0.0
+        return maxDistance > 50
+    }
+
+    private fun speedsKmh(sightings: List<NetworkSighting>): List<Double> =
+        sightings.zipWithNext { a, b ->
+            val distance = haversineDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+            val timeHours = (b.timestamp - a.timestamp) / 3_600_000.0
+            if (timeHours > 0) distance / 1000.0 / timeHours else 0.0
+        }
+
+    private fun isVehicleMounted(sightings: List<NetworkSighting>): Boolean {
+        if (sightings.size < 3) return false
+        val avgSpeed = speedsKmh(sightings).filter { it > 0 }.takeIf { it.isNotEmpty() }?.average() ?: 0.0
+        return avgSpeed > 20
+    }
+
+    private fun isPossibleFootSurveillance(sightings: List<NetworkSighting>): Boolean {
+        if (sightings.size < 3) return false
+        val isClose = sightings.map { it.rssi }.average() > -60
+        val avgSpeed = speedsKmh(sightings).filter { it > 0 }.takeIf { it.isNotEmpty() }?.average() ?: 0.0
+        val isWalkingPace = avgSpeed > 0 && avgSpeed < 8
+        return isClose && isWalkingPace
+    }
+
+    /**
+     * Build comprehensive following network analysis.
+     *
+     * Base indicators add points, false-positive heuristics subtract them, and the result is
+     * clamped to 0-100. A neighbour's WiFi seen on a daily commute should not reach CRITICAL;
+     * real surveillance shows sustained following over time and multiple locations.
+     *
+     * @param trackingDurationThresholdMs the user-tunable "tracking duration" (5 min default)
+     */
+    fun analyze(sightings: List<NetworkSighting>, trackingDurationThresholdMs: Long): FollowingNetworkAnalysis {
+        // Distinct locations (100m apart)
+        val distinctLocs = mutableListOf<Pair<Double, Double>>()
+        for (sighting in sightings) {
+            val isDistinct = distinctLocs.none { existing ->
+                haversineDistanceMeters(sighting.latitude, sighting.longitude, existing.first, existing.second) < 100
+            }
+            if (isDistinct) distinctLocs.add(sighting.latitude to sighting.longitude)
+        }
+
+        val trackingDuration = if (sightings.isNotEmpty()) {
+            sightings.last().timestamp - sightings.first().timestamp
+        } else 0L
+        val avgTimeBetween = if (sightings.size > 1) trackingDuration / (sightings.size - 1) else 0L
+
+        val timePattern = detectTimePattern(sightings)
+        val pathCorrelation = calculatePathCorrelation(sightings)
+
+        val totalDistanceTraveled = sightings.zipWithNext { a, b ->
+            haversineDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+        }.sum()
+
+        val leadsUser = false // Would need more sophisticated tracking
+        val lagTimeMs: Long? = null
+
+        val signals = sightings.map { it.rssi }
+        val avgSignal = if (signals.isNotEmpty()) signals.average().toInt() else 0
+        val signalVariance = if (signals.isNotEmpty()) {
+            signals.map { (it - avgSignal) * (it - avgSignal) }.average().toFloat()
+        } else 0f
+        val signalConsistency = 1 - (kotlin.math.sqrt(signalVariance.toDouble()) / 30).coerceIn(0.0, 1.0).toFloat()
+        val signalTrend = analyzeSignalTrend(sightings)
+
+        val likelyMobile = isLikelyMobile(sightings)
+        val vehicleMounted = isVehicleMounted(sightings)
+        val footSurveillance = isPossibleFootSurveillance(sightings)
+
+        // ==================== FALSE POSITIVE HEURISTICS ====================
+        val fpIndicators = mutableListOf<String>()
+        var fpLikelihood = 0f
+
+        // 1. Neighbor/business WiFi: every sighting within 200m
+        val isLikelyNeighborNetwork = if (distinctLocs.size >= 2) {
+            val maxDistanceBetweenSightings = distinctLocs.flatMap { loc1 ->
+                distinctLocs.map { loc2 ->
+                    haversineDistanceMeters(loc1.first, loc1.second, loc2.first, loc2.second)
+                }
+            }.maxOrNull() ?: 0.0
+            maxDistanceBetweenSightings < 200.0
+        } else true
+        if (isLikelyNeighborNetwork) {
+            fpIndicators.add("All sightings within 200m - likely neighbor/local business WiFi")
+            fpLikelihood += 40f
+        }
+
+        // 2. Personal / mobile hotspot: very strong and consistent
+        val isLikelyMobileHotspot = avgSignal > -55 && signalConsistency > 0.8f
+        if (isLikelyMobileHotspot) {
+            fpIndicators.add("Very strong consistent signal - likely personal/family hotspot")
+            fpLikelihood += 30f
+        }
+
+        // 3. Commuter pattern: separate appearances at regular intervals, few locations
+        val isLikelyCommuterDevice = timePattern == TimePattern.PERIODIC && distinctLocs.size <= 3
+        if (isLikelyCommuterDevice) {
+            fpIndicators.add("Periodic pattern with few locations - likely daily commute route")
+            fpLikelihood += 35f
+        }
+
+        // 4. Public transit: vehicle seen in separate, regularly spaced appearances
+        val isLikelyPublicTransit = vehicleMounted && timePattern == TimePattern.PERIODIC
+        if (isLikelyPublicTransit) {
+            fpIndicators.add("Vehicle-mounted with periodic pattern - possibly public transit WiFi")
+            fpLikelihood += 25f
+        }
+
+        // 5. Short tracking duration
+        val shortDuration = trackingDuration < 600_000L
+        if (shortDuration) {
+            fpIndicators.add("Short tracking duration (< 10 minutes)")
+            fpLikelihood += 15f
+        }
+
+        // 6. Low sighting count relative to duration
+        val sightingsPerMinute = if (trackingDuration > 0) {
+            sightings.size.toFloat() / (trackingDuration / 60_000f)
+        } else 0f
+        val lowPersistence = sightingsPerMinute < 0.5f && sightings.size < 10
+        if (lowPersistence) {
+            fpIndicators.add("Low sighting frequency - intermittent rather than persistent")
+            fpLikelihood += 10f
+        }
+
+        fpLikelihood = fpLikelihood.coerceIn(0f, 85f)
+
+        // ==================== RISK INDICATORS ====================
+        val riskIndicators = mutableListOf<String>()
+        if (distinctLocs.size >= 3) riskIndicators.add("Seen at ${distinctLocs.size} distinct locations")
+        if (pathCorrelation > 0.7) riskIndicators.add("High path correlation (${String.format("%.0f", pathCorrelation * 100)}%)")
+        if (likelyMobile) riskIndicators.add("Device appears to be mobile")
+        if (vehicleMounted) riskIndicators.add("Movement pattern suggests vehicle")
+        if (footSurveillance) riskIndicators.add("Pattern suggests foot surveillance (close, walking pace)")
+        if (signalTrend == SignalTrend.APPROACHING) riskIndicators.add("Signal strength increasing (approaching)")
+        if (trackingDuration > trackingDurationThresholdMs) riskIndicators.add("Tracking for ${trackingDuration / 60_000}+ minutes")
+        if (timePattern == TimePattern.CORRELATED) riskIndicators.add("Appearance pattern correlated with user movement")
+
+        // ==================== CONFIDENCE CALCULATION ====================
+        var confidence = 0f
+        confidence += minOf(distinctLocs.size * 5f, 25f)
+        confidence += pathCorrelation * 20f
+        if (likelyMobile) confidence += 10f
+        if (vehicleMounted) confidence += 5f
+        if (footSurveillance) confidence += 15f
+        if (trackingDuration > trackingDurationThresholdMs * 2) confidence += 15f
+        else if (trackingDuration > trackingDurationThresholdMs) confidence += 8f
+        if (timePattern == TimePattern.CORRELATED) confidence += 10f
+        val distanceMiles = totalDistanceTraveled / 1609.0
+        if (distanceMiles >= 3.0) confidence += 10f
+        else if (distanceMiles >= 2.0) confidence += 5f
+
+        confidence -= fpLikelihood
+        confidence = confidence.coerceIn(0f, 100f)
+
+        return FollowingNetworkAnalysis(
+            sightingCount = sightings.size,
+            distinctLocations = distinctLocs.size,
+            avgTimeBetweenSightingsMs = avgTimeBetween,
+            timePattern = timePattern,
+            trackingDurationMs = trackingDuration,
+            pathCorrelation = pathCorrelation,
+            leadsUser = leadsUser,
+            lagTimeMs = lagTimeMs,
+            totalDistanceTraveledMeters = totalDistanceTraveled,
+            signalConsistency = signalConsistency,
+            signalTrend = signalTrend,
+            avgSignalStrength = avgSignal,
+            signalVariance = signalVariance,
+            likelyMobile = likelyMobile,
+            vehicleMounted = vehicleMounted,
+            possibleFootSurveillance = footSurveillance,
+            followingConfidence = confidence,
+            followingDurationMs = trackingDuration,
+            riskIndicators = riskIndicators,
+            falsePositiveLikelihood = fpLikelihood,
+            fpIndicators = fpIndicators,
+            isLikelyNeighborNetwork = isLikelyNeighborNetwork,
+            isLikelyMobileHotspot = isLikelyMobileHotspot,
+            isLikelyCommuterDevice = isLikelyCommuterDevice,
+            isLikelyPublicTransit = isLikelyPublicTransit
+        )
+    }
+}
+
+/**
+ * Cooldown keyed on an arbitrary key (for RogueWifiMonitor: anomaly type plus the network it
+ * concerns), so one network's report does not silence a different network of the same type.
+ * Bounded: expired keys are dropped, and above [maxKeys] the oldest go first.
+ */
+class KeyedCooldown<K>(private val cooldownMs: Long, private val maxKeys: Int = 1024) {
+    private val lastTimes = LinkedHashMap<K, Long>()
+
+    /** True (and the cooldown starts) if [key] is not cooling down at [nowMs]. */
+    @Synchronized
+    fun tryAcquire(key: K, nowMs: Long): Boolean {
+        val last = lastTimes[key]
+        // A clock that went backwards (last > now) does not hold the key forever
+        if (last != null && nowMs >= last && nowMs - last < cooldownMs) return false
+        lastTimes.remove(key)
+        lastTimes[key] = nowMs
+        if (lastTimes.size > maxKeys) {
+            lastTimes.entries.removeIf { nowMs - it.value >= cooldownMs }
+            val iterator = lastTimes.entries.iterator()
+            while (lastTimes.size > maxKeys && iterator.hasNext()) {
+                iterator.next()
+                iterator.remove()
+            }
+        }
+        return true
+    }
+
+    @Synchronized
+    fun clear() = lastTimes.clear()
+
+    @Synchronized
+    fun size(): Int = lastTimes.size
+}
