@@ -21,11 +21,11 @@ class QuietTrackersLabelTest {
     }
 
     @Test
-    fun `there is one switch row per quietable brand and only the Tile row has a note`() {
+    fun `there is one switch row per quietable brand and the notes say what a switch covers`() {
         assertEquals(QuietTrackerPolicy.quietableDeviceTypes, quietTrackerRows.map { it.type }.toSet())
         assertEquals(listOf("AirTags", "Tile trackers", "Samsung SmartTags"), quietTrackerRows.map { it.label })
         assertEquals(
-            listOf(null, "Tile has no built-in anti-stalking alert.", null),
+            listOf("Includes other Apple Find My tags.", "Tile has no built-in anti-stalking alert.", null),
             quietTrackerRows.map { it.note }
         )
     }
