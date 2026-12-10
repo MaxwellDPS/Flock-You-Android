@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.*
 import com.flockyou.data.multiProcessPreferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -262,7 +263,7 @@ class FlipperSettingsRepository @Inject constructor(
             showQuickActions = preferences[PreferencesKeys.SHOW_QUICK_ACTIONS] ?: true,
             groupNotifications = preferences[PreferencesKeys.GROUP_NOTIFICATIONS] ?: true
         )
-    }
+    }.distinctUntilChanged() // any write to the store re-emits; only real changes should restart scan loops
 
     // Connection settings
     suspend fun setFlipperEnabled(enabled: Boolean) {

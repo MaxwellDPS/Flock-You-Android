@@ -60,6 +60,24 @@ object FlipperProtocol {
     const val MSG_ERROR = 0xFF
 
     private const val HEADER_SIZE = 4
+
+    /** Firmware FLOCK_MAX_PAYLOAD_SIZE (flipper_app/.../flock_protocol.h): larger is never valid. */
+    const val MAX_PAYLOAD_SIZE = 500
+
+    /** Firmware limits for the replay probes (handlers/probes/subghz/replay.c, access/wiegand.c). */
+    const val MAX_SUBGHZ_REPLAY_REPEATS = 10
+    const val WIEGAND_BIT_LENGTH = 26
+
+    /** Maximum SSID length in bytes (802.11). */
+    private const val MAX_SSID_BYTES = 32
+
+    // Fixed record sizes of the variable-count results (the wire layout is unchanged)
+    private const val SUBGHZ_RESULT_HEADER = 13   // timestamp + freq start + freq end + count
+    private const val SUBGHZ_RECORD_SIZE = 29     // freq 4 + rssi 1 + mod 1 + dur 2 + bw 4 + proto 1 + name 16
+    private const val IR_RESULT_HEADER = 5        // timestamp + count
+    private const val IR_RECORD_SIZE = 31         // ts 4 + proto 1 + name 16 + addr 4 + cmd 4 + repeat 1 + signal 1
+    private const val NFC_RESULT_HEADER = 5       // timestamp + count
+    private const val NFC_RECORD_SIZE = 31        // uid 10 + uidLen 1 + type 1 + sak 1 + atqa 2 + name 16
     private const val MAX_WIFI_NETWORKS = 32
     private const val MAX_SUBGHZ_DETECTIONS = 16
     private const val MAX_BLE_DEVICES = 32
@@ -148,7 +166,9 @@ object FlipperProtocol {
      * @param targetSsid Target SSID (max 32 chars)
      */
     fun createWifiProbeRequest(targetSsid: String): ByteArray {
-        val ssidBytes = targetSsid.take(32).toByteArray(Charsets.UTF_8)
+        // The 32-byte limit is on the encoded bytes, not characters; cut at a code point
+        // boundary so a multi-byte character is never split.
+        val ssidBytes = truncateUtf8(targetSsid, MAX_SSID_BYTES)
         val payload = ByteBuffer.allocate(1 + ssidBytes.size).order(ByteOrder.LITTLE_ENDIAN)
         payload.put(ssidBytes.size.toByte())
         payload.put(ssidBytes)
@@ -205,7 +225,8 @@ object FlipperProtocol {
         val payload = ByteBuffer.allocate(7 + dataLen).order(ByteOrder.LITTLE_ENDIAN)
         payload.putInt((frequency and 0xFFFFFFFFL).toInt())
         payload.putShort(dataLen.toShort())
-        payload.put(repeatCount.coerceIn(1, 100).toByte())
+        // Firmware rejects more than 10 repeats
+        payload.put(repeatCount.coerceIn(1, MAX_SUBGHZ_REPLAY_REPEATS).toByte())
         payload.put(rawData, 0, dataLen)
         return createHeader(MSG_SUBGHZ_REPLAY_TX, payload.position()) + payload.array()
     }
@@ -214,13 +235,18 @@ object FlipperProtocol {
      * Replay Injector: Replay captured Wiegand signal to bypass card reader.
      * @param facilityCode Facility code from captured card
      * @param cardNumber Card number from captured card
-     * @param bitLength Wiegand format (26, 34, 37 bits)
+     * @param bitLength Wiegand format. The firmware only builds 26-bit frames (any other
+     *   length would be sent as all zeros), so anything else is rejected here.
+     * @throws IllegalArgumentException if [bitLength] is not 26
      */
-    fun createWiegandReplayRequest(facilityCode: Int, cardNumber: Int, bitLength: Int = 26): ByteArray {
+    fun createWiegandReplayRequest(facilityCode: Int, cardNumber: Int, bitLength: Int = WIEGAND_BIT_LENGTH): ByteArray {
+        require(bitLength == WIEGAND_BIT_LENGTH) {
+            "Only $WIEGAND_BIT_LENGTH-bit Wiegand is supported by the Flipper firmware, got $bitLength"
+        }
         val payload = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
         payload.putInt(facilityCode)
         payload.putInt(cardNumber)
-        payload.put(bitLength.coerceIn(26, 48).toByte())
+        payload.put(bitLength.toByte())
         return createHeader(MSG_WIEGAND_REPLAY_TX, 9) + payload.array()
     }
 
@@ -371,18 +397,26 @@ object FlipperProtocol {
     fun parseMessage(data: ByteArray): FlipperMessage? {
         if (data.size < HEADER_SIZE) return null
 
-        val buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
-        val version = buffer.get().toInt() and 0xFF
-        val type = buffer.get().toInt() and 0xFF
-        val payloadLength = buffer.short.toInt() and 0xFFFF
+        val header = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        val version = header.get().toInt() and 0xFF
+        val type = header.get().toInt() and 0xFF
+        val payloadLength = header.short.toInt() and 0xFFFF
 
         if (version != VERSION) {
             return FlipperMessage.Error(-1, "Protocol version mismatch: expected $VERSION, got $version")
         }
 
+        if (payloadLength > MAX_PAYLOAD_SIZE) {
+            return FlipperMessage.Error(-12, "Payload too large: $payloadLength > $MAX_PAYLOAD_SIZE")
+        }
+
         if (data.size < HEADER_SIZE + payloadLength) {
             return null // Incomplete message
         }
+
+        // Parse from a view of exactly this message's payload, so no parser can read past
+        // payloadLength into whatever follows it (a field read beyond it underflows instead).
+        val buffer = ByteBuffer.wrap(data, HEADER_SIZE, payloadLength).slice().order(ByteOrder.LITTLE_ENDIAN)
 
         return when (type) {
             MSG_HEARTBEAT -> FlipperMessage.Heartbeat
@@ -456,7 +490,9 @@ object FlipperProtocol {
         val timestamp = buffer.int.toLong() and 0xFFFFFFFFL
         val frequencyStart = buffer.int.toLong() and 0xFFFFFFFFL
         val frequencyEnd = buffer.int.toLong() and 0xFFFFFFFFL
-        val detectionCount = (buffer.get().toInt() and 0xFF).coerceAtMost(MAX_SUBGHZ_DETECTIONS)
+        val declaredCount = (buffer.get().toInt() and 0xFF).coerceAtMost(MAX_SUBGHZ_DETECTIONS)
+        // Never more records than the payload holds
+        val detectionCount = minOf(declaredCount, (payloadLength - SUBGHZ_RESULT_HEADER) / SUBGHZ_RECORD_SIZE)
 
         val detections = mutableListOf<FlipperSubGhzDetection>()
         repeat(detectionCount) {
@@ -647,7 +683,9 @@ object FlipperProtocol {
         if (payloadLength < 5) return FlipperMessage.Error(-9, "IR scan result too short")
 
         val timestamp = buffer.int.toLong() and 0xFFFFFFFFL
-        val detectionCount = (buffer.get().toInt() and 0xFF).coerceAtMost(MAX_IR_DETECTIONS)
+        val declaredCount = (buffer.get().toInt() and 0xFF).coerceAtMost(MAX_IR_DETECTIONS)
+        // Never more records than the payload holds
+        val detectionCount = minOf(declaredCount, (payloadLength - IR_RESULT_HEADER) / IR_RECORD_SIZE)
 
         val detections = mutableListOf<FlipperIrDetection>()
         repeat(detectionCount) {
@@ -680,7 +718,9 @@ object FlipperProtocol {
         if (payloadLength < 5) return FlipperMessage.Error(-10, "NFC scan result too short")
 
         val timestamp = buffer.int.toLong() and 0xFFFFFFFFL
-        val detectionCount = (buffer.get().toInt() and 0xFF).coerceAtMost(MAX_NFC_DETECTIONS)
+        val declaredCount = (buffer.get().toInt() and 0xFF).coerceAtMost(MAX_NFC_DETECTIONS)
+        // Never more records than the payload holds
+        val detectionCount = minOf(declaredCount, (payloadLength - NFC_RESULT_HEADER) / NFC_RECORD_SIZE)
 
         val detections = mutableListOf<FlipperNfcDetection>()
         repeat(detectionCount) {
@@ -709,7 +749,8 @@ object FlipperProtocol {
 
     private fun parseError(buffer: ByteBuffer): FlipperMessage {
         return try {
-            val code = buffer.get().toInt()
+            // The buffer is already limited to this message's payload
+            val code = buffer.get().toInt() and 0xFF
             val remaining = ByteArray(buffer.remaining().coerceAtMost(64))
             buffer.get(remaining)
             val message = remaining.takeWhile { it != 0.toByte() }.toByteArray().toString(Charsets.UTF_8)
@@ -723,6 +764,41 @@ object FlipperProtocol {
     // ========================================================================
     // Helper Functions
     // ========================================================================
+
+    /** UTF-8 bytes of [text], at most [maxBytes], cut at a code point boundary. */
+    internal fun truncateUtf8(text: String, maxBytes: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream(maxBytes)
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            val encoded = String(Character.toChars(cp)).toByteArray(Charsets.UTF_8)
+            if (out.size() + encoded.size > maxBytes) break
+            out.write(encoded)
+            i += Character.charCount(cp)
+        }
+        return out.toByteArray()
+    }
+
+    // ---- Error replies ----
+
+    /** Text shown when the Flipper refuses a transmitting probe because probes are not armed. */
+    const val PROBES_NOT_ARMED_MESSAGE =
+        "Active probes are not armed. Arm active probes on the Flipper (Flock Bridge settings), then try again."
+
+    private val NOT_ARMED_PATTERN = Regex("(?i)\\b(not\\s+armed|disarmed|arm(ed)?\\s+(active\\s+)?probes?)\\b")
+
+    /**
+     * True when [error] is the firmware refusing a transmit command because active probes
+     * are not armed on the Flipper. The firmware answers with one of the existing error
+     * codes, so the reply is recognised by its text.
+     */
+    fun isProbesNotArmedError(error: FlipperMessage.Error): Boolean =
+        NOT_ARMED_PATTERN.containsMatchIn(error.message)
+
+    /** User-facing text for an error reply from the Flipper. */
+    fun describeError(error: FlipperMessage.Error): String =
+        if (isProbesNotArmedError(error)) PROBES_NOT_ARMED_MESSAGE
+        else "Flipper error ${error.code}: ${error.message}"
 
     private fun formatUuid(bytes: ByteArray): String {
         if (bytes.size != 16) return bytes.joinToString("") { "%02X".format(it) }
@@ -757,8 +833,9 @@ object FlipperProtocol {
         buffer.position(2)
         val payloadLength = buffer.short.toInt() and 0xFFFF
 
-        // Sanity check: reject impossibly large payloads (max 16KB should be plenty)
-        if (payloadLength > 16384) {
+        // The firmware never sends more than FLOCK_MAX_PAYLOAD_SIZE; anything larger is a
+        // corrupt header, so resync instead of waiting for (up to 64 KB of) bytes.
+        if (payloadLength > MAX_PAYLOAD_SIZE) {
             return -1
         }
 
