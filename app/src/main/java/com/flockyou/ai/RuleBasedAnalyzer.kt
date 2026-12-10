@@ -343,7 +343,7 @@ class RuleBasedAnalyzer @Inject constructor() {
         }
 
         // Strong signal boost (closer = more confident)
-        if (detection.rssi > -60) {
+        if (SignalLabels.isMeasuredRfRssi(detection) && detection.rssi > -60) {
             confidence += 5
         }
 
@@ -367,7 +367,8 @@ class RuleBasedAnalyzer @Inject constructor() {
         }
 
         // Adjust based on signal strength (closer = potentially higher threat)
-        return if (detection.rssi > -50 && baseThreat != ThreatLevel.CRITICAL) {
+        // Only a measured RF RSSI says "close": rssi 0 (unknown) and GNSS C/N0 / audio dB do not
+        return if (SignalLabels.isMeasuredRfRssi(detection) && detection.rssi > -50 && baseThreat != ThreatLevel.CRITICAL) {
             // Very close device - bump up threat by one level.
             // The enum is declared most-severe-first, so "one level up" is ordinal - 1.
             ThreatLevel.entries[baseThreat.ordinal - 1]
