@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FiberManualRecord
@@ -47,10 +48,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.flockyou.capture.CaptureFormat
 import com.flockyou.capture.CaptureLocationMode
@@ -58,6 +61,9 @@ import com.flockyou.capture.CaptureReplayer
 import com.flockyou.capture.CaptureRequest
 import com.flockyou.capture.CaptureStatus
 import com.flockyou.capture.CaptureStore
+import com.flockyou.ui.components.ConfirmDialog
+import com.flockyou.ui.components.SectionHeader
+import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.delay
 
 /**
@@ -87,11 +93,11 @@ fun ScanCaptureSection(viewModel: ScanCaptureViewModel = hiltViewModel()) {
         if (uri != null) viewModel.importFrom(uri)
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
         Text(
             text = "Scan Capture & Replay",
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
+            modifier = Modifier.semantics { heading() }
         )
         Text(
             text = "Record what the scanners receive (Bluetooth, WiFi, cellular) and replay it through " +
@@ -120,16 +126,18 @@ fun ScanCaptureSection(viewModel: ScanCaptureViewModel = hiltViewModel()) {
             onPurge = viewModel::purgeReplayDetections
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        SectionHeader(
+            title = if (captures.isEmpty()) "Captures" else "Captures (${captures.size})",
+            action = {
+                TextButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) { Text("Import capture") }
+            }
+        )
+        if (captures.isEmpty()) {
             Text(
-                text = if (captures.isEmpty()) "No captures yet" else "Captures (${captures.size})",
-                style = MaterialTheme.typography.titleSmall
+                text = "No captures yet. Record one above, or import a capture file.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            TextButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) { Text("Import capture") }
         }
 
         captures.forEach { capture ->
@@ -148,10 +156,12 @@ fun ScanCaptureSection(viewModel: ScanCaptureViewModel = hiltViewModel()) {
         }
 
         notice?.let { text ->
+            // Result of the last share / save / import / delete; announced when it changes
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
             )
         }
     }
@@ -172,13 +182,14 @@ private fun RecordingCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
+        shape = FlockTheme.shapes.md,
         colors = if (recording) {
             CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
         } else {
             CardDefaults.cardColors()
         }
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(FlockTheme.spacing.lg), verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
             if (recording) {
                 // Ongoing indication: this banner plus the notification posted by the service
                 var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -188,14 +199,17 @@ private fun RecordingCard(
                         now = System.currentTimeMillis()
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                ) {
                     Icon(
                         Icons.Default.FiberManualRecord,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(16.dp)
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(FlockTheme.sizes.iconSm)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                     Text("Recording", style = MaterialTheme.typography.titleMedium)
                 }
                 val elapsedSeconds = ((now - status.recordingStartedAtMs) / 1000).coerceAtLeast(0)
@@ -212,20 +226,33 @@ private fun RecordingCard(
                 )
                 Button(
                     onClick = onStop,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
                 ) { Text("Stop recording") }
                 return@Column
             }
 
             Text("Record", style = MaterialTheme.typography.titleMedium)
 
+            // The whole row is the switch: one focus target, announced with its title and explanation
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = request.redact,
+                        enabled = !waiting,
+                        role = Role.Switch,
+                        onValueChange = {
+                            onOptions(it, request.locationMode, request.maxMinutes, request.maxMegabytes)
+                        }
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.lg),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Redact identifiers", style = MaterialTheme.typography.bodyLarge)
+                    Text("Redact identifiers", style = MaterialTheme.typography.titleSmall)
                     Text(
                         "Hash MAC addresses, network and device names, payload identifiers and cell ids " +
                             "with a per-capture secret. Vendor prefixes and names of known surveillance " +
@@ -234,11 +261,7 @@ private fun RecordingCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(
-                    checked = request.redact,
-                    enabled = !waiting,
-                    onCheckedChange = { onOptions(it, request.locationMode, request.maxMinutes, request.maxMegabytes) }
-                )
+                Switch(checked = request.redact, enabled = !waiting, onCheckedChange = null)
             }
             if (!request.redact) {
                 Text(
@@ -302,9 +325,25 @@ private fun ReplayCard(
     onPurge: () -> Unit
 ) {
     val waiting = request.replayRequestId != 0L && request.replayRequestId != status.replayHandledId
+    var confirmPurge by rememberSaveable { mutableStateOf(false) }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (confirmPurge) {
+        ConfirmDialog(
+            title = "Remove test and replay detections?",
+            message = "Every detection created by test mode or by replaying a capture is deleted from " +
+                "the history. Detections from real scanning are kept. This cannot be undone.",
+            confirmLabel = "Remove",
+            onConfirm = {
+                confirmPurge = false
+                onPurge()
+            },
+            onDismiss = { confirmPurge = false },
+            destructive = true
+        )
+    }
+
+    Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
+        Column(modifier = Modifier.padding(FlockTheme.spacing.lg), verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
             Text("Replay capture", style = MaterialTheme.typography.titleMedium)
             Text(
                 "Feeds a capture through the detection handlers, deduplication, scoring and storage. " +
@@ -346,7 +385,7 @@ private fun ReplayCard(
             status.replayMessage?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall)
             }
-            TextButton(onClick = onPurge) { Text("Remove test / replay detections") }
+            TextButton(onClick = { confirmPurge = true }) { Text("Remove test / replay detections") }
         }
     }
 }
@@ -362,13 +401,36 @@ private fun CaptureRow(
     onDelete: () -> Unit
 ) {
     val context = LocalContext.current
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+    var confirmDelete by rememberSaveable(capture.name) { mutableStateOf(false) }
+
+    if (confirmDelete) {
+        ConfirmDialog(
+            title = "Delete capture?",
+            message = "${capture.name} is removed from this device. A copy you shared or saved elsewhere is not affected.",
+            confirmLabel = "Delete",
+            onConfirm = {
+                confirmDelete = false
+                onDelete()
+            },
+            onDismiss = { confirmDelete = false },
+            destructive = true,
+            icon = Icons.Default.Delete
+        )
+    }
+
+    Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
+        Column(
+            modifier = Modifier.padding(
+                start = FlockTheme.spacing.lg,
+                end = FlockTheme.spacing.sm,
+                top = FlockTheme.spacing.md,
+                bottom = FlockTheme.spacing.xs
+            )
+        ) {
             Text(
                 text = capture.name,
-                style = MaterialTheme.typography.bodyMedium,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
+                style = FlockTheme.typography.dataMedium,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
@@ -380,8 +442,8 @@ private fun CaptureRow(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onReplay, enabled = canReplay && !isBeingRecorded) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
+                    Spacer(modifier = Modifier.width(FlockTheme.spacing.xs))
                     Text("Replay")
                 }
                 Spacer(modifier = Modifier.weight(1f))
@@ -391,7 +453,7 @@ private fun CaptureRow(
                 IconButton(onClick = onSave, enabled = !isBeingRecorded) {
                     Icon(Icons.Default.Save, contentDescription = "Save capture to a file")
                 }
-                IconButton(onClick = onDelete, enabled = !isBeingRecorded) {
+                IconButton(onClick = { confirmDelete = true }, enabled = !isBeingRecorded) {
                     Icon(Icons.Default.Delete, contentDescription = "Delete capture")
                 }
             }
@@ -410,10 +472,10 @@ private fun <T> ChipRow(
 ) {
     Column {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(FlockTheme.spacing.xxs))
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
             options.forEach { (text, value) ->
                 FilterChip(

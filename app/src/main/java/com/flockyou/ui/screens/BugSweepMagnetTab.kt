@@ -9,15 +9,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -35,14 +38,16 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.flockyou.sweep.CalibrationError
 import com.flockyou.sweep.MagneticLevel
 import com.flockyou.sweep.MagneticSweepState
 import com.flockyou.sweep.SweepPhase
+import com.flockyou.ui.components.SettingsDivider
+import com.flockyou.ui.components.SettingsGroup
+import com.flockyou.ui.components.SettingsSwitchRow
+import com.flockyou.ui.theme.FlockTheme
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -53,11 +58,13 @@ import kotlin.math.sin
 /** Deviation shown at the right-hand end of the gauge and the top of the sparkline. */
 private const val GAUGE_FULL_SCALE_UT = 200f
 
+/** Status colour of a level. Always shown together with [levelLabel], never on its own. */
+@Composable
 private fun levelColor(level: MagneticLevel): Color = when (level) {
-    MagneticLevel.QUIET -> Color(0xFF4CAF50)
-    MagneticLevel.WEAK -> Color(0xFFFFC107)
-    MagneticLevel.MODERATE -> Color(0xFFFF9800)
-    MagneticLevel.STRONG -> Color(0xFFF44336)
+    MagneticLevel.QUIET -> FlockTheme.colors.statusActive
+    MagneticLevel.WEAK -> FlockTheme.colors.statusDisabled
+    MagneticLevel.MODERATE -> FlockTheme.colors.statusWarning
+    MagneticLevel.STRONG -> FlockTheme.colors.statusError
 }
 
 private fun levelLabel(level: MagneticLevel): String = when (level) {
@@ -84,8 +91,8 @@ internal fun BugSweepMagnetTab(viewModel: BugSweepViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(FlockTheme.spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
     ) {
         if (!state.sensorAvailable) {
             SweepInfoCard(
@@ -106,7 +113,7 @@ internal fun BugSweepMagnetTab(viewModel: BugSweepViewModel) {
         }
 
         if (sweep.phase == SweepPhase.SWEEPING) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                 OutlinedButton(onClick = viewModel::calibrate, modifier = Modifier.weight(1f)) {
                     Text("Recalibrate")
                 }
@@ -114,11 +121,20 @@ internal fun BugSweepMagnetTab(viewModel: BugSweepViewModel) {
                     Text("Reset peak")
                 }
             }
+            val canSave = sweep.peakUt >= sweep.weakThresholdUt && sweep.peakUt > 0f
             Button(
                 onClick = { showSave = true },
-                enabled = sweep.peakUt >= sweep.weakThresholdUt && sweep.peakUt > 0f,
+                enabled = canSave,
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Save finding") }
+            if (!canSave) {
+                Text(
+                    "Saving becomes available once the peak passes the anomaly threshold " +
+                        "(${ut(sweep.weakThresholdUt)}).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         if (state.lowAccuracy) {
@@ -134,19 +150,22 @@ internal fun BugSweepMagnetTab(viewModel: BugSweepViewModel) {
             WarningText("Turning the phone quickly: keep its orientation steady and move it sideways instead.")
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                ToggleRow(
-                    "Vibrate",
-                    if (state.canVibrate) "Ticks get faster and stronger near a source"
-                    else "This device has no vibration motor",
-                    state.hapticEnabled && state.canVibrate, state.canVibrate, viewModel::setHaptic
-                )
-                ToggleRow(
-                    "Sound", "Geiger-style clicks (media volume)",
-                    state.soundEnabled, true, viewModel::setSound
-                )
-            }
+        SettingsGroup {
+            SettingsSwitchRow(
+                title = "Vibrate",
+                subtitle = if (state.canVibrate) "Ticks get faster and stronger near a source"
+                else "This device has no vibration motor",
+                checked = state.hapticEnabled && state.canVibrate,
+                onCheckedChange = viewModel::setHaptic,
+                enabled = state.canVibrate
+            )
+            SettingsDivider()
+            SettingsSwitchRow(
+                title = "Sound",
+                subtitle = "Geiger-style clicks (media volume)",
+                checked = state.soundEnabled,
+                onCheckedChange = viewModel::setSound
+            )
         }
 
         SweepInfoCard(
@@ -195,8 +214,11 @@ internal fun BugSweepMagnetTab(viewModel: BugSweepViewModel) {
 
 @Composable
 private fun CalibrationPrompt(error: CalibrationError?, onCalibrate: () -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
+        Column(
+            modifier = Modifier.padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
             Text("Calibrate the baseline", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(
                 "Hold the phone still in open space, away from metal and electronics, and tap Calibrate. " +
@@ -213,10 +235,19 @@ private fun CalibrationPrompt(error: CalibrationError?, onCalibrate: () -> Unit)
 
 @Composable
 private fun CalibratingCard(progress: Float) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val percent = (progress.coerceIn(0f, 1f) * 100).toInt()
+    Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
+        Column(
+            modifier = Modifier.padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+        ) {
             Text("Calibrating… hold still", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            LinearProgressIndicator(progress = progress, modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(
+                progress = progress,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { contentDescription = "Calibration $percent percent complete" }
+            )
         }
     }
 }
@@ -228,14 +259,16 @@ private fun SweepReadout(sweep: MagneticSweepState) {
     val needle = MaterialTheme.colorScheme.onSurface
     Card(
         modifier = Modifier.fillMaxWidth(),
+        shape = FlockTheme.shapes.md,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(FlockTheme.spacing.lg),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
-            val description = "Deviation ${ut(sweep.absDeviationUt)}, ${levelLabel(sweep.level)}"
+            val description = "Gauge: deviation ${ut(sweep.absDeviationUt)} from baseline, " +
+                "${levelLabel(sweep.level)}, peak ${ut(sweep.peakUt)}"
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth(0.85f)
@@ -260,13 +293,14 @@ private fun SweepReadout(sweep: MagneticSweepState) {
                     needle,
                     Offset(center.x + (inner * cos(peakAngle)).toFloat(), center.y - (inner * sin(peakAngle)).toFloat()),
                     Offset(center.x + (outer * cos(peakAngle)).toFloat(), center.y - (outer * sin(peakAngle)).toFloat()),
-                    strokeWidth = 3.dp.toPx()
+                    strokeWidth = 3.dp.toPx() // canvas stroke, not layout spacing
                 )
             }
             Text(
                 text = String.format(Locale.US, "%+.1f µT", sweep.deviationUt),
+                // Hero readout: display size with the data (monospace) family so digits do not jitter.
                 style = MaterialTheme.typography.displaySmall,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = FlockTheme.typography.dataMedium.fontFamily,
                 fontWeight = FontWeight.Bold,
                 color = color
             )
@@ -292,10 +326,13 @@ private fun SweepReadout(sweep: MagneticSweepState) {
 private fun Sparkline(history: List<Float>, thresholdUt: Float, color: Color) {
     val axis = MaterialTheme.colorScheme.outlineVariant
     val scaleTop = max(thresholdUt * 2.5f, (history.maxOrNull() ?: 0f) * 1.15f).coerceAtLeast(1f)
+    val description = "Chart of the deviation over the last 15 seconds, highest " +
+        "${ut(history.maxOrNull() ?: 0f)}, anomaly threshold ${ut(thresholdUt)}"
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(64.dp) // chart plot height; holds no text, so it does not need to follow font scale
+            .semantics { contentDescription = description }
     ) {
         drawLine(axis, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
         val thresholdY = size.height * (1f - (thresholdUt / scaleTop).coerceIn(0f, 1f))
@@ -322,39 +359,28 @@ private fun Sparkline(history: List<Float>, thresholdUt: Float, color: Color) {
 private fun Stat(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
-    }
-}
-
-@Composable
-private fun ToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    enabled: Boolean,
-    onChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+        Text(value, style = FlockTheme.typography.dataMedium, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
 @Composable
 internal fun WarningText(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.error,
-        textAlign = TextAlign.Start,
-        modifier = Modifier.fillMaxWidth()
-    )
+    // Icon + words: the warning is not carried by the error colour alone.
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Warning,
+            contentDescription = "Warning",
+            tint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.size(FlockTheme.sizes.iconSm)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.weight(1f)
+        )
+    }
 }

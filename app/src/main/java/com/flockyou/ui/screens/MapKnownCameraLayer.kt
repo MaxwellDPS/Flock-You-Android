@@ -37,9 +37,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flockyou.config.OemFeatureFlags
@@ -50,6 +52,7 @@ import com.flockyou.data.cameras.KnownCameraGeo
 import com.flockyou.data.cameras.KnownCameraRepository
 import com.flockyou.data.cameras.KnownCameraSettingsRepository
 import com.flockyou.data.cameras.KnownCameraType
+import com.flockyou.ui.theme.FlockTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -93,9 +96,6 @@ private const val INDEX_ONLY_LAT_SPAN = 0.3
 private const val CLUSTER_CELL_DP = 72f
 private const val MAX_INDIVIDUAL = 1_500
 private const val MAX_POINTS_TO_CLUSTER = 5_000
-
-private const val COLOR_ALPR = 0xFF5E35B1.toInt()
-private const val COLOR_GENERIC = 0xFF546E7A.toInt()
 
 private data class CameraViewport(
     val south: Double,
@@ -200,6 +200,12 @@ class KnownCameraMapViewModel @Inject constructor(
  */
 private class KnownCameraOverlay(
     private val density: Float,
+    // Category colours (FlockTheme.colors.mapKnown*): categories, not severities. The marker shape
+    // (rounded square with a lens dot) differs from the round detection markers and the legend names
+    // both, so colour is not the only cue.
+    private val alprColor: Int,
+    private val genericColor: Int,
+    private val outlineColor: Int,
     private val onTap: (KnownCameraCluster) -> Unit
 ) : Overlay() {
 
@@ -209,15 +215,15 @@ private class KnownCameraOverlay(
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = android.graphics.Color.WHITE
+        color = outlineColor
         strokeWidth = 2f * density
     }
     private val lens = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = android.graphics.Color.WHITE
+        color = outlineColor
     }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.WHITE
+        color = outlineColor
         textAlign = Paint.Align.CENTER
         textSize = 12f * density
         isFakeBoldText = true
@@ -254,7 +260,7 @@ private class KnownCameraOverlay(
             val camera = item.camera
             if (camera == null || item.count > 1) {
                 val r = clusterRadius(item.count)
-                fill.color = COLOR_ALPR
+                fill.color = alprColor
                 fill.alpha = 225
                 canvas.drawCircle(x, y, r, fill)
                 canvas.drawCircle(x, y, r, outline)
@@ -266,7 +272,7 @@ private class KnownCameraOverlay(
     }
 
     private fun drawCamera(canvas: Canvas, x: Float, y: Float, camera: KnownCamera) {
-        val color = if (camera.type == KnownCameraType.ALPR) COLOR_ALPR else COLOR_GENERIC
+        val color = if (camera.type == KnownCameraType.ALPR) alprColor else genericColor
         camera.directionDeg?.let { direction ->
             // Field-of-view wedge. Canvas angles start at east and run clockwise; compass
             // bearings start at north.
@@ -315,6 +321,9 @@ fun KnownCameraMapLayer(mapView: MapView?, viewModel: KnownCameraMapViewModel) {
     val visible by viewModel.layerVisible.collectAsState()
     val items by viewModel.items.collectAsState()
     val density = LocalDensity.current.density
+    val alprColor = FlockTheme.colors.mapKnownAlpr.toArgb()
+    val genericColor = FlockTheme.colors.mapKnownCamera.toArgb()
+    val outlineColor = FlockTheme.colors.mapMarkerOutline.toArgb()
     var overlay by remember { mutableStateOf<KnownCameraOverlay?>(null) }
     var selected by remember { mutableStateOf<KnownCamera?>(null) }
 
@@ -324,7 +333,7 @@ fun KnownCameraMapLayer(mapView: MapView?, viewModel: KnownCameraMapViewModel) {
             overlay = null
             return@DisposableEffect onDispose { }
         }
-        val layer = KnownCameraOverlay(density) { cluster ->
+        val layer = KnownCameraOverlay(density, alprColor, genericColor, outlineColor) { cluster ->
             val camera = cluster.camera
             if (camera != null && cluster.count == 1) {
                 selected = camera
@@ -391,37 +400,62 @@ private fun KnownCameraDetails(camera: KnownCamera) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(
+                start = FlockTheme.spacing.xl,
+                end = FlockTheme.spacing.xl,
+                bottom = FlockTheme.spacing.xxl
+            ),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
     ) {
-        Text(text = camera.label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(
+            text = camera.label,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.semantics { heading() }
+        )
         Text(
             text = "From the camera dataset you imported. This is a mapped location, not a live detection.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(modifier = Modifier.height(4.dp))
-        DetailRow("Type", camera.type.displayName)
-        camera.manufacturer?.let { DetailRow("Manufacturer", it) }
-        camera.operator?.let { DetailRow("Operator", it) }
+        Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
+        KnownCameraDetailRow("Type", camera.type.displayName)
+        camera.manufacturer?.let { KnownCameraDetailRow("Manufacturer", it) }
+        camera.operator?.let { KnownCameraDetailRow("Operator", it) }
         camera.directionDeg?.let {
-            DetailRow("Facing", "${KnownCameraGeo.compassPoint(it.toDouble())} ($it°)")
+            KnownCameraDetailRow("Facing", "${KnownCameraGeo.compassPoint(it.toDouble())} ($it°)")
         }
-        camera.sourceId?.let { DetailRow("Source id", it) }
-        DetailRow("Position", String.format(java.util.Locale.US, "%.5f, %.5f", camera.latitude, camera.longitude))
+        camera.sourceId?.let { KnownCameraDetailRow("Source ID", it, isData = true) }
+        KnownCameraDetailRow(
+            "Position",
+            String.format(java.util.Locale.US, "%.5f, %.5f", camera.latitude, camera.longitude),
+            isData = true
+        )
     }
 }
 
 @Composable
-private fun DetailRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth()) {
+private fun KnownCameraDetailRow(label: String, value: String, isData: Boolean = false) {
+    // Weights, not a fixed label width: both columns wrap at large font scales. Merged so a screen
+    // reader announces "Type, ALPR" as one item.
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) { },
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(120.dp)
+            modifier = Modifier.weight(1f)
         )
-        Text(text = value, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            text = value,
+            style = if (isData) FlockTheme.typography.dataMedium else MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(2f)
+        )
     }
 }
 
@@ -443,19 +477,24 @@ fun KnownCameraLayerToggle(viewModel: KnownCameraMapViewModel) {
 /** Legend rows for the layer (same layout as MapScreen's threat-level legend rows). */
 @Composable
 fun KnownCameraLegend() {
-    KnownCameraLegendRow("Known ALPR (imported)", Color(COLOR_ALPR))
-    KnownCameraLegendRow("Known camera (imported)", Color(COLOR_GENERIC))
+    KnownCameraLegendRow("Known ALPR (imported)", FlockTheme.colors.mapKnownAlpr)
+    KnownCameraLegendRow("Known camera (imported)", FlockTheme.colors.mapKnownCamera)
 }
 
 @Composable
 private fun KnownCameraLegendRow(label: String, color: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
-        Box(modifier = Modifier.size(12.dp).padding(2.dp)) {
+    val swatchInset = FlockTheme.spacing.xxs
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(vertical = FlockTheme.spacing.xxs)
+    ) {
+        // Decorative swatch (rounded square, like the marker); the label carries the meaning
+        Box(modifier = Modifier.size(FlockTheme.spacing.md).padding(swatchInset)) {
             androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRoundRect(color = color, cornerRadius = CornerRadius(2.dp.toPx()))
+                drawRoundRect(color = color, cornerRadius = CornerRadius(swatchInset.toPx()))
             }
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
         Text(text = label, style = MaterialTheme.typography.labelSmall)
     }
 }

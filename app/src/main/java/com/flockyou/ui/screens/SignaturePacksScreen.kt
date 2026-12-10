@@ -11,14 +11,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.flockyou.data.sigpack.InstalledPack
 import com.flockyou.data.sigpack.PackVerification
 import com.flockyou.data.sigpack.SignaturePackVerifier
 import com.flockyou.data.sigpack.TrustedKey
+import com.flockyou.ui.components.ConfirmDialog
+import com.flockyou.ui.components.EmptyStateView
+import com.flockyou.ui.components.SectionHeader
+import com.flockyou.ui.theme.FlockTheme
 
 /**
  * Signature Packs: import (system file picker only, nothing is downloaded), list, enable /
@@ -40,6 +45,7 @@ fun SignaturePacksScreen(
     var deletingPack by remember { mutableStateOf<InstalledPack?>(null) }
     var enablingUnverified by remember { mutableStateOf<InstalledPack?>(null) }
     var removingKey by remember { mutableStateOf<TrustedKey?>(null) }
+    var deletingBroken by remember { mutableStateOf<String?>(null) }
 
     val packPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::onPackPicked)
@@ -58,16 +64,7 @@ fun SignaturePacksScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Column {
-                        Text("Signature Packs")
-                        Text(
-                            text = "Extra detection patterns, imported offline",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
+                title = { Text("Signature Packs") },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
@@ -79,25 +76,46 @@ fun SignaturePacksScreen(
     ) { paddingValues ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(paddingValues),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
             item {
                 Text(
-                    text = "A pack adds patterns to the built-in database. It cannot switch off or change " +
+                    text = "A pack adds extra detection patterns to the built-in database. It cannot switch off or change " +
                         "built-in detections. Packs are read from a file you choose; the app never downloads them.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             item {
-                SectionHeaderRow(title = "Installed packs", actionLabel = "Import pack") {
-                    packPicker.launch(arrayOf("*/*"))
-                }
+                SectionHeader(
+                    title = "Installed packs",
+                    action = {
+                        if (state.packs.isNotEmpty()) {
+                            Button(onClick = { packPicker.launch(arrayOf("*/*")) }) {
+                                Icon(
+                                    Icons.Default.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                                )
+                                Spacer(Modifier.width(FlockTheme.spacing.xs))
+                                Text("Import pack")
+                            }
+                        }
+                    }
+                )
             }
             if (state.packs.isEmpty()) {
                 item {
-                    Text("No packs installed.", style = MaterialTheme.typography.bodyMedium)
+                    EmptyStateView(
+                        icon = Icons.Default.Extension,
+                        title = "No packs installed",
+                        message = "Only the built-in patterns are in use. Import a pack file to add more.",
+                        actionLabel = "Import pack",
+                        actionIcon = Icons.Default.Add,
+                        primaryAction = true,
+                        onAction = { packPicker.launch(arrayOf("*/*")) }
+                    )
                 }
             }
             items(state.packs, key = { "pack:" + it.pack.id }) { installed ->
@@ -117,44 +135,89 @@ fun SignaturePacksScreen(
             items(state.brokenFiles, key = { "broken:$it" }) { broken ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                    shape = FlockTheme.shapes.md,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    )
                 ) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.padding(
+                            start = FlockTheme.spacing.lg,
+                            top = FlockTheme.spacing.md,
+                            bottom = FlockTheme.spacing.md,
+                            end = FlockTheme.spacing.xs
+                        ),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.ErrorOutline, contentDescription = null)
+                        Spacer(Modifier.width(FlockTheme.spacing.md))
                         Column(Modifier.weight(1f)) {
-                            Text("Unreadable pack (not loaded)", fontWeight = FontWeight.Bold)
+                            Text("Unreadable pack (not loaded)", style = MaterialTheme.typography.titleSmall)
                             Text(broken, style = MaterialTheme.typography.bodySmall)
                         }
-                        IconButton(onClick = { viewModel.deleteBrokenFile(broken.substringBefore(": ")) }) {
+                        IconButton(onClick = { deletingBroken = broken }) {
                             Icon(Icons.Default.Delete, contentDescription = "Delete unreadable pack file")
                         }
                     }
                 }
             }
 
-            item { Divider(Modifier.padding(vertical = 4.dp)) }
             item {
-                Text("Trusted publisher keys", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                SectionHeader(
+                    title = "Trusted publisher keys",
+                    modifier = Modifier.padding(top = FlockTheme.spacing.lg)
+                )
                 Text(
                     text = "A pack shows as verified only when its signature matches one of these keys. " +
                         "Compare the fingerprint with the one the publisher gives you through another channel.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    OutlinedButton(onClick = { keyPicker.launch(arrayOf("*/*")) }) { Text("Import key file") }
-                    OutlinedButton(onClick = viewModel::startPasteKey) { Text("Paste key") }
+                // The two buttons share the width, so a label wraps inside its button at large
+                // font scales instead of being clipped
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
+                    modifier = Modifier.padding(top = FlockTheme.spacing.sm)
+                ) {
+                    OutlinedButton(
+                        onClick = { keyPicker.launch(arrayOf("*/*")) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Import key file") }
+                    OutlinedButton(
+                        onClick = viewModel::startPasteKey,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Paste key") }
                 }
             }
             if (state.trustedKeys.isEmpty()) {
-                item { Text("No trusted keys. Every pack will be unverified.", style = MaterialTheme.typography.bodyMedium) }
+                item {
+                    Text(
+                        text = "No trusted keys. Every pack will show as unverified.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             items(state.trustedKeys, key = { "key:" + it.fingerprint }) { key ->
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Key, contentDescription = null)
-                        Spacer(Modifier.width(12.dp))
+                Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
+                    Row(
+                        modifier = Modifier.padding(
+                            start = FlockTheme.spacing.lg,
+                            top = FlockTheme.spacing.md,
+                            bottom = FlockTheme.spacing.md,
+                            end = FlockTheme.spacing.xs
+                        ),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Key,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(FlockTheme.spacing.md))
                         Column(Modifier.weight(1f)) {
-                            Text(key.name, fontWeight = FontWeight.Bold)
+                            Text(key.name, style = MaterialTheme.typography.titleSmall)
                             FingerprintText(key.fingerprint)
                         }
                         IconButton(onClick = { removingKey = key }) {
@@ -179,53 +242,53 @@ fun SignaturePacksScreen(
     }
     viewingPack?.let { PackEntriesDialog(installed = it, onDismiss = { viewingPack = null }) }
     deletingPack?.let { installed ->
-        AlertDialog(
-            onDismissRequest = { deletingPack = null },
-            title = { Text("Delete pack?") },
-            text = { Text("${installed.pack.name} and its ${installed.pack.entries.size} patterns will be removed. Existing detections are kept.") },
-            confirmButton = {
-                TextButton(onClick = { viewModel.deletePack(installed.pack.id); deletingPack = null }) { Text("Delete") }
-            },
-            dismissButton = { TextButton(onClick = { deletingPack = null }) { Text("Cancel") } }
+        ConfirmDialog(
+            title = "Delete pack?",
+            message = "${installed.pack.name} and its ${installed.pack.entries.size} patterns will be removed. " +
+                "Existing detections are kept.",
+            confirmLabel = "Delete",
+            onConfirm = { viewModel.deletePack(installed.pack.id); deletingPack = null },
+            onDismiss = { deletingPack = null },
+            destructive = true,
+            icon = Icons.Default.Delete
+        )
+    }
+    deletingBroken?.let { broken ->
+        ConfirmDialog(
+            title = "Delete unreadable pack file?",
+            message = "$broken\n\nThe file was not loaded, so no patterns are lost. Import the pack again " +
+                "from a good copy if you still want it.",
+            confirmLabel = "Delete",
+            onConfirm = { viewModel.deleteBrokenFile(broken.substringBefore(": ")); deletingBroken = null },
+            onDismiss = { deletingBroken = null },
+            destructive = true,
+            icon = Icons.Default.Delete
         )
     }
     enablingUnverified?.let { installed ->
-        AlertDialog(
-            onDismissRequest = { enablingUnverified = null },
-            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text("Enable unverified pack?") },
-            text = { Text(unverifiedWarning(installed.verification)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.setEnabled(installed.pack.id, enabled = true, acceptUnverified = true)
-                    enablingUnverified = null
-                }) { Text("Enable anyway") }
+        ConfirmDialog(
+            title = "Enable unverified pack?",
+            message = unverifiedWarning(installed.verification),
+            confirmLabel = "Enable anyway",
+            onConfirm = {
+                viewModel.setEnabled(installed.pack.id, enabled = true, acceptUnverified = true)
+                enablingUnverified = null
             },
-            dismissButton = { TextButton(onClick = { enablingUnverified = null }) { Text("Cancel") } }
+            onDismiss = { enablingUnverified = null },
+            destructive = true,
+            icon = Icons.Default.Warning
         )
     }
     removingKey?.let { key ->
-        AlertDialog(
-            onDismissRequest = { removingKey = null },
-            title = { Text("Remove trusted key?") },
-            text = { Text("Packs signed with ${key.name} become unverified and stop matching until you enable them again.") },
-            confirmButton = {
-                TextButton(onClick = { viewModel.removeKey(key.fingerprint); removingKey = null }) { Text("Remove") }
-            },
-            dismissButton = { TextButton(onClick = { removingKey = null }) { Text("Cancel") } }
+        ConfirmDialog(
+            title = "Remove trusted key?",
+            message = "Packs signed with ${key.name} become unverified and stop matching until you enable them again.",
+            confirmLabel = "Remove",
+            onConfirm = { viewModel.removeKey(key.fingerprint); removingKey = null },
+            onDismiss = { removingKey = null },
+            destructive = true,
+            icon = Icons.Default.Key
         )
-    }
-}
-
-@Composable
-private fun SectionHeaderRow(title: String, actionLabel: String, onAction: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        Button(onClick = onAction) {
-            Icon(Icons.Default.Add, contentDescription = null)
-            Spacer(Modifier.width(4.dp))
-            Text(actionLabel)
-        }
     }
 }
 
@@ -237,14 +300,25 @@ private fun PackCard(
     onDelete: () -> Unit
 ) {
     val pack = installed.pack
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
+        Column(
+            modifier = Modifier.padding(
+                start = FlockTheme.spacing.lg,
+                end = FlockTheme.spacing.lg,
+                top = FlockTheme.spacing.lg,
+                bottom = FlockTheme.spacing.xs
+            )
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+            ) {
                 Column(Modifier.weight(1f)) {
-                    Text(pack.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(pack.name, style = MaterialTheme.typography.titleMedium)
                     Text(
                         text = "v${pack.version} · ${pack.entries.size} entries · ${pack.created}",
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "Author (as stated by the pack): ${pack.author}",
@@ -256,10 +330,11 @@ private fun PackCard(
                     // Shows what the scanner does: an enabled pack that lost its verification is off
                     checked = installed.active,
                     onCheckedChange = onToggle,
-                    enabled = installed.verification !is PackVerification.Invalid
+                    enabled = installed.verification !is PackVerification.Invalid,
+                    modifier = Modifier.semantics { contentDescription = "Use pack ${pack.name}" }
                 )
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(FlockTheme.spacing.sm))
             VerificationBadge(installed.verification)
             if (installed.enabled && !installed.active) {
                 Text(
@@ -269,14 +344,21 @@ private fun PackCard(
                 )
             }
             if (pack.description.isNotEmpty()) {
-                Text(pack.description, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                Text(
+                    text = pack.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = FlockTheme.spacing.xs)
+                )
             }
             installed.warnings.forEach {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                 TextButton(onClick = onView) { Text("View entries") }
-                TextButton(onClick = onDelete) { Text("Delete") }
+                TextButton(
+                    onClick = onDelete,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete") }
             }
         }
     }
@@ -285,15 +367,16 @@ private fun PackCard(
 @Composable
 private fun VerificationBadge(verification: PackVerification) {
     val verified = verification is PackVerification.Verified
-    val color = if (verified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+    // Verified / not is carried by the glyph and the words; the colour only reinforces it
+    val color = if (verified) FlockTheme.colors.statusActive else MaterialTheme.colorScheme.error
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
             imageVector = if (verified) Icons.Default.VerifiedUser else Icons.Default.Warning,
             contentDescription = null,
             tint = color,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(FlockTheme.sizes.iconSm)
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(FlockTheme.spacing.sm))
         Text(
             text = when (verification) {
                 is PackVerification.Verified -> "Verified · signed by ${verification.keyName}"
@@ -302,7 +385,8 @@ private fun VerificationBadge(verification: PackVerification) {
                 is PackVerification.Invalid -> "Invalid signature · not loaded"
             },
             style = MaterialTheme.typography.labelLarge,
-            color = color
+            color = color,
+            modifier = Modifier.weight(1f)
         )
     }
     if (verification is PackVerification.Verified) FingerprintText(verification.fingerprint)
@@ -313,8 +397,7 @@ private fun VerificationBadge(verification: PackVerification) {
 private fun FingerprintText(fingerprint: String) {
     Text(
         text = SignaturePackVerifier.formatFingerprint(fingerprint),
-        style = MaterialTheme.typography.bodySmall,
-        fontFamily = FontFamily.Monospace,
+        style = FlockTheme.typography.dataSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
@@ -344,9 +427,9 @@ private fun PackImportDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (invalid) "Pack rejected" else "Import signature pack?") },
         text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                 item {
-                    Text(pack.name, fontWeight = FontWeight.Bold)
+                    Text(pack.name, style = MaterialTheme.typography.titleSmall)
                     Text("Version ${pack.version} · ${pack.entries.size} entries · ${pack.created}", style = MaterialTheme.typography.bodySmall)
                     Text("Author (as stated by the pack): ${pack.author}", style = MaterialTheme.typography.bodySmall)
                     Text("ID: ${pack.id}", style = MaterialTheme.typography.bodySmall)
@@ -374,9 +457,25 @@ private fun PackImportDialog(
                 if (verification.isUnverified) {
                     item {
                         Text(unverifiedWarning(verification), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = accepted, onCheckedChange = { accepted = it })
-                            Text("I understand; import it as unverified", style = MaterialTheme.typography.bodySmall)
+                        // The row is the checkbox: one 48dp target, announced with its label
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = FlockTheme.sizes.touchTarget)
+                                .toggleable(
+                                    value = accepted,
+                                    role = Role.Checkbox,
+                                    onValueChange = { accepted = it }
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+                        ) {
+                            Checkbox(checked = accepted, onCheckedChange = null)
+                            Text(
+                                text = "I understand; import it as unverified",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
@@ -400,14 +499,13 @@ private fun PackEntriesDialog(installed: InstalledPack, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text("${installed.pack.name} v${installed.pack.version}") },
         text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
                 items(installed.pack.entries) { entry ->
                     Column {
-                        Text(entry.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                        Text(entry.name, style = MaterialTheme.typography.titleSmall)
                         Text(
                             text = "${entry.type.displayName}: ${entry.pattern}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace
+                            style = FlockTheme.typography.dataSmall
                         )
                         Text(
                             text = "${entry.deviceType.displayName} · score ${entry.threatScore}",
@@ -442,7 +540,7 @@ private fun AddTrustedKeyDialog(
         onDismissRequest = onDismiss,
         title = { Text("Trust publisher key") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(80) },
@@ -456,7 +554,7 @@ private fun AddTrustedKeyDialog(
                     label = { Text("Public key (PEM or base64)") },
                     minLines = 3,
                     maxLines = 6,
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    textStyle = FlockTheme.typography.dataSmall,
                     modifier = Modifier.fillMaxWidth()
                 )
                 when {

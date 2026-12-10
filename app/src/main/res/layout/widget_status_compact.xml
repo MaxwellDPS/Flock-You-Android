@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Compact home-screen widget (2x1): level, state and the start / stop button.
-     widget_title exists (hidden) so one RemoteViews builder serves both layouts. -->
+     widget_title exists (hidden) so one RemoteViews builder serves both layouts.
+     Colours are the generated token colour resources; dp / sp values are design-token values written
+     out (spacing sm 8 / md 12, icon 18, touch target 48, labelSmall 11sp, bodySmall 12sp, labelLarge 14sp). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
@@ -8,7 +10,7 @@
     android:background="@drawable/widget_background"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="10dp"
+    android:paddingStart="12dp"
     android:paddingEnd="8dp">
 
     <ImageView
@@ -55,13 +57,13 @@
         android:id="@+id/widget_toggle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="6dp"
+        android:layout_marginStart="8dp"
         android:background="@drawable/widget_button_background"
         android:gravity="center"
         android:minWidth="48dp"
-        android:minHeight="32dp"
-        android:paddingStart="10dp"
-        android:paddingEnd="10dp"
+        android:minHeight="48dp"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
         android:textColor="@color/md_theme_dark_onSurface"
         android:textSize="12sp"
         android:textStyle="bold" />

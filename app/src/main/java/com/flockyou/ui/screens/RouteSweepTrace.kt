@@ -18,6 +18,7 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.export.sweep.RouteSweepReport
 import com.flockyou.export.sweep.TraceProjection
 import com.flockyou.ui.components.toColor
+import com.flockyou.ui.theme.FlockTheme
 
 /**
  * The trace of detection points, drawn locally from the coordinates alone (same projection as
@@ -35,10 +36,14 @@ fun RouteSweepTrace(report: RouteSweepReport, modifier: Modifier = Modifier) {
         report.trace.map { it.latitude to it.longitude } +
             report.followers.flatMap { f -> f.points.map { it.latitude to it.longitude } }
     }
-    val description = "Trace of ${report.trace.size} detection points, ${report.followers.size} possible followers"
+    val description = "Trace of ${report.trace.size} detection points joined in time order, north up, " +
+        "${report.followers.size} possible followers marked with squares"
 
+    val inset = FlockTheme.spacing.lg
+
+    // The dp literals below are drawing geometry (stroke widths, marker radii), not layout spacing.
     Canvas(modifier = modifier.semantics { contentDescription = description }) {
-        val padding = 16.dp.toPx()
+        val padding = inset.toPx()
         val projection = TraceProjection.fit(points, size.width.toDouble(), size.height.toDouble(), padding.toDouble())
         fun at(latitude: Double, longitude: Double): Offset {
             val (x, y) = projection.project(latitude, longitude)

@@ -3,13 +3,17 @@ package com.flockyou.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
@@ -19,8 +23,8 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,9 +46,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.flockyou.baseline.BaselineEntry
 import com.flockyou.baseline.BaselineStatus
 import com.flockyou.baseline.IdentityKind
@@ -52,6 +59,8 @@ import com.flockyou.baseline.Place
 import com.flockyou.baseline.PlaceBaseline
 import com.flockyou.baseline.PlaceBaselinePolicy
 import com.flockyou.baseline.PlaceKind
+import com.flockyou.ui.components.ConfirmDialog
+import com.flockyou.ui.theme.FlockTheme
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
@@ -76,7 +85,7 @@ internal fun entryStatusLabel(status: BaselineStatus): String = when (status) {
     BaselineStatus.LEARNING, BaselineStatus.NONE -> "Learning"
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun AddPlaceDialog(
     title: String,
@@ -94,8 +103,9 @@ internal fun AddPlaceDialog(
         icon = { Icon(Icons.Default.Place, contentDescription = null) },
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
+                // FlowRow: the three kinds wrap instead of clipping at large font scales
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                     PlaceKind.entries.forEach { option ->
                         FilterChip(
                             selected = kind == option,
@@ -131,9 +141,17 @@ internal fun AddPlaceDialog(
                         TextButton(onClick = onRetryLocation) { Text("Try again") }
                     }
                     else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Finding the current position…", style = MaterialTheme.typography.bodySmall)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(FlockTheme.sizes.iconSm),
+                            strokeWidth = FlockTheme.spacing.xxs
+                        )
+                        Spacer(Modifier.width(FlockTheme.spacing.sm))
+                        Text(
+                            text = "Finding the current position… Save is available once it is found.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
@@ -180,7 +198,7 @@ private fun EditPlaceDialog(
         onDismissRequest = onDismiss,
         title = { Text("Edit place") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(com.flockyou.data.PlaceBaselineRepository.MAX_NAME_LENGTH) },
@@ -196,28 +214,7 @@ private fun EditPlaceDialog(
     )
 }
 
-@Composable
-private fun ConfirmDialog(
-    title: String,
-    text: String,
-    confirmLabel: String,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Text(text) },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-            ) { Text(confirmLabel) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
-}
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PlaceCard(
     place: Place,
@@ -235,12 +232,21 @@ internal fun PlaceCard(
     var showReset by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
 
-    Card {
-        Column(modifier = Modifier.padding(12.dp)) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = FlockTheme.shapes.md,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(modifier = Modifier.padding(FlockTheme.spacing.md)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded },
+                    .heightIn(min = FlockTheme.sizes.touchTarget)
+                    .clickable(
+                        onClickLabel = if (expanded) "Collapse" else "Expand",
+                        role = Role.Button
+                    ) { expanded = !expanded }
+                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -249,16 +255,19 @@ internal fun PlaceCard(
                         PlaceKind.WORK -> Icons.Default.Work
                         PlaceKind.CUSTOM -> Icons.Default.Place
                     },
-                    contentDescription = null
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(FlockTheme.sizes.iconMd)
                 )
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(FlockTheme.spacing.md))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = place.name,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() }
                     )
                     Text(
                         text = "${place.kind.displayName} · ${place.radiusMeters} m radius",
@@ -273,31 +282,45 @@ internal fun PlaceCard(
                 }
                 Icon(
                     imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = if (expanded) "Collapse" else "Expand"
+                    // The row carries the click label and the expanded state
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
             if (expanded) {
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.height(FlockTheme.spacing.sm))
+                // One control: the whole row toggles and is announced as a single switch
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = FlockTheme.sizes.rowMinHeight)
+                        .toggleable(
+                            value = !place.learningPaused,
+                            role = Role.Switch,
+                            onValueChange = { onSetLearningPaused(!it) }
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+                ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Learning", style = MaterialTheme.typography.bodyMedium)
+                        Text("Learning", style = MaterialTheme.typography.titleSmall)
                         Text(
                             text = "When off, nothing new is recorded here. What was learned still applies.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(checked = !place.learningPaused, onCheckedChange = { onSetLearningPaused(!it) })
+                    Switch(checked = !place.learningPaused, onCheckedChange = null)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)) {
                     TextButton(onClick = { showEdit = true }) { Text("Edit") }
                     TextButton(onClick = { showReset = true }) { Text("Reset baseline") }
                     TextButton(onClick = { showDelete = true }) {
                         Text("Delete", color = MaterialTheme.colorScheme.error)
                     }
                 }
-                Divider()
+                Divider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 val entries = remember(baseline, now) {
                     baseline.entries
@@ -312,7 +335,7 @@ internal fun PlaceCard(
                         text = "Nothing learned here yet.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp)
+                        modifier = Modifier.padding(vertical = FlockTheme.spacing.sm)
                     )
                 } else {
                     entries.forEach { (entry, status) ->
@@ -341,26 +364,28 @@ internal fun PlaceCard(
     if (showReset) {
         ConfirmDialog(
             title = "Reset baseline?",
-            text = "Everything learned at \"${place.name}\" is forgotten, including devices you marked " +
+            message = "Everything learned at \"${place.name}\" is forgotten, including devices you marked " +
                 "\"not normal\". Learning starts again from day one.",
             confirmLabel = "Reset",
             onDismiss = { showReset = false },
             onConfirm = {
                 onReset()
                 showReset = false
-            }
+            },
+            destructive = true
         )
     }
     if (showDelete) {
         ConfirmDialog(
             title = "Delete place?",
-            text = "\"${place.name}\" and everything learned there are deleted.",
+            message = "\"${place.name}\" and everything learned there are deleted.",
             confirmLabel = "Delete",
             onDismiss = { showDelete = false },
             onConfirm = {
                 onDelete()
                 showDelete = false
-            }
+            },
+            destructive = true
         )
     }
 }
@@ -380,17 +405,19 @@ private fun BaselineEntryRow(
     onRemove: () -> Unit
 ) {
     val dateFormat = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
+    val displayName = entry.label.ifBlank { entry.kind.displayName }
+    var showForget by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .padding(vertical = FlockTheme.spacing.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = entry.label.ifBlank { entry.kind.displayName },
+                text = displayName,
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
@@ -417,8 +444,24 @@ private fun BaselineEntryRow(
                 Text(if (entry.excluded) "Normal again" else "Not normal")
             }
         }
-        IconButton(onClick = onRemove) {
-            Icon(Icons.Default.Close, contentDescription = "Forget this device")
+        IconButton(onClick = { showForget = true }) {
+            Icon(Icons.Default.Close, contentDescription = "Forget $displayName")
         }
+    }
+
+    // Forgetting throws away days of learning, so it is confirmed like the other deletions
+    if (showForget) {
+        ConfirmDialog(
+            title = "Forget this device?",
+            message = "What was learned about \"$displayName\" at this place is deleted. If it is seen " +
+                "here again, learning starts over for it.",
+            confirmLabel = "Forget",
+            onConfirm = {
+                onRemove()
+                showForget = false
+            },
+            onDismiss = { showForget = false },
+            destructive = true
+        )
     }
 }

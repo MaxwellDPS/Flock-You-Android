@@ -23,14 +23,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import com.flockyou.data.model.DeviceType
 import com.flockyou.detection.remoteid.RemoteIdSnapshot
 import com.flockyou.detection.remoteid.RemoteIdUaType
 import com.flockyou.detection.uwb.UwbCapability
+import com.flockyou.ui.theme.FlockTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -56,7 +57,7 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
             snapshot.uaTypeEnum?.takeIf { it != RemoteIdUaType.NONE }?.let { RemoteIdRow("Type", it.displayName) }
             snapshot.statusEnum?.let { RemoteIdRow("Status", it.displayName) }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
             RemoteIdGroupTitle("Drone position")
             if (snapshot.hasDronePosition) {
                 RemoteIdRow(
@@ -84,7 +85,7 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
             snapshot.directionDeg?.let { RemoteIdRow("Track", "${it.toInt()}°") }
             snapshot.positionUpdatedAt?.let { RemoteIdRow("Position received", formatClock(it)) }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
             RemoteIdGroupTitle("Operator")
             if (snapshot.hasOperatorPosition) {
                 RemoteIdRow(
@@ -102,7 +103,7 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
             snapshot.operatorId?.takeIf { it.isNotBlank() }?.let { RemoteIdRow("Operator ID", it, monospace = true) }
             snapshot.selfId?.takeIf { it.isNotBlank() }?.let { RemoteIdRow("Description", it) }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
             RemoteIdGroupTitle("Reception")
             if (snapshot.transports.isNotEmpty()) {
                 RemoteIdRow("Received via", snapshot.transportEnums.joinToString("\n") { it.displayName })
@@ -110,7 +111,7 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
             snapshot.ssid?.takeIf { it.isNotBlank() }?.let { RemoteIdRow("Beacon SSID", it, monospace = true) }
             if (snapshot.updatedAt > 0) RemoteIdRow("Last update", formatClock(snapshot.updatedAt))
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
             Text(
                 text = "These values are what the drone broadcasts about itself. They are not " +
                     "authenticated and can be wrong or forged, and a drone without Remote ID is not shown here.",
@@ -128,32 +129,37 @@ private fun RemoteIdGroupTitle(text: String) {
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(bottom = 2.dp)
+        modifier = Modifier
+            .padding(bottom = FlockTheme.spacing.xxs)
+            .semantics { heading() }
     )
 }
 
 @Composable
 private fun RemoteIdRow(label: String, value: String, monospace: Boolean = false) {
+    // Label and value are read as one item ("Height, 40 m above ground"). Both sides may wrap, so the
+    // row survives large font scales; the value keeps the larger share.
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(vertical = FlockTheme.spacing.xs)
+            .semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
         verticalAlignment = Alignment.Top
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(2f)
         )
-        Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
+            style = if (monospace) FlockTheme.typography.dataMedium else MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
-            fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+            color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.End,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(3f)
         )
     }
 }
@@ -174,44 +180,46 @@ fun TrackerUwbNote(deviceType: DeviceType, modifier: Modifier = Modifier) {
 
     Card(
         modifier = modifier.fillMaxWidth(),
+        shape = FlockTheme.shapes.md,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
         )
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(FlockTheme.spacing.md)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Default.Sensors,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(20.dp)
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(FlockTheme.sizes.iconSm)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                 Text(
                     text = "Ultra-wideband (UWB)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
             Text(
                 text = uwb.summary,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
             Row(verticalAlignment = Alignment.Top) {
                 Icon(
                     imageVector = Icons.Default.Info,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(FlockTheme.sizes.iconXs)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                 Text(
                     text = UwbCapability.phoneStatusText(phoneHasUwb) + " " + UwbCapability.RANGING_LIMITATION,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
                 )
             }
         }

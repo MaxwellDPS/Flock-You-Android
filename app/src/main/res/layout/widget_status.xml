@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Home-screen widget (4x2). All text is set at runtime by surface/StatusWidgetProvider.kt;
-     the initial state shown before the first update is empty on purpose. -->
+     the initial state shown before the first update is empty on purpose.
+     RemoteViews cannot read the Compose tokens: colours come from the generated token colour resources
+     (md_theme_dark_*, threat_*), and the dp / sp values below are the design-token values written out
+     (spacing sm 8 / md 12 / lg 16, icon 18, touch target 48, bodySmall 12sp, labelLarge 14sp, titleLarge 22sp). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
@@ -26,7 +29,7 @@
             android:id="@+id/widget_title"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="8dp"
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
@@ -62,7 +65,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:textColor="@color/md_theme_dark_onSurface"
-                android:textSize="20sp"
+                android:textSize="22sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -83,9 +86,9 @@
             android:background="@drawable/widget_button_background"
             android:gravity="center"
             android:minWidth="64dp"
-            android:minHeight="40dp"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
+            android:minHeight="48dp"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
             android:textColor="@color/md_theme_dark_onSurface"
             android:textSize="14sp"
             android:textStyle="bold" />

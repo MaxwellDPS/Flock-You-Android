@@ -2,5 +2,6 @@
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <solid android:color="@color/md_theme_dark_surface" />
-    <corners android:radius="20dp" />
+    <!-- radius token lg -->
+    <corners android:radius="16dp" />
 </shape>

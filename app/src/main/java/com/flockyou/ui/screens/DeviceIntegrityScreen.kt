@@ -1,23 +1,17 @@
 package com.flockyou.ui.screens
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ExpandLess
@@ -32,7 +26,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -41,26 +34,38 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.flockyou.data.model.ThreatLevel
 import com.flockyou.integrity.IntegrityCategory
 import com.flockyou.integrity.IntegrityEvent
 import com.flockyou.integrity.IntegrityFinding
 import com.flockyou.integrity.IntegritySettingsLauncher
 import com.flockyou.integrity.SettingsTarget
 import com.flockyou.integrity.worstSeverity
+import com.flockyou.ui.components.ConfirmDialog
+import com.flockyou.ui.components.FindingCard
 import com.flockyou.ui.components.SectionHeader
-import com.flockyou.ui.components.toColor
+import com.flockyou.ui.components.SettingsGroup
+import com.flockyou.ui.components.SettingsSwitchRow
+import com.flockyou.ui.components.ThreatBadge
+import com.flockyou.ui.components.toContainerColor
+import com.flockyou.ui.components.toOnContainerColor
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.tintedContainer
 import java.text.DateFormat
 import java.util.Date
 
@@ -107,8 +112,11 @@ fun DeviceIntegrityScreen(
                 actions = {
                     if (state.scanning) {
                         CircularProgressIndicator(
-                            modifier = Modifier.padding(end = 16.dp).size(20.dp),
-                            strokeWidth = 2.dp
+                            modifier = Modifier
+                                .padding(end = FlockTheme.spacing.lg)
+                                .size(FlockTheme.sizes.iconMd)
+                                .semantics { contentDescription = "Checking this phone" },
+                            strokeWidth = 2.dp // indicator stroke, not layout spacing
                         )
                     } else {
                         IconButton(onClick = { viewModel.scan() }) {
@@ -121,8 +129,8 @@ fun DeviceIntegrityScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
         ) {
             item { SummaryCard(state) }
 
@@ -164,7 +172,7 @@ fun DeviceIntegrityScreen(
                     item(key = "empty_${category.name}") { NoteCard(emptyText(category, state)) }
                 } else {
                     items(inCategory, key = { it.id }) { finding ->
-                        FindingCard(
+                        IntegrityFindingCard(
                             finding = finding,
                             onOpenSettings = { openSettings(finding.settingsTarget, finding.packageName) },
                             actionLabel = "Dismiss",
@@ -176,7 +184,6 @@ fun DeviceIntegrityScreen(
 
             item(key = "notifications") {
                 SectionHeader(title = "Alerts")
-                Spacer(Modifier.height(8.dp))
                 ToggleCard(
                     title = "Notify me",
                     subtitle = "Post a notification for microphone, camera and USB events rated Medium or higher.",
@@ -195,7 +202,7 @@ fun DeviceIntegrityScreen(
                 }
                 if (showPreinstalled) {
                     items(state.preinstalled, key = { "pre_" + it.id }) { finding ->
-                        FindingCard(
+                        IntegrityFindingCard(
                             finding = finding,
                             onOpenSettings = { openSettings(finding.settingsTarget, finding.packageName) },
                             actionLabel = null,
@@ -215,7 +222,7 @@ fun DeviceIntegrityScreen(
                 }
                 if (showDismissed) {
                     items(state.dismissed, key = { "dis_" + it.id }) { finding ->
-                        FindingCard(
+                        IntegrityFindingCard(
                             finding = finding,
                             onOpenSettings = { openSettings(finding.settingsTarget, finding.packageName) },
                             actionLabel = "Restore",
@@ -249,12 +256,17 @@ private fun emptyText(category: IntegrityCategory, state: DeviceIntegrityUiState
 @Composable
 private fun SummaryCard(state: DeviceIntegrityUiState) {
     val worst = state.findings.worstSeverity()
-    val color = worst?.toColor() ?: MaterialTheme.colorScheme.primary
+    val container = worst?.toContainerColor() ?: MaterialTheme.colorScheme.primary.tintedContainer()
+    val content = worst?.toOnContainerColor() ?: MaterialTheme.colorScheme.onSurface
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = color.copy(alpha = 0.12f))
+        shape = FlockTheme.shapes.lg,
+        colors = CardDefaults.cardColors(containerColor = container)
     ) {
-        Column(Modifier.padding(16.dp)) {
+        Column(
+            modifier = Modifier.padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
+        ) {
             Text(
                 text = when {
                     state.lastScanMs == null -> "Checking this phone..."
@@ -263,22 +275,28 @@ private fun SummaryCard(state: DeviceIntegrityUiState) {
                     else -> "${state.findings.size} findings to review"
                 },
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                color = content
             )
             if (worst != null) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Most serious: ${worst.displayName}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = color
-                )
+                // Glyph + word via the badge: the severity is not carried by the card colour alone.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+                ) {
+                    Text(
+                        text = "Most serious:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = content
+                    )
+                    ThreatBadge(threatLevel = worst)
+                }
             }
             state.lastScanMs?.let {
-                Spacer(Modifier.height(4.dp))
                 Text(
                     text = "Last checked ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it))}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = content
                 )
             }
         }
@@ -286,77 +304,56 @@ private fun SummaryCard(state: DeviceIntegrityUiState) {
 }
 
 @Composable
-private fun SeverityChip(severity: ThreatLevel) {
-    val color = severity.toColor()
-    Box(
-        modifier = Modifier
-            .background(color.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 8.dp, vertical = 2.dp)
-    ) {
-        Text(
-            text = severity.displayName.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = color
-        )
-    }
-}
-
-@Composable
-private fun FindingCard(
+private fun IntegrityFindingCard(
     finding: IntegrityFinding,
     onOpenSettings: () -> Unit,
     actionLabel: String?,
     onAction: () -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SeverityChip(finding.severity)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = finding.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            finding.packageName?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(text = finding.explanation, style = MaterialTheme.typography.bodyMedium)
+    FindingCard(
+        threatLevel = finding.severity,
+        title = finding.title,
+        subtitle = finding.packageName
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+            Text(
+                text = finding.explanation,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             if (finding.evidence.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                finding.evidence.forEach { line ->
-                    Row(Modifier.padding(vertical = 1.dp)) {
-                        Box(
-                            Modifier
-                                .padding(top = 7.dp, end = 8.dp)
-                                .size(5.dp)
-                                .background(MaterialTheme.colorScheme.onSurfaceVariant, CircleShape)
-                        )
-                        Text(
-                            text = line,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)) {
+                    finding.evidence.forEach { line ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+                            Text(
+                                text = "\u2022",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "What to do",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(text = finding.advice, style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column {
+                Text(
+                    text = "What to do",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = finding.advice,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                 OutlinedButton(onClick = onOpenSettings) { Text("Open settings") }
                 if (actionLabel != null) {
                     TextButton(onClick = onAction) { Text(actionLabel) }
@@ -368,22 +365,13 @@ private fun FindingCard(
 
 @Composable
 private fun ToggleCard(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(text = title, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
-        }
+    SettingsGroup {
+        SettingsSwitchRow(
+            title = title,
+            subtitle = subtitle,
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
     }
 }
 
@@ -391,13 +379,14 @@ private fun ToggleCard(title: String, subtitle: String, checked: Boolean, onChec
 private fun NoteCard(text: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+        shape = FlockTheme.shapes.md,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(16.dp)
+            modifier = Modifier.padding(FlockTheme.spacing.lg)
         )
     }
 }
@@ -405,14 +394,22 @@ private fun NoteCard(text: String) {
 @Composable
 private fun ExpandableHeader(title: String, expanded: Boolean, onToggle: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(vertical = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = FlockTheme.sizes.touchTarget)
+            .clickable(
+                onClickLabel = if (expanded) "Collapse" else "Expand",
+                role = Role.Button,
+                onClick = onToggle
+            )
+            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
     ) {
-        SectionHeader(title = title)
+        SectionHeader(title = title, modifier = Modifier.weight(1f))
         Icon(
             imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-            contentDescription = if (expanded) "Collapse" else "Expand",
+            contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -425,7 +422,23 @@ private fun MicCameraSection(
     onClear: () -> Unit,
     onOpenPrivacy: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    var confirmClear by remember { mutableStateOf(false) }
+    if (confirmClear) {
+        ConfirmDialog(
+            title = "Clear recent activity?",
+            message = "Removes the recorded microphone, camera and USB events from this list. " +
+                "Findings and detections already in history stay.",
+            confirmLabel = "Clear",
+            onConfirm = {
+                confirmClear = false
+                onClear()
+            },
+            onDismiss = { confirmClear = false },
+            destructive = true
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
         ToggleCard(
             title = "Watch microphone and camera use",
             subtitle = if (state.micCameraAttribution) {
@@ -444,20 +457,32 @@ private fun MicCameraSection(
                 else "Monitoring is off."
             )
         } else {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = FlockTheme.shapes.md,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(FlockTheme.spacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+                ) {
                     Text(
                         text = "Recent activity",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(Modifier.height(8.dp))
                     // Microphone, camera and USB plug-in events share one log, newest first
                     state.events.take(MAX_EVENTS_SHOWN).forEach { EventRow(it) }
-                    Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onOpenPrivacy) { Text("Privacy settings") }
-                        TextButton(onClick = onClear) { Text("Clear") }
+                    if (state.events.size > MAX_EVENTS_SHOWN) {
+                        Text(
+                            text = "Showing the latest $MAX_EVENTS_SHOWN of ${state.events.size} events.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+                        OutlinedButton(onClick = onOpenPrivacy) { Text("System privacy settings") }
+                        TextButton(onClick = { confirmClear = true }) { Text("Clear") }
                     }
                 }
             }
@@ -469,17 +494,24 @@ private const val MAX_EVENTS_SHOWN = 15
 
 @Composable
 private fun EventRow(event: IntegrityEvent) {
-    Column(Modifier.padding(vertical = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SeverityChip(event.severity)
-            Spacer(Modifier.width(8.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
+            ThreatBadge(threatLevel = event.severity, compact = true)
             Text(
                 text = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(event.timestampMs)),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
             )
         }
-        Text(text = event.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        Text(
+            text = event.title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
         Text(
             text = event.detail,
             style = MaterialTheme.typography.bodySmall,

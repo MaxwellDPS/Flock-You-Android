@@ -18,10 +18,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -37,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
@@ -49,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.flockyou.sweep.IrTint
+import com.flockyou.ui.theme.FlockTheme
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -88,8 +88,8 @@ internal fun BugSweepIrTab(viewModel: BugSweepViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(FlockTheme.spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
     ) {
         when {
             !state.cameraAvailable -> SweepInfoCard(
@@ -97,14 +97,22 @@ internal fun BugSweepIrTab(viewModel: BugSweepViewModel) {
                 points = listOf("This device has no camera, so the IR spotter cannot run.")
             )
 
-            !hasPermission -> Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            !hasPermission -> Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = FlockTheme.shapes.md,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(FlockTheme.spacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+                ) {
                     Text("Camera access needed", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
                         "The IR spotter shows a live camera view and marks bright infrared points. " +
                             "The camera is used only while this tab is open. Frames are analysed in memory: " +
                             "no photo or video is ever saved or sent.",
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Button(
                         onClick = {
@@ -114,6 +122,12 @@ internal fun BugSweepIrTab(viewModel: BugSweepViewModel) {
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Allow camera") }
                     if (askedOnce) {
+                        Text(
+                            "If the system dialog no longer appears, camera access was denied before. " +
+                                "Allow it under Permissions in the app's system settings.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         TextButton(onClick = {
                             context.startActivity(
                                 Intent(
@@ -129,7 +143,7 @@ internal fun BugSweepIrTab(viewModel: BugSweepViewModel) {
             else -> {
                 IrPreview(state)
                 IrStatus(state)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                     if (state.hasFrontCamera && state.hasBackCamera) {
                         OutlinedButton(onClick = viewModel::switchCamera, modifier = Modifier.weight(1f)) {
                             Text(if (state.useFront) "Use back camera" else "Use front camera")
@@ -152,6 +166,13 @@ internal fun BugSweepIrTab(viewModel: BugSweepViewModel) {
                     enabled = state.running,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Save finding") }
+                if (!state.running) {
+                    Text(
+                        "Saving is available while the camera is running.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 
@@ -209,22 +230,27 @@ internal fun BugSweepIrTab(viewModel: BugSweepViewModel) {
 private fun IrPreview(state: IrUiState) {
     val bitmap = state.bitmap
     val aspect = if (bitmap != null) bitmap.width.toFloat() / bitmap.height else 3f / 4f
+    // Marks sit on a live camera image, not a themed surface: two status hues that stay apart for
+    // colour-blind users, each over a dark halo so they read on bright and dark frames alike.
+    val violetMark = MaterialTheme.colorScheme.tertiary
+    val neutralMark = FlockTheme.colors.statusDisabled
+    val halo = MaterialTheme.colorScheme.scrim
     val description = "Camera preview, ${state.spots.size} possible infrared sources marked"
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(aspect)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.Black)
+            .clip(FlockTheme.shapes.md)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
     ) {
         if (bitmap == null) {
             Text(
                 text = state.error ?: "Starting camera…",
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(16.dp)
+                modifier = Modifier.padding(FlockTheme.spacing.lg)
             )
         } else {
             // frameSequence changes with every frame, which redraws the reused bitmap.
@@ -238,9 +264,10 @@ private fun IrPreview(state: IrUiState) {
                 }
                 state.spots.forEach { spot ->
                     val center = Offset(spot.x * size.width, spot.y * size.height)
+                    // Canvas geometry (minimum ring radius and stroke widths), not layout spacing.
                     val radius = max(spot.radius * size.width * 2f, 14.dp.toPx())
-                    val color = if (spot.tint == IrTint.VIOLET) Color(0xFFE040FB) else Color(0xFFFFEB3B)
-                    drawCircle(Color.Black, radius + 1.5.dp.toPx(), center, style = Stroke(4.dp.toPx()))
+                    val color = if (spot.tint == IrTint.VIOLET) violetMark else neutralMark
+                    drawCircle(halo, radius + 1.5.dp.toPx(), center, style = Stroke(4.dp.toPx()))
                     drawCircle(color, radius, center, style = Stroke(2.dp.toPx()))
                 }
             }
@@ -261,11 +288,16 @@ private fun IrStatus(state: IrUiState) {
             "The room is too bright for a reliable check (night-vision LEDs are off in the light). Darken it." to true
         state.spots.isEmpty() -> "Dark enough. No steady infrared-like points in view. Keep sweeping slowly." to false
         else -> "${state.spots.size} steady bright point(s) marked. Check each one with your own eyes: " +
-            "invisible to the eye but bright on screen means infrared." to false
+            "invisible to the eye but bright on screen means infrared. Blue circles: pink-violet tint, " +
+            "typical of infrared. Amber circles: plain white point." to false
     }
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-    )
+    if (warn) {
+        WarningText(text)
+    } else {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
 }

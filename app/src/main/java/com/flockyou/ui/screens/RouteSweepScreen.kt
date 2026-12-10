@@ -18,7 +18,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -29,7 +36,13 @@ import com.flockyou.export.sweep.RouteSweepGenerator
 import com.flockyou.export.sweep.RouteSweepReport
 import com.flockyou.export.sweep.SweepReportRenderer
 import com.flockyou.ui.components.CustomDateRangePicker
-import com.flockyou.ui.components.toColor
+import com.flockyou.ui.components.EmptyStateView
+import com.flockyou.ui.components.FindingCard
+import com.flockyou.ui.components.LoadingState
+import com.flockyou.ui.components.ProtocolChip
+import com.flockyou.ui.components.SectionHeader
+import com.flockyou.ui.components.ThreatBadge
+import com.flockyou.ui.theme.FlockTheme
 import java.text.DateFormat
 import java.util.Date
 
@@ -86,10 +99,10 @@ fun RouteSweepScreen(
                 },
                 actions = {
                     IconButton(onClick = viewModel::refresh) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh sweep")
                     }
                     IconButton(onClick = onNavigateToEvidenceBundle) {
-                        Icon(Icons.Default.EnhancedEncryption, contentDescription = "Evidence bundle")
+                        Icon(Icons.Default.EnhancedEncryption, contentDescription = "Open evidence bundle")
                     }
                 }
             )
@@ -97,13 +110,13 @@ fun RouteSweepScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
         ) {
             item {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
                 ) {
                     SweepWindowChoice.values().forEach { choice ->
                         FilterChip(
@@ -120,9 +133,7 @@ fun RouteSweepScreen(
             val report = uiState.report
             if (uiState.loading || report == null) {
                 item {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
+                    LoadingState(message = "Building the sweep…")
                 }
                 return@LazyColumn
             }
@@ -132,10 +143,11 @@ fun RouteSweepScreen(
 
             if (report.isEmpty) {
                 item {
-                    Text(
-                        "No detections in this window.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    EmptyStateView(
+                        icon = Icons.Default.Route,
+                        title = "No detections in this window",
+                        message = "Nothing was detected between these times. Pick a longer window above, " +
+                            "or check that scanning was running."
                     )
                 }
             } else {
@@ -147,9 +159,11 @@ fun RouteSweepScreen(
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         } else {
+                            // Fixed height: a drawing with no text in it, so it does not need to grow with font scale
                             RouteSweepTrace(report, Modifier.fillMaxWidth().height(240.dp))
                             Text(
                                 "North is up. Points joined in time order; this is not a GPS track. " +
+                                    "Dot colour is the threat level (see \"By threat level\" below). " +
                                     "Squares mark possible followers.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -166,7 +180,10 @@ fun RouteSweepScreen(
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         } else {
-                            report.followers.forEach { FollowerRow(it) }
+                            report.followers.forEachIndexed { index, follower ->
+                                if (index > 0) Divider(color = MaterialTheme.colorScheme.outlineVariant)
+                                FollowerRow(follower)
+                            }
                         }
                     }
                 }
@@ -174,21 +191,25 @@ fun RouteSweepScreen(
                 item {
                     SweepSection("By threat level") {
                         report.countsByThreatLevel.forEach { (level, count) ->
-                            CountRow(level.displayName, count, level.toColor())
+                            CountRow(count, "${level.displayName}: $count") {
+                                ThreatBadge(threatLevel = level, compact = true)
+                            }
                         }
                     }
                 }
                 item {
                     SweepSection("By protocol") {
                         report.countsByProtocol.forEach { (protocol, count) ->
-                            CountRow(protocol.displayName, count, MaterialTheme.colorScheme.primary)
+                            CountRow(count, "${protocol.displayName}: $count") {
+                                ProtocolChip(protocol = protocol)
+                            }
                         }
                     }
                 }
 
                 if (report.topThreats.isNotEmpty()) {
                     item {
-                        Text("Top threats", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        SectionHeader(title = "Top threats")
                     }
                     items(report.topThreats, key = { it.id }) { ThreatRow(it) }
                 }
@@ -263,66 +284,102 @@ private fun WindowHeader(report: RouteSweepReport, uiState: RouteSweepUiState) {
 
 @Composable
 private fun SummaryCard(report: RouteSweepReport) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                SummaryStat("Detections", report.totalCount.toString())
-                SummaryStat("New", report.newCount.toString())
-                SummaryStat("Seen before", report.previouslySeenCount.toString())
+    Card(Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
+        Column(
+            Modifier.padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+        ) {
+            // Equal thirds (not a fixed minimum width) so the labels wrap instead of overflowing at large font scales
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+                SummaryStat("Detections", report.totalCount.toString(), Modifier.weight(1f))
+                SummaryStat("New", report.newCount.toString(), Modifier.weight(1f))
+                SummaryStat("Seen before", report.previouslySeenCount.toString(), Modifier.weight(1f))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                SummaryStat("Followers", report.followers.size.toString())
-                SummaryStat("Located", report.locatedCount.toString())
-                SummaryStat("Trace", SweepReportRenderer.formatDistance(report.pathLengthMeters))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+                SummaryStat("Possible followers", report.followers.size.toString(), Modifier.weight(1f))
+                SummaryStat("With location", report.locatedCount.toString(), Modifier.weight(1f))
+                SummaryStat(
+                    "Trace length",
+                    SweepReportRenderer.formatDistance(report.pathLengthMeters),
+                    Modifier.weight(1f)
+                )
             }
         }
     }
 }
 
 @Composable
-private fun SummaryStat(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(min = 88.dp)) {
-        Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun SummaryStat(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.clearAndSetSemantics { contentDescription = "$label: $value" }
+    ) {
+        Text(
+            value,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
     }
 }
 
 @Composable
 private fun SweepSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    Card(Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
+        Column(
+            Modifier.padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() }
+            )
             content()
         }
     }
 }
 
+/** One "what: how many" line. [label] is the badge or chip that names the thing (colour + glyph + word). */
 @Composable
-private fun CountRow(label: String, count: Int, color: androidx.compose.ui.graphics.Color) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Surface(color = color, shape = MaterialTheme.shapes.small, modifier = Modifier.size(12.dp)) {}
-        Spacer(Modifier.width(8.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+private fun CountRow(count: Int, description: String, label: @Composable () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clearAndSetSemantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        label()
+        Spacer(Modifier.weight(1f))
         Text(count.toString(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
     }
 }
 
 @Composable
 private fun FollowerRow(follower: FollowerFinding) {
-    Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Surface(color = follower.threatLevel.toColor(), shape = MaterialTheme.shapes.small, modifier = Modifier.size(12.dp)) {}
-            Spacer(Modifier.width(8.dp))
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
             Text(
                 follower.label,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+            ThreatBadge(threatLevel = follower.threatLevel, compact = true)
         }
         Text(
-            "${follower.deviceType.displayName} · ${follower.protocol.displayName} · ${follower.threatLevel.displayName}",
+            "${follower.deviceType.displayName} · ${follower.protocol.displayName}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -342,30 +399,13 @@ private fun FollowerRow(follower: FollowerFinding) {
 
 @Composable
 private fun ThreatRow(detection: Detection) {
-    Card(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(color = detection.threatLevel.toColor(), shape = MaterialTheme.shapes.small, modifier = Modifier.size(12.dp)) {}
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    RouteSweepGenerator.labelOf(detection),
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    "${detection.deviceType.displayName} · ${detection.protocol.displayName} · seen ${detection.seenCount}x",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Text(
-                "${detection.threatLevel.displayName} ${detection.threatScore}",
-                style = MaterialTheme.typography.labelLarge,
-                color = detection.threatLevel.toColor()
-            )
-        }
-    }
+    FindingCard(
+        threatLevel = detection.threatLevel,
+        title = RouteSweepGenerator.labelOf(detection),
+        subtitle = "${detection.deviceType.displayName} · ${detection.protocol.displayName} · " +
+            "seen ${detection.seenCount}x",
+        meta = "Score ${detection.threatScore}/100"
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -385,7 +425,7 @@ private fun ExportCard(
         Text("Location in exports", style = MaterialTheme.typography.labelLarge)
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
             LocationPrecision.values().forEach { precision ->
                 FilterChip(
@@ -402,10 +442,26 @@ private fun ExportCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        // Saving and sharing are disabled while a file is being written; say so instead of only greying out
+        if (uiState.exporting) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
+            ) {
+                Text(
+                    "Preparing the export…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        }
         SweepExportFormat.values().forEach { format ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(format.label, style = MaterialTheme.typography.bodyLarge)
+                    Text(format.label, style = MaterialTheme.typography.titleSmall)
                     Text(
                         format.description,
                         style = MaterialTheme.typography.bodySmall,
