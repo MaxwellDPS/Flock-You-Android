@@ -87,6 +87,8 @@ enum class WifiPattern(val displayName: String, val description: String, val def
     DRONE_CIRCLING("Drone Circling (WiFi Remote ID)", "Alert when a Remote ID drone orbits your position. Needs this phone's location; WiFi positions arrive too rarely for this on builds without system privileges", true),
     DRONE_FOLLOWING("Drone Following (WiFi Remote ID)", "Alert when a Remote ID drone stays with you while you move. Needs this phone's location", true),
     DRONE_REMOTE_ID_NAN("Drone Remote ID (WiFi Aware)", "Remote ID over WiFi Aware (NAN). Off by default: listening requires this phone to join the local WiFi Aware cluster, which makes it transmit discovery frames", false),
+    CHANNEL_RESERVATION_FLOOD("WiFi Channel Jamming (RTS/CTS)", "A flood of RTS/CTS frames that keeps a WiFi channel reserved so nothing else can transmit. Needs raw-frame capture (monitor mode)", true),
+    PROBE_REQUEST_MATCH("Devices Looking for Surveillance Networks", "A nearby device asks by name for a network matching a police, forensics or camera signature: it has used such a network before. Needs raw-frame capture (monitor mode). Other devices' probe requests are not stored", true),
     GENERIC_SUSPECT("Generic Suspicious", "Other suspicious WiFi patterns", false)
 }
 

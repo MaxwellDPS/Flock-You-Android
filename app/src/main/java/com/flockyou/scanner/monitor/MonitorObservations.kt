@@ -9,7 +9,12 @@ data class MonitorAccessPoint(
     /** Strongest reading in the window; null when the radio reported none. */
     val signalDbm: Int?,
     val capabilities: String,
-    val hidden: Boolean
+    val hidden: Boolean,
+    /**
+     * The beacons of this network hide its name; [ssid] was learned from a probe response or
+     * an association request (possibly in an earlier window, see [RawFrameCollector]).
+     */
+    val nameRevealed: Boolean = false
 )
 
 /** A station (anything that is not an access point) heard transmitting in one window. */
@@ -48,7 +53,9 @@ data class MonitorBatch(
     val stations: List<MonitorStation>,
     val deauthBursts: List<MonitorDeauthBurst>,
     /** Frequencies frames were received on, for the "channels covered" status line. */
-    val frequenciesMhz: Set<Int>
+    val frequenciesMhz: Set<Int>,
+    /** Input of the raw-frame detectors (karma, beacon conflicts, RTS/CTS flood, Remote ID). */
+    val rawFrames: RawFrameWindow = RawFrameWindow.EMPTY
 )
 
 /**
@@ -94,6 +101,7 @@ class MonitorFrameAggregator(private val startMs: Long = 0L) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?) =
             size > MAX_KNOWN_BSSIDS
     }
+    private val rawFrames = RawFrameCollector()
     private var windowStart = startMs
     private var parsed = 0
     private var dropped = 0
@@ -113,6 +121,7 @@ class MonitorFrameAggregator(private val startMs: Long = 0L) {
     }
 
     internal fun onFrame(frame: Dot11Frame, frequencyMhz: Int?, signalDbm: Int?) {
+        rawFrames.onFrame(frame, frequencyMhz, signalDbm)
         when (frame.kind) {
             Dot11Frame.Kind.BEACON, Dot11Frame.Kind.PROBE_RESPONSE -> {
                 val bssid = frame.bssid ?: return
@@ -189,7 +198,13 @@ class MonitorFrameAggregator(private val startMs: Long = 0L) {
             framesParsed = parsed,
             framesDropped = dropped,
             accessPoints = accessPoints.map { (bssid, e) ->
-                MonitorAccessPoint(bssid, e.ssid, e.frequency, e.signal, e.capabilities, e.ssid.isEmpty())
+                // A hidden network keeps the name it was once heard answering with
+                val revealed = rawFrames.revealedName(bssid)
+                val ssid = e.ssid.ifEmpty { revealed.orEmpty() }
+                MonitorAccessPoint(
+                    bssid, ssid, e.frequency, e.signal, e.capabilities, ssid.isEmpty(),
+                    nameRevealed = revealed != null && revealed == ssid
+                )
             },
             stations = stations.map { (mac, e) ->
                 MonitorStation(
@@ -200,7 +215,8 @@ class MonitorFrameAggregator(private val startMs: Long = 0L) {
             deauthBursts = deauths.map { (bssid, e) ->
                 MonitorDeauthBurst(bssid, e.frames, e.broadcast, e.targets.toSet(), e.reasons.toSet(), e.signal)
             },
-            frequenciesMhz = frequencies.toSet()
+            frequenciesMhz = frequencies.toSet(),
+            rawFrames = rawFrames.drain()
         )
         accessPoints.clear()
         stations.clear()

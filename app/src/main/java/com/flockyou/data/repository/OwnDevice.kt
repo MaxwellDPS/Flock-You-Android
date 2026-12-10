@@ -109,6 +109,7 @@ object OwnDeviceMatcher {
         DetectionMethod.WIFI_FOLLOWING,
         DetectionMethod.WIFI_SURVEILLANCE_VAN,
         DetectionMethod.WIFI_KARMA_ATTACK,
+        DetectionMethod.WIFI_CHANNEL_RESERVATION_FLOOD,
         // Joined-network findings are about what happens on a network, typically the user's own
         DetectionMethod.WIFI_NETWORK_MITM,
         DetectionMethod.WIFI_GATEWAY_CHANGE,

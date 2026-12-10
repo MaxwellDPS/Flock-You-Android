@@ -1,0 +1,207 @@
+package com.flockyou.service
+
+import com.flockyou.capture.CaptureContexts
+import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionMethod
+import com.flockyou.data.model.DetectionProtocol
+import com.flockyou.data.model.DeviceType
+import com.flockyou.data.model.MatchedPatterns
+import com.flockyou.data.model.ThreatLevel
+import com.flockyou.detection.config.DetectionConstants
+import com.flockyou.scanner.monitor.BeaconInconsistency
+import com.flockyou.scanner.monitor.ChannelReservationFlood
+import com.flockyou.scanner.monitor.KarmaResponder
+import com.flockyou.scanner.monitor.ProbeRequestMatch
+import com.flockyou.util.CopyText
+
+/**
+ * Wording and scoring of the raw-frame findings (`scanner/monitor/RawFrameDetectors`), kept
+ * apart from [processRawFrameFindings] so it is unit tested without a service
+ * (`WifiRawFrameReportsTest`).
+ *
+ * Karma responders and beacon inconsistencies become WiFi anomalies and take the path every
+ * other rogue-AP finding takes. The channel flood and the probe-request match are not about
+ * one access point, so they are built as detections here and stored by `handleDetection`.
+ *
+ * Lines carry no commas: the anomaly path joins contributing factors with ", ".
+ */
+internal object WifiRawFrameReports {
+
+    /** Last pattern line of every raw-frame finding. */
+    const val RAW_FRAME_SOURCE_LINE = "Seen directly in raw WiFi frames"
+
+    /**
+     * Row identity of a channel flood ("rts-cts-flood:2437") and of a probed network name
+     * ("probe-for:<name>"). Neither has a device address of its own: the flood's addresses are
+     * forged, and the asking device's address is deliberately not stored. A stable key lets a
+     * re-sighting refresh the row instead of adding one. The probed name is not put in the
+     * SSID column, where it would merge with the row of a real network of that name.
+     */
+    const val FLOOD_ROW_PREFIX = "rts-cts-flood:"
+    const val PROBE_ROW_PREFIX = "probe-for:"
+
+    /** Names listed in a karma report; the rest are counted. */
+    private const val MAX_LISTED_SSIDS = 5
+
+    /** A signature this strong (police, forensics equipment) makes the client worth a LOW row instead of INFO. */
+    private const val PROBE_LOW_PATTERN_SCORE = 85
+    private const val PROBE_LOW_SCORE = 35
+    private const val PROBE_INFO_SCORE = 20
+    private const val FLOOD_MEDIUM_SCORE = 60
+    private const val FLOOD_HIGH_SCORE = 80
+
+    /** An anomaly ready for `RogueWifiMonitor.reportAnomaly`. */
+    data class Anomaly(
+        val type: RogueWifiMonitor.WifiAnomalyType,
+        val description: String,
+        val technicalDetails: String,
+        val ssid: String?,
+        val bssid: String,
+        val rssi: Int?,
+        val confidence: RogueWifiMonitor.AnomalyConfidence,
+        val factors: List<String>,
+        val cooldownKey: String
+    )
+
+    fun karma(responder: KarmaResponder): Anomaly {
+        val names = CopyText.count(responder.ssids.size, "different network name")
+        val listed = responder.ssids.take(MAX_LISTED_SSIDS).joinToString(" / ") { "\"$it\"" }
+        val more = responder.ssids.size - MAX_LISTED_SSIDS
+        val seconds = DetectionConstants.Wifi.KARMA_WINDOW_MS / 1000
+        return Anomaly(
+            type = RogueWifiMonitor.WifiAnomalyType.KARMA_ATTACK,
+            description = "One access point is answering for $names",
+            technicalDetails = "BSSID ${responder.bssid} sent probe responses for $names within $seconds " +
+                "seconds. An access point answers only for its own network. One that answers for whatever " +
+                "a phone asks for (a WiFi Pineapple or similar) is trying to get phones to join it as a " +
+                "network they already trust.",
+            // No SSID: none of the names is this device's own network
+            ssid = null,
+            bssid = responder.bssid,
+            rssi = responder.signalDbm,
+            confidence = if (responder.high) RogueWifiMonitor.AnomalyConfidence.HIGH else RogueWifiMonitor.AnomalyConfidence.MEDIUM,
+            factors = buildList {
+                add("Probe responses for $names from one address within $seconds seconds")
+                add("Names answered for: $listed" + if (more > 0) " and $more more" else "")
+                add(RAW_FRAME_SOURCE_LINE)
+            },
+            cooldownKey = responder.bssid
+        )
+    }
+
+    fun inconsistency(finding: BeaconInconsistency): Anomaly {
+        val seconds = DetectionConstants.Wifi.BEACON_CONFLICT_WINDOW_MS / 1000
+        val network = finding.ssid?.let { "\"$it\"" } ?: "a nearby network"
+        val description: String
+        val details: String
+        val factor: String
+        val confidence: RogueWifiMonitor.AnomalyConfidence
+        when (finding.kind) {
+            BeaconInconsistency.Kind.SECURITY -> {
+                description = "Access point for $network is advertised both with and without encryption"
+                details = "BSSID ${finding.bssid} was heard announcing an encrypted network and an open one, " +
+                    "each more than once within $seconds seconds. One radio has one security setting: a " +
+                    "second transmitter is using this access point's address, which is how an open copy " +
+                    "of a protected network is offered to its clients."
+                factor = "Same address advertised as open and as encrypted at overlapping times"
+                confidence = RogueWifiMonitor.AnomalyConfidence.HIGH
+            }
+            BeaconInconsistency.Kind.SSID -> {
+                val other = finding.otherSsid?.let { "\"$it\"" } ?: "another name"
+                description = "One access point address is advertising $network and $other"
+                details = "BSSID ${finding.bssid} was heard under both names, each more than once within " +
+                    "$seconds seconds. An access point with several networks gives each its own address, " +
+                    "and a renamed network stops using the old name."
+                factor = "Same address advertising two network names at overlapping times"
+                confidence = RogueWifiMonitor.AnomalyConfidence.MEDIUM
+            }
+            BeaconInconsistency.Kind.CHANNEL -> {
+                val channels = finding.channels.joinToString(" and ")
+                description = "Access point for $network is on two channels at once"
+                details = "BSSID ${finding.bssid} announced $network on 2.4 GHz channels $channels, each more " +
+                    "than once within $seconds seconds. A channel switch leaves the old channel; two " +
+                    "channels at the same time means two transmitters share the address. A repeater set " +
+                    "to copy its access point's address looks the same."
+                factor = "Same address and name on channels $channels at overlapping times"
+                confidence = RogueWifiMonitor.AnomalyConfidence.MEDIUM
+            }
+        }
+        return Anomaly(
+            type = RogueWifiMonitor.WifiAnomalyType.EVIL_TWIN,
+            description = description,
+            technicalDetails = details,
+            ssid = finding.ssid,
+            bssid = finding.bssid,
+            rssi = finding.signalDbm,
+            confidence = confidence,
+            factors = listOf(factor, RAW_FRAME_SOURCE_LINE),
+            // Per address and kind (the default evil-twin key is the SSID): one finding must
+            // not silence another access point's, or another kind for the same one
+            cooldownKey = "${finding.bssid}/${finding.kind.name}"
+        )
+    }
+
+    fun floodDetection(flood: ChannelReservationFlood, latitude: Double?, longitude: Double?, now: Long): Detection {
+        val channel = flood.frequencyMhz.takeIf { it > 0 }?.let { CaptureContexts.frequencyToChannel(it) }?.takeIf { it > 0 }
+        val where = if (channel != null) "WiFi channel $channel" else "a WiFi channel"
+        val windowSeconds = DetectionConstants.Wifi.RESERVATION_WINDOW_MS / 1000
+        val longMs = DetectionConstants.Wifi.RESERVATION_LONG_DURATION_MICROS / 1000
+        val silence = if (flood.reservedMs >= 1000) {
+            "about ${CopyText.count(flood.reservedMs / 1000, "second")}"
+        } else "${flood.reservedMs} ms"
+        val lines = listOf(
+            "${CopyText.count(flood.frames, "RTS/CTS frame")} each reserving the channel for $longMs ms or more within $windowSeconds seconds",
+            "Together they told every device in range to stay silent for $silence",
+            "Nothing else can transmit on $where while this continues: WiFi stops working without any radio noise",
+            RAW_FRAME_SOURCE_LINE
+        )
+        val level = if (flood.high) ThreatLevel.HIGH else ThreatLevel.MEDIUM
+        return Detection(
+            timestamp = now,
+            protocol = DetectionProtocol.WIFI,
+            detectionMethod = DetectionMethod.WIFI_CHANNEL_RESERVATION_FLOOD,
+            deviceType = DeviceType.RF_JAMMER,
+            deviceName = "WiFi channel jamming" + if (channel != null) " (channel $channel)" else "",
+            macAddress = FLOOD_ROW_PREFIX + flood.frequencyMhz,
+            ssid = null,
+            rssi = WifiRssi.storedValue(flood.signalDbm),
+            signalStrength = WifiRssi.signalStrength(flood.signalDbm),
+            latitude = latitude,
+            longitude = longitude,
+            threatLevel = level,
+            threatScore = if (flood.high) FLOOD_HIGH_SCORE else FLOOD_MEDIUM_SCORE,
+            matchedPatterns = MatchedPatterns.toJson(lines),
+            lastSeenTimestamp = now
+        )
+    }
+
+    fun probeDetection(match: ProbeRequestMatch, latitude: Double?, longitude: Double?, now: Long): Detection {
+        val lines = listOf(
+            "A nearby device asked for this network by name. It is a client that has joined such a network before - not the network itself",
+            "Network name matches: ${match.pattern.description}",
+            "${CopyText.count(match.devices, "device")} asked for it in the last capture window",
+            "The address of the asking device is not stored",
+            RAW_FRAME_SOURCE_LINE
+        )
+        val low = match.pattern.threatScore >= PROBE_LOW_PATTERN_SCORE
+        return Detection(
+            timestamp = now,
+            protocol = DetectionProtocol.WIFI,
+            detectionMethod = DetectionMethod.WIFI_PROBE_REQUEST_MATCH,
+            // Not the matched signature's type: this row is a client, not that equipment
+            deviceType = DeviceType.UNKNOWN_SURVEILLANCE,
+            deviceName = "Device looking for \"${match.ssid}\"",
+            macAddress = PROBE_ROW_PREFIX + match.ssid,
+            ssid = null,
+            rssi = WifiRssi.storedValue(match.signalDbm),
+            signalStrength = WifiRssi.signalStrength(match.signalDbm),
+            latitude = latitude,
+            longitude = longitude,
+            threatLevel = if (low) ThreatLevel.LOW else ThreatLevel.INFO,
+            threatScore = if (low) PROBE_LOW_SCORE else PROBE_INFO_SCORE,
+            manufacturer = null,
+            matchedPatterns = MatchedPatterns.toJson(lines),
+            lastSeenTimestamp = now
+        )
+    }
+}

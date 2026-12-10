@@ -385,6 +385,7 @@ class DetectionBatcher @Inject constructor() {
             DetectionMethod.WIFI_ROGUE_AP, DetectionMethod.WIFI_SIGNAL_ANOMALY,
             DetectionMethod.WIFI_FOLLOWING, DetectionMethod.WIFI_SURVEILLANCE_VAN,
             DetectionMethod.WIFI_KARMA_ATTACK,
+            DetectionMethod.WIFI_CHANNEL_RESERVATION_FLOOD, DetectionMethod.WIFI_PROBE_REQUEST_MATCH,
             DetectionMethod.WIFI_NETWORK_MITM, DetectionMethod.WIFI_GATEWAY_CHANGE,
             DetectionMethod.WIFI_DNS_TAMPERING, DetectionMethod.WIFI_SECURITY_DOWNGRADE,
             DetectionMethod.WIFI_LINK_STATE_ANOMALY -> "WIFI"
