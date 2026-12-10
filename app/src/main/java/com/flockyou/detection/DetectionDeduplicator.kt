@@ -161,6 +161,10 @@ class DetectionDeduplicator @Inject constructor() {
             if (macMatch != null) return macMatch
         }
 
+        // A BLE sighting with an address is never merged into another address's row by the
+        // fuzzy levels below (BleIdentityPolicy): they cannot tell two units of a model apart.
+        if (com.flockyou.detection.framework.BleIdentityPolicy.requiresExactAddressMatch(detection)) return null
+
         // Strategy 2: Service UUID match (for BLE devices with randomized MACs)
         if (!dedupeKey.serviceUuids.isNullOrBlank() && detection.protocol == DetectionProtocol.BLUETOOTH_LE) {
             val uuidMatch = findServiceUuidMatch(detection, existing)

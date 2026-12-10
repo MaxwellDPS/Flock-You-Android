@@ -11,6 +11,13 @@ import com.flockyou.data.model.DetectionProtocol
  */
 internal object SignalLabels {
 
+    /**
+     * True when [Detection.rssi] is an RF RSSI that was actually measured (not 0 / unknown),
+     * so it may be read as distance. See [com.flockyou.data.model.isMeasuredRssi].
+     */
+    fun isMeasuredRfRssi(detection: Detection): Boolean =
+        isRfRssi(detection.protocol) && com.flockyou.data.model.isMeasuredRssi(detection.rssi)
+
     /** True when [Detection.rssi] is an RF received signal strength in dBm. */
     fun isRfRssi(protocol: DetectionProtocol): Boolean = when (protocol) {
         DetectionProtocol.BLUETOOTH_LE, DetectionProtocol.WIFI, DetectionProtocol.CELLULAR -> true
@@ -57,7 +64,7 @@ internal object SignalLabels {
 
     /** "Very strong signal ... close proximity", only where the value is RF RSSI. */
     fun proximityIndicator(detection: Detection): String? =
-        if (isRfRssi(detection.protocol) && detection.rssi > -50) {
+        if (isMeasuredRfRssi(detection) && detection.rssi > -50) {
             "Very strong signal (${detection.rssi} dBm) indicates close proximity"
         } else {
             null

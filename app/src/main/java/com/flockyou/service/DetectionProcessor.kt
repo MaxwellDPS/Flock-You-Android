@@ -98,7 +98,11 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         // Apply privacy settings (strip location if disabled)
         // A live Flock / ALPR detection at a mapped camera location is annotated and its
         // score raised (KnownCameraHooks.kt); everything else passes through unchanged.
-        val privacyAwareDetection = applyPrivacySettings(corroborateWithKnownCameras(detection))
+        // Level and score agree before anything stores, alerts or broadcasts it
+        // (ThreatScoring.reconcile: the level is authoritative, the score is kept in its band).
+        val privacyAwareDetection = com.flockyou.detection.ThreatScoring.reconcile(
+            applyPrivacySettings(corroborateWithKnownCameras(detection))
+        )
 
         // Run quick false positive check before storage. Its score gates alerting, but it is
         // a pre-filter, not the stored analysis: analyzedAt means "an analysis result was
@@ -139,9 +143,12 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         // detections but must not alert, trigger automations or feed the following/correlation
         // history, which would mix recorded devices into the live picture.
         val isTestData = com.flockyou.data.repository.DetectionUpsertPolicy.isTestMode(detection)
+        // Tracker / following detection of a device the user marked as theirs (exact address,
+        // OwnDeviceTrackingGate.kt): stored and shown, but no alert and no following card.
+        val ownTracked = isOwnTrackedDevice(stored)
         // Every real sighting feeds the per-device history used for following detection
         if (upsert.outcome != UpsertResult.Outcome.THROTTLED && !isTestData) {
-            crossDomainAnalyzer.recordSighting(stored, detectionWithFp)
+            crossDomainAnalyzer.recordSighting(stored, detectionWithFp, isOwnDevice = ownTracked)
         }
         // Assess before learning from this sighting, so a device's first appearance at a
         // mature place is still "new" for its own alert.
@@ -193,6 +200,8 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
             val fpScore = detectionWithFp.fpScore
             if (isTestData) {
                 Log.d(TAG, "Test/replay detection stored without alert: ${detectionWithFp.deviceType}")
+            } else if (ownTracked) {
+                Log.i(TAG, "Own device, tracking alert not raised: ${stored.deviceType} ${stored.macAddress}")
             } else if (fpScore == null || fpScore < com.flockyou.ai.FalsePositiveAnalyzer.HIGH_CONFIDENCE_FP_THRESHOLD) {
                 // Widget / tiles: counted whether or not a notification is allowed
                 com.flockyou.surface.SurfaceUpdater.onDetection(this, stored)
@@ -200,7 +209,13 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
                 // Per-device-type alert overrides are applied inside alertUser().
                 // A detection that is baseline at the current place may be silenced or not
                 // notified, per the user's setting (never CRITICAL, cellular, forensics, ...).
-                alertUser(stored, isOwnDevice = isOwnDeviceForAlerting(stored), baseline = baseline)
+                alertUser(
+                    stored,
+                    isOwnDevice = isOwnDeviceForAlerting(stored),
+                    baseline = baseline,
+                    // The quick check of THIS sighting (the stored row's fpScore may be older)
+                    fpScore = fpScore
+                )
             } else {
                 Log.i(TAG, "Alert suppressed due to high FP confidence: ${detectionWithFp.deviceType} - " +
                         "${detectionWithFp.macAddress ?: detectionWithFp.ssid} " +
@@ -277,7 +292,7 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
     // come through here. They must honour the same privacy rules as handleDetection():
     // strip location when the user disabled location storage, and never touch the database in
     // ephemeral mode. Previously this wrote straight to the encrypted database.
-    val privacyAware = applyPrivacySettings(detection)
+    val privacyAware = com.flockyou.detection.ThreatScoring.reconcile(applyPrivacySettings(detection))
     // Widget / tiles (memory only, so this is safe in ephemeral mode too)
     com.flockyou.surface.SurfaceUpdater.onDetection(this, privacyAware)
     // Place profiles learn recurring sources (e.g. an ultrasonic carrier) from these too
@@ -319,6 +334,30 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
     }
 }
 
+/**
+ * A subsystem detection (rogue WiFi, ...) found an already stored row for the same finding:
+ * record the re-sighting so last seen, the seen count and refreshed patterns follow it.
+ * Previously such a re-sighting was dropped, leaving "First Seen = Last Seen" and seen count 1
+ * on a network reported as following the user at many places.
+ */
+internal suspend fun ScanningService.recordSubsystemResighting(existing: Detection, incoming: Detection) {
+    val privacyAware = applyPrivacySettings(incoming)
+    try {
+        val updated = if (useEphemeralStorage) {
+            ephemeralRepository.recordResighting(existing, privacyAware).also { broadcastEphemeralDetections() }
+        } else {
+            repository.recordResighting(existing, privacyAware)
+        }
+        ScanningServiceState.lastDetection.value = updated
+        broadcastLastDetection()
+        broadcastDetectionRefresh()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not record re-sighting of ${existing.id}: ${e.message}")
+    }
+}
+
 // ==================== User Alerts ====================
 
 /**
@@ -331,10 +370,15 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
  *   caller did not (subsystem detections). See [com.flockyou.baseline.PlaceBaselinePolicy].
  */
 internal fun ScanningService.alertUser(
-    detection: Detection,
+    alerted: Detection,
     isOwnDevice: Boolean = false,
-    baseline: com.flockyou.baseline.BaselineAssessment? = null
+    baseline: com.flockyou.baseline.BaselineAssessment? = null,
+    // The app's own false-positive estimate at alert time (quick rule-based check); null when
+    // none was made. Used by AlertPrecisionPolicy only.
+    fpScore: Float? = alerted.fpScore
 ) {
+    // Same level/score rule as storage, so a broadcast never carries a contradicting score
+    val detection = com.flockyou.detection.ThreatScoring.reconcile(alerted)
     val notifSettings = currentNotificationSettings
     val placeBaseline = baseline ?: assessPlaceBaseline(detection)
 
@@ -344,7 +388,7 @@ internal fun ScanningService.alertUser(
     // All notification settings (master switch, per-level toggles, per-device-type overrides,
     // own devices, Do Not Disturb, quiet hours, emergency popup rules) are evaluated in one
     // pure function. The detection itself is always stored and shown in the app regardless.
-    val decision = com.flockyou.data.AlertPolicy.decide(
+    val policyDecision = com.flockyou.data.AlertPolicy.decide(
         settings = notifSettings,
         threatLevel = detection.threatLevel,
         deviceTypeName = detection.deviceType.name,
@@ -354,6 +398,13 @@ internal fun ScanningService.alertUser(
         dndActive = isDoNotDisturbActive(),
         canShowPopup = Settings.canDrawOverlays(this),
         baselineEffect = placeBaselineAlertEffect(detection, placeBaseline)
+    )
+    // Alert precision (AlertPrecisionPolicy): low-impact infrastructure matches and matches the
+    // app itself rates as likely false positives are posted quietly instead of as a heads-up.
+    // Never affects CRITICAL, behavioural, cellular/GNSS/RF/ultrasonic or high-impact types.
+    val decision = AlertPrecisionPolicy.apply(
+        policyDecision,
+        AlertPrecisionPolicy.assess(detection, fpScore)
     )
 
     if (!decision.notify) {

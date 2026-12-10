@@ -1,0 +1,128 @@
+package com.flockyou.detection.handler
+
+import android.content.Context
+import android.util.Log
+import com.flockyou.data.model.DeviceType
+import com.flockyou.data.model.SignalStrength
+import com.flockyou.data.model.ThreatLevel
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * Test drive items 1 and 5 in the WiFi handler: unknown RSSI, fleet-router OUI alone, toll
+ * brand name alone. Fixture values are made up; the fleet prefix is a Cradlepoint OUI from the
+ * identity tables.
+ */
+class WifiHandlerPrecisionTest {
+
+    private lateinit var handler: WifiDetectionHandler
+
+    @Before
+    fun setUp() {
+        mockkStatic(Log::class)
+        every { Log.v(any(), any()) } returns 0
+        every { Log.d(any(), any()) } returns 0
+        every { Log.i(any(), any()) } returns 0
+        every { Log.w(any(), any<String>()) } returns 0
+        every { Log.e(any(), any()) } returns 0
+        every { Log.e(any(), any(), any()) } returns 0
+        handler = WifiDetectionHandler(mockk<Context>(relaxed = true))
+        // Every call is a fresh sighting
+        handler.updateConfig(WifiDetectionHandler.WifiHandlerConfig(rateLimitMs = 0L))
+    }
+
+    @After
+    fun tearDown() {
+        unmockkStatic(Log::class)
+    }
+
+    private fun context(
+        ssid: String,
+        bssid: String,
+        rssi: Int = -70,
+        lat: Double? = 32.70,
+        lon: Double? = -117.10
+    ) = WifiDetectionContext(
+        ssid = ssid,
+        bssid = bssid,
+        rssi = rssi,
+        frequency = 2437,
+        channel = 6,
+        capabilities = "[WPA2-PSK-CCMP][ESS]",
+        isHidden = ssid.isEmpty(),
+        latitude = lat,
+        longitude = lon
+    )
+
+    // ==================== Fleet vehicle ====================
+
+    @Test
+    fun `fleet router OUI alone with hidden SSID is recorded LOW instead of HIGH 85`() {
+        val detection = handler.handlePatternMatching(context("", "00:30:44:5A:6B:7C"))!!.detection
+        assertEquals(DeviceType.FLEET_VEHICLE, detection.deviceType)
+        assertEquals(40, detection.threatScore)
+        assertEquals(ThreatLevel.LOW, detection.threatLevel)
+        assertTrue(detection.matchedPatterns!!.contains("Vendor only"))
+    }
+
+    @Test
+    fun `fleet router that travels with the user keeps HIGH 85`() {
+        val bssid = "00:30:44:5A:6B:7C"
+        handler.handlePatternMatching(context("", bssid, lat = 32.7000))
+        handler.handlePatternMatching(context("", bssid, lat = 32.7060))
+        val detection = handler.handlePatternMatching(context("", bssid, lat = 32.7120))!!.detection
+        assertEquals(85, detection.threatScore)
+        assertEquals(ThreatLevel.HIGH, detection.threatLevel)
+    }
+
+    @Test
+    fun `fleet router OUI with a vehicle style SSID keeps HIGH 85`() {
+        val detection = handler.handlePatternMatching(context("unit27", "00:30:44:5A:6B:7C"))!!.detection
+        assertEquals(DeviceType.FLEET_VEHICLE, detection.deviceType)
+        assertEquals(85, detection.threatScore)
+        assertEquals(ThreatLevel.HIGH, detection.threatLevel)
+    }
+
+    // ==================== Toll reader ====================
+
+    @Test
+    fun `toll brand name alone is recorded LOW`() {
+        val detection = handler.handlePatternMatching(context("FasTraK", "C8:3A:10:00:00:01", rssi = -88))!!.detection
+        assertEquals(DeviceType.TOLL_READER, detection.deviceType)
+        assertEquals(30, detection.threatScore)
+        assertEquals(ThreatLevel.LOW, detection.threatLevel)
+    }
+
+    @Test
+    fun `toll equipment network keeps MEDIUM 50`() {
+        for (ssid in listOf("toll_gantry_04", "FasTrak-Plaza-2", "EZPass_Lane3", "toll-reader-9")) {
+            val detection = handler.handlePatternMatching(context(ssid, "C8:3A:10:00:00:02"))!!.detection
+            assertEquals(ssid, DeviceType.TOLL_READER, detection.deviceType)
+            assertEquals(ssid, 50, detection.threatScore)
+            assertEquals(ssid, ThreatLevel.MEDIUM, detection.threatLevel)
+        }
+    }
+
+    // ==================== Unknown RSSI ====================
+
+    @Test
+    fun `scan result with RSSI 0 is stored as unknown signal, not Excellent`() {
+        val detection = handler.handlePatternMatching(context("toll_gantry_04", "C8:3A:10:00:00:03", rssi = 0))!!.detection
+        assertEquals(SignalStrength.UNKNOWN, detection.signalStrength)
+        assertEquals(0, detection.rssi)
+    }
+
+    @Test
+    fun `measured RSSI is kept`() {
+        val detection = handler.handlePatternMatching(context("toll_gantry_04", "C8:3A:10:00:00:04", rssi = -66))!!.detection
+        assertEquals(-66, detection.rssi)
+        assertEquals(SignalStrength.MEDIUM, detection.signalStrength)
+    }
+}

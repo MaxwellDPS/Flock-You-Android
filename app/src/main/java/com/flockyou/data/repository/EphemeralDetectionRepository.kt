@@ -125,7 +125,8 @@ class EphemeralDetectionRepository @Inject constructor(
 
     suspend fun insertDetection(detection: Detection) = mutex.withLock {
         val current = _detections.value.toMutableList()
-        current.add(0, detection)
+        // Same level/score rule as the database (ThreatScoring.reconcile)
+        current.add(0, com.flockyou.detection.ThreatScoring.reconcile(detection))
         // Enforce memory limit - keep most recent detections
         if (current.size > MAX_DETECTIONS) {
             android.util.Log.d(TAG, "Memory limit reached (${current.size}), evicting ${current.size - MAX_DETECTIONS} oldest detections")
@@ -137,7 +138,7 @@ class EphemeralDetectionRepository @Inject constructor(
 
     suspend fun insertDetections(detections: List<Detection>) = mutex.withLock {
         val current = _detections.value.toMutableList()
-        current.addAll(0, detections)
+        current.addAll(0, detections.map(com.flockyou.detection.ThreatScoring::reconcile))
         // Enforce memory limit - keep most recent detections
         if (current.size > MAX_DETECTIONS) {
             android.util.Log.d(TAG, "Memory limit reached (${current.size}), evicting ${current.size - MAX_DETECTIONS} oldest detections")
@@ -151,7 +152,7 @@ class EphemeralDetectionRepository @Inject constructor(
         val current = _detections.value.toMutableList()
         val index = current.indexOfFirst { it.id == detection.id }
         if (index >= 0) {
-            current[index] = detection
+            current[index] = com.flockyou.detection.ThreatScoring.reconcile(detection)
             _detections.value = current
         }
     }
@@ -226,7 +227,9 @@ class EphemeralDetectionRepository @Inject constructor(
             } else null
 
             // 3. Try service UUID match for BLE devices
-            val existingByServiceUuid = if (existingByMac == null && existingBySsid == null) {
+            // Not for BLE sightings with an address: a shared UUID (e.g. every Tile's) is no identity
+        val existingByServiceUuid = if (existingByMac == null && existingBySsid == null &&
+            !com.flockyou.detection.framework.BleIdentityPolicy.requiresExactAddressMatch(detection)) {
                 detection.serviceUuids?.split(",")?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { uuid ->
                     candidatesList.find { it.serviceUuids?.contains(uuid) == true }
                 }
@@ -246,13 +249,13 @@ class EphemeralDetectionRepository @Inject constructor(
             if (existing != null) {
                 // Raise the row if this sighting is more serious; never downgrade it
                 val escalated = DetectionUpsertPolicy.escalate(existing, detection)
-                val updated = (escalated ?: existing).copy(
-                    lastSeenTimestamp = detection.timestamp,
-                    rssi = detection.rssi,
-                    latitude = detection.latitude ?: existing.latitude,
-                    longitude = detection.longitude ?: existing.longitude,
-                    seenCount = existing.seenCount + 1,
-                    isActive = true
+                val refreshedPatterns =
+                    if (escalated == null) DetectionUpsertPolicy.refreshedPatterns(existing, detection) else null
+                val updated = DetectionUpsertPolicy.applySighting(
+                    (escalated ?: existing).copy(
+                        matchedPatterns = refreshedPatterns ?: (escalated ?: existing).matchedPatterns
+                    ),
+                    existing, detection, DetectionUpsertPolicy.sightingTime(detection)
                 )
                 val mutableList = currentList.toMutableList()
                 val index = mutableList.indexOfFirst { it.id == existing.id }
@@ -268,8 +271,9 @@ class EphemeralDetectionRepository @Inject constructor(
                     UpsertResult(UpsertResult.Outcome.SEEN_AGAIN, updated)
                 }
             } else {
+                val consistent = com.flockyou.detection.ThreatScoring.reconcile(detection)
                 val mutableList = currentList.toMutableList()
-                mutableList.add(0, detection)
+                mutableList.add(0, consistent)
                 // Enforce memory limit - keep most recent detections
                 if (mutableList.size > MAX_DETECTIONS) {
                     Log.d(TAG, "Memory limit reached (${mutableList.size}), evicting ${mutableList.size - MAX_DETECTIONS} oldest detections")
@@ -277,9 +281,30 @@ class EphemeralDetectionRepository @Inject constructor(
                 } else {
                     _detections.value = mutableList
                 }
-                UpsertResult(UpsertResult.Outcome.NEW, detection)
+                UpsertResult(UpsertResult.Outcome.NEW, consistent)
             }
         }
+    }
+
+    /** Same as [DetectionRepository.recordResighting], in memory. */
+    suspend fun recordResighting(existing: Detection, incoming: Detection): Detection = mutex.withLock {
+        val current = _detections.value
+        val row = current.firstOrNull { it.id == existing.id } ?: existing
+        val patterns = DetectionUpsertPolicy.refreshedPatterns(row, incoming)
+        val rawData = incoming.rawData?.takeIf { incoming.detectionMethod == row.detectionMethod }
+        val updated = DetectionUpsertPolicy.applySighting(
+            row.copy(
+                matchedPatterns = patterns ?: row.matchedPatterns,
+                rawData = rawData ?: row.rawData,
+                threatScore = DetectionUpsertPolicy.resightingScore(row, incoming)
+            ),
+            row, incoming, DetectionUpsertPolicy.sightingTime(incoming)
+        )
+        val index = current.indexOfFirst { it.id == row.id }
+        if (index >= 0) {
+            _detections.value = current.toMutableList().also { it[index] = updated }
+        }
+        updated
     }
 
     /**

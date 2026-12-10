@@ -1,5 +1,6 @@
 package com.flockyou.ai
 
+import com.flockyou.util.CopyText
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
@@ -268,7 +269,7 @@ object DescriptionGenerator {
                     indicators.add("Suspiciously uniform signal strength across satellites")
                 }
                 if (analysis.lowElevHighSignalCount > 0) {
-                    indicators.add("${analysis.lowElevHighSignalCount} satellites with impossible signal characteristics")
+                    indicators.add("${CopyText.count(analysis.lowElevHighSignalCount, "satellite")} with impossible signal characteristics")
                 }
                 if (analysis.missingConstellations.isNotEmpty()) {
                     indicators.add("Missing expected satellite constellations: ${analysis.missingConstellations.joinToString { it.code }}")
@@ -283,7 +284,7 @@ object DescriptionGenerator {
             }
             is EnrichedDetectorData.WifiFollowing -> {
                 val analysis = enrichedData.analysis
-                indicators.add("Network seen ${analysis.sightingCount} times at ${analysis.distinctLocations} locations")
+                indicators.add("Network seen ${CopyText.count(analysis.sightingCount, "time")} at ${CopyText.count(analysis.distinctLocations, "location")}")
                 if (analysis.leadsUser) {
                     indicators.add("SUSPICIOUS: Network appears at locations BEFORE you arrive")
                 }
@@ -766,7 +767,7 @@ object DescriptionGenerator {
                 val a = enrichedData.analysis
                 details.appendLine("\n=== WiFi Following Analysis ===")
                 details.appendLine("Following Confidence: ${String.format("%.0f", a.followingConfidence)}%")
-                details.appendLine("Sightings: ${a.sightingCount} at ${a.distinctLocations} locations")
+                details.appendLine("Sightings: ${a.sightingCount} at ${CopyText.count(a.distinctLocations, "location")}")
                 details.appendLine("Path Correlation: ${String.format("%.0f", a.pathCorrelation * 100)}%")
                 details.appendLine("Time Pattern: ${a.timePattern.displayName}")
                 details.appendLine("Signal Consistency: ${String.format("%.0f", a.signalConsistency * 100)}%")

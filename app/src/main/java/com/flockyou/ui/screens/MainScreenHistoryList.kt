@@ -54,36 +54,41 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 // ========== Time-Grouped Detection Helpers ==========
 
 /**
- * Groups detections into time buckets for sticky headers.
+ * Cuts the list, in the order given, into time groups for sticky headers.
+ *
+ * Grouped by when the device was last seen: the same time the list is sorted by and the
+ * row label shows, so a row labelled "43m ago" cannot sit under "Just Now".
+ *
+ * The order of [detections] is kept exactly (the list holds its order still while it is on
+ * screen, see StableListOrder.kt): a header starts wherever the group changes from one row to
+ * the next, so a group label can occur more than once until the order is refreshed.
  */
 internal fun groupDetectionsByTime(
     detections: List<Detection>,
     now: Long = System.currentTimeMillis()
 ): List<Pair<String, List<Detection>>> {
-    if (detections.isEmpty()) return emptyList()
-    val fiveMinAgo = now - 5 * 60_000
-    val oneHourAgo = now - 60 * 60_000
-    val todayStart = Calendar.getInstance().apply {
-        timeInMillis = now
-        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-    }.timeInMillis
-    val yesterdayStart = todayStart - 86_400_000
-    val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.getDefault())
-
-    val groups = linkedMapOf<String, MutableList<Detection>>()
+    val groups = mutableListOf<Pair<String, MutableList<Detection>>>()
     for (detection in detections) {
-        // Grouped by when the device was last seen, matching the list's sort order
-        val seen = detection.lastSeenAt()
-        val key = when {
-            seen >= fiveMinAgo -> "Just Now"
-            seen >= oneHourAgo -> "Last Hour"
-            seen >= todayStart -> "Today"
-            seen >= yesterdayStart -> "Yesterday"
-            else -> dateFormat.format(Date(seen))
+        val label = timeGroupLabel(detection.lastSeenAt(), now)
+        if (groups.lastOrNull()?.first == label) {
+            groups.last().second.add(detection)
+        } else {
+            groups.add(label to mutableListOf(detection))
         }
-        groups.getOrPut(key) { mutableListOf() }.add(detection)
     }
-    return groups.map { (k, v) -> k to v.toList() }
+    return groups.map { (label, rows) -> label to rows.toList() }
+}
+
+/**
+ * Unique LazyColumn keys for the headers of [groups]: a label that occurs twice gets a
+ * numbered key the second time.
+ */
+internal fun timeGroupHeaderKeys(groups: List<Pair<String, List<Detection>>>): List<String> {
+    val seen = HashMap<String, Int>()
+    return groups.map { (label, _) ->
+        val occurrence = seen.merge(label, 1, Int::plus)!! - 1
+        if (occurrence == 0) "header_$label" else "header_${label}_$occurrence"
+    }
 }
 
 /**
@@ -130,6 +135,36 @@ internal fun TimeGroupHeader(
                 )
             }
         }
+    }
+}
+
+/**
+ * Offered over the history list when its order has fallen behind the sorted order. Rows do
+ * not move by themselves (see StableListOrder.kt); tapping this applies the sorted order.
+ */
+@Composable
+internal fun ListOrderPill(
+    visible: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier.padding(top = FlockTheme.spacing.sm)
+    ) {
+        ElevatedAssistChip(
+            onClick = onClick,
+            label = { Text("New activity \u00b7 Update order") },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                )
+            }
+        )
     }
 }
 

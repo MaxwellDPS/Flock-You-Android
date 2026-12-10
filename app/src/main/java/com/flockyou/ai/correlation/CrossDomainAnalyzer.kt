@@ -1,5 +1,6 @@
 package com.flockyou.ai.correlation
 
+import com.flockyou.util.CopyText
 import android.util.Log
 import com.flockyou.ai.LlmEngineManager
 import com.flockyou.ai.PromptTemplates
@@ -38,7 +39,10 @@ import kotlin.math.sqrt
  */
 @Singleton
 class CrossDomainAnalyzer @Inject constructor(
-    private val llmEngineManager: LlmEngineManager
+    private val llmEngineManager: LlmEngineManager,
+    /** Tracker history written by BleDetectionHandler: the one source of tracker place counts. */
+    private val trackerLedger: com.flockyou.detection.framework.TrackerFollowingLedger =
+        com.flockyou.detection.framework.TrackerFollowingLedger()
 ) {
     companion object {
         private const val TAG = "CrossDomainAnalyzer"
@@ -120,14 +124,15 @@ class CrossDomainAnalyzer @Inject constructor(
      *   stays the same when the device's MAC rotates and the upsert still matched the row
      * @param sighting this sighting (its location and timestamp are recorded)
      */
-    fun recordSighting(stored: Detection, sighting: Detection) {
+    fun recordSighting(stored: Detection, sighting: Detection, isOwnDevice: Boolean = false) {
         if (stored.protocol != DetectionProtocol.BLUETOOTH_LE) return
         sightingHistory.record(
             deviceKey = stored.id,
             latest = stored,
             latitude = sighting.latitude,
             longitude = sighting.longitude,
-            timestamp = sighting.timestamp
+            timestamp = sighting.timestamp,
+            ownDevice = isOwnDevice
         )
     }
 
@@ -339,37 +344,77 @@ class CrossDomainAnalyzer @Inject constructor(
      * Detect Following Pattern - same device seen at multiple locations.
      *
      * Based on the per-device sighting history (see [recordSighting]). A device counts while
-     * it has been seen within [timeWindowMs] and has stops at enough distinct places (at
-     * least 50 m apart) within the history age limit.
+     * it has been seen within [timeWindowMs] and has enough distinct places within the history
+     * age limit, by the [com.flockyou.detection.framework.DistinctPlaces] rule (more than 50 m
+     * from every counted place and at least 5 minutes after the last one).
+     *
+     * Precision change (test drive v0.0.5): places used to be any stops 50 m apart, with no time
+     * spacing. At driving speed every sighting of a car next to you became a new "place", so a
+     * Tile in the user's own car showed "18 distinct locations" after 41 minutes while the
+     * tracker row (which always used the 5-minute spacing) said 5. A device that really travels
+     * with the user to 3 places over 10+ minutes is still reported (CrossDomainFollowingTest).
      */
     private fun detectFollowingPattern(now: Long, timeWindowMs: Long): List<CorrelatedThreat> {
         val correlations = mutableListOf<CorrelatedThreat>()
 
+        // One entry per device. A tracker the BLE handler knows is counted from the shared
+        // TrackerFollowingLedger, so the card shows the same number as the tracker row, and
+        // rows of one tracker's linked addresses form one device. Other BLE devices are
+        // counted from their own stops with the same DistinctPlaces rule.
+        val ledgerSeen = HashSet<String>()
         for (history in sightingHistory.snapshot(now)) {
             val stops = history.stops
             if (now - stops.maxOf { it.lastSeen } > timeWindowMs) continue
+            // A device the user marked as theirs (exact address) is recorded, never alerted
+            if (history.ownDevice) continue
 
-            // Find distinct locations (at least 50m apart)
-            val distinctLocations = mutableListOf<DeviceSightingHistory.Stop>()
-            for (stop in stops) {
-                val isDistinct = distinctLocations.none { existing ->
-                    haversineDistance(stop.latitude, stop.longitude, existing.latitude, existing.longitude) < 50
+            val summary = history.latest.macAddress?.let { trackerLedger.summary(it) }
+            if (summary != null && !ledgerSeen.add(summary.deviceKey)) continue
+
+            val distinctLocations: List<DeviceSightingHistory.Stop>
+            val followingDuration: Long
+            val deviceKey: String
+            if (summary != null) {
+                distinctLocations = summary.places.map {
+                    DeviceSightingHistory.Stop(it.latitude!!, it.longitude!!, it.timestamp, it.timestamp)
                 }
-                if (isDistinct) distinctLocations.add(stop)
+                followingDuration = summary.lastSeen - summary.firstSeen
+                deviceKey = summary.deviceKey
+            } else {
+                // Same place rule as the tracker row (DistinctPlaces): far from every place
+                // already counted AND at least 5 minutes after the last one. Counting every stop
+                // 50 m apart made one drive past a device "18 distinct locations" in minutes.
+                val points = stops.map { com.flockyou.detection.framework.DistinctPlaces.Point(it.firstSeen, it.latitude, it.longitude) }
+                val sorted = points.sortedBy { it.timestamp }
+                val indices = com.flockyou.detection.framework.DistinctPlaces.anchorIndices(
+                    sorted,
+                    com.flockyou.detection.framework.DistinctPlaces.DEFAULT_RADIUS_METERS,
+                    com.flockyou.detection.framework.DistinctPlaces.DEFAULT_MIN_INTERVAL_MS
+                )
+                distinctLocations = indices.map { i ->
+                    val p = sorted[i]
+                    DeviceSightingHistory.Stop(p.latitude, p.longitude, p.timestamp, p.timestamp)
+                }
+                followingDuration = stops.maxOf { it.lastSeen } - stops.minOf { it.firstSeen }
+                deviceKey = history.deviceKey
             }
 
             if (distinctLocations.size >= config.followingPatternMinLocations) {
                 val deviceId = history.latest.macAddress ?: history.latest.deviceName ?: history.deviceKey
                 val detections = listOf(history.latest)
-                val followingDuration = stops.maxOf { it.lastSeen } - stops.minOf { it.firstSeen }
 
-                // Calculate correlation score based on location count and duration.
-                // Meeting the minimum location count is already the documented pattern
-                // ("same device at 3+ locations"), so it must clear minCorrelationScore
-                // on its own; extra locations and longer duration raise it further.
-                val extraLocations = distinctLocations.size - config.followingPatternMinLocations
-                val durationScore = (followingDuration.toFloat() / (4 * 60 * 60 * 1000L)).coerceAtMost(1f)
-                val correlationScore = (0.5f + extraLocations * 0.1f + durationScore * 0.2f).coerceIn(0f, 1f)
+                // Score from the evidence, not from the location count alone (which reached
+                // 100% at 8 places); meeting the minimum still clears minCorrelationScore.
+                // See FollowingEvidenceScore.
+                val movingWithUser = FollowingEvidenceScore.isConfirmedMovingWithUser(history.latest)
+                val sightings = maxOf(history.latest.seenCount, stops.size)
+                val correlationScore = FollowingEvidenceScore.score(
+                    distinctLocations = distinctLocations.size,
+                    minLocations = config.followingPatternMinLocations,
+                    sightings = sightings,
+                    spanMs = followingDuration,
+                    movingWithUser = movingWithUser
+                )
 
                 val isTracker = detections.any { isTracker(it) }
                 val threatLevel = if (isTracker) ThreatLevel.HIGH else ThreatLevel.MEDIUM
@@ -381,13 +426,15 @@ class CrossDomainAnalyzer @Inject constructor(
                     confidenceFactors = buildList {
                         add("Same device seen at ${distinctLocations.size} distinct locations")
                         add("Following duration: ${followingDuration / 60000} minutes")
+                        add("$sightings sightings behind those locations")
+                        if (movingWithUser) add("Detector confirmed the device moves with you")
                         if (isTracker) add("Device type is a known tracker")
                     }
                 )
 
                 correlations.add(
                     CorrelatedThreat(
-                        id = stableCorrelationId("following", listOf(history.deviceKey)),
+                        id = stableCorrelationId("following", listOf(deviceKey)),
                         detections = detections,
                         correlationType = CorrelationType.FOLLOWING_PATTERN,
                         correlationScore = correlationScore,
@@ -761,6 +808,9 @@ class CrossDomainAnalyzer @Inject constructor(
      */
     private suspend fun enhanceWithLlm(correlation: CorrelatedThreat): CorrelatedThreat {
         if (!config.enableLlmEnhancement) return correlation
+        // No LLM loaded: do not build a prompt nobody can answer (it ran twice a minute in the
+        // scanning process and logged a bogus generation timeout each time)
+        if (!llmEngineManager.isGenerationAvailable()) return correlation
 
         return try {
             withTimeout(config.llmAnalysisTimeoutMs) {
@@ -898,13 +948,12 @@ class CrossDomainAnalyzer @Inject constructor(
         return buildString {
             appendLine("## Device Following You: $deviceType")
             appendLine()
-            appendLine("A ${deviceType.lowercase()} with identifier '$deviceId' has been detected ")
-            appendLine("at ${metadata.locationCount} distinct locations where you have been.")
+            // Wording via CopyText: "An Apple AirTag", "1 distinct location", "about 41 minutes".
+            appendLine("${CopyText.withIndefiniteArticle(deviceType, capitalize = true)} with identifier '$deviceId' has been detected ")
+            appendLine("at ${CopyText.count(metadata.locationCount ?: 0, "distinct location")} where you have been.")
             appendLine()
             if (metadata.followingDurationMs != null) {
-                val hours = metadata.followingDurationMs / (1000 * 60 * 60)
-                val minutes = (metadata.followingDurationMs / (1000 * 60)) % 60
-                appendLine("This device has been following for approximately ${hours}h ${minutes}m.")
+                appendLine("It has been seen with you for about ${CopyText.duration(metadata.followingDurationMs)}.")
             }
             appendLine()
             appendLine("### This Could Indicate")
@@ -926,7 +975,7 @@ class CrossDomainAnalyzer @Inject constructor(
             appendLine()
             for (protocol in protocols) {
                 val count = detections.count { it.protocol == protocol }
-                appendLine("- **${protocol.displayName}**: $count detection(s)")
+                appendLine("- **${protocol.displayName}**: ${CopyText.count(count, "detection")}")
             }
             appendLine()
             appendLine("### Assessment")
@@ -944,7 +993,7 @@ class CrossDomainAnalyzer @Inject constructor(
         return buildString {
             appendLine("## Multiple Trackers Detected")
             appendLine()
-            appendLine("${metadata.trackerCount} tracking devices detected with similar characteristics:")
+            appendLine("${CopyText.count(metadata.trackerCount ?: 0, "tracking device")} detected with similar characteristics:")
             appendLine()
             metadata.trackerTypes?.forEach { type ->
                 appendLine("- $type")
@@ -966,11 +1015,12 @@ class CrossDomainAnalyzer @Inject constructor(
         val high = correlations.count { it.combinedThreatLevel == ThreatLevel.HIGH }
 
         return buildString {
-            append("Analyzed $totalDetections detections. ")
-            append("Found ${correlations.size} correlation pattern(s)")
+            append("Analyzed ${CopyText.count(totalDetections, "detection")}. ")
+            append("Found ${CopyText.count(correlations.size, "correlation pattern")}")
             if (critical > 0) append(" including $critical CRITICAL")
             if (high > 0) append(if (critical > 0) " and $high HIGH" else " including $high HIGH")
-            append(" threat(s).")
+            if (critical + high > 0) append(" ${CopyText.noun(critical + high, "threat")}")
+            append(".")
         }
     }
 

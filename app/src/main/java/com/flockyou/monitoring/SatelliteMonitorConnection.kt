@@ -130,6 +130,12 @@ internal fun SatelliteMonitor.detectSatelliteConnectionType(
 ): SatelliteConnectionType {
     val names = listOf(operatorName, simOperator)
 
+    // Out of service: no serving network to classify (see hasServingNetworkEvidence)
+    val effectivePlmnForEvidence = plmn ?: try { telephonyManager.networkOperator ?: "" } catch (_: Exception) { "" }
+    if (!SatelliteClassification.hasServingNetworkEvidence(operatorName, effectivePlmnForEvidence, lastRegInfoNtn)) {
+        return SatelliteConnectionType.NONE
+    }
+
     // T-Mobile Starlink - check by name
     if (SatelliteNameMatcher.matchesAny(names, STARLINK_NETWORK_NAMES)) {
         return SatelliteConnectionType.T_MOBILE_STARLINK

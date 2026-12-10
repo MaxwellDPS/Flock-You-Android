@@ -83,6 +83,8 @@ object ScanningServiceState {
 
     // Ultrasonic detection data
     val ultrasonicStatus = MutableStateFlow<UltrasonicDetector.UltrasonicStatus?>(null)
+    /** Ultrasonic detection is on but the microphone foreground-service type was refused. */
+    val microphoneForegroundRefused = MutableStateFlow(false)
     val ultrasonicAnomalies = MutableStateFlow<List<UltrasonicDetector.UltrasonicAnomaly>>(emptyList())
     val ultrasonicEvents = MutableStateFlow<List<UltrasonicDetector.UltrasonicEvent>>(emptyList())
     val ultrasonicBeacons = MutableStateFlow<List<UltrasonicDetector.BeaconDetection>>(emptyList())

@@ -1151,7 +1151,8 @@ class CellularMonitor(
             manufacturer = "Cell: ${anomaly.cellId ?: "Unknown"}",
             firmwareVersion = null,
             serviceUuids = null,
-            matchedPatterns = anomaly.contributingFactors.joinToString(", ")
+            matchedPatterns = anomaly.contributingFactors.joinToString(", "),
+            detectionSource = com.flockyou.data.model.DetectionSource.CELLULAR
         )
     }
 

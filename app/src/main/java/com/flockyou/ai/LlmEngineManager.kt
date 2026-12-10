@@ -710,8 +710,16 @@ class LlmEngineManager @Inject constructor(
     suspend fun generateResponse(prompt: String): String? = withContext(Dispatchers.IO) {
         // Explicit Rule-Based choice: no LLM generation
         if (ruleBasedOnly) return@withContext null
+        // No generative engine loaded: nothing to wait for (and nothing timed out)
+        if (!isGenerationAvailable()) {
+            Log.d(TAG, "Text generation skipped: no LLM engine is loaded (rule-based only)")
+            return@withContext null
+        }
         try {
-            withTimeoutOrNull(GENERATION_TIMEOUT_MS) {
+            // Sentinel: tells "no engine produced a response" apart from a real timeout,
+            // which withTimeoutOrNull also reports as null.
+            val noResponse = "\u0000no-response"
+            val outcome = withTimeoutOrNull(GENERATION_TIMEOUT_MS) {
                 // Try with the active engine first
                 val activeEng = _activeEngine.value
 
@@ -793,10 +801,18 @@ class LlmEngineManager @Inject constructor(
                     }
                 }
 
-                null
-            } ?: run {
-                Log.w(TAG, "Text generation timed out after ${GENERATION_TIMEOUT_MS}ms")
-                null
+                noResponse
+            }
+            when (outcome) {
+                null -> {
+                    Log.w(TAG, "Text generation timed out after ${GENERATION_TIMEOUT_MS}ms")
+                    null
+                }
+                noResponse -> {
+                    Log.w(TAG, "Text generation produced no response (no engine returned text)")
+                    null
+                }
+                else -> outcome
             }
         } catch (e: TimeoutCancellationException) {
             Log.w(TAG, "Text generation timed out: ${e.message}")
@@ -842,6 +858,15 @@ class LlmEngineManager @Inject constructor(
             }
         }
     }
+
+    /**
+     * True when free-form text generation can produce anything: an LLM engine (Gemini Nano or
+     * MediaPipe) is loaded and the user has not chosen rule-based only. Callers that build an
+     * LLM prompt (correlation enhancement, FP analysis) check this first and skip the work
+     * otherwise; the rule-based engine has no generateResponse().
+     */
+    fun isGenerationAvailable(): Boolean =
+        !ruleBasedOnly && (geminiNanoClient.isReady() || mediaPipeLlmClient.isReady())
 
     /**
      * Check if a specific engine is ready for inference.

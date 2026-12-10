@@ -16,6 +16,8 @@ import com.flockyou.data.model.rssiToSignalStrength
 import com.flockyou.data.model.scoreToThreatLevel
 import com.flockyou.ai.EnrichedDetectorData
 import com.flockyou.service.RogueWifiMonitor
+import com.flockyou.service.VehicleWifiRules
+import com.flockyou.service.WifiRssi
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -203,6 +205,9 @@ class WifiDetectionHandler @Inject constructor(
     /** Last detection time per BSSID for rate limiting */
     private val lastDetectionTime = ConcurrentHashMap<String, Long>()
 
+    /** Where fleet-router BSSIDs were heard, to tell a moving router from a fixed one */
+    private val fleetMobility = WifiApMobilityTracker()
+
     /**
      * Enriched data produced by processData(), keyed by detection ID, waiting to be stored in
      * [com.flockyou.ai.EnrichedDataCache] for LLM analysis.
@@ -336,6 +341,7 @@ class WifiDetectionHandler @Inject constructor(
 
     fun clearHistory() {
         lastDetectionTime.clear()
+        fleetMobility.clear()
         rogueWifiMonitor?.clearHistory()
         Log.d(TAG, "WiFi detection history cleared")
     }
@@ -431,13 +437,21 @@ class WifiDetectionHandler @Inject constructor(
      * @return WifiDetectionResult if a detection was made, null otherwise
      */
     fun handlePatternMatching(context: WifiDetectionContext, nearbyApCount: Int = 0): WifiDetectionResult? {
-        // Skip if below RSSI threshold
-        if (context.rssi < config.rssiThreshold) {
+        // Skip if below RSSI threshold. An unknown RSSI (0 / out of range, see WifiRssi) is not
+        // "below the threshold": the identity match does not depend on signal, so it is kept
+        // with its signal marked unknown.
+        if (WifiRssi.isMeasured(context.rssi) && context.rssi < config.rssiThreshold) {
             return null
         }
 
-        // Rate limiting check
+        // Where fleet-router BSSIDs are heard, before rate limiting, so a router travelling
+        // with the user can be told from a fixed one (checkMacPrefix / VehicleWifiRules)
         val now = System.currentTimeMillis()
+        if (VehicleWifiRules.isFleetRouterOui(context.bssid)) {
+            fleetMobility.record(context.bssid, context.latitude, context.longitude, now)
+        }
+
+        // Rate limiting check
         val lastTime = lastDetectionTime[context.bssid] ?: 0L
         if (now - lastTime < config.rateLimitMs) {
             return null
@@ -511,8 +525,8 @@ class WifiDetectionHandler @Inject constructor(
             deviceName = null,
             macAddress = context.bssid,
             ssid = context.ssid,
-            rssi = context.rssi,
-            signalStrength = rssiToSignalStrength(context.rssi),
+            rssi = WifiRssi.storedValue(context.rssi),
+            signalStrength = WifiRssi.signalStrength(context.rssi),
             latitude = context.latitude,
             longitude = context.longitude,
             threatLevel = scoreToThreatLevel(pattern.threatScore),
@@ -552,6 +566,20 @@ class WifiDetectionHandler @Inject constructor(
 
         Log.d(TAG, "MAC prefix match: ${context.bssid} -> ${macPrefix.deviceType}")
 
+        // A fleet-router vendor OUI alone is a weak indicator (the same routers run shops,
+        // kiosks, buses): it keeps the table score only with a vehicle SSID or movement,
+        // otherwise it is recorded at LOW. Reasoning: VehicleWifiRules.
+        val fleet = if (macPrefix.deviceType == DeviceType.FLEET_VEHICLE) {
+            VehicleWifiRules.fleetOuiVerdict(
+                tableScore = macPrefix.threatScore,
+                ssid = context.ssid,
+                spreadMeters = fleetMobility.spreadMeters(context.bssid, context.timestamp)
+            )
+        } else {
+            null
+        }
+        val score = fleet?.threatScore ?: macPrefix.threatScore
+
         val detection = Detection(
             protocol = DetectionProtocol.WIFI,
             detectionMethod = DetectionMethod.MAC_PREFIX,
@@ -559,18 +587,18 @@ class WifiDetectionHandler @Inject constructor(
             deviceName = null,
             macAddress = context.bssid,
             ssid = context.ssid,
-            rssi = context.rssi,
-            signalStrength = rssiToSignalStrength(context.rssi),
+            rssi = WifiRssi.storedValue(context.rssi),
+            signalStrength = WifiRssi.signalStrength(context.rssi),
             latitude = context.latitude,
             longitude = context.longitude,
-            threatLevel = scoreToThreatLevel(macPrefix.threatScore),
-            threatScore = macPrefix.threatScore,
+            threatLevel = scoreToThreatLevel(score),
+            threatScore = score,
             manufacturer = macPrefix.manufacturer,
             firmwareVersion = null,
             serviceUuids = null,
             matchedPatterns = buildMatchedPatternsJson(listOf(
                 macPrefix.description.ifEmpty { "MAC prefix: ${macPrefix.prefix}" }
-            ))
+            ) + fleet?.factors.orEmpty())
         )
 
         val enrichedData = buildWifiSsidEnrichedData(
@@ -645,11 +673,13 @@ class WifiDetectionHandler @Inject constructor(
     private fun calculateConfidence(context: WifiDetectionContext, baseConfidence: Float): Float {
         var confidence = baseConfidence
 
-        // Adjust for signal strength
+        // Adjust for signal strength (only a real measurement; unknown adds nothing)
+        val rssi = WifiRssi.measuredOrNull(context.rssi)
         when {
-            context.rssi > IMMEDIATE_PROXIMITY_RSSI -> confidence += 0.05f
-            context.rssi > effectiveThresholds.strongSignalRssi -> confidence += 0.02f
-            context.rssi < -80 -> confidence -= 0.05f
+            rssi == null -> Unit
+            rssi > IMMEDIATE_PROXIMITY_RSSI -> confidence += 0.05f
+            rssi > effectiveThresholds.strongSignalRssi -> confidence += 0.02f
+            rssi < -80 -> confidence -= 0.05f
         }
 
         // Adjust for hidden SSID (less certainty)
@@ -728,6 +758,10 @@ class WifiDetectionHandler @Inject constructor(
         }
     }
 
+    /** "-67 dBm (Medium)", or "unknown" when the scan carried no valid reading. */
+    private fun signalText(rssi: Int): String =
+        WifiRssi.measuredOrNull(rssi)?.let { "$it dBm (${rssiToSignalStrength(it).displayName})" } ?: "unknown"
+
     /**
      * Build JSON array string for matched patterns.
      */
@@ -753,7 +787,7 @@ class WifiDetectionHandler @Inject constructor(
 === Detection Data ===
 SSID: ${context.ssid}
 BSSID (MAC): ${context.bssid}
-Signal Strength: ${context.rssi} dBm (${rssiToSignalStrength(context.rssi).displayName})
+Signal Strength: ${signalText(context.rssi)}
 Channel: ${context.channel} (${context.frequency} MHz)
 Security: ${context.capabilities}
 Location: ${formatLocation(context)}
@@ -792,7 +826,7 @@ Analyze this detection and provide:
 SSID: ${context.ssid.ifEmpty { "(Hidden/None)" }}
 BSSID (MAC): ${context.bssid}
 MAC Prefix (OUI): ${macPrefix.prefix}
-Signal Strength: ${context.rssi} dBm (${rssiToSignalStrength(context.rssi).displayName})
+Signal Strength: ${signalText(context.rssi)}
 Channel: ${context.channel} (${context.frequency} MHz)
 Security: ${context.capabilities}
 Location: ${formatLocation(context)}

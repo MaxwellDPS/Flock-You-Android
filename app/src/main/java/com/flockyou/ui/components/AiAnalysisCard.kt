@@ -1,5 +1,6 @@
 package com.flockyou.ui.components
 
+import com.flockyou.util.CopyText
 import androidx.compose.animation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -82,7 +83,12 @@ fun AiAnalysisCard(
                 }
                 analysisResult != null -> {
                     // Show analysis result
-                    AnalysisResultContent(result = analysisResult)
+                    AnalysisResultContent(
+                        result = analysisResult,
+                        literals = remember(detection.deviceName, detection.ssid) {
+                            listOfNotNull(detection.deviceName, detection.ssid)
+                        }
+                    )
                 }
                 else -> {
                     // Ready to analyze
@@ -192,7 +198,7 @@ private fun AnalyzingContent() {
 }
 
 @Composable
-private fun AnalysisResultContent(result: AiAnalysisResult) {
+private fun AnalysisResultContent(result: AiAnalysisResult, literals: List<String> = emptyList()) {
     Column {
         if (result.success && result.analysis != null) {
             // False positive banner (if applicable)
@@ -205,12 +211,8 @@ private fun AnalysisResultContent(result: AiAnalysisResult) {
                 Spacer(modifier = Modifier.height(12.dp))
             }
 
-            // Analysis text
-            Text(
-                text = result.analysis,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            // Analysis text: written in a markdown subset; radio-supplied names stay plain
+            MarkdownLiteText(text = result.analysis, literals = literals)
 
             // Recommendations
             if (result.recommendations.isNotEmpty()) {
@@ -541,8 +543,8 @@ fun ThreatAssessmentCard(
                 }
                 totalDetections > 0 -> {
                     Text(
-                        text = "You have $totalDetections detections" +
-                                if (criticalCount > 0) " including $criticalCount critical threats." else ".",
+                        text = "You have ${CopyText.count(totalDetections, "detection")}" +
+                                if (criticalCount > 0) " including ${CopyText.count(criticalCount, "critical threat")}." else ".",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

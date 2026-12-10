@@ -152,6 +152,9 @@ internal val detectionPatternsMacPrefixes = listOf(
         "Toradex embedded module - used in IoT equipment"),
 
     // ==================== Fleet Vehicle OUIs (Police Car WiFi APs) ====================
+    // The scores below are for a corroborated match. These vendors' routers also run shops,
+    // kiosks, buses and signage, so for WiFi the OUI alone is scored LOW unless a vehicle
+    // SSID or movement backs it up (service/RogueWifiVehicleRules.kt, WifiDetectionHandler).
     // Sierra Wireless - Common in police/fleet vehicles
     MacPrefix("00:0E:8E", DeviceType.FLEET_VEHICLE, "Sierra Wireless", 85,
         "Sierra Wireless - common in police/fleet vehicle mobile routers"),

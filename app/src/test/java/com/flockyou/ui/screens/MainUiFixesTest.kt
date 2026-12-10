@@ -4,6 +4,7 @@ import com.flockyou.DeepLink
 import com.flockyou.data.model.*
 import com.flockyou.data.repository.OwnDevice
 import com.flockyou.data.repository.OwnDeviceMatcher
+import com.flockyou.ui.components.lastSeenAt
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -180,7 +181,9 @@ class MainUiFixesTest {
 
     @Test
     fun `unmark removes the whole group even after the MAC rotated`() {
-        val original = detection("ble", now, mac = "DA:00:00:00:00:01").copy(deviceName = "Tag")
+        // Not a tracker type: trackers never get a name-based key (OwnDeviceTrackingTest)
+        val original = detection("ble", now, mac = "DA:00:00:00:00:01")
+            .copy(deviceName = "Tag", deviceType = DeviceType.SMART_GLASSES)
         val entries = OwnDeviceMatcher.entriesFor(original, now)
         val rotated = original.copy(macAddress = "DA:00:00:00:00:02")
         val unrelated = OwnDevice(

@@ -1,0 +1,170 @@
+package com.flockyou.service
+
+import com.flockyou.baseline.PlaceBaselinePolicy
+import com.flockyou.data.model.DetectionPatterns
+import com.flockyou.data.model.DeviceType
+
+/**
+ * What separates a fleet / surveillance vehicle's WiFi from a consumer router, car hotspot or
+ * phone hotspot. Shared by the surveillance-van check in [RogueWifiMonitor] and the fleet OUI
+ * match in [com.flockyou.detection.handler.WifiDetectionHandler].
+ *
+ * ## Strong and weak indicators
+ * - **Strong, on its own**: a fleet-router vendor default SSID (Sierra Wireless MP70 / RV50 /
+ *   AirLink, Cradlepoint IBR / ES450). Those names come from the router's factory config and
+ *   consumer devices do not use them.
+ * - **Weak, on its own**: a bland numbered vehicle name ("unit12", "Car-1234", "tech0042").
+ *   Bland names are what a real operation would choose, which is why the patterns exist, but
+ *   they are also what car makers and people give their in-car hotspots. A real drive got
+ *   "SURVEILLANCE VAN 85" from one such name on a randomized MAC seen once.
+ * - **Weak, on its own**: a fleet-router vendor OUI (Sierra Wireless, Cradlepoint, Digi,
+ *   CalAmp...). The same routers run point-of-sale, kiosks, ATMs, signage, buses and food
+ *   trucks, so a vendor alone does not identify a police or surveillance vehicle. A real drive
+ *   got "FLEET VEHICLE HIGH/85" from a Cradlepoint OUI with a hidden SSID.
+ *
+ * ## Corroboration
+ * A weak indicator keeps its old high score when one of these is also present:
+ * - the other weak indicator (fleet-router OUI together with a vehicle-style SSID);
+ * - the access point moved: it was seen at points at least [MOBILE_MIN_SPREAD_M] apart. The
+ *   phone places a network at its own position, and no fixed access point is heard over that
+ *   distance, so the router is travelling with the user (a vehicle).
+ * Without corroboration the match is still recorded, at LOW, with the reason in its patterns,
+ * so the user can see it and a later corroborated sighting escalates the stored row.
+ */
+object VehicleWifiRules {
+
+    /** Fleet-router vendor default SSIDs: strong on their own. */
+    val FLEET_ROUTER_DEFAULT_SSID_PATTERNS = listOf(
+        Regex("(?i)^mp70[-_]?[0-9a-f]+$"),              // Sierra Wireless MP70 fleet router
+        Regex("(?i)^ibr[-_]?[0-9]+.*"),                  // Cradlepoint IBR series
+        Regex("(?i)^airlink[-_]?[0-9a-f]+$"),           // Sierra Wireless AirLink
+        Regex("(?i)^cradlepoint[-_]?[0-9a-f]+$"),       // Cradlepoint default SSID
+        Regex("(?i)^rv50[-_]?[0-9a-f]+$"),              // Sierra Wireless RV50 LTE gateway
+        Regex("(?i)^es450[-_]?[0-9a-f]+$")              // Cradlepoint ES450
+    )
+
+    /** Bland numbered vehicle / unit names: weak on their own (also consumer car hotspots). */
+    val GENERIC_VEHICLE_SSID_PATTERNS = listOf(
+        // Format: "unit123", "vehicle-42", "van001" - boring names used in real ops
+        Regex("(?i)^(van|unit|car|truck)[-_]?[0-9]{2,4}$"),
+        Regex("(?i)^(vehicle|veh)[-_]?[0-9]{2,4}$"),
+        Regex("(?i)^fleet[-_]?[0-9]{1,4}$"),
+        // Mobile command center patterns (events, not random suburbs)
+        Regex("(?i)^mobile[-_]?(command|unit)[-_]?[0-9]+$"),
+        Regex("(?i)^field[-_]?unit[-_]?[0-9]+$"),
+        // Contractor/utility cover patterns (vans disguised as utilities)
+        Regex("(?i)^(service|utility|maint)[-_]?[0-9]{3,5}$"),
+        Regex("(?i)^tech[-_]?[0-9]{3,5}$")
+    )
+
+    /** Seen at points this far apart: the access point travelled (see class doc). */
+    const val MOBILE_MIN_SPREAD_M = 1000.0
+
+    /** Score of a fleet-router OUI with nothing else (LOW band). */
+    const val FLEET_OUI_ONLY_SCORE = 40
+
+    /** Score of a generic vehicle SSID with nothing else (LOW band). */
+    const val GENERIC_VEHICLE_SSID_ONLY_SCORE = 35
+
+    /** Same, on a randomized (locally administered) MAC: phone hotspots, not fleet routers. */
+    const val GENERIC_VEHICLE_SSID_RANDOMIZED_MAC_SCORE = 30
+
+    fun isFleetRouterDefaultSsid(ssid: String): Boolean =
+        FLEET_ROUTER_DEFAULT_SSID_PATTERNS.any { it.matches(ssid) }
+
+    fun isGenericVehicleSsid(ssid: String): Boolean =
+        GENERIC_VEHICLE_SSID_PATTERNS.any { it.matches(ssid) }
+
+    fun isVehicleSsid(ssid: String): Boolean = isFleetRouterDefaultSsid(ssid) || isGenericVehicleSsid(ssid)
+
+    /** True when the BSSID's OUI is a fleet-router vendor in the identity tables. */
+    fun isFleetRouterOui(bssid: String): Boolean =
+        DetectionPatterns.matchMacPrefix(bssid)?.deviceType == DeviceType.FLEET_VEHICLE
+
+    /** Locally administered (randomized) address: phones and hotspots, not burned-in router MACs. */
+    fun isRandomizedMac(bssid: String): Boolean =
+        BssidSiblings.octets(bssid)?.let { BssidSiblings.isLocallyAdministered(it[0]) } ?: false
+
+    /**
+     * Approximate diameter (metres) of a set of points: farthest point from the first, then
+     * farthest from that one. At least half the true diameter, linear in the number of points.
+     */
+    fun spreadMeters(points: List<Pair<Double, Double>>): Double {
+        if (points.size < 2) return 0.0
+        fun farthestFrom(p: Pair<Double, Double>): Pair<Pair<Double, Double>, Double> {
+            var best = p
+            var bestD = 0.0
+            for (q in points) {
+                val d = PlaceBaselinePolicy.distanceMeters(p.first, p.second, q.first, q.second)
+                if (d > bestD) { bestD = d; best = q }
+            }
+            return best to bestD
+        }
+        val (far, _) = farthestFrom(points.first())
+        return farthestFrom(far).second
+    }
+
+    /** Result of the surveillance-van SSID check. */
+    data class VanVerdict(
+        /** True: keeps the old level (MEDIUM confidence, type base score). */
+        val corroborated: Boolean,
+        /** Explicit score for an uncorroborated match; null uses the anomaly type's base score. */
+        val threatScore: Int?,
+        val factors: List<String>
+    )
+
+    /**
+     * Surveillance-van verdict for an SSID that matched a vehicle pattern, or null when it did
+     * not match. [spreadMeters] is how far apart the network has been seen ([spreadMeters]).
+     */
+    fun surveillanceVanVerdict(ssid: String, bssid: String, spreadMeters: Double): VanVerdict? {
+        val strong = isFleetRouterDefaultSsid(ssid)
+        if (!strong && !isGenericVehicleSsid(ssid)) return null
+
+        val factors = mutableListOf<String>()
+        if (strong) {
+            factors += "SSID matches fleet router default name"
+            return VanVerdict(corroborated = true, threatScore = null, factors = factors)
+        }
+
+        factors += "SSID matches generic vehicle naming"
+        val fleetOui = isFleetRouterOui(bssid)
+        val mobile = spreadMeters >= MOBILE_MIN_SPREAD_M
+        if (fleetOui) factors += "Fleet router vendor MAC (${DetectionPatterns.matchMacPrefix(bssid)?.manufacturer})"
+        if (mobile) factors += "Seen over ${spreadMeters.toInt()} m - travelling with you"
+        if (fleetOui || mobile) {
+            return VanVerdict(corroborated = true, threatScore = null, factors = factors)
+        }
+
+        val randomized = isRandomizedMac(bssid)
+        factors += "Name only: car and phone hotspots use names like this too"
+        if (randomized) factors += "Randomized MAC - typical of phone or car hotspots, not fleet routers"
+        return VanVerdict(
+            corroborated = false,
+            threatScore = if (randomized) GENERIC_VEHICLE_SSID_RANDOMIZED_MAC_SCORE else GENERIC_VEHICLE_SSID_ONLY_SCORE,
+            factors = factors
+        )
+    }
+
+    /** Result of a fleet-router OUI match. */
+    data class FleetOuiVerdict(val corroborated: Boolean, val threatScore: Int, val factors: List<String>)
+
+    /**
+     * Score for a fleet-router OUI match whose identity table score is [tableScore]: the table
+     * score when corroborated by a vehicle SSID or by movement, otherwise [FLEET_OUI_ONLY_SCORE].
+     */
+    fun fleetOuiVerdict(tableScore: Int, ssid: String, spreadMeters: Double): FleetOuiVerdict {
+        val factors = mutableListOf<String>()
+        if (ssid.isNotEmpty() && isVehicleSsid(ssid)) factors += "Vehicle router SSID: $ssid"
+        if (spreadMeters >= MOBILE_MIN_SPREAD_M) factors += "Seen over ${spreadMeters.toInt()} m - travelling with you"
+        if (factors.isNotEmpty()) return FleetOuiVerdict(true, tableScore, factors)
+        return FleetOuiVerdict(
+            corroborated = false,
+            threatScore = minOf(tableScore, FLEET_OUI_ONLY_SCORE),
+            factors = listOf(
+                "Vendor only: these routers also run shops, kiosks, buses and signage " +
+                    "(no vehicle SSID, not seen moving)"
+            )
+        )
+    }
+}

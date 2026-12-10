@@ -355,7 +355,9 @@ class SatelliteDetectionHandler @Inject constructor(
             rawData = buildRawData(context),
             isActive = true,
             seenCount = 1,
-            lastSeenTimestamp = context.timestamp
+            lastSeenTimestamp = context.timestamp,
+            // Seen through the telephony stack; there is no separate satellite source value
+            detectionSource = com.flockyou.data.model.DetectionSource.CELLULAR
         )
     }
 

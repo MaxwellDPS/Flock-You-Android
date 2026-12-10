@@ -676,9 +676,9 @@ h1, h2, h3, p { margin: 0; }
         <div class="row"><span class="title clamp2">Ring Doorbell</span><span class="badge compact sev-info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>INFO</span></div>
         <div class="ident"><span class="c proto-wifi row"><svg class="ic xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8 3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4 2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg></span><span class="ellipsis">Ring LLC &bull; 54:E0:19:22:8D:F0</span></div>
       </div>
-      <div class="side"><span>3h ago</span><span class="mono c sig-medium">-71 dBm</span></div>
+      <div class="side"><span>3h ago</span><span class="mono c sig-weak">-71 dBm</span></div>
     </div>
-    <div class="inset"><div class="row between"><span>Method: SSID_PATTERN</span><span class="sev-text">Score: 18/100</span></div><div>Patterns: ["(?i)^ring[_-]?setup.*"]</div><div>ID: 4f1c9a2e...</div></div>
+    <div class="inset"><div class="row between"><span>Method: SSID_PATTERN</span><span class="sev-text">Score: 18/100</span></div><div>Patterns: SSID: (?i)^ring[_-]?setup.*</div><div>ID: 4f1c9a2e...</div></div>
   </div></div>
 </div>
 <h3 class="ds-sub">Hierarchy</h3>
@@ -686,7 +686,7 @@ h1, h2, h3, p { margin: 0; }
   <tr><td>1</td><td>Severity: stripe (<code>sizes.severityStripe</code>, accent) + tile (container) + badge</td></tr>
   <tr><td>2</td><td>What: device display name, <code>titleSmall</code> bold, up to two lines, takes the width left by the compact badge</td></tr>
   <tr><td>3</td><td>How it was seen: protocol glyph in protocol hue + identifier in <code>dataSmall</code></td></tr>
-  <tr><td>4</td><td>When / how close: relative time, signal label (or dBm in advanced mode)</td></tr>
+  <tr><td>4</td><td>When / how close: time <em>last seen</em> (the list is sorted and grouped by the same time), signal label (or dBm in advanced mode). The signal category is derived from the value shown; with no measurement it reads &ldquo;Unknown&rdquo; and no number</td></tr>
   <tr><td>5</td><td>Metadata row: location, seen count, ACTIVE status chip</td></tr>
 </tbody></table>
 
@@ -752,9 +752,9 @@ h1, h2, h3, p { margin: 0; }
         <div class="row"><span class="title clamp2">Ring Doorbell</span><span class="badge compact sev-info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>INFO</span></div>
         <div class="ident"><span class="c proto-wifi row"><svg class="ic xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8 3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4 2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg></span><span class="ellipsis">Ring LLC &bull; 54:E0:19:22:8D:F0</span></div>
       </div>
-      <div class="side"><span>3h ago</span><span class="mono c sig-medium">-71 dBm</span></div>
+      <div class="side"><span>3h ago</span><span class="mono c sig-weak">-71 dBm</span></div>
     </div>
-    <div class="inset"><div class="row between"><span>Method: SSID_PATTERN</span><span class="sev-text">Score: 18/100</span></div><div>Patterns: ["(?i)^ring[_-]?setup.*"]</div><div>ID: 4f1c9a2e...</div></div>
+    <div class="inset"><div class="row between"><span>Method: SSID_PATTERN</span><span class="sev-text">Score: 18/100</span></div><div>Patterns: SSID: (?i)^ring[_-]?setup.*</div><div>ID: 4f1c9a2e...</div></div>
   </div></div>
 </div>
 <h3 class="ds-sub">Hierarchy</h3>
@@ -762,7 +762,7 @@ h1, h2, h3, p { margin: 0; }
   <tr><td>1</td><td>Severity: stripe (<code>sizes.severityStripe</code>, accent) + tile (container) + badge</td></tr>
   <tr><td>2</td><td>What: device display name, <code>titleSmall</code> bold, up to two lines, takes the width left by the compact badge</td></tr>
   <tr><td>3</td><td>How it was seen: protocol glyph in protocol hue + identifier in <code>dataSmall</code></td></tr>
-  <tr><td>4</td><td>When / how close: relative time, signal label (or dBm in advanced mode)</td></tr>
+  <tr><td>4</td><td>When / how close: time <em>last seen</em> (the list is sorted and grouped by the same time), signal label (or dBm in advanced mode). The signal category is derived from the value shown; with no measurement it reads &ldquo;Unknown&rdquo; and no number</td></tr>
   <tr><td>5</td><td>Metadata row: location, seen count, ACTIVE status chip</td></tr>
 </tbody></table>
 

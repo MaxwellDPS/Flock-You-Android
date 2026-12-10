@@ -198,4 +198,13 @@ class CellularDetectionHandlerEvaluateTest {
         assertEquals(30, alignScoreWithThreatLevel(10, ThreatLevel.LOW))
         assertEquals(29, alignScoreWithThreatLevel(80, ThreatLevel.INFO))
     }
+
+    @Test
+    fun `cellular rows use the cellular signal scale and carry their source`() = runTest {
+        // -80 dBm is GOOD LTE coverage; the WiFi/BLE scale called it VERY_WEAK
+        val det = (handler.evaluateAnomaly(anomaly(AnomalyType.SIGNAL_SPIKE, ThreatLevel.MEDIUM, 60))
+            as CellularEvaluation.Reported).detection
+        assertEquals(com.flockyou.data.model.SignalStrength.GOOD, det.signalStrength)
+        assertEquals(com.flockyou.data.model.DetectionSource.CELLULAR, det.detectionSource)
+    }
 }

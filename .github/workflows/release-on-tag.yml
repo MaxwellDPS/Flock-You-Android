@@ -91,6 +91,8 @@ jobs:
           FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          # versionName from the tag (v0.0.6 -> 0.0.6) and a versionCode derived from it
+          FLOCKYOU_VERSION_NAME: ${{ steps.version.outputs.version }}
         run: |
           if [ "$SIGNING_MODE" = "keystore" ]; then
             export FLOCKYOU_RELEASE_STORE_FILE="$RUNNER_TEMP/release-keystore.jks"

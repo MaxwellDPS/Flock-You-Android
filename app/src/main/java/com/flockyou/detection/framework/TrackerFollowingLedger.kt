@@ -1,0 +1,343 @@
+package com.flockyou.detection.framework
+
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Per-device sighting history of consumer trackers: the one source of "seen at N distinct
+ * locations" for both the tracker row (BleTrackerAnalysis) and the Following Pattern card
+ * (CrossDomainAnalyzer).
+ *
+ * ## Device identity across address rotation
+ * A tracker is first known by its address. A new address is linked to an existing device only
+ * on evidence of a hand-over, and only when exactly one device fits:
+ *  - same device type and same advert format family ([record] `family`, e.g. the Find My
+ *    message type + length octets; format, not identity);
+ *  - no overlap: the old address was last heard before the new address was first heard, at
+ *    most [handoverMaxGapMs] earlier, and has stayed silent since for at least
+ *    [confirmSilenceMs] (sightings are recorded about every 30 s per address, so a shorter
+ *    silence does not show that the old address is gone). The link is therefore made on a
+ *    later sighting of the new address, not on its first one;
+ *  - consistent signal: the new address's first RSSI within [handoverMaxRssiDeltaDb] of the
+ *    old address's last RSSI.
+ * Kept apart (no link, or an existing link undone):
+ *  - two or more devices fit the hand-over (ambiguous);
+ *  - another new address of the same family appeared in the same hand-over window with a
+ *    fitting RSSI: it is not known which of the two is the successor;
+ *  - the old address is heard again after the link: both were present at the same time, so
+ *    they are two devices; the link and everything after it is split off.
+ * When it is not known, addresses stay separate devices. A following count built on merged
+ * strangers would be false; a single unlinked device still reaches its own count once that
+ * device itself is seen across places.
+ *
+ * ## Distinct locations
+ * [DistinctPlaces]: a sighting counts as a new place when it is more than [placeRadiusMeters]
+ * from every place already counted and at least [placeMinIntervalMs] after the last counted
+ * place (the rule BleTrackerAnalysis has always used).
+ *
+ * Thread-safe; bounded per device and by age.
+ */
+@Singleton
+class TrackerFollowingLedger(
+    private val handoverMaxGapMs: Long,
+    private val handoverMaxRssiDeltaDb: Int,
+    private val confirmSilenceMs: Long,
+    private val placeRadiusMeters: Double,
+    private val placeMinIntervalMs: Long,
+    private val maxAgeMs: Long,
+    private val presenceGapMs: Long,
+    private val maxSightingsPerDevice: Int
+) {
+    @Inject
+    constructor() : this(
+        handoverMaxGapMs = DEFAULT_HANDOVER_MAX_GAP_MS,
+        handoverMaxRssiDeltaDb = DEFAULT_HANDOVER_MAX_RSSI_DELTA_DB,
+        confirmSilenceMs = DEFAULT_CONFIRM_SILENCE_MS,
+        placeRadiusMeters = DistinctPlaces.DEFAULT_RADIUS_METERS,
+        placeMinIntervalMs = DistinctPlaces.DEFAULT_MIN_INTERVAL_MS,
+        maxAgeMs = DEFAULT_MAX_AGE_MS,
+        presenceGapMs = DEFAULT_PRESENCE_GAP_MS,
+        maxSightingsPerDevice = DEFAULT_MAX_SIGHTINGS
+    )
+
+    data class Sighting(
+        val mac: String,
+        val timestamp: Long,
+        val latitude: Double?,
+        val longitude: Double?,
+        val rssi: Int
+    )
+
+    /** What is known about the device behind one address. */
+    data class Summary(
+        /** Stable for the device while its addresses stay linked. */
+        val deviceKey: String,
+        /** Addresses of the device, oldest first. */
+        val addresses: List<String>,
+        /** All retained sightings of the device, oldest first. */
+        val sightings: List<Sighting>,
+        /** The sightings that count as distinct places ([DistinctPlaces]). */
+        val places: List<Sighting>,
+        /** Start of the current continuous presence (restarts after [presenceGapMs] silence). */
+        val presenceStart: Long,
+        val firstSeen: Long,
+        val lastSeen: Long
+    ) {
+        val distinctPlaces: Int get() = places.size
+    }
+
+    private class Segment(val mac: String, val firstSeen: Long, var lastSeen: Long, var lastRssi: Int)
+
+    private class Device(val key: String, val type: String, val family: String) {
+        val chain = ArrayList<Segment>()
+        val sightings = ArrayList<Sighting>()
+        /** Time the newest segment was linked by hand-over; null when it was not linked. */
+        var lastLinkAt: Long? = null
+        val newest: Segment get() = chain.last()
+    }
+
+    private val lock = Any()
+    private val byMac = HashMap<String, Device>()
+    private var nextKey = 0L
+
+    /**
+     * Record one sighting of a tracker at [mac]. [type] is the device type name, [family] the
+     * advert format family (see class doc). Returns the device key.
+     */
+    fun record(
+        mac: String,
+        type: String,
+        family: String,
+        rssi: Int,
+        latitude: Double?,
+        longitude: Double?,
+        now: Long
+    ): String = synchronized(lock) {
+        val address = mac.trim().uppercase()
+        val known = byMac[address]
+        val device: Device
+        if (known != null) {
+            device = known
+            val index = device.chain.indexOfFirst { it.mac == address }
+            if (index < device.chain.size - 1) {
+                // An older address is heard again after a successor was linked: the two were
+                // present together, so they are different devices. Split the link off.
+                splitAfter(device, index)
+            }
+        } else {
+            device = Device(newKey(), type, family)
+            device.chain.add(Segment(address, now, now, rssi))
+            byMac[address] = device
+            // A new address that could equally have been the successor in a recent link
+            // makes that link unknown: undo it.
+            undoAmbiguousLinks(device, rssi, now)
+        }
+        val segment = device.chain.first { it.mac == address }
+        segment.lastSeen = maxOf(segment.lastSeen, now)
+        segment.lastRssi = rssi
+        device.sightings.add(Sighting(address, now, latitude, longitude, rssi))
+        prune(device, now)
+        // An unlinked single address may now be confirmed as the successor of a silent one
+        val owner = if (device.chain.size == 1) tryLinkToPredecessor(device, now) ?: device else device
+        owner.key
+    }
+
+    /** Summary of the device behind [mac], or null when the address was never recorded. */
+    fun summary(mac: String): Summary? = synchronized(lock) {
+        val device = byMac[mac.trim().uppercase()] ?: return null
+        summarize(device)
+    }
+
+    /** Device key for [mac], or null when unknown. */
+    fun deviceKeyFor(mac: String): String? = synchronized(lock) { byMac[mac.trim().uppercase()]?.key }
+
+    /** Drop sightings older than the age limit and devices left without any. */
+    fun prune(now: Long) = synchronized(lock) {
+        byMac.values.toSet().forEach { prune(it, now) }
+        val dead = byMac.values.filter { it.sightings.isEmpty() }.toSet()
+        byMac.entries.removeIf { it.value in dead }
+    }
+
+    fun clear() = synchronized(lock) { byMac.clear() }
+
+    // ---------------------------------------------------------------- internals
+
+    private fun newKey(): String = "tracker-${nextKey++}"
+
+    /** [old] could be the address that [successor] (first heard at [firstSeen]) replaced. */
+    private fun fitsHandover(old: Segment, firstSeen: Long, firstRssi: Int): Boolean {
+        val gap = firstSeen - old.lastSeen
+        return gap > 0 && gap <= handoverMaxGapMs && abs(firstRssi - old.lastRssi) <= handoverMaxRssiDeltaDb
+    }
+
+    private fun sameKind(a: Device, b: Device) = a.type == b.type && a.family == b.family
+
+    /**
+     * Link the single-address [device] to the one device whose newest address it replaced, if
+     * that is shown (see class doc). Returns the device it now belongs to, or null.
+     */
+    private fun tryLinkToPredecessor(device: Device, now: Long): Device? {
+        val segment = device.chain.single()
+        val firstRssi = device.sightings.firstOrNull { it.mac == segment.mac }?.rssi ?: segment.lastRssi
+        val devices = byMac.values.toSet()
+        val candidates = devices.filter { other ->
+            other !== device && sameKind(other, device) &&
+                fitsHandover(other.newest, segment.firstSeen, firstRssi) &&
+                now - other.newest.lastSeen >= confirmSilenceMs
+        }
+        if (candidates.size != 1) return null
+        val predecessor = candidates.single()
+        val old = predecessor.newest
+        // Another new address that appeared after the old one went silent and fits as well
+        val rival = devices.any { other ->
+            other !== device && other !== predecessor && sameKind(other, device) &&
+                other.chain.size == 1 && fitsHandover(old, other.chain[0].firstSeen,
+                    other.sightings.firstOrNull()?.rssi ?: other.chain[0].lastRssi)
+        }
+        if (rival) return null
+        predecessor.chain.add(segment)
+        predecessor.sightings.addAll(device.sightings)
+        predecessor.sightings.sortBy { it.timestamp }
+        predecessor.lastLinkAt = now
+        byMac[segment.mac] = predecessor
+        return predecessor
+    }
+
+    /**
+     * [created] is a new address. If some device recently linked a successor and [created]
+     * would have fitted that same hand-over, which of the two is the successor is not known:
+     * undo the link.
+     */
+    private fun undoAmbiguousLinks(created: Device, rssi: Int, now: Long) {
+        byMac.values.toSet().forEach { device ->
+            if (device === created || device.chain.size < 2 || !sameKind(device, created)) return@forEach
+            val predecessor = device.chain[device.chain.size - 2]
+            if (fitsHandover(predecessor, now, rssi)) splitAfter(device, device.chain.size - 2)
+        }
+    }
+
+    /** Move segments after [index] (and their sightings) of [device] into a new device. */
+    private fun splitAfter(device: Device, index: Int) {
+        val moved = device.chain.subList(index + 1, device.chain.size).toList()
+        if (moved.isEmpty()) return
+        val movedMacs = moved.mapTo(HashSet()) { it.mac }
+        val split = Device(newKey(), device.type, device.family)
+        split.chain.addAll(moved)
+        split.lastLinkAt = null
+        device.sightings.filter { it.mac in movedMacs }.let { split.sightings.addAll(it) }
+        device.sightings.removeAll { it.mac in movedMacs }
+        repeat(moved.size) { device.chain.removeAt(device.chain.size - 1) }
+        device.lastLinkAt = null
+        movedMacs.forEach { byMac[it] = split }
+    }
+
+    private fun prune(device: Device, now: Long) {
+        val cutoff = now - maxAgeMs
+        if (device.sightings.none { it.timestamp < cutoff } && device.sightings.size <= maxSightingsPerDevice) return
+        // Keep the newest counted place, so the same place revisited later is not "new" again
+        val anchors = DistinctPlaces.anchors(device.sightings, placeRadiusMeters, placeMinIntervalMs)
+        val keep = anchors.lastOrNull()
+        device.sightings.removeAll { it.timestamp < cutoff && it !== keep }
+        while (device.sightings.size > maxSightingsPerDevice) {
+            val victim = device.sightings.firstOrNull { it !== keep } ?: break
+            device.sightings.remove(victim)
+        }
+    }
+
+    private fun summarize(device: Device): Summary {
+        val sightings = device.sightings.sortedBy { it.timestamp }
+        var presenceStart = sightings.firstOrNull()?.timestamp ?: 0L
+        for (i in 1 until sightings.size) {
+            if (sightings[i].timestamp - sightings[i - 1].timestamp > presenceGapMs) {
+                presenceStart = sightings[i].timestamp
+            }
+        }
+        return Summary(
+            deviceKey = device.key,
+            addresses = device.chain.map { it.mac },
+            sightings = sightings,
+            places = DistinctPlaces.anchors(sightings, placeRadiusMeters, placeMinIntervalMs),
+            presenceStart = presenceStart,
+            firstSeen = sightings.firstOrNull()?.timestamp ?: 0L,
+            lastSeen = sightings.lastOrNull()?.timestamp ?: 0L
+        )
+    }
+
+    companion object {
+        /** Longest silence between an old address's last and a new address's first sighting. */
+        const val DEFAULT_HANDOVER_MAX_GAP_MS = 2 * 60 * 1000L
+        /** Silence of the old address that confirms it is gone (several recording intervals). */
+        const val DEFAULT_CONFIRM_SILENCE_MS = 90 * 1000L
+        /** Largest RSSI jump across a hand-over (same tag, same place, seconds apart). */
+        const val DEFAULT_HANDOVER_MAX_RSSI_DELTA_DB = 12
+        const val DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000L
+        /** Same as BleDetectionHandler.TRACKER_PRESENCE_GAP_MS. */
+        const val DEFAULT_PRESENCE_GAP_MS = 20 * 60 * 1000L
+        const val DEFAULT_MAX_SIGHTINGS = 2_000
+    }
+}
+
+/**
+ * The single "distinct location" rule for following detection: a located sighting is a new
+ * place when it lies more than [radiusMeters] from every place counted so far and comes at
+ * least [minIntervalMs] after the last counted place. The time spacing keeps one drive past a
+ * device from counting a new "place" every 50 m.
+ */
+object DistinctPlaces {
+    /** Same as BleDetectionHandler.SAME_LOCATION_RADIUS_METERS. */
+    const val DEFAULT_RADIUS_METERS = 50.0
+    /** Same as BleDetectionHandler.MIN_TIME_BETWEEN_LOCATIONS_MINUTES (5 min). */
+    const val DEFAULT_MIN_INTERVAL_MS = 5 * 60 * 1000L
+
+    private const val EARTH_RADIUS_METERS = 6371000.0
+
+    data class Point(val timestamp: Long, val latitude: Double, val longitude: Double)
+
+    /** The sightings of [sightings] (any order) that count as places, oldest first. */
+    fun anchors(
+        sightings: List<TrackerFollowingLedger.Sighting>,
+        radiusMeters: Double = DEFAULT_RADIUS_METERS,
+        minIntervalMs: Long = DEFAULT_MIN_INTERVAL_MS
+    ): List<TrackerFollowingLedger.Sighting> {
+        val located = sightings.filter { it.latitude != null && it.longitude != null }.sortedBy { it.timestamp }
+        val chosen = anchorIndices(
+            located.map { Point(it.timestamp, it.latitude!!, it.longitude!!) }, radiusMeters, minIntervalMs
+        )
+        return chosen.map { located[it] }
+    }
+
+    /** Count of places among [points] (any order). */
+    fun count(
+        points: List<Point>,
+        radiusMeters: Double = DEFAULT_RADIUS_METERS,
+        minIntervalMs: Long = DEFAULT_MIN_INTERVAL_MS
+    ): Int = anchorIndices(points.sortedBy { it.timestamp }, radiusMeters, minIntervalMs).size
+
+    /** Indices into [sorted] (by time) of the points that count as places. */
+    fun anchorIndices(sorted: List<Point>, radiusMeters: Double, minIntervalMs: Long): List<Int> {
+        val anchors = ArrayList<Int>()
+        for ((i, p) in sorted.withIndex()) {
+            if (anchors.isEmpty()) { anchors.add(i); continue }
+            val last = sorted[anchors.last()]
+            if (p.timestamp - last.timestamp < minIntervalMs) continue
+            val farFromAll = anchors.all { a ->
+                haversineMeters(sorted[a].latitude, sorted[a].longitude, p.latitude, p.longitude) > radiusMeters
+            }
+            if (farFromAll) anchors.add(i)
+        }
+        return anchors
+    }
+
+    fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = sin(dLat / 2) * sin(dLat / 2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2) * sin(dLon / 2)
+        return EARTH_RADIUS_METERS * 2 * atan2(sqrt(a), sqrt(1 - a))
+    }
+}

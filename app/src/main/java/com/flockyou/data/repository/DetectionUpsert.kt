@@ -1,6 +1,9 @@
 package com.flockyou.data.repository
 
 import com.flockyou.data.model.Detection
+import com.flockyou.data.model.SignalStrength
+import com.flockyou.data.model.rssiToSignalStrength
+import com.flockyou.detection.ThreatScoring
 
 /**
  * Outcome of storing one detection.
@@ -87,29 +90,83 @@ object DetectionUpsertPolicy {
             incoming.threatLevel.severity >= existing.threatLevel.severity
         if (!higherLevel && !moreSeriousMethod) return null
 
-        return existing.copy(
-            threatLevel = incoming.threatLevel,
-            threatScore = maxOf(existing.threatScore, incoming.threatScore),
-            detectionMethod = incoming.detectionMethod,
-            matchedPatterns = mergeMatchedPatterns(existing.matchedPatterns, incoming.matchedPatterns)
+        // Level and score move together: the raised level is authoritative and the score is
+        // kept in its band (ThreatScoring.reconcile), so "max of both scores" cannot leave a
+        // score from a higher band next to the new level.
+        return com.flockyou.detection.ThreatScoring.reconcile(
+            existing.copy(
+                threatLevel = incoming.threatLevel,
+                threatScore = maxOf(existing.threatScore, incoming.threatScore),
+                detectionMethod = incoming.detectionMethod,
+                matchedPatterns = mergeMatchedPatterns(existing.matchedPatterns, incoming.matchedPatterns)
+            )
         )
     }
 
     /**
-     * Keep the stored patterns and add the incoming ones. Patterns are stored either as a
-     * JSON array or a free-form string; when both are JSON arrays the result is one array,
-     * otherwise the incoming value wins if the stored one is empty, else both are joined.
+     * Merge the patterns of a new sighting into the stored ones (see [MatchedPatterns.merge]):
+     * a newer line of the same kind replaces the older one, the test-mode marker stays first.
      */
-    internal fun mergeMatchedPatterns(stored: String?, incoming: String?): String? {
-        if (incoming.isNullOrBlank()) return stored
-        if (stored.isNullOrBlank() || stored == incoming) return incoming
-        val s = stored.trim()
-        val i = incoming.trim()
-        if (s.startsWith("[") && s.endsWith("]") && i.startsWith("[") && i.endsWith("]")) {
-            val storedItems = s.substring(1, s.length - 1).split(",").map { it.trim() }.filter { it.isNotEmpty() }
-            val incomingItems = i.substring(1, i.length - 1).split(",").map { it.trim() }.filter { it.isNotEmpty() }
-            return (storedItems + incomingItems).distinct().joinToString(",", prefix = "[", postfix = "]")
-        }
-        return "$s; $i"
+    internal fun mergeMatchedPatterns(stored: String?, incoming: String?): String? =
+        com.flockyou.data.model.MatchedPatterns.merge(stored, incoming)
+
+    /**
+     * Patterns to store for a re-sighting that is not an escalation, or null to leave them.
+     * Only a sighting by the same detection method refreshes them: it is a newer assessment of
+     * the same thing (e.g. a following tracker now seen at more places). A sighting by another,
+     * less serious method must not mix its lines into the row that keeps the stored level.
+     */
+    fun refreshedPatterns(existing: Detection, incoming: Detection): String? {
+        if (incoming.detectionMethod != existing.detectionMethod) return null
+        val merged = mergeMatchedPatterns(existing.matchedPatterns, incoming.matchedPatterns)
+        return merged.takeIf { it != existing.matchedPatterns }
+    }
+
+    /**
+     * When this sighting happened. Handlers set `timestamp` to when a device was first seen
+     * in some places (tracker / following analyses) and `lastSeenTimestamp` to now, so the
+     * later of the two is the sighting time. Last seen must advance on every re-sighting.
+     */
+    fun sightingTime(incoming: Detection): Long = maxOf(incoming.timestamp, incoming.lastSeenTimestamp)
+
+    /**
+     * The RSSI of [incoming] when it is a measurement, or null. Many subsystem detections
+     * (cellular, GNSS, satellite, some WiFi anomalies) carry rssi 0 / SignalStrength.UNKNOWN;
+     * writing that over the stored value turned a measured "-71 dBm" row into "0 dBm", which
+     * the proximity rules read as "very close". Same shape as the WiFi branch's WifiRssi
+     * check (non-zero, -120..-10 dBm); to be unified at merge.
+     */
+    fun measuredRssi(incoming: Detection): Int? = incoming.rssi.takeIf { isMeasuredRssi(it) }
+
+    fun isMeasuredRssi(rssi: Int): Boolean = com.flockyou.data.model.isMeasuredRssi(rssi)
+
+    /**
+     * Signal strength to store with [measuredRssi] (null when the RSSI is not stored). The
+     * two are always written together so the row never shows a new RSSI with an old bucket.
+     */
+    fun measuredSignalStrength(incoming: Detection): SignalStrength? {
+        val rssi = measuredRssi(incoming) ?: return null
+        return incoming.signalStrength.takeIf { it != SignalStrength.UNKNOWN } ?: rssiToSignalStrength(rssi)
+    }
+
+    /**
+     * Score to keep on a re-sighting that is not an escalation: never lowered, and kept inside
+     * the stored level's band (the level is authoritative, see ThreatScoring.reconcile).
+     */
+    fun resightingScore(existing: Detection, incoming: Detection): Int =
+        ThreatScoring.alignScore(maxOf(existing.threatScore, incoming.threatScore), existing.threatLevel)
+
+    /** [base] as stored after a re-sighting by [incoming] (in-memory mirror of the DAO updates). */
+    fun applySighting(base: Detection, existing: Detection, incoming: Detection, seenAt: Long): Detection {
+        val rssi = measuredRssi(incoming)
+        return base.copy(
+            lastSeenTimestamp = maxOf(existing.lastSeenTimestamp, seenAt),
+            rssi = rssi ?: existing.rssi,
+            signalStrength = measuredSignalStrength(incoming) ?: existing.signalStrength,
+            latitude = incoming.latitude ?: existing.latitude,
+            longitude = incoming.longitude ?: existing.longitude,
+            seenCount = existing.seenCount + 1,
+            isActive = true
+        )
     }
 }

@@ -5,6 +5,7 @@ import com.flockyou.service.CellularMonitor
 import com.flockyou.service.RfSignalAnalyzer
 import com.flockyou.service.RogueWifiMonitor
 import com.flockyou.service.UltrasonicDetector
+import com.flockyou.ui.components.lastSeenAt
 import kotlinx.coroutines.flow.update
 
 // ========== Filter / Sort Logic (extension functions on MainViewModel) ==========
@@ -191,13 +192,6 @@ internal fun MainUiState.detectionFilterSignature(): List<Any?> = listOf(
     sortOrder,
     searchQuery
 )
-
-/**
- * When a detection was last seen. Re-sightings update only lastSeenTimestamp, so this (not the
- * first-seen timestamp) is what "recent" means for sorting, time filters and grouping. Rows
- * written before lastSeenTimestamp was maintained may hold a value older than timestamp.
- */
-internal fun Detection.lastSeenAt(): Long = maxOf(timestamp, lastSeenTimestamp)
 
 /** True if the detection was seen at any time within [start, end] (inclusive). */
 internal fun Detection.seenWithin(start: Long, end: Long): Boolean =
