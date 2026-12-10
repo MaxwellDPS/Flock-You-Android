@@ -173,6 +173,22 @@ internal class RawFrameSource(
     }
 }
 
+/**
+ * Remembers where each address was last heard, for the presence check (memory only).
+ *
+ * Only the phone's own receivers count. The presence check transmits only where the phone
+ * has just heard the device; a USB board is an untrusted input that hears farther and on
+ * channels the phone is not on, and must not decide whether or where the phone transmits.
+ * Letting a board's sightings count would widen what the presence check is allowed to do.
+ */
+internal fun noteHeardChannels(batch: MonitorBatch, source: RawFrameSource) {
+    if (!source.replacesPlatformScan) return
+    batch.accessPoints.forEach { WifiChannelMemory.note(it.bssid, it.frequencyMhz) }
+    batch.stations.forEach { station ->
+        if (!station.randomized) station.frequencyMhz?.let { WifiChannelMemory.note(station.mac, it) }
+    }
+}
+
 internal suspend fun ScanningService.processWifiMonitorBatch(
     batch: MonitorBatch,
     deauthDetector: DeauthFloodDetector,
@@ -190,11 +206,7 @@ internal suspend fun ScanningService.processWifiMonitorBatch(
         detectorCallbackImpl.onScanSuccess(DetectorHealthStatus.DETECTOR_WIFI)
     }
 
-    // Where each address was last heard, for the presence check (memory only)
-    batch.accessPoints.forEach { WifiChannelMemory.note(it.bssid, it.frequencyMhz) }
-    batch.stations.forEach { station ->
-        if (!station.randomized) station.frequencyMhz?.let { WifiChannelMemory.note(station.mac, it) }
-    }
+    noteHeardChannels(batch, source)
 
     if (source.replacesPlatformScan) {
         val aps = batch.accessPoints.map { toCaptureAp(it.ssid, it.bssid, it.frequencyMhz, it.signalDbm, it.capabilities, it.hidden) }

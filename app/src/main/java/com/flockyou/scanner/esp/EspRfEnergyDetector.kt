@@ -49,6 +49,11 @@ data class EspRfInterference(
 class EspRfEnergyDetector {
     companion object {
         const val SUBGHZ_RISE_DB = 20
+        /**
+         * Absolute floor. A held carrier weaker than this is never reported, and because the
+         * normal level follows quiet readings it is slowly learned as normal: it is this
+         * floor, not the rise over normal, that a weak jammer escapes.
+         */
         const val SUBGHZ_MIN_DBM = -65
         /** Share of a quiet reading that moves the learned normal level (1/N). */
         const val BASELINE_FOLLOW = 32
