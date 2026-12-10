@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
@@ -114,11 +115,15 @@ fun MainScreen(
 
     // Pull-to-refresh state
     var isRefreshing by remember { mutableStateOf(false) }
+    // Bumped whenever the user asks for the history list to be put back in sorted order
+    // (pull-to-refresh, "Update order", returning to the tab). See StableListOrder.kt.
+    var historyOrderEpoch by remember { mutableIntStateOf(0) }
     val pullRefreshState = rememberPullRefreshState(
         refreshing = isRefreshing,
         onRefresh = {
             preRefreshCount = uiState.totalCount
             isRefreshing = true
+            historyOrderEpoch++
             viewModel.requestRefresh()
             coroutineScope.launch {
                 delay(1500) // Give time for data to refresh
@@ -500,9 +505,25 @@ fun MainScreen(
                     1 -> {
                         // History tab - Detection list with filters
                         // Re-filter only when the list or a filter changes, not on every recomposition
-                        val filteredDetections = remember(uiState.detections, uiState.detectionFilterSignature()) {
+                        val sortedDetections = remember(uiState.detections, uiState.detectionFilterSignature()) {
                             filterAndSortDetections(uiState)
                         }
+
+                        // Rows hold their place while the list is on screen; the sorted order is
+                        // applied when the user asks for it. See StableListOrder.kt.
+                        val listOrder = remember { StableListOrder() }
+                        val historyListState = rememberLazyListState()
+                        val isHistoryTab = pagerState.currentPage == 1
+                        LaunchedEffect(isHistoryTab) { if (isHistoryTab) historyOrderEpoch++ }
+                        val listOrderSettings = uiState.listOrderSettings()
+                        val arrangedDetections = remember(sortedDetections, listOrderSettings, historyOrderEpoch) {
+                            listOrder.arrange(
+                                sorted = sortedDetections,
+                                token = listOrderSettings to historyOrderEpoch,
+                                sortOrder = uiState.sortOrder
+                            )
+                        }
+                        val filteredDetections = arrangedDetections.items
 
                         // Track expanded detection IDs (persists during scroll)
                         val expandedDetectionIds = remember { mutableStateMapOf<String, Boolean>() }
@@ -536,6 +557,7 @@ fun MainScreen(
                         val groupedDetections = remember(filteredDetections) {
                             groupDetectionsByTime(filteredDetections)
                         }
+                        val groupHeaderKeys = remember(groupedDetections) { timeGroupHeaderKeys(groupedDetections) }
                         val visibleCorrelations = remember(uiState.correlatedThreats, uiState.dismissedCorrelationIds) {
                             // distinctBy: ids key LazyColumn items and must be unique
                             uiState.correlatedThreats
@@ -543,8 +565,10 @@ fun MainScreen(
                                 .distinctBy { it.id }
                         }
 
+                        Box(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
+                            state = historyListState,
                             contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -945,8 +969,8 @@ fun MainScreen(
                                     }
                                 } else {
                                     // Time-grouped timeline view (default)
-                                    groupedDetections.forEach { (header, detections) ->
-                                        stickyHeader(key = "header_$header") {
+                                    groupedDetections.forEachIndexed { groupIndex, (header, detections) ->
+                                        stickyHeader(key = groupHeaderKeys[groupIndex]) {
                                             TimeGroupHeader(
                                                 label = header,
                                                 count = detections.size,
@@ -994,6 +1018,15 @@ fun MainScreen(
                                 }
                             }
                         }
+                        }
+                        ListOrderPill(
+                            visible = arrangedDetections.reorderPending,
+                            onClick = {
+                                historyOrderEpoch++
+                                coroutineScope.launch { historyListState.animateScrollToItem(0) }
+                            },
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
                         }
                     }
                     2 -> {
@@ -1283,9 +1316,13 @@ fun MainScreen(
 
     // AI Analysis result dialog
     uiState.analysisResult?.let { result ->
+        val radioNames = remember(uiState.detections) {
+            uiState.detections.flatMap { listOfNotNull(it.deviceName, it.ssid) }.distinct()
+        }
         AiAnalysisResultDialog(
             result = result,
-            onDismiss = { viewModel.clearAnalysisResult() }
+            onDismiss = { viewModel.clearAnalysisResult() },
+            literals = radioNames
         )
     }
 }

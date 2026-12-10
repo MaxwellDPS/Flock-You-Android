@@ -25,45 +25,6 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 /**
- * Parse matched patterns JSON string into human-readable label/value pairs.
- * Patterns are stored as JSON arrays like ["MAC_PREFIX:Flock","SSID_REGEX:FLOCK-*"]
- */
-fun parseMatchedPatterns(patterns: String?): List<Pair<String, String>> {
-    if (patterns.isNullOrBlank() || patterns == "[]" || patterns == "null") return emptyList()
-    return try {
-        // Strip JSON array brackets and split
-        val cleaned = patterns.trimStart('[').trimEnd(']')
-        cleaned.split(",").mapNotNull { entry ->
-            val trimmed = entry.trim().trim('"')
-            if (trimmed.isBlank()) return@mapNotNull null
-            val colonIndex = trimmed.indexOf(':')
-            if (colonIndex > 0) {
-                val type = trimmed.substring(0, colonIndex)
-                val value = trimmed.substring(colonIndex + 1)
-                val humanType = when (type.uppercase()) {
-                    "MAC_PREFIX", "MAC_OUI" -> "MAC OUI"
-                    "SSID_REGEX", "SSID_PATTERN" -> "SSID"
-                    "BLE_NAME", "BLE_NAME_REGEX" -> "BLE Name"
-                    "SERVICE_UUID", "BLE_UUID" -> "Service UUID"
-                    "MANUFACTURER_ID", "MFR_ID" -> "Manufacturer"
-                    "ADVERTISING_RATE" -> "Ad Rate"
-                    "BEHAVIORAL" -> "Behavior"
-                    "TRACKER_SPEC" -> "Tracker"
-                    "RAVEN_UUID" -> "Raven UUID"
-                    else -> type.replace("_", " ").lowercase()
-                        .replaceFirstChar { it.uppercase() }
-                }
-                Pair(humanType, value)
-            } else {
-                Pair("Pattern", trimmed)
-            }
-        }
-    } catch (e: Exception) {
-        emptyList()
-    }
-}
-
-/**
  * Expandable detection card with action buttons for marking reviewed/false positive.
  *
  * Features:
@@ -98,17 +59,12 @@ fun SwipeableDetectionCard(
     val dateFormat = remember { SimpleDateFormat("MMM dd", Locale.getDefault()) }
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
-    // Calculate relative time (not memoized so it updates on recomposition)
-    val relativeTime = run {
-        val now = System.currentTimeMillis()
-        val diff = now - detection.timestamp
-        when {
-            diff < 60_000 -> "Just now"
-            diff < 3600_000 -> "${diff / 60_000}m ago"
-            diff < 86400_000 -> "${diff / 3600_000}h ago"
-            else -> dateFormat.format(Date(detection.timestamp))
-        }
-    }
+    // When the device was last seen: the same time the list is sorted and grouped by.
+    // Not memoized, so it updates on recomposition.
+    val now = System.currentTimeMillis()
+    val relativeTime = lastSeenRowLabel(detection, now)
+    // The category always belongs to the number shown (see SignalReading.kt).
+    val signal = detection.signalReading()
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -218,9 +174,8 @@ fun SwipeableDetectionCard(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = getAdvancedIdentifier(detection),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = FontFamily.Monospace,
+                                        text = detectionIdentifierLine(detection),
+                                        style = FlockTheme.typography.dataSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -241,19 +196,15 @@ fun SwipeableDetectionCard(
                             Spacer(modifier = Modifier.height(4.dp))
 
                             if (advancedMode) {
-                                // Show RSSI in advanced mode
+                                // Show the measured value in advanced mode ("Unknown" when there is none)
                                 Text(
-                                    text = "${detection.rssi} dBm",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = detection.signalStrength.toColor()
+                                    text = signal.shortLabel,
+                                    style = FlockTheme.typography.dataSmall,
+                                    color = signal.strength.toColor()
                                 )
                             } else {
                                 // Show friendly signal indicator in simple mode
-                                SignalIndicator(
-                                    rssi = detection.rssi,
-                                    signalStrength = detection.signalStrength
-                                )
+                                SignalIndicator(signal = signal)
                             }
 
                             // Expand indicator when in advanced mode
@@ -283,6 +234,8 @@ fun SwipeableDetectionCard(
                             // Technical details grid
                             ExpandedTechnicalDetails(
                                 detection = detection,
+                                signal = signal,
+                                now = now,
                                 timeFormat = timeFormat,
                                 dateFormat = dateFormat
                             )
@@ -478,31 +431,39 @@ fun SwipeableDetectionCard(
 }
 
 /**
- * Expanded technical details for detection card
+ * Expanded technical details for detection card.
+ *
+ * Fields are labelled by protocol and a field without a real value is not drawn
+ * (see DetectionFields.kt), so there is no "MAC Address" on a cellular row, no empty
+ * "SSID/Name:" and no "Source: Unknown Source".
  */
 @Composable
 private fun ExpandedTechnicalDetails(
     detection: Detection,
+    signal: SignalReading,
+    now: Long,
     timeFormat: SimpleDateFormat,
     dateFormat: SimpleDateFormat
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
+        shape = FlockTheme.shapes.sm,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(FlockTheme.spacing.md),
+            verticalArrangement = Arrangement.spacedBy(6.dp) // between xs and sm: dense key/value grid
         ) {
-            // MAC Address
-            detection.macAddress?.let { mac ->
-                DetailRow(label = "MAC Address", value = mac, isMonospace = true)
-            }
+            // Both times in words: the row label above is "last seen", this says so.
+            Text(
+                text = seenSummary(detection, now),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
 
-            // SSID
-            detection.ssid?.let { ssid ->
-                DetailRow(label = "SSID/Name", value = ssid)
+            // Identity, labelled for the protocol
+            detectionIdentityFields(detection).filter { it.primary }.forEach { field ->
+                DetailRow(label = field.label, value = field.value, isMonospace = field.monospace)
             }
 
             // Protocol and Method
@@ -512,10 +473,7 @@ private fun ExpandedTechnicalDetails(
             )
 
             // Signal details
-            DetailRow(
-                label = "Signal",
-                value = "${detection.rssi} dBm (${detection.signalStrength.displayName})"
-            )
+            DetailRow(label = "Signal", value = signal.label)
 
             // Threat score
             DetailRow(
@@ -536,7 +494,7 @@ private fun ExpandedTechnicalDetails(
             val fullTimestamp = "${dateFormat.format(Date(detection.timestamp))} ${timeFormat.format(Date(detection.timestamp))}"
             DetailRow(label = "First Seen", value = fullTimestamp)
 
-            if (detection.lastSeenTimestamp != detection.timestamp) {
+            if (detection.lastSeenTimestamp > detection.timestamp) {
                 val lastSeenFull = "${dateFormat.format(Date(detection.lastSeenTimestamp))} ${timeFormat.format(Date(detection.lastSeenTimestamp))}"
                 DetailRow(label = "Last Seen", value = lastSeenFull)
             }
@@ -548,45 +506,18 @@ private fun ExpandedTechnicalDetails(
 
             // Service UUIDs
             detection.serviceUuids?.let { uuids ->
-                if (uuids.isNotEmpty() && uuids != "[]") {
+                if (uuids.isNotBlank() && uuids != "[]") {
                     DetailRow(label = "Service UUIDs", value = uuids, isMonospace = true, maxLines = 2)
                 }
             }
 
-            // Matched patterns as human-readable chips
-            val parsedPatterns = remember(detection.matchedPatterns) {
-                parseMatchedPatterns(detection.matchedPatterns)
-            }
-            if (parsedPatterns.isNotEmpty()) {
-                Text(
-                    text = "Matched Patterns:",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    parsedPatterns.forEach { (type, value) ->
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                        ) {
-                            Text(
-                                text = "$type: $value",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-            }
+            // Matched patterns: readable lines, raw key/values under "Technical details"
+            MatchedPatternsBlock(matchedPatterns = detection.matchedPatterns)
 
-            // Detection source
-            DetailRow(label = "Source", value = detection.detectionSource.displayName)
+            // Detection source, only when the detection carries one
+            detectionSourceLabel(detection)?.let { source ->
+                DetailRow(label = "Source", value = source)
+            }
 
             // ID for debugging
             DetailRow(label = "ID", value = detection.id, isMonospace = true, maxLines = 1)
@@ -782,28 +713,6 @@ private fun getSimpleDescription(detection: Detection): String {
         detection.isActive -> "Currently active nearby"
         detection.seenCount > 3 -> "Seen ${detection.seenCount} times in this area"
         else -> detection.deviceType.displayName
-    }
-}
-
-/**
- * Get technical identifier string for advanced mode
- */
-private fun getAdvancedIdentifier(detection: Detection): String {
-    return when (detection.protocol) {
-        DetectionProtocol.CELLULAR -> {
-            val networkType = detection.manufacturer ?: "Unknown"
-            val cellId = detection.firmwareVersion?.removePrefix("Cell ID: ") ?: "?"
-            "$networkType / Cell $cellId"
-        }
-        DetectionProtocol.WIFI -> {
-            detection.macAddress ?: detection.ssid ?: "Unknown"
-        }
-        DetectionProtocol.BLUETOOTH_LE -> {
-            detection.macAddress ?: detection.deviceName ?: "Unknown"
-        }
-        else -> {
-            detection.macAddress ?: detection.ssid ?: detection.manufacturer ?: "Unknown"
-        }
     }
 }
 

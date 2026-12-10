@@ -263,17 +263,8 @@ fun DetectionCard(
     val threatTextColor = detection.threatLevel.toTextColor()
     val dateFormat = remember { SimpleDateFormat("MMM dd", Locale.getDefault()) }
 
-    // Calculate relative time (not memoized so it updates on recomposition)
-    val relativeTime = run {
-        val now = System.currentTimeMillis()
-        val diff = now - detection.timestamp
-        when {
-            diff < 60_000 -> "Just now"
-            diff < 3600_000 -> "${diff / 60_000}m ago"
-            diff < 86400_000 -> "${diff / 3600_000}h ago"
-            else -> dateFormat.format(Date(detection.timestamp))
-        }
-    }
+    // When the device was last seen (not memoized so it updates on recomposition)
+    val relativeTime = lastSeenRowLabel(detection, System.currentTimeMillis())
 
     // State for expanding/collapsing the analysis section (collapsed by default)
     var showAnalysis by remember { mutableStateOf(false) }
@@ -373,27 +364,26 @@ fun DetectionCard(
                         // Standardized format for all protocols
                         val displayText = when (detection.protocol) {
                             DetectionProtocol.CELLULAR -> {
-                                // Cellular: "Network Type - Cell ID"
-                                val networkType = detection.manufacturer ?: "Unknown Network"
-                                val cellId = detection.firmwareVersion?.removePrefix("Cell ID: ") ?: "?"
-                                "$networkType \u2022 Cell $cellId"
+                                // Cellular: the cell identity when known, never a "?" placeholder
+                                detectionIdentifierLine(detection)
                             }
                             DetectionProtocol.WIFI -> {
                                 // WiFi: "Manufacturer - MAC" or "SSID - MAC"
                                 val resolvedManufacturer = detection.manufacturer
                                     ?: macAddress?.let { ouiLookupViewModel.getCachedManufacturer(it) }
-                                val identifier = detection.macAddress ?: detection.ssid ?: "Unknown"
+                                val identifier = detectionIdentifierLine(detection)
                                 if (resolvedManufacturer != null) {
                                     "$resolvedManufacturer \u2022 $identifier"
                                 } else {
-                                    detection.ssid?.let { "$it \u2022 $identifier" } ?: identifier
+                                    detection.ssid?.takeIf { it.isNotBlank() && it != identifier }
+                                        ?.let { "$it \u2022 $identifier" } ?: identifier
                                 }
                             }
                             DetectionProtocol.BLUETOOTH_LE -> {
                                 // BLE: "Manufacturer - MAC"
                                 val resolvedManufacturer = detection.manufacturer
                                     ?: macAddress?.let { ouiLookupViewModel.getCachedManufacturer(it) }
-                                val identifier = detection.macAddress ?: "Unknown"
+                                val identifier = detectionIdentifierLine(detection)
                                 if (resolvedManufacturer != null) {
                                     "$resolvedManufacturer \u2022 $identifier"
                                 } else {
@@ -402,7 +392,7 @@ fun DetectionCard(
                             }
                             else -> {
                                 // Other protocols: show whatever identifier is available
-                                detection.macAddress ?: detection.ssid ?: detection.manufacturer ?: "Unknown"
+                                detectionIdentifierLine(detection)
                             }
                         }
 
@@ -429,10 +419,7 @@ fun DetectionCard(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    SignalIndicator(
-                        rssi = detection.rssi,
-                        signalStrength = detection.signalStrength
-                    )
+                    SignalIndicator(signal = detection.signalReading())
                 }
             }
 
@@ -557,17 +544,17 @@ fun DetectionCard(
                         }
 
                         // Matched patterns if present
-                        detection.matchedPatterns?.let { patterns ->
-                            if (patterns.isNotEmpty() && patterns != "[]") {
-                                Text(
-                                    text = "Patterns: $patterns",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                        val patternSummary = remember(detection.matchedPatterns) {
+                            matchedPatternsDisplay(detection.matchedPatterns).findings.joinToString(" \u00b7 ") { it.display }
+                        }
+                        if (patternSummary.isNotEmpty()) {
+                            Text(
+                                text = "Patterns: $patternSummary",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
                         // ID for debugging
@@ -933,7 +920,7 @@ private fun generateContextualInsight(detection: Detection): ContextualInsight {
                     "Note location and time for records",
                     "Consider if this is expected (police station, courthouse)"
                 ),
-                technicalDetails = "Threat: ${detection.threatScore}/100 \u2022 Signal: ${detection.rssi}dBm (${detection.signalStrength.description})",
+                technicalDetails = "Threat: ${detection.threatScore}/100 \u2022 Signal: ${detection.signalReading().label}",
                 icon = Icons.Default.Warning,
                 backgroundColor = MaterialTheme.colorScheme.errorContainer,
                 iconColor = MaterialTheme.colorScheme.error,
@@ -1020,7 +1007,7 @@ private fun getHighThreatSummary(detection: Detection): String {
         DeviceType.FLOCK_SAFETY_CAMERA -> "License plate reader capturing all passing vehicles. Your plate is being logged."
         DeviceType.RING_DOORBELL, DeviceType.NEST_CAMERA -> "Smart camera with cloud recording. Video may be shared with police."
         DeviceType.BODY_CAMERA -> "Law enforcement body camera - you may be recorded."
-        DeviceType.CCTV_CAMERA, DeviceType.PTZ_CAMERA -> "Surveillance camera with ${if (detection.rssi > -60) "clear view of you" else "coverage of this area"}."
+        DeviceType.CCTV_CAMERA, DeviceType.PTZ_CAMERA -> "Surveillance camera with ${if ((detection.measuredDbm() ?: -100) > -60) "clear view of you" else "coverage of this area"}."
         DeviceType.WIFI_PINEAPPLE -> "Network attack device - do not connect to unknown WiFi here."
         DeviceType.DRONE -> "Drone with camera detected ${detection.signalStrength.description.lowercase()}."
         else -> "${detection.deviceType.displayName} confirmed. Recording or monitoring likely active."
@@ -1073,7 +1060,14 @@ private fun getHighThreatActions(detection: Detection): List<String> {
         else -> listOf(
             "Be aware of your surroundings",
             "Limit sensitive conversations",
-            if (detection.rssi > -60) "Device is very close (${detection.signalStrength.description.lowercase()})" else "Device is ${detection.signalStrength.description.lowercase()}"
+            detection.signalReading().let { signal ->
+                val dbm = detection.measuredDbm()
+                when {
+                    dbm == null -> "Distance unknown (no signal measurement)"
+                    dbm > -60 -> "Device is very close (${signal.strength.description.lowercase()})"
+                    else -> "Device is ${signal.strength.description.lowercase()}"
+                }
+            }
         )
     }
 }
@@ -1137,10 +1131,10 @@ fun ThreatBadge(
  */
 @Composable
 fun SignalIndicator(
-    rssi: Int,
-    signalStrength: SignalStrength,
+    signal: SignalReading,
     modifier: Modifier = Modifier
 ) {
+    val signalStrength = signal.strength
     val color = signalStrength.toColor()
 
     // Human-readable signal label
@@ -1150,7 +1144,8 @@ fun SignalIndicator(
         SignalStrength.MEDIUM -> "Medium"
         SignalStrength.WEAK -> "Weak"
         SignalStrength.VERY_WEAK -> "Weak"
-        SignalStrength.UNKNOWN -> "Unknown"
+        // A value without a category (GNSS dB-Hz, audio dB) is shown as the value itself
+        SignalStrength.UNKNOWN -> signal.valueText ?: "Unknown"
     }
 
     // Simple icon based on signal strength (using available material icons)
@@ -1161,9 +1156,12 @@ fun SignalIndicator(
         SignalStrength.UNKNOWN -> Icons.Default.SignalCellularOff
     }
 
+    val spoken = if (signal.isUnknown) "Signal strength unknown"
+    else listOfNotNull(signalLabel, signal.valueText).distinct().joinToString(", ", prefix = "Signal strength: ")
+
     Row(
         modifier = modifier.clearAndSetSemantics {
-            contentDescription = "Signal strength: $signalLabel, $rssi dBm"
+            contentDescription = spoken
         },
         verticalAlignment = Alignment.CenterVertically
     ) {

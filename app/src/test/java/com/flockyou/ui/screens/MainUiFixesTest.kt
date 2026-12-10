@@ -4,6 +4,7 @@ import com.flockyou.DeepLink
 import com.flockyou.data.model.*
 import com.flockyou.data.repository.OwnDevice
 import com.flockyou.data.repository.OwnDeviceMatcher
+import com.flockyou.ui.components.lastSeenAt
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
