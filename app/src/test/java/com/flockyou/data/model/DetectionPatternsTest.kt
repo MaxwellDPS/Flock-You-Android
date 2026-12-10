@@ -43,6 +43,13 @@ class DetectionPatternsTest {
     fun `matchSsidPattern detects Axon body camera`() {
         val result = DetectionPatterns.matchSsidPattern("AXON_BODY3_X12345")
         assertNotNull("Should detect Axon body cam", result)
+        // The specific body-camera pattern must win over the generic Axon prefix
+        assertEquals(DeviceType.BODY_CAMERA, result?.deviceType)
+    }
+
+    @Test
+    fun `matchSsidPattern generic Axon SSID is Axon police tech`() {
+        val result = DetectionPatterns.matchSsidPattern("AXON_HUB_42")
         assertEquals(DeviceType.AXON_POLICE_TECH, result?.deviceType)
     }
 
@@ -94,7 +101,9 @@ class DetectionPatternsTest {
     fun `matchBleNamePattern detects ShotSpotter variant`() {
         val result = DetectionPatterns.matchBleNamePattern("ShotSpotter_Node")
         assertNotNull("Should detect ShotSpotter", result)
-        assertEquals(DeviceType.RAVEN_GUNSHOT_DETECTOR, result?.deviceType)
+        // ShotSpotter is its own device type, no longer shadowed by the Raven entries
+        assertEquals(DeviceType.SHOTSPOTTER, result?.deviceType)
+        assertEquals(DeviceType.SHOTSPOTTER, DetectionPatterns.matchBleNamePattern("SoundThinking-7")?.deviceType)
     }
 
     @Test

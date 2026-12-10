@@ -2,10 +2,7 @@ package com.flockyou.service
 
 import android.app.job.JobParameters
 import android.app.job.JobService
-import android.content.Intent
-import android.os.Build
 import android.util.Log
-import androidx.core.content.ContextCompat
 
 /**
  * JobService that acts as a backup mechanism to restart the ScanningService
@@ -37,20 +34,24 @@ class ServiceRestartJobService : JobService() {
 
         Log.d(TAG, "Restarting scanning service via JobService")
 
-        try {
-            val serviceIntent = Intent(this, ScanningService::class.java).apply {
-                action = "com.flockyou.JOB_RESTART"
+        when (BackgroundRestartSupport.startScanningService(this, "com.flockyou.JOB_RESTART")) {
+            BackgroundRestartSupport.StartResult.STARTED ->
+                Log.d(TAG, "Service restart requested via JobService")
+            BackgroundRestartSupport.StartResult.NOT_ALLOWED -> {
+                // Android 12+: a regular job carries no exemption to start a foreground
+                // service from the background (unless the app is battery-optimisation exempt
+                // or the OEM build, in which case the start above succeeded). An exact alarm
+                // does carry one; without that, tell the user rather than fail silently.
+                if (BackgroundRestartSupport.canScheduleExactAlarms(this)) {
+                    Log.w(TAG, "Background start not allowed from job; retrying via exact alarm")
+                    ServiceRestartReceiver.scheduleRestart(this)
+                } else {
+                    Log.w(TAG, "Background start not allowed from job; asking the user to reopen the app")
+                    BackgroundRestartSupport.notifyScanningStopped(this)
+                }
             }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ContextCompat.startForegroundService(this, serviceIntent)
-            } else {
-                startService(serviceIntent)
-            }
-
-            Log.d(TAG, "Service restart requested via JobService")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to restart service via JobService", e)
+            BackgroundRestartSupport.StartResult.FAILED ->
+                Log.e(TAG, "Failed to restart service via JobService")
         }
 
         // Return false - we're done, no need to reschedule

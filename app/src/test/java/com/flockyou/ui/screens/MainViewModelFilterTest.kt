@@ -130,7 +130,9 @@ class MainViewModelFilterTest {
         falsePositiveDetection,
         rfDetection,
         audioDetection
-    )
+    // Each fixture is seen once; time filters use the last-seen time, which would otherwise
+    // default to the wall clock instead of the fixed test clock
+    ).map { it.copy(lastSeenTimestamp = it.timestamp) }
 
     @Before
     fun setup() {

@@ -118,12 +118,9 @@ class ScanningService : Service() {
 
         // Constants for health monitoring
         private const val MAX_CONSECUTIVE_FAILURES = 5
-        private const val MAX_RESTART_ATTEMPTS = 5
         private const val HEALTH_CHECK_INTERVAL_MS = 30_000L
         private const val DETECTOR_STALE_THRESHOLD_MS = 120_000L
         private const val BLE_HEALTH_UPDATE_THROTTLE_MS = 5_000L
-        private const val BLE_WATCHDOG_THRESHOLD_MS = 60_000L
-        private const val BLE_WATCHDOG_MAX_FAILURES = 3
 
         fun clearErrors() = ScanningServiceState.clearErrors()
         fun clearSeenDevices() = ScanningServiceState.clearSeenDevices()
@@ -245,10 +242,14 @@ class ScanningService : Service() {
 
     internal var currentBroadcastSettings: com.flockyou.data.BroadcastSettings = com.flockyou.data.BroadcastSettings()
 
+    // Volatile: written by the settings collectors, read by the watchdog on other threads
+    @Volatile
     internal var currentPrivacySettings: com.flockyou.data.PrivacySettings = com.flockyou.data.PrivacySettings()
 
     internal var currentNotificationSettings: com.flockyou.data.NotificationSettings = com.flockyou.data.NotificationSettings()
 
+    // Volatile: written by the settings collectors, read by the watchdog on other threads
+    @Volatile
     internal var currentDetectionSettings: com.flockyou.data.DetectionSettings = com.flockyou.data.DetectionSettings()
 
     // Current scan settings for battery-adaptive mode calculations
@@ -268,10 +269,12 @@ class ScanningService : Service() {
     // Bluetooth
     private var bluetoothAdapter: BluetoothAdapter? = null
     private var bleScanner: BluetoothLeScanner? = null
-    private var isBleScanningActive = false
+    @Volatile private var isBleScanningActive = false
     private var lastBleHealthUpdateTime: Long = 0L
-    private var lastBleScanResultTime: Long = 0L  // Track when we last received any BLE scan result
-    private var bleWatchdogFailures: Int = 0  // Count consecutive watchdog failures for BLE
+    // Scan heartbeat: wall time of the last successful BLE scan start (watchdog stall check)
+    @Volatile private var lastBleScanStartTime: Long = 0L
+    // Serialises BLE scan start/stop between the scan loop, stopScanning() and the watchdog
+    private val bleScanLock = Any()
 
     // WiFi
     private lateinit var wifiManager: WifiManager
@@ -417,12 +420,53 @@ class ScanningService : Service() {
     private lateinit var powerManager: PowerManager
 
     // Android Auto boost mode tracking
-    /** Number of Android Auto clients currently connected */
-    private val androidAutoClientCount = AtomicInteger(0)
+    /**
+     * Android Auto clients that asked for boost mode, keyed by their reply messenger, so a
+     * client that dies without sending DISCONNECTED (car app killed) is dropped from the dead-
+     * client paths instead of leaving boosted scanning on for good.
+     */
+    private val androidAutoClients: MutableSet<Messenger> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** Boost requests that carried no reply messenger (cannot be tracked per client). */
+    private val anonymousAndroidAutoCount = AtomicInteger(0)
+
+    private val androidAutoDeathRecipients = java.util.concurrent.ConcurrentHashMap<Messenger, IBinder.DeathRecipient>()
 
     /** Whether boost mode is active (faster scanning for Android Auto) */
     internal val isBoostModeActive: Boolean
-        get() = androidAutoClientCount.get() > 0
+        get() = androidAutoClients.isNotEmpty() || anonymousAndroidAutoCount.get() > 0
+
+    private fun addAndroidAutoClient(client: Messenger?) {
+        if (client == null) {
+            anonymousAndroidAutoCount.incrementAndGet()
+            return
+        }
+        if (!androidAutoClients.add(client)) return
+        val recipient = IBinder.DeathRecipient { dropAndroidAutoClient(client) }
+        try {
+            client.binder.linkToDeath(recipient, 0)
+            androidAutoDeathRecipients[client] = recipient
+        } catch (e: android.os.RemoteException) {
+            // Already dead
+            androidAutoClients.remove(client)
+        }
+    }
+
+    /**
+     * Forget [client]'s boost request: on DISCONNECTED, on unregister and when the client
+     * process died. Returns true if it was boosting.
+     */
+    internal fun dropAndroidAutoClient(client: Messenger): Boolean {
+        androidAutoDeathRecipients.remove(client)?.let { recipient ->
+            try { client.binder.unlinkToDeath(recipient, 0) } catch (e: Exception) { /* already gone */ }
+        }
+        val removed = androidAutoClients.remove(client)
+        if (removed) {
+            Log.i(TAG, "Android Auto client gone (remaining: ${androidAutoClients.size}) - boost mode ${if (isBoostModeActive) "ACTIVE" else "inactive"}")
+            broadcastBoostStatus()
+        }
+        return removed
+    }
 
     // IPC: Messenger for cross-process communication
     // Using CopyOnWriteArrayList for thread-safe iteration and modification
@@ -451,6 +495,7 @@ class ScanningService : Service() {
                     ScanningServiceIpc.MSG_UNREGISTER_CLIENT -> {
                         msg.replyTo?.let { client ->
                             ipcClients.remove(client)
+                            dropAndroidAutoClient(client)
                             threadingMonitor.updateIpcClientCount(ipcClients.size)
                             Log.d(TAG, "IPC client unregistered (total: ${ipcClients.size})")
                             // Stop IPC refresh if no clients remain
@@ -511,6 +556,10 @@ class ScanningService : Service() {
                         broadcastStateToClients()
                     }
                     ScanningServiceIpc.MSG_CLEAR_CELLULAR_HISTORY -> {
+                        // Clear the monitor too (and its stored tower history), otherwise the
+                        // mirrored state refills from it within seconds and after a restart.
+                        cellularMonitor?.clearHistory()
+                        cellularMonitor?.clearAnomalies()
                         clearCellularHistory()
                         broadcastCellularData()
                     }
@@ -558,14 +607,17 @@ class ScanningService : Service() {
                         }
                     }
                     ScanningServiceIpc.MSG_ANDROID_AUTO_CONNECTED -> {
-                        val count = androidAutoClientCount.incrementAndGet()
-                        Log.i(TAG, "Android Auto connected (total: $count) - boost mode ${if (isBoostModeActive) "ACTIVE" else "inactive"}")
+                        addAndroidAutoClient(msg.replyTo)
+                        Log.i(TAG, "Android Auto connected - boost mode ${if (isBoostModeActive) "ACTIVE" else "inactive"}")
                         broadcastBoostStatus()
                     }
                     ScanningServiceIpc.MSG_ANDROID_AUTO_DISCONNECTED -> {
-                        // Atomic clamp at zero (a stray disconnect must not go negative)
-                        val count = androidAutoClientCount.updateAndGet { (it - 1).coerceAtLeast(0) }
-                        Log.i(TAG, "Android Auto disconnected (remaining: $count) - boost mode ${if (isBoostModeActive) "ACTIVE" else "inactive"}")
+                        val client = msg.replyTo
+                        if (client == null || !dropAndroidAutoClient(client)) {
+                            // Untracked request: atomic clamp at zero (a stray disconnect must not go negative)
+                            anonymousAndroidAutoCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+                        }
+                        Log.i(TAG, "Android Auto disconnected - boost mode ${if (isBoostModeActive) "ACTIVE" else "inactive"}")
                         broadcastBoostStatus()
                     }
                     ScanningServiceIpc.MSG_REQUEST_BOOST_STATUS -> {
@@ -588,6 +640,15 @@ class ScanningService : Service() {
     override fun onCreate() {
         super.onCreate()
         Log.d(TAG, "Service created")
+
+        // A fresh :scanning process is not scanning yet. If the previous one died with the
+        // privileged WiFi throttle bypass active, the system setting is still off: restore it
+        // now. startScanning() switches it off again (keeping the persisted original value).
+        try {
+            scannerModeHelper.enableWifiThrottling()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not restore WiFi scan throttle: ${e.message}")
+        }
 
         // Initialize Power Manager and Wake Lock
         powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -688,6 +749,10 @@ class ScanningService : Service() {
             // background disallowed). Don't crash: as an OEM app with START_STICKY plus watchdog
             // restarts, an uncaught exception here turns into a crash loop.
             Log.e(TAG, "Unable to enter foreground state; stopping service")
+            // Only tell the user when scanning is meant to be on (not after a user stop)
+            if (BootReceiver.isServiceEnabled(this)) {
+                BackgroundRestartSupport.notifyScanningStopped(this)
+            }
             releaseWakeLock()
             stopSelf(startId)
             return START_NOT_STICKY
@@ -695,6 +760,8 @@ class ScanningService : Service() {
 
         // Mark service as enabled for boot receiver
         BootReceiver.setServiceEnabled(this, true)
+        // Running again: drop any "scanning stopped" notice
+        BackgroundRestartSupport.cancelScanningStoppedNotification(this)
 
         // Schedule watchdog to ensure service stays running
         ServiceRestartReceiver.scheduleWatchdog(this)
@@ -978,10 +1045,9 @@ class ScanningService : Service() {
         // Start cellular monitoring
         if (config.enableCellular) {
             startCellularMonitoring()
+            // Start Shannon SDM diagnostic monitoring (OEM only, after cellular)
+            startShannonDiagMonitoring()
         }
-
-        // Start Shannon SDM diagnostic monitoring (OEM only, after cellular)
-        startShannonDiagMonitoring()
 
         // Start satellite monitoring
         startSatelliteMonitoring()
@@ -1089,9 +1155,13 @@ class ScanningService : Service() {
                     // === BLE BURST SCAN ===
                     if (scanConfig.enableBle) {
                         try {
-                            startBleScan(scanConfig.aggressiveBleMode)
-                            delay(effectiveBleScanDuration)
-                            stopBleScan()
+                            try {
+                                startBleScan(scanConfig.aggressiveBleMode)
+                                delay(effectiveBleScanDuration)
+                            } finally {
+                                // Also on cancellation/error: never leave a scan running
+                                stopBleScan()
+                            }
                             consecutiveBleErrors = 0 // Reset on success
 
                             // Thermal cooldown period
@@ -1137,6 +1207,8 @@ class ScanningService : Service() {
                             repository.markOldInactive(inactiveThreshold)
                         }
                         ephemeralRepository.markOldInactive(inactiveThreshold)
+                        // Retention period also applies to in-memory detections (ServiceDataPurge.kt)
+                        enforceEphemeralRetention()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -1414,7 +1486,10 @@ class ScanningService : Service() {
     // ==================== BLE Scanning ====================
 
     @SuppressLint("MissingPermission")
-    private fun startBleScan(aggressiveMode: Boolean = true) {
+    private fun startBleScan(aggressiveMode: Boolean = true): Unit = synchronized(bleScanLock) {
+        // stopScanning() clears isScanning before stopping BLE under this lock, so a start
+        // racing with it either runs first (and is stopped) or sees the flag and bails out.
+        if (!isScanning.value) return
         if (!hasBluetoothPermissions()) {
             bleStatus.value = SubsystemStatus.PermissionDenied("BLUETOOTH_SCAN")
             Log.w(TAG, "Missing Bluetooth permissions")
@@ -1449,11 +1524,10 @@ class ScanningService : Service() {
             bleScanner?.startScan(null, scanSettings, bleScanCallback)
             isBleScanningActive = true
             bleStatus.value = SubsystemStatus.Active
-            // Initialize watchdog timer
-            lastBleScanResultTime = System.currentTimeMillis()
-            bleWatchdogFailures = 0
-            // Update total BLE scan count
-            scanStats.value = scanStats.value.copy(totalBleScans = scanStats.value.totalBleScans + 1)
+            // Scan heartbeat for the watchdog
+            lastBleScanStartTime = System.currentTimeMillis()
+            // Update total BLE scan count (atomic: other threads update scanStats too)
+            scanStats.update { it.copy(totalBleScans = it.totalBleScans + 1) }
             broadcastScanStats()
             // Update detector health status
             detectorCallbackImpl.onDetectorStarted(DetectorHealthStatus.DETECTOR_BLE)
@@ -1466,7 +1540,7 @@ class ScanningService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun stopBleScan() {
+    private fun stopBleScan(): Unit = synchronized(bleScanLock) {
         if (!isBleScanningActive) return
 
         try {
@@ -1484,17 +1558,12 @@ class ScanningService : Service() {
     private val bleScanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            // Update watchdog timestamp - we're receiving results
-            lastBleScanResultTime = System.currentTimeMillis()
-            bleWatchdogFailures = 0
             serviceScope.launch {
                 processBleScanResult(result)
             }
         }
 
         override fun onBatchScanResults(results: MutableList<ScanResult>) {
-            lastBleScanResultTime = System.currentTimeMillis()
-            bleWatchdogFailures = 0
             serviceScope.launch {
                 results.forEach { processBleScanResult(it) }
             }
@@ -1531,6 +1600,8 @@ class ScanningService : Service() {
 
     @SuppressLint("MissingPermission")
     private suspend fun processBleScanResult(result: ScanResult) {
+        // BLE switched off: drop results at once (the radio scan ends with the current cycle)
+        if (!ScanningServiceState.currentSettings.value.enableBle) return
         val device = result.device
         val macAddress = device.address ?: return
         val deviceName = device.name
@@ -1593,6 +1664,9 @@ class ScanningService : Service() {
             trackSeenBleDevice(macAddress, deviceName, rssi, serviceUuids, manufacturerData, advertisingRate)
         }
 
+        // User custom rules (Detection rules screen): ServiceRuleHooks.kt
+        if (checkUserRulesBle(macAddress, deviceName, rssi, serviceUuids)) return
+
         // ==================== Learned Signature Detection ====================
         // Match whenever signatures exist; "learning mode" governs capturing, not matching.
         if (learnedSignatureHandler.hasSignatures()) {
@@ -1631,16 +1705,15 @@ class ScanningService : Service() {
     @SuppressLint("MissingPermission")
     private suspend fun processWifiScanResults() {
         if (!hasLocationPermissions()) return
+        // WiFi switched off: ignore a scan that was already in flight
+        if (!ScanningServiceState.currentSettings.value.enableWifi) return
 
         val results = wifiManager.scanResults
         Log.d(TAG, "Processing ${results.size} WiFi scan results")
 
-        // Update scan stats
-        scanStats.value = scanStats.value.copy(
-            wifiNetworksSeen = scanStats.value.wifiNetworksSeen + results.size,
-            successfulWifiScans = scanStats.value.successfulWifiScans + 1,
-            lastWifiSuccessTime = System.currentTimeMillis()
-        )
+        // Update scan stats. successfulWifiScans / lastWifiSuccessTime are counted once, in
+        // WifiScanController.onScanSucceeded(); atomic update (several threads write scanStats).
+        scanStats.update { it.copy(wifiNetworksSeen = it.wifiNetworksSeen + results.size) }
         broadcastScanStats()
 
         // Feed results to monitors via handler
@@ -1667,6 +1740,8 @@ class ScanningService : Service() {
                 for (detection in detections) {
                     handleDetection(detection)
                 }
+                // User custom rules on networks no built-in signature matched (ServiceRuleHooks.kt)
+                checkUserRulesWifi(results, detections.mapNotNull { it.macAddress }.toSet())
 
                 // Track unmatched networks if enabled
                 if (currentSettings.value.trackSeenDevices) {
@@ -1704,11 +1779,11 @@ class ScanningService : Service() {
             override fun onReceive(context: Context, intent: Intent) {
                 when (intent.action) {
                     ACTION_NUKE_INITIATED -> {
-                        Log.w(TAG, "NUKE BROADCAST RECEIVED - initiating graceful shutdown")
+                        Log.d(TAG, "Wipe broadcast received - initiating graceful shutdown")
                         handleNukeInitiated()
                     }
                     ACTION_DATABASE_SHUTDOWN -> {
-                        Log.w(TAG, "DATABASE SHUTDOWN BROADCAST RECEIVED - closing database")
+                        Log.d(TAG, "Database shutdown broadcast received - closing database")
                         handleDatabaseShutdown()
                     }
                 }
@@ -1730,7 +1805,7 @@ class ScanningService : Service() {
                 unregisterReceiver(it)
                 Log.d(TAG, "Nuke receiver unregistered")
             } catch (e: Exception) {
-                Log.e(TAG, "Error unregistering nuke receiver", e)
+                Log.e(TAG, "Error unregistering shutdown receiver", e)
             }
         }
         nukeReceiver = null
@@ -1741,19 +1816,21 @@ class ScanningService : Service() {
      */
     private fun handleNukeInitiated() {
         isDatabaseAvailable.value = false
+        // In-memory WiFi/RF anomaly lists are not in the database (ServiceDataPurge.kt)
+        try { clearWifiRfAnomalies() } catch (e: Exception) { Log.e(TAG, "Failed to clear anomaly lists", e) }
 
         serviceScope.launch {
             try {
-                Log.w(TAG, "Stopping scanning due to nuke")
+                Log.d(TAG, "Stopping scanning for wipe")
                 stopScanning()
                 closeDatabaseConnection()
                 BootReceiver.setServiceEnabled(this@ScanningService, false)
                 ServiceRestartReceiver.cancelWatchdog(this@ScanningService)
-                Log.w(TAG, "Graceful shutdown complete - stopping service")
+                Log.d(TAG, "Graceful shutdown complete - stopping service")
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             } catch (e: Exception) {
-                Log.e(TAG, "Error during nuke shutdown", e)
+                Log.e(TAG, "Error during shutdown", e)
             }
         }
     }
@@ -1918,7 +1995,8 @@ class ScanningService : Service() {
                         repository.getRecentDetections(sinceTimestamp).first()
                     }
 
-                    if (recentDetections.size >= 2) {
+                    // Sighting history alone can show a device following the user
+                    if (recentDetections.size >= 2 || crossDomainAnalyzer.hasSightingHistory) {
                         Log.d(TAG, "Running cross-domain correlation analysis on ${recentDetections.size} detections")
 
                         val result = crossDomainAnalyzer.analyzeCorrelations(
@@ -1930,7 +2008,9 @@ class ScanningService : Service() {
                             Log.i(TAG, "Correlation analysis found ${result.correlatedThreats.size} correlated threats")
 
                             result.mostCriticalCorrelation?.let { critical ->
-                                if (critical.combinedThreatLevel == ThreatLevel.CRITICAL) {
+                                // Stable ids: alert once per persisting correlation, not every pass
+                                if (critical.combinedThreatLevel == ThreatLevel.CRITICAL &&
+                                    crossDomainAnalyzer.shouldAlertForCorrelation(critical.id)) {
                                     alertUserOfCorrelation(critical)
                                 }
                             }
@@ -1975,63 +2055,66 @@ class ScanningService : Service() {
 
         for ((detectorName, status) in currentHealth) {
             if (!status.isRunning) continue
+            // BLE "success" means an advertisement was received; a quiet area legitimately has
+            // none for minutes. BLE is judged on its scan heartbeat below instead.
+            if (detectorName == DetectorHealthStatus.DETECTOR_BLE) continue
 
             val lastSuccess = status.lastSuccessfulScan
             if (lastSuccess != null && (now - lastSuccess) > DETECTOR_STALE_THRESHOLD_MS) {
                 Log.w(TAG, "Detector $detectorName appears stalled (no scan in ${(now - lastSuccess) / 1000}s)")
-
-                updateDetectorHealth(detectorName) {
-                    it.copy(isHealthy = false, consecutiveFailures = it.consecutiveFailures + 1)
-                }
-
-                if (status.restartCount < MAX_RESTART_ATTEMPTS) {
-                    attemptDetectorRestart(detectorName)
-                } else {
-                    Log.e(TAG, "Detector $detectorName exceeded max restart attempts (${MAX_RESTART_ATTEMPTS})")
-                    logError(detectorName, -1, "Detector failed after ${MAX_RESTART_ATTEMPTS} restart attempts", recoverable = false)
-                }
+                restartStalledDetector(detectorName)
             }
         }
 
-        // Additional BLE-specific checks
-        val bleHealthStatus = currentHealth[DetectorHealthStatus.DETECTOR_BLE]
-        if (bleHealthStatus != null && bleHealthStatus.isRunning) {
-            var needsRestart = false
-            var reason = ""
-
-            if (!isBleScanningActive) {
-                needsRestart = true
-                reason = "isBleScanningActive=false but scanner should be running"
-            }
-
-            if (!needsRestart && isBleScanningActive && lastBleScanResultTime > 0) {
-                val timeSinceLastResult = now - lastBleScanResultTime
-                if (timeSinceLastResult > BLE_WATCHDOG_THRESHOLD_MS) {
-                    bleWatchdogFailures++
-                    if (bleWatchdogFailures <= BLE_WATCHDOG_MAX_FAILURES) {
-                        needsRestart = true
-                        reason = "No BLE results for ${timeSinceLastResult / 1000}s (watchdog failure ${bleWatchdogFailures}/${BLE_WATCHDOG_MAX_FAILURES})"
-                    } else {
-                        Log.e(TAG, "BLE watchdog exceeded max failures ($BLE_WATCHDOG_MAX_FAILURES), not restarting")
-                    }
-                }
-            }
-
-            if (needsRestart) {
-                Log.w(TAG, "BLE scanner needs restart: $reason")
-                if (bleHealthStatus.restartCount < MAX_RESTART_ATTEMPTS) {
-                    updateDetectorHealth(DetectorHealthStatus.DETECTOR_BLE) {
-                        it.copy(isHealthy = false, consecutiveFailures = it.consecutiveFailures + 1)
-                    }
-                    attemptDetectorRestart(DetectorHealthStatus.DETECTOR_BLE)
-                }
-            }
+        // BLE: stalled when the scan loop stops starting scans while BLE is enabled. Scan
+        // failures are reported through onScanFailed -> handleDetectorError.
+        val bleEnabled = isScanning.value && currentSettings.value.enableBle &&
+            bluetoothAdapter?.isEnabled == true && hasBluetoothPermissions()
+        if (bleEnabled && DetectorRestartPolicy.isBleHeartbeatStale(lastBleScanStartTime, now, maxBleCycleMs())) {
+            Log.w(TAG, "BLE scan heartbeat missing for ${(now - lastBleScanStartTime) / 1000}s")
+            restartStalledDetector(DetectorHealthStatus.DETECTOR_BLE)
         }
 
         broadcastDetectorHealth()
 
         // === CRITICAL JOB WATCHDOG ===
         checkAndRestartCriticalJobs()
+    }
+
+    /** Longest expected BLE scan cycle (scan + cooldown) with the largest battery multipliers. */
+    private fun maxBleCycleMs(): Long {
+        val cfg = currentSettings.value
+        val duration = maxOf(cfg.bleScanDuration, scannerModeHelper.getRecommendedBleScanDuration())
+        return ((duration + cfg.bleCooldown) * 2.5).toLong()
+    }
+
+    private fun restartStalledDetector(detectorName: String) {
+        updateDetectorHealth(detectorName) {
+            it.copy(isHealthy = false, consecutiveFailures = it.consecutiveFailures + 1)
+        }
+        val status = detectorHealth.value[detectorName] ?: return
+        if (DetectorRestartPolicy.canRestart(status)) {
+            attemptDetectorRestart(detectorName)
+        } else {
+            reportRestartBudgetExhaustedOnce(detectorName)
+        }
+    }
+
+    /** Log (and add to the error log) that a detector is out of restarts - once per exhaustion. */
+    private fun reportRestartBudgetExhaustedOnce(detectorName: String) {
+        var report = false
+        updateDetectorHealth(detectorName) { current ->
+            report = DetectorRestartPolicy.shouldReportExhaustion(current)
+            if (report) current.copy(restartBudgetExhaustedReported = true) else current
+        }
+        if (report) {
+            logError(
+                detectorName, -1,
+                "Detector failed after ${DetectorRestartPolicy.MAX_RESTART_ATTEMPTS} restart attempts; " +
+                    "not restarting again until it recovers",
+                recoverable = false
+            )
+        }
     }
 
     private fun checkAndRestartCriticalJobs() {
@@ -2122,8 +2205,10 @@ class ScanningService : Service() {
         if (wasEnabled == isEnabled || !isScanning.value) return
         if (isEnabled) {
             startCellularMonitoring()
+            startShannonDiagMonitoring()
         } else {
             stopCellularMonitoring()
+            stopShannonDiagMonitoring()
             cellularStatus.value = SubsystemStatus.Idle
             broadcastSubsystemStatus()
         }
@@ -2132,6 +2217,8 @@ class ScanningService : Service() {
     /** Single entry point for every location fix the service receives. */
     private fun onLocationUpdated(location: Location) {
         currentLocation = location
+        // Learned-signature detections carry the location like every other detection
+        learnedSignatureHandler.updateLocation(location.latitude, location.longitude)
         locationStatus.value = SubsystemStatus.Active
         try {
             // Geofence nuke trigger: this is the only place the app receives location updates
@@ -2158,16 +2245,17 @@ class ScanningService : Service() {
 
         val currentStatus = detectorHealth.value[detectorName]
         if (recoverable && currentStatus != null &&
-            currentStatus.consecutiveFailures < MAX_CONSECUTIVE_FAILURES &&
-            currentStatus.restartCount < MAX_RESTART_ATTEMPTS) {
-            val delayMs = (1000L * (1 shl currentStatus.consecutiveFailures.coerceAtMost(4))).coerceAtMost(30_000L)
-            serviceScope.launch {
-                delay(delayMs)
-                // The user may have stopped scanning during the backoff - do not resurrect
-                // a detector (and its radio/mic use) after a stop.
-                if (isScanning.value) {
+            currentStatus.consecutiveFailures < MAX_CONSECUTIVE_FAILURES) {
+            if (DetectorRestartPolicy.canRestart(currentStatus)) {
+                val delayMs = DetectorRestartPolicy.errorBackoffMs(currentStatus.consecutiveFailures)
+                serviceScope.launch {
+                    delay(delayMs)
+                    // attemptDetectorRestart() re-checks scanning, the user's enable flags,
+                    // consent and build flags: they may have changed during the backoff.
                     attemptDetectorRestart(detectorName)
                 }
+            } else {
+                reportRestartBudgetExhaustedOnce(detectorName)
             }
         }
 
@@ -2175,13 +2263,8 @@ class ScanningService : Service() {
     }
 
     private fun handleDetectorSuccess(detectorName: String) {
-        updateDetectorHealth(detectorName) { current ->
-            current.copy(
-                lastSuccessfulScan = System.currentTimeMillis(),
-                consecutiveFailures = 0,
-                isHealthy = true
-            )
-        }
+        val now = System.currentTimeMillis()
+        updateDetectorHealth(detectorName) { current -> DetectorRestartPolicy.onSuccess(current, now) }
         broadcastDetectorHealth()
     }
 
@@ -2208,80 +2291,98 @@ class ScanningService : Service() {
         broadcastDetectorHealth()
     }
 
+    /**
+     * Whether [detectorName] is currently meant to run: scanning is on and the same user
+     * settings, consent and build flags that gate its normal start (startScanning() and the
+     * settings collectors) allow it.
+     */
+    private fun isDetectorEnabled(detectorName: String): Boolean {
+        if (!isScanning.value) return false
+        return when (detectorName) {
+            DetectorHealthStatus.DETECTOR_ULTRASONIC ->
+                com.flockyou.config.OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED &&
+                    currentPrivacySettings.ultrasonicDetectionEnabled &&
+                    currentPrivacySettings.ultrasonicConsentAcknowledged
+            DetectorHealthStatus.DETECTOR_RF_SIGNAL -> currentDetectionSettings.enableRfDetection
+            DetectorHealthStatus.DETECTOR_GNSS -> currentDetectionSettings.enableGnssDetection
+            DetectorHealthStatus.DETECTOR_CELLULAR -> currentSettings.value.enableCellular
+            DetectorHealthStatus.DETECTOR_BLE -> currentSettings.value.enableBle
+            DetectorHealthStatus.DETECTOR_WIFI -> currentSettings.value.enableWifi
+            // Started unconditionally while scanning
+            DetectorHealthStatus.DETECTOR_ROGUE_WIFI, DetectorHealthStatus.DETECTOR_SATELLITE -> true
+            else -> false
+        }
+    }
+
+    /**
+     * Restart one detector through the same start/stop functions SubsystemManager uses, so
+     * their own checks (permissions, consent, flags, microphone foreground-service type) apply.
+     * A detector that is no longer enabled is not restarted.
+     */
+    @Synchronized
     private fun attemptDetectorRestart(detectorName: String) {
+        if (!isDetectorEnabled(detectorName)) {
+            Log.d(TAG, "Not restarting $detectorName: scanning stopped or detector disabled")
+            return
+        }
+        val status = detectorHealth.value[detectorName]
+        if (status != null && !DetectorRestartPolicy.canRestart(status)) {
+            reportRestartBudgetExhaustedOnce(detectorName)
+            return
+        }
         Log.i(TAG, "Attempting to restart detector: $detectorName")
 
-        updateDetectorHealth(detectorName) { current ->
-            current.copy(restartCount = current.restartCount + 1)
-        }
+        val now = System.currentTimeMillis()
+        updateDetectorHealth(detectorName) { current -> DetectorRestartPolicy.onRestartAttempt(current, now) }
 
-        when (detectorName) {
-            DetectorHealthStatus.DETECTOR_ULTRASONIC -> {
-                try {
-                    ultrasonicDetector?.stopMonitoring()
-                    ultrasonicDetector?.startMonitoring()
-                    Log.i(TAG, "Ultrasonic detector restarted")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to restart ultrasonic detector", e)
+        try {
+            when (detectorName) {
+                DetectorHealthStatus.DETECTOR_ULTRASONIC -> {
+                    stopUltrasonicDetection()
+                    updateForegroundServiceType(includeMicrophone = true)
+                    startUltrasonicDetection()
+                    // The user may have opted out while this was starting: undo it
+                    if (!isDetectorEnabled(detectorName)) {
+                        stopUltrasonicDetection()
+                        updateForegroundServiceType(includeMicrophone = false)
+                    }
                 }
-            }
-            DetectorHealthStatus.DETECTOR_ROGUE_WIFI -> {
-                try {
-                    rogueWifiMonitor?.stopMonitoring()
-                    rogueWifiMonitor?.startMonitoring()
-                    Log.i(TAG, "Rogue WiFi monitor restarted")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to restart rogue WiFi monitor", e)
+                DetectorHealthStatus.DETECTOR_ROGUE_WIFI -> {
+                    stopRogueWifiMonitoring()
+                    startRogueWifiMonitoring()
                 }
-            }
-            DetectorHealthStatus.DETECTOR_RF_SIGNAL -> {
-                try {
-                    rfSignalAnalyzer?.stopMonitoring()
-                    rfSignalAnalyzer?.startMonitoring()
-                    Log.i(TAG, "RF signal analyzer restarted")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to restart RF signal analyzer", e)
+                DetectorHealthStatus.DETECTOR_RF_SIGNAL -> {
+                    stopRfSignalAnalysis()
+                    startRfSignalAnalysis() // re-checks enableRfDetection
+                    if (!isDetectorEnabled(detectorName)) stopRfSignalAnalysis()
                 }
-            }
-            DetectorHealthStatus.DETECTOR_CELLULAR -> {
-                try {
-                    cellularMonitor?.stopMonitoring()
-                    cellularMonitor?.startMonitoring()
-                    Log.i(TAG, "Cellular monitor restarted")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to restart cellular monitor", e)
+                DetectorHealthStatus.DETECTOR_CELLULAR -> {
+                    stopCellularMonitoring()
+                    startCellularMonitoring()
+                    if (!isDetectorEnabled(detectorName)) stopCellularMonitoring()
                 }
-            }
-            DetectorHealthStatus.DETECTOR_GNSS -> {
-                try {
-                    gnssSatelliteMonitor?.stopMonitoring()
-                    gnssSatelliteMonitor?.startMonitoring()
-                    Log.i(TAG, "GNSS monitor restarted")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to restart GNSS monitor", e)
+                DetectorHealthStatus.DETECTOR_GNSS -> {
+                    stopGnssMonitoring()
+                    startGnssMonitoring() // re-checks enableGnssDetection
+                    if (!isDetectorEnabled(detectorName)) stopGnssMonitoring()
                 }
-            }
-            DetectorHealthStatus.DETECTOR_SATELLITE -> {
-                try {
-                    satelliteMonitor?.stopMonitoring()
-                    satelliteMonitor?.startMonitoring()
-                    Log.i(TAG, "Satellite monitor restarted")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to restart satellite monitor", e)
+                DetectorHealthStatus.DETECTOR_SATELLITE -> {
+                    stopSatelliteMonitoring()
+                    startSatelliteMonitoring()
                 }
-            }
-            DetectorHealthStatus.DETECTOR_BLE -> {
-                try {
+                DetectorHealthStatus.DETECTOR_BLE -> {
+                    // Same scan settings the scan loop uses (no forced aggressive mode); the
+                    // loop stops this scan at the end of its current cycle as usual.
                     stopBleScan()
-                    startBleScan()
-                    Log.i(TAG, "BLE scanner restarted")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to restart BLE scanner", e)
+                    startBleScan(currentSettings.value.aggressiveBleMode)
+                }
+                DetectorHealthStatus.DETECTOR_WIFI -> {
+                    Log.i(TAG, "WiFi scanner restart requested (system-triggered)")
                 }
             }
-            DetectorHealthStatus.DETECTOR_WIFI -> {
-                Log.i(TAG, "WiFi scanner restart requested (system-triggered)")
-            }
+            Log.i(TAG, "Detector $detectorName restarted")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to restart detector $detectorName", e)
         }
 
         broadcastDetectorHealth()

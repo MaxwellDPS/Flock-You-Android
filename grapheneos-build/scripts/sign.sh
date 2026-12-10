@@ -1,86 +1,78 @@
 #!/bin/bash
 set -euo pipefail
 
-DEVICE="${DEVICE:-husky}"
-KEYS_DIR="${KEYS_DIR:-/keys}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source-path=SCRIPTDIR
+source "${SCRIPT_DIR}/common.sh"
+
 USE_YUBIKEY="${USE_YUBIKEY:-false}"
 
 echo "=== Signing GrapheneOS build ==="
 echo "Device: ${DEVICE}"
-echo "Keys directory: ${KEYS_DIR}"
+echo "Lunch target: ${LUNCH_TARGET}"
+echo "Keys directory: ${DEVICE_KEYS_DIR}"
 echo "YubiKey signing: ${USE_YUBIKEY}"
 
-cd /src
-
-# Check for keys
 if [ "${USE_YUBIKEY}" = "true" ]; then
-    # Check for YubiKey signing config
-    if [ ! -f "${KEYS_DIR}/${DEVICE}/yubikey-signing.conf" ]; then
-        echo "ERROR: YubiKey config not found at ${KEYS_DIR}/${DEVICE}/yubikey-signing.conf"
-        echo "Generate keys first with: /scripts/yubikey-setup.sh generate"
-        exit 1
-    fi
-
-    # Verify YubiKey is present
-    if ! ykman info &>/dev/null; then
-        echo "ERROR: No YubiKey detected. Insert YubiKey and try again."
-        exit 1
-    fi
-
-    echo "YubiKey detected - using hardware signing"
-    source "${KEYS_DIR}/${DEVICE}/yubikey-signing.conf"
-
-    # Ensure pcscd is running
-    service pcscd start 2>/dev/null || true
-else
-    # File-based keys
-    if [ ! -d "${KEYS_DIR}/${DEVICE}" ]; then
-        echo "ERROR: Keys not found at ${KEYS_DIR}/${DEVICE}"
-        echo "Generate keys first with: /scripts/generate-keys.sh"
-        echo "Or use YubiKey: USE_YUBIKEY=true /scripts/sign.sh"
-        exit 1
-    fi
+    # sign_target_files_apks.py needs .pk8 private key files; there is no PKCS#11 path
+    # for target-files signing here (see yubikey-setup.sh). Refuse rather than silently
+    # signing with whatever software keys happen to be present.
+    echo "ERROR: YubiKey signing of target-files packages is not implemented."
+    echo "Sign with software keys (USE_YUBIKEY=false), or sign individual APKs with"
+    echo "  /scripts/yubikey-setup.sh sign-apk input.apk output.apk <keyname>"
+    exit 1
 fi
 
-# Source build environment
-source build/envsetup.sh
-lunch ${DEVICE}-user
+if [ ! -f "${DEVICE_KEYS_DIR}/releasekey.pk8" ]; then
+    echo "ERROR: Keys not found at ${DEVICE_KEYS_DIR}"
+    echo "Generate keys first with: /scripts/generate-keys.sh"
+    exit 1
+fi
 
-# Sign target files
+setup_build_env
+
+TARGET_FILES="$(find_target_files)"
+if [ -z "${TARGET_FILES}" ]; then
+    echo "ERROR: no target-files zip under out/target/product/${DEVICE}; run /scripts/build.sh first"
+    exit 1
+fi
+echo "Target files: ${TARGET_FILES}"
+
 echo "Signing target files..."
+RELEASE_SCRIPT=""
+for candidate in script/release.sh vendor/grapheneos/script/release.sh; do
+    if [ -f "${candidate}" ]; then
+        RELEASE_SCRIPT="${candidate}"
+        break
+    fi
+done
 
-if [ "${USE_YUBIKEY}" = "true" ]; then
-    # Use YubiKey signing wrapper
-    if [ -f "${KEYS_DIR}/${DEVICE}/sign_target_files_apks_yubikey.sh" ]; then
-        echo "Using YubiKey signing wrapper..."
-        # Create output directory
-        mkdir -p "out/release-${DEVICE}"
-        "${KEYS_DIR}/${DEVICE}/sign_target_files_apks_yubikey.sh" \
-            "out/target/product/${DEVICE}/${DEVICE}-target_files.zip" \
-            "out/release-${DEVICE}/signed-target_files.zip"
-    else
-        echo "ERROR: YubiKey signing wrapper not found"
-        echo "Run: /scripts/yubikey-setup.sh wrapper"
+if [ -n "${RELEASE_SCRIPT}" ]; then
+    # GrapheneOS release.sh reads keys from keys/<device> relative to the source tree.
+    # Point that at the one key location instead of keeping a second copy.
+    if [ -L keys ]; then
+        if [ "$(readlink keys)" != "${KEYS_DIR}" ]; then
+            echo "ERROR: ${SRC_DIR}/keys points to $(readlink keys), expected ${KEYS_DIR}"
+            exit 1
+        fi
+    elif [ -e keys ]; then
+        echo "ERROR: ${SRC_DIR}/keys exists and is not a symlink to ${KEYS_DIR}; move it away"
         exit 1
-    fi
-else
-    # Standard file-based signing - GrapheneOS release script
-    # Check for the script location (may vary by version)
-    if [ -f "script/release.sh" ]; then
-        script/release.sh "${DEVICE}"
-    elif [ -f "vendor/grapheneos/script/release.sh" ]; then
-        vendor/grapheneos/script/release.sh "${DEVICE}"
     else
-        echo "ERROR: release.sh not found"
-        echo "Trying manual signing with sign_target_files_apks..."
-        mkdir -p "out/release-${DEVICE}"
-        python3 build/tools/releasetools/sign_target_files_apks.py \
-            -o \
-            -d "${KEYS_DIR}/${DEVICE}" \
-            "out/target/product/${DEVICE}/${DEVICE}-target_files.zip" \
-            "out/release-${DEVICE}/signed-target_files.zip"
+        ln -s "${KEYS_DIR}" keys
     fi
+    set +u
+    "${RELEASE_SCRIPT}" "${DEVICE}"
+    set -u
+else
+    echo "release.sh not found; signing with sign_target_files_apks directly"
+    mkdir -p "out/release-${DEVICE}"
+    python3 build/tools/releasetools/sign_target_files_apks.py \
+        -o \
+        -d "${DEVICE_KEYS_DIR}" \
+        "${TARGET_FILES}" \
+        "out/release-${DEVICE}/signed-target_files.zip"
 fi
 
 echo "=== Signing complete ==="
-ls -la out/release-${DEVICE}*/ 2>/dev/null || true
+ls -la "out/release-${DEVICE}"*/ 2>/dev/null || true

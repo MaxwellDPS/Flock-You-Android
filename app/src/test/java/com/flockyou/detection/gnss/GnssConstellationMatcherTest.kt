@@ -129,4 +129,67 @@ class GnssConstellationMatcherTest {
         assertTrue(result.isMeaningful)
         assertEquals(25, result.matchScore)
     }
+
+    @Test
+    fun `constellations the receiver never reported are not missing`() {
+        // GPS-only chipset: it has only ever listed GPS satellites
+        val result = GnssConstellationMatcher.match(
+            List(9) { ConstellationType.GPS }, trackedSatelliteCount = 9, lat = lat, lon = lon,
+            deviceReportedConstellations = setOf(ConstellationType.GPS)
+        )
+
+        assertEquals(100, result.matchScore)
+        assertTrue(result.missing.isEmpty())
+        assertFalse(result.isMissingExpected)
+    }
+
+    @Test
+    fun `constellations the receiver supports but no longer tracks are still missing`() {
+        val result = GnssConstellationMatcher.match(
+            List(9) { ConstellationType.GPS }, trackedSatelliteCount = 9, lat = lat, lon = lon,
+            deviceReportedConstellations = setOf(
+                ConstellationType.GPS, ConstellationType.GLONASS,
+                ConstellationType.GALILEO, ConstellationType.BEIDOU
+            )
+        )
+
+        assertEquals(25, result.matchScore)
+        assertTrue(result.isMissingExpected)
+    }
+
+    @Test
+    fun `QZSS is expected across its Asia-Oceania service area`() {
+        listOf(
+            -33.9 to 151.2,  // Sydney
+            14.6 to 121.0,   // Manila
+            1.35 to 103.8,   // Singapore
+            -36.8 to 174.8,  // Auckland
+            35.7 to 139.7    // Tokyo
+        ).forEach { (la, lo) ->
+            assertTrue("QZSS at $la,$lo", ConstellationType.QZSS in GnssConstellationMatcher.expectedConstellations(la, lo))
+        }
+        assertFalse(ConstellationType.QZSS in GnssConstellationMatcher.expectedConstellations(51.5, -0.1))
+    }
+
+    @Test
+    fun `NavIC is expected across India and about 1500 km around it`() {
+        listOf(
+            8.5 to 76.9,    // Thiruvananthapuram
+            34.1 to 74.8,   // Srinagar
+            6.9 to 79.9,    // Colombo
+            23.8 to 90.4    // Dhaka
+        ).forEach { (la, lo) ->
+            assertTrue("NavIC at $la,$lo", ConstellationType.IRNSS in GnssConstellationMatcher.expectedConstellations(la, lo))
+        }
+    }
+
+    @Test
+    fun `QZSS received outside its service area but inside its footprint is not unexpected`() {
+        // Kolkata is outside the QZSS service area but well inside the satellites' footprint
+        val result = GnssConstellationMatcher.match(
+            listOf(ConstellationType.GPS, ConstellationType.GALILEO, ConstellationType.QZSS),
+            trackedSatelliteCount = 12, lat = 22.6, lon = 88.4
+        )
+        assertTrue(result.unexpected.isEmpty())
+    }
 }

@@ -60,7 +60,8 @@ fun SettingsScreen(
     onNavigateToAllDetections: () -> Unit = {},
     onNavigateToAiSettings: () -> Unit = {},
     onNavigateToServiceHealth: () -> Unit = {},
-    onNavigateToTestMode: () -> Unit = {}
+    onNavigateToTestMode: () -> Unit = {},
+    onNavigateToFlipperSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -136,6 +137,14 @@ fun SettingsScreen(
     // Protection preset state - derived from persisted detectionSettings
     val currentPreset by remember(detectionSettings) { mutableStateOf(detectionSettings.currentPreset) }
     var showPresetBottomSheet by remember { mutableStateOf(false) }
+    val settingsScope = rememberCoroutineScope()
+    // Ultrasonic uses the microphone: switching it on needs the Privacy-screen consent (and the
+    // mic permission). Without them the request is refused and the user is taken there.
+    val requestUltrasonic: (Boolean) -> Unit = { enabled ->
+        settingsScope.launch {
+            if (!viewModel.settingsRepository.requestUltrasonicEnabled(enabled)) onNavigateToPrivacy()
+        }
+    }
     
     Scaffold(
         topBar = {
@@ -210,6 +219,7 @@ fun SettingsScreen(
             item {
                 ProtectionPresetSelector(
                     currentPreset = currentPreset,
+                    isCustomized = com.flockyou.ui.components.settings.PresetSelectionPolicy.isCustomized(detectionSettings),
                     onPresetSelected = { preset ->
                         // Persist the preset via ViewModel - this updates all patterns and thresholds
                         viewModel.applyProtectionPreset(preset)
@@ -279,7 +289,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         },
-                        onResetDefaults = { viewModel.applyProtectionPreset(ProtectionPreset.BALANCED) }
+                        onResetDefaults = { settingsScope.launch { viewModel.settingsRepository.resetCellularToDefaults() } }
                     )
                 }
 
@@ -314,7 +324,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         },
-                        onResetDefaults = { viewModel.applyProtectionPreset(ProtectionPreset.BALANCED) }
+                        onResetDefaults = { settingsScope.launch { viewModel.settingsRepository.resetSatelliteToDefaults() } }
                     )
                 }
 
@@ -369,6 +379,7 @@ fun SettingsScreen(
                             }
                         },
                         onResetDefaults = {
+                            settingsScope.launch { viewModel.settingsRepository.resetBleToDefaults() }
                             val defaultDuration = com.flockyou.data.ScanSettings().bleScanDurationSeconds
                             bleDuration = defaultDuration
                             scanTiming.setBleScanDuration(defaultDuration)
@@ -423,8 +434,9 @@ fun SettingsScreen(
                                 Slider(
                                     value = wifiInterval.toFloat(),
                                     onValueChange = { wifiInterval = it.toInt() },
-                                    valueRange = 30f..120f,
-                                    steps = 8,
+                                    // Same range the repository accepts (default is 25 s)
+                                    valueRange = 20f..120f,
+                                    steps = 19,
                                     onValueChangeFinished = {
                                         scanTiming.setWifiScanInterval(wifiInterval)
                                         updateScanSettings(
@@ -436,6 +448,7 @@ fun SettingsScreen(
                             }
                         },
                         onResetDefaults = {
+                            settingsScope.launch { viewModel.settingsRepository.resetWifiToDefaults() }
                             val defaultInterval = com.flockyou.data.ScanSettings().wifiScanIntervalSeconds
                             wifiInterval = defaultInterval
                             scanTiming.setWifiScanInterval(defaultInterval)
@@ -478,7 +491,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         },
-                        onResetDefaults = { /* Reset via preset */ }
+                        onResetDefaults = { settingsScope.launch { viewModel.settingsRepository.resetGnssToDefaults() } }
                     )
                 }
 
@@ -513,7 +526,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         },
-                        onResetDefaults = { /* Reset via preset */ }
+                        onResetDefaults = { settingsScope.launch { viewModel.settingsRepository.resetRfToDefaults() } }
                     )
                 }
 
@@ -525,9 +538,7 @@ fun SettingsScreen(
                         enabledPatternCount = detectionSettings.enabledUltrasonicPatterns.size,
                         totalPatternCount = com.flockyou.data.UltrasonicPattern.values().size,
                         expanded = ultrasonicExpanded,
-                        onCategoryToggle = { enabled ->
-                            viewModel.setGlobalDetectionEnabled(ultrasonic = enabled)
-                        },
+                        onCategoryToggle = { enabled -> requestUltrasonic(enabled) },
                         onExpandClick = { ultrasonicExpanded = !ultrasonicExpanded },
                         patterns = com.flockyou.data.UltrasonicPattern.values().map { pattern ->
                             PatternItem(
@@ -548,7 +559,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         },
-                        onResetDefaults = { /* Reset via preset */ }
+                        onResetDefaults = { settingsScope.launch { viewModel.settingsRepository.resetUltrasonicToDefaults() } }
                     )
                 }
 
@@ -925,6 +936,16 @@ fun SettingsScreen(
                         title = "AI-Powered Analysis",
                         subtitle = "On-device LLM for threat insights",
                         onClick = onNavigateToAiSettings
+                    )
+                }
+
+                // Flipper Zero
+                if (OemFeatureFlags.FLIPPER_ZERO_ENABLED) item {
+                    SettingsItem(
+                        icon = Icons.Default.Usb,
+                        title = "Flipper Zero",
+                        subtitle = "Connection, scan modules and active probes",
+                        onClick = onNavigateToFlipperSettings
                     )
                 }
 
@@ -1635,6 +1656,15 @@ fun AutomationBroadcastSection(viewModel: MainViewModel) {
                             )
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Optional single receiving app (otherwise any installed app can listen)
+                    com.flockyou.ui.components.settings.BroadcastTargetPackageField(
+                        currentTarget = broadcastSettings.targetPackage,
+                        includeLocation = broadcastSettings.includeLocation,
+                        onSave = { viewModel.broadcastSettingsRepository.setTargetPackage(it) }
+                    )
 
                     Spacer(modifier = Modifier.height(12.dp))
 

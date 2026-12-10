@@ -260,10 +260,28 @@ void detection_scheduler_set_frequency(
 
 /**
  * Pause/resume specific scan types.
+ * Pausing stops the scanner (if it is running) and keeps the scheduler thread
+ * from restarting it until resumed. Resuming Sub-GHz restarts the internal
+ * scanner only if the matching pause stopped it. Do not call these while
+ * holding a lock that a scanner's detection callback takes (e.g. app->mutex).
  */
 void detection_scheduler_pause_subghz(DetectionScheduler* scheduler, bool pause);
 void detection_scheduler_pause_ble(DetectionScheduler* scheduler, bool pause);
 void detection_scheduler_pause_wifi(DetectionScheduler* scheduler, bool pause);
+void detection_scheduler_pause_ir(DetectionScheduler* scheduler, bool pause);
+
+/**
+ * Apply the user's per-scanner enable toggles at runtime. Disabling stops the
+ * scanner; enabling lets the scheduler thread restart it. A scanner that was
+ * disabled when the scheduler started is not allocated, so enabling it takes
+ * effect after the app restarts. Same locking rules as the pause API.
+ */
+void detection_scheduler_set_user_enabled(
+    DetectionScheduler* scheduler,
+    bool subghz,
+    bool ble,
+    bool wifi,
+    bool ir);
 
 /**
  * Set external radio manager (for WiFi/external Sub-GHz/external BLE).

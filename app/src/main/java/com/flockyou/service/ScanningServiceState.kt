@@ -143,8 +143,11 @@ object ScanningServiceState {
     }
 
     fun clearSeenDevices() {
-        seenBleDevices.value = emptyList()
-        seenWifiNetworks.value = emptyList()
+        // Same lock ScanningService's seen-device read-modify-writes hold
+        synchronized(this) {
+            seenBleDevices.value = emptyList()
+            seenWifiNetworks.value = emptyList()
+        }
     }
 
     fun enableLearningMode() {
@@ -165,10 +168,9 @@ object ScanningServiceState {
             notes = notes
         )
 
-        val current = learnedSignatures.value.toMutableList()
-        current.removeAll { it.id == device.id }
-        current.add(0, signature)
-        learnedSignatures.value = current
+        learnedSignatures.update { current ->
+            listOf(signature) + current.filterNot { it.id == device.id }
+        }
     }
 
     fun clearLearnedSignatures() {

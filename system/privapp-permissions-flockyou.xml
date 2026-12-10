@@ -64,5 +64,9 @@
              on user builds. Keep this list in sync with every privileged permission the
              manifest requests. -->
         <permission name="android.permission.SATELLITE_COMMUNICATION"/>
+        <!-- Exact alarms for service restart (ServiceRestartReceiver). Protection level is
+             signature|privileged|appop, so a priv-app requesting it must allowlist it too.
+             Checked by scripts/check-privapp-allowlist.py. -->
+        <permission name="android.permission.SCHEDULE_EXACT_ALARM"/>
     </privapp-permissions>
 </permissions>

@@ -51,6 +51,8 @@ bool flock_protocol_parse_wifi_scan_request(
     if (!flock_protocol_parse_header(buffer, length, &header)) {
         return false;
     }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
     return header.type == FlockMsgTypeWifiScanRequest;
 }
 
@@ -64,6 +66,8 @@ bool flock_protocol_parse_subghz_scan_request(
     if (!flock_protocol_parse_header(buffer, length, &header)) {
         return false;
     }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
 
     if (header.type != FlockMsgTypeSubGhzScanRequest) {
         return false;
@@ -106,6 +110,8 @@ bool flock_protocol_parse_wifi_probe(
     if (!flock_protocol_parse_header(buffer, length, &header)) {
         return false;
     }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
 
     if (header.type != FlockMsgTypeWifiProbeTx || header.payload_length < 1) {
         return false;
@@ -141,6 +147,8 @@ bool flock_protocol_parse_ble_active_scan(
     if (!flock_protocol_parse_header(buffer, length, &header)) {
         return false;
     }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
 
     if (header.type != FlockMsgTypeBleActiveScan || header.payload_length < 1) {
         return false;
@@ -167,6 +175,8 @@ bool flock_protocol_parse_subghz_config(
     if (!flock_protocol_parse_header(buffer, length, &header)) {
         return false;
     }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
 
     if (header.type != FlockMsgTypeSubGhzConfig || header.payload_length < 6) {
         return false;

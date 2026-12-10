@@ -5,14 +5,47 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flockyou.scanner.flipper.FlipperClient
 import com.flockyou.scanner.flipper.FlipperConnectionState
+import com.flockyou.scanner.flipper.FlipperMessage
 import com.flockyou.scanner.flipper.FlipperScannerManager
 import com.flockyou.scanner.probes.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
+
+/**
+ * True when the active-probe consent is missing or has expired, i.e. when the
+ * authorisation dialog must be shown again before probes can run. Basing this on
+ * the note alone meant the dialog never came back after the 24 h expiry.
+ */
+internal fun needsProbeReauthorization(settings: ActiveProbeSettings): Boolean =
+    !settings.hasGlobalConsent
+
+private val ARM_GATE_WORDS = Regex("\\b(arm|armed|disarmed)\\b", RegexOption.IGNORE_CASE)
+
+/**
+ * User-facing text for an error frame the Flipper sent in reply to an active probe.
+ * Flock Bridge refuses probe TX with a protocol error until active probes are armed
+ * on the Flipper itself, so every probe error tells the user how to arm them; an
+ * error that names the arm gate gets the short, specific message.
+ */
+internal fun probeReplyErrorMessage(probeName: String, code: Int, message: String): String {
+    return if (ARM_GATE_WORDS.containsMatchIn(message)) {
+        "$probeName refused: active probes are not armed on the Flipper. " +
+            "Arm active probes in Flock Bridge on the Flipper, then try again."
+    } else {
+        val detail = message.ifBlank { "error $code" }
+        "$probeName refused by the Flipper ($detail). " +
+            "If active probes are not armed, arm them in Flock Bridge on the Flipper and try again."
+    }
+}
 
 @HiltViewModel
 class ActiveProbesViewModel @Inject constructor(
@@ -24,6 +57,10 @@ class ActiveProbesViewModel @Inject constructor(
     companion object {
         private const val TAG = "ActiveProbesViewModel"
         private const val PROBE_RESULT_DISPLAY_DURATION_MS = 3000L
+        private const val PROBE_ERROR_DISPLAY_DURATION_MS = 8000L
+        // Flock Bridge validates (and checks its arm gate) before transmitting, so a
+        // refusal arrives promptly; wait this long for an error reply after sending.
+        private const val PROBE_REPLY_WINDOW_MS = 2000L
         // A fix older than this is not trusted for the geofence check
         private const val MAX_LOCATION_AGE_MS = 2 * 60 * 1000L
     }
@@ -88,15 +125,32 @@ class ActiveProbesViewModel @Inject constructor(
     // ========================================================================
 
     suspend fun setActiveProbesEnabled(enabled: Boolean) {
-        if (enabled && settings.value.authorizationNote.isBlank()) {
+        if (enabled && needsProbeReauthorization(settings.value)) {
             _showAuthorizationDialog.value = true
         } else {
             settingsRepository.setActiveProbesEnabled(enabled)
         }
     }
 
+    /** Re-open the authorisation dialog (e.g. after the authorisation expired). */
+    fun requestReauthorization() {
+        _showAuthorizationDialog.value = true
+    }
+
     suspend fun setAuthorizationAndEnable(note: String) {
-        settingsRepository.setAuthorizationContext(note)
+        // Keep an existing geofence when re-authorising
+        val current = settings.value
+        val geofence = if (current.hasGeofence) {
+            ActiveProbeSettingsRepository.GeofenceBounds(
+                latMin = current.authorizationLatMin!!,
+                latMax = current.authorizationLatMax!!,
+                lonMin = current.authorizationLonMin!!,
+                lonMax = current.authorizationLonMax!!
+            )
+        } else {
+            null
+        }
+        settingsRepository.setAuthorizationContext(note, geofence = geofence)
         settingsRepository.setActiveProbesEnabled(true)
         _showAuthorizationDialog.value = false
     }
@@ -137,6 +191,10 @@ class ActiveProbesViewModel @Inject constructor(
             is ProbeAllowedResult.Allowed -> executeProbe(probe)
             is ProbeAllowedResult.Denied -> {
                 viewModelScope.launch { _toastMessage.emit(result.reason) }
+                // Consent missing or expired: bring the authorisation dialog back
+                if (currentSettings.activeProbesEnabled && needsProbeReauthorization(currentSettings)) {
+                    _showAuthorizationDialog.value = true
+                }
             }
         }
     }
@@ -153,14 +211,63 @@ class ActiveProbesViewModel @Inject constructor(
             return
         }
 
-        _probeExecutionState.value = ProbeExecutionState.Executing(probe.id, probe.name)
+        // One probe at a time: a second tap while one is in flight is ignored
+        if (_probeExecutionState.value is ProbeExecutionState.Executing) {
+            viewModelScope.launch { _toastMessage.emit("A probe is already running") }
+            return
+        }
 
-        val success = when (probe.id) {
+        resetStateJob?.cancel()
+        _probeExecutionState.value = ProbeExecutionState.Executing(probe.id, probe.name)
+        val probeSettings = settings.value
+
+        viewModelScope.launch {
+            // Listen for an error reply before sending, so a fast refusal is not missed.
+            val errorReply = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeoutOrNull(PROBE_REPLY_WINDOW_MS) {
+                    flipperClient.messages.filterIsInstance<FlipperMessage.Error>().first()
+                }
+            }
+            // The USB/BLE write can block; keep it off the main thread.
+            val sent = withContext(Dispatchers.IO) { sendProbe(flipperClient, probe, probeSettings) }
+            val reply = if (sent) errorReply.await() else null
+            errorReply.cancel()
+
+            val outcome = when {
+                !sent -> ProbeExecutionState.Error(probe.id, "Failed to execute ${probe.name}")
+                reply != null -> ProbeExecutionState.Error(
+                    probe.id,
+                    probeReplyErrorMessage(probe.name, reply.code, reply.message)
+                )
+                else -> ProbeExecutionState.Success(probe.id, probe.name)
+            }
+            _probeExecutionState.value = outcome
+
+            // Reset to idle after a delay so the result stays visible to the user
+            val showFor = if (outcome is ProbeExecutionState.Error) {
+                PROBE_ERROR_DISPLAY_DURATION_MS
+            } else {
+                PROBE_RESULT_DISPLAY_DURATION_MS
+            }
+            resetStateJob = viewModelScope.launch {
+                kotlinx.coroutines.delay(showFor)
+                _probeExecutionState.value = ProbeExecutionState.Idle
+            }
+        }
+    }
+
+    /** Sends the probe's command. Runs on Dispatchers.IO. Returns true if it was written. */
+    private fun sendProbe(
+        flipperClient: FlipperClient,
+        probe: ProbeDefinition,
+        probeSettings: ActiveProbeSettings
+    ): Boolean {
+        return when (probe.id) {
             // Public Safety & Fleet
-            "tire_kicker" -> flipperClient.sendTpmsWakeupSignal(settings.value.maxLfDurationMs)
+            "tire_kicker" -> flipperClient.sendTpmsWakeupSignal(probeSettings.maxLfDurationMs)
             "opticom_verifier" -> flipperClient.sendTrafficInfraTest(
                 emergencyPriority = true,
-                durationMs = settings.value.maxIrStrobeDurationMs
+                durationMs = probeSettings.maxIrStrobeDurationMs
             )
             "honey_potter" -> flipperClient.sendWifiHoneyPot("NETMOTION")
             "blueforce_handshake" -> flipperClient.sendBleActiveScan(true)
@@ -172,47 +279,33 @@ class ActiveProbesViewModel @Inject constructor(
             // Physical Access
             "sleep_denial" -> {
                 // Requires captured signal data - show message
-                viewModelScope.launch { _toastMessage.emit("Sleep Denial requires captured signal data") }
+                _toastMessage.tryEmit("Sleep Denial requires captured signal data")
                 false
             }
             "replay_injector" -> {
-                viewModelScope.launch { _toastMessage.emit("Replay Injector requires captured card data") }
+                _toastMessage.tryEmit("Replay Injector requires captured card data")
                 false
             }
             "magspoof" -> {
-                viewModelScope.launch { _toastMessage.emit("MagSpoof requires track data input") }
+                _toastMessage.tryEmit("MagSpoof requires track data input")
                 false
             }
             "master_key" -> {
-                viewModelScope.launch { _toastMessage.emit("Master Key requires iButton key data") }
+                _toastMessage.tryEmit("Master Key requires iButton key data")
                 false
             }
 
             // Digital
             "mousejacker" -> {
-                viewModelScope.launch { _toastMessage.emit("MouseJacker requires target address and payload") }
+                _toastMessage.tryEmit("MouseJacker requires target address and payload")
                 false
             }
 
             else -> {
                 Log.w(TAG, "Probe execution not implemented: ${probe.id}")
-                viewModelScope.launch { _toastMessage.emit("Probe not implemented: ${probe.name}") }
+                _toastMessage.tryEmit("Probe not implemented: ${probe.name}")
                 false
             }
-        }
-
-        _probeExecutionState.value = if (success) {
-            ProbeExecutionState.Success(probe.id, probe.name)
-        } else {
-            ProbeExecutionState.Error(probe.id, "Failed to execute ${probe.name}")
-        }
-
-        // Reset to idle after a delay to ensure success/error state is visible to user
-        // Cancel the previous reset so it cannot clear a newer probe's result early
-        resetStateJob?.cancel()
-        resetStateJob = viewModelScope.launch {
-            kotlinx.coroutines.delay(PROBE_RESULT_DISPLAY_DURATION_MS)
-            _probeExecutionState.value = ProbeExecutionState.Idle
         }
     }
 

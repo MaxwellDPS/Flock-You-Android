@@ -8,10 +8,17 @@
     -->
 
     <application>
-        <!-- Debug-only activity for screenshot automation -->
+        <!--
+        Debug-only activity for screenshot automation (scripts/capture_screenshots.sh).
+        It can switch the app into test mode (mock scanners), so it must not be reachable by
+        web pages or other apps: no VIEW/BROWSABLE deep links, and callers must hold DUMP,
+        which only the adb shell (and the system) has. A non-exported activity cannot be
+        started by `adb shell am start` on a non-rooted device, hence exported + permission.
+        -->
         <activity
             android:name="com.flockyou.debug.ScreenshotHelperActivity"
             android:exported="true"
+            android:permission="android.permission.DUMP"
             android:theme="@android:style/Theme.NoDisplay"
             android:taskAffinity=""
             android:excludeFromRecents="true">
@@ -26,24 +33,6 @@
             <intent-filter>
                 <action android:name="com.flockyou.debug.NAVIGATE" />
                 <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-
-            <!-- Deep Link Support -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="flockyou"
-                    android:host="testmode" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="flockyou"
-                    android:host="navigate" />
             </intent-filter>
         </activity>
     </application>

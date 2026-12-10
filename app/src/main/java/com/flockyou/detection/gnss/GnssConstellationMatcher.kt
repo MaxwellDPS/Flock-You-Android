@@ -53,13 +53,33 @@ object GnssConstellationMatcher {
             ConstellationType.BEIDOU
         )
         if (lat != null && lon != null) {
-            // QZSS primarily covers Japan and the surrounding area
-            if (lat > 20 && lat < 50 && lon > 120 && lon < 150) expected.add(ConstellationType.QZSS)
-            // NavIC/IRNSS covers India
-            if (lat > 0 && lat < 40 && lon > 60 && lon < 100) expected.add(ConstellationType.IRNSS)
+            if (inQzssServiceArea(lat, lon)) expected.add(ConstellationType.QZSS)
+            if (inNavicServiceArea(lat, lon)) expected.add(ConstellationType.IRNSS)
         }
         return expected
     }
+
+    /**
+     * QZSS service area: the Asia-Oceania region under its figure-of-eight IGSO ground track
+     * (centred near 136 E) and the 127 E geostationary satellite - Japan, Korea, eastern China,
+     * the Philippines, South-East Asia, Australia and New Zealand.
+     */
+    internal fun inQzssServiceArea(lat: Double, lon: Double): Boolean =
+        lat in -50.0..55.0 && lon in 90.0..180.0
+
+    /** Where QZSS can be received at all (signals reach well beyond the service area). */
+    private fun inQzssVisibility(lat: Double, lon: Double): Boolean =
+        lat in -75.0..80.0 && (lon >= 45.0 || lon <= -150.0)
+
+    /**
+     * NavIC primary service area: India and roughly 1,500 km around it.
+     */
+    internal fun inNavicServiceArea(lat: Double, lon: Double): Boolean =
+        lat in -10.0..50.0 && lon in 50.0..115.0
+
+    /** Where NavIC can be received at all (GEO/IGSO satellites between 32.5 E and 131.5 E). */
+    private fun inNavicVisibility(lat: Double, lon: Double): Boolean =
+        lat in -75.0..80.0 && lon in 0.0..180.0
 
     /** Constellations that may legitimately be visible anywhere without being "expected". */
     private val neverUnexpected = setOf(ConstellationType.SBAS, ConstellationType.UNKNOWN)
@@ -68,15 +88,25 @@ object GnssConstellationMatcher {
      * @param observedConstellations constellations of the satellites actually being tracked
      * @param trackedSatelliteCount number of tracked satellites, or null when unknown (the
      *        comparison is then meaningful whenever at least one constellation was observed)
+     * @param deviceReportedConstellations every constellation this receiver has ever reported
+     *        (tracked or merely listed), or null when unknown. A constellation the receiver
+     *        has never reported is one it probably does not support (a GPS-only or GPS+GLONASS
+     *        chipset), so it is not expected and its absence is not "missing".
      */
     fun match(
         observedConstellations: Collection<ConstellationType>,
         trackedSatelliteCount: Int?,
         lat: Double?,
-        lon: Double?
+        lon: Double?,
+        deviceReportedConstellations: Set<ConstellationType>? = null
     ): Result {
         val observed = observedConstellations.toSet() - ConstellationType.UNKNOWN
-        val expected = expectedConstellations(lat, lon)
+        val locationExpected = expectedConstellations(lat, lon)
+        val expected = if (deviceReportedConstellations != null) {
+            locationExpected.filterTo(LinkedHashSet()) { it in deviceReportedConstellations || it in observed }
+        } else {
+            locationExpected
+        }
         val meaningful = observed.isNotEmpty() &&
             (trackedSatelliteCount == null || trackedSatelliteCount >= MIN_TRACKED_SATELLITES)
 
@@ -91,13 +121,18 @@ object GnssConstellationMatcher {
             )
         }
 
-        // QZSS and NavIC signals do reach beyond their service areas; only count them as
-        // unexpected when the location is known and clearly outside.
-        val regional = setOf(ConstellationType.QZSS, ConstellationType.IRNSS)
+        // QZSS and NavIC signals reach well beyond their service areas; only count them as
+        // unexpected when the location is known and outside the area they can be received in.
         val unexpected = observed.filterTo(LinkedHashSet()) {
-            it !in expected && it !in neverUnexpected && (it !in regional || (lat != null && lon != null))
+            when {
+                it in locationExpected || it in neverUnexpected -> false
+                lat == null || lon == null -> false
+                it == ConstellationType.QZSS -> !inQzssVisibility(lat, lon)
+                it == ConstellationType.IRNSS -> !inNavicVisibility(lat, lon)
+                else -> true
+            }
         }
-        val score = (observed.intersect(expected).size * 100) / expected.size
+        val score = if (expected.isEmpty()) 100 else (observed.intersect(expected).size * 100) / expected.size
         return Result(
             observed = observed,
             expected = expected,

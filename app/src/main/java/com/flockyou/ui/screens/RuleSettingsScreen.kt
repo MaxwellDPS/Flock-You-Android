@@ -203,7 +203,7 @@ private fun BuiltInRulesTab(
     ) {
         item {
             Text(
-                text = "Toggle entire categories of detection patterns. Disabled categories won't trigger alerts.",
+                text = "Toggle entire categories of built-in WiFi/BLE signatures. A disabled category's matches are not recorded, alerted or broadcast. Behavioural detections (cellular, GNSS, trackers) are not affected.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 8.dp)
@@ -600,20 +600,8 @@ private fun AddEditRuleDialog(
     // Filter to show only common WiFi/BLE rule types in this simple dialog
     val basicRuleTypes = listOf(RuleType.SSID_REGEX, RuleType.BLE_NAME_REGEX, RuleType.MAC_PREFIX)
 
-    // Validate pattern based on type
-    fun validatePattern(): Boolean {
-        return try {
-            when (type) {
-                RuleType.MAC_PREFIX -> pattern.matches(Regex("^([0-9A-Fa-f]{2}:){0,2}[0-9A-Fa-f]{2}$"))
-                RuleType.BLE_SERVICE_UUID -> pattern.matches(Regex("^[0-9a-fA-F-]+$"))
-                RuleType.CELLULAR_LAC_RANGE, RuleType.RF_FREQUENCY_RANGE, RuleType.ULTRASONIC_FREQUENCY ->
-                    pattern.matches(Regex("^\\d+-\\d+$"))
-                else -> { Regex(pattern); true }
-            }
-        } catch (e: Exception) {
-            false
-        }
-    }
+    // Same checks the scanning service applies (length, syntax, no ReDoS-prone constructs)
+    fun validatePattern(): String? = com.flockyou.data.RuleRegexSafety.validateRule(type, pattern)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -690,8 +678,8 @@ private fun AddEditRuleDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (!validatePattern()) {
-                        patternError = "Invalid pattern"
+                    validatePattern()?.let {
+                        patternError = it
                         return@TextButton
                     }
 
@@ -703,6 +691,9 @@ private fun AddEditRuleDialog(
                             name = name.ifBlank { "Custom Rule" },
                             pattern = pattern,
                             type = type,
+                            // Keep the device type chosen when the rule was created (this dialog
+                            // has no picker; dropping it reset every edited rule to the default)
+                            deviceType = existingRule?.deviceType ?: com.flockyou.data.model.DeviceType.UNKNOWN_SURVEILLANCE,
                             threatScore = score,
                             description = description,
                             enabled = existingRule?.enabled ?: true,

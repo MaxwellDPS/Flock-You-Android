@@ -40,7 +40,7 @@ jobs:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
 
       - name: 🔧 Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
           packages: 'platform-tools'
@@ -71,48 +71,80 @@ jobs:
       - name: 📝 Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: 🔐 Determine signing and decode keystore
+      - name: 🔐 Determine signing mode
         id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
-            echo "has_keystore=true" >> $GITHUB_OUTPUT
-            echo "Keystore decoded"
-          else
-            echo "has_keystore=false" >> $GITHUB_OUTPUT
-            echo "No keystore configured, will build with debug signing"
-          fi
-
-      - name: 🔨 Build Sideload Release APK
-        env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ "${{ steps.signing.outputs.has_keystore }}" == "true" ]; then
-            ./gradlew assembleSideloadRelease \
-              -Pandroid.injected.signing.store.file=${{ github.workspace }}/app/release-keystore.jks \
-              -Pandroid.injected.signing.store.password=$KEYSTORE_PASSWORD \
-              -Pandroid.injected.signing.key.alias=$KEY_ALIAS \
-              -Pandroid.injected.signing.key.password=$KEY_PASSWORD \
-              --build-cache
-          else
-            ./gradlew assembleSideloadRelease --build-cache
+          # keystore: all four secrets set (long-lived key, releases upgradable in place)
+          # ephemeral: none set (one-off key for this run; see the warning it prints)
+          # any other combination fails
+          scripts/ci-release-signing.sh mode
+
+      - name: 🔨 Build Sideload Release APK
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          # Read by the signingConfig in app/build.gradle.kts (not passed as -P arguments).
+          FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ "$SIGNING_MODE" = "keystore" ]; then
+            export FLOCKYOU_RELEASE_STORE_FILE="$RUNNER_TEMP/release-keystore.jks"
           fi
+          ./gradlew assembleSideloadRelease --build-cache
+
+      - name: ✍️ Sign and verify APK
+        id: sign
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: scripts/ci-release-signing.sh sign "$SIGNING_MODE" sideload
+
+      - name: 📝 Release notes header and summary
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          CERT_SHA256: ${{ steps.sign.outputs.cert_sha256 }}
+        run: |
+          {
+            if [ "$SIGNING_MODE" != "keystore" ]; then
+              echo "> [!WARNING]"
+              echo "> **This release is signed with a one-off key generated for this build.** It cannot be installed over a previous release, and a later release cannot be installed over it, without uninstalling the app first - and uninstalling erases the app's data (detection history, settings). Repository maintainers: configuring the secrets \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\` and \`KEY_PASSWORD\` makes future releases upgradable."
+              echo ""
+            fi
+            echo "**Signing certificate SHA-256:** \`$CERT_SHA256\`"
+            echo ""
+          } > "$RUNNER_TEMP/release_body.md"
+          {
+            echo "## Release signing"
+            if [ "$SIGNING_MODE" = "keystore" ]; then
+              echo "Signed with the long-lived release keystore."
+            else
+              echo "> **Warning:** signed with a ONE-OFF key generated for this run; not installable over previous releases without uninstalling (data loss). Configure \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\` to make releases upgradable."
+            fi
+            echo ""
+            echo "Certificate SHA-256: \`$CERT_SHA256\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: 📝 Rename APK
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          APK_PATH=$(find app/build/outputs/apk/sideload/release -name "*.apk" | head -1)
-          mv "$APK_PATH" "app/build/outputs/apk/sideload/release/FlockYou-${{ steps.version.outputs.tag }}.apk"
+          mv app/build/outputs/apk/sideload/release/app-sideload-release.apk \
+            "app/build/outputs/apk/sideload/release/FlockYou-${TAG}.apk"
       
       - name: 🚀 Create Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           name: "Flock You ${{ steps.version.outputs.tag }}"
           draft: false
           prerelease: ${{ contains(steps.version.outputs.tag, '-') }}
+          body_path: ${{ runner.temp }}/release_body.md
           generate_release_notes: true
           files: |
             app/build/outputs/apk/sideload/release/*.apk
@@ -121,4 +153,4 @@ jobs:
       
       - name: 🧹 Cleanup
         if: always()
-        run: rm -f app/release-keystore.jks
+        run: rm -f "$RUNNER_TEMP/release-keystore.jks" app/release-keystore.jks

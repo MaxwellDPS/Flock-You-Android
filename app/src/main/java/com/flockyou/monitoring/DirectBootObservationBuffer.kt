@@ -67,10 +67,12 @@ object DirectBootObservationBuffer {
             var written = 0
             for (obs in observations) {
                 val line = encode(obs)
-                if (entries >= MAX_ENTRIES || bytes + line.length > MAX_BYTES) break
+                // MAX_BYTES is a size on disk: count UTF-8 bytes, not UTF-16 chars
+                val lineBytes = line.toByteArray(Charsets.UTF_8).size
+                if (entries >= MAX_ENTRIES || bytes + lineBytes > MAX_BYTES) break
                 out.append(line)
                 entries++
-                bytes += line.length
+                bytes += lineBytes
                 written++
             }
             if (written > 0) file.appendText(out.toString(), Charsets.UTF_8)

@@ -15,15 +15,19 @@ static int32_t subghz_scanner_worker(void* context) {
 
     FURI_LOG_I(TAG, "Sub-GHz worker started at %lu Hz", scanner->current_frequency);
 
+    uint32_t last_rssi_check = 0;
     while (!scanner->should_stop) {
-        // Check RSSI for jamming detection
-        int8_t rssi = subghz_scanner_get_rssi(scanner);
-        subghz_decoder_check_jamming(scanner, rssi);
+        // Decode pulses queued by the capture ISR. Decoding, logging and all
+        // detection callbacks run here in thread context, never in the ISR.
+        subghz_decoder_process_pulses(scanner, 10);
 
-        // The receiver handles detection via callback
-        // We just need to keep the thread alive and check for stop
-
-        furi_delay_ms(50);
+        // Check RSSI for jamming detection every ~50ms
+        uint32_t now = furi_get_tick();
+        if (now - last_rssi_check >= 50) {
+            last_rssi_check = now;
+            int8_t rssi = subghz_scanner_get_rssi(scanner);
+            subghz_decoder_check_jamming(scanner, rssi);
+        }
     }
 
     FURI_LOG_I(TAG, "Sub-GHz worker stopped");
@@ -259,20 +263,28 @@ bool subghz_scanner_start(SubGhzScanner* scanner, uint32_t frequency) {
     // Set frequency
     subghz_devices_set_frequency(scanner->device, frequency);
 
-    // Reset receiver
+    // Reset receiver (no worker thread and no ISR running yet, so this is safe)
     subghz_receiver_reset(scanner->receiver);
+    scanner->reset_requested = false;
 
-    // Start async RX with capture callback
-    FURI_LOG_I(TAG, "Starting async RX at %lu Hz with callback %p", frequency, subghz_decoder_capture_callback);
-    subghz_devices_start_async_rx(scanner->device, subghz_decoder_capture_callback, scanner);
-    FURI_LOG_I(TAG, "Async RX started - radio should now be receiving");
+    // ISR -> worker pulse stream must exist before async RX starts
+    if (!scanner->pulse_stream) {
+        scanner->pulse_stream = furi_stream_buffer_alloc(
+            SUBGHZ_PULSE_STREAM_ENTRIES * sizeof(uint32_t), sizeof(uint32_t));
+    }
+    scanner->pulse_overrun = false;
 
     scanner->running = true;
     scanner->should_stop = false;
 
-    // Start worker thread
+    // Start async RX with capture callback (ISR only queues pulses)
+    FURI_LOG_I(TAG, "Starting async RX at %lu Hz", frequency);
+    subghz_devices_start_async_rx(scanner->device, subghz_decoder_capture_callback, scanner);
+    FURI_LOG_I(TAG, "Async RX started - radio should now be receiving");
+
+    // Start worker thread (runs the decoder and the whole callback chain)
     scanner->worker_thread = furi_thread_alloc_ex(
-        "SubGhzScanWorker", 1024, subghz_scanner_worker, scanner);  // Reduced from 2048
+        "SubGhzScanWorker", SUBGHZ_WORKER_STACK_SIZE, subghz_scanner_worker, scanner);
     furi_thread_start(scanner->worker_thread);
 
     furi_mutex_release(scanner->mutex);
@@ -317,6 +329,14 @@ void subghz_scanner_stop(SubGhzScanner* scanner) {
     }
 
     scanner->running = false;
+
+    // Async RX is stopped and the worker joined: nothing touches the stream now
+    if (scanner->pulse_stream) {
+        furi_stream_buffer_free(scanner->pulse_stream);
+        scanner->pulse_stream = NULL;
+    }
+    scanner->pulse_overrun = false;
+    scanner->reset_requested = false;
 
     furi_mutex_release(scanner->mutex);
 
@@ -366,10 +386,11 @@ bool subghz_scanner_set_frequency(SubGhzScanner* scanner, uint32_t frequency) {
         scanner->decode_in_progress = false;
         scanner->decode_start_time = 0;
 
-        subghz_receiver_reset(scanner->receiver);
+        // Receiver reset is performed by the worker thread (it owns decoding)
+        scanner->reset_requested = true;
         subghz_devices_start_async_rx(scanner->device, subghz_decoder_capture_callback, scanner);
 
-        FURI_LOG_I(TAG, "Async RX restarted at %lu Hz (callback: %p)", frequency, (void*)subghz_decoder_capture_callback);
+        FURI_LOG_I(TAG, "Async RX restarted at %lu Hz", frequency);
     } else {
         scanner->current_frequency = frequency;
     }
@@ -413,8 +434,9 @@ void subghz_scanner_reset_decoder(SubGhzScanner* scanner) {
     furi_mutex_acquire(scanner->mutex, FuriWaitForever);
 
     // Reset the receiver to clear all accumulated decoder state
-    // This is critical for preventing memory growth from RF noise
-    subghz_receiver_reset(scanner->receiver);
+    // This is critical for preventing memory growth from RF noise.
+    // The worker thread performs the actual reset so it never races decoding.
+    scanner->reset_requested = true;
 
     // Clear signal history to free any accumulated entries
     memset(scanner->signal_history, 0, sizeof(scanner->signal_history));
@@ -459,7 +481,8 @@ bool subghz_scanner_set_preset(SubGhzScanner* scanner, SubGhzPresetType preset) 
         FuriHalSubGhzPreset furi_preset = subghz_get_furi_preset(preset);
         subghz_devices_load_preset(scanner->device, furi_preset, NULL);
 
-        subghz_receiver_reset(scanner->receiver);
+        // Receiver reset is performed by the worker thread (it owns decoding)
+        scanner->reset_requested = true;
         subghz_devices_start_async_rx(scanner->device, subghz_decoder_capture_callback, scanner);
 
         FURI_LOG_I(TAG, "Preset switched to %s", subghz_preset_name(preset));

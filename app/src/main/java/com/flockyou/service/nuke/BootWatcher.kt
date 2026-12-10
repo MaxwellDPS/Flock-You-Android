@@ -172,7 +172,7 @@ class BootWatcher : BroadcastReceiver() {
                 .putInt(KEY_SUSPICIOUS_COUNT, suspiciousCount)
                 .apply()
 
-            Log.w(TAG, "RAPID REBOOT DETECTED! ${recentBootTimes.size + 1} reboots in ${settings.rapidRebootWindowMinutes} minutes")
+            Log.d(TAG, "RAPID REBOOT DETECTED! ${recentBootTimes.size + 1} reboots in ${settings.rapidRebootWindowMinutes} minutes")
 
             // Trigger the nuke
             triggerNuke(context)
@@ -208,7 +208,7 @@ class BootWatcher : BroadcastReceiver() {
     }
 
     private fun triggerNuke(context: Context) {
-        Log.w(TAG, "Executing nuke due to rapid reboot pattern")
+        Log.d(TAG, "Executing nuke due to rapid reboot pattern")
         NukeWorker.scheduleRebootNuke(context)
     }
 }

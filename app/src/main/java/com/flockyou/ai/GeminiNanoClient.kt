@@ -24,6 +24,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.ensureActive
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -60,12 +61,67 @@ class GeminiNanoClient @Inject constructor(
 
         // Timeouts
         private const val INIT_TIMEOUT_MS = 30000L
-        private const val INFERENCE_TIMEOUT_MS = 60000L
+        // Per request; LlmEngineManager's overall budget leaves room for a fallback engine
+        private const val INFERENCE_TIMEOUT_MS = 40000L
         private const val DOWNLOAD_TIMEOUT_MS = 600000L // 10 minutes for model download
     }
 
+    @Volatile
     private var generativeModel: GenerativeModel? = null
+    @Volatile
     private var isInitialized = false
+
+    // One ML Kit client for status checks, download and inference. Generation.getClient()
+    // returns a new GenerativeModel on every call and those were never closed.
+    private val modelLock = Any()
+    @Volatile
+    private var sharedClient: GenerativeModel? = null
+    // Requests currently using generativeModel; cleanup() defers close() until they finish
+    private var inFlight = 0
+    private var pendingClose: GenerativeModel? = null
+
+    private fun client(): GenerativeModel = synchronized(modelLock) {
+        sharedClient ?: Generation.getClient().also { sharedClient = it }
+    }
+
+    /** The model for one request, counted as in flight; null if not initialized. */
+    private fun acquireModel(): GenerativeModel? = synchronized(modelLock) {
+        val model = generativeModel
+        if (!isInitialized || model == null) null else model.also { inFlight++ }
+    }
+
+    private fun releaseModel() {
+        val toClose = synchronized(modelLock) {
+            inFlight--
+            if (inFlight == 0) pendingClose.also { pendingClose = null } else null
+        }
+        toClose?.let { closeQuietly(it) }
+    }
+
+    /** Drop the client; closes it now, or when the last in-flight request finishes. */
+    private fun releaseClient() {
+        val toClose = synchronized(modelLock) {
+            isInitialized = false
+            val model = sharedClient ?: generativeModel
+            generativeModel = null
+            sharedClient = null
+            if (inFlight > 0) {
+                pendingClose = model
+                null
+            } else {
+                model
+            }
+        }
+        toClose?.let { closeQuietly(it) }
+    }
+
+    private fun closeQuietly(model: GenerativeModel) {
+        try {
+            model.close()
+        } catch (e: Exception) {
+            Log.w(TAG, "Closing Gemini Nano client failed: ${e.message}")
+        }
+    }
     private var initializationError: String? = null
 
     // Set once AICore answers 606 / FEATURE_NOT_FOUND: the feature does not exist on this
@@ -160,10 +216,12 @@ class GeminiNanoClient @Inject constructor(
      */
     suspend fun checkModelAvailability(): Int = withContext(Dispatchers.IO) {
         try {
-            val client = Generation.getClient()
+            val client = client()
             val status = client.checkStatus()
             Log.d(TAG, "Gemini Nano model status: $status")
             status
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to check model availability: ${e.message}")
             FeatureStatus.UNAVAILABLE
@@ -178,7 +236,7 @@ class GeminiNanoClient @Inject constructor(
         isDownloadCancelled.set(false)
 
         try {
-            val client = Generation.getClient()
+            val client = client()
             val status = client.checkStatus()
 
             when (status) {
@@ -448,7 +506,7 @@ class GeminiNanoClient @Inject constructor(
                     }
 
                     // Get the ML Kit GenAI client
-                    val client = Generation.getClient()
+                    val client = client()
                     val status = client.checkStatus()
                     Log.d(TAG, "Model status: $status")
 
@@ -458,6 +516,8 @@ class GeminiNanoClient @Inject constructor(
                             try {
                                 client.warmup()
                                 Log.d(TAG, "Model warmup completed")
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 Log.w(TAG, "Model warmup failed (non-critical): ${e.message}")
                             }
@@ -531,15 +591,13 @@ class GeminiNanoClient @Inject constructor(
     ): AiAnalysisResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
 
-        val model = generativeModel
-        if (!isInitialized || model == null) {
-            return@withContext AiAnalysisResult(
+        val model = acquireModel()
+            ?: return@withContext AiAnalysisResult(
                 success = false,
                 error = initializationError ?: "Gemini Nano not initialized. Please download and initialize the model first.",
                 processingTimeMs = System.currentTimeMillis() - startTime,
                 modelUsed = "gemini-nano"
             )
-        }
 
         try {
             withTimeout(INFERENCE_TIMEOUT_MS) {
@@ -575,6 +633,8 @@ class GeminiNanoClient @Inject constructor(
                 )
             }
         } catch (e: TimeoutCancellationException) {
+            // Our own INFERENCE_TIMEOUT_MS, or a caller's timeout: rethrow in the second case
+            coroutineContext.ensureActive()
             Log.e(TAG, "Inference timed out after ${INFERENCE_TIMEOUT_MS / 1000} seconds")
             AiAnalysisResult(
                 success = false,
@@ -596,6 +656,8 @@ class GeminiNanoClient @Inject constructor(
                 processingTimeMs = System.currentTimeMillis() - startTime,
                 modelUsed = "gemini-nano"
             )
+        } finally {
+            releaseModel()
         }
     }
 
@@ -625,8 +687,8 @@ class GeminiNanoClient @Inject constructor(
      * @return The generated text response, or null if generation failed
      */
     suspend fun generateResponse(prompt: String): String? = withContext(Dispatchers.IO) {
-        val model = generativeModel
-        if (!isInitialized || model == null) {
+        val model = acquireModel()
+        if (model == null) {
             Log.w(TAG, "Cannot generate response: Gemini Nano not initialized")
             return@withContext null
         }
@@ -646,6 +708,7 @@ class GeminiNanoClient @Inject constructor(
                 text
             }
         } catch (e: TimeoutCancellationException) {
+            coroutineContext.ensureActive()
             Log.e(TAG, "Response generation timed out")
             null
         } catch (e: CancellationException) {
@@ -653,6 +716,8 @@ class GeminiNanoClient @Inject constructor(
         } catch (e: Exception) {
             Log.e(TAG, "Error generating response: ${e.message}", e)
             null
+        } finally {
+            releaseModel()
         }
     }
 
@@ -687,9 +752,9 @@ class GeminiNanoClient @Inject constructor(
      * Clean up resources
      */
     fun cleanup() {
-        generativeModel?.close()
-        generativeModel = null
-        isInitialized = false
+        // Deferred close if a request is still using the model (closing it under a running
+        // generateContent call is not safe)
+        releaseClient()
         _modelStatus.value = GeminiNanoStatus.NotInitialized
     }
 
@@ -732,7 +797,9 @@ class GeminiNanoClient @Inject constructor(
 
         // Check feature status
         val featureStatus = try {
-            Generation.getClient().checkStatus()
+            client().checkStatus()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to check feature status: ${e.message}")
             FeatureStatus.UNAVAILABLE
@@ -774,11 +841,9 @@ class GeminiNanoClient @Inject constructor(
         Log.i(TAG, "Force retry initialization requested")
 
         // Reset all state
-        isInitialized = false
+        releaseClient()
         initializationError = null
         featureUnavailable = false
-        generativeModel?.close()
-        generativeModel = null
         _modelStatus.value = GeminiNanoStatus.NotInitialized
 
         // Re-attempt initialization without holding the lock
@@ -807,7 +872,7 @@ class GeminiNanoClient @Inject constructor(
         _downloadProgress.value = 0
 
         try {
-            val client = Generation.getClient()
+            val client = client()
             val status = client.checkStatus()
             Log.d(TAG, "Force retry: Current model status = $status")
 

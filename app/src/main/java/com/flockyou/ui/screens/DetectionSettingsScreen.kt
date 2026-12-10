@@ -42,6 +42,30 @@ class DetectionSettingsViewModel @Inject constructor(
 
     val settings: StateFlow<DetectionSettings> = repository.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DetectionSettings())
+
+    /** Set when the ultrasonic switch was refused for lack of microphone consent / permission. */
+    val ultrasonicConsentNeeded = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    init {
+        // Idempotent; also run by the scanning service. Done here too so the screen shows the
+        // migrated state even before the service has started once.
+        viewModelScope.launch {
+            try {
+                repository.runMigrations()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("DetectionSettingsVM", "Settings migration failed", e)
+            }
+        }
+    }
+
+    /** Ultrasonic uses the microphone: switching it on needs the Privacy-screen consent. */
+    fun requestUltrasonic(enabled: Boolean) {
+        viewModelScope.launch {
+            if (!repository.requestUltrasonicEnabled(enabled)) ultrasonicConsentNeeded.value = true
+        }
+    }
     
     fun toggleCellularPattern(pattern: CellularPattern, enabled: Boolean) {
         viewModelScope.launch { repository.toggleCellularPattern(pattern, enabled) }
@@ -192,10 +216,6 @@ class DetectionSettingsViewModel @Inject constructor(
         viewModelScope.launch { repository.updateGnssMinSatellites(value) }
     }
 
-    fun updateGnssPositionJump(value: Double) {
-        viewModelScope.launch { repository.updateGnssPositionJump(value) }
-    }
-
     // Individual RF threshold updates
     fun updateRfHiddenNetworkThreshold(value: Int) {
         viewModelScope.launch { repository.updateRfHiddenNetworkThreshold(value) }
@@ -203,10 +223,6 @@ class DetectionSettingsViewModel @Inject constructor(
 
     fun updateRfJammerDetectionThreshold(value: Int) {
         viewModelScope.launch { repository.updateRfJammerDetectionThreshold(value) }
-    }
-
-    fun updateRfSubGhzFrequencies(value: String) {
-        viewModelScope.launch { repository.updateRfSubGhzFrequencies(value) }
     }
 
     // Individual Ultrasonic threshold updates
@@ -388,8 +404,7 @@ fun DetectionSettingsScreen(
                     },
                     onUpdateCn0Deviation = { viewModel.updateGnssCn0Deviation(it) },
                     onUpdateClockDrift = { viewModel.updateGnssClockDrift(it) },
-                    onUpdateMinSatellites = { viewModel.updateGnssMinSatellites(it) },
-                    onUpdatePositionJump = { viewModel.updateGnssPositionJump(it) }
+                    onUpdateMinSatellites = { viewModel.updateGnssMinSatellites(it) }
                 )
                 5 -> RfSettingsContent(
                     settings = settings,
@@ -401,8 +416,7 @@ fun DetectionSettingsScreen(
                         viewModel.setGlobalEnabled(rf = enabled)
                     },
                     onUpdateHiddenNetworkThreshold = { viewModel.updateRfHiddenNetworkThreshold(it) },
-                    onUpdateJammerDetectionThreshold = { viewModel.updateRfJammerDetectionThreshold(it) },
-                    onUpdateSubGhzFrequencies = { viewModel.updateRfSubGhzFrequencies(it) }
+                    onUpdateJammerDetectionThreshold = { viewModel.updateRfJammerDetectionThreshold(it) }
                 )
                 6 -> UltrasonicSettingsContent(
                     settings = settings,
@@ -410,9 +424,7 @@ fun DetectionSettingsScreen(
                     onTogglePattern = { pattern, enabled ->
                         viewModel.toggleUltrasonicPattern(pattern, enabled)
                     },
-                    onToggleGlobal = { enabled ->
-                        viewModel.setGlobalEnabled(ultrasonic = enabled)
-                    },
+                    onToggleGlobal = { enabled -> viewModel.requestUltrasonic(enabled) },
                     onUpdateMinAmplitude = { viewModel.updateUltrasonicMinAmplitude(it) },
                     onUpdateFreqStart = { viewModel.updateUltrasonicFreqStart(it) },
                     onUpdateFreqEnd = { viewModel.updateUltrasonicFreqEnd(it) }
@@ -421,6 +433,24 @@ fun DetectionSettingsScreen(
         }
     }
     
+    val ultrasonicConsentNeeded by viewModel.ultrasonicConsentNeeded.collectAsState()
+    if (ultrasonicConsentNeeded) {
+        AlertDialog(
+            onDismissRequest = { viewModel.ultrasonicConsentNeeded.value = false },
+            title = { Text("Microphone consent needed") },
+            text = {
+                Text(
+                    "Ultrasonic detection listens with the microphone. Turn it on from " +
+                        "Settings > Privacy, where you can review what is recorded and grant " +
+                        "the microphone permission."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.ultrasonicConsentNeeded.value = false }) { Text("OK") }
+            }
+        )
+    }
+
     // Reset confirmation dialog
     if (showResetDialog) {
         AlertDialog(
@@ -1735,8 +1765,7 @@ private fun GnssSettingsContent(
     onToggleGlobal: (Boolean) -> Unit,
     onUpdateCn0Deviation: (Double) -> Unit,
     onUpdateClockDrift: (Double) -> Unit,
-    onUpdateMinSatellites: (Int) -> Unit,
-    onUpdatePositionJump: (Double) -> Unit
+    onUpdateMinSatellites: (Int) -> Unit
 ) {
     var showThresholds by remember { mutableStateOf(false) }
 
@@ -1773,8 +1802,7 @@ private fun GnssSettingsContent(
                     thresholds = settings.gnssThresholds,
                     onUpdateCn0Deviation = onUpdateCn0Deviation,
                     onUpdateClockDrift = onUpdateClockDrift,
-                    onUpdateMinSatellites = onUpdateMinSatellites,
-                    onUpdatePositionJump = onUpdatePositionJump
+                    onUpdateMinSatellites = onUpdateMinSatellites
                 )
             }
         }
@@ -1810,13 +1838,11 @@ private fun GnssThresholdsContent(
     thresholds: GnssThresholds,
     onUpdateCn0Deviation: (Double) -> Unit,
     onUpdateClockDrift: (Double) -> Unit,
-    onUpdateMinSatellites: (Int) -> Unit,
-    onUpdatePositionJump: (Double) -> Unit
+    onUpdateMinSatellites: (Int) -> Unit
 ) {
     var cn0Deviation by remember(thresholds.cn0DeviationThreshold) { mutableStateOf(thresholds.cn0DeviationThreshold.toFloat()) }
     var clockDrift by remember(thresholds.clockDriftThreshold) { mutableStateOf(thresholds.clockDriftThreshold.toFloat()) }
     var minSatellites by remember(thresholds.minSatellites) { mutableStateOf(thresholds.minSatellites.toFloat()) }
-    var positionJump by remember(thresholds.positionJumpThreshold) { mutableStateOf(thresholds.positionJumpThreshold.toFloat()) }
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         ThresholdSlider(
@@ -1856,17 +1882,8 @@ private fun GnssThresholdsContent(
             }
         )
 
-        ThresholdSlider(
-            label = "Position Jump Threshold",
-            value = positionJump,
-            valueRange = 50f..500f,
-            unit = "m",
-            description = "Distance for impossible position jump detection",
-            onValueChange = { positionJump = it },
-            onValueChangeFinished = {
-                onUpdatePositionJump(positionJump.toDouble())
-            }
-        )
+        // No position-jump slider: GnssSatelliteMonitor has no position-jump check to
+        // apply it to, so the stored value reached nothing.
     }
 }
 
@@ -1879,8 +1896,7 @@ private fun RfSettingsContent(
     onTogglePattern: (RfPattern, Boolean) -> Unit,
     onToggleGlobal: (Boolean) -> Unit,
     onUpdateHiddenNetworkThreshold: (Int) -> Unit,
-    onUpdateJammerDetectionThreshold: (Int) -> Unit,
-    onUpdateSubGhzFrequencies: (String) -> Unit
+    onUpdateJammerDetectionThreshold: (Int) -> Unit
 ) {
     var showThresholds by remember { mutableStateOf(false) }
 
@@ -1916,8 +1932,7 @@ private fun RfSettingsContent(
                 RfThresholdsContent(
                     thresholds = settings.rfThresholds,
                     onUpdateHiddenNetworkThreshold = onUpdateHiddenNetworkThreshold,
-                    onUpdateJammerDetectionThreshold = onUpdateJammerDetectionThreshold,
-                    onUpdateSubGhzFrequencies = onUpdateSubGhzFrequencies
+                    onUpdateJammerDetectionThreshold = onUpdateJammerDetectionThreshold
                 )
             }
         }
@@ -1949,12 +1964,10 @@ private fun RfSettingsContent(
 private fun RfThresholdsContent(
     thresholds: RfThresholds,
     onUpdateHiddenNetworkThreshold: (Int) -> Unit,
-    onUpdateJammerDetectionThreshold: (Int) -> Unit,
-    onUpdateSubGhzFrequencies: (String) -> Unit
+    onUpdateJammerDetectionThreshold: (Int) -> Unit
 ) {
     var hiddenNetwork by remember(thresholds.hiddenNetworkThreshold) { mutableStateOf(thresholds.hiddenNetworkThreshold.toFloat()) }
     var jammerDetection by remember(thresholds.jammerDetectionThreshold) { mutableStateOf(thresholds.jammerDetectionThreshold.toFloat()) }
-    var subGhzFreqs by remember(thresholds.subGhzFrequencies) { mutableStateOf(thresholds.subGhzFrequencies) }
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         ThresholdSlider(
@@ -1982,51 +1995,8 @@ private fun RfThresholdsContent(
             }
         )
 
-        // Sub-GHz frequencies text field
-        Column {
-            Text(
-                text = "Sub-GHz Frequencies",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium
-            )
-            Text(
-                text = "Comma-separated MHz values to monitor",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            // Validate before saving: a comma-separated list of MHz values inside the
-            // sub-GHz range. Free-form text used to be persisted as-is.
-            val parsedSubGhz = subGhzFreqs.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                .map { it.toDoubleOrNull() }
-            val subGhzValid = parsedSubGhz.isNotEmpty() &&
-                parsedSubGhz.all { it != null && !it.isNaN() && it in 300.0..928.0 }
-            OutlinedTextField(
-                value = subGhzFreqs,
-                onValueChange = { subGhzFreqs = it },
-                modifier = Modifier.fillMaxWidth(),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = FontFamily.Monospace
-                ),
-                singleLine = true,
-                isError = !subGhzValid,
-                supportingText = if (!subGhzValid) {
-                    { Text("Enter comma-separated values between 300 and 928 MHz") }
-                } else null,
-                label = { Text("Frequencies (MHz)") }
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            TextButton(
-                enabled = subGhzValid,
-                onClick = {
-                    onUpdateSubGhzFrequencies(
-                        subGhzFreqs.split(",").map { it.trim() }.filter { it.isNotEmpty() }.joinToString(",")
-                    )
-                }
-            ) {
-                Text("Apply")
-            }
-        }
+        // No sub-GHz frequency list: the RF analyser never read it (the Flipper decides
+        // which frequencies are scanned), so the stored value reached nothing.
     }
 }
 

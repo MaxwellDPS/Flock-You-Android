@@ -274,17 +274,8 @@ fun NotificationSettingsScreen(
                 )
             }
             
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Default.PushPin,
-                    title = "Persistent Notification",
-                    subtitle = "Keep scanning status in notification bar",
-                    checked = settings.persistentNotification,
-                    onCheckedChange = { enabled ->
-                        viewModel.updateSettings { it.copy(persistentNotification = enabled) }
-                    }
-                )
-            }
+            // No "Persistent Notification" switch: Android requires the scanning foreground
+            // service to show its notification, so the stored value controlled nothing.
 
             item {
                 SettingsToggleRow(

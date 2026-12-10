@@ -10,7 +10,10 @@ import androidx.work.WorkManager
 import com.flockyou.BuildConfig
 import com.flockyou.data.NukeSettings
 import com.flockyou.data.NukeSettingsRepository
+import com.flockyou.data.SensitiveFieldCipher
 import com.flockyou.data.repository.FlockYouDatabase
+import com.flockyou.monitoring.DirectBootObservationBuffer
+import com.flockyou.service.telephony.TwoGLockout
 import com.flockyou.service.ScanningService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -21,10 +24,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.RandomAccessFile
 import java.security.KeyStore
-import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -75,11 +78,8 @@ class NukeManager @Inject constructor(
     companion object {
         private const val TAG = "NukeManager"
 
-        // Database file names
-        private const val DATABASE_NAME = "flockyou_database_encrypted"
-        private const val DATABASE_NAME_WAL = "flockyou_database_encrypted-wal"
-        private const val DATABASE_NAME_SHM = "flockyou_database_encrypted-shm"
-        private const val DATABASE_NAME_JOURNAL = "flockyou_database_encrypted-journal"
+        // Database file name (only used to locate the databases directory)
+        private const val DATABASE_NAME = SecureFileWiper.ENCRYPTED_DB_NAME
 
         // Delay to allow scanning service to gracefully shutdown before wiping
         // Increased from 500ms to 2000ms to ensure the scanning service (running in
@@ -101,8 +101,13 @@ class NukeManager @Inject constructor(
         private const val DB_KEY_PREFS_NAME = "flockyou_secure_prefs"
         private val DB_KEYSTORE_ALIASES = listOf("flockyou_db_key_v2", "flockyou_db_key")
 
-        /** Marks a quarantined database copy (DatabaseKeyMigration.preserveUnreadableDatabase). */
-        private const val UNREADABLE_DB_MARKER = ".unreadable-"
+        // Cross-process wipe lock. Lives in code_cache, which the wipe never deletes, so a
+        // second process (e.g. :scanning geofence wipe vs. the persisted worker in the main
+        // process) waits for the first instead of wiping concurrently.
+        private const val NUKE_LOCK_FILE = "nuke.lock"
+
+        // Upper bound for reverting an active 2G lockout before its record is wiped
+        private const val TWO_G_REVERT_TIMEOUT_MS = 5_000L
 
         /** Files in no_backup/ that describe the database key (DatabaseKeyMigration, Database). */
         private val DB_KEY_STATE_FILES = listOf("db_key_verified", "db_rekey_failed", "db_key.lock")
@@ -112,8 +117,6 @@ class NukeManager @Inject constructor(
         private const val MASTER_KEY_ALIAS = "_androidx_security_master_key_"
         private const val BIOMETRIC_KEY_ALIAS = "flockyou_biometric_key"
     }
-
-    private val secureRandom = SecureRandom()
 
     // Only one wipe at a time per process
     private val nukeMutex = Mutex()
@@ -137,14 +140,14 @@ class NukeManager @Inject constructor(
     ): NukeResult = withContext(Dispatchers.IO + NonCancellable) {
         // NonCancellable: an emergency wipe must run to completion. In particular it must
         // survive the cancellation of the WorkManager job it may be running in.
-        nukeMutex.withLock {
+        nukeMutex.withLock { withCrossProcessLock {
             lastSuccessfulNuke?.let { previous ->
                 if (SystemClock.elapsedRealtime() - lastSuccessfulNukeElapsed < DUPLICATE_NUKE_WINDOW_MS) {
                     return@withContext previous.copy(triggerSource = triggerSource)
                 }
             }
 
-            if (BuildConfig.DEBUG) Log.w(TAG, "NUKE INITIATED - Trigger: $triggerSource")
+            if (BuildConfig.DEBUG) Log.d(TAG, "NUKE INITIATED - Trigger: $triggerSource")
 
             val nukeSettings = settings ?: nukeSettingsRepository.settings.first()
 
@@ -159,6 +162,10 @@ class NukeManager @Inject constructor(
                 // when it tries to access the database after we delete it
                 broadcastNukeInitiated()
 
+                // Undo an active 2G lockout first: its record lives in a datastore the
+                // settings wipe deletes, which would leave 2G disabled with nothing to restore it
+                revertTwoGLockout()
+
                 // Give the scanning service time to gracefully shutdown
                 delay(NUKE_BROADCAST_DELAY_MS)
 
@@ -166,6 +173,13 @@ class NukeManager @Inject constructor(
                 if (nukeSettings.wipeDatabase) {
                     databaseWiped = wipeDatabase(nukeSettings.secureWipe, nukeSettings.secureWipePasses)
                     wipeDatabaseKeyMaterial()
+                }
+
+                // Device-protected storage (direct-boot observation buffer and anything else
+                // kept there) is readable without the user's credential: always clear it
+                // when detection data or settings are wiped
+                if (nukeSettings.wipeDatabase || nukeSettings.wipeSettings) {
+                    wipeDeviceProtectedStorage(nukeSettings.secureWipe, nukeSettings.secureWipePasses)
                 }
 
                 // Wipe settings before the (potentially large and slow) caches: they hold
@@ -180,7 +194,7 @@ class NukeManager @Inject constructor(
                 }
 
                 if (BuildConfig.DEBUG) {
-                    Log.w(TAG, "NUKE COMPLETE - DB:$databaseWiped, Settings:$settingsWiped, Cache:$cacheWiped")
+                    Log.d(TAG, "NUKE COMPLETE - DB:$databaseWiped, Settings:$settingsWiped, Cache:$cacheWiped")
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Wipe error", e)
@@ -222,6 +236,57 @@ class NukeManager @Inject constructor(
             }
 
             result
+        } }
+    }
+
+    /**
+     * Hold an exclusive lock shared by all processes of the app for the duration of [block].
+     * If the lock cannot be taken the wipe runs anyway: it must never be blocked.
+     */
+    private inline fun <T> withCrossProcessLock(block: () -> T): T {
+        var channel: java.nio.channels.FileChannel? = null
+        var lock: java.nio.channels.FileLock? = null
+        try {
+            channel = RandomAccessFile(File(context.codeCacheDir, NUKE_LOCK_FILE), "rw").channel
+            lock = channel.lock()
+        } catch (e: Exception) {
+            Log.e(TAG, "Wipe lock unavailable - continuing without it", e)
+        }
+        try {
+            return block()
+        } finally {
+            try { lock?.release() } catch (e: Exception) { /* process is ending */ }
+            try { channel?.close() } catch (e: Exception) { /* process is ending */ }
+        }
+    }
+
+    /** Revert an active OEM 2G lockout; bounded so it cannot hold up the wipe. */
+    private suspend fun revertTwoGLockout() {
+        try {
+            withTimeoutOrNull(TWO_G_REVERT_TIMEOUT_MS) {
+                // revertNow also clears the lockout notification and its WorkManager backstop
+                TwoGLockout.revertNow(context)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not revert 2G lockout before wipe", e)
+        }
+    }
+
+    /**
+     * Wipe the app's device-protected storage area (direct-boot observation buffer etc.).
+     */
+    private fun wipeDeviceProtectedStorage(secureWipe: Boolean, passes: Int) {
+        try {
+            DirectBootObservationBuffer.clear(context)
+            val deContext = context.createDeviceProtectedStorageContext()
+            val deDataDir = deContext.filesDir.parentFile ?: return
+            for (name in listOf("files", "shared_prefs", "databases", "no_backup", "cache")) {
+                if (!SecureFileWiper.deleteDirectory(File(deDataDir, name), secureWipe, passes, keepDirectory = true)) {
+                    Log.e(TAG, "Failed to fully wipe device-protected storage")
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to wipe device-protected storage", e)
         }
     }
 
@@ -303,7 +368,7 @@ class NukeManager @Inject constructor(
      * process is about to be terminated.
      */
     private fun wipeSettingsKeyMaterial() {
-        deleteKeystoreAliases(listOf(MASTER_KEY_ALIAS, BIOMETRIC_KEY_ALIAS))
+        deleteKeystoreAliases(listOf(MASTER_KEY_ALIAS, BIOMETRIC_KEY_ALIAS, SensitiveFieldCipher.KEY_ALIAS))
     }
 
     private fun deleteKeystoreAliases(aliases: List<String>) {
@@ -390,52 +455,27 @@ class NukeManager @Inject constructor(
             // Give the system time to release file handles
             kotlinx.coroutines.delay(FILE_HANDLE_RELEASE_DELAY_MS)
 
-            // List of all database-related files
-            val databaseFiles = listOf(
-                context.getDatabasePath(DATABASE_NAME),
-                context.getDatabasePath(DATABASE_NAME_WAL),
-                context.getDatabasePath(DATABASE_NAME_SHM),
-                context.getDatabasePath(DATABASE_NAME_JOURNAL)
-            )
+            // Everything in the databases directory: the encrypted database and its side
+            // files, quarantined unreadable copies (DatabaseKeyMigration), the unencrypted
+            // database of builds before encryption, and any other database the app created.
+            val databasesDir = context.getDatabasePath(DATABASE_NAME).parentFile
+            val databaseFiles = databasesDir?.walkTopDown()?.filter { it.isFile }?.toList() ?: emptyList()
 
             var success = true
             var filesDeleted = 0
             var filesFailed = 0
 
             for (file in databaseFiles) {
-                if (file.exists()) {
-                    val fileDeleted = if (secureWipe) {
-                        secureDeleteFile(file, passes)
-                    } else {
-                        file.delete()
-                    }
-
-                    if (fileDeleted) {
-                        filesDeleted++
-                    } else {
-                        filesFailed++
-                        success = false
-                        Log.e(TAG, "Failed to delete database file: ${file.name}")
-                    }
-                }
-            }
-
-            // Quarantined copies of a database that could not be opened
-            // ("<name>[-wal|-shm|-journal].unreadable-<timestamp>", see DatabaseKeyMigration)
-            // still hold every detection recorded before the key problem: wipe them too.
-            val quarantined = context.getDatabasePath(DATABASE_NAME).parentFile
-                ?.listFiles { file -> file.isFile && file.name.contains(UNREADABLE_DB_MARKER) }
-                ?.toList()
-                ?: emptyList()
-            for (file in quarantined) {
-                val fileDeleted = if (secureWipe) secureDeleteFile(file, passes) else file.delete()
-                if (fileDeleted) {
+                if (SecureFileWiper.deleteFile(file, secureWipe, passes)) {
                     filesDeleted++
                 } else {
                     filesFailed++
                     success = false
-                    Log.e(TAG, "Failed to delete quarantined database file")
+                    Log.e(TAG, "Failed to delete a database file")
                 }
+            }
+            databasesDir?.listFiles()?.filter { it.isDirectory }?.forEach {
+                SecureFileWiper.deleteDirectory(it, secureWipe, passes)
             }
 
             // Key bookkeeping for the database that no longer exists. Left behind, a stale
@@ -448,9 +488,9 @@ class NukeManager @Inject constructor(
             }
 
             // Verify files are actually deleted
-            val remainingFiles = (databaseFiles + quarantined).filter { it.exists() }
+            val remainingFiles = databaseFiles.filter { it.exists() }
             if (remainingFiles.isNotEmpty()) {
-                Log.e(TAG, "Database files still exist after wipe: ${remainingFiles.map { it.name }}")
+                Log.e(TAG, "Database files still exist after wipe: ${remainingFiles.size}")
                 success = false
             }
 
@@ -485,16 +525,12 @@ class NukeManager @Inject constructor(
                 }
             }
 
-            // Wipe DataStore
+            // Wipe DataStore first (PIN hashes, trigger configuration), then everything
+            // else the app keeps under files/ (user-defined patterns, library state)
             if (datastoreDir.exists() && datastoreDir.isDirectory) {
                 success = deleteDirectory(datastoreDir, secureWipe, passes) && success
             }
-
-            // Wipe user-defined detection patterns
-            val patternsDir = File(context.filesDir, "patterns")
-            if (patternsDir.exists() && patternsDir.isDirectory) {
-                success = deleteDirectory(patternsDir, secureWipe, passes) && success
-            }
+            success = SecureFileWiper.deleteDirectory(context.filesDir, secureWipe, passes, keepDirectory = true) && success
 
             Log.i(TAG, "Settings wipe complete (secure=$secureWipe): $success")
             success
@@ -540,90 +576,11 @@ class NukeManager @Inject constructor(
         }
     }
 
-    /**
-     * Recursively delete a directory and its contents.
-     */
-    private fun deleteDirectory(directory: File, secureWipe: Boolean, passes: Int): Boolean {
-        if (!directory.exists()) return true
+    private fun deleteDirectory(directory: File, secureWipe: Boolean, passes: Int): Boolean =
+        SecureFileWiper.deleteDirectory(directory, secureWipe, passes)
 
-        var success = true
-        directory.listFiles()?.forEach { file ->
-            if (file.isDirectory) {
-                success = deleteDirectory(file, secureWipe, passes) && success
-            } else {
-                if (secureWipe) {
-                    success = secureDeleteFile(file, passes) && success
-                } else {
-                    success = file.delete() && success
-                }
-            }
-        }
-
-        // Delete the directory itself
-        return directory.delete() && success
-    }
-
-    /**
-     * Securely delete a file by overwriting with random data multiple times.
-     *
-     * This provides defense against data recovery from storage media.
-     * Uses multiple passes with random data and zeros.
-     */
-    private fun secureDeleteFile(file: File, passes: Int): Boolean {
-        if (!file.exists()) return true
-        if (!file.isFile) return false
-
-        try {
-            val fileLength = file.length()
-            if (fileLength == 0L) {
-                return file.delete()
-            }
-
-            RandomAccessFile(file, "rws").use { raf ->
-                val buffer = ByteArray(4096)
-
-                for (pass in 0 until passes) {
-                    raf.seek(0)
-                    var remaining = fileLength
-
-                    while (remaining > 0) {
-                        val toWrite = minOf(buffer.size.toLong(), remaining).toInt()
-
-                        // Alternate between random data and zeros
-                        if (pass % 2 == 0) {
-                            secureRandom.nextBytes(buffer)
-                        } else {
-                            buffer.fill(0)
-                        }
-
-                        raf.write(buffer, 0, toWrite)
-                        remaining -= toWrite
-                    }
-
-                    // Sync to disk
-                    raf.fd.sync()
-                }
-
-                // Final pass with zeros
-                raf.seek(0)
-                buffer.fill(0)
-                var remaining = fileLength
-                while (remaining > 0) {
-                    val toWrite = minOf(buffer.size.toLong(), remaining).toInt()
-                    raf.write(buffer, 0, toWrite)
-                    remaining -= toWrite
-                }
-                raf.fd.sync()
-            }
-
-            // Clear the buffer from memory
-            return file.delete()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to securely delete file: ${file.name}", e)
-            // Fall back to simple delete
-            return file.delete()
-        }
-    }
+    private fun secureDeleteFile(file: File, passes: Int): Boolean =
+        SecureFileWiper.secureDeleteFile(file, passes)
 
     /**
      * Check if nuke is enabled and should be armed.

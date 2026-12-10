@@ -154,6 +154,8 @@ object ScanningServiceIpc {
     const val MSG_DELETE_EPHEMERAL_DETECTION = 19
     // Client -> service: learn the signature of a stored detection (KEY_DETECTION_ID)
     const val MSG_LEARN_DEVICE_SIGNATURE = 20
+    // Client -> service: wipe the in-memory WiFi / RF anomaly and event lists (quick wipe)
+    const val MSG_CLEAR_WIFI_RF_ANOMALIES = 40
     const val KEY_DETECTION_JSON = "detection_json"
     // Service -> client: in-memory detections (ephemeral mode / database unavailable)
     const val MSG_EPHEMERAL_DETECTIONS = 136
@@ -565,6 +567,10 @@ class ScanningServiceConnection(private val context: Context) {
     private val _ephemeralDetections = MutableStateFlow<List<com.flockyou.data.model.Detection>>(emptyList())
     val ephemeralDetections: StateFlow<List<com.flockyou.data.model.Detection>> = _ephemeralDetections.asStateFlow()
 
+    // Set by unbind(): this connection object is finished (thread and scope are gone)
+    @Volatile
+    private var released = false
+
     // Android Auto wants boost mode; remembered so it can be (re)sent once the service connects
     @Volatile
     private var androidAutoConnected = false
@@ -576,6 +582,8 @@ class ScanningServiceConnection(private val context: Context) {
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             Log.d(tag, "onServiceConnected called, service=$service")
+            // A connection that completes after unbind() must not register a client
+            if (released) return
             serviceMessenger = Messenger(service)
             _isBound.update { true }
             _lastConnectionError.update { null }
@@ -594,7 +602,7 @@ class ScanningServiceConnection(private val context: Context) {
                 // it had no messenger to send on. Deliver it now (also covers service restarts,
                 // where the new service instance has lost its boost-mode client count).
                 if (androidAutoConnected) {
-                    serviceMessenger?.send(Message.obtain(null, ScanningServiceIpc.MSG_ANDROID_AUTO_CONNECTED))
+                    serviceMessenger?.send(Message.obtain(null, ScanningServiceIpc.MSG_ANDROID_AUTO_CONNECTED).apply { replyTo = clientMessenger })
                 }
 
                 // Request current state
@@ -664,6 +672,10 @@ class ScanningServiceConnection(private val context: Context) {
      * Internal bind implementation used by both bind() and reconnection.
      */
     private fun bindInternal() {
+        if (released) {
+            Log.w(tag, "bind() after unbind(): create a new ScanningServiceConnection")
+            return
+        }
         if (_isBound.value) {
             Log.d(tag, "Already bound, skipping")
             return
@@ -689,23 +701,29 @@ class ScanningServiceConnection(private val context: Context) {
      * Unbind from the scanning service.
      */
     fun unbind() {
+        released = true
         // Cancel any pending reconnection
         reconnectionJob?.cancel()
         reconnectionJob = null
 
-        if (!_isBound.value) return
-
-        // Unregister this client
-        try {
-            val msg = Message.obtain(null, ScanningServiceIpc.MSG_UNREGISTER_CLIENT)
-            msg.replyTo = clientMessenger
-            serviceMessenger?.send(msg)
-        } catch (e: RemoteException) {
-            Log.e(tag, "Failed to unregister client", e)
+        // Unregister this client (only possible once connected)
+        serviceMessenger?.let { messenger ->
+            try {
+                val msg = Message.obtain(null, ScanningServiceIpc.MSG_UNREGISTER_CLIENT)
+                msg.replyTo = clientMessenger
+                messenger.send(msg)
+            } catch (e: RemoteException) {
+                Log.e(tag, "Failed to unregister client", e)
+            }
         }
 
+        // Always unbind and clean up, also before onServiceConnected (bind still pending) and
+        // after onServiceDisconnected (the binding persists and would reconnect): returning
+        // early on !isBound left a zombie client that kept receiving full state every 5 s.
         try {
             context.unbindService(connection)
+        } catch (e: IllegalArgumentException) {
+            // Never bound (or already unbound)
         } catch (e: Exception) {
             Log.e(tag, "Exception during unbind", e)
         }
@@ -980,7 +998,7 @@ class ScanningServiceConnection(private val context: Context) {
             return
         }
         try {
-            messenger.send(Message.obtain(null, ScanningServiceIpc.MSG_ANDROID_AUTO_CONNECTED))
+            messenger.send(Message.obtain(null, ScanningServiceIpc.MSG_ANDROID_AUTO_CONNECTED).apply { replyTo = clientMessenger })
             Log.d(tag, "Notified service: Android Auto connected")
         } catch (e: RemoteException) {
             Log.e(tag, "Failed to send Android Auto connected notification", e)
@@ -994,7 +1012,7 @@ class ScanningServiceConnection(private val context: Context) {
         // Never delivered the connect (still unbound): nothing to undo on the service side
         val messenger = serviceMessenger ?: return
         try {
-            messenger.send(Message.obtain(null, ScanningServiceIpc.MSG_ANDROID_AUTO_DISCONNECTED))
+            messenger.send(Message.obtain(null, ScanningServiceIpc.MSG_ANDROID_AUTO_DISCONNECTED).apply { replyTo = clientMessenger })
             Log.d(tag, "Notified service: Android Auto disconnected")
         } catch (e: RemoteException) {
             Log.e(tag, "Failed to send Android Auto disconnected notification", e)
@@ -1029,6 +1047,19 @@ class ScanningServiceConnection(private val context: Context) {
         }
         // Also clear local state immediately for responsive UI
         _ephemeralDetections.update { emptyList() }
+    }
+
+    /** Wipe the service-side WiFi / RF anomaly and event lists (SSIDs, BSSIDs, locations). */
+    fun clearWifiRfAnomalies() {
+        try {
+            serviceMessenger?.send(Message.obtain(null, ScanningServiceIpc.MSG_CLEAR_WIFI_RF_ANOMALIES))
+        } catch (e: RemoteException) {
+            Log.e(tag, "Failed to send clear WiFi/RF anomalies command", e)
+        }
+        _rogueWifiAnomalies.update { emptyList() }
+        _suspiciousNetworks.update { emptyList() }
+        _rfAnomalies.update { emptyList() }
+        _detectedDrones.update { emptyList() }
     }
 
     /** Replace one service-side in-memory detection (review / false-positive / note edits). */

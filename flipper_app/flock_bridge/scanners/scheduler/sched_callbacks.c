@@ -138,7 +138,9 @@ void scheduler_nfc_callback_impl(
 // External Radio Data Callback
 // ============================================================================
 // This callback routes external radio responses to the appropriate scanner.
-// It is registered with the ExternalRadioManager when the scheduler starts.
+// It is registered with the ExternalRadioManager by
+// detection_scheduler_set_external_radio() and is invoked from the external
+// radio worker thread (never from the UART ISR), so taking mutexes is safe.
 
 void scheduler_external_radio_callback(
     uint8_t cmd,
@@ -165,8 +167,17 @@ void scheduler_external_radio_callback(
         furi_mutex_release(scheduler->mutex);
         break;
 
-    // WiFi responses are handled by wifi_scanner's own callback
-    // via the wifi_scanner_internal structure
+    case ExtRadioRespWifiNetwork:
+    case ExtRadioRespWifiProbe:
+    case ExtRadioRespWifiDeauth:
+    case ExtRadioRespWifiScanDone: {
+        // Route WiFi frames to the WiFi scanner (created lazily on connect)
+        WifiScanner* wifi = scheduler->wifi;
+        if (wifi) {
+            wifi_scanner_handle_radio_data(wifi, cmd, data, len);
+        }
+        break;
+    }
 
     default:
         // Unknown or unhandled response - might be for another module

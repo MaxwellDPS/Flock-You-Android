@@ -231,7 +231,7 @@ class DeadManSwitchWorker @AssistedInject constructor(
             .putLong(KEY_ACCUMULATED_MS, accumulatedMs)
             .putLong(KEY_LAST_CHECK_ELAPSED, nowElapsed)
             .putInt(KEY_LAST_CHECK_BOOT_COUNT, bootCount)
-            .apply()
+            .commit() // synchronous: the process may be killed as soon as the worker returns
 
         // Wall-clock time covers periods while the device was powered off; the monotonic
         // total is a floor that a changed system clock cannot lower.
@@ -263,7 +263,7 @@ class DeadManSwitchWorker @AssistedInject constructor(
         if (settings.deadManSwitchWarningEnabled && !warningShown && elapsedMs >= warningAgeMs) {
             val hoursRemaining = ((maxAgeMs - elapsedMs) / (3600 * 1000)).toInt()
             showWarningNotification(hoursRemaining)
-            prefs.edit().putBoolean(KEY_WARNING_SHOWN, true).apply()
+            prefs.edit().putBoolean(KEY_WARNING_SHOWN, true).commit()
         }
 
         Result.success()

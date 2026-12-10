@@ -54,6 +54,17 @@ class NasMessageParser {
         // 5GMM Authentication request optional IEIs (3GPP TS 24.501 section 8.2.1)
         private const val NR_IEI_RAND: Byte = 0x21
         private const val NR_IEI_AUTN: Byte = 0x20
+
+        // Message types each RAT handler acts on. Used to pick the payload layout.
+        private val LTE_EMM_HANDLED = setOf(
+            LTE_IDENTITY_REQUEST, LTE_SECURITY_MODE_COMMAND, LTE_AUTH_REQUEST,
+            LTE_ATTACH_REJECT, LTE_TAU_REJECT, LTE_DOWNLINK_NAS_TRANSPORT
+        )
+        private val NR_HANDLED = setOf(
+            NR_IDENTITY_REQUEST, NR_SECURITY_MODE_COMMAND, NR_AUTH_REQUEST, NR_REGISTRATION_REJECT
+        )
+        private val GSM_MM_HANDLED = setOf(GSM_IDENTITY_REQUEST, GSM_CIPHERING_MODE_COMMAND, GSM_AUTH_REQUEST)
+        private val GSM_RR_HANDLED = setOf(GSM_CIPHERING_MODE_COMMAND)
     }
 
     /**
@@ -83,17 +94,15 @@ class NasMessageParser {
         val payload = frame.payload
         if (payload.isEmpty()) return null
 
-        // First byte of NAS payload is the message type
-        // (after security header, which the SDM frame strips for us)
-        val messageType = findNasMessageType(payload) ?: return null
+        val body = NasPduLocator.locate(payload, NasPduLocator.Layout.EPS_MM, LTE_EMM_HANDLED) ?: return null
 
-        return when (messageType) {
-            LTE_IDENTITY_REQUEST -> parseIdentityRequest(frame, payload, AuthType.LTE)
-            LTE_SECURITY_MODE_COMMAND -> parseLteSecurityModeCommand(frame, payload)
-            LTE_AUTH_REQUEST -> parseLteAuthRequest(frame, payload)
-            LTE_ATTACH_REJECT -> parseRegistrationReject(frame, payload, "ATTACH_REJECT")
-            LTE_TAU_REJECT -> parseRegistrationReject(frame, payload, "TAU_REJECT")
-            LTE_DOWNLINK_NAS_TRANSPORT -> checkForSilentSms(frame)
+        return when (body[0]) {
+            LTE_IDENTITY_REQUEST -> parseIdentityRequest(frame, body, AuthType.LTE)
+            LTE_SECURITY_MODE_COMMAND -> parseLteSecurityModeCommand(frame, body)
+            LTE_AUTH_REQUEST -> parseLteAuthRequest(frame, body)
+            LTE_ATTACH_REJECT -> parseRegistrationReject(frame, body, "ATTACH_REJECT")
+            LTE_TAU_REJECT -> parseRegistrationReject(frame, body, "TAU_REJECT")
+            LTE_DOWNLINK_NAS_TRANSPORT -> checkForSilentSms(frame, body)
             else -> null
         }
     }
@@ -105,13 +114,13 @@ class NasMessageParser {
         val payload = frame.payload
         if (payload.isEmpty()) return null
 
-        val messageType = findNasMessageType(payload) ?: return null
+        val body = NasPduLocator.locate(payload, NasPduLocator.Layout.FIVEG_MM, NR_HANDLED) ?: return null
 
-        return when (messageType) {
-            NR_IDENTITY_REQUEST -> parseIdentityRequest(frame, payload, AuthType.NR_5G)
-            NR_SECURITY_MODE_COMMAND -> parseNrSecurityModeCommand(frame, payload)
-            NR_AUTH_REQUEST -> parseNrAuthRequest(frame, payload)
-            NR_REGISTRATION_REJECT -> parseRegistrationReject(frame, payload, "5G_REGISTRATION_REJECT")
+        return when (body[0]) {
+            NR_IDENTITY_REQUEST -> parseIdentityRequest(frame, body, AuthType.NR_5G)
+            NR_SECURITY_MODE_COMMAND -> parseNrSecurityModeCommand(frame, body)
+            NR_AUTH_REQUEST -> parseNrAuthRequest(frame, body)
+            NR_REGISTRATION_REJECT -> parseRegistrationReject(frame, body, "5G_REGISTRATION_REJECT")
             else -> null
         }
     }
@@ -123,12 +132,12 @@ class NasMessageParser {
         val payload = frame.payload
         if (payload.isEmpty()) return null
 
-        val messageType = findNasMessageType(payload) ?: return null
+        val body = NasPduLocator.locate(payload, NasPduLocator.Layout.GSM_MM, GSM_MM_HANDLED) ?: return null
 
-        return when (messageType) {
-            GSM_IDENTITY_REQUEST -> parseIdentityRequest(frame, payload, AuthType.GSM)
-            GSM_CIPHERING_MODE_COMMAND -> parseGsmCipheringModeCommand(frame, payload)
-            GSM_AUTH_REQUEST -> parseGsmAuthRequest(frame, payload)
+        return when (body[0]) {
+            GSM_IDENTITY_REQUEST -> parseIdentityRequest(frame, body, AuthType.GSM)
+            GSM_CIPHERING_MODE_COMMAND -> parseGsmCipheringModeCommand(frame, body)
+            GSM_AUTH_REQUEST -> parseGsmAuthRequest(frame, body)
             else -> null
         }
     }
@@ -143,10 +152,10 @@ class NasMessageParser {
         val payload = frame.payload
         if (payload.isEmpty()) return null
 
-        val messageType = findNasMessageType(payload) ?: return null
+        val body = NasPduLocator.locate(payload, NasPduLocator.Layout.GSM_RR, GSM_RR_HANDLED) ?: return null
 
-        return when (messageType) {
-            GSM_CIPHERING_MODE_COMMAND -> parseGsmCipheringModeCommand(frame, payload)
+        return when (body[0]) {
+            GSM_CIPHERING_MODE_COMMAND -> parseGsmCipheringModeCommand(frame, body)
             else -> null
         }
     }
@@ -339,9 +348,8 @@ class NasMessageParser {
      *   SMS-DELIVER (TS 23.040 9.2.2.1): first octet (TP-MTI = 00), TP-OA, TP-PID
      * Any structural mismatch returns null. Only downlink frames are considered.
      */
-    private fun checkForSilentSms(frame: SdmFrame): NasSignalingEvent? {
+    private fun checkForSilentSms(frame: SdmFrame, p: ByteArray): NasSignalingEvent? {
         if (!frame.isDownlink) return null
-        val p = frame.payload
         fun u(i: Int) = p[i].toInt() and 0xFF
 
         var pos = 1 // after the message type
@@ -412,16 +420,6 @@ class NasMessageParser {
     }
 
     // ==================== Helper Methods ====================
-
-    /**
-     * Find the NAS message type byte in the payload.
-     * SDM frames deliver decoded NAS messages with security headers already stripped,
-     * so the first byte is always the NAS message type.
-     */
-    private fun findNasMessageType(payload: ByteArray): Byte? {
-        if (payload.isEmpty()) return null
-        return payload[0]
-    }
 
     /**
      * Find the identity type from an Identity Request payload.

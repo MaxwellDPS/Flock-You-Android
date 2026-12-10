@@ -97,6 +97,13 @@ class BleDetectionHandler @Inject constructor(
 
         /** Google Fast Pair service UUID */
         val UUID_GOOGLE_FAST_PAIR: UUID = UUID.fromString("0000FE2C-0000-1000-8000-00805F9B34FB")
+        // Lazy: android.os classes must not be touched when the companion is initialised
+        private val PARCEL_UUID_GOOGLE_FAST_PAIR by lazy { android.os.ParcelUuid(UUID_GOOGLE_FAST_PAIR) }
+
+        /** Hex of the Fast Pair (0xFE2C) service data in [record], or null when absent. */
+        fun fastPairServiceDataHex(record: android.bluetooth.le.ScanRecord?): String? =
+            record?.getServiceData(PARCEL_UUID_GOOGLE_FAST_PAIR)
+                ?.joinToString("") { "%02X".format(it) }
 
         // ==================== SERVICE UUIDS ====================
 
@@ -667,7 +674,8 @@ class BleDetectionHandler @Inject constructor(
             advertisingRate = advertisingRate,
             timestamp = System.currentTimeMillis(),
             latitude = currentLatitude,
-            longitude = currentLongitude
+            longitude = currentLongitude,
+            fastPairServiceData = fastPairServiceDataHex(result.scanRecord)
         )
     }
 
@@ -700,17 +708,18 @@ class BleDetectionHandler @Inject constructor(
         // Priority 0: Always track for BLE spam detection (even if rate limited)
         trackForBleSpam(context)
 
+        // Priority 1: Check for BLE spam attack (Flipper Zero iOS popup / Fast Pair spam)
+        // This check runs on aggregate data, not individual packets, so it runs before the
+        // per-MAC rate limit: a fixed-MAC spammer's packets would otherwise all be dropped.
+        checkBleSpamAttack(context)?.let { result ->
+            // Don't rate limit spam detection by MAC - it's aggregate
+            return result
+        }
+
         // Rate limiting check
         val lastTime = lastDetectionTime[context.macAddress] ?: 0L
         if (now - lastTime < config.rateLimitMs) {
             return null
-        }
-
-        // Priority 1: Check for BLE spam attack (Flipper Zero iOS popup / Fast Pair spam)
-        // This check runs on aggregate data, not individual packets
-        checkBleSpamAttack(context)?.let { result ->
-            // Don't rate limit spam detection by MAC - it's aggregate
-            return result
         }
 
         // Priority 2: Check for advertising rate spike (Axon Signal trigger)
@@ -1536,8 +1545,10 @@ Analyze this MAC prefix detection and provide assessment of:
             }
         }
 
-        // Track Fast Pair advertisements (for Android spam detection)
+        // Track Fast Pair advertisements (for Android spam detection). Fast Pair adverts carry
+        // their model id in FE2C service data, which need not appear in the service UUID list.
         if (context.serviceUuids.any { it == UUID_GOOGLE_FAST_PAIR } ||
+            context.fastPairServiceData != null ||
             context.manufacturerData.containsKey(MANUFACTURER_ID_GOOGLE)) {
             val events = fastPairAdvertisements.computeIfAbsent("aggregate") { CopyOnWriteArrayList() }
             spamSourceTracker.noteSeen(context.macAddress, now)
@@ -1545,7 +1556,10 @@ Analyze this MAC prefix detection and provide assessment of:
                 timestamp = now,
                 macAddress = context.macAddress,
                 deviceName = context.deviceName,
-                manufacturerData = context.manufacturerData[MANUFACTURER_ID_GOOGLE] ?: "",
+                // The payload signature must reflect the advertised model, so a fixed-MAC
+                // spammer cycling model ids is not mistaken for a steady accessory.
+                manufacturerData = context.fastPairServiceData
+                    ?: context.manufacturerData[MANUFACTURER_ID_GOOGLE] ?: "",
                 rssi = context.rssi
             ))
             // Prune old events
@@ -1590,7 +1604,14 @@ Analyze this MAC prefix detection and provide assessment of:
      *
      * @return BleDetectionResult if spam attack detected, null otherwise
      */
-    private fun checkBleSpamAttack(context: BleDetectionContext): BleDetectionResult? {
+    private fun checkBleSpamAttack(context: BleDetectionContext): BleDetectionResult? =
+        // Scan callbacks arrive concurrently: the cooldown check, the confirmation counters and
+        // the cooldown stamp must be one atomic step or two packets can both alert / confirm.
+        synchronized(spamCheckLock) { checkBleSpamAttackLocked(context) }
+
+    private val spamCheckLock = Any()
+
+    private fun checkBleSpamAttackLocked(context: BleDetectionContext): BleDetectionResult? {
         val now = System.currentTimeMillis()
 
         // Rate limit spam alerts to prevent alert fatigue
@@ -2240,8 +2261,10 @@ and personalized recommendations based on the user's situation.
                 isNewLocation = isNewLocation
             ))
 
-            // Prune old sightings
-            sightings.removeIf { it.timestamp < cutoff }
+            // Prune old sightings, but keep the most recent location anchor: otherwise the
+            // same place revisited a day later would count as a new distinct location.
+            val latestAnchor = sightings.lastOrNull { it.isNewLocation }
+            sightings.removeIf { it.timestamp < cutoff && it !== latestAnchor }
         }
     }
 
@@ -2845,7 +2868,9 @@ data class BleDetectionContext(
     val advertisingRate: Float,
     val timestamp: Long = System.currentTimeMillis(),
     val latitude: Double? = null,
-    val longitude: Double? = null
+    val longitude: Double? = null,
+    /** Hex of the Google Fast Pair (0xFE2C) service data, null when absent. */
+    val fastPairServiceData: String? = null
 ) {
     /**
      * Get a display-safe device name, never returning null.

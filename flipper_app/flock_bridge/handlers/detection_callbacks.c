@@ -11,6 +11,7 @@
 
 #include "handlers.h"
 #include "../protocol/flock_protocol.h"
+#include "../helpers/wips_engine.h"
 #include <furi.h>
 
 #define TAG "FlockDetection"
@@ -82,6 +83,29 @@ void on_wifi_detection(const FlockWifiNetwork* network, void* context) {
     }
 
     furi_mutex_release(app->mutex);
+
+    // WIPS analysis (alerts come back through on_wips_alert). Done after the
+    // network was sent so tx_buffer is free; lock order is engine -> app.
+    if (app->wips_engine) {
+        flock_wips_engine_analyze_network(app->wips_engine, network);
+    }
+}
+
+void on_wips_alert(const FlockWipsAlert* alert, void* context) {
+    FlockBridgeApp* app = context;
+    if (!app || !alert) return;
+
+    furi_mutex_acquire(app->mutex, FuriWaitForever);
+    app->wips_alert_count++;
+    size_t len = flock_protocol_serialize_wips_alert(alert, app->tx_buffer, sizeof(app->tx_buffer));
+    if (len > 0) {
+        flock_bridge_send_data(app, app->tx_buffer, len);
+    }
+    furi_mutex_release(app->mutex);
+
+    FURI_LOG_W(TAG, "WIPS alert type=%u severity=%u: %s",
+        alert->alert_type, alert->severity, alert->description);
+    view_dispatcher_send_custom_event(app->view_dispatcher, FlockBridgeEventWipsAlert);
 }
 
 void on_wifi_deauth(const uint8_t* bssid, const uint8_t* target, uint8_t reason, uint32_t count, void* context) {
@@ -100,6 +124,7 @@ void on_wifi_deauth(const uint8_t* bssid, const uint8_t* target, uint8_t reason,
     memcpy(alert.bssids[0], bssid, 6);
     memcpy(alert.bssids[1], target, 6);
     snprintf(alert.description, sizeof(alert.description), "Deauth attack detected (%lu frames)", (unsigned long)count);
+    app->wips_alert_count++;
 
     size_t len = flock_protocol_serialize_wips_alert(&alert, app->tx_buffer, sizeof(app->tx_buffer));
     if (len > 0) {

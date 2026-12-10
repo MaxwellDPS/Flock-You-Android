@@ -96,6 +96,14 @@ void flock_bridge_apply_radio_settings(FlockBridgeApp* app) {
 
     detection_scheduler_set_radio_sources(app->detection_scheduler, &sources);
 
+    // Apply the enable toggles at runtime (NFC has no runtime control yet)
+    detection_scheduler_set_user_enabled(
+        app->detection_scheduler,
+        app->radio_settings.enable_subghz,
+        app->radio_settings.enable_ble,
+        app->radio_settings.enable_wifi,
+        app->radio_settings.enable_ir);
+
     FURI_LOG_I(TAG, "Radio settings applied: SubGHz=%s, BLE=%s, WiFi=%s",
         flock_bridge_get_source_name(app->radio_settings.subghz_source),
         flock_bridge_get_source_name(app->radio_settings.ble_source),

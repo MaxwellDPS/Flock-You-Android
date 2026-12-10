@@ -5,22 +5,42 @@ import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.*
 import com.flockyou.BuildConfig
+import com.flockyou.data.PrivacySettingsRepository
 import com.flockyou.data.repository.DetectionRepository
+import com.flockyou.data.repository.FlockYouDatabase
+import com.flockyou.security.SecureFileWiper
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 /**
  * Worker for automatic data retention policy enforcement.
- * Deletes old detection records based on user-configured retention period.
+ *
+ * Deletes, by each table's own timestamp, the persisted observations that record where
+ * and when the user has been:
+ *  - `detections` (timestamp)
+ *  - `cellular_events` - the cellular timeline (timestamp)
+ *  - `seen_cell_towers` - tower history with last location (lastSeen)
+ * plus quarantined copies of an unreadable database after [QUARANTINE_MAX_AGE_MS].
+ *
+ * Exempt:
+ *  - `trusted_cells`: the cellular detector's long-lived baseline (sighting count, first
+ *    seen = cell age, up to 10 coarse locations per cell for the 200 m / 500 m
+ *    "familiar area" checks). Expiring it with a short retention period would reset trust
+ *    in the user's home/work cells and cause false IMSI-catcher alarms.
+ *  - `own_devices` (user configuration) and `oui_entries` (reference data).
+ * Tracker sightings (TrackerDatabase) are not persisted.
  */
 @HiltWorker
 class DataRetentionWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted workerParams: WorkerParameters,
-    private val detectionRepository: DetectionRepository
+    private val detectionRepository: DetectionRepository,
+    private val privacySettingsRepository: PrivacySettingsRepository,
+    private val database: FlockYouDatabase
 ) : CoroutineWorker(context, workerParams) {
 
     companion object {
@@ -44,6 +64,19 @@ class DataRetentionWorker @AssistedInject constructor(
         const val RETENTION_HOURS_720 = 720  // 30 days
 
         /**
+         * Quarantined copies of a database that could not be opened
+         * (DatabaseKeyMigration) are kept this long for a possible key recovery, then deleted.
+         */
+        const val QUARANTINE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
+
+        /** Repeat interval for a retention period: short periods are enforced more often. */
+        fun repeatIntervalHours(retentionHours: Int): Long = when {
+            retentionHours <= 4 -> 1L  // Every hour for 4-hour retention
+            retentionHours <= 24 -> 4L // Every 4 hours for 1-day retention
+            else -> 24L // Daily for longer retention periods
+        }
+
+        /**
          * Schedule periodic data cleanup with hour-based retention.
          * Runs at appropriate intervals based on retention period.
          */
@@ -52,16 +85,12 @@ class DataRetentionWorker @AssistedInject constructor(
                 .putInt(KEY_RETENTION_HOURS, retentionHours)
                 .build()
 
-            val constraints = Constraints.Builder()
-                .setRequiresBatteryNotLow(true)
-                .build()
+            // No battery constraint: deleting old rows is cheap, and a privacy deadline
+            // should not slip while the battery is low
+            val constraints = Constraints.Builder().build()
 
             // For short retention periods (< 24h), run more frequently
-            val repeatInterval = when {
-                retentionHours <= 4 -> 1L  // Every hour for 4-hour retention
-                retentionHours <= 24 -> 4L // Every 4 hours for 1-day retention
-                else -> 24L // Daily for longer retention periods
-            }
+            val repeatInterval = repeatIntervalHours(retentionHours)
 
             val workRequest = PeriodicWorkRequestBuilder<DataRetentionWorker>(
                 repeatInterval, TimeUnit.HOURS,
@@ -167,8 +196,15 @@ class DataRetentionWorker @AssistedInject constructor(
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        // Check for hour-based retention first (new format), then fall back to day-based
-        val retentionHours = inputData.getInt(KEY_RETENTION_HOURS, -1)
+        // The stored setting is authoritative (it may have changed since scheduling);
+        // the input data is only a fallback if it cannot be read.
+        val storedHours = try {
+            privacySettingsRepository.settings.first().retentionPeriod.hours
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not read retention setting", e)
+            -1
+        }
+        val retentionHours = if (storedHours > 0) storedHours else inputData.getInt(KEY_RETENTION_HOURS, -1)
         val retentionDays = inputData.getInt(KEY_RETENTION_DAYS, DEFAULT_RETENTION_DAYS)
 
         val cutoffTimestamp = if (retentionHours > 0) {
@@ -186,6 +222,14 @@ class DataRetentionWorker @AssistedInject constructor(
         try {
             // Delete old detections
             detectionRepository.deleteOldDetections(cutoffTimestamp)
+
+            // Cellular timeline and tower history carry location and time as well
+            val cellularDao = database.cellularDao()
+            cellularDao.deleteOldCellularEvents(cutoffTimestamp)
+            cellularDao.deleteOldSeenCellTowers(cutoffTimestamp)
+
+            // Set-aside copies of an unreadable database still hold old detections
+            SecureFileWiper.deleteExpiredQuarantinedDatabases(applicationContext, QUARANTINE_MAX_AGE_MS)
 
             if (BuildConfig.DEBUG) {
                 Log.d(TAG, "Data retention cleanup complete")

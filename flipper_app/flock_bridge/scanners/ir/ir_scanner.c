@@ -160,6 +160,11 @@ static void ir_worker_rx_callback(void* context, InfraredWorkerSignal* signal) {
     if (!scanner || !scanner->running) return;
 
     furi_mutex_acquire(scanner->mutex, FuriWaitForever);
+    if (!scanner->running) {
+        // Stop raced with this callback
+        furi_mutex_release(scanner->mutex);
+        return;
+    }
 
     // Get signal info
     const InfraredMessage* message = infrared_worker_get_decoded_signal(signal);
@@ -308,12 +313,14 @@ void ir_scanner_stop(IrScanner* scanner) {
 
     FURI_LOG_I(TAG, "Stopping IR scanner");
 
+    // Clear running under the mutex, but stop the worker without holding it:
+    // infrared_worker_rx_stop() joins the worker thread, whose RX callback
+    // takes scanner->mutex - holding it here would deadlock.
     furi_mutex_acquire(scanner->mutex, FuriWaitForever);
+    scanner->running = false;
+    furi_mutex_release(scanner->mutex);
 
     infrared_worker_rx_stop(scanner->worker);
-    scanner->running = false;
-
-    furi_mutex_release(scanner->mutex);
 
     FURI_LOG_I(TAG, "IR scanner stopped");
 }

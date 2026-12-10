@@ -12,10 +12,15 @@ import com.flockyou.data.model.rssiToSignalStrength
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.scanner.CellularAnomaly
 import com.flockyou.scanner.CellularAnomalyType
+import com.flockyou.testmode.scanner.GnssAnomaly
+import com.flockyou.testmode.scanner.GnssAnomalyType
+import com.flockyou.testmode.scanner.MockAudioScanner
 import com.flockyou.testmode.scanner.MockBleScanner
 import com.flockyou.testmode.scanner.MockBleScanResult
 import com.flockyou.testmode.scanner.MockCellularScanner
+import com.flockyou.testmode.scanner.MockGnssScanner
 import com.flockyou.testmode.scanner.MockWifiScanner
+import com.flockyou.testmode.scanner.UltrasonicDetection
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,8 +57,11 @@ class TestModeOrchestrator @Inject constructor(
     companion object {
         private const val TAG = "TestModeOrchestrator"
 
-        /** Marker written into Detection.matchedPatterns for every test-mode detection. */
-        private const val TEST_MODE_MARKER = "[TEST_MODE"
+        /**
+         * Marker written into Detection.matchedPatterns for every test-mode detection. The
+         * repositories never merge a marked row with an unmarked one (DetectionUpsertPolicy).
+         */
+        private const val TEST_MODE_MARKER = com.flockyou.data.repository.DetectionUpsertPolicy.TEST_MODE_MARKER
     }
 
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -70,6 +78,8 @@ class TestModeOrchestrator @Inject constructor(
     private val mockWifiScanner = MockWifiScanner()
     private val mockBleScanner = MockBleScanner()
     private val mockCellularScanner = MockCellularScanner()
+    private val mockGnssScanner = MockGnssScanner()
+    private val mockAudioScanner = MockAudioScanner()
 
     // Active scenario job
     private var scenarioJob: Job? = null
@@ -89,6 +99,8 @@ class TestModeOrchestrator @Inject constructor(
                     mockWifiScanner.setEmissionInterval(persisted.dataEmissionIntervalMs)
                     mockBleScanner.setEmissionInterval(persisted.dataEmissionIntervalMs)
                     mockCellularScanner.setEmissionInterval(persisted.dataEmissionIntervalMs)
+                    mockGnssScanner.setEmissionInterval(persisted.dataEmissionIntervalMs)
+                    mockAudioScanner.setEmissionInterval(persisted.dataEmissionIntervalMs)
                     if (persisted.enabled) {
                         Log.i(TAG, "Restoring persisted test mode state (scenario=${persisted.activeScenarioId})")
                         _config.value = persisted
@@ -186,7 +198,12 @@ class TestModeOrchestrator @Inject constructor(
 
         Log.i(TAG, "Starting scenario: ${scenario.name}")
 
+        // Stop the previous scenario's mock scanners and drop their data (including replayed
+        // emissions), or switching e.g. from "High Threat" to "Normal Environment" kept
+        // writing the old scenario's CRITICAL rows.
         scenarioJob?.cancel()
+        stopAllMockScanners()
+        resetAllMockScanners()
         scenarioJob = scope.launch {
             _config.update { it.copy(activeScenarioId = scenarioId) }
             persistConfig()
@@ -240,6 +257,8 @@ class TestModeOrchestrator @Inject constructor(
         mockWifiScanner.setEmissionInterval(newConfig.dataEmissionIntervalMs)
         mockBleScanner.setEmissionInterval(newConfig.dataEmissionIntervalMs)
         mockCellularScanner.setEmissionInterval(newConfig.dataEmissionIntervalMs)
+        mockGnssScanner.setEmissionInterval(newConfig.dataEmissionIntervalMs)
+        mockAudioScanner.setEmissionInterval(newConfig.dataEmissionIntervalMs)
     }
 
     /**
@@ -314,6 +333,14 @@ class TestModeOrchestrator @Inject constructor(
         data.cellularState?.let { state ->
             mockCellularScanner.setMockData(state)
         }
+
+        data.gnssState?.let { state ->
+            mockGnssScanner.setMockData(state)
+        }
+
+        if (data.audioBeacons.isNotEmpty()) {
+            mockAudioScanner.setMockBeacons(data.audioBeacons)
+        }
     }
 
     private fun startMockScanners(data: TestScenarioData) {
@@ -328,6 +355,12 @@ class TestModeOrchestrator @Inject constructor(
         if (data.cellularState != null) {
             mockCellularScanner.start()
         }
+        if (data.gnssState != null) {
+            mockGnssScanner.start()
+        }
+        if (data.audioBeacons.isNotEmpty()) {
+            mockAudioScanner.start()
+        }
     }
 
     private fun stopAllMockScanners() {
@@ -335,6 +368,16 @@ class TestModeOrchestrator @Inject constructor(
         mockWifiScanner.stop()
         mockBleScanner.stop()
         mockCellularScanner.stop()
+        mockGnssScanner.stop()
+        mockAudioScanner.stop()
+    }
+
+    private fun resetAllMockScanners() {
+        mockWifiScanner.reset()
+        mockBleScanner.reset()
+        mockCellularScanner.reset()
+        mockGnssScanner.reset()
+        mockAudioScanner.reset()
     }
 
     private suspend fun collectAndProcessMockData() = coroutineScope {
@@ -373,6 +416,30 @@ class TestModeOrchestrator @Inject constructor(
                     throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "Error processing cellular anomalies", e)
+                }
+            }
+        }
+
+        launch {
+            mockGnssScanner.anomalies.collect { anomalies ->
+                try {
+                    processGnssAnomalies(anomalies)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error processing GNSS anomalies", e)
+                }
+            }
+        }
+
+        launch {
+            mockAudioScanner.detections.collect { detection ->
+                try {
+                    processUltrasonicDetection(detection)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error processing ultrasonic detection", e)
                 }
             }
         }
@@ -492,6 +559,62 @@ class TestModeOrchestrator @Inject constructor(
             detectionRepository.upsertDetection(detection)
             incrementDetectionCount()
         }
+    }
+
+    private suspend fun processGnssAnomalies(anomalies: List<GnssAnomaly>) {
+        for (anomaly in anomalies) {
+            val jamming = anomaly.type == GnssAnomalyType.JAMMING || anomaly.type == GnssAnomalyType.FIX_LOST
+            val detection = Detection(
+                timestamp = anomaly.timestamp,
+                protocol = DetectionProtocol.GNSS,
+                detectionMethod = if (jamming) DetectionMethod.GNSS_JAMMING else DetectionMethod.GNSS_SPOOFING,
+                deviceType = if (jamming) com.flockyou.data.model.DeviceType.GNSS_JAMMER
+                    else com.flockyou.data.model.DeviceType.GNSS_SPOOFER,
+                deviceName = "GNSS ${anomaly.type.name}",
+                // Synthetic key so repeat emissions of one anomaly type update one row
+                macAddress = "test_gnss_${anomaly.type.name}",
+                rssi = -70,
+                signalStrength = SignalStrength.UNKNOWN,
+                latitude = currentLatitude,
+                longitude = currentLongitude,
+                threatLevel = if (anomaly.type == GnssAnomalyType.UNIFORM_CN0) ThreatLevel.HIGH else ThreatLevel.CRITICAL,
+                threatScore = 85,
+                matchedPatterns = "[TEST_MODE,${anomaly.type.name}]",
+                rawData = anomaly.description,
+                detectionSource = DetectionSource.GNSS
+            )
+            detectionRepository.upsertDetection(detection)
+            incrementDetectionCount()
+        }
+    }
+
+    private suspend fun processUltrasonicDetection(beacon: UltrasonicDetection) {
+        val method = when (beacon.beaconType) {
+            com.flockyou.testmode.MockAudioBeacon.TYPE_AD_TRACKING -> DetectionMethod.ULTRASONIC_AD_BEACON
+            com.flockyou.testmode.MockAudioBeacon.TYPE_RETAIL_ANALYTICS -> DetectionMethod.ULTRASONIC_RETAIL_BEACON
+            com.flockyou.testmode.MockAudioBeacon.TYPE_CROSS_DEVICE -> DetectionMethod.ULTRASONIC_CROSS_DEVICE
+            else -> DetectionMethod.ULTRASONIC_TRACKING_BEACON
+        }
+        val detection = Detection(
+            timestamp = beacon.timestamp,
+            protocol = DetectionProtocol.AUDIO,
+            detectionMethod = method,
+            deviceType = com.flockyou.data.model.DeviceType.ULTRASONIC_BEACON,
+            deviceName = "Ultrasonic ${beacon.frequencyHz} Hz",
+            // Synthetic key so repeat emissions of one beacon update one row
+            macAddress = "test_ultrasonic_${beacon.frequencyHz}",
+            rssi = beacon.amplitudeDb.toInt(),
+            signalStrength = SignalStrength.UNKNOWN,
+            latitude = currentLatitude,
+            longitude = currentLongitude,
+            threatLevel = ThreatLevel.MEDIUM,
+            threatScore = 60,
+            matchedPatterns = "[TEST_MODE,${beacon.beaconType}]",
+            rawData = "frequency:${beacon.frequencyHz},amplitude:${beacon.amplitudeDb},type:${beacon.beaconType}",
+            detectionSource = DetectionSource.AUDIO
+        )
+        detectionRepository.upsertDetection(detection)
+        incrementDetectionCount()
     }
 
     private fun incrementDetectionCount() {

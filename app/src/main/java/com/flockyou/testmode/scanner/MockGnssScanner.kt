@@ -168,10 +168,20 @@ class MockGnssScanner {
      * Clear all detected anomalies.
      */
     fun clearAnomalies() {
-        detectedAnomalies.clear()
+        synchronized(detectedAnomalies) { detectedAnomalies.clear() }
         scope.launch {
             _anomalies.emit(emptyList())
         }
+    }
+
+    /** Forget the scenario's state, anomalies and replayed emissions. Call while stopped. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // resetReplayCache
+    fun reset() {
+        mockState = null
+        synchronized(detectedAnomalies) { detectedAnomalies.clear() }
+        _anomalies.resetReplayCache()
+        _measurements.resetReplayCache()
+        _status.resetReplayCache()
     }
 
     fun start(): Boolean {
@@ -233,7 +243,7 @@ class MockGnssScanner {
         analyzeForAnomalies(state)
 
         // Emit anomalies
-        _anomalies.emit(detectedAnomalies.toList())
+        _anomalies.emit(synchronized(detectedAnomalies) { detectedAnomalies.toList() })
     }
 
     private fun analyzeForAnomalies(state: MockGnssState) {
@@ -288,7 +298,7 @@ class MockGnssScanner {
         return cn0Values.map { (it - mean) * (it - mean) }.average()
     }
 
-    private fun addAnomaly(anomaly: GnssAnomaly) {
+    private fun addAnomaly(anomaly: GnssAnomaly) = synchronized(detectedAnomalies) {
         val recentSameType = detectedAnomalies.any {
             it.type == anomaly.type &&
                     (System.currentTimeMillis() - it.timestamp) < 30000

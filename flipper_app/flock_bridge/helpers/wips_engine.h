@@ -81,6 +81,15 @@ uint8_t flock_wips_engine_analyze(
     const FlockWifiScanResult* scan_result);
 
 /**
+ * Analyze one WiFi network as it is reported (scanners deliver networks one
+ * at a time). Compares it against networks seen earlier. Alerts are
+ * delivered through the callback; returns the number emitted.
+ */
+uint8_t flock_wips_engine_analyze_network(
+    FlockWipsEngine* engine,
+    const FlockWifiNetwork* network);
+
+/**
  * Record a deauthentication frame (for deauth attack detection).
  * Call this when a deauth frame is observed.
  */

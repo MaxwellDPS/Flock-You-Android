@@ -68,10 +68,26 @@ struct DetectionScheduler {
     FuriMutex* mutex;
     volatile bool should_stop;
 
-    // Pause flags
+    // Pause flags (read/written under mutex)
     bool subghz_paused;
     bool ble_paused;
     bool wifi_paused;
+    bool ir_paused;
+
+    // User enable toggles from the Flipper Settings scene (under mutex).
+    // Kept separate from the pause flags so a probe's park/unpark cannot
+    // re-enable a scanner the user switched off.
+    bool user_disabled_subghz;
+    bool user_disabled_ble;
+    bool user_disabled_wifi;
+    bool user_disabled_ir;
+
+    // Serialises scanner start/stop between the scheduler thread and the
+    // pause_* API (e.g. a probe parking the CC1101). Never take this while
+    // holding `mutex`; scanner worker callbacks take `mutex`, so `mutex` must
+    // not be held across a scanner stop (which joins the worker).
+    FuriMutex* radio_ctl_mutex;
+    bool subghz_stopped_by_pause;  // radio_ctl_mutex
 
     // BT serial for time-multiplexed BLE scanning
     FlockBtSerial* bt_serial;

@@ -34,6 +34,8 @@ class ScreenLockReceiver : BroadcastReceiver() {
          */
         fun register(context: Context): ScreenLockReceiver {
             val receiver = ScreenLockReceiver()
+            // Registered by the scanning service: kept so the purge can refresh its clients
+            receiver.service = java.lang.ref.WeakReference(context as? ScanningService)
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_USER_PRESENT)
@@ -70,6 +72,8 @@ class ScreenLockReceiver : BroadcastReceiver() {
 
     private val receiverScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
+    private var service: java.lang.ref.WeakReference<ScanningService?>? = null
+
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             Intent.ACTION_SCREEN_OFF -> {
@@ -89,7 +93,7 @@ class ScreenLockReceiver : BroadcastReceiver() {
                 val settings = privacySettingsRepository.settings.first()
 
                 if (settings.autoPurgeOnScreenLock) {
-                    Log.w(TAG, "Auto-purge on screen lock enabled - wiping all detection data")
+                    Log.w(TAG, "Auto-purge on screen lock")
                     performAutoPurge()
                 }
             } catch (e: Exception) {
@@ -116,6 +120,13 @@ class ScreenLockReceiver : BroadcastReceiver() {
             ScanningService.clearLearnedSignatures()
             ScanningService.detectionCount.value = 0
             ScanningService.lastDetection.value = null
+
+            // WiFi/RF anomaly lists, then push the emptied state to the UI process and
+            // Android Auto, which otherwise keep showing the purged detections
+            service?.get()?.let { svc ->
+                svc.clearWifiRfAnomalies()
+                svc.notifyClientsAfterPurge()
+            }
 
             Log.i(TAG, "Auto-purge on screen lock completed")
         } catch (e: Exception) {

@@ -36,7 +36,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.tileprovider.tilesource.XYTileSource
@@ -92,23 +91,52 @@ fun MapScreen(
     var userLocation by remember { mutableStateOf<GeoPoint?>(null) }
 
     // Location permission launcher for requesting location permissions
+    // Background location must be requested on its own, after foreground location is granted:
+    // on Android 11+ asking for both at once makes the system grant neither.
+    val backgroundLocationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        android.widget.Toast.makeText(
+            context,
+            if (granted) "Background location allowed"
+            else "Background location not allowed: locations are recorded only while the app is in use",
+            android.widget.Toast.LENGTH_LONG
+        ).show()
+    }
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        // Permissions result received - the map will update automatically when
-        // new detections with location data are received
+        val foregroundGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (!foregroundGranted) {
+            android.widget.Toast.makeText(
+                context,
+                "Location permission denied: new detections cannot be placed on the map",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context, Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        } else {
+            android.widget.Toast.makeText(
+                context,
+                "Location permission granted",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
-    // Function to request location permissions
+    // Function to request location permissions (foreground first; background follows)
     val requestLocationPermissions: () -> Unit = {
-        val permissionsToRequest = buildList {
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
-            add(Manifest.permission.ACCESS_COARSE_LOCATION)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-            }
-        }
-        locationPermissionLauncher.launch(permissionsToRequest.toTypedArray())
+        locationPermissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+        )
     }
 
     // Function to start scanning service
@@ -149,13 +177,22 @@ fun MapScreen(
             }
     }
     
-    // Initialize osmdroid configuration
-    LaunchedEffect(Unit) {
-        Configuration.getInstance().apply {
-            userAgentValue = context.packageName
-            osmdroidBasePath = context.getExternalFilesDir(null)
-            osmdroidTileCache = context.getExternalFilesDir("tiles")
+    // osmdroid configuration (generic User-Agent, cache paths) is applied by
+    // createPrivateMapView before the map is built.
+
+    // The MapView needs the host lifecycle's resume/pause (tile threads, sensors)
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, mapView) {
+        val map = mapView
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> map?.onResume()
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> map?.onPause()
+                else -> {}
+            }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     
     // Update markers when detections change - with clustering support
@@ -371,13 +408,14 @@ fun MapScreen(
                     onRequestPermissions = startScanning
                 )
             } else {
-                // OpenStreetMap View with HTTPS tile source
+                // OpenStreetMap View with HTTPS tile source. Tiles go through PrivateMapGate
+                // (one-time notice, Tor setting honoured, nothing loaded if Tor is unavailable).
+                PrivateMapGate(modifier = Modifier.fillMaxSize()) { client ->
+                key(client) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
-                        MapView(ctx).apply {
-                            // Use HTTPS tile source for security
-                            setTileSource(HTTPS_MAPNIK)
+                        createPrivateMapView(ctx, client, HTTPS_MAPNIK).apply {
                             setMultiTouchControls(true)
                             controller.setZoom(4.0)
                             controller.setCenter(GeoPoint(39.8283, -98.5795))
@@ -396,6 +434,8 @@ fun MapScreen(
                         if (mapView === map) mapView = null
                     }
                 )
+                }
+                }
 
                 if (filtersHideEverything) {
                     Card(

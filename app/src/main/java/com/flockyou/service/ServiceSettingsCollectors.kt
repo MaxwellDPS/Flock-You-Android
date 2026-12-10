@@ -30,6 +30,9 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
     notificationSettingsJob?.cancel()
     detectionSettingsJob?.cancel()
 
+    // Custom rules and built-in category switches (ServiceRuleHooks.kt)
+    startRuleSettingsCollector()
+
     // Collect broadcast settings
     broadcastSettingsJob = serviceScope.launch {
         broadcastSettingsRepository.settings.collect { settings ->
@@ -39,6 +42,15 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
 
     // Collect privacy settings for ephemeral mode, location-optional storage, and ultrasonic opt-in
     privacySettingsJob = serviceScope.launch {
+        // One-time settings migrations (single source of truth for the microphone switch,
+        // pattern schema markers) must land before the first emission can start a sensor.
+        try {
+            detectionSettingsRepository.runMigrations()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Detection settings migration failed", e)
+        }
         var isFirstEmission = !isRestart
         privacySettingsRepository.settings.collect { settings ->
             val previousSettings = currentPrivacySettings
@@ -65,7 +77,9 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             // microphone foreground-service type).
             val shouldStart = OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED &&
                 settings.ultrasonicDetectionEnabled && settings.ultrasonicConsentAcknowledged
-            val settingChanged = settings.ultrasonicDetectionEnabled != previousSettings.ultrasonicDetectionEnabled
+            // Consent revocation counts as a change too: the microphone must stop at once.
+            val settingChanged = settings.ultrasonicDetectionEnabled != previousSettings.ultrasonicDetectionEnabled ||
+                settings.ultrasonicConsentAcknowledged != previousSettings.ultrasonicConsentAcknowledged
 
             if (isFirstEmission && shouldStart) {
                 Log.i(TAG, "Ultrasonic detection enabled on startup - starting monitoring")
@@ -157,6 +171,12 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 stopGnssMonitoring()
                 startGnssMonitoring() // sets Disabled status itself when off
             }
+            // The cellular master switch is persisted here (DetectionSettings); the scan
+            // config's enableCellular is not stored and defaulted to true after every
+            // service restart, restarting cellular monitoring the user had switched off.
+            if (isFirstEmission || previous.enableCellularDetection != settings.enableCellularDetection) {
+                applyPersistedCellularEnabled(settings.enableCellularDetection)
+            }
             isFirstEmission = false
             // Update RF signal analyzer with hidden network anomaly setting
             rfSignalAnalyzer?.enableHiddenNetworkRfAnomaly = settings.enableHiddenNetworkRfAnomaly
@@ -187,4 +207,26 @@ internal fun ScanningService.stopSettingsCollectors() {
     notificationSettingsJob = null
     detectionSettingsJob?.cancel()
     detectionSettingsJob = null
+    stopRuleSettingsCollector()
+}
+
+/**
+ * Bring the scan config and the running cellular monitor in line with the persisted
+ * cellular switch. No-op when they already agree.
+ */
+private fun ScanningService.applyPersistedCellularEnabled(enabled: Boolean) {
+    val wasEnabled = ScanningServiceState.currentSettings.value.enableCellular
+    if (wasEnabled == enabled) return
+    ScanningServiceState.currentSettings.update { it.copy(enableCellular = enabled) }
+    if (!ScanningServiceState.isScanning.value) return
+    if (enabled) {
+        startCellularMonitoring()
+        startShannonDiagMonitoring()
+    } else {
+        stopCellularMonitoring()
+        stopShannonDiagMonitoring()
+        ScanningServiceState.cellularStatus.value = SubsystemStatus.Idle
+        broadcastSubsystemStatus()
+    }
+    Log.i(TAG, "Cellular monitoring ${if (enabled) "enabled" else "disabled"} from persisted setting")
 }

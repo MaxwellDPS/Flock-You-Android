@@ -543,6 +543,16 @@ size_t flock_protocol_create_error(
 // ============================================================================
 
 /**
+ * Usable bytes of a frame: min(buffer length, header + header->payload_length).
+ * Parsers use this so declared inner lengths cannot reach past the frame into
+ * whatever follows it in the buffer.
+ */
+static inline size_t flock_protocol_frame_length(const FlockMessageHeader* header, size_t length) {
+    size_t frame = (size_t)FLOCK_HEADER_SIZE + header->payload_length;
+    return (length < frame) ? length : frame;
+}
+
+/**
  * Parse a message header from buffer.
  * Returns true if successful, false if buffer too small or invalid.
  */

@@ -165,6 +165,13 @@ class MockWifiScanner : IWifiScanner {
         return true
     }
 
+    /** Forget the scenario's networks and the replayed last emission. Call while stopped. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // resetReplayCache
+    fun reset() {
+        mockNetworks = emptyList()
+        _scanResults.resetReplayCache()
+    }
+
     override fun stop() {
         emitJob?.cancel()
         emitJob = null
@@ -231,8 +238,12 @@ class MockWifiScanner : IWifiScanner {
             return
         }
 
-        val results = mockNetworks.map { network ->
+        val results = mockNetworks.mapNotNull { network ->
             createMockScanResult(network)
+        }
+        if (results.isEmpty()) {
+            Log.w(TAG, "Cannot create WiFi scan results on this Android version; no mock WiFi data")
+            return
         }
 
         _scanResults.emit(results)
@@ -247,8 +258,8 @@ class MockWifiScanner : IWifiScanner {
      * and populate the object. In a real test environment, you may need to
      * use a wrapper class or Mockito/MockK instead.
      */
-    private fun createMockScanResult(network: MockWifiNetwork): WifiScanResult {
-        val result = WifiScanResult()
+    private fun createMockScanResult(network: MockWifiNetwork): WifiScanResult? {
+        val result = newScanResult() ?: return null
 
         // Apply signal variation if enabled
         val rssiWithVariation = if (enableSignalVariation) {
@@ -279,5 +290,21 @@ class MockWifiScanner : IWifiScanner {
         }
 
         return result
+    }
+
+    /**
+     * ScanResult's no-arg constructor is public only from API 33. Below that it is hidden, so
+     * try it reflectively and give up (null) rather than crash test mode on API 26-32.
+     */
+    private fun newScanResult(): WifiScanResult? {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            return WifiScanResult()
+        }
+        return try {
+            WifiScanResult::class.java.getDeclaredConstructor().newInstance()
+        } catch (t: Throwable) {
+            Log.w(TAG, "ScanResult() unavailable on API ${android.os.Build.VERSION.SDK_INT}: ${t.message}")
+            null
+        }
     }
 }

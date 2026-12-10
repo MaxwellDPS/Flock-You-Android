@@ -338,9 +338,8 @@ fun PrivacySettingsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        scope.launch {
-                                            privacySettingsRepository.setRetentionPeriod(period)
-                                        }
+                                        // Stores the period and reschedules the cleanup job
+                                        viewModel.setRetentionPeriod(period)
                                     }
                                     .padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -510,145 +509,149 @@ fun PrivacySettingsScreen(
                 }
             }
 
-            // Ultrasonic Detection Section
-            item {
-                Spacer(modifier = Modifier.height(16.dp))
-                SectionHeader(title = "Ultrasonic Detection")
-            }
+            // Hidden when the build has no ultrasonic detection (OEM feature flag)
+            if (com.flockyou.config.OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) {
+                // Ultrasonic Detection Section
+                item {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    SectionHeader(title = "Ultrasonic Detection")
+                }
 
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (settings.ultrasonicDetectionEnabled)
-                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.3f)
-                        else
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-                    )
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Mic,
-                                contentDescription = null,
-                                tint = if (settings.ultrasonicDetectionEnabled)
-                                    MaterialTheme.colorScheme.tertiary
-                                else
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Ultrasonic Beacon Detection",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (settings.ultrasonicDetectionEnabled)
-                                        "Actively scanning for tracking beacons"
-                                    else if (settings.ultrasonicConsentAcknowledged)
-                                        "Paused - tap to enable"
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (settings.ultrasonicDetectionEnabled)
+                                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.3f)
+                            else
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Mic,
+                                    contentDescription = null,
+                                    tint = if (settings.ultrasonicDetectionEnabled)
+                                        MaterialTheme.colorScheme.tertiary
                                     else
-                                        "Requires opt-in consent",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                            }
-                            Switch(
-                                checked = settings.ultrasonicDetectionEnabled,
-                                onCheckedChange = { enabled ->
-                                    if (enabled) {
-                                        if (settings.ultrasonicConsentAcknowledged) {
-                                            // Already consented, just enable (after mic permission check)
-                                            requestEnableUltrasonic(false)
-                                        } else {
-                                            // Show consent dialog
-                                            showUltrasonicConsentDialog = true
-                                        }
-                                    } else {
-                                        // Disable without revoking consent
-                                        scope.launch {
-                                            privacySettingsRepository.disableUltrasonic()
-                                        }
-                                    }
-                                }
-                            )
-                        }
-
-                        // Warning card when enabled
-                        if (settings.ultrasonicDetectionEnabled) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.1f)
-                                )
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Default.Security,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.tertiary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Audio Security",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.tertiary
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Audio is encrypted in memory (AES-256-GCM) and analyzed for frequencies only. No audio is recorded or stored.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-
-                        // Info card when not enabled
-                        if (!settings.ultrasonicDetectionEnabled) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                )
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(
-                                        text = "What is ultrasonic tracking?",
-                                        style = MaterialTheme.typography.labelMedium,
+                                        text = "Ultrasonic Beacon Detection",
+                                        style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "Some apps and ads emit inaudible sounds (18-22 kHz) to track you across devices. This feature detects beacons from companies like SilverPush, Alphonso, and retail tracking systems.",
+                                        text = if (settings.ultrasonicDetectionEnabled)
+                                            "Actively scanning for tracking beacons"
+                                        else if (settings.ultrasonicConsentAcknowledged)
+                                            "Paused - tap to enable"
+                                        else
+                                            "Requires opt-in consent",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            }
-                        }
-
-                        // Revoke consent option
-                        if (settings.ultrasonicConsentAcknowledged) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            TextButton(
-                                onClick = { showUltrasonicRevokeDialog = true },
-                                modifier = Modifier.align(Alignment.End)
-                            ) {
-                                Text(
-                                    text = "Revoke Consent",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.error
+                                Switch(
+                                    checked = settings.ultrasonicDetectionEnabled,
+                                    onCheckedChange = { enabled ->
+                                        if (enabled) {
+                                            if (settings.ultrasonicConsentAcknowledged) {
+                                                // Already consented, just enable (after mic permission check)
+                                                requestEnableUltrasonic(false)
+                                            } else {
+                                                // Show consent dialog
+                                                showUltrasonicConsentDialog = true
+                                            }
+                                        } else {
+                                            // Disable without revoking consent
+                                            scope.launch {
+                                                privacySettingsRepository.disableUltrasonic()
+                                            }
+                                        }
+                                    }
                                 )
+                            }
+
+                            // Warning card when enabled
+                            if (settings.ultrasonicDetectionEnabled) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Card(
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.1f)
+                                    )
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Default.Security,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.tertiary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "Audio Security",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.tertiary
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Audio is encrypted in memory (AES-256-GCM) and analyzed for frequencies only. No audio is recorded or stored.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Info card when not enabled
+                            if (!settings.ultrasonicDetectionEnabled) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Card(
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    )
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text(
+                                            text = "What is ultrasonic tracking?",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Some apps and ads emit inaudible sounds (18-22 kHz) to track you across devices. This feature detects beacons from companies like SilverPush, Alphonso, and retail tracking systems.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Revoke consent option
+                            if (settings.ultrasonicConsentAcknowledged) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                TextButton(
+                                    onClick = { showUltrasonicRevokeDialog = true },
+                                    modifier = Modifier.align(Alignment.End)
+                                ) {
+                                    Text(
+                                        text = "Revoke Consent",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
                             }
                         }
                     }
                 }
+
             }
 
             item {

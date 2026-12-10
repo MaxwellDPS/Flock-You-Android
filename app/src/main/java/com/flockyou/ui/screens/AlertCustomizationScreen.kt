@@ -31,8 +31,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -55,8 +56,14 @@ class AlertCustomizationViewModel @Inject constructor(
     /** One entry per "This is mine" action (a device can be stored under several keys). */
     val ownDevices: StateFlow<List<OwnDevice>> = ownDeviceRepository.ownDevices
         .map { rows -> rows.distinctBy { it.groupId } }
-        // Database locked / wiped: show an empty list instead of crashing the screen
-        .catch { emit(emptyList()) }
+        // Database locked / briefly unavailable: keep the last list on screen and re-subscribe
+        // with backoff instead of ending the flow (a terminal catch would empty it for good).
+        .retryWhen { cause, attempt ->
+            if (cause is CancellationException) return@retryWhen false
+            android.util.Log.w("AlertCustomization", "Own device list failed (attempt ${attempt + 1}): ${cause.message}")
+            delay((1_000L shl attempt.coerceAtMost(5).toInt()).coerceAtMost(30_000L))
+            true
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun setAlertMode(deviceType: DeviceType, mode: DeviceAlertMode) {
@@ -98,6 +105,7 @@ fun AlertCustomizationDialog(
     val settings by viewModel.settings.collectAsState()
     val ownDevices by viewModel.ownDevices.collectAsState()
     var query by remember { mutableStateOf("") }
+    var pendingRemoval by remember { mutableStateOf<OwnDevice?>(null) }
 
     val deviceTypes = remember(query, settings.deviceTypeAlertModes) {
         val q = query.trim()
@@ -148,7 +156,7 @@ fun AlertCustomizationDialog(
                         }
                     } else {
                         items(ownDevices, key = { "own_${it.id}" }) { device ->
-                            OwnDeviceRow(device = device, onRemove = { viewModel.removeOwnDevice(device) })
+                            OwnDeviceRow(device = device, onRemove = { pendingRemoval = device })
                         }
                     }
                     item {
@@ -190,6 +198,27 @@ fun AlertCustomizationDialog(
                         )
                     }
                 }
+            }
+            // Inside the dialog window so the confirmation is drawn above it.
+            pendingRemoval?.let { device ->
+                AlertDialog(
+                    onDismissRequest = { pendingRemoval = null },
+                    title = { Text("Remove from my devices?") },
+                    text = {
+                        Text(
+                            "\"${device.label ?: device.matchValue}\" will alert normally again when it is detected."
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            pendingRemoval = null
+                            viewModel.removeOwnDevice(device)
+                        }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingRemoval = null }) { Text("Cancel") }
+                    }
+                )
             }
         }
     }

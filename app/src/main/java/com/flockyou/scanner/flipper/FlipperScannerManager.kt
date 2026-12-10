@@ -465,6 +465,9 @@ class FlipperScannerManager @Inject constructor(
         if (!_isRunning.value) return
 
         _isRunning.update { false }
+        // A stop ends any pause: otherwise the next start would run no scan loops
+        // (they all exit while _isPaused is set) and resume would refuse to run.
+        _isPaused.value = false
         cancelScanLoops()
         Log.i(TAG, "Flipper scanning stopped")
     }
@@ -543,8 +546,9 @@ class FlipperScannerManager @Inject constructor(
             }
         }
 
-        // IR scan (one-shot if enabled, but can be retriggered)
-        if (currentSettings.enableIrScanning) {
+        // IR scan (one-shot if enabled, but can be retriggered). Not while paused: a settings
+        // change restarts the loops, and a one-shot must not fire during a pause.
+        if (currentSettings.enableIrScanning && !_isPaused.value) {
             irScanJob = scope.launch {
                 _isIrScanning.value = true
                 updateScanSchedulerStatus()
@@ -556,8 +560,8 @@ class FlipperScannerManager @Inject constructor(
             }
         }
 
-        // NFC scan (one-shot if enabled, but can be retriggered)
-        if (currentSettings.enableNfcScanning) {
+        // NFC scan (one-shot if enabled, but can be retriggered); not while paused
+        if (currentSettings.enableNfcScanning && !_isPaused.value) {
             nfcScanJob = scope.launch {
                 _isNfcScanning.value = true
                 updateScanSchedulerStatus()
@@ -658,7 +662,7 @@ class FlipperScannerManager @Inject constructor(
                     val detection = detectionAdapter.nfcDetectionToDetection(
                         nfcDetection, timestamp, currentLatitude, currentLongitude
                     )
-                    saveDetection(detection)
+                    detection?.let { saveDetection(it) }
                 }
             }
 
@@ -668,7 +672,8 @@ class FlipperScannerManager @Inject constructor(
             }
 
             is FlipperMessage.Error -> {
-                _lastError.update { "Flipper error ${message.code}: ${message.message}" }
+                // A "probes not armed" refusal is shown as an instruction to arm them on the Flipper
+                _lastError.update { FlipperProtocol.describeError(message) }
                 Log.e(TAG, "Flipper error: ${message.code} - ${message.message}")
             }
 
@@ -709,17 +714,19 @@ class FlipperScannerManager @Inject constructor(
     private suspend fun saveDetection(detection: Detection) {
         try {
             // Choose storage based on ephemeral mode
-            val isNew = if (ephemeralModeEnabled) {
+            val result = if (ephemeralModeEnabled) {
                 // Ephemeral mode: store in RAM only
-                ephemeralRepository.upsertDetection(detection)
+                ephemeralRepository.upsertDetectionWithResult(detection)
             } else {
                 // Normal mode: persist to database
-                detectionRepository.upsertDetection(detection)
+                detectionRepository.upsertDetectionWithResult(detection)
             }
-            if (isNew) {
+            if (result.isNew) {
                 _detectionCount.update { it + 1 }
-                // Trigger alert for new detections (haptic, sound, notification)
-                alertManager.onDetection(detection, isNew = true)
+            }
+            if (result.shouldAlert) {
+                // Alert for new detections and for known devices that escalated (haptic, sound, notification)
+                alertManager.onDetection(result.detection, isNew = true)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save detection", e)

@@ -13,6 +13,14 @@
 #define MAX_KNOWN_NETWORKS 64
 #define MAX_DEAUTH_RECORDS 32
 #define MAX_PROBE_RESPONSES 32
+#define MAX_ALERT_RECORDS 32
+
+// The same alert (type + primary BSSID) is not re-emitted within this window,
+// so a condition seen on every scan does not flood the phone.
+#define WIPS_ALERT_DEDUPE_MS (5 * 60 * 1000)
+
+// Karma: one BSSID answering probes for this many distinct SSIDs
+#define WIPS_KARMA_DISTINCT_SSIDS 3
 
 // ============================================================================
 // Internal Structures
@@ -22,9 +30,17 @@ typedef struct {
     char ssid[33];
     uint8_t bssid[6];
     int8_t rssi;
+    uint8_t security;   // WifiSecurityType
     uint32_t last_seen;
     bool valid;
 } KnownNetwork;
+
+typedef struct {
+    uint8_t type;       // WipsAlertType
+    uint8_t bssid[6];
+    uint32_t last_emitted;
+    bool valid;
+} WipsAlertRecord;
 
 typedef struct {
     uint8_t bssid[6];
@@ -53,6 +69,9 @@ struct FlockWipsEngine {
     ProbeResponseRecord probe_responses[MAX_PROBE_RESPONSES];
     uint8_t probe_response_head;
 
+    WipsAlertRecord alert_records[MAX_ALERT_RECORDS];
+    uint8_t alert_record_head;
+
     FuriMutex* mutex;
 };
 
@@ -68,9 +87,11 @@ static inline bool mac_equals(const uint8_t* mac1, const uint8_t* mac2) {
 }
 
 /**
- * Emit a WIPS alert through the configured callback.
+ * Emit a WIPS alert through the configured callback, unless the same alert
+ * (type + first BSSID) was emitted within WIPS_ALERT_DEDUPE_MS.
+ * Returns true if the alert was emitted.
  */
-void wips_emit_alert(
+bool wips_emit_alert(
     FlockWipsEngine* engine,
     WipsAlertType type,
     WipsSeverity severity,
@@ -89,14 +110,16 @@ void wips_emit_alert(
 bool wips_is_suspicious_open_ssid(const char* ssid);
 
 /**
- * Detect evil twin attacks (same SSID, different BSSID).
+ * Detect evil twin attacks: a network whose SSID matches a known network on a
+ * different BSSID with different security (or, at low severity, a different
+ * vendor OUI). Multiple APs with the same SSID and security are normal
+ * (mesh, enterprise, multi-band) and are not reported.
+ * Must be called before wips_update_known_networks() for this network.
  * Returns 1 if alert was generated, 0 otherwise.
  */
 uint8_t wips_detect_evil_twin(
     FlockWipsEngine* engine,
-    const FlockWifiScanResult* scan_result,
-    uint8_t network_index,
-    uint8_t safe_network_count);
+    const FlockWifiNetwork* network);
 
 /**
  * Detect weak encryption (WEP).

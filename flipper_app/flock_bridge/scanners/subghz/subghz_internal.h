@@ -37,6 +37,22 @@
 
 #define MAX_SIGNAL_HISTORY 32
 #define REPLAY_WINDOW_MS   60000  // 1 minute window for replay detection
+// Decodes of the same code closer together than this are treated as repeats of
+// one transmission (remotes repeat each frame several times per press).
+#define REPLAY_SAME_TX_MS  1500
+
+// ============================================================================
+// ISR -> worker pulse stream
+// ============================================================================
+// The async-RX capture callback runs in the timer capture ISR. It only pushes
+// encoded (level, duration) words into this stream buffer; all decoding,
+// logging and callbacks happen in the scanner worker thread.
+// Encoding: bit 31 = level, bits 0..30 = duration in us. 0 = overrun marker.
+#define SUBGHZ_PULSE_STREAM_ENTRIES 1024
+#define SUBGHZ_PULSE_LEVEL_BIT      0x80000000UL
+#define SUBGHZ_PULSE_DURATION_MASK  0x7FFFFFFFUL
+#define SUBGHZ_PULSE_OVERRUN        0UL
+#define SUBGHZ_WORKER_STACK_SIZE    2048
 
 // ============================================================================
 // Signal History Entry
@@ -97,6 +113,14 @@ struct SubGhzScanner {
     FuriThread* worker_thread;
     FuriMutex* mutex;
     volatile bool should_stop;
+
+    // ISR -> worker pulse stream (see SUBGHZ_PULSE_* above)
+    FuriStreamBuffer* pulse_stream;
+    volatile bool pulse_overrun;
+    // Set by other threads; the worker thread performs the receiver reset so
+    // that subghz_receiver_reset() never runs concurrently with decoding.
+    volatile bool reset_requested;
+    uint32_t pulse_log_count;
 };
 
 // ============================================================================
@@ -117,6 +141,19 @@ SubGhzProtocolId subghz_decoder_identify_protocol(const char* name);
  * Compute a hash for signal characteristics (for replay detection).
  */
 uint32_t subghz_decoder_compute_signal_hash(uint32_t frequency, uint8_t modulation, uint16_t duration);
+
+/**
+ * Compute a replay-detection hash over the decoded protocol data string
+ * (protocol, key, bit count...) and the frequency.
+ */
+uint32_t subghz_decoder_compute_data_hash(uint32_t frequency, const char* data);
+
+/**
+ * Worker-thread side of the pulse stream: drain pending pulses from the
+ * ISR stream buffer and feed them to the receiver. Waits up to timeout_ms
+ * for the first pulse. Must only be called from the scanner worker thread.
+ */
+void subghz_decoder_process_pulses(SubGhzScanner* scanner, uint32_t timeout_ms);
 
 /**
  * Check if a signal appears to be a replay attack.
@@ -140,6 +177,7 @@ void subghz_decoder_receiver_callback(
 
 /**
  * Capture callback - receives raw pulse data from radio.
+ * Runs in ISR context: only pushes into scanner->pulse_stream.
  */
 void subghz_decoder_capture_callback(bool level, uint32_t duration, void* context);
 

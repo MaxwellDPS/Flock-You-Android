@@ -247,15 +247,54 @@ static void dispatch_message(FlockBridgeApp* app, FlockMessageHeader* header,
 // Data Received Callback
 // ============================================================================
 
+// Messages whose handlers transmit (or drive outputs) and may run for seconds.
+// They are dispatched WITHOUT app->mutex held (dispatch_mutex still serialises
+// message handling); their replies go through flock_probe_send_* in probes.h,
+// which take app->mutex around the shared tx_buffer.
+static bool is_probe_message(uint8_t type) {
+    switch (type) {
+    case FlockMsgTypeLfProbeTx:
+    case FlockMsgTypeIrStrobeTx:
+    case FlockMsgTypeWifiProbeTx:
+    case FlockMsgTypeBleActiveScan:
+    case FlockMsgTypeZigbeeBeaconTx:
+    case FlockMsgTypeGpioPulseTx:
+    case FlockMsgTypeSubGhzReplayTx:
+    case FlockMsgTypeWiegandReplayTx:
+    case FlockMsgTypeMagSpoofTx:
+    case FlockMsgTypeIButtonEmulate:
+    case FlockMsgTypeNrf24InjectTx:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Drop `count` bytes from the front of rx_buffer (guarded length arithmetic).
+static void rx_buffer_consume(FlockBridgeApp* app, size_t count) {
+    if (count >= app->rx_buffer_len) {
+        app->rx_buffer_len = 0;
+    } else {
+        memmove(app->rx_buffer, app->rx_buffer + count, app->rx_buffer_len - count);
+        app->rx_buffer_len -= count;
+    }
+    if (app->rx_buffer_len == 0) {
+        app->rx_buffer_timestamp = 0;
+    }
+}
+
 void flock_bridge_data_received(void* context, uint8_t* data, size_t length) {
     FlockBridgeApp* app = context;
     if (!app || !data || length == 0) return;
 
-    FURI_LOG_I(TAG, "Data callback: %zu bytes received", length);
+    FURI_LOG_D(TAG, "Data callback: %zu bytes received", length);
 
     // Single blink on data receive
     notification_message(app->notifications, &sequence_blink_blue_10);
 
+    // USB CDC and BT serial both feed the shared rx_buffer from different
+    // threads: serialise the whole append/parse/dispatch cycle.
+    furi_mutex_acquire(app->dispatch_mutex, FuriWaitForever);
     furi_mutex_acquire(app->mutex, FuriWaitForever);
 
     uint32_t now = furi_get_tick();
@@ -289,23 +328,13 @@ void flock_bridge_data_received(void* context, uint8_t* data, size_t length) {
 
     while (app->rx_buffer_len >= FLOCK_HEADER_SIZE) {
         FlockMessageHeader header;
+        bool bad = false;
+
         if (!flock_protocol_parse_header(app->rx_buffer, app->rx_buffer_len, &header)) {
             // Invalid header, discard first byte and try again
-            memmove(app->rx_buffer, app->rx_buffer + 1, app->rx_buffer_len - 1);
-            app->rx_buffer_len--;
-            resync_attempts++;
-
-            if (resync_attempts >= max_resync) {
-                FURI_LOG_W(TAG, "Resync failed after %zu bytes, clearing buffer", resync_attempts);
-                app->rx_buffer_len = 0;
-                app->rx_buffer_timestamp = 0;
-                break;
-            }
-            continue;
-        }
-
-        // Validate payload length
-        if (header.payload_length > FLOCK_MAX_PAYLOAD_SIZE) {
+            bad = true;
+        } else if (header.payload_length > FLOCK_MAX_PAYLOAD_SIZE ||
+                   (size_t)FLOCK_HEADER_SIZE + header.payload_length > sizeof(app->dispatch_frame)) {
             FURI_LOG_E(TAG, "Payload too large: %u > %u", header.payload_length, FLOCK_MAX_PAYLOAD_SIZE);
 
             size_t err_len = flock_protocol_create_error(
@@ -314,25 +343,14 @@ void flock_bridge_data_received(void* context, uint8_t* data, size_t length) {
             if (err_len > 0) {
                 flock_bridge_send_data(app, app->tx_buffer, err_len);
             }
-
-            memmove(app->rx_buffer, app->rx_buffer + 1, app->rx_buffer_len - 1);
-            app->rx_buffer_len--;
-            resync_attempts++;
-
-            if (resync_attempts >= max_resync) {
-                FURI_LOG_W(TAG, "Resync failed after %zu bytes, clearing buffer", resync_attempts);
-                app->rx_buffer_len = 0;
-                app->rx_buffer_timestamp = 0;
-                break;
-            }
-            continue;
+            bad = true;
+        } else if (!is_valid_message_type(header.type)) {
+            FURI_LOG_W(TAG, "Unknown message type: 0x%02X, discarding", header.type);
+            bad = true;
         }
 
-        // Validate message type
-        if (!is_valid_message_type(header.type)) {
-            FURI_LOG_W(TAG, "Unknown message type: 0x%02X, discarding", header.type);
-            memmove(app->rx_buffer, app->rx_buffer + 1, app->rx_buffer_len - 1);
-            app->rx_buffer_len--;
+        if (bad) {
+            rx_buffer_consume(app, 1);
             resync_attempts++;
 
             if (resync_attempts >= max_resync) {
@@ -355,18 +373,23 @@ void flock_bridge_data_received(void* context, uint8_t* data, size_t length) {
         // Reset resync counter on valid message
         resync_attempts = 0;
 
-        // Handle message
+        // Copy the complete frame out and remove it from rx_buffer BEFORE
+        // dispatch: handlers may release app->mutex, and another transport may
+        // then append to rx_buffer.
+        memcpy(app->dispatch_frame, app->rx_buffer, msg_size);
+        rx_buffer_consume(app, msg_size);
+
         app->messages_received++;
-        dispatch_message(app, &header, app->rx_buffer, app->rx_buffer_len);
 
-        // Remove processed message from buffer
-        memmove(app->rx_buffer, app->rx_buffer + msg_size, app->rx_buffer_len - msg_size);
-        app->rx_buffer_len -= msg_size;
-
-        if (app->rx_buffer_len == 0) {
-            app->rx_buffer_timestamp = 0;
+        if (is_probe_message(header.type)) {
+            furi_mutex_release(app->mutex);
+            dispatch_message(app, &header, app->dispatch_frame, msg_size);
+            furi_mutex_acquire(app->mutex, FuriWaitForever);
+        } else {
+            dispatch_message(app, &header, app->dispatch_frame, msg_size);
         }
     }
 
     furi_mutex_release(app->mutex);
+    furi_mutex_release(app->dispatch_mutex);
 }

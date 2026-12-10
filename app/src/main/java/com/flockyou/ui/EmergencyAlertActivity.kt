@@ -197,11 +197,12 @@ class EmergencyAlertActivity : ComponentActivity() {
     }
 
     private fun startAlertSound() {
+        var player: MediaPlayer? = null
         try {
             val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
-            mediaPlayer = MediaPlayer().apply {
+            player = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_ALARM)
@@ -210,20 +211,25 @@ class EmergencyAlertActivity : ComponentActivity() {
                 )
                 setDataSource(this@EmergencyAlertActivity, alarmUri)
                 isLooping = true
-
-                // Set volume to max for emergency
-                val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-                if (previousAlarmVolume == null) {
-                    previousAlarmVolume = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
-                }
-                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVolume, 0)
-
-                prepare()
-                start()
             }
+
+            // Set volume to max for emergency (restored in stopAlertSound)
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            if (previousAlarmVolume == null) {
+                previousAlarmVolume = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+            }
+            audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVolume, 0)
+
+            mediaPlayer = player
+            player.prepare()
+            player.start()
         } catch (e: Exception) {
-            e.printStackTrace()
+            android.util.Log.w("EmergencyAlert", "Alert sound failed: ${e.message}")
+            // Do not leak the player or leave the alarm volume at maximum
+            try { player?.release() } catch (_: Exception) { }
+            mediaPlayer = null
+            stopAlertSound()
         }
     }
 
@@ -291,6 +297,20 @@ class EmergencyAlertActivity : ComponentActivity() {
         }
         startActivity(intent)
         finish()
+    }
+
+    /**
+     * Leaving the alert without a button (Home, power, another app) must not leave the alarm
+     * looping at maximum volume: stop it and restore the volume. The alert stays on screen
+     * (and in the notification) for when the user comes back.
+     */
+    override fun onStop() {
+        super.onStop()
+        // A configuration change (rotation) recreates the activity; do not stop for that
+        if (!isChangingConfigurations) {
+            stopAlertSound()
+            stopVibration()
+        }
     }
 
     override fun onDestroy() {

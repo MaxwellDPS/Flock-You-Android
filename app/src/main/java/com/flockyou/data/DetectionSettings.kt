@@ -5,7 +5,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -282,7 +284,13 @@ data class DetectionSettings(
 
 @Singleton
 class DetectionSettingsRepository @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    // The BLE / WiFi master switches are ScanSettings.enableBle/WifiScanning and the ultrasonic
+    // switch is the Privacy opt-in: those are what the scanning service obeys. The
+    // enableBle/Wifi/UltrasonicDetection fields below are read from (and written to) them, so
+    // there is one source of truth per subsystem whichever screen the user toggles it on.
+    private val scanSettingsRepository: ScanSettingsRepository,
+    private val privacySettingsRepository: PrivacySettingsRepository
 ) {
     private object Keys {
         // Global toggles
@@ -312,7 +320,20 @@ class DetectionSettingsRepository @Inject constructor(
         val DISABLED_GNSS_PATTERNS = stringPreferencesKey("disabled_gnss_patterns")
         val DISABLED_RF_PATTERNS = stringPreferencesKey("disabled_rf_patterns")
         val DISABLED_ULTRASONIC_PATTERNS = stringPreferencesKey("disabled_ultrasonic_patterns")
-        
+
+        // Schema markers: every pattern name that existed when the matching disabled list was
+        // written (see PatternStateCodec). Absent for data written by older versions.
+        val KNOWN_CELLULAR_PATTERNS = stringPreferencesKey("known_cellular_patterns")
+        val KNOWN_SATELLITE_PATTERNS = stringPreferencesKey("known_satellite_patterns")
+        val KNOWN_BLE_PATTERNS = stringPreferencesKey("known_ble_patterns")
+        val KNOWN_WIFI_PATTERNS = stringPreferencesKey("known_wifi_patterns")
+        val KNOWN_GNSS_PATTERNS = stringPreferencesKey("known_gnss_patterns")
+        val KNOWN_RF_PATTERNS = stringPreferencesKey("known_rf_patterns")
+        val KNOWN_ULTRASONIC_PATTERNS = stringPreferencesKey("known_ultrasonic_patterns")
+
+        // One-time migration marker (single source of truth for the ultrasonic switch)
+        val ULTRASONIC_SOURCE_MIGRATED = booleanPreferencesKey("migration_ultrasonic_single_source_v1")
+
         // Cellular thresholds
         val CELL_SIGNAL_SPIKE_THRESHOLD = intPreferencesKey("cell_signal_spike_threshold")
         val CELL_RAPID_SWITCH_STATIONARY = intPreferencesKey("cell_rapid_switch_stationary")
@@ -357,211 +378,91 @@ class DetectionSettingsRepository @Inject constructor(
         val ULTRASONIC_FREQ_END = intPreferencesKey("ultrasonic_freq_range_end")
     }
     
-    val settings: Flow<DetectionSettings> = context.detectionDataStore.data.map { prefs ->
-        // Parse disabled patterns
-        // When a key has never been written (fresh install, or after resetToDefaults()
-        // clears the store) fall back to each pattern's defaultEnabled flag. An absent key
-        // must not mean "nothing disabled", or every off-by-default pattern turns on.
-        val disabledCellular = prefs[Keys.DISABLED_CELLULAR_PATTERNS]?.split(",")?.mapNotNull {
-            try { CellularPattern.valueOf(it) } catch (e: Exception) { null }
-        }?.toSet() ?: CellularPattern.values().filter { !it.defaultEnabled }.toSet()
+    /** A protocol's pattern enum with its storage keys (see [PatternStateCodec]). */
+    private class PatternSpec<E : Enum<E>>(
+        val all: Array<E>,
+        val disabledKey: Preferences.Key<String>,
+        val knownKey: Preferences.Key<String>,
+        val defaultEnabled: (E) -> Boolean,
+        val presetChoice: (ProtectionPreset) -> Set<E>
+    ) {
+        fun resolve(prefs: Preferences, preset: ProtectionPreset): Set<E> =
+            PatternStateCodec.resolveEnabled(
+                all, prefs[disabledKey], prefs[knownKey], defaultEnabled,
+                newPatternEnabled = { p ->
+                    if (preset == ProtectionPreset.CUSTOM) defaultEnabled(p) else p in presetChoice(preset)
+                }
+            )
 
-        val disabledSatellite = prefs[Keys.DISABLED_SATELLITE_PATTERNS]?.split(",")?.mapNotNull {
-            try { SatellitePattern.valueOf(it) } catch (e: Exception) { null }
-        }?.toSet() ?: SatellitePattern.values().filter { !it.defaultEnabled }.toSet()
+        fun write(prefs: MutablePreferences, enabled: Set<E>) {
+            prefs[disabledKey] = PatternStateCodec.encodeDisabled(all, enabled)
+            prefs[knownKey] = PatternStateCodec.encodeKnown(all)
+        }
 
-        val disabledBle = prefs[Keys.DISABLED_BLE_PATTERNS]?.split(",")?.mapNotNull {
-            try { BlePattern.valueOf(it) } catch (e: Exception) { null }
-        }?.toSet() ?: BlePattern.values().filter { !it.defaultEnabled }.toSet()
+        fun clear(prefs: MutablePreferences) {
+            prefs.remove(disabledKey)
+            prefs.remove(knownKey)
+        }
 
-        val disabledWifi = prefs[Keys.DISABLED_WIFI_PATTERNS]?.split(",")?.mapNotNull {
-            try { WifiPattern.valueOf(it) } catch (e: Exception) { null }
-        }?.toSet() ?: WifiPattern.values().filter { !it.defaultEnabled }.toSet()
+        /** Legacy list without a schema marker: every current pattern was known to it. */
+        fun stampKnownIfLegacy(prefs: MutablePreferences) {
+            if (prefs[disabledKey] != null && prefs[knownKey] == null) {
+                prefs[knownKey] = PatternStateCodec.encodeKnown(all)
+            }
+        }
+    }
 
-        val disabledGnss = prefs[Keys.DISABLED_GNSS_PATTERNS]?.split(",")?.mapNotNull {
-            try { GnssPattern.valueOf(it) } catch (e: Exception) { null }
-        }?.toSet() ?: GnssPattern.values().filter { !it.defaultEnabled }.toSet()
-
-        val disabledRf = prefs[Keys.DISABLED_RF_PATTERNS]?.split(",")?.mapNotNull {
-            try { RfPattern.valueOf(it) } catch (e: Exception) { null }
-        }?.toSet() ?: RfPattern.values().filter { !it.defaultEnabled }.toSet()
-
-        val disabledUltrasonic = prefs[Keys.DISABLED_ULTRASONIC_PATTERNS]?.split(",")?.mapNotNull {
-            try { UltrasonicPattern.valueOf(it) } catch (e: Exception) { null }
-        }?.toSet() ?: UltrasonicPattern.values().filter { !it.defaultEnabled }.toSet()
-
-        // Parse current preset
-        val currentPreset = prefs[Keys.CURRENT_PRESET]?.let {
-            try { ProtectionPreset.valueOf(it) } catch (e: Exception) { null }
-        } ?: ProtectionPreset.BALANCED
-
-        DetectionSettings(
-            enableCellularDetection = prefs[Keys.ENABLE_CELLULAR] ?: true,
-            enableSatelliteDetection = prefs[Keys.ENABLE_SATELLITE] ?: true,
-            enableBleDetection = prefs[Keys.ENABLE_BLE] ?: true,
-            enableWifiDetection = prefs[Keys.ENABLE_WIFI] ?: true,
-            enableGnssDetection = prefs[Keys.ENABLE_GNSS] ?: false,
-            enableRfDetection = prefs[Keys.ENABLE_RF] ?: false,
-            enableUltrasonicDetection = prefs[Keys.ENABLE_ULTRASONIC] ?: false,
-            enableHiddenNetworkRfAnomaly = prefs[Keys.ENABLE_HIDDEN_NETWORK_RF_ANOMALY] ?: false,
-            advancedMode = prefs[Keys.ADVANCED_MODE] ?: false,
-            showAdvancedSettings = prefs[Keys.SHOW_ADVANCED_SETTINGS] ?: false,
-
-            enabledCellularPatterns = CellularPattern.values().filter { it !in disabledCellular }.toSet(),
-            enabledSatellitePatterns = SatellitePattern.values().filter { it !in disabledSatellite }.toSet(),
-            enabledBlePatterns = BlePattern.values().filter { it !in disabledBle }.toSet(),
-            enabledWifiPatterns = WifiPattern.values().filter { it !in disabledWifi }.toSet(),
-            enabledGnssPatterns = GnssPattern.values().filter { it !in disabledGnss }.toSet(),
-            enabledRfPatterns = RfPattern.values().filter { it !in disabledRf }.toSet(),
-            enabledUltrasonicPatterns = UltrasonicPattern.values().filter { it !in disabledUltrasonic }.toSet(),
-
-            cellularThresholds = CellularThresholds(
-                signalSpikeThreshold = prefs[Keys.CELL_SIGNAL_SPIKE_THRESHOLD] ?: 25,
-                rapidSwitchCountStationary = prefs[Keys.CELL_RAPID_SWITCH_STATIONARY] ?: 3,
-                rapidSwitchCountMoving = prefs[Keys.CELL_RAPID_SWITCH_MOVING] ?: 8,
-                trustedCellThreshold = prefs[Keys.CELL_TRUSTED_THRESHOLD] ?: 5,
-                minAnomalyIntervalMs = prefs[Keys.CELL_ANOMALY_INTERVAL] ?: 60000L
-            ),
-
-            satelliteThresholds = SatelliteThresholds(
-                unexpectedSatelliteThresholdMs = prefs[Keys.SAT_UNEXPECTED_THRESHOLD] ?: 5000L,
-                rapidHandoffThresholdMs = prefs[Keys.SAT_RAPID_HANDOFF_THRESHOLD] ?: 2000L,
-                minSignalForTerrestrial = prefs[Keys.SAT_MIN_TERRESTRIAL_SIGNAL] ?: -100,
-                rapidSwitchingWindowMs = prefs[Keys.SAT_RAPID_SWITCH_WINDOW] ?: 60000L,
-                rapidSwitchingCount = prefs[Keys.SAT_RAPID_SWITCH_COUNT] ?: 3
-            ),
-
-            bleThresholds = BleThresholds(
-                minRssiForAlert = prefs[Keys.BLE_MIN_RSSI] ?: -80,
-                proximityAlertRssi = prefs[Keys.BLE_PROXIMITY_RSSI] ?: -50,
-                trackingDurationMs = prefs[Keys.BLE_TRACKING_DURATION] ?: 300000L,
-                minSeenCountForTracking = prefs[Keys.BLE_TRACKING_COUNT] ?: 3
-            ),
-
-            wifiThresholds = WifiThresholds(
-                minSignalForAlert = prefs[Keys.WIFI_MIN_SIGNAL] ?: -70,
-                strongSignalThreshold = prefs[Keys.WIFI_STRONG_SIGNAL] ?: -50,
-                trackingDurationMs = prefs[Keys.WIFI_TRACKING_DURATION] ?: 300000L,
-                minSeenCountForTracking = prefs[Keys.WIFI_TRACKING_COUNT] ?: 3,
-                minTrackingDistanceMeters = prefs[Keys.WIFI_MIN_TRACKING_DISTANCE] ?: 1609.0
-            ),
-
-            gnssThresholds = GnssThresholds(
-                cn0DeviationThreshold = prefs[Keys.GNSS_CN0_DEVIATION] ?: 10.0,
-                clockDriftThreshold = prefs[Keys.GNSS_CLOCK_DRIFT] ?: 100.0,
-                minSatellites = prefs[Keys.GNSS_MIN_SATELLITES] ?: 4,
-                positionJumpThreshold = prefs[Keys.GNSS_POSITION_JUMP] ?: 100.0
-            ),
-
-            rfThresholds = RfThresholds(
-                hiddenNetworkThreshold = prefs[Keys.RF_HIDDEN_NETWORK] ?: 5,
-                jammerDetectionThreshold = prefs[Keys.RF_JAMMER_DETECTION] ?: 30,
-                subGhzFrequencies = prefs[Keys.RF_SUB_GHZ_FREQUENCIES] ?: "315,433,868,915"
-            ),
-
-            ultrasonicThresholds = UltrasonicThresholds(
-                minAmplitude = prefs[Keys.ULTRASONIC_MIN_AMPLITUDE] ?: -35.0,
-                frequencyRangeStart = prefs[Keys.ULTRASONIC_FREQ_START] ?: 18000,
-                frequencyRangeEnd = prefs[Keys.ULTRASONIC_FREQ_END] ?: 22000
-            ),
-
-            currentPreset = currentPreset
+    val settings: Flow<DetectionSettings> = combine(
+        context.detectionDataStore.data,
+        scanSettingsRepository.settings,
+        privacySettingsRepository.settings
+    ) { prefs, scan, privacy ->
+        parse(prefs).copy(
+            enableBleDetection = scan.enableBleScanning,
+            enableWifiDetection = scan.enableWifiScanning,
+            enableUltrasonicDetection = com.flockyou.config.OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED &&
+                privacy.ultrasonicDetectionEnabled && privacy.ultrasonicConsentAcknowledged
         )
-    }
-    
+    }.distinctUntilChanged()
+
     // Toggle individual patterns
-    suspend fun toggleCellularPattern(pattern: CellularPattern, enabled: Boolean) {
+    suspend fun toggleCellularPattern(pattern: CellularPattern, enabled: Boolean) =
+        togglePattern(cellularSpec, pattern, enabled)
+
+    suspend fun toggleSatellitePattern(pattern: SatellitePattern, enabled: Boolean) =
+        togglePattern(satelliteSpec, pattern, enabled)
+
+    suspend fun toggleBlePattern(pattern: BlePattern, enabled: Boolean) =
+        togglePattern(bleSpec, pattern, enabled)
+
+    suspend fun toggleWifiPattern(pattern: WifiPattern, enabled: Boolean) =
+        togglePattern(wifiSpec, pattern, enabled)
+
+    suspend fun toggleGnssPattern(pattern: GnssPattern, enabled: Boolean) =
+        togglePattern(gnssSpec, pattern, enabled)
+
+    suspend fun toggleRfPattern(pattern: RfPattern, enabled: Boolean) =
+        togglePattern(rfSpec, pattern, enabled)
+
+    suspend fun toggleUltrasonicPattern(pattern: UltrasonicPattern, enabled: Boolean) =
+        togglePattern(ultrasonicSpec, pattern, enabled)
+
+    private suspend fun <E : Enum<E>> togglePattern(spec: PatternSpec<E>, pattern: E, enabled: Boolean) {
         context.detectionDataStore.edit { prefs ->
-            val current = prefs[Keys.DISABLED_CELLULAR_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet()
-                ?: CellularPattern.values().filter { !it.defaultEnabled }.map { it.name }.toMutableSet()
-            if (enabled) {
-                current.remove(pattern.name)
-            } else {
-                current.add(pattern.name)
-            }
-            prefs[Keys.DISABLED_CELLULAR_PATTERNS] = current.joinToString(",")
-        }
-    }
-    
-    suspend fun toggleSatellitePattern(pattern: SatellitePattern, enabled: Boolean) {
-        context.detectionDataStore.edit { prefs ->
-            val current = prefs[Keys.DISABLED_SATELLITE_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet()
-                ?: SatellitePattern.values().filter { !it.defaultEnabled }.map { it.name }.toMutableSet()
-            if (enabled) {
-                current.remove(pattern.name)
-            } else {
-                current.add(pattern.name)
-            }
-            prefs[Keys.DISABLED_SATELLITE_PATTERNS] = current.joinToString(",")
-        }
-    }
-    
-    suspend fun toggleBlePattern(pattern: BlePattern, enabled: Boolean) {
-        context.detectionDataStore.edit { prefs ->
-            val current = prefs[Keys.DISABLED_BLE_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet()
-                ?: BlePattern.values().filter { !it.defaultEnabled }.map { it.name }.toMutableSet()
-            if (enabled) {
-                current.remove(pattern.name)
-            } else {
-                current.add(pattern.name)
-            }
-            prefs[Keys.DISABLED_BLE_PATTERNS] = current.joinToString(",")
-        }
-    }
-    
-    suspend fun toggleWifiPattern(pattern: WifiPattern, enabled: Boolean) {
-        context.detectionDataStore.edit { prefs ->
-            val current = prefs[Keys.DISABLED_WIFI_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet()
-                ?: WifiPattern.values().filter { !it.defaultEnabled }.map { it.name }.toMutableSet()
-            if (enabled) {
-                current.remove(pattern.name)
-            } else {
-                current.add(pattern.name)
-            }
-            prefs[Keys.DISABLED_WIFI_PATTERNS] = current.joinToString(",")
+            val current = spec.resolve(prefs, parsePreset(prefs)).toMutableSet()
+            if (enabled) current.add(pattern) else current.remove(pattern)
+            spec.write(prefs, current)
+            markCustomIfDiverged(prefs)
         }
     }
 
-    suspend fun toggleGnssPattern(pattern: GnssPattern, enabled: Boolean) {
-        context.detectionDataStore.edit { prefs ->
-            val current = prefs[Keys.DISABLED_GNSS_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet()
-                ?: GnssPattern.values().filter { !it.defaultEnabled }.map { it.name }.toMutableSet()
-            if (enabled) {
-                current.remove(pattern.name)
-            } else {
-                current.add(pattern.name)
-            }
-            prefs[Keys.DISABLED_GNSS_PATTERNS] = current.joinToString(",")
-        }
-    }
-
-    suspend fun toggleRfPattern(pattern: RfPattern, enabled: Boolean) {
-        context.detectionDataStore.edit { prefs ->
-            val current = prefs[Keys.DISABLED_RF_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet()
-                ?: RfPattern.values().filter { !it.defaultEnabled }.map { it.name }.toMutableSet()
-            if (enabled) {
-                current.remove(pattern.name)
-            } else {
-                current.add(pattern.name)
-            }
-            prefs[Keys.DISABLED_RF_PATTERNS] = current.joinToString(",")
-        }
-    }
-
-    suspend fun toggleUltrasonicPattern(pattern: UltrasonicPattern, enabled: Boolean) {
-        context.detectionDataStore.edit { prefs ->
-            val current = prefs[Keys.DISABLED_ULTRASONIC_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet()
-                ?: UltrasonicPattern.values().filter { !it.defaultEnabled }.map { it.name }.toMutableSet()
-            if (enabled) {
-                current.remove(pattern.name)
-            } else {
-                current.add(pattern.name)
-            }
-            prefs[Keys.DISABLED_ULTRASONIC_PATTERNS] = current.joinToString(",")
-        }
-    }
-
-    // Toggle global detection types
+    /**
+     * Toggle global detection types.
+     *
+     * BLE / WiFi write the scan settings the service obeys (and mirror the legacy key).
+     * Ultrasonic writes the Privacy opt-in, but only switching it OFF is unconditional:
+     * switching it on goes through [requestUltrasonicEnabled], which refuses without consent.
+     */
     suspend fun setGlobalDetectionEnabled(
         cellular: Boolean? = null,
         satellite: Boolean? = null,
@@ -571,6 +472,9 @@ class DetectionSettingsRepository @Inject constructor(
         rf: Boolean? = null,
         ultrasonic: Boolean? = null
     ) {
+        ble?.let { scanSettingsRepository.setEnableBle(it) }
+        wifi?.let { scanSettingsRepository.setEnableWifi(it) }
+        ultrasonic?.let { requestUltrasonicEnabled(it) }
         context.detectionDataStore.edit { prefs ->
             cellular?.let { prefs[Keys.ENABLE_CELLULAR] = it }
             satellite?.let { prefs[Keys.ENABLE_SATELLITE] = it }
@@ -578,8 +482,52 @@ class DetectionSettingsRepository @Inject constructor(
             wifi?.let { prefs[Keys.ENABLE_WIFI] = it }
             gnss?.let { prefs[Keys.ENABLE_GNSS] = it }
             rf?.let { prefs[Keys.ENABLE_RF] = it }
-            ultrasonic?.let { prefs[Keys.ENABLE_ULTRASONIC] = it }
         }
+    }
+
+    /**
+     * Switch ultrasonic (microphone) detection. Off always succeeds. On succeeds only when the
+     * user has already accepted the Privacy-screen consent and the microphone permission is
+     * granted; otherwise nothing changes and false is returned so the caller can send the user
+     * to the Privacy screen, where consent and permission are requested.
+     */
+    suspend fun requestUltrasonicEnabled(enabled: Boolean): Boolean {
+        if (!enabled) {
+            privacySettingsRepository.disableUltrasonic()
+            return true
+        }
+        if (!com.flockyou.config.OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) return false
+        val consent = privacySettingsRepository.settings.first().ultrasonicConsentAcknowledged
+        val micGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!consent || !micGranted) return false
+        privacySettingsRepository.setUltrasonicDetectionEnabled(true)
+        return true
+    }
+
+    /**
+     * Idempotent one-time migrations. Run by the scanning service before it reads any setting
+     * that starts a sensor, and by the settings screens.
+     *  - stamps a schema marker on pattern lists written by older versions
+     *  - single source of truth for the ultrasonic switch: if the old Detection-screen flag
+     *    said off, the Privacy opt-in (the switch the service obeys) is turned off too
+     */
+    suspend fun runMigrations() {
+        context.detectionDataStore.edit { prefs -> allSpecs.forEach { it.stampKnownIfLegacy(prefs) } }
+
+        val prefs = context.detectionDataStore.data.first()
+        if (prefs[Keys.ULTRASONIC_SOURCE_MIGRATED] == true) return
+        // Only a stored "off" counts as the user's choice. The old flag defaulted to off and
+        // was never obeyed, so an absent key means the user never touched it; reading that as
+        // "off" would silently disable ultrasonic detection for everyone who had opted in on
+        // the Privacy screen.
+        val detectionFlag = prefs[Keys.ENABLE_ULTRASONIC] ?: true
+        val privacyFlag = privacySettingsRepository.settings.first().ultrasonicDetectionEnabled
+        if (privacyFlag && !PatternStateCodec.migratedUltrasonicEnabled(detectionFlag, privacyFlag)) {
+            privacySettingsRepository.disableUltrasonic()
+        }
+        context.detectionDataStore.edit { it[Keys.ULTRASONIC_SOURCE_MIGRATED] = true }
     }
 
     // Toggle advanced mode
@@ -830,8 +778,28 @@ class DetectionSettingsRepository @Inject constructor(
     // Reset all to defaults
     suspend fun resetToDefaults() {
         context.detectionDataStore.edit { prefs ->
+            // Keep one-time migration markers, or the migration would run again on the
+            // cleared store and read its defaults as the user's choice.
+            val ultrasonicMigrated = prefs[Keys.ULTRASONIC_SOURCE_MIGRATED]
             prefs.clear()
+            ultrasonicMigrated?.let { prefs[Keys.ULTRASONIC_SOURCE_MIGRATED] = it }
         }
+    }
+
+    // ==================== Per-protocol reset ====================
+    // Each "Reset defaults" button restores only its own protocol's patterns and thresholds
+    // (to the built-in defaults) and leaves every other protocol and the master switch alone.
+
+    suspend fun resetCellularToDefaults() = resetProtocol(ProtocolReset.CELLULAR)
+    suspend fun resetSatelliteToDefaults() = resetProtocol(ProtocolReset.SATELLITE)
+    suspend fun resetBleToDefaults() = resetProtocol(ProtocolReset.BLE)
+    suspend fun resetWifiToDefaults() = resetProtocol(ProtocolReset.WIFI)
+    suspend fun resetGnssToDefaults() = resetProtocol(ProtocolReset.GNSS)
+    suspend fun resetRfToDefaults() = resetProtocol(ProtocolReset.RF)
+    suspend fun resetUltrasonicToDefaults() = resetProtocol(ProtocolReset.ULTRASONIC)
+
+    private suspend fun resetProtocol(protocol: ProtocolReset) {
+        context.detectionDataStore.edit { prefs -> applyProtocolReset(prefs, protocol) }
     }
 
     /**
@@ -839,26 +807,186 @@ class DetectionSettingsRepository @Inject constructor(
      * This is the primary method for switching between preset configurations.
      */
     suspend fun applyPreset(preset: ProtectionPreset) {
+        context.detectionDataStore.edit { prefs -> applyPresetTo(prefs, preset) }
+    }
+
+    /**
+     * Update only the current preset indicator without changing other settings.
+     * Use this when user modifications should switch the preset to CUSTOM.
+     */
+    suspend fun setCurrentPreset(preset: ProtectionPreset) {
         context.detectionDataStore.edit { prefs ->
+            prefs[Keys.CURRENT_PRESET] = preset.name
+        }
+    }
+
+    /**
+     * Marks the current settings as custom if they don't match the stored preset.
+     * Call this after any manual setting change to ensure the preset indicator is accurate.
+     */
+    suspend fun markAsCustomIfModified(currentSettings: DetectionSettings) {
+        if (!currentSettings.matchesCurrentPreset() && currentSettings.currentPreset != ProtectionPreset.CUSTOM) {
+            setCurrentPreset(ProtectionPreset.CUSTOM)
+        }
+    }
+
+    internal enum class ProtocolReset { CELLULAR, SATELLITE, BLE, WIFI, GNSS, RF, ULTRASONIC }
+
+    /**
+     * Pure preference logic, kept separate from the DataStore so it can be unit tested on a
+     * plain MutablePreferences.
+     */
+    internal companion object {
+        private val cellularSpec = PatternSpec(CellularPattern.values(), Keys.DISABLED_CELLULAR_PATTERNS,
+            Keys.KNOWN_CELLULAR_PATTERNS, { it.defaultEnabled }, { it.getEnabledCellularPatterns() })
+        private val satelliteSpec = PatternSpec(SatellitePattern.values(), Keys.DISABLED_SATELLITE_PATTERNS,
+            Keys.KNOWN_SATELLITE_PATTERNS, { it.defaultEnabled }, { it.getEnabledSatellitePatterns() })
+        private val bleSpec = PatternSpec(BlePattern.values(), Keys.DISABLED_BLE_PATTERNS,
+            Keys.KNOWN_BLE_PATTERNS, { it.defaultEnabled }, { it.getEnabledBlePatterns() })
+        private val wifiSpec = PatternSpec(WifiPattern.values(), Keys.DISABLED_WIFI_PATTERNS,
+            Keys.KNOWN_WIFI_PATTERNS, { it.defaultEnabled }, { it.getEnabledWifiPatterns() })
+        private val gnssSpec = PatternSpec(GnssPattern.values(), Keys.DISABLED_GNSS_PATTERNS,
+            Keys.KNOWN_GNSS_PATTERNS, { it.defaultEnabled }, { it.getEnabledGnssPatterns() })
+        private val rfSpec = PatternSpec(RfPattern.values(), Keys.DISABLED_RF_PATTERNS,
+            Keys.KNOWN_RF_PATTERNS, { it.defaultEnabled }, { it.getEnabledRfPatterns() })
+        private val ultrasonicSpec = PatternSpec(UltrasonicPattern.values(), Keys.DISABLED_ULTRASONIC_PATTERNS,
+            Keys.KNOWN_ULTRASONIC_PATTERNS, { it.defaultEnabled }, { it.getEnabledUltrasonicPatterns() })
+        private val allSpecs = listOf(cellularSpec, satelliteSpec, bleSpec, wifiSpec, gnssSpec, rfSpec, ultrasonicSpec)
+
+        private fun parsePreset(prefs: Preferences): ProtectionPreset =
+            prefs[Keys.CURRENT_PRESET]?.let {
+                try { ProtectionPreset.valueOf(it) } catch (e: Exception) { null }
+            } ?: ProtectionPreset.BALANCED
+
+        internal fun parse(prefs: Preferences): DetectionSettings {
+            val currentPreset = parsePreset(prefs)
+
+            return DetectionSettings(
+                enableCellularDetection = prefs[Keys.ENABLE_CELLULAR] ?: true,
+                enableSatelliteDetection = prefs[Keys.ENABLE_SATELLITE] ?: true,
+                enableBleDetection = prefs[Keys.ENABLE_BLE] ?: true,
+                enableWifiDetection = prefs[Keys.ENABLE_WIFI] ?: true,
+                enableGnssDetection = prefs[Keys.ENABLE_GNSS] ?: false,
+                enableRfDetection = prefs[Keys.ENABLE_RF] ?: false,
+                enableUltrasonicDetection = prefs[Keys.ENABLE_ULTRASONIC] ?: false,
+                enableHiddenNetworkRfAnomaly = prefs[Keys.ENABLE_HIDDEN_NETWORK_RF_ANOMALY] ?: false,
+                advancedMode = prefs[Keys.ADVANCED_MODE] ?: false,
+                showAdvancedSettings = prefs[Keys.SHOW_ADVANCED_SETTINGS] ?: false,
+
+                enabledCellularPatterns = cellularSpec.resolve(prefs, currentPreset),
+                enabledSatellitePatterns = satelliteSpec.resolve(prefs, currentPreset),
+                enabledBlePatterns = bleSpec.resolve(prefs, currentPreset),
+                enabledWifiPatterns = wifiSpec.resolve(prefs, currentPreset),
+                enabledGnssPatterns = gnssSpec.resolve(prefs, currentPreset),
+                enabledRfPatterns = rfSpec.resolve(prefs, currentPreset),
+                enabledUltrasonicPatterns = ultrasonicSpec.resolve(prefs, currentPreset),
+
+                cellularThresholds = CellularThresholds(
+                    signalSpikeThreshold = prefs[Keys.CELL_SIGNAL_SPIKE_THRESHOLD] ?: 25,
+                    rapidSwitchCountStationary = prefs[Keys.CELL_RAPID_SWITCH_STATIONARY] ?: 3,
+                    rapidSwitchCountMoving = prefs[Keys.CELL_RAPID_SWITCH_MOVING] ?: 8,
+                    trustedCellThreshold = prefs[Keys.CELL_TRUSTED_THRESHOLD] ?: 5,
+                    minAnomalyIntervalMs = prefs[Keys.CELL_ANOMALY_INTERVAL] ?: 60000L
+                ),
+
+                satelliteThresholds = SatelliteThresholds(
+                    unexpectedSatelliteThresholdMs = prefs[Keys.SAT_UNEXPECTED_THRESHOLD] ?: 5000L,
+                    rapidHandoffThresholdMs = prefs[Keys.SAT_RAPID_HANDOFF_THRESHOLD] ?: 2000L,
+                    minSignalForTerrestrial = prefs[Keys.SAT_MIN_TERRESTRIAL_SIGNAL] ?: -100,
+                    rapidSwitchingWindowMs = prefs[Keys.SAT_RAPID_SWITCH_WINDOW] ?: 60000L,
+                    rapidSwitchingCount = prefs[Keys.SAT_RAPID_SWITCH_COUNT] ?: 3
+                ),
+
+                bleThresholds = BleThresholds(
+                    minRssiForAlert = prefs[Keys.BLE_MIN_RSSI] ?: -80,
+                    proximityAlertRssi = prefs[Keys.BLE_PROXIMITY_RSSI] ?: -50,
+                    trackingDurationMs = prefs[Keys.BLE_TRACKING_DURATION] ?: 300000L,
+                    minSeenCountForTracking = prefs[Keys.BLE_TRACKING_COUNT] ?: 3
+                ),
+
+                wifiThresholds = WifiThresholds(
+                    minSignalForAlert = prefs[Keys.WIFI_MIN_SIGNAL] ?: -70,
+                    strongSignalThreshold = prefs[Keys.WIFI_STRONG_SIGNAL] ?: -50,
+                    trackingDurationMs = prefs[Keys.WIFI_TRACKING_DURATION] ?: 300000L,
+                    minSeenCountForTracking = prefs[Keys.WIFI_TRACKING_COUNT] ?: 3,
+                    minTrackingDistanceMeters = prefs[Keys.WIFI_MIN_TRACKING_DISTANCE] ?: 1609.0
+                ),
+
+                gnssThresholds = GnssThresholds(
+                    cn0DeviationThreshold = prefs[Keys.GNSS_CN0_DEVIATION] ?: 10.0,
+                    clockDriftThreshold = prefs[Keys.GNSS_CLOCK_DRIFT] ?: 100.0,
+                    minSatellites = prefs[Keys.GNSS_MIN_SATELLITES] ?: 4,
+                    positionJumpThreshold = prefs[Keys.GNSS_POSITION_JUMP] ?: 100.0
+                ),
+
+                rfThresholds = RfThresholds(
+                    hiddenNetworkThreshold = prefs[Keys.RF_HIDDEN_NETWORK] ?: 5,
+                    jammerDetectionThreshold = prefs[Keys.RF_JAMMER_DETECTION] ?: 30,
+                    subGhzFrequencies = prefs[Keys.RF_SUB_GHZ_FREQUENCIES] ?: "315,433,868,915"
+                ),
+
+                ultrasonicThresholds = UltrasonicThresholds(
+                    minAmplitude = prefs[Keys.ULTRASONIC_MIN_AMPLITUDE] ?: -35.0,
+                    frequencyRangeStart = prefs[Keys.ULTRASONIC_FREQ_START] ?: 18000,
+                    frequencyRangeEnd = prefs[Keys.ULTRASONIC_FREQ_END] ?: 22000
+                ),
+
+                currentPreset = currentPreset
+            )
+        }
+
+        /** A hand edit that no longer matches the stored preset makes the preset "Custom". */
+        internal fun markCustomIfDiverged(prefs: MutablePreferences) {
+            val preset = parsePreset(prefs)
+            if (preset != ProtectionPreset.CUSTOM && !parse(prefs).matchesCurrentPreset()) {
+                prefs[Keys.CURRENT_PRESET] = ProtectionPreset.CUSTOM.name
+            }
+        }
+
+        /** Restore one protocol's patterns and thresholds; nothing else is touched. */
+        internal fun applyProtocolReset(prefs: MutablePreferences, protocol: ProtocolReset) {
+            val (spec, thresholdKeys) = when (protocol) {
+                ProtocolReset.CELLULAR -> cellularSpec to listOf<Preferences.Key<*>>(
+                    Keys.CELL_SIGNAL_SPIKE_THRESHOLD, Keys.CELL_RAPID_SWITCH_STATIONARY, Keys.CELL_RAPID_SWITCH_MOVING,
+                    Keys.CELL_TRUSTED_THRESHOLD, Keys.CELL_ANOMALY_INTERVAL)
+                ProtocolReset.SATELLITE -> satelliteSpec to listOf<Preferences.Key<*>>(
+                    Keys.SAT_UNEXPECTED_THRESHOLD, Keys.SAT_RAPID_HANDOFF_THRESHOLD, Keys.SAT_MIN_TERRESTRIAL_SIGNAL,
+                    Keys.SAT_RAPID_SWITCH_WINDOW, Keys.SAT_RAPID_SWITCH_COUNT)
+                ProtocolReset.BLE -> bleSpec to listOf<Preferences.Key<*>>(
+                    Keys.BLE_MIN_RSSI, Keys.BLE_PROXIMITY_RSSI, Keys.BLE_TRACKING_DURATION, Keys.BLE_TRACKING_COUNT)
+                ProtocolReset.WIFI -> wifiSpec to listOf<Preferences.Key<*>>(
+                    Keys.WIFI_MIN_SIGNAL, Keys.WIFI_STRONG_SIGNAL, Keys.WIFI_TRACKING_DURATION, Keys.WIFI_TRACKING_COUNT,
+                    Keys.WIFI_MIN_TRACKING_DISTANCE)
+                ProtocolReset.GNSS -> gnssSpec to listOf<Preferences.Key<*>>(
+                    Keys.GNSS_CN0_DEVIATION, Keys.GNSS_CLOCK_DRIFT, Keys.GNSS_MIN_SATELLITES, Keys.GNSS_POSITION_JUMP)
+                ProtocolReset.RF -> rfSpec to listOf<Preferences.Key<*>>(
+                    Keys.RF_HIDDEN_NETWORK, Keys.RF_JAMMER_DETECTION, Keys.RF_SUB_GHZ_FREQUENCIES,
+                    Keys.ENABLE_HIDDEN_NETWORK_RF_ANOMALY)
+                ProtocolReset.ULTRASONIC -> ultrasonicSpec to listOf<Preferences.Key<*>>(
+                    Keys.ULTRASONIC_MIN_AMPLITUDE, Keys.ULTRASONIC_FREQ_START, Keys.ULTRASONIC_FREQ_END)
+            }
+            spec.clear(prefs)
+            thresholdKeys.forEach { prefs.remove(it) }
+            markCustomIfDiverged(prefs)
+        }
+
+        /** Write [preset]'s patterns and thresholds. CUSTOM only records the label. */
+        internal fun applyPresetTo(prefs: MutablePreferences, preset: ProtectionPreset) {
             // Store the current preset
             prefs[Keys.CURRENT_PRESET] = preset.name
 
+            // "Custom" is a label for the user's own configuration, not a configuration: it
+            // must never rewrite patterns or thresholds (its getters return the defaults).
+            if (preset == ProtectionPreset.CUSTOM) return
+
             // Calculate which patterns should be disabled for this preset
-            val enabledCellular = preset.getEnabledCellularPatterns()
-            val disabledCellular = CellularPattern.values().filter { it !in enabledCellular }
-            prefs[Keys.DISABLED_CELLULAR_PATTERNS] = disabledCellular.joinToString(",") { it.name }
+            cellularSpec.write(prefs, preset.getEnabledCellularPatterns())
 
-            val enabledSatellite = preset.getEnabledSatellitePatterns()
-            val disabledSatellite = SatellitePattern.values().filter { it !in enabledSatellite }
-            prefs[Keys.DISABLED_SATELLITE_PATTERNS] = disabledSatellite.joinToString(",") { it.name }
+            satelliteSpec.write(prefs, preset.getEnabledSatellitePatterns())
 
-            val enabledBle = preset.getEnabledBlePatterns()
-            val disabledBle = BlePattern.values().filter { it !in enabledBle }
-            prefs[Keys.DISABLED_BLE_PATTERNS] = disabledBle.joinToString(",") { it.name }
+            bleSpec.write(prefs, preset.getEnabledBlePatterns())
 
-            val enabledWifi = preset.getEnabledWifiPatterns()
-            val disabledWifi = WifiPattern.values().filter { it !in enabledWifi }
-            prefs[Keys.DISABLED_WIFI_PATTERNS] = disabledWifi.joinToString(",") { it.name }
+            wifiSpec.write(prefs, preset.getEnabledWifiPatterns())
 
             // Apply thresholds
             val cellularThresholds = preset.getCellularThresholds()
@@ -889,9 +1017,7 @@ class DetectionSettingsRepository @Inject constructor(
             prefs[Keys.WIFI_MIN_TRACKING_DISTANCE] = wifiThresholds.minTrackingDistanceMeters
 
             // Apply GNSS settings
-            val enabledGnss = preset.getEnabledGnssPatterns()
-            val disabledGnss = GnssPattern.values().filter { it !in enabledGnss }
-            prefs[Keys.DISABLED_GNSS_PATTERNS] = disabledGnss.joinToString(",") { it.name }
+            gnssSpec.write(prefs, preset.getEnabledGnssPatterns())
 
             val gnssThresholds = preset.getGnssThresholds()
             prefs[Keys.GNSS_CN0_DEVIATION] = gnssThresholds.cn0DeviationThreshold
@@ -902,9 +1028,7 @@ class DetectionSettingsRepository @Inject constructor(
             prefs[Keys.ENABLE_GNSS] = preset.getEnableGnssDetection()
 
             // Apply RF settings
-            val enabledRf = preset.getEnabledRfPatterns()
-            val disabledRf = RfPattern.values().filter { it !in enabledRf }
-            prefs[Keys.DISABLED_RF_PATTERNS] = disabledRf.joinToString(",") { it.name }
+            rfSpec.write(prefs, preset.getEnabledRfPatterns())
 
             val rfThresholds = preset.getRfThresholds()
             prefs[Keys.RF_HIDDEN_NETWORK] = rfThresholds.hiddenNetworkThreshold
@@ -914,9 +1038,7 @@ class DetectionSettingsRepository @Inject constructor(
             prefs[Keys.ENABLE_RF] = preset.getEnableRfDetection()
 
             // Apply Ultrasonic settings
-            val enabledUltrasonic = preset.getEnabledUltrasonicPatterns()
-            val disabledUltrasonic = UltrasonicPattern.values().filter { it !in enabledUltrasonic }
-            prefs[Keys.DISABLED_ULTRASONIC_PATTERNS] = disabledUltrasonic.joinToString(",") { it.name }
+            ultrasonicSpec.write(prefs, preset.getEnabledUltrasonicPatterns())
 
             val ultrasonicThresholds = preset.getUltrasonicThresholds()
             prefs[Keys.ULTRASONIC_MIN_AMPLITUDE] = ultrasonicThresholds.minAmplitude
@@ -928,23 +1050,4 @@ class DetectionSettingsRepository @Inject constructor(
         }
     }
 
-    /**
-     * Update only the current preset indicator without changing other settings.
-     * Use this when user modifications should switch the preset to CUSTOM.
-     */
-    suspend fun setCurrentPreset(preset: ProtectionPreset) {
-        context.detectionDataStore.edit { prefs ->
-            prefs[Keys.CURRENT_PRESET] = preset.name
-        }
-    }
-
-    /**
-     * Marks the current settings as custom if they don't match the stored preset.
-     * Call this after any manual setting change to ensure the preset indicator is accurate.
-     */
-    suspend fun markAsCustomIfModified(currentSettings: DetectionSettings) {
-        if (!currentSettings.matchesCurrentPreset() && currentSettings.currentPreset != ProtectionPreset.CUSTOM) {
-            setCurrentPreset(ProtectionPreset.CUSTOM)
-        }
-    }
 }

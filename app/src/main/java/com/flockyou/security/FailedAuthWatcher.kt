@@ -129,7 +129,7 @@ class FailedAuthWatcher @Inject constructor(
         // settings are not part of the wipe). Ignoring further failures here would switch
         // brute-force protection off for good, so request the wipe again instead.
         if (prefs.getBoolean(KEY_NUKE_TRIGGERED, false)) {
-            Log.w(TAG, "Failed attempt after threshold was exceeded - requesting wipe again")
+            Log.d(TAG, "Failed attempt after threshold was exceeded - requesting wipe again")
             triggerNuke()
             return true
         }

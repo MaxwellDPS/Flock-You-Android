@@ -6,9 +6,11 @@ import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DetectionSource
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.SignalStrength
+import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.SurveillancePattern
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.rssiToSignalStrength
+import com.flockyou.data.model.scoreToThreatLevel
 import com.flockyou.detection.framework.*
 import java.util.UUID
 
@@ -24,6 +26,14 @@ import java.util.UUID
  */
 class FlipperDetectionAdapter {
 
+    private companion object {
+        val BEACON_PROTOCOLS = setOf(
+            BeaconProtocolType.IBEACON,
+            BeaconProtocolType.EDDYSTONE_UID,
+            BeaconProtocolType.EDDYSTONE_URL
+        )
+    }
+
     // Framework components
     private val bleAddressTracker = BleAddressTracker()
     private val unwantedTrackingDetector = UnwantedTrackingDetector()
@@ -36,12 +46,14 @@ class FlipperDetectionAdapter {
         longitude: Double?,
         patterns: List<SurveillancePattern>
     ): Detection? {
-        val threatLevel = assessWifiThreat(network, patterns)
+        // Only a surveillance pattern makes a Flipper-seen network a detection; an ordinary
+        // network is not a rogue AP.
+        val match = matchWifiNetwork(network, patterns) ?: return null
 
         val detectionId = UUID.randomUUID().toString()
 
         // Register with cross-domain correlator
-        val indicators = mutableListOf<String>()
+        val indicators = mutableListOf("Matches ${match.label}")
         if (network.hidden) indicators.add("Hidden network")
         if (network.security == WifiSecurityType.OPEN) indicators.add("Open network (no encryption)")
         if (network.security == WifiSecurityType.WEP) indicators.add("Weak WEP encryption")
@@ -54,7 +66,7 @@ class FlipperDetectionAdapter {
             rssi = network.rssi,
             latitude = latitude,
             longitude = longitude,
-            threatLevel = threatLevel,
+            threatLevel = match.threatLevel,
             indicators = indicators
         )
 
@@ -62,8 +74,8 @@ class FlipperDetectionAdapter {
             id = detectionId,
             timestamp = timestamp,
             protocol = DetectionProtocol.WIFI,
-            detectionMethod = if (network.hidden) DetectionMethod.BEACON_FRAME else DetectionMethod.SSID_PATTERN,
-            deviceType = DeviceType.ROGUE_AP,
+            detectionMethod = match.method,
+            deviceType = match.deviceType,
             deviceName = network.ssid.ifEmpty { "[Hidden Network]" },
             macAddress = network.bssid,
             ssid = network.ssid.ifEmpty { null },
@@ -71,11 +83,49 @@ class FlipperDetectionAdapter {
             signalStrength = rssiToSignalStrength(network.rssi),
             latitude = latitude,
             longitude = longitude,
-            threatLevel = threatLevel,
+            threatLevel = match.threatLevel,
+            manufacturer = match.manufacturer,
+            matchedPatterns = match.label,
             detectionSource = DetectionSource.FLIPPER_WIFI,
             rawData = "channel:${network.channel},security:${network.security.name},hidden:${network.hidden}",
             lastSeenTimestamp = timestamp
         )
+    }
+
+    private data class WifiPatternMatch(
+        val deviceType: DeviceType,
+        val threatLevel: ThreatLevel,
+        val method: DetectionMethod,
+        val label: String,
+        val manufacturer: String?
+    )
+
+    /** User/imported patterns first, then the built-in SSID and OUI databases. */
+    private fun matchWifiNetwork(network: FlipperWifiNetwork, patterns: List<SurveillancePattern>): WifiPatternMatch? {
+        for (pattern in patterns) {
+            if (!pattern.enabled) continue
+            val bySsid = network.ssid.isNotEmpty() && pattern.matchesSsid(network.ssid)
+            if (bySsid || pattern.matchesBssid(network.bssid)) {
+                return WifiPatternMatch(
+                    deviceType = pattern.deviceType,
+                    threatLevel = pattern.threatLevel,
+                    method = if (bySsid) DetectionMethod.SSID_PATTERN else DetectionMethod.MAC_PREFIX,
+                    label = pattern.name,
+                    manufacturer = pattern.manufacturer
+                )
+            }
+        }
+        if (network.ssid.isNotEmpty()) {
+            DetectionPatterns.matchSsidPattern(network.ssid)?.let { p ->
+                return WifiPatternMatch(p.deviceType, scoreToThreatLevel(p.threatScore),
+                    DetectionMethod.SSID_PATTERN, p.description, p.manufacturer)
+            }
+        }
+        DetectionPatterns.matchMacPrefix(network.bssid)?.let { m ->
+            return WifiPatternMatch(m.deviceType, scoreToThreatLevel(m.threatScore),
+                DetectionMethod.MAC_PREFIX, m.description.ifEmpty { m.manufacturer }, m.manufacturer)
+        }
+        return null
     }
 
     fun subGhzDetectionToDetection(
@@ -87,9 +137,10 @@ class FlipperDetectionAdapter {
         val threatLevel = assessEnhancedSubGhzThreat(detection)
         val freqDesc = SubGhzFrequencies.formatFrequency(detection.frequency)
 
-        // Look up matching RF tracker signatures
-        val matchedSignatures = TrackerDatabase.findRfByFrequency(detection.frequency)
-        val primaryMatch = matchedSignatures.firstOrNull()
+        // Look up matching RF tracker signatures. Band-wide entries (a whole ISM band) are
+        // not an identification, so only a specific entry names the device.
+        val matchedSignatures = TrackerDatabase.findRfByFrequency(detection.frequency, detection.protocolId)
+        val primaryMatch = matchedSignatures.firstOrNull { !it.bandWide }
 
         // Build enhanced metadata
         val metadata = mutableMapOf(
@@ -165,17 +216,19 @@ class FlipperDetectionAdapter {
      * Enhanced Sub-GHz threat assessment using tracker database
      */
     private fun assessEnhancedSubGhzThreat(detection: FlipperSubGhzDetection): ThreatLevel {
-        // Check against tracker database
-        val matchedSignatures = TrackerDatabase.findRfByFrequency(detection.frequency)
+        // Check against tracker database. Band-wide entries match every key fob, tyre sensor
+        // and doorbell in the band, so only protocol/channel-specific entries count here.
+        val specificMatches = TrackerDatabase.findRfByFrequency(detection.frequency, detection.protocolId)
+            .filterNot { it.bandWide }
 
         // High threat if matches known GPS tracker signature with strong signal
-        if (matchedSignatures.any { it.category == TrackerCategory.GPS_TRACKER } && detection.rssi > -60) {
+        if (specificMatches.any { it.category == TrackerCategory.GPS_TRACKER } && detection.rssi > -60) {
             return ThreatLevel.HIGH
         }
 
-        // Medium if matches any tracker signature
-        if (matchedSignatures.isNotEmpty()) {
-            return ThreatLevel.MEDIUM
+        // Specific tracker signature: its own level if LOW (e.g. a decoded key fob), else MEDIUM
+        if (specificMatches.isNotEmpty()) {
+            return if (specificMatches.all { it.threatLevel == ThreatLevel.LOW }) ThreatLevel.LOW else ThreatLevel.MEDIUM
         }
 
         // Check for unknown protocol on tracker frequencies
@@ -241,8 +294,20 @@ class FlipperDetectionAdapter {
             BeaconParser.parseIBeacon(device.manufacturerId, device.manufacturerData, device.rssi)
         } else null
 
-        // Assess threat using enhanced analysis
-        val threatLevel = assessEnhancedBleThreat(device, trackingAnalysis, unwantedResult, beaconType)
+        // Built-in BLE name patterns (surveillance gear, hacking tools, trackers)
+        val namePattern = device.name.takeIf { it.isNotEmpty() }?.let { DetectionPatterns.matchBleNamePattern(it) }
+
+        // Only produce a detection when a surveillance pattern or a real heuristic matches
+        val deviceType = classifyBleDevice(device, trackingAnalysis, unwantedResult, beaconType, namePattern)
+            ?: return null
+
+        // Assess threat using enhanced analysis; take the highest of the heuristics, the
+        // unwanted-tracking detector and the name pattern
+        val threatLevel = listOfNotNull(
+            assessEnhancedBleThreat(device, trackingAnalysis, unwantedResult, beaconType),
+            unwantedResult.threatLevel.takeIf { unwantedResult.trackerType != UnwantedTrackerType.NONE },
+            namePattern?.let { scoreToThreatLevel(it.threatScore) }
+        ).maxBy { it.severity }
 
         // Build enhanced metadata
         val metadata = mutableMapOf(
@@ -264,7 +329,12 @@ class FlipperDetectionAdapter {
         }
         if (unwantedResult.hasSeparationAlert) {
             metadata["separation_alert"] = "true"
+        }
+        if (unwantedResult.trackerType != UnwantedTrackerType.NONE) {
             metadata["tracker_type"] = unwantedResult.trackerType.displayName
+        }
+        if (unwantedResult.isUnwantedTracking) {
+            metadata["unwanted_tracking"] = "true"
         }
 
         // Add iBeacon data if present
@@ -308,13 +378,17 @@ class FlipperDetectionAdapter {
             id = detectionId,
             timestamp = timestamp,
             protocol = DetectionProtocol.BLUETOOTH_LE,
-            detectionMethod = DetectionMethod.BLE_DEVICE_NAME,
-            deviceType = when {
-                unwantedResult.hasSeparationAlert -> DeviceType.AIRTAG
-                trackingAnalysis.matchedSignatures.isNotEmpty() -> DeviceType.GENERIC_BLE_TRACKER
-                beaconType == BeaconProtocolType.IBEACON -> DeviceType.BLUETOOTH_BEACON
-                else -> DeviceType.UNKNOWN_SURVEILLANCE
+            detectionMethod = when {
+                unwantedResult.isUnwantedTracking || trackingAnalysis.isFollowing -> DetectionMethod.TRACKER_FOLLOWING
+                namePattern != null -> DetectionMethod.BLE_DEVICE_NAME
+                deviceType == DeviceType.AIRTAG -> DetectionMethod.AIRTAG_DETECTED
+                deviceType == DeviceType.TILE_TRACKER -> DetectionMethod.TILE_DETECTED
+                deviceType == DeviceType.SAMSUNG_SMARTTAG -> DetectionMethod.SMARTTAG_DETECTED
+                deviceType == DeviceType.BLUETOOTH_BEACON -> DetectionMethod.RETAIL_BEACON_DETECTED
+                deviceType == DeviceType.GENERIC_BLE_TRACKER -> DetectionMethod.UNKNOWN_TRACKER
+                else -> DetectionMethod.BEHAVIOR_ANALYSIS
             },
+            deviceType = deviceType,
             deviceName = deviceName,
             macAddress = device.macAddress,
             rssi = device.rssi,
@@ -327,6 +401,46 @@ class FlipperDetectionAdapter {
             rawData = metadata.entries.joinToString(",") { "${it.key}:${it.value}" },
             lastSeenTimestamp = timestamp
         )
+    }
+
+    /**
+     * Device type for a Flipper-seen BLE device, or null when nothing identifies it as a
+     * tracker, beacon or surveillance device (an ordinary phone or headset is not a detection).
+     */
+    private fun classifyBleDevice(
+        device: FlipperBleDevice,
+        trackingAnalysis: BleTrackingAnalysis,
+        unwantedResult: UnwantedTrackingResult,
+        beaconType: BeaconProtocolType,
+        namePattern: com.flockyou.data.model.DetectionPattern?
+    ): DeviceType? {
+        when (unwantedResult.trackerType) {
+            UnwantedTrackerType.APPLE_AIRTAG_SEPARATED,
+            UnwantedTrackerType.APPLE_FINDMY_ACCESSORY -> return DeviceType.AIRTAG
+            UnwantedTrackerType.SAMSUNG_SMARTTAG -> return DeviceType.SAMSUNG_SMARTTAG
+            UnwantedTrackerType.TILE_TRACKER -> return DeviceType.TILE_TRACKER
+            UnwantedTrackerType.UNKNOWN_TRACKER -> return DeviceType.GENERIC_BLE_TRACKER
+            UnwantedTrackerType.NONE -> Unit
+        }
+        if (unwantedResult.hasSeparationAlert) return DeviceType.AIRTAG
+        namePattern?.let { return it.deviceType }
+        if (trackingAnalysis.matchedSignatures.isNotEmpty()) {
+            val beaconCategories = setOf(
+                TrackerCategory.RETAIL_BEACON, TrackerCategory.ADVERTISING_BEACON, TrackerCategory.PROXIMITY_BEACON
+            )
+            return if (trackingAnalysis.matchedSignatures.all { it.category in beaconCategories }) {
+                DeviceType.BLUETOOTH_BEACON
+            } else {
+                DeviceType.GENERIC_BLE_TRACKER
+            }
+        }
+        if (beaconType in BEACON_PROTOCOLS) return DeviceType.BLUETOOTH_BEACON
+        if (trackingAnalysis.isFollowing && trackingAnalysis.uniqueLocationsCount >= 3) return DeviceType.TRACKING_DEVICE
+        if (trackingAnalysis.isRotatingAddress && trackingAnalysis.followingScore > 0.5f) return DeviceType.TRACKING_DEVICE
+        if (TrackerDatabase.isTrackerAdvertisement(device.manufacturerId.takeIf { it != 0 },
+                device.manufacturerData.takeIf { it.isNotEmpty() }, device.serviceUuids)
+        ) return DeviceType.GENERIC_BLE_TRACKER
+        return null
     }
 
     /**
@@ -359,17 +473,16 @@ class FlipperDetectionAdapter {
             return ThreatLevel.HIGH
         }
 
-        // Medium: Known tracker manufacturer
-        if (TrackerDatabase.isKnownTrackerManufacturer(device.manufacturerId)) {
+        // Medium: Tracker advertisement (Apple/Samsung need a Find My / SmartTag payload;
+        // their company id alone is on every phone and laptop)
+        if (TrackerDatabase.isTrackerAdvertisement(device.manufacturerId.takeIf { it != 0 },
+                device.manufacturerData.takeIf { it.isNotEmpty() }, device.serviceUuids)
+        ) {
             return ThreatLevel.MEDIUM
         }
 
         // Medium: Retail/advertising beacon
-        if (beaconType in listOf(
-                BeaconProtocolType.IBEACON,
-                BeaconProtocolType.EDDYSTONE_UID,
-                BeaconProtocolType.EDDYSTONE_URL
-            )) {
+        if (beaconType in BEACON_PROTOCOLS) {
             return ThreatLevel.MEDIUM
         }
 
@@ -411,30 +524,18 @@ class FlipperDetectionAdapter {
         )
     }
 
+    /**
+     * NFC tag reads are not surveillance detections: there is no heuristic that makes a tag a
+     * tracker or surveillance device, and they used to be stored as GENERIC_BLE_TRACKER.
+     * Returns null so nothing is stored; kept so the caller's message handling stays uniform.
+     */
+    @Suppress("UNUSED_PARAMETER")
     fun nfcDetectionToDetection(
         detection: FlipperNfcDetection,
         timestamp: Long,
         latitude: Double?,
         longitude: Double?
-    ): Detection {
-        return Detection(
-            id = UUID.randomUUID().toString(),
-            timestamp = timestamp,
-            protocol = DetectionProtocol.RF,
-            detectionMethod = DetectionMethod.RF_HIDDEN_TRANSMITTER,
-            deviceType = DeviceType.GENERIC_BLE_TRACKER,
-            deviceName = "${detection.typeName} NFC Tag",
-            macAddress = "nfc_${detection.uidString}",
-            rssi = 0,
-            signalStrength = SignalStrength.UNKNOWN,
-            latitude = latitude,
-            longitude = longitude,
-            threatLevel = ThreatLevel.LOW,
-            detectionSource = DetectionSource.FLIPPER_NFC,
-            rawData = "uid:${detection.uidString},nfc_type:${detection.nfcType.name},sak:${detection.sak},type_name:${detection.typeName}",
-            lastSeenTimestamp = timestamp
-        )
-    }
+    ): Detection? = null
 
     fun wipsEventToDetection(
         event: FlipperWipsEvent,
@@ -477,27 +578,6 @@ class FlipperDetectionAdapter {
             rawData = "alert_type:${event.type.name},ssid:${event.ssid},bssid:${event.bssid},description:${event.description},severity:${event.severity.name}",
             lastSeenTimestamp = now
         )
-    }
-
-    private fun assessWifiThreat(network: FlipperWifiNetwork, patterns: List<SurveillancePattern>): ThreatLevel {
-        // Check against surveillance patterns
-        for (pattern in patterns) {
-            if (pattern.matchesSsid(network.ssid) || pattern.matchesBssid(network.bssid)) {
-                return ThreatLevel.HIGH
-            }
-        }
-
-        // Weak encryption
-        if (network.security == WifiSecurityType.WEP || network.security == WifiSecurityType.OPEN) {
-            return ThreatLevel.MEDIUM
-        }
-
-        // Strong hidden network could be suspicious
-        if (network.hidden && network.rssi > -60) {
-            return ThreatLevel.MEDIUM
-        }
-
-        return ThreatLevel.INFO
     }
 
     private fun isTrackerFrequency(frequency: Long): Boolean {

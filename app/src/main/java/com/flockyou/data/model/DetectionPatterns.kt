@@ -366,9 +366,10 @@ object DetectionPatterns {
     // LTE modems commonly used in surveillance equipment
     // Flock uses cellular connectivity - these are modem manufacturer OUIs
     val macPrefixes = listOf(
-        // Quectel - Common LTE modem manufacturer
-        MacPrefix("50:29:4D", DeviceType.FLOCK_SAFETY_CAMERA, "Quectel (LTE Modem)", 70,
-            "Quectel LTE modem - commonly used in Flock cameras"),
+        // 50:29:4D is field-observed on Flock cameras. It was labelled Quectel, but the IEEE
+        // registry (bundled assets/oui.csv) assigns it to Nanjing IoT Sensor Technology.
+        MacPrefix("50:29:4D", DeviceType.FLOCK_SAFETY_CAMERA, "Nanjing IoT Sensor Technology", 70,
+            "Embedded IoT module vendor - prefix field-observed on Flock cameras"),
         // "86:25:19" was listed here as Quectel. It is a locally-administered address (not an
         // IEEE assignment); its universal form 84:25:19 is Samsung Electronics, i.e. Samsung
         // phone hotspots / Wi-Fi Direct, which were being reported as Flock cameras. Removed.
@@ -377,11 +378,18 @@ object DetectionPatterns {
         MacPrefix("B4:1E:52", DeviceType.FLOCK_SAFETY_CAMERA, "Flock Safety", 90,
             "Flock Safety registered OUI"),
 
-        // Telit - Another common IoT/LTE modem maker
-        MacPrefix("00:14:2D", DeviceType.UNKNOWN_SURVEILLANCE, "Telit (LTE Modem)", 65,
+        // Telit - Another common IoT/LTE modem maker. OUIs from the IEEE registry (bundled
+        // assets/oui.csv, "Telit Communication s.p.a"). The prefixes listed here before as Telit
+        // were not Telit: D8:C7:71 is Huawei (phones/routers, removed) and 00:14:2D is Toradex.
+        MacPrefix("00:21:7E", DeviceType.UNKNOWN_SURVEILLANCE, "Telit (LTE Modem)", 65,
             "Telit cellular modem - used in IoT surveillance"),
-        MacPrefix("D8:C7:71", DeviceType.UNKNOWN_SURVEILLANCE, "Telit Wireless", 65,
-            "Telit wireless module"),
+        MacPrefix("48:02:AF", DeviceType.UNKNOWN_SURVEILLANCE, "Telit (LTE Modem)", 65,
+            "Telit cellular modem - used in IoT surveillance"),
+        MacPrefix("9C:BA:C9", DeviceType.UNKNOWN_SURVEILLANCE, "Telit (LTE Modem)", 65,
+            "Telit cellular modem - used in IoT surveillance"),
+        // Toradex (IEEE assets/oui.csv): embedded computer-on-modules used in IoT equipment
+        MacPrefix("00:14:2D", DeviceType.UNKNOWN_SURVEILLANCE, "Toradex (Embedded Module)", 65,
+            "Toradex embedded module - used in IoT equipment"),
 
         // ==================== Fleet Vehicle OUIs (Police Car WiFi APs) ====================
         // Sierra Wireless - Common in police/fleet vehicles
@@ -406,8 +414,9 @@ object DetectionPatterns {
         MacPrefix("00:40:9D", DeviceType.FLEET_VEHICLE, "Digi International", 75,
             "Digi - fleet telematics and mobile connectivity"),
 
-        // CalAmp - Vehicle tracking and fleet management
-        MacPrefix("00:07:F9", DeviceType.FLEET_VEHICLE, "CalAmp", 80,
+        // CalAmp - Vehicle tracking and fleet management. IEEE assets/oui.csv assigns 00:0A:99
+        // to "Calamp Wireless Networks Inc"; 00:07:F9 (listed here before) is Sensaphone.
+        MacPrefix("00:0A:99", DeviceType.FLEET_VEHICLE, "CalAmp", 80,
             "CalAmp - vehicle tracking and fleet management"),
 
         // Listed as Geotab, but the IEEE registry assigns 00:1E:C0 to Microchip Technology
@@ -548,7 +557,7 @@ object DetectionPatterns {
         "3C:06:30" to "Apple",
         "40:4E:36" to "HP",
         "44:D9:E7" to "Ubiquiti",
-        "50:29:4D" to "Quectel",
+        "50:29:4D" to "Nanjing IoT Sensor Technology",
         "54:60:09" to "Google",
         "58:CB:52" to "Google",
         "5C:CF:7F" to "Espressif",
@@ -575,7 +584,7 @@ object DetectionPatterns {
         "D0:03:4B" to "Apple",
         "D4:61:9D" to "Apple",
         "D4:CA:6E" to "u-blox",
-        "D8:C7:71" to "Telit",
+        "D8:C7:71" to "Huawei",
         "DC:A6:32" to "Raspberry Pi",
         "E0:5F:45" to "Apple",
         "E4:5F:01" to "Raspberry Pi",
@@ -710,7 +719,8 @@ object DetectionPatterns {
         "FD5A" to StandardUuidInfo("FD5A", "Samsung SmartTag", "Samsung tracker", "Samsung trackers"),
         "FEED" to StandardUuidInfo("FEED", "Tile Tracker", "Tile service", "Tile trackers"),
         "7DFC9000" to StandardUuidInfo("7DFC9000", "Apple Find My", "Find My network", "AirTags, Find My devices"),
-        "FE9F" to StandardUuidInfo("FE9F", "Google Fast Pair", "Quick pairing", "Android devices"),
+        "FE2C" to StandardUuidInfo("FE2C", "Google Fast Pair", "Quick pairing", "Android devices"),
+        "FE9F" to StandardUuidInfo("FE9F", "Google", "Google LLC service", "Google devices"),
         "FEAA" to StandardUuidInfo("FEAA", "Eddystone", "Google beacon", "Retail/location beacons"),
         "0000" to StandardUuidInfo("0000", "Generic Service", "Custom implementation", "Various")
     )
@@ -813,10 +823,16 @@ object DetectionPatterns {
             val uuidStr = uuid.toString().uppercase()
             val shortForm = uuidStr.substring(4, 8)
 
-            // Check for standard UUID
-            val standardInfo = standardServiceUuids[shortForm]
+            // Check for standard UUID. 8-character keys (e.g. Apple Find My "7DFC9000") are the
+            // leading part of a 128-bit UUID and never equal a 4-character short form.
+            val standardInfo = standardServiceUuids.entries
+                .firstOrNull { it.key.length == 8 && uuidStr.startsWith(it.key) }?.value
+                ?: standardServiceUuids[shortForm]
             if (standardInfo != null) {
                 standardUuidInfos.add(standardInfo)
+                if (uuidStr.startsWith("7DFC9000")) {
+                    suspiciousPatterns.add("Apple Find My network service detected")
+                }
 
                 // Check for suspicious standard services
                 when (shortForm) {

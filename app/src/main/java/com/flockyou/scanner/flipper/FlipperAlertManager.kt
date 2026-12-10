@@ -17,6 +17,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.flockyou.MainActivity
 import com.flockyou.R
+import com.flockyou.data.AlertDecision
+import com.flockyou.data.AlertPolicy
+import com.flockyou.data.NotificationSettings
+import com.flockyou.data.NotificationSettingsRepository
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.util.NotificationChannelIds
@@ -47,7 +51,8 @@ import javax.inject.Singleton
 @Singleton
 class FlipperAlertManager @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val settingsRepository: FlipperSettingsRepository
+    private val settingsRepository: FlipperSettingsRepository,
+    private val notificationSettingsRepository: NotificationSettingsRepository
 ) {
     companion object {
         private const val TAG = "FlipperAlertManager"
@@ -148,21 +153,64 @@ class FlipperAlertManager @Inject constructor(
 
         scope.launch {
             val settings = settingsRepository.settings.first()
-
-            // Trigger haptic feedback
-            if (settings.hapticFeedbackEnabled && shouldHapticForSeverity(detection.threatLevel, settings)) {
-                triggerHapticFeedback(detection.threatLevel)
+            val notifSettings = try {
+                notificationSettingsRepository.settings.first()
+            } catch (e: Exception) {
+                Log.w(TAG, "Notification settings unavailable, using defaults: ${e.message}")
+                NotificationSettings()
             }
 
-            // Play alert sound
-            if (settings.alertSoundsEnabled && !isSilentMode(settings)) {
-                playAlertSound(detection.threatLevel, settings)
+            // The app-wide notification policy (master switch, per-level toggles, per-device
+            // overrides, Do Not Disturb, quiet hours) applies to Flipper detections exactly
+            // as to every other detection; the Flipper settings below can only narrow it.
+            val decision = AlertPolicy.decide(
+                settings = notifSettings,
+                threatLevel = detection.threatLevel,
+                deviceTypeName = detection.deviceType.name,
+                protocolName = detection.protocol.name,
+                isOwnDevice = false,
+                inQuietHours = AlertPolicy.isInQuietHours(
+                    notifSettings, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                ),
+                dndActive = isDoNotDisturbActive(),
+                canShowPopup = false
+            )
+            if (!decision.notify) {
+                Log.d(TAG, "Flipper alert suppressed (${decision.reason}) for ${detection.deviceType} ${detection.threatLevel}")
+                return@launch
+            }
+            val level = decision.alertLevel
+
+            // Trigger haptic feedback (never for a silenced alert)
+            if (!decision.silent && decision.vibrate &&
+                settings.hapticFeedbackEnabled && shouldHapticForSeverity(level, settings)
+            ) {
+                triggerHapticFeedback(level)
+            }
+
+            // Play alert sound (never for a silenced alert, or with sound turned off)
+            var playedOwnSound = false
+            if (!decision.silent && notifSettings.sound &&
+                settings.alertSoundsEnabled && !isSilentMode(settings)
+            ) {
+                playedOwnSound = playAlertSound(level, settings)
             }
 
             // Show notification
             if (settings.notificationsEnabled) {
-                showDetectionNotification(detection, settings)
+                showDetectionNotification(detection, settings, decision, notifSettings, playedOwnSound)
             }
+        }
+    }
+
+    /** True when the system is in any Do Not Disturb mode (same test as the main alert path). */
+    private fun isDoNotDisturbActive(): Boolean {
+        return try {
+            val filter = notificationManager.currentInterruptionFilter
+            filter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+                filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        } catch (e: Exception) {
+            false
         }
     }
 
@@ -230,7 +278,8 @@ class FlipperAlertManager @Inject constructor(
     /**
      * Play alert sound based on severity level.
      */
-    private fun playAlertSound(threatLevel: ThreatLevel, settings: FlipperSettings) {
+    /** @return true if a sound was started. */
+    private fun playAlertSound(threatLevel: ThreatLevel, settings: FlipperSettings): Boolean {
         val soundSetting = when (threatLevel) {
             ThreatLevel.CRITICAL -> settings.soundForCriticalSeverity
             ThreatLevel.HIGH -> settings.soundForHighSeverity
@@ -239,38 +288,47 @@ class FlipperAlertManager @Inject constructor(
             ThreatLevel.INFO -> FlipperAlertSound.SILENT
         }
 
-        if (soundSetting == FlipperAlertSound.SILENT) return
+        if (soundSetting == FlipperAlertSound.SILENT) return false
 
         try {
             val soundUri = when (soundSetting) {
                 FlipperAlertSound.SYSTEM_ALARM -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 FlipperAlertSound.SYSTEM_NOTIFICATION -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
                 FlipperAlertSound.SYSTEM_DEFAULT -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                FlipperAlertSound.SILENT -> return
+                FlipperAlertSound.SILENT -> return false
             }
 
-            val ringtone = RingtoneManager.getRingtone(context, soundUri)
-            ringtone?.let {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    it.isLooping = false
-                }
-                it.play()
-                Log.d(TAG, "Playing alert sound: ${soundSetting.displayName} for ${threatLevel.name}")
+            val ringtone = RingtoneManager.getRingtone(context, soundUri) ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                ringtone.isLooping = false
             }
+            ringtone.play()
+            Log.d(TAG, "Playing alert sound: ${soundSetting.displayName} for ${threatLevel.name}")
+            return true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to play alert sound", e)
+            return false
         }
     }
 
     /**
      * Show a notification for the detection with quick actions.
      */
-    private fun showDetectionNotification(detection: Detection, settings: FlipperSettings) {
-        val channelId = if (detection.threatLevel == ThreatLevel.CRITICAL) {
-            NotificationChannelIds.FLIPPER_CRITICAL
-        } else {
-            NotificationChannelIds.FLIPPER_DETECTION
+    private fun showDetectionNotification(
+        detection: Detection,
+        settings: FlipperSettings,
+        decision: AlertDecision,
+        notifSettings: NotificationSettings,
+        playedOwnSound: Boolean
+    ) {
+        // Silenced alerts (quiet hours, DND, "notify silently") go to the low-importance
+        // channel, like the main path: the high-importance channels would still sound and peek.
+        val channelId = when {
+            decision.silent -> NotificationChannelIds.SCANNING
+            decision.alertLevel == ThreatLevel.CRITICAL -> NotificationChannelIds.FLIPPER_CRITICAL
+            else -> NotificationChannelIds.FLIPPER_DETECTION
         }
+        val visibility = lockScreenVisibility(notifSettings)
 
         // Create content intent to open detection details
         val contentIntent = Intent(context, MainActivity::class.java).apply {
@@ -291,8 +349,15 @@ class FlipperAlertManager @Inject constructor(
             .setStyle(NotificationCompat.BigTextStyle().bigText(getNotificationBigText(detection)))
             .setContentIntent(contentPendingIntent)
             .setAutoCancel(true)
-            .setPriority(getNotificationPriority(detection.threatLevel))
+            .setPriority(
+                if (decision.silent) NotificationCompat.PRIORITY_LOW
+                else getNotificationPriority(decision.alertLevel)
+            )
             .setCategory(NotificationCompat.CATEGORY_ALARM)
+            // SSID / MAC / name stay off the lock screen unless the user allowed it
+            .setVisibility(visibility)
+            // No channel sound when silenced, with sound off, or when the Flipper sound played
+            .setSilent(decision.silent || !notifSettings.sound || playedOwnSound)
 
         // Add quick actions if enabled
         if (settings.showQuickActions) {
@@ -353,7 +418,7 @@ class FlipperAlertManager @Inject constructor(
             builder.setGroup(NotificationGroupKeys.FLIPPER_DETECTIONS)
 
             // Update group summary if needed
-            updateGroupSummary()
+            updateGroupSummary(visibility)
         }
 
         val notificationId = NotificationIds.FLIPPER_DETECTION_BASE + (detection.id.hashCode() and 0x7FFFFFFF) % 999
@@ -370,7 +435,11 @@ class FlipperAlertManager @Inject constructor(
     /**
      * Update the group summary notification.
      */
-    private fun updateGroupSummary() {
+    private fun lockScreenVisibility(notifSettings: NotificationSettings): Int =
+        if (notifSettings.showOnLockScreen) NotificationCompat.VISIBILITY_PUBLIC
+        else NotificationCompat.VISIBILITY_SECRET
+
+    private fun updateGroupSummary(visibility: Int) {
         val activeCount = _activeNotificationIds.value.size
         if (activeCount < 2) return
 
@@ -381,6 +450,8 @@ class FlipperAlertManager @Inject constructor(
             .setGroup(NotificationGroupKeys.FLIPPER_DETECTIONS)
             .setGroupSummary(true)
             .setAutoCancel(true)
+            .setVisibility(visibility)
+            .setSilent(true)
 
         try {
             NotificationManagerCompat.from(context).notify(

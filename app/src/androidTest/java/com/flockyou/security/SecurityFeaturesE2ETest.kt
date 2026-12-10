@@ -498,40 +498,67 @@ class SecurityFeaturesE2ETest {
 
     // ==================== Secure Key Manager Tests ====================
 
+    // SecureKeyManager no longer has a single getOrCreateEncryptionKey()/deleteAllKeys();
+    // it manages Android Keystore keys by alias. Keystore keys are non-extractable
+    // (getEncoded() == null), so key identity is checked by a GCM encrypt/decrypt round trip.
+    private val testKeyAlias = "flockyou_e2e_test_key"
+
+    private fun encryptWith(key: javax.crypto.SecretKey, plain: ByteArray): Pair<ByteArray, ByteArray> {
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+        return cipher.iv to cipher.doFinal(plain)
+    }
+
+    private fun decryptWith(key: javax.crypto.SecretKey, iv: ByteArray, data: ByteArray): ByteArray {
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
+        return cipher.doFinal(data)
+    }
+
     @Test
     fun secureKeyManager_generatesEncryptionKey() = runTest {
-        val key = secureKeyManager.getOrCreateEncryptionKey()
+        secureKeyManager.deleteKey(testKeyAlias)
+        val key = secureKeyManager.getOrCreateKey(testKeyAlias)
 
         assertNotNull("Encryption key should be generated", key)
         assertEquals("Key algorithm should be AES", "AES", key.algorithm)
+        secureKeyManager.deleteKey(testKeyAlias)
     }
 
     @Test
     fun secureKeyManager_keysArePersistent() = runTest {
-        val key1 = secureKeyManager.getOrCreateEncryptionKey()
-        val key2 = secureKeyManager.getOrCreateEncryptionKey()
+        secureKeyManager.deleteKey(testKeyAlias)
+        val key1 = secureKeyManager.getOrCreateKey(testKeyAlias)
+        val key2 = secureKeyManager.getOrCreateKey(testKeyAlias)
 
+        val plain = "persistent".toByteArray()
+        val (iv, encrypted) = encryptWith(key1, plain)
         assertArrayEquals(
             "Same key should be returned on subsequent calls",
-            key1.encoded,
-            key2.encoded
+            plain,
+            decryptWith(key2, iv, encrypted)
         )
+        secureKeyManager.deleteKey(testKeyAlias)
     }
 
     @Test
     fun secureKeyManager_canDeleteKeys() = runTest {
-        val key1 = secureKeyManager.getOrCreateEncryptionKey()
+        val key1 = secureKeyManager.getOrCreateKey(testKeyAlias)
         assertNotNull("Key should exist", key1)
+        val (iv, encrypted) = encryptWith(key1, "deleted".toByteArray())
 
-        secureKeyManager.deleteAllKeys()
+        assertTrue("Key should be deleted", secureKeyManager.deleteKey(testKeyAlias))
+        assertFalse("Key should no longer exist", secureKeyManager.keyExists(testKeyAlias))
 
-        val key2 = secureKeyManager.getOrCreateEncryptionKey()
+        val key2 = secureKeyManager.getOrCreateKey(testKeyAlias)
         assertNotNull("New key should be generated", key2)
 
-        assertFalse(
+        val decryptedWithNewKey = runCatching { decryptWith(key2, iv, encrypted) }
+        assertTrue(
             "New key should be different from deleted key",
-            key1.encoded.contentEquals(key2.encoded)
+            decryptedWithNewKey.isFailure
         )
+        secureKeyManager.deleteKey(testKeyAlias)
     }
 
     // ==================== Integration Tests ====================

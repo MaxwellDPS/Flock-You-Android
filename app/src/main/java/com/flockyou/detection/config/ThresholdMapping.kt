@@ -119,7 +119,7 @@ object ThresholdMapping {
                 WIFI_BUILTIN_TRACKING_DURATION_MS, t.trackingDurationMs, d.trackingDurationMs, 30_000L, 6L * 60L * 60_000L
             ),
             minSightingsForTracking = scaled(
-                WIFI_BUILTIN_MIN_SIGHTINGS, t.minSeenCountForTracking, d.minSeenCountForTracking, 3, 50
+                WIFI_BUILTIN_MIN_SIGHTINGS, t.minSeenCountForTracking, d.minSeenCountForTracking, 2, 50
             )
         )
     }

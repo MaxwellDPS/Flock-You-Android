@@ -357,7 +357,7 @@ private fun UltrasonicMainStatusCard(
                         UltrasonicStatItem(
                             icon = Icons.Default.GraphicEq,
                             label = "Peak Freq",
-                            value = "${freq / 1000}kHz",
+                            value = formatKhz(freq),
                             highlight = true
                         )
                     }
@@ -454,7 +454,7 @@ private fun FrequencyActivityCard(status: UltrasonicStatus) {
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
-                        text = "${freq}Hz (${freq / 1000.0}kHz)",
+                        text = "${freq}Hz (${formatKhz(freq)})",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace
@@ -713,7 +713,7 @@ private fun BeaconCard(
 
                     Column {
                         Text(
-                            text = "${beacon.frequency / 1000.0}kHz",
+                            text = formatKhz(beacon.frequency),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
@@ -1036,7 +1036,7 @@ private fun UltrasonicAnomalyCard(
 
                     anomaly.frequency?.let { freq ->
                         Spacer(modifier = Modifier.height(8.dp))
-                        BeaconDetailRow("Frequency", "${freq}Hz (${freq / 1000.0}kHz)")
+                        BeaconDetailRow("Frequency", "${freq}Hz (${formatKhz(freq)})")
                     }
 
                     anomaly.amplitudeDb?.let { amp ->

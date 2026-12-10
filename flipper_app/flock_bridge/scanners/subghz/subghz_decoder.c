@@ -78,23 +78,42 @@ uint32_t subghz_decoder_compute_signal_hash(uint32_t frequency, uint8_t modulati
 // Replay Attack Detection
 // ============================================================================
 
+uint32_t subghz_decoder_compute_data_hash(uint32_t frequency, const char* data) {
+    // FNV-1a over the decoded protocol string, mixed with the frequency (kHz)
+    uint32_t hash = 2166136261UL;
+    if (data) {
+        for (const char* p = data; *p; p++) {
+            hash ^= (uint8_t)*p;
+            hash *= 16777619UL;
+        }
+    }
+    return hash ^ (frequency / 1000);
+}
+
 bool subghz_decoder_check_replay_attack(SubGhzScanner* scanner, uint32_t hash) {
     uint32_t now = furi_get_tick();
 
     for (int i = 0; i < MAX_SIGNAL_HISTORY; i++) {
         SignalHistoryEntry* entry = &scanner->signal_history[i];
         if (entry->valid && entry->hash == hash) {
-            // Check if within replay window
-            if ((now - entry->timestamp) < REPLAY_WINDOW_MS) {
-                entry->count++;
+            uint32_t age = now - entry->timestamp;
+            if (age >= REPLAY_WINDOW_MS) {
+                // Stale entry: start counting afresh
+                entry->count = 1;
                 entry->timestamp = now;
-
-                // If seen 3+ times in short window, likely replay
-                if (entry->count >= 3) {
-                    return true;
-                }
+                entry->frequency = scanner->current_frequency;
+                return false;
             }
-            return false;
+            if (age < REPLAY_SAME_TX_MS) {
+                // Repeat frame of the same transmission - not a new occurrence
+                return false;
+            }
+            entry->timestamp = now;
+            if (entry->count < 255) entry->count++;
+
+            // Identical decoded code seen in 3+ separate transmissions within
+            // the window: likely a capture-and-replay.
+            return entry->count >= 3;
         }
     }
 
@@ -216,15 +235,15 @@ void subghz_decoder_receiver_callback(
         strncpy(detection.protocol_name, name, sizeof(detection.protocol_name) - 1);
     }
 
-    // Check for replay attack
-    uint32_t hash = subghz_decoder_compute_signal_hash(
-        scanner->current_frequency, detection.modulation, 0);
+    // Check for replay attack: hash the decoded key/data, not just the
+    // frequency. The real protocol name is kept; only the type is changed.
+    uint32_t hash = subghz_decoder_compute_data_hash(
+        scanner->current_frequency, furi_string_get_cstr(protocol_data));
     SubGhzSignalType signal_type = SubGhzSignalUnknown;
 
     if (scanner->config.detect_replays && subghz_decoder_check_replay_attack(scanner, hash)) {
         signal_type = SubGhzSignalReplay;
-        strncpy(detection.protocol_name, "REPLAY", sizeof(detection.protocol_name) - 1);
-        FURI_LOG_W(TAG, "Replay attack detected!");
+        FURI_LOG_W(TAG, "Replay attack detected (%s)!", detection.protocol_name);
     } else {
         // Categorize signal type
         signal_type = classify_signal_type(protocol_id);
@@ -306,40 +325,76 @@ void subghz_decoder_mark_complete(SubGhzScanner* scanner) {
 // Capture Callback - receives raw pulse data from radio
 // ============================================================================
 
-// Static counter to rate-limit pulse logging
-static uint32_t pulse_log_count = 0;
-
 void subghz_decoder_capture_callback(bool level, uint32_t duration, void* context) {
+    // ISR context: no logging, no mutexes, no decoding. Just queue the pulse.
     SubGhzScanner* scanner = context;
+    if (!scanner) return;
+    FuriStreamBuffer* stream = scanner->pulse_stream;
+    if (!stream) return;
 
-    // Debug: Log first few calls to verify callback is working
-    static uint32_t debug_call_count = 0;
-    debug_call_count++;
-    if (debug_call_count <= 5 || debug_call_count % 10000 == 0) {
-        FURI_LOG_I(TAG, "Capture callback #%lu: scanner=%p running=%d receiver=%p dur=%lu",
-            debug_call_count, (void*)scanner,
-            scanner ? scanner->running : -1,
-            scanner ? (void*)scanner->receiver : NULL,
-            duration);
+    uint32_t word;
+    if (scanner->pulse_overrun) {
+        // Tell the worker that pulses were lost so it resets the decoders
+        word = SUBGHZ_PULSE_OVERRUN;
+        scanner->pulse_overrun = false;
+    } else {
+        if (duration == 0) duration = 1;
+        if (duration > SUBGHZ_PULSE_DURATION_MASK) duration = SUBGHZ_PULSE_DURATION_MASK;
+        word = (duration & SUBGHZ_PULSE_DURATION_MASK) | (level ? SUBGHZ_PULSE_LEVEL_BIT : 0);
     }
 
-    if (!scanner || !scanner->running || !scanner->receiver) return;
-
-    uint32_t now = furi_get_tick();
-
-    // Log every 1000th pulse to show that we ARE receiving something
-    pulse_log_count++;
-    if (pulse_log_count % 1000 == 1) {
-        FURI_LOG_I(TAG, "Pulse #%lu: %lu us @ %lu Hz",
-            pulse_log_count, duration, scanner->current_frequency);
+    if (furi_stream_buffer_send(stream, &word, sizeof(word), 0) != sizeof(word)) {
+        scanner->pulse_overrun = true;
     }
+}
 
-    // Track pulse activity - but don't set decode_in_progress here
-    // (RF noise was causing permanent "decode in progress" blocking frequency hops)
-    if (duration > 100 && duration < 10000) {
-        scanner->last_pulse_time = now;
+// ============================================================================
+// Worker-thread pulse processing
+// ============================================================================
+
+void subghz_decoder_process_pulses(SubGhzScanner* scanner, uint32_t timeout_ms) {
+    if (!scanner || !scanner->pulse_stream) return;
+
+    uint32_t word;
+    uint32_t wait = timeout_ms;
+    // Bound the batch so the worker still services jamming checks and stop requests
+    for (uint32_t n = 0; n < SUBGHZ_PULSE_STREAM_ENTRIES; n++) {
+        if (scanner->should_stop) break;
+
+        if (scanner->reset_requested) {
+            scanner->reset_requested = false;
+            if (scanner->receiver) subghz_receiver_reset(scanner->receiver);
+        }
+
+        size_t got = furi_stream_buffer_receive(scanner->pulse_stream, &word, sizeof(word), wait);
+        if (got != sizeof(word)) break;
+        wait = 0;
+
+        if (!scanner->running || !scanner->receiver) continue;
+
+        if (word == SUBGHZ_PULSE_OVERRUN) {
+            FURI_LOG_D(TAG, "Pulse stream overrun - resetting decoders");
+            subghz_receiver_reset(scanner->receiver);
+            continue;
+        }
+
+        bool level = (word & SUBGHZ_PULSE_LEVEL_BIT) != 0;
+        uint32_t duration = word & SUBGHZ_PULSE_DURATION_MASK;
+
+        scanner->pulse_log_count++;
+        if (scanner->pulse_log_count % 10000 == 1) {
+            FURI_LOG_D(TAG, "Pulse #%lu: %lu us @ %lu Hz",
+                scanner->pulse_log_count, duration, scanner->current_frequency);
+        }
+
+        // Track pulse activity - but don't set decode_in_progress here
+        // (RF noise was causing permanent "decode in progress" blocking frequency hops)
+        if (duration > 100 && duration < 10000) {
+            scanner->last_pulse_time = furi_get_tick();
+        }
+
+        // Decode in thread context. On a successful decode this synchronously
+        // invokes subghz_decoder_receiver_callback (mutex, RSSI, app callbacks).
+        subghz_receiver_decode(scanner->receiver, level, duration);
     }
-
-    // Feed raw pulse data to the receiver for decoding
-    subghz_receiver_decode(scanner->receiver, level, duration);
 }

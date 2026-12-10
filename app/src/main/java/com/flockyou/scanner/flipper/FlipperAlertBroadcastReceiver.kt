@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.flockyou.data.repository.DetectionRepository
+import com.flockyou.data.repository.EphemeralDetectionRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,10 @@ import javax.inject.Inject
  * Handles:
  * - Dismiss detection (marks as reviewed)
  * - Mark as false positive
+ *
+ * The detection is updated in whichever store holds it: in ephemeral mode Flipper detections
+ * live only in [EphemeralDetectionRepository] (this receiver runs in the same, default,
+ * process as FlipperScannerManager), otherwise in the Room database.
  */
 @AndroidEntryPoint
 class FlipperAlertBroadcastReceiver : BroadcastReceiver() {
@@ -26,12 +31,14 @@ class FlipperAlertBroadcastReceiver : BroadcastReceiver() {
     lateinit var detectionRepository: DetectionRepository
 
     @Inject
-    lateinit var alertManager: FlipperAlertManager
+    lateinit var ephemeralRepository: EphemeralDetectionRepository
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Inject
+    lateinit var alertManager: FlipperAlertManager
 
     companion object {
         private const val TAG = "FlipperAlertReceiver"
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -41,50 +48,62 @@ class FlipperAlertBroadcastReceiver : BroadcastReceiver() {
             return
         }
 
-        when (intent.action) {
-            FlipperAlertManager.ACTION_DISMISS_DETECTION -> {
-                Log.d(TAG, "Dismissing detection: $detectionId")
-                handleDismiss(detectionId)
-            }
-            FlipperAlertManager.ACTION_MARK_FALSE_POSITIVE -> {
-                Log.d(TAG, "Marking detection as false positive: $detectionId")
-                handleMarkFalsePositive(detectionId)
-            }
+        val markFalsePositive = when (intent.action) {
+            FlipperAlertManager.ACTION_DISMISS_DETECTION -> false
+            FlipperAlertManager.ACTION_MARK_FALSE_POSITIVE -> true
             else -> {
                 Log.w(TAG, "Unknown action: ${intent.action}")
+                return
+            }
+        }
+
+        // Keep the process alive until the update is written
+        val pending = goAsync()
+        scope.launch {
+            try {
+                if (markFalsePositive) {
+                    Log.d(TAG, "Marking detection as false positive: $detectionId")
+                    markFalsePositive(detectionId)
+                } else {
+                    Log.d(TAG, "Dismissing detection: $detectionId")
+                    markReviewed(detectionId)
+                }
+                alertManager.dismissNotification(detectionId)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to handle notification action for $detectionId", e)
+            } finally {
+                pending.finish()
             }
         }
     }
 
-    private fun handleDismiss(detectionId: String) {
-        scope.launch {
-            try {
-                // Mark detection as reviewed
-                detectionRepository.markAsReviewed(detectionId)
-
-                // Dismiss the notification
-                alertManager.dismissNotification(detectionId)
-
-                Log.i(TAG, "Detection dismissed: $detectionId")
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to dismiss detection: $detectionId", e)
-            }
+    private suspend fun markReviewed(detectionId: String) {
+        val ephemeral = ephemeralRepository.getDetectionById(detectionId)
+        if (ephemeral != null) {
+            ephemeralRepository.updateDetection(ephemeral.copy(isActive = false))
+        } else {
+            detectionRepository.markAsReviewed(detectionId)
         }
+        Log.i(TAG, "Detection dismissed: $detectionId")
     }
 
-    private fun handleMarkFalsePositive(detectionId: String) {
-        scope.launch {
-            try {
-                // Mark detection as false positive
-                detectionRepository.markAsFalsePositive(detectionId)
-
-                // Dismiss the notification
-                alertManager.dismissNotification(detectionId)
-
-                Log.i(TAG, "Detection marked as false positive: $detectionId")
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to mark detection as false positive: $detectionId", e)
-            }
+    private suspend fun markFalsePositive(detectionId: String) {
+        val ephemeral = ephemeralRepository.getDetectionById(detectionId)
+        if (ephemeral != null) {
+            // Same fields DetectionRepository.markAsFalsePositive writes
+            ephemeralRepository.updateDetection(
+                ephemeral.copy(
+                    fpScore = 1.0f,
+                    fpReason = "User marked as false positive",
+                    fpCategory = "USER_REPORTED",
+                    analyzedAt = System.currentTimeMillis(),
+                    llmAnalyzed = false,
+                    isActive = false
+                )
+            )
+        } else {
+            detectionRepository.markAsFalsePositive(detectionId)
         }
+        Log.i(TAG, "Detection marked as false positive: $detectionId")
     }
 }

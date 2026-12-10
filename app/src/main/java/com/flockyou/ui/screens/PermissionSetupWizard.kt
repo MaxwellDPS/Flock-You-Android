@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.flockyou.R
+import com.flockyou.config.OemFeatureFlags
 
 /**
  * Permission category with associated detection methods
@@ -74,15 +75,27 @@ fun PermissionSetupWizard(
     val context = LocalContext.current
     var currentPage by remember { mutableIntStateOf(0) }
 
+    // Re-read grants on every resume so permissions granted in system settings (or a system
+    // permission dialog) are reflected when the user comes back.
+    val resumeTick by rememberResumeTick()
+    val isGranted: (String) -> Boolean = { permission ->
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    }
+    val foregroundLocationGranted = remember(resumeTick) {
+        isGranted(Manifest.permission.ACCESS_FINE_LOCATION) ||
+            isGranted(Manifest.permission.ACCESS_COARSE_LOCATION)
+    }
+
     // Filter categories to only show those with missing permissions
-    val permissionCategories = remember {
+    val permissionCategories = remember(resumeTick) {
         getPermissionCategories().filter { category ->
-            // Check SDK requirement
-            if (Build.VERSION.SDK_INT < category.minSdk) return@filter false
-            // Check if category has any missing permissions
-            category.permissions.any { permission ->
-                ContextCompat.checkSelfPermission(context, permission) != PackageManager.PERMISSION_GRANTED
-            }
+            shouldShowPermissionCategory(
+                categoryId = category.id,
+                minSdk = category.minSdk,
+                sdkInt = Build.VERSION.SDK_INT,
+                ultrasonicEnabled = OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED,
+                granted = isPermissionCategoryGranted(category.id, category.permissions, isGranted)
+            )
         }
     }
 
@@ -93,6 +106,11 @@ fun PermissionSetupWizard(
     // The final page is only left via its buttons, so a swipe never skips the grant step.
     val lastPage = totalPages - 1
     var dragTotal by remember { mutableFloatStateOf(0f) }
+
+    // Pages can disappear when a permission is granted while the wizard is open.
+    LaunchedEffect(lastPage) {
+        if (currentPage > lastPage) currentPage = lastPage
+    }
 
     Column(
         modifier = modifier
@@ -169,6 +187,8 @@ fun PermissionSetupWizard(
                     category = category,
                     pageNumber = currentPage,
                     totalPages = permissionCategories.size,
+                    foregroundLocationGranted = foregroundLocationGranted,
+                    onRequestBackgroundLocation = onRequestBackgroundLocation,
                     onNext = { currentPage++ },
                     onPrevious = { currentPage-- }
                 )
@@ -301,10 +321,12 @@ private fun PermissionCategoryPage(
     category: PermissionCategory,
     pageNumber: Int,
     totalPages: Int,
+    foregroundLocationGranted: Boolean,
+    onRequestBackgroundLocation: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit
 ) {
-    var expandedMethod by remember { mutableStateOf<String?>(null) }
+    var expandedMethod by remember(category.id) { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier.fillMaxSize()
@@ -365,6 +387,15 @@ private fun PermissionCategoryPage(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(vertical = 16.dp)
         ) {
+            if (category.id == PermissionCategoryIds.BACKGROUND_LOCATION) {
+                item {
+                    BackgroundLocationRequestCard(
+                        foregroundLocationGranted = foregroundLocationGranted,
+                        onRequest = onRequestBackgroundLocation
+                    )
+                }
+            }
+
             item {
                 Text(
                     text = "Detection Methods Enabled:",
@@ -403,6 +434,49 @@ private fun PermissionCategoryPage(
                 Text("Next")
                 Spacer(modifier = Modifier.width(8.dp))
                 Icon(Icons.Filled.ArrowForward, contentDescription = null)
+            }
+        }
+    }
+}
+
+/**
+ * Optional step that asks for "Allow all the time". Android 11+ only accepts the background
+ * request on its own, after foreground location has been granted, so the button waits for that.
+ */
+@Composable
+private fun BackgroundLocationRequestCard(
+    foregroundLocationGranted: Boolean,
+    onRequest: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        )
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Lets scanning continue while the app is in the background. " +
+                    "Choose \"Allow all the time\" on the next screen.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+            if (!foregroundLocationGranted) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Grant location access first. You will also be asked for this " +
+                        "after granting the other permissions.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Button(
+                onClick = onRequest,
+                enabled = foregroundLocationGranted,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Allow Background Location")
             }
         }
     }
@@ -737,10 +811,11 @@ private fun getPermissionCategories(): List<PermissionCategory> = listOf(
         id = "location",
         title = "Location Access",
         icon = Icons.Default.LocationOn,
+        // Granted with fine OR coarse (see isPermissionCategoryGranted). Background location is
+        // the separate optional step below.
         permissions = listOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION,
-            Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            Manifest.permission.ACCESS_COARSE_LOCATION
         ),
         detectionMethods = listOf(
             DetectionMethodInfo(
@@ -805,6 +880,36 @@ private fun getPermissionCategories(): List<PermissionCategory> = listOf(
                     "Time gaps between sightings",
                     "Distance traveled between sightings",
                     "Location clustering analysis"
+                )
+            )
+        )
+    ),
+
+    // Background location (Android 10+): optional, requested on its own after foreground location
+    PermissionCategory(
+        id = PermissionCategoryIds.BACKGROUND_LOCATION,
+        title = "Background Location",
+        icon = Icons.Default.MyLocation,
+        permissions = if (Build.VERSION.SDK_INT >= BACKGROUND_LOCATION_MIN_SDK) {
+            listOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        } else {
+            emptyList()
+        },
+        minSdk = BACKGROUND_LOCATION_MIN_SDK,
+        isRequired = false,
+        detectionMethods = listOf(
+            DetectionMethodInfo(
+                name = "Background Scanning",
+                description = "Keeps WiFi, Bluetooth and location-based detection running while the screen is off or another app is open",
+                devicesDetected = listOf(
+                    "Trackers following you while the phone is in your pocket",
+                    "Surveillance devices passed while driving or walking"
+                ),
+                historyInfo = "Detections made in the background are stored with their location like any other detection.",
+                nearbyInfo = "Without it, scanning results can stop updating when the app is not on screen.",
+                evidenceCollected = listOf(
+                    "Same evidence as foreground scanning",
+                    "GPS location of background detections"
                 )
             )
         )

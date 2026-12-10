@@ -61,7 +61,6 @@
 
 #define MANUFACTURER_APPLE      0x004C
 #define MANUFACTURER_SAMSUNG    0x0075
-#define MANUFACTURER_TILE       0x00E0
 #define MANUFACTURER_MICROSOFT  0x0006
 #define MANUFACTURER_GOOGLE     0x00E0
 
@@ -71,7 +70,35 @@
 #define APPLE_TYPE_AIRPLAY      0x09
 #define APPLE_TYPE_AIRTAG       0x12
 #define APPLE_TYPE_NEARBY       0x10
+#define APPLE_TYPE_NEARBY_ACTION 0x0F  // Setup / pairing popups (used by popup spam)
 #define APPLE_TYPE_FINDMY       0x12
+
+// Microsoft Beacon ID for Swift Pair (CDP beacons from every Windows PC use 0x01)
+#define MICROSOFT_BEACON_SWIFT_PAIR 0x03
+
+// 16-bit service data UUIDs
+#define SERVICE_DATA_SMARTTAG   0xFD5A  // Samsung SmartThings Find (SmartTag)
+#define SERVICE_DATA_TILE       0xFEED  // Tile
+#define SERVICE_DATA_FASTPAIR   0xFE2C  // Google Fast Pair
+
+// ============================================================================
+// Popup Spam Rate Detection
+// ============================================================================
+// A single popup advertisement is normal (real AirPods, Fast Pair headsets,
+// Swift Pair mice). Popup spam (e.g. Flipper "BLE spam") sends them from a new
+// random address every few tens of ms. Flag spam only when many distinct
+// addresses send the same popup category within a short window.
+
+#define BLE_SPAM_WINDOW_MS      10000
+#define BLE_SPAM_NEW_ADDR_THRESHOLD 20
+#define BLE_SPAM_RECENT_ADDRS   8
+
+typedef struct {
+    uint32_t window_start;
+    uint16_t new_addr_count;
+    uint8_t recent[BLE_SPAM_RECENT_ADDRS][6];
+    uint8_t recent_head;
+} BleSpamWindow;
 
 // ============================================================================
 // Device History for Following Detection
@@ -131,6 +158,9 @@ struct BleScanner {
     // Device history for following detection (when external data available)
     DeviceHistoryEntry device_history[MAX_DEVICE_HISTORY];
     uint8_t history_count;
+
+    // Popup spam rate windows, indexed by BleSpamType
+    BleSpamWindow spam_window[BleSpamDenialOfService + 1];
 
     // Scan results buffer (filled by external hardware via process_advertisement)
     BleDeviceExtended scan_results[32];

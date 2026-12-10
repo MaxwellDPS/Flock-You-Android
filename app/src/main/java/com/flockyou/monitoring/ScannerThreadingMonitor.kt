@@ -27,6 +27,11 @@ import javax.inject.Singleton
  * - Error rates and failure patterns
  * - Memory and CPU usage approximations
  * - IPC message latency
+ *
+ * Note: no scanner currently calls [recordExecutionStart] / [recordExecutionEnd] or
+ * [registerJob], so the per-scanner execution, throughput, error-rate and stall figures stay
+ * at their initial values and do not reflect the real scanners. Only the process-level
+ * figures (memory, thread count) are live.
  */
 @Singleton
 class ScannerThreadingMonitor @Inject constructor() {
@@ -35,6 +40,9 @@ class ScannerThreadingMonitor @Inject constructor() {
         private const val TAG = "ThreadingMonitor"
         private const val METRICS_WINDOW_MS = 60_000L // 1 minute rolling window
         private const val SNAPSHOT_INTERVAL_MS = 1_000L // Update every second
+        // The process thread count is refreshed far less often than the snapshot: it used to
+        // walk every thread's stack (Thread.getAllStackTraces) once a second all session.
+        private const val THREAD_COUNT_REFRESH_MS = 30_000L
         private const val MAX_EXECUTION_HISTORY = 100
         private const val MAX_ERROR_HISTORY = 50
 
@@ -436,12 +444,31 @@ class ScannerThreadingMonitor @Inject constructor() {
         )
     }
 
+    @Volatile private var cachedThreadCount = -1
+    @Volatile private var threadCountSampledAt = 0L
+
     private fun getProcessThreadCount(): Int {
-        return try {
+        val now = System.currentTimeMillis()
+        if (cachedThreadCount >= 0 && now - threadCountSampledAt < THREAD_COUNT_REFRESH_MS) {
+            return cachedThreadCount
+        }
+        cachedThreadCount = readProcThreadCount() ?: try {
             Thread.getAllStackTraces().size
         } catch (e: Exception) {
             -1
         }
+        threadCountSampledAt = now
+        return cachedThreadCount
+    }
+
+    /** "Threads:" from /proc/self/status: the kernel's count, no stack walking. */
+    private fun readProcThreadCount(): Int? = try {
+        java.io.File("/proc/self/status").useLines { lines ->
+            lines.firstOrNull { it.startsWith("Threads:") }
+                ?.substringAfter("Threads:")?.trim()?.toIntOrNull()
+        }
+    } catch (e: Exception) {
+        null
     }
 
     /**

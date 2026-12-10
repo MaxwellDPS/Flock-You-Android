@@ -31,7 +31,7 @@ object DescriptionGenerator {
 
         // Determine false positive likelihood
         val fpLikelihood = falsePositiveResult?.likelihood ?: estimateFalsePositiveLikelihood(detection, enrichedData)
-        val isMostLikelyBenign = fpLikelihood > 50
+        val isMostLikelyBenign = isBenignVerdictAllowed(detection) && fpLikelihood > 50
 
         // Generate headline based on severity and FP likelihood
         val headline = generateHeadline(detection, isMostLikelyBenign)
@@ -242,10 +242,8 @@ object DescriptionGenerator {
             indicators.add("Pattern match: $it")
         }
 
-        // Add signal-based indicators
-        if (detection.rssi > -50) {
-            indicators.add("Very strong signal (${detection.rssi} dBm) indicates close proximity")
-        }
+        // Add signal-based indicators (only where rssi really is RF signal strength)
+        SignalLabels.proximityIndicator(detection)?.let { indicators.add(it) }
 
         // Add enriched data indicators
         when (enrichedData) {
@@ -608,36 +606,48 @@ object DescriptionGenerator {
         val monitoringRec: String
         val docSuggestion: String?
 
+        // The first step depends on the kind of device (see ThreatAdvice), not only on
+        // the threat level: leaving does nothing against a tracker travelling with you,
+        // and "communications monitored" is wrong for a camera.
+        val advice = ThreatAdvice.primaryAdvice(detection.deviceType, detection.detectionMethod, threatLevel)
+        val isTrackerAdvice =
+            ThreatAdvice.effectiveCategory(detection.deviceType, detection.detectionMethod) ==
+                ThreatAdvice.Category.TRACKER
+        immediateAction = advice?.let {
+            PromptTemplates.ActionItem(
+                action = it.action,
+                urgency = if (threatLevel == ThreatLevel.CRITICAL) {
+                    PromptTemplates.ActionUrgency.IMMEDIATE
+                } else {
+                    PromptTemplates.ActionUrgency.SOON
+                },
+                reason = it.reason
+            )
+        }
+
         when (threatLevel) {
             ThreatLevel.CRITICAL -> {
-                immediateAction = PromptTemplates.ActionItem(
-                    action = when (detection.deviceType) {
-                        DeviceType.STINGRAY_IMSI -> "Enable airplane mode or use a Faraday bag NOW"
-                        DeviceType.GNSS_SPOOFER -> "DO NOT rely on GPS navigation - verify your location visually"
-                        else -> "Consider leaving this area if safety allows"
-                    },
-                    urgency = PromptTemplates.ActionUrgency.IMMEDIATE,
-                    reason = "Active surveillance device detected with high confidence"
-                )
-                monitoringRec = "High alert - check back frequently for changes"
+                monitoringRec = if (isTrackerAdvice) {
+                    "Watch for this tracker at other places you go"
+                } else {
+                    "High alert - check back frequently for changes"
+                }
                 docSuggestion = "Screenshot this detection with timestamp for documentation"
             }
             ThreatLevel.HIGH -> {
-                immediateAction = PromptTemplates.ActionItem(
-                    action = "Use encrypted communications (Signal, WhatsApp) only",
-                    urgency = PromptTemplates.ActionUrgency.SOON,
-                    reason = "Your communications may be monitored"
-                )
-                monitoringRec = "Monitor for recurring detections in this area"
-                docSuggestion = "Note this location as a surveillance hotspot"
+                if (isTrackerAdvice) {
+                    monitoringRec = "Watch for this tracker at other places you go"
+                    docSuggestion = "Screenshot detections with timestamps; the record helps if you report it"
+                } else {
+                    monitoringRec = "Monitor for recurring detections in this area"
+                    docSuggestion = "Note this location as a surveillance hotspot"
+                }
             }
             ThreatLevel.MEDIUM -> {
-                immediateAction = null
                 monitoringRec = "Check this area periodically for changes"
                 docSuggestion = "Optional: log this detection in your privacy journal"
             }
             else -> {
-                immediateAction = null
                 monitoringRec = "Standard monitoring - no special action needed"
                 docSuggestion = null
             }
@@ -713,7 +723,7 @@ object DescriptionGenerator {
         details.appendLine("Device Type: ${detection.deviceType.name}")
         details.appendLine("Protocol: ${detection.protocol.displayName}")
         details.appendLine("Detection Method: ${detection.detectionMethod.name}")
-        details.appendLine("RSSI: ${detection.rssi} dBm")
+        details.appendLine("Signal: ${SignalLabels.value(detection)}")
         details.appendLine("Threat Score: ${detection.threatScore}/100")
         detection.macAddress?.let { details.appendLine("MAC: $it") }
         detection.manufacturer?.let { details.appendLine("Manufacturer OUI: $it") }
@@ -778,6 +788,16 @@ object DescriptionGenerator {
         return details.toString()
     }
 
+    /**
+     * Whether the rule-based text may call this detection a likely false alarm. Never for
+     * HIGH/CRITICAL detections or for a device that has been following the user: the
+     * false-positive estimate is still shown, but the "No Action Needed" verdict is not.
+     */
+    internal fun isBenignVerdictAllowed(detection: Detection): Boolean =
+        detection.threatLevel != ThreatLevel.HIGH &&
+            detection.threatLevel != ThreatLevel.CRITICAL &&
+            !ThreatAdvice.isFollowingMethod(detection.detectionMethod)
+
     internal fun estimateFalsePositiveLikelihood(
         detection: Detection,
         enrichedData: EnrichedDetectorData?
@@ -799,9 +819,8 @@ object DescriptionGenerator {
             DeviceType.RING_DOORBELL, DeviceType.NEST_CAMERA, DeviceType.WYZE_CAMERA,
             DeviceType.ARLO_CAMERA, DeviceType.EUFY_CAMERA, DeviceType.BLINK_CAMERA -> 80
 
-            // Trackers - medium FP if weak signal
-            DeviceType.AIRTAG, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG ->
-                if (detection.rssi < -70) 60 else 20
+            // Trackers: a weak signal is not a benign sign (a tag in a bag or car reads weak)
+            DeviceType.AIRTAG, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG -> 20
 
             // Infrastructure - high FP
             DeviceType.BLUETOOTH_BEACON, DeviceType.RETAIL_TRACKER -> 75

@@ -1,6 +1,8 @@
 package com.flockyou.ui
 
 import android.content.Context
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.cash.turbine.test
@@ -9,7 +11,13 @@ import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.flipper.FlipperScannerManager
 import com.flockyou.service.ScanningServiceConnection
+import com.flockyou.MainActivity
 import com.flockyou.ui.screens.MainViewModel
+import com.flockyou.ui.screens.addDeviceTypeFilter
+import com.flockyou.ui.screens.clearFilters
+import com.flockyou.ui.screens.getFilteredDetections
+import com.flockyou.ui.screens.setFilterMatchAll
+import com.flockyou.ui.screens.setThreatFilter
 import com.flockyou.utils.TestDataFactory
 import com.flockyou.utils.TestHelpers
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -62,8 +70,10 @@ class StateUpdateIntegrationTest {
     @Inject
     lateinit var flipperScannerManager: FlipperScannerManager
 
-    @Inject
-    lateinit var viewModel: MainViewModel
+    // @HiltViewModel classes cannot be field-injected; obtain the real instance from a
+    // Hilt activity's ViewModelStore instead (see setup()).
+    private lateinit var viewModel: MainViewModel
+    private lateinit var activityScenario: ActivityScenario<MainActivity>
 
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val testDispatcher = StandardTestDispatcher()
@@ -76,10 +86,15 @@ class StateUpdateIntegrationTest {
         runBlocking {
             detectionRepository.deleteAllDetections()
         }
+        activityScenario = ActivityScenario.launch(MainActivity::class.java)
+        activityScenario.onActivity { activity ->
+            viewModel = ViewModelProvider(activity)[MainViewModel::class.java]
+        }
     }
 
     @After
     fun cleanup() {
+        if (::activityScenario.isInitialized) activityScenario.close()
         runBlocking {
             detectionRepository.deleteAllDetections()
         }
@@ -213,8 +228,8 @@ class StateUpdateIntegrationTest {
                 isScanning = true,
                 detectionCount = 5,
                 scanStatus = "Active",
-                bleStatus = "Scanning",
-                wifiStatus = "Scanning",
+                bleStatus = "Active",
+                wifiStatus = "Active",
                 locationStatus = "Available",
                 cellularStatus = "Idle",
                 satelliteStatus = "Idle"
@@ -227,8 +242,8 @@ class StateUpdateIntegrationTest {
 
             assertTrue("Should be scanning", updatedState.isScanning)
             assertEquals("Scan status should be Active", com.flockyou.service.ScanStatus.Active, updatedState.scanStatus)
-            assertEquals("BLE status should be Scanning", com.flockyou.service.SubsystemStatus.Scanning, updatedState.bleStatus)
-            assertEquals("WiFi status should be Scanning", com.flockyou.service.SubsystemStatus.Scanning, updatedState.wifiStatus)
+            assertEquals("BLE status should be Active", com.flockyou.service.SubsystemStatus.Active, updatedState.bleStatus)
+            assertEquals("WiFi status should be Active", com.flockyou.service.SubsystemStatus.Active, updatedState.wifiStatus)
         }
     }
 

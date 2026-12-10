@@ -24,9 +24,21 @@ data class BroadcastSettings(
     val broadcastOnUltrasonic: Boolean = true,
     val broadcastOnGnssAnomaly: Boolean = true,
     val includeLocation: Boolean = false,
-    val minThreatLevel: String = "LOW" // LOW, MEDIUM, HIGH, CRITICAL
+    val minThreatLevel: String = "LOW", // LOW, MEDIUM, HIGH, CRITICAL
+    // Package name of the one app that may receive the broadcasts (e.g. Tasker). Empty means
+    // implicit broadcasts that ANY installed app can receive (the historical behaviour).
+    val targetPackage: String = ""
 ) {
+    /** The receiver package to set on every broadcast, or null for an implicit broadcast. */
+    val targetPackageOrNull: String?
+        get() = targetPackage.trim().takeIf { it.isNotEmpty() && isValidPackageName(it) }
+
     companion object {
+        private val PACKAGE_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
+
+        /** Java/Android package name syntax (at least two segments). */
+        fun isValidPackageName(name: String): Boolean = name.length <= 255 && PACKAGE_NAME.matches(name)
+
         // Broadcast action constants
         const val ACTION_DETECTION = "com.flockyou.DETECTION"
         const val ACTION_CELLULAR_ANOMALY = "com.flockyou.CELLULAR_ANOMALY"
@@ -72,6 +84,7 @@ class BroadcastSettingsRepository @Inject constructor(
         val BROADCAST_ON_GNSS = booleanPreferencesKey("broadcast_on_gnss_anomaly")
         val INCLUDE_LOCATION = booleanPreferencesKey("broadcast_include_location")
         val MIN_THREAT_LEVEL = stringPreferencesKey("broadcast_min_threat_level")
+        val TARGET_PACKAGE = stringPreferencesKey("broadcast_target_package")
     }
 
     val settings: Flow<BroadcastSettings> = context.dataStore.data.map { preferences ->
@@ -85,7 +98,8 @@ class BroadcastSettingsRepository @Inject constructor(
             broadcastOnUltrasonic = preferences[PreferencesKeys.BROADCAST_ON_ULTRASONIC] ?: true,
             broadcastOnGnssAnomaly = preferences[PreferencesKeys.BROADCAST_ON_GNSS] ?: true,
             includeLocation = preferences[PreferencesKeys.INCLUDE_LOCATION] ?: false,
-            minThreatLevel = preferences[PreferencesKeys.MIN_THREAT_LEVEL] ?: "LOW"
+            minThreatLevel = preferences[PreferencesKeys.MIN_THREAT_LEVEL] ?: "LOW",
+            targetPackage = preferences[PreferencesKeys.TARGET_PACKAGE] ?: ""
         )
     }
 
@@ -147,5 +161,18 @@ class BroadcastSettingsRepository @Inject constructor(
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.MIN_THREAT_LEVEL] = level
         }
+    }
+
+    /**
+     * Restrict broadcasts to one receiving app. Blank clears the restriction.
+     * @return false (nothing stored) when [packageName] is not a valid package name
+     */
+    suspend fun setTargetPackage(packageName: String): Boolean {
+        val trimmed = packageName.trim()
+        if (trimmed.isNotEmpty() && !BroadcastSettings.isValidPackageName(trimmed)) return false
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.TARGET_PACKAGE] = trimmed
+        }
+        return true
     }
 }

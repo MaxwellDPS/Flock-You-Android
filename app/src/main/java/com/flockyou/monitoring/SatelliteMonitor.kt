@@ -58,8 +58,13 @@ import java.time.Duration
  * - Generic 3GPP NTN: SatelliteConnectionType.GENERIC_NTN
  *   For known carriers (AT&T/AST SpaceMobile) on NTN-indicator PLMNs
  *
- * Legitimate services still trigger SATELLITE_SWITCHOVER (INFO) on every connection
- * to inform the user. Higher-severity anomalies (UNEXPECTED_SATELLITE, FORCED_HANDOFF,
+ * UNKNOWN_SATELLITE_NETWORK is raised only for a session known solely by a generic
+ * operator-name token with no identifiable provider. A session the platform confirms
+ * (explicit NTN registration flag or SatelliteManager modem link) is not flagged just
+ * because its provider cannot be named.
+ *
+ * Legitimate services still emit SATELLITE_SWITCHOVER (INFO) on every connection
+ * for the monitor's own history (the detection handler does not store it). Higher-severity anomalies (UNEXPECTED_SATELLITE, FORCED_HANDOFF,
  * etc.) fire only when contextual indicators suggest the connection is abnormal for
  * the environment (e.g., good terrestrial signal available, urban area, rapid switching).
  *
@@ -110,8 +115,6 @@ class SatelliteMonitor(
     companion object {
         private const val TAG = "SatelliteMonitor"
 
-        // Pre-API-35 fallback: NTN keywords as field *values* (after '='), not field names.
-        private val NTN_VALUE_PATTERN = Regex("=\\s*(NTN|NON[_-]TERRESTRIAL|SATELLITE)\\b")
         
         // T-Mobile Starlink Network Identifiers (launched July 2025)
         val STARLINK_NETWORK_NAMES = setOf(
@@ -1448,14 +1451,23 @@ class SatelliteMonitor(
         }
     }
 
+    /** Set once isNonTerrestrialNetwork() is found missing, so the lookup is not retried. */
+    @Volatile
+    private var nonTerrestrialAccessorMissing = false
+
     /**
-     * NetworkRegistrationInfo.isNonTerrestrialNetwork() (API 35). Called reflectively because
-     * compileSdk is 34. Returns null below API 35 or if the call fails.
+     * NetworkRegistrationInfo.isNonTerrestrialNetwork() (public in API 35; present on some
+     * API 34 builds that shipped the satellite stack). Called reflectively because compileSdk
+     * is 34. Returns null below API 34, when the accessor is absent, or if the call fails.
      */
     private fun nonTerrestrialFlag(regInfo: NetworkRegistrationInfo): Boolean? {
-        if (Build.VERSION.SDK_INT < 35) return null
+        if (Build.VERSION.SDK_INT < 34 || nonTerrestrialAccessorMissing) return null
         return try {
             regInfo.javaClass.getMethod("isNonTerrestrialNetwork").invoke(regInfo) as? Boolean
+        } catch (e: NoSuchMethodException) {
+            nonTerrestrialAccessorMissing = true
+            Log.d(TAG, "isNonTerrestrialNetwork() not present on this build")
+            null
         } catch (e: Exception) {
             Log.w(TAG, "isNonTerrestrialNetwork() unavailable: ${e.message}")
             null
@@ -1466,7 +1478,8 @@ class SatelliteMonitor(
      * Check network registration for satellite indicators.
      *
      * @return true if the registration is NTN, false if the platform explicitly reports it as
-     *   terrestrial (API 35+), null if not registered or unknown (older API without a match).
+     *   terrestrial (accessor available), null if not registered or unknown (no accessor and
+     *   no match in the string form).
      */
     @RequiresApi(Build.VERSION_CODES.R)
     private fun checkNetworkRegistrationForSatellite(regInfo: NetworkRegistrationInfo): Boolean? {
@@ -1488,9 +1501,9 @@ class SatelliteMonitor(
             return explicitFlag
         }
 
-        // pre-35: match values, never field names
-        val regInfoStr = regInfo.toString().uppercase()
-        if (NTN_VALUE_PATTERN.containsMatchIn(regInfoStr)) {
+        // No accessor: match values (including "isNonTerrestrialNetwork=true"), never field names
+        val regInfoStr = regInfo.toString()
+        if (SatelliteClassification.regInfoStringIndicatesNtn(regInfoStr)) {
             Log.i(TAG, "NTN detected in NetworkRegistrationInfo: $regInfoStr")
             return true
         }
@@ -1583,16 +1596,25 @@ class SatelliteMonitor(
             ))
         }
         
-        // Anomaly 2: Unknown satellite network
-        if (state.provider == SatelliteProvider.UNKNOWN && state.networkName != null) {
+        // Anomaly 2: Unknown satellite network. Only for a connection known solely by its
+        // name: a platform-confirmed session (explicit NTN flag or modem-reported link) is the
+        // handset's own satellite feature even when we cannot name the provider (e.g. a
+        // carrier roaming NTN session showing the carrier's name), and a blank name claims
+        // nothing.
+        val platformConfirmed = lastRegInfoNtn == true || modemReportsSatelliteLink == true
+        if (SatelliteClassification.shouldFlagUnknownSatelliteNetwork(
+                state.provider, state.networkName, platformConfirmed
+            )) {
             _anomalies.emit(SatelliteAnomaly(
                 type = SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK,
                 severity = AnomalySeverity.HIGH,
                 description = "Connected to unrecognized satellite network: ${state.networkName}",
-                technicalDetails = mapOf(
-                    "networkName" to state.networkName,
-                    "radioTechnology" to state.radioTechnology
-                ),
+                technicalDetails = buildMap<String, Any> {
+                    put("networkName", state.networkName.orEmpty())
+                    put("radioTechnology", state.radioTechnology)
+                    put(SatelliteAnomalyKeys.PLATFORM_CONFIRMED, false)
+                    state.nrarfcn?.let { put(SatelliteAnomalyKeys.NRARFCN, it) }
+                },
                 recommendations = listOf(
                     "Unknown satellite networks could be spoofed",
                     "Legitimate satellites should identify as known providers",
@@ -1937,7 +1959,8 @@ class SatelliteMonitor(
                 severity = severity,
                 description = "Network timing (${measuredRtt}ms) inconsistent with claimed ${claimedProvider.name} orbit",
                 technicalDetails = mapOf(
-                    "measured_rtt_ms" to measuredRtt,
+                    SatelliteAnomalyKeys.MEASURED_RTT_MS to measuredRtt,
+                    SatelliteAnomalyKeys.ESTIMATED_ORBIT_TYPE to estimatedOrbit.name,
                     "estimated_orbit" to estimatedOrbit.displayName,
                     "expected_orbit" to expectedOrbit.displayName,
                     "provider" to claimedProvider.name
@@ -1965,7 +1988,7 @@ class SatelliteMonitor(
             severity = AnomalySeverity.MEDIUM,
             description = "Connected satellite network using non-NTN frequency band (ARFCN: $nrarfcn)",
             technicalDetails = mapOf(
-                "nrarfcn" to nrarfcn,
+                SatelliteAnomalyKeys.NRARFCN to nrarfcn,
                 "expected_l_band_range" to "${NTNBands.NRARFCN_NTN_L_BAND_LOW}-${NTNBands.NRARFCN_NTN_L_BAND_HIGH}",
                 "expected_s_band_range" to "${NTNBands.NRARFCN_NTN_S_BAND_LOW}-${NTNBands.NRARFCN_NTN_S_BAND_HIGH}",
                 "expected_n254_range" to "${NTNBands.NRARFCN_NTN_N254_LOW}-${NTNBands.NRARFCN_NTN_N254_HIGH}"
@@ -2055,7 +2078,7 @@ class SatelliteMonitor(
      */
     @SuppressLint("MissingPermission")
     private fun initializeSatelliteManagerCallbacks(satelliteManager: Any, managerClass: Class<*>) {
-        val executor = context.mainExecutor
+        val executor = androidx.core.content.ContextCompat.getMainExecutor(context)
 
         // Try to call requestIsEnabled to check if satellite is enabled
         tryQuerySatelliteEnabled(satelliteManager, managerClass, executor)

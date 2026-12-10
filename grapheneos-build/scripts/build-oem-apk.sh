@@ -21,7 +21,14 @@ fi
 # Source is mounted read-only, so copy to a writable location
 echo "Copying source to build directory..."
 rm -rf "${BUILD_DIR}"
-cp -a "${FLOCKYOU_SRC}" "${BUILD_DIR}"
+mkdir -p "${BUILD_DIR}"
+# Do not copy the host's build outputs or machine-local files: a stale APK or allowlist from
+# a host build must never be picked up instead of the fresh output, and local.properties
+# (host SDK path, possibly secrets) does not belong in the container.
+tar -C "${FLOCKYOU_SRC}" \
+    --exclude=./app/build --exclude=./build --exclude=./.gradle \
+    --exclude=./local.properties --exclude=./keystore.properties \
+    -cf - . | tar -C "${BUILD_DIR}" -xf -
 
 cd "${BUILD_DIR}"
 
@@ -57,7 +64,12 @@ fi
 # Build the OEM flavor only. `assembleRelease` would build every flavor, and the
 # sideload/system APKs must never be the one embedded in the ROM.
 echo "Building OEM release APK..."
-./gradlew assembleOemRelease \
+GRADLE_EXTRA_ARGS=()
+if [ -n "${OEM_PACKAGE_NAME:-}" ]; then
+    GRADLE_EXTRA_ARGS+=("-POEM_PACKAGE_NAME=${OEM_PACKAGE_NAME}")
+fi
+./gradlew assembleOemRelease generateOemSystemFiles \
+    "${GRADLE_EXTRA_ARGS[@]+"${GRADLE_EXTRA_ARGS[@]}"}" \
     -Porg.gradle.parallel=true \
     -Porg.gradle.workers.max=32 \
     -Porg.gradle.caching=true \
@@ -65,16 +77,16 @@ echo "Building OEM release APK..."
     --stacktrace
 
 # Find and copy the APK. With product flavors the output is
-# app/build/outputs/apk/<flavor>/<buildType>/, and with no signingConfig the file is
-# app-oem-release-unsigned.apk (the ROM build signs it with the platform key).
+# app/build/outputs/apk/<flavor>/<buildType>/. The oem flavor has no Gradle signingConfig, so
+# the file is app-oem-release-unsigned.apk (the ROM build signs it with the platform key).
+# The build dir starts without app/build, so whatever is here was produced by this build.
 APK_DIR="app/build/outputs/apk/oem/release"
 APK_PATH=""
-for candidate in "${APK_DIR}"/*-release.apk "${APK_DIR}"/*-release-unsigned.apk "${APK_DIR}"/*.apk; do
-    if [ -f "${candidate}" ]; then
-        APK_PATH="${candidate}"
-        break
-    fi
-done
+if [ -f "${APK_DIR}/app-oem-release-unsigned.apk" ]; then
+    APK_PATH="${APK_DIR}/app-oem-release-unsigned.apk"
+elif [ -f "${APK_DIR}/app-oem-release.apk" ]; then
+    APK_PATH="${APK_DIR}/app-oem-release.apk"
+fi
 
 if [ -z "${APK_PATH}" ]; then
     echo "ERROR: APK not found after build"
@@ -88,12 +100,24 @@ cp "${APK_PATH}" "${OUTPUT_DIR}/flock-you.apk"
 
 # Ship the integration files next to the APK so oem-setup.sh uses the same
 # allowlist / default grants / sysconfig the app repo maintains (single source of truth).
+# Use the files generateOemSystemFiles rendered for the package name this APK was built
+# with; the static system/*.xml name com.flockyou and are wrong for a custom OEM_PACKAGE_NAME.
+GEN_DIR="app/build/generated/oem"
+shopt -s nullglob
+privapp=("${GEN_DIR}"/privapp-permissions-*.xml)
+defperms=("${GEN_DIR}"/default-permissions-*.xml)
+sysconfig=("${GEN_DIR}"/sysconfig-*.xml)
+shopt -u nullglob
+if [ "${#privapp[@]}" -ne 1 ] || [ "${#defperms[@]}" -ne 1 ] || [ "${#sysconfig[@]}" -ne 1 ]; then
+    echo "ERROR: expected exactly one generated privapp/default-permissions/sysconfig XML in ${GEN_DIR}"
+    ls -la "${GEN_DIR}" 2>/dev/null || true
+    exit 1
+fi
 mkdir -p "${OUTPUT_DIR}/flockyou-system"
-cp system/Android.bp \
-   system/privapp-permissions-flockyou.xml \
-   system/default-permissions-flockyou.xml \
-   system/sysconfig-flockyou.xml \
-   "${OUTPUT_DIR}/flockyou-system/"
+cp system/Android.bp "${OUTPUT_DIR}/flockyou-system/"
+cp "${privapp[0]}" "${OUTPUT_DIR}/flockyou-system/privapp-permissions-flockyou.xml"
+cp "${defperms[0]}" "${OUTPUT_DIR}/flockyou-system/default-permissions-flockyou.xml"
+cp "${sysconfig[0]}" "${OUTPUT_DIR}/flockyou-system/sysconfig-flockyou.xml"
 mkdir -p "${OUTPUT_DIR}/flockyou-system/sepolicy"
 cp oem/sepolicy/*.te "${OUTPUT_DIR}/flockyou-system/sepolicy/" 2>/dev/null || true
 

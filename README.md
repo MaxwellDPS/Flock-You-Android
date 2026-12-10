@@ -392,7 +392,7 @@ We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guid
 
 ### Development Setup
 
-1. Android Studio Hedgehog (2023.1.1) or newer
+1. Android Studio Ladybug (2024.2.1) or newer (AGP 8.7.3, Gradle 8.10.2 via the wrapper)
 2. JDK 17
 3. Android SDK 34
 

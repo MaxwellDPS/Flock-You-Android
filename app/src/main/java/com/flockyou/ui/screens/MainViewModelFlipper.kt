@@ -1,17 +1,133 @@
 package com.flockyou.ui.screens
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewModelScope
+import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.FlipperViewMode
 import com.flockyou.scanner.flipper.FlipperConnectionPreference
 import com.flockyou.scanner.flipper.FlipperConnectionState
+import com.flockyou.scanner.flipper.FlipperSettings
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+// ========== Flipper startup (auto-connect + onboarding bookkeeping) ==========
+
+/** Transport the startup auto-connect may try. */
+internal enum class FlipperAutoConnectTransport { USB, BLUETOOTH }
+
+/**
+ * Which transports the startup auto-connect should try, in order.
+ *
+ * Each transport is tried only if its own "Auto-connect" switch is on and the
+ * preferred-connection setting does not exclude it; Bluetooth also needs a saved
+ * device address and the runtime Bluetooth permission. The preferred transport
+ * goes first.
+ */
+internal fun planFlipperAutoConnect(
+    settings: FlipperSettings,
+    hasBluetoothPermission: Boolean
+): List<FlipperAutoConnectTransport> {
+    val pref = settings.preferredConnection
+    val usb = settings.autoConnectUsb && pref != FlipperConnectionPreference.BLUETOOTH_ONLY
+    val bluetooth = settings.autoConnectBluetooth &&
+        pref != FlipperConnectionPreference.USB_ONLY &&
+        !settings.savedBluetoothAddress.isNullOrBlank() &&
+        hasBluetoothPermission
+    val bluetoothFirst = pref == FlipperConnectionPreference.BLUETOOTH_PREFERRED ||
+        pref == FlipperConnectionPreference.BLUETOOTH_ONLY
+    val ordered = if (bluetoothFirst) {
+        listOf(FlipperAutoConnectTransport.BLUETOOTH to bluetooth, FlipperAutoConnectTransport.USB to usb)
+    } else {
+        listOf(FlipperAutoConnectTransport.USB to usb, FlipperAutoConnectTransport.BLUETOOTH to bluetooth)
+    }
+    return ordered.filter { it.second }.map { it.first }
+}
+
+/** Startup auto-connect runs once per process, not once per ViewModel instance. */
+private val flipperAutoConnectAttempted = AtomicBoolean(false)
+
+/**
+ * Called once from [MainViewModel]'s init: records the first successful
+ * connection for onboarding, and performs the one-time startup auto-connect
+ * that the "Auto-connect USB / Bluetooth" switches control.
+ */
+internal fun MainViewModel.initFlipperIntegration() {
+    if (!OemFeatureFlags.FLIPPER_ZERO_ENABLED) return
+
+    // Onboarding: remember that a Flipper has been connected at least once.
+    viewModelScope.launch {
+        flipperScannerManager.connectionState.collect { state ->
+            if (state == FlipperConnectionState.READY &&
+                !flipperOnboardingRepository.settings.first().hasEverConnected
+            ) {
+                recordFlipperConnected()
+            }
+        }
+    }
+
+    autoConnectFlipperOnStartup()
+}
+
+/**
+ * One-time startup auto-connect. Idempotent: does nothing after the first call in
+ * this process, or when a connection is already up or in progress.
+ */
+private fun MainViewModel.autoConnectFlipperOnStartup() {
+    if (!flipperAutoConnectAttempted.compareAndSet(false, true)) return
+    viewModelScope.launch {
+        if (flipperScannerManager.connectionState.value != FlipperConnectionState.DISCONNECTED) return@launch
+        val settings = flipperSettingsRepository.settings.first()
+        val context = getApplication<Application>()
+        val hasBtPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+            PackageManager.PERMISSION_GRANTED
+        for (transport in planFlipperAutoConnect(settings, hasBtPermission)) {
+            val started = when (transport) {
+                // connectUsb() returns false when no Flipper is plugged in
+                FlipperAutoConnectTransport.USB -> flipperScannerManager.connectUsb()
+                FlipperAutoConnectTransport.BLUETOOTH -> {
+                    val address = settings.savedBluetoothAddress ?: continue
+                    flipperScannerManager.connectBluetooth(address)
+                    true
+                }
+            }
+            if (started) {
+                Log.i("MainViewModel", "Flipper auto-connect started via $transport")
+                return@launch
+            }
+        }
+    }
+}
+
+/**
+ * Called each time the Flipper tab becomes the settled page. Counts the visit and,
+ * on the very first visit of a user who has never connected or finished the
+ * wizard, opens the setup wizard.
+ */
+fun MainViewModel.onFlipperTabEntered() {
+    viewModelScope.launch {
+        val onboarding = flipperOnboardingRepository.settings.first()
+        if (onboarding.flipperTabVisitCount == 0 &&
+            !onboarding.hasCompletedSetupWizard &&
+            !onboarding.hasEverConnected &&
+            flipperScannerManager.connectionState.value == FlipperConnectionState.DISCONNECTED
+        ) {
+            _showFlipperSetupWizard.value = true
+        }
+        flipperOnboardingRepository.incrementFlipperTabVisitCount()
+    }
+}
 
 // ========== Flipper Zero Connection ==========
 
@@ -89,6 +205,8 @@ fun MainViewModel.stopFlipperDeviceScan() {
 fun MainViewModel.connectToDiscoveredFlipper(device: com.flockyou.scanner.flipper.DiscoveredFlipperDevice) {
     flipperScannerManager.connectBluetooth(device.address, device.name)
     hideFlipperDevicePicker()
+    // Remember the device so "Auto-connect Bluetooth" has an address to use at startup
+    viewModelScope.launch { flipperSettingsRepository.setSavedBluetoothAddress(device.address) }
 }
 
 /**
@@ -97,6 +215,9 @@ fun MainViewModel.connectToDiscoveredFlipper(device: com.flockyou.scanner.flippe
 fun MainViewModel.connectToRecentFlipper(device: com.flockyou.scanner.flipper.RecentFlipperDevice) {
     flipperScannerManager.connectToRecentDevice(device)
     hideFlipperDevicePicker()
+    if (device.connectionType == "BLUETOOTH") {
+        viewModelScope.launch { flipperSettingsRepository.setSavedBluetoothAddress(device.address) }
+    }
 }
 
 /**
@@ -210,7 +331,7 @@ fun MainViewModel.setFlipperAdvancedCardExpanded(expanded: Boolean) {
 /**
  * Show the Flipper setup wizard.
  */
-fun MainViewModel.showFlipperSetupWizard() {
+fun MainViewModel.openFlipperSetupWizard() {
     _showFlipperSetupWizard.value = true
 }
 
@@ -420,10 +541,15 @@ fun MainViewModel.installFapToFlipper() {
         return
     }
 
-    viewModelScope.launch {
-        _flipperIsInstalling.value = true
-        _flipperInstallProgress.value = "Preparing FAP file..."
+    // Re-entry guard: a second tap while an install is running is ignored.
+    if (_flipperIsInstalling.value) return
+    _flipperIsInstalling.value = true
+    _flipperInstallProgress.value = "Preparing FAP file..."
+    // Cancel the previous run's pending "clear progress" timer so it cannot
+    // wipe this run's progress text.
+    flipperInstallJob?.cancel()
 
+    flipperInstallJob = viewModelScope.launch {
         try {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 // Step 1: Extract FAP from assets to temp file
@@ -488,11 +614,10 @@ fun MainViewModel.installFapToFlipper() {
             }
         } finally {
             _flipperIsInstalling.value = false
-            // Clear progress after delay
-            viewModelScope.launch {
-                delay(3000)
-                _flipperInstallProgress.value = null
-            }
         }
+        // Clear the final progress text after a short delay. This runs inside the
+        // tracked job, so a new install cancels it.
+        delay(3000)
+        _flipperInstallProgress.value = null
     }
 }

@@ -53,6 +53,7 @@ internal inline fun ScanningService.broadcastToClients(createMessage: () -> Mess
 internal fun ScanningService.handleClientSendFailure(client: Messenger, e: RemoteException) {
     if (e is android.os.DeadObjectException) {
         ipcClients.remove(client)
+        dropAndroidAutoClient(client)
         threadingMonitor.updateIpcClientCount(ipcClients.size)
         Log.d(TAG, "Removed dead IPC client (remaining: ${ipcClients.size})")
     } else {
@@ -60,55 +61,181 @@ internal fun ScanningService.handleClientSendFailure(client: Messenger, e: Remot
     }
 }
 
+private enum class SendResult { OK, TOO_LARGE, DEAD }
+
+private fun ScanningService.trySend(client: Messenger, what: Int, bundle: Bundle): SendResult {
+    val msg = Message.obtain(null, what)
+    msg.data = bundle
+    return try {
+        client.send(msg)
+        SendResult.OK
+    } catch (e: android.os.TransactionTooLargeException) {
+        if (IpcPayloadLimits.firstTooLarge(what)) {
+            Log.w(TAG, "IPC payload for message $what too large; sending a truncated one (logged once)")
+        }
+        SendResult.TOO_LARGE
+    } catch (e: RemoteException) {
+        handleClientSendFailure(client, e)
+        if (e is android.os.DeadObjectException) SendResult.DEAD else SendResult.OK
+    }
+}
+
+/**
+ * Send one list-carrying message to [client]. [build] makes the payload with normal caps
+ * (`truncated = false`) or with minimal caps after the normal one was rejected as too large,
+ * so an oversized payload degrades to a short list instead of silently stopping updates.
+ *
+ * @return false if the client is gone (stop sending to it)
+ */
+internal fun ScanningService.sendBounded(client: Messenger, what: Int, build: (truncated: Boolean) -> Bundle): Boolean =
+    when (trySend(client, what, build(false))) {
+        SendResult.OK -> true
+        SendResult.DEAD -> false
+        SendResult.TOO_LARGE -> trySend(client, what, build(true)) != SendResult.DEAD
+    }
+
+/** [sendBounded] to every registered client; the payload is built once per variant. */
+internal fun ScanningService.broadcastBounded(what: Int, build: (truncated: Boolean) -> Bundle) {
+    if (ipcClients.isEmpty()) return
+    val full = build(false)
+    var truncated: Bundle? = null
+    for (client in ipcClients) {
+        if (trySend(client, what, full) == SendResult.TOO_LARGE) {
+            val small = truncated ?: build(true).also { truncated = it }
+            trySend(client, what, small)
+        }
+    }
+}
+
+// ==================== Bounded Payload Builders ====================
+
+private fun toJson(value: Any?): String = ScanningServiceIpc.gson.toJson(value)
+
+private fun cap(truncated: Boolean, normal: Int = IpcPayloadLimits.MAX_LIST_ITEMS): Int =
+    if (truncated) IpcPayloadLimits.TRUNCATED_LIST_ITEMS else normal
+
+private fun <T> boundedListJson(list: List<T>, truncated: Boolean, selector: IpcPayloadLimits.Selector<T>, normal: Int = IpcPayloadLimits.MAX_LIST_ITEMS): String =
+    IpcPayloadLimits.boundedJson(list, cap(truncated, normal), selector) { toJson(it) }
+
+// Orders: monitor anomaly lists are appended (oldest first) except GNSS and satellite
+// (newest first); every event list and the error log are newest first.
+
+private fun seenBleDevicesBundle(truncated: Boolean) = Bundle().apply {
+    putString(ScanningServiceIpc.KEY_JSON_DATA,
+        boundedListJson(ScanningServiceState.seenBleDevices.value, truncated, IpcPayloadLimits.newestBy { it.lastSeen }))
+}
+
+private fun seenWifiNetworksBundle(truncated: Boolean) = Bundle().apply {
+    putString(ScanningServiceIpc.KEY_JSON_DATA,
+        boundedListJson(ScanningServiceState.seenWifiNetworks.value, truncated, IpcPayloadLimits.newestBy { it.lastSeen }))
+}
+
+private fun cellularBundle(truncated: Boolean) = Bundle().apply {
+    ScanningServiceState.cellStatus.value?.let { putString(ScanningServiceIpc.KEY_CELL_STATUS_JSON, toJson(it)) }
+    putString(ScanningServiceIpc.KEY_SEEN_TOWERS_JSON,
+        boundedListJson(ScanningServiceState.seenCellTowers.value, truncated, IpcPayloadLimits.newestBy { it.lastSeen }))
+    putString(ScanningServiceIpc.KEY_CELLULAR_ANOMALIES_JSON,
+        boundedListJson(ScanningServiceState.cellularAnomalies.value, truncated, IpcPayloadLimits.tail()))
+    putString(ScanningServiceIpc.KEY_CELLULAR_EVENTS_JSON,
+        boundedListJson(ScanningServiceState.cellularEvents.value, truncated, IpcPayloadLimits.head()))
+}
+
+private fun satelliteBundle(truncated: Boolean) = Bundle().apply {
+    ScanningServiceState.satelliteState.value?.let { putString(ScanningServiceIpc.KEY_SATELLITE_STATE_JSON, toJson(it)) }
+    putString(ScanningServiceIpc.KEY_SATELLITE_ANOMALIES_JSON,
+        boundedListJson(ScanningServiceState.satelliteAnomalies.value, truncated, IpcPayloadLimits.head()))
+    putString(ScanningServiceIpc.KEY_SATELLITE_HISTORY_JSON,
+        boundedListJson(ScanningServiceState.satelliteHistory.value, truncated, IpcPayloadLimits.tail()))
+}
+
+private fun rogueWifiBundle(truncated: Boolean) = Bundle().apply {
+    ScanningServiceState.rogueWifiStatus.value?.let { putString(ScanningServiceIpc.KEY_ROGUE_WIFI_STATUS_JSON, toJson(it)) }
+    putString(ScanningServiceIpc.KEY_ROGUE_WIFI_ANOMALIES_JSON,
+        boundedListJson(ScanningServiceState.rogueWifiAnomalies.value, truncated, IpcPayloadLimits.tail()))
+    putString(ScanningServiceIpc.KEY_SUSPICIOUS_NETWORKS_JSON,
+        boundedListJson(ScanningServiceState.suspiciousNetworks.value, truncated, IpcPayloadLimits.head()))
+}
+
+private fun rfBundle(truncated: Boolean) = Bundle().apply {
+    ScanningServiceState.rfStatus.value?.let { putString(ScanningServiceIpc.KEY_RF_STATUS_JSON, toJson(it)) }
+    putString(ScanningServiceIpc.KEY_RF_ANOMALIES_JSON,
+        boundedListJson(ScanningServiceState.rfAnomalies.value, truncated, IpcPayloadLimits.tail()))
+    putString(ScanningServiceIpc.KEY_DETECTED_DRONES_JSON,
+        boundedListJson(ScanningServiceState.detectedDrones.value, truncated, IpcPayloadLimits.head()))
+}
+
+private fun ultrasonicBundle(truncated: Boolean) = Bundle().apply {
+    ScanningServiceState.ultrasonicStatus.value?.let { putString(ScanningServiceIpc.KEY_ULTRASONIC_STATUS_JSON, toJson(it)) }
+    putString(ScanningServiceIpc.KEY_ULTRASONIC_ANOMALIES_JSON,
+        boundedListJson(ScanningServiceState.ultrasonicAnomalies.value, truncated, IpcPayloadLimits.tail()))
+    putString(ScanningServiceIpc.KEY_ULTRASONIC_BEACONS_JSON,
+        boundedListJson(ScanningServiceState.ultrasonicBeacons.value, truncated, IpcPayloadLimits.head()))
+}
+
+private fun gnssBundle(truncated: Boolean) = Bundle().apply {
+    ScanningServiceState.gnssStatus.value?.let { putString(ScanningServiceIpc.KEY_GNSS_STATUS_JSON, toJson(it)) }
+    putString(ScanningServiceIpc.KEY_GNSS_SATELLITES_JSON,
+        boundedListJson(ScanningServiceState.gnssSatellites.value, truncated, IpcPayloadLimits.head()))
+    putString(ScanningServiceIpc.KEY_GNSS_ANOMALIES_JSON,
+        boundedListJson(ScanningServiceState.gnssAnomalies.value, truncated, IpcPayloadLimits.head()))
+    putString(ScanningServiceIpc.KEY_GNSS_EVENTS_JSON,
+        boundedListJson(ScanningServiceState.gnssEvents.value, truncated, IpcPayloadLimits.head()))
+    // Raw measurements are a snapshot object, not a growing list; dropped when truncating
+    if (!truncated) {
+        ScanningServiceState.gnssMeasurements.value?.let { putString(ScanningServiceIpc.KEY_GNSS_MEASUREMENTS_JSON, toJson(it)) }
+    }
+}
+
+private fun errorLogBundle(truncated: Boolean) = Bundle().apply {
+    putString(ScanningServiceIpc.KEY_ERROR_LOG_JSON,
+        boundedListJson(ScanningServiceState.errorLog.value, truncated, IpcPayloadLimits.head()))
+}
+
+private fun detectionsJson(detections: List<com.flockyou.data.model.Detection>, truncated: Boolean): String =
+    boundedListJson(detections, truncated, IpcPayloadLimits.newestBy { it.lastSeenTimestamp }, IpcPayloadLimits.MAX_DETECTIONS)
+
 // ==================== State & Lifecycle Broadcasts ====================
 
 /**
- * Broadcast state update to all registered IPC clients.
+ * Broadcast the basic state (scanning flag, counts, subsystem statuses) to all IPC clients.
+ *
+ * Only the basic state: this runs on every detection and every refresh, and used to resend
+ * every list (and the all-client broadcasts inside sendAllDataToClient) once per client.
+ * The lists are kept current by their own broadcasts and the periodic refreshes.
  */
 internal fun ScanningService.broadcastStateToClients() {
     for (client in ipcClients) {
         try {
-            sendStateToClient(client)
+            sendBasicStateToClient(client)
         } catch (e: RemoteException) {
             handleClientSendFailure(client, e)
         }
     }
 }
 
+/** MSG_STATE_UPDATE only. */
+private fun sendBasicStateToClient(client: Messenger) {
+    val msg = Message.obtain(null, ScanningServiceIpc.MSG_STATE_UPDATE)
+    msg.data = Bundle().apply {
+        putBoolean(ScanningServiceIpc.KEY_IS_SCANNING, ScanningServiceState.isScanning.value)
+        putInt(ScanningServiceIpc.KEY_DETECTION_COUNT, ScanningServiceState.detectionCount.value)
+        putString(ScanningServiceIpc.KEY_SCAN_STATUS, ScanningServiceState.scanStatus.value.toIpcString())
+        putString(ScanningServiceIpc.KEY_BLE_STATUS, ScanningServiceState.bleStatus.value.toIpcString())
+        putString(ScanningServiceIpc.KEY_WIFI_STATUS, ScanningServiceState.wifiStatus.value.toIpcString())
+        putString(ScanningServiceIpc.KEY_LOCATION_STATUS, ScanningServiceState.locationStatus.value.toIpcString())
+        putString(ScanningServiceIpc.KEY_CELLULAR_STATUS, ScanningServiceState.cellularStatus.value.toIpcString())
+        putString(ScanningServiceIpc.KEY_SATELLITE_STATUS, ScanningServiceState.satelliteStatus.value.toIpcString())
+    }
+    client.send(msg)
+}
+
 /**
- * Send current state to a specific client (basic state only).
+ * Full sync for one client (MSG_REQUEST_STATE): basic state plus every data set.
  */
 internal fun ScanningService.sendStateToClient(client: Messenger) {
-    Log.d(TAG, "sendStateToClient() starting")
     try {
-        val isScanning = ScanningServiceState.isScanning
-        val detectionCount = ScanningServiceState.detectionCount
-        val scanStatus = ScanningServiceState.scanStatus
-        val bleStatus = ScanningServiceState.bleStatus
-        val wifiStatus = ScanningServiceState.wifiStatus
-        val locationStatus = ScanningServiceState.locationStatus
-        val cellularStatus = ScanningServiceState.cellularStatus
-        val satelliteStatus = ScanningServiceState.satelliteStatus
-
-        val msg = Message.obtain(null, ScanningServiceIpc.MSG_STATE_UPDATE)
-        msg.data = Bundle().apply {
-            putBoolean(ScanningServiceIpc.KEY_IS_SCANNING, isScanning.value)
-            putInt(ScanningServiceIpc.KEY_DETECTION_COUNT, detectionCount.value)
-            putString(ScanningServiceIpc.KEY_SCAN_STATUS, scanStatus.value.toIpcString())
-            putString(ScanningServiceIpc.KEY_BLE_STATUS, bleStatus.value.toIpcString())
-            putString(ScanningServiceIpc.KEY_WIFI_STATUS, wifiStatus.value.toIpcString())
-            putString(ScanningServiceIpc.KEY_LOCATION_STATUS, locationStatus.value.toIpcString())
-            putString(ScanningServiceIpc.KEY_CELLULAR_STATUS, cellularStatus.value.toIpcString())
-            putString(ScanningServiceIpc.KEY_SATELLITE_STATUS, satelliteStatus.value.toIpcString())
-        }
-        Log.d(TAG, "Sending MSG_STATE_UPDATE: isScanning=${isScanning.value}, scanStatus=${scanStatus.value}")
-        client.send(msg)
-        Log.d(TAG, "MSG_STATE_UPDATE sent")
-
-        // Also send all complex data on state request (initial sync)
-        Log.d(TAG, "Calling sendAllDataToClient...")
+        sendBasicStateToClient(client)
         sendAllDataToClient(client)
-        Log.d(TAG, "sendAllDataToClient completed")
     } catch (e: RemoteException) {
         Log.e(TAG, "Failed to send state to client", e)
         handleClientSendFailure(client, e)
@@ -121,133 +248,41 @@ internal fun ScanningService.sendStateToClient(client: Messenger) {
 internal fun ScanningService.sendAllDataToClient(client: Messenger) {
     Log.d(TAG, "sendAllDataToClient() starting")
     try {
-        val seenBleDevices = ScanningServiceState.seenBleDevices
-        val seenWifiNetworks = ScanningServiceState.seenWifiNetworks
-        val cellStatus = ScanningServiceState.cellStatus
-        val seenCellTowers = ScanningServiceState.seenCellTowers
-        val cellularAnomalies = ScanningServiceState.cellularAnomalies
-        val cellularEvents = ScanningServiceState.cellularEvents
-        val satelliteState = ScanningServiceState.satelliteState
-        val satelliteAnomalies = ScanningServiceState.satelliteAnomalies
-        val satelliteHistory = ScanningServiceState.satelliteHistory
-        val rogueWifiStatus = ScanningServiceState.rogueWifiStatus
-        val rogueWifiAnomalies = ScanningServiceState.rogueWifiAnomalies
-        val suspiciousNetworks = ScanningServiceState.suspiciousNetworks
-        val rfStatus = ScanningServiceState.rfStatus
-        val rfAnomalies = ScanningServiceState.rfAnomalies
-        val detectedDrones = ScanningServiceState.detectedDrones
-        val ultrasonicStatus = ScanningServiceState.ultrasonicStatus
-        val ultrasonicAnomalies = ScanningServiceState.ultrasonicAnomalies
-        val ultrasonicBeacons = ScanningServiceState.ultrasonicBeacons
-        val gnssStatus = ScanningServiceState.gnssStatus
-        val gnssSatellites = ScanningServiceState.gnssSatellites
-        val gnssAnomalies = ScanningServiceState.gnssAnomalies
-        val gnssEvents = ScanningServiceState.gnssEvents
-        val gnssMeasurements = ScanningServiceState.gnssMeasurements
-        val lastDetection = ScanningServiceState.lastDetection
-        val detectorHealth = ScanningServiceState.detectorHealth
-        val errorLog = ScanningServiceState.errorLog
-        val scanStats = ScanningServiceState.scanStats
-
-        // Send seen BLE devices
-        Log.d(TAG, "Sending BLE devices: ${seenBleDevices.value.size} devices")
-        val bleMsg = Message.obtain(null, ScanningServiceIpc.MSG_SEEN_BLE_DEVICES)
-        bleMsg.data = Bundle().apply {
-            putString(ScanningServiceIpc.KEY_JSON_DATA, ScanningServiceIpc.gson.toJson(seenBleDevices.value))
+        // List payloads are capped (IpcPayloadLimits) and each kind is sent on its own, so
+        // one oversized payload no longer aborts the rest of the initial sync.
+        val bounded = listOf<Pair<Int, (Boolean) -> Bundle>>(
+            ScanningServiceIpc.MSG_SEEN_BLE_DEVICES to ::seenBleDevicesBundle,
+            ScanningServiceIpc.MSG_SEEN_WIFI_NETWORKS to ::seenWifiNetworksBundle,
+            ScanningServiceIpc.MSG_CELLULAR_DATA to ::cellularBundle,
+            ScanningServiceIpc.MSG_SATELLITE_DATA to ::satelliteBundle,
+            ScanningServiceIpc.MSG_ROGUE_WIFI_DATA to ::rogueWifiBundle,
+            ScanningServiceIpc.MSG_RF_DATA to ::rfBundle,
+            ScanningServiceIpc.MSG_ULTRASONIC_DATA to ::ultrasonicBundle,
+            ScanningServiceIpc.MSG_GNSS_DATA to ::gnssBundle,
+            ScanningServiceIpc.MSG_ERROR_LOG to ::errorLogBundle
+        )
+        for ((what, build) in bounded) {
+            if (!sendBounded(client, what, build)) return // client is gone
         }
-        client.send(bleMsg)
-
-        // Send seen WiFi networks
-        val wifiMsg = Message.obtain(null, ScanningServiceIpc.MSG_SEEN_WIFI_NETWORKS)
-        wifiMsg.data = Bundle().apply {
-            putString(ScanningServiceIpc.KEY_JSON_DATA, ScanningServiceIpc.gson.toJson(seenWifiNetworks.value))
-        }
-        client.send(wifiMsg)
-
-        // Send cellular data
-        val cellularMsg = Message.obtain(null, ScanningServiceIpc.MSG_CELLULAR_DATA)
-        cellularMsg.data = Bundle().apply {
-            cellStatus.value?.let { putString(ScanningServiceIpc.KEY_CELL_STATUS_JSON, ScanningServiceIpc.gson.toJson(it)) }
-            putString(ScanningServiceIpc.KEY_SEEN_TOWERS_JSON, ScanningServiceIpc.gson.toJson(seenCellTowers.value))
-            putString(ScanningServiceIpc.KEY_CELLULAR_ANOMALIES_JSON, ScanningServiceIpc.gson.toJson(cellularAnomalies.value))
-            putString(ScanningServiceIpc.KEY_CELLULAR_EVENTS_JSON, ScanningServiceIpc.gson.toJson(cellularEvents.value))
-        }
-        client.send(cellularMsg)
-
-        // Send satellite data
-        val satelliteMsg = Message.obtain(null, ScanningServiceIpc.MSG_SATELLITE_DATA)
-        satelliteMsg.data = Bundle().apply {
-            satelliteState.value?.let { putString(ScanningServiceIpc.KEY_SATELLITE_STATE_JSON, ScanningServiceIpc.gson.toJson(it)) }
-            putString(ScanningServiceIpc.KEY_SATELLITE_ANOMALIES_JSON, ScanningServiceIpc.gson.toJson(satelliteAnomalies.value))
-            putString(ScanningServiceIpc.KEY_SATELLITE_HISTORY_JSON, ScanningServiceIpc.gson.toJson(satelliteHistory.value))
-        }
-        client.send(satelliteMsg)
-
-        // Send rogue WiFi data
-        val rogueWifiMsg = Message.obtain(null, ScanningServiceIpc.MSG_ROGUE_WIFI_DATA)
-        rogueWifiMsg.data = Bundle().apply {
-            rogueWifiStatus.value?.let { putString(ScanningServiceIpc.KEY_ROGUE_WIFI_STATUS_JSON, ScanningServiceIpc.gson.toJson(it)) }
-            putString(ScanningServiceIpc.KEY_ROGUE_WIFI_ANOMALIES_JSON, ScanningServiceIpc.gson.toJson(rogueWifiAnomalies.value))
-            putString(ScanningServiceIpc.KEY_SUSPICIOUS_NETWORKS_JSON, ScanningServiceIpc.gson.toJson(suspiciousNetworks.value))
-        }
-        client.send(rogueWifiMsg)
-
-        // Send RF data
-        val rfMsg = Message.obtain(null, ScanningServiceIpc.MSG_RF_DATA)
-        rfMsg.data = Bundle().apply {
-            rfStatus.value?.let { putString(ScanningServiceIpc.KEY_RF_STATUS_JSON, ScanningServiceIpc.gson.toJson(it)) }
-            putString(ScanningServiceIpc.KEY_RF_ANOMALIES_JSON, ScanningServiceIpc.gson.toJson(rfAnomalies.value))
-            putString(ScanningServiceIpc.KEY_DETECTED_DRONES_JSON, ScanningServiceIpc.gson.toJson(detectedDrones.value))
-        }
-        client.send(rfMsg)
-
-        // Send ultrasonic data
-        val ultrasonicMsg = Message.obtain(null, ScanningServiceIpc.MSG_ULTRASONIC_DATA)
-        ultrasonicMsg.data = Bundle().apply {
-            ultrasonicStatus.value?.let { putString(ScanningServiceIpc.KEY_ULTRASONIC_STATUS_JSON, ScanningServiceIpc.gson.toJson(it)) }
-            putString(ScanningServiceIpc.KEY_ULTRASONIC_ANOMALIES_JSON, ScanningServiceIpc.gson.toJson(ultrasonicAnomalies.value))
-            putString(ScanningServiceIpc.KEY_ULTRASONIC_BEACONS_JSON, ScanningServiceIpc.gson.toJson(ultrasonicBeacons.value))
-        }
-        client.send(ultrasonicMsg)
-
-        // Send GNSS data
-        val gnssMsg = Message.obtain(null, ScanningServiceIpc.MSG_GNSS_DATA)
-        gnssMsg.data = Bundle().apply {
-            gnssStatus.value?.let { putString(ScanningServiceIpc.KEY_GNSS_STATUS_JSON, ScanningServiceIpc.gson.toJson(it)) }
-            putString(ScanningServiceIpc.KEY_GNSS_SATELLITES_JSON, ScanningServiceIpc.gson.toJson(gnssSatellites.value))
-            putString(ScanningServiceIpc.KEY_GNSS_ANOMALIES_JSON, ScanningServiceIpc.gson.toJson(gnssAnomalies.value))
-            putString(ScanningServiceIpc.KEY_GNSS_EVENTS_JSON, ScanningServiceIpc.gson.toJson(gnssEvents.value))
-            gnssMeasurements.value?.let { putString(ScanningServiceIpc.KEY_GNSS_MEASUREMENTS_JSON, ScanningServiceIpc.gson.toJson(it)) }
-        }
-        client.send(gnssMsg)
 
         // Send last detection
         val detectionMsg = Message.obtain(null, ScanningServiceIpc.MSG_LAST_DETECTION)
         detectionMsg.data = Bundle().apply {
-            putString(ScanningServiceIpc.KEY_LAST_DETECTION_JSON, lastDetection.value?.let { ScanningServiceIpc.gson.toJson(it) })
+            putString(ScanningServiceIpc.KEY_LAST_DETECTION_JSON, ScanningServiceState.lastDetection.value?.let { toJson(it) })
         }
         client.send(detectionMsg)
 
         // Send detector health
-        val healthJson = ScanningServiceIpc.gson.toJson(detectorHealth.value)
-        Log.d(TAG, "Sending detector health to client: ${detectorHealth.value.size} detectors, running=${detectorHealth.value.values.count { it.isRunning }}")
         val healthMsg = Message.obtain(null, ScanningServiceIpc.MSG_DETECTOR_HEALTH)
         healthMsg.data = Bundle().apply {
-            putString(ScanningServiceIpc.KEY_DETECTOR_HEALTH_JSON, healthJson)
+            putString(ScanningServiceIpc.KEY_DETECTOR_HEALTH_JSON, toJson(ScanningServiceState.detectorHealth.value))
         }
         client.send(healthMsg)
 
-        // Send error log
-        val errorMsg = Message.obtain(null, ScanningServiceIpc.MSG_ERROR_LOG)
-        errorMsg.data = Bundle().apply {
-            putString(ScanningServiceIpc.KEY_ERROR_LOG_JSON, ScanningServiceIpc.gson.toJson(errorLog.value))
-        }
-        client.send(errorMsg)
-
-        // Send scan statistics
+        // Send scan statistics (includes the WiFi throttle fields)
         val statsMsg = Message.obtain(null, ScanningServiceIpc.MSG_SCAN_STATS)
         statsMsg.data = Bundle().apply {
-            putString(ScanningServiceIpc.KEY_SCAN_STATS_JSON, ScanningServiceIpc.gson.toJson(scanStats.value))
+            putString(ScanningServiceIpc.KEY_SCAN_STATS_JSON, toJson(ScanningServiceState.scanStats.value))
         }
         client.send(statsMsg)
 
@@ -263,6 +298,7 @@ internal fun ScanningService.sendAllDataToClient(client: Messenger) {
         broadcastActiveDetections()
     } catch (e: RemoteException) {
         Log.e(TAG, "Failed to send all data to client", e)
+        handleClientSendFailure(client, e)
     }
 }
 
@@ -311,150 +347,56 @@ internal fun ScanningService.broadcastScanningStopped() {
  * Broadcast seen BLE devices to all registered IPC clients.
  */
 internal fun ScanningService.broadcastSeenBleDevices() {
-    if (ipcClients.isEmpty()) return
-    val json = ScanningServiceIpc.gson.toJson(ScanningServiceState.seenBleDevices.value)
-    broadcastToClients {
-        Message.obtain(null, ScanningServiceIpc.MSG_SEEN_BLE_DEVICES).apply {
-            data = Bundle().apply {
-                putString(ScanningServiceIpc.KEY_JSON_DATA, json)
-            }
-        }
-    }
+    broadcastBounded(ScanningServiceIpc.MSG_SEEN_BLE_DEVICES, ::seenBleDevicesBundle)
 }
 
 /**
  * Broadcast seen WiFi networks to all registered IPC clients.
  */
 internal fun ScanningService.broadcastSeenWifiNetworks() {
-    if (ipcClients.isEmpty()) return
-    val json = ScanningServiceIpc.gson.toJson(ScanningServiceState.seenWifiNetworks.value)
-    broadcastToClients {
-        Message.obtain(null, ScanningServiceIpc.MSG_SEEN_WIFI_NETWORKS).apply {
-            data = Bundle().apply {
-                putString(ScanningServiceIpc.KEY_JSON_DATA, json)
-            }
-        }
-    }
+    broadcastBounded(ScanningServiceIpc.MSG_SEEN_WIFI_NETWORKS, ::seenWifiNetworksBundle)
 }
 
 /**
  * Broadcast cellular monitoring data to all registered IPC clients.
  */
 internal fun ScanningService.broadcastCellularData() {
-    if (ipcClients.isEmpty()) return
-    val cellStatusJson = ScanningServiceState.cellStatus.value?.let { ScanningServiceIpc.gson.toJson(it) }
-    val towersJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.seenCellTowers.value)
-    val anomaliesJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.cellularAnomalies.value)
-    val eventsJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.cellularEvents.value)
-    broadcastToClients {
-        Message.obtain(null, ScanningServiceIpc.MSG_CELLULAR_DATA).apply {
-            data = Bundle().apply {
-                cellStatusJson?.let { putString(ScanningServiceIpc.KEY_CELL_STATUS_JSON, it) }
-                putString(ScanningServiceIpc.KEY_SEEN_TOWERS_JSON, towersJson)
-                putString(ScanningServiceIpc.KEY_CELLULAR_ANOMALIES_JSON, anomaliesJson)
-                putString(ScanningServiceIpc.KEY_CELLULAR_EVENTS_JSON, eventsJson)
-            }
-        }
-    }
+    broadcastBounded(ScanningServiceIpc.MSG_CELLULAR_DATA, ::cellularBundle)
 }
 
 /**
  * Broadcast satellite monitoring data to all registered IPC clients.
  */
 internal fun ScanningService.broadcastSatelliteData() {
-    if (ipcClients.isEmpty()) return
-    val stateJson = ScanningServiceState.satelliteState.value?.let { ScanningServiceIpc.gson.toJson(it) }
-    val anomaliesJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.satelliteAnomalies.value)
-    val historyJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.satelliteHistory.value)
-    broadcastToClients {
-        Message.obtain(null, ScanningServiceIpc.MSG_SATELLITE_DATA).apply {
-            data = Bundle().apply {
-                stateJson?.let { putString(ScanningServiceIpc.KEY_SATELLITE_STATE_JSON, it) }
-                putString(ScanningServiceIpc.KEY_SATELLITE_ANOMALIES_JSON, anomaliesJson)
-                putString(ScanningServiceIpc.KEY_SATELLITE_HISTORY_JSON, historyJson)
-            }
-        }
-    }
+    broadcastBounded(ScanningServiceIpc.MSG_SATELLITE_DATA, ::satelliteBundle)
 }
 
 /**
  * Broadcast rogue WiFi monitoring data to all registered IPC clients.
  */
 internal fun ScanningService.broadcastRogueWifiData() {
-    if (ipcClients.isEmpty()) return
-    val statusJson = ScanningServiceState.rogueWifiStatus.value?.let { ScanningServiceIpc.gson.toJson(it) }
-    val anomaliesJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.rogueWifiAnomalies.value)
-    val suspiciousJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.suspiciousNetworks.value)
-    broadcastToClients {
-        Message.obtain(null, ScanningServiceIpc.MSG_ROGUE_WIFI_DATA).apply {
-            data = Bundle().apply {
-                statusJson?.let { putString(ScanningServiceIpc.KEY_ROGUE_WIFI_STATUS_JSON, it) }
-                putString(ScanningServiceIpc.KEY_ROGUE_WIFI_ANOMALIES_JSON, anomaliesJson)
-                putString(ScanningServiceIpc.KEY_SUSPICIOUS_NETWORKS_JSON, suspiciousJson)
-            }
-        }
-    }
+    broadcastBounded(ScanningServiceIpc.MSG_ROGUE_WIFI_DATA, ::rogueWifiBundle)
 }
 
 /**
  * Broadcast RF signal analysis data to all registered IPC clients.
  */
 internal fun ScanningService.broadcastRfData() {
-    if (ipcClients.isEmpty()) return
-    val statusJson = ScanningServiceState.rfStatus.value?.let { ScanningServiceIpc.gson.toJson(it) }
-    val anomaliesJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.rfAnomalies.value)
-    val dronesJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.detectedDrones.value)
-    broadcastToClients {
-        Message.obtain(null, ScanningServiceIpc.MSG_RF_DATA).apply {
-            data = Bundle().apply {
-                statusJson?.let { putString(ScanningServiceIpc.KEY_RF_STATUS_JSON, it) }
-                putString(ScanningServiceIpc.KEY_RF_ANOMALIES_JSON, anomaliesJson)
-                putString(ScanningServiceIpc.KEY_DETECTED_DRONES_JSON, dronesJson)
-            }
-        }
-    }
+    broadcastBounded(ScanningServiceIpc.MSG_RF_DATA, ::rfBundle)
 }
 
 /**
  * Broadcast ultrasonic detection data to all registered IPC clients.
  */
 internal fun ScanningService.broadcastUltrasonicData() {
-    if (ipcClients.isEmpty()) return
-    val statusJson = ScanningServiceState.ultrasonicStatus.value?.let { ScanningServiceIpc.gson.toJson(it) }
-    val anomaliesJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.ultrasonicAnomalies.value)
-    val beaconsJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.ultrasonicBeacons.value)
-    broadcastToClients {
-        Message.obtain(null, ScanningServiceIpc.MSG_ULTRASONIC_DATA).apply {
-            data = Bundle().apply {
-                statusJson?.let { putString(ScanningServiceIpc.KEY_ULTRASONIC_STATUS_JSON, it) }
-                putString(ScanningServiceIpc.KEY_ULTRASONIC_ANOMALIES_JSON, anomaliesJson)
-                putString(ScanningServiceIpc.KEY_ULTRASONIC_BEACONS_JSON, beaconsJson)
-            }
-        }
-    }
+    broadcastBounded(ScanningServiceIpc.MSG_ULTRASONIC_DATA, ::ultrasonicBundle)
 }
 
 /**
  * Broadcast GNSS satellite monitoring data to all registered IPC clients.
  */
 internal fun ScanningService.broadcastGnssData() {
-    if (ipcClients.isEmpty()) return
-    val statusJson = ScanningServiceState.gnssStatus.value?.let { ScanningServiceIpc.gson.toJson(it) }
-    val satellitesJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.gnssSatellites.value)
-    val anomaliesJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.gnssAnomalies.value)
-    val eventsJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.gnssEvents.value)
-    val measurementsJson = ScanningServiceState.gnssMeasurements.value?.let { ScanningServiceIpc.gson.toJson(it) }
-    broadcastToClients {
-        Message.obtain(null, ScanningServiceIpc.MSG_GNSS_DATA).apply {
-            data = Bundle().apply {
-                statusJson?.let { putString(ScanningServiceIpc.KEY_GNSS_STATUS_JSON, it) }
-                putString(ScanningServiceIpc.KEY_GNSS_SATELLITES_JSON, satellitesJson)
-                putString(ScanningServiceIpc.KEY_GNSS_ANOMALIES_JSON, anomaliesJson)
-                putString(ScanningServiceIpc.KEY_GNSS_EVENTS_JSON, eventsJson)
-                measurementsJson?.let { putString(ScanningServiceIpc.KEY_GNSS_MEASUREMENTS_JSON, it) }
-            }
-        }
-    }
+    broadcastBounded(ScanningServiceIpc.MSG_GNSS_DATA, ::gnssBundle)
 }
 
 /**
@@ -514,12 +456,9 @@ internal fun ScanningService.broadcastActiveDetections() {
             } else {
                 repository.activeDetections.first()
             }
-            val json = ScanningServiceIpc.gson.toJson(activeDetections)
-            broadcastToClients {
-                Message.obtain(null, ScanningServiceIpc.MSG_ACTIVE_DETECTIONS).apply {
-                    data = Bundle().apply {
-                        putString(ScanningServiceIpc.KEY_ACTIVE_DETECTIONS_JSON, json)
-                    }
+            broadcastBounded(ScanningServiceIpc.MSG_ACTIVE_DETECTIONS) { truncated ->
+                Bundle().apply {
+                    putString(ScanningServiceIpc.KEY_ACTIVE_DETECTIONS_JSON, detectionsJson(activeDetections, truncated))
                 }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -552,12 +491,9 @@ internal fun ScanningService.broadcastEphemeralDetections(force: Boolean = false
             } else {
                 emptyList()
             }
-            val json = ScanningServiceIpc.gson.toJson(detections)
-            broadcastToClients {
-                Message.obtain(null, ScanningServiceIpc.MSG_EPHEMERAL_DETECTIONS).apply {
-                    data = Bundle().apply {
-                        putString(ScanningServiceIpc.KEY_EPHEMERAL_DETECTIONS_JSON, json)
-                    }
+            broadcastBounded(ScanningServiceIpc.MSG_EPHEMERAL_DETECTIONS) { truncated ->
+                Bundle().apply {
+                    putString(ScanningServiceIpc.KEY_EPHEMERAL_DETECTIONS_JSON, detectionsJson(detections, truncated))
                 }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -597,15 +533,7 @@ internal fun ScanningService.sendEnrichedDataToClient(client: Messenger, detecti
  * Broadcast error log to all registered IPC clients.
  */
 internal fun ScanningService.broadcastErrorLog() {
-    if (ipcClients.isEmpty()) return
-    val json = ScanningServiceIpc.gson.toJson(ScanningServiceState.errorLog.value)
-    broadcastToClients {
-        Message.obtain(null, ScanningServiceIpc.MSG_ERROR_LOG).apply {
-            data = Bundle().apply {
-                putString(ScanningServiceIpc.KEY_ERROR_LOG_JSON, json)
-            }
-        }
-    }
+    broadcastBounded(ScanningServiceIpc.MSG_ERROR_LOG, ::errorLogBundle)
 }
 
 /**

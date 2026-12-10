@@ -91,7 +91,7 @@ jobs:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
           packages: 'platform-tools'
@@ -123,14 +123,20 @@ jobs:
 
       - name: Extract version info
         id: version
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
           # Extract version from build.gradle.kts
           VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts || echo "1.0.0")
           VERSION_CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts || echo "1")
 
           # Use input version if provided for release
-          if [ -n "${{ inputs.release_version }}" ]; then
-            VERSION_NAME="${{ inputs.release_version }}"
+          if [ -n "$RELEASE_VERSION" ] && ! printf '%s' "$RELEASE_VERSION" | grep -Eq '^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$'; then
+            echo "::error::release_version must look like 1.2.3 or 1.2.3-rc1"
+            exit 1
+          fi
+          if [ -n "$RELEASE_VERSION" ]; then
+            VERSION_NAME="$RELEASE_VERSION"
           fi
 
           echo "version_name=$VERSION_NAME" >> $GITHUB_OUTPUT
@@ -205,7 +211,7 @@ jobs:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
           packages: 'platform-tools'
@@ -260,7 +266,7 @@ jobs:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
           packages: 'platform-tools'
@@ -292,14 +298,20 @@ jobs:
 
       - name: Extract version info
         id: version
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
           # Extract version from build.gradle.kts
           VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts || echo "1.0.0")
           VERSION_CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts || echo "1")
 
           # Use input version if provided for release
-          if [ -n "${{ inputs.release_version }}" ]; then
-            VERSION_NAME="${{ inputs.release_version }}"
+          if [ -n "$RELEASE_VERSION" ] && ! printf '%s' "$RELEASE_VERSION" | grep -Eq '^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$'; then
+            echo "::error::release_version must look like 1.2.3 or 1.2.3-rc1"
+            exit 1
+          fi
+          if [ -n "$RELEASE_VERSION" ]; then
+            VERSION_NAME="$RELEASE_VERSION"
           fi
 
           echo "version_name=$VERSION_NAME" >> $GITHUB_OUTPUT
@@ -374,7 +386,7 @@ jobs:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
           packages: 'platform-tools'
@@ -429,7 +441,7 @@ jobs:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
           packages: 'platform-tools'
@@ -461,14 +473,20 @@ jobs:
 
       - name: Extract version info
         id: version
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
           # Extract version from build.gradle.kts
           VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts || echo "1.0.0")
           VERSION_CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts || echo "1")
 
           # Use input version if provided for release
-          if [ -n "${{ inputs.release_version }}" ]; then
-            VERSION_NAME="${{ inputs.release_version }}"
+          if [ -n "$RELEASE_VERSION" ] && ! printf '%s' "$RELEASE_VERSION" | grep -Eq '^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$'; then
+            echo "::error::release_version must look like 1.2.3 or 1.2.3-rc1"
+            exit 1
+          fi
+          if [ -n "$RELEASE_VERSION" ]; then
+            VERSION_NAME="$RELEASE_VERSION"
           fi
 
           echo "version_name=$VERSION_NAME" >> $GITHUB_OUTPUT
@@ -543,7 +561,7 @@ jobs:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
           packages: 'platform-tools'
@@ -599,7 +617,7 @@ jobs:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
           packages: 'platform-tools'
@@ -630,194 +648,52 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Determine signing method
+      - name: Determine signing mode
         id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STEP_CA_URL: ${{ secrets.STEP_CA_URL }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "method=keystore" >> $GITHUB_OUTPUT
-            echo "Using configured keystore for signing"
-          elif [ -n "$STEP_CA_URL" ]; then
-            echo "method=step-ca" >> $GITHUB_OUTPUT
-            echo "Using Step CA for signing"
-          else
-            echo "method=ephemeral" >> $GITHUB_OUTPUT
-            echo "Using ephemeral self-signed certificate for signing"
-          fi
-
-      - name: Decode Keystore
-        if: steps.signing.outputs.method == 'keystore'
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
-          echo "Keystore decoded"
-
-      - name: Build Release APK (Signed)
-        if: steps.signing.outputs.method == 'keystore'
-        env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew assembleoemRelease \
-            -Pandroid.injected.signing.store.file=${{ github.workspace }}/app/release-keystore.jks \
-            -Pandroid.injected.signing.store.password=$KEYSTORE_PASSWORD \
-            -Pandroid.injected.signing.key.alias=$KEY_ALIAS \
-            -Pandroid.injected.signing.key.password=$KEY_PASSWORD \
-            --stacktrace --build-cache
+          # keystore: all four secrets set (long-lived key, releases upgradable in place)
+          # ephemeral: none set (one-off key for this run; see the warning it prints)
+          # any other combination fails
+          scripts/ci-release-signing.sh mode
 
-      - name: Install step CLI
-        if: steps.signing.outputs.method != 'keystore'
-        run: |
-          wget -q https://dl.smallstep.com/cli/docs-cli-install/latest/step-cli_amd64.deb
-          sudo dpkg -i step-cli_amd64.deb
-          rm step-cli_amd64.deb
-          step version
-
-      - name: Configure Step CA
-        id: step-ca-config
-        if: steps.signing.outputs.method == 'step-ca'
+      - name: Build Release APK
         env:
-          STEP_CA_URL: ${{ secrets.STEP_CA_URL }}
-          STEP_CA_ROOT_CRT: ${{ secrets.STEP_CA_ROOT_CRT }}
-          STEP_CA_FINGERPRINT: ${{ secrets.STEP_CA_FINGERPRINT }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          # Read by the signingConfig in app/build.gradle.kts (sideload/system only; the oem
+          # flavor is never Gradle-signed). Passwords via env, never -P arguments.
+          FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "Configuring step CLI for CA: $STEP_CA_URL"
-
-          if [ -n "$STEP_CA_ROOT_CRT" ]; then
-            echo "$STEP_CA_ROOT_CRT" > /tmp/step-ca-root.crt
-            step ca bootstrap --ca-url "$STEP_CA_URL" --root /tmp/step-ca-root.crt --install
-          elif [ -n "$STEP_CA_FINGERPRINT" ]; then
-            step ca bootstrap --ca-url "$STEP_CA_URL" --fingerprint "$STEP_CA_FINGERPRINT" --install
-          else
-            echo "Either STEP_CA_ROOT_CRT or STEP_CA_FINGERPRINT must be provided"
-            exit 1
+          if [ "$SIGNING_MODE" = "keystore" ]; then
+            export FLOCKYOU_RELEASE_STORE_FILE="$RUNNER_TEMP/release-keystore.jks"
           fi
+          ./gradlew assembleoemRelease --stacktrace --build-cache
 
-          echo "Step CA configured"
-          step ca health
-
-      - name: Request Certificate from Step CA (JWK Auth)
-        id: step-ca-cert
-        if: steps.signing.outputs.method == 'step-ca'
+      - name: Sign and verify Release APK
+        id: sign
         env:
-          STEP_CA_URL: ${{ secrets.STEP_CA_URL }}
-          STEP_CA_JWK_PROVISIONER: ${{ secrets.STEP_CA_JWK_PROVISIONER }}
-          STEP_CA_JWK_KEY: ${{ secrets.STEP_CA_JWK_KEY }}
-          STEP_CA_JWK_PASSWORD: ${{ secrets.STEP_CA_JWK_PASSWORD }}
-        run: |
-          echo "Requesting certificate from Step CA using JWK provisioner..."
-
-          echo "$STEP_CA_JWK_KEY" > /tmp/jwk-key.json
-          chmod 600 /tmp/jwk-key.json
-
-          step crypto keypair ca-cert-pub.pem ca-cert-key.pem \
-            --kty RSA \
-            --size 2048 \
-            --no-password \
-            --insecure
-
-          if [ -n "$STEP_CA_JWK_PASSWORD" ]; then
-            echo "$STEP_CA_JWK_PASSWORD" | step ca certificate \
-              "CN=Flock You Release,O=FlockYou,L=CI,ST=GitHub Actions,C=US" \
-              ca-cert.pem \
-              ca-cert-key.pem \
-              --provisioner "$STEP_CA_JWK_PROVISIONER" \
-              --provisioner-password-file /dev/stdin \
-              --not-after 8760h \
-              --force
-          else
-            step ca certificate \
-              "CN=Flock You Release,O=FlockYou,L=CI,ST=GitHub Actions,C=US" \
-              ca-cert.pem \
-              ca-cert-key.pem \
-              --provisioner "$STEP_CA_JWK_PROVISIONER" \
-              --not-after 8760h \
-              --force
-          fi
-
-          step ca root ca-root.pem
-          cat ca-cert.pem ca-root.pem > ca-cert-chain.pem
-
-          openssl pkcs12 -export \
-            -in ca-cert-chain.pem \
-            -inkey ca-cert-key.pem \
-            -out app/ca-signed-keystore.p12 \
-            -name ca-signed \
-            -passout pass:ca-signed
-
-          keytool -list -keystore app/ca-signed-keystore.p12 -storepass ca-signed -storetype PKCS12
-
-          echo "CA-signed keystore created"
-          echo "Certificate details:"
-          step certificate inspect ca-cert.pem
-          echo "Certificate fingerprint:"
-          step certificate fingerprint ca-cert.pem
-
-          rm -f /tmp/jwk-key.json ca-cert.pem ca-cert-key.pem ca-cert-chain.pem ca-root.pem ca-cert-pub.pem /tmp/step-ca-root.crt
-
-      - name: Build Release APK (CA Signed)
-        if: steps.signing.outputs.method == 'step-ca'
-        run: |
-          echo "Building with CA-signed certificate from Step CA"
-          ./gradlew assembleoemRelease \
-            -Pandroid.injected.signing.store.file=${{ github.workspace }}/app/ca-signed-keystore.p12 \
-            -Pandroid.injected.signing.store.password=ca-signed \
-            -Pandroid.injected.signing.key.alias=ca-signed \
-            -Pandroid.injected.signing.key.password=ca-signed \
-            --stacktrace --build-cache
-
-      - name: Generate Ephemeral Self-Signed Certificate
-        if: steps.signing.outputs.method == 'ephemeral'
-        run: |
-          echo "Generating ephemeral self-signed certificate with step CLI..."
-
-          step certificate create \
-            "CN=Flock You Ephemeral,O=FlockYou,L=CI,ST=GitHub Actions,C=US" \
-            ephemeral-cert.pem \
-            ephemeral-key.pem \
-            --profile self-signed \
-            --subtle \
-            --not-after 8760h \
-            --no-password \
-            --insecure \
-            --kty RSA \
-            --size 2048
-
-          openssl pkcs12 -export \
-            -in ephemeral-cert.pem \
-            -inkey ephemeral-key.pem \
-            -out app/ephemeral-keystore.p12 \
-            -name ephemeral \
-            -passout pass:ephemeral
-
-          keytool -list -keystore app/ephemeral-keystore.p12 -storepass ephemeral -storetype PKCS12
-
-          echo "Ephemeral keystore created"
-          echo "Certificate details:"
-          openssl x509 -in ephemeral-cert.pem -text -noout | head -30
-
-          rm -f ephemeral-cert.pem ephemeral-key.pem
-
-      - name: Build Release APK (Ephemeral Signed)
-        if: steps.signing.outputs.method == 'ephemeral'
-        run: |
-          echo "No keystore or CA configured, building with ephemeral self-signed certificate"
-          ./gradlew assembleoemRelease \
-            -Pandroid.injected.signing.store.file=${{ github.workspace }}/app/ephemeral-keystore.p12 \
-            -Pandroid.injected.signing.store.password=ephemeral \
-            -Pandroid.injected.signing.key.alias=ephemeral \
-            -Pandroid.injected.signing.key.password=ephemeral \
-            --stacktrace --build-cache
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: scripts/ci-release-signing.sh sign "$SIGNING_MODE" oem
 
       - name: Rename APK with version
+        env:
+          BUILT_VERSION: ${{ needs.build-oem.outputs.version_name }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          CERT_SHA256: ${{ steps.sign.outputs.cert_sha256 }}
         run: |
-          VERSION="${{ needs.build-oem.outputs.version_name }}"
+          VERSION="$BUILT_VERSION"
           if [ -z "$VERSION" ]; then
-            VERSION="${{ inputs.release_version }}"
+            VERSION="$RELEASE_VERSION"
           fi
           if [ -z "$VERSION" ]; then
             VERSION="1.0.0"
@@ -828,12 +704,17 @@ jobs:
           cp "app/build/outputs/apk/oem/release/"*.apk \
             "app/build/outputs/apk/release-renamed/FlockYou-oem-v${VERSION}.apk"
           echo "Renamed oem APK to FlockYou-oem-v${VERSION}.apk"
+          # Signing info for the release job (release body / summary); not published as an asset
+          printf 'apk=FlockYou-oem-v%s.apk\nmode=%s\ncert_sha256=%s\n' "$VERSION" "$SIGNING_MODE" "$CERT_SHA256" \
+            > app/build/outputs/apk/release-renamed/signing-oem.txt
 
       - name: Upload Release APK (oem)
         uses: actions/upload-artifact@v4
         with:
           name: app-oem-release
-          path: app/build/outputs/apk/release-renamed/*.apk
+          path: |
+            app/build/outputs/apk/release-renamed/*.apk
+            app/build/outputs/apk/release-renamed/signing-oem.txt
           retention-days: 90
 
       - name: Attest Release APK (oem)
@@ -844,13 +725,14 @@ jobs:
 
       - name: Release Build Summary
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STEP_CA_URL: ${{ secrets.STEP_CA_URL }}
-          STEP_CA_JWK_PROVISIONER: ${{ secrets.STEP_CA_JWK_PROVISIONER }}
+          BUILT_VERSION: ${{ needs.build-oem.outputs.version_name }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          CERT_SHA256: ${{ steps.sign.outputs.cert_sha256 }}
         run: |
-          VERSION="${{ needs.build-oem.outputs.version_name }}"
+          VERSION="$BUILT_VERSION"
           if [ -z "$VERSION" ]; then
-            VERSION="${{ inputs.release_version }}"
+            VERSION="$RELEASE_VERSION"
           fi
           if [ -z "$VERSION" ]; then
             VERSION="1.0.0"
@@ -872,29 +754,16 @@ jobs:
           echo "### Signing" >> $GITHUB_STEP_SUMMARY
           echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "| **Type** | Production (Configured Keystore) |" >> $GITHUB_STEP_SUMMARY
+          if [ "$SIGNING_MODE" = "keystore" ]; then
+            echo "| **Type** | Production (long-lived release keystore) |" >> $GITHUB_STEP_SUMMARY
             echo "| **Keystore** | Repository secret (\`KEYSTORE_BASE64\`) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Key Alias** | \`${{ secrets.KEY_ALIAS }}\` |" >> $GITHUB_STEP_SUMMARY
-          elif [ -n "$STEP_CA_URL" ]; then
-            echo "| **Type** | CA-Signed ([Step CA](https://smallstep.com/docs/step-ca/)) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **CA URL** | \`$STEP_CA_URL\` |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Provisioner** | \`$STEP_CA_JWK_PROVISIONER\` (JWK) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Algorithm** | RSA 2048-bit |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Subject** | \`CN=Flock You Release,O=FlockYou,L=CI,ST=GitHub Actions,C=US\` |" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "> **Note:** This APK is signed with a certificate issued by your Step CA using JWK provisioner authentication." >> $GITHUB_STEP_SUMMARY
           else
-            echo "| **Type** | Ephemeral (Self-Signed Certificate) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Generated By** | [Smallstep CLI](https://smallstep.com/docs/step-cli/) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Algorithm** | RSA 2048-bit |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Validity** | 1 year (ephemeral, CI-only) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Subject** | \`CN=Flock You Ephemeral,O=FlockYou,L=CI,ST=GitHub Actions,C=US\` |" >> $GITHUB_STEP_SUMMARY
+            echo "| **Type** | ONE-OFF key generated for this run (not upgradable) |" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "| **Certificate SHA-256** | \`$CERT_SHA256\` |" >> $GITHUB_STEP_SUMMARY
+          if [ "$SIGNING_MODE" != "keystore" ]; then
             echo "" >> $GITHUB_STEP_SUMMARY
-            echo "> **Note:** This APK is signed with an ephemeral self-signed certificate generated during CI." >> $GITHUB_STEP_SUMMARY
-            echo "> For production releases, configure one of:" >> $GITHUB_STEP_SUMMARY
-            echo "> - **Keystore:** \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`" >> $GITHUB_STEP_SUMMARY
-            echo "> - **Step CA:** \`STEP_CA_URL\`, \`STEP_CA_ROOT_CRT\`/\`STEP_CA_FINGERPRINT\`, \`STEP_CA_JWK_PROVISIONER\`, \`STEP_CA_JWK_KEY\`" >> $GITHUB_STEP_SUMMARY
+            echo "> **Warning:** signed with a one-off key. It cannot be installed over a previous release, and later releases cannot be installed over it, without uninstalling (which erases the app's data). Add the repository secrets \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\` and \`KEY_PASSWORD\` to make releases upgradable." >> $GITHUB_STEP_SUMMARY
           fi
           echo "" >> $GITHUB_STEP_SUMMARY
 
@@ -917,7 +786,6 @@ jobs:
           echo "- [Download Artifact](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})" >> $GITHUB_STEP_SUMMARY
           echo "- [View Attestations](${{ github.server_url }}/${{ github.repository }}/attestations)" >> $GITHUB_STEP_SUMMARY
           echo "- [Workflow File](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/.github/workflows/android-ci.yml)" >> $GITHUB_STEP_SUMMARY
-          echo "- [Smallstep CLI Docs](https://smallstep.com/docs/step-cli/)" >> $GITHUB_STEP_SUMMARY
           echo "- [SLSA Provenance Spec](https://slsa.dev/spec/v1.0/provenance)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
@@ -933,9 +801,7 @@ jobs:
       - name: Cleanup sensitive files
         if: always()
         run: |
-          rm -f app/release-keystore.jks
-          rm -f app/ephemeral-keystore.p12
-          rm -f app/ca-signed-keystore.p12
+          rm -f "$RUNNER_TEMP/release-keystore.jks" app/release-keystore.jks
           rm -rf app/build/outputs/apk/release-renamed
 
   build-release-sideload:
@@ -962,7 +828,7 @@ jobs:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
           packages: 'platform-tools'
@@ -993,194 +859,52 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Determine signing method
+      - name: Determine signing mode
         id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STEP_CA_URL: ${{ secrets.STEP_CA_URL }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "method=keystore" >> $GITHUB_OUTPUT
-            echo "Using configured keystore for signing"
-          elif [ -n "$STEP_CA_URL" ]; then
-            echo "method=step-ca" >> $GITHUB_OUTPUT
-            echo "Using Step CA for signing"
-          else
-            echo "method=ephemeral" >> $GITHUB_OUTPUT
-            echo "Using ephemeral self-signed certificate for signing"
-          fi
-
-      - name: Decode Keystore
-        if: steps.signing.outputs.method == 'keystore'
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
-          echo "Keystore decoded"
-
-      - name: Build Release APK (Signed)
-        if: steps.signing.outputs.method == 'keystore'
-        env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew assemblesideloadRelease \
-            -Pandroid.injected.signing.store.file=${{ github.workspace }}/app/release-keystore.jks \
-            -Pandroid.injected.signing.store.password=$KEYSTORE_PASSWORD \
-            -Pandroid.injected.signing.key.alias=$KEY_ALIAS \
-            -Pandroid.injected.signing.key.password=$KEY_PASSWORD \
-            --stacktrace --build-cache
+          # keystore: all four secrets set (long-lived key, releases upgradable in place)
+          # ephemeral: none set (one-off key for this run; see the warning it prints)
+          # any other combination fails
+          scripts/ci-release-signing.sh mode
 
-      - name: Install step CLI
-        if: steps.signing.outputs.method != 'keystore'
-        run: |
-          wget -q https://dl.smallstep.com/cli/docs-cli-install/latest/step-cli_amd64.deb
-          sudo dpkg -i step-cli_amd64.deb
-          rm step-cli_amd64.deb
-          step version
-
-      - name: Configure Step CA
-        id: step-ca-config
-        if: steps.signing.outputs.method == 'step-ca'
+      - name: Build Release APK
         env:
-          STEP_CA_URL: ${{ secrets.STEP_CA_URL }}
-          STEP_CA_ROOT_CRT: ${{ secrets.STEP_CA_ROOT_CRT }}
-          STEP_CA_FINGERPRINT: ${{ secrets.STEP_CA_FINGERPRINT }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          # Read by the signingConfig in app/build.gradle.kts (sideload/system only; the oem
+          # flavor is never Gradle-signed). Passwords via env, never -P arguments.
+          FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "Configuring step CLI for CA: $STEP_CA_URL"
-
-          if [ -n "$STEP_CA_ROOT_CRT" ]; then
-            echo "$STEP_CA_ROOT_CRT" > /tmp/step-ca-root.crt
-            step ca bootstrap --ca-url "$STEP_CA_URL" --root /tmp/step-ca-root.crt --install
-          elif [ -n "$STEP_CA_FINGERPRINT" ]; then
-            step ca bootstrap --ca-url "$STEP_CA_URL" --fingerprint "$STEP_CA_FINGERPRINT" --install
-          else
-            echo "Either STEP_CA_ROOT_CRT or STEP_CA_FINGERPRINT must be provided"
-            exit 1
+          if [ "$SIGNING_MODE" = "keystore" ]; then
+            export FLOCKYOU_RELEASE_STORE_FILE="$RUNNER_TEMP/release-keystore.jks"
           fi
+          ./gradlew assemblesideloadRelease --stacktrace --build-cache
 
-          echo "Step CA configured"
-          step ca health
-
-      - name: Request Certificate from Step CA (JWK Auth)
-        id: step-ca-cert
-        if: steps.signing.outputs.method == 'step-ca'
+      - name: Sign and verify Release APK
+        id: sign
         env:
-          STEP_CA_URL: ${{ secrets.STEP_CA_URL }}
-          STEP_CA_JWK_PROVISIONER: ${{ secrets.STEP_CA_JWK_PROVISIONER }}
-          STEP_CA_JWK_KEY: ${{ secrets.STEP_CA_JWK_KEY }}
-          STEP_CA_JWK_PASSWORD: ${{ secrets.STEP_CA_JWK_PASSWORD }}
-        run: |
-          echo "Requesting certificate from Step CA using JWK provisioner..."
-
-          echo "$STEP_CA_JWK_KEY" > /tmp/jwk-key.json
-          chmod 600 /tmp/jwk-key.json
-
-          step crypto keypair ca-cert-pub.pem ca-cert-key.pem \
-            --kty RSA \
-            --size 2048 \
-            --no-password \
-            --insecure
-
-          if [ -n "$STEP_CA_JWK_PASSWORD" ]; then
-            echo "$STEP_CA_JWK_PASSWORD" | step ca certificate \
-              "CN=Flock You Release,O=FlockYou,L=CI,ST=GitHub Actions,C=US" \
-              ca-cert.pem \
-              ca-cert-key.pem \
-              --provisioner "$STEP_CA_JWK_PROVISIONER" \
-              --provisioner-password-file /dev/stdin \
-              --not-after 8760h \
-              --force
-          else
-            step ca certificate \
-              "CN=Flock You Release,O=FlockYou,L=CI,ST=GitHub Actions,C=US" \
-              ca-cert.pem \
-              ca-cert-key.pem \
-              --provisioner "$STEP_CA_JWK_PROVISIONER" \
-              --not-after 8760h \
-              --force
-          fi
-
-          step ca root ca-root.pem
-          cat ca-cert.pem ca-root.pem > ca-cert-chain.pem
-
-          openssl pkcs12 -export \
-            -in ca-cert-chain.pem \
-            -inkey ca-cert-key.pem \
-            -out app/ca-signed-keystore.p12 \
-            -name ca-signed \
-            -passout pass:ca-signed
-
-          keytool -list -keystore app/ca-signed-keystore.p12 -storepass ca-signed -storetype PKCS12
-
-          echo "CA-signed keystore created"
-          echo "Certificate details:"
-          step certificate inspect ca-cert.pem
-          echo "Certificate fingerprint:"
-          step certificate fingerprint ca-cert.pem
-
-          rm -f /tmp/jwk-key.json ca-cert.pem ca-cert-key.pem ca-cert-chain.pem ca-root.pem ca-cert-pub.pem /tmp/step-ca-root.crt
-
-      - name: Build Release APK (CA Signed)
-        if: steps.signing.outputs.method == 'step-ca'
-        run: |
-          echo "Building with CA-signed certificate from Step CA"
-          ./gradlew assemblesideloadRelease \
-            -Pandroid.injected.signing.store.file=${{ github.workspace }}/app/ca-signed-keystore.p12 \
-            -Pandroid.injected.signing.store.password=ca-signed \
-            -Pandroid.injected.signing.key.alias=ca-signed \
-            -Pandroid.injected.signing.key.password=ca-signed \
-            --stacktrace --build-cache
-
-      - name: Generate Ephemeral Self-Signed Certificate
-        if: steps.signing.outputs.method == 'ephemeral'
-        run: |
-          echo "Generating ephemeral self-signed certificate with step CLI..."
-
-          step certificate create \
-            "CN=Flock You Ephemeral,O=FlockYou,L=CI,ST=GitHub Actions,C=US" \
-            ephemeral-cert.pem \
-            ephemeral-key.pem \
-            --profile self-signed \
-            --subtle \
-            --not-after 8760h \
-            --no-password \
-            --insecure \
-            --kty RSA \
-            --size 2048
-
-          openssl pkcs12 -export \
-            -in ephemeral-cert.pem \
-            -inkey ephemeral-key.pem \
-            -out app/ephemeral-keystore.p12 \
-            -name ephemeral \
-            -passout pass:ephemeral
-
-          keytool -list -keystore app/ephemeral-keystore.p12 -storepass ephemeral -storetype PKCS12
-
-          echo "Ephemeral keystore created"
-          echo "Certificate details:"
-          openssl x509 -in ephemeral-cert.pem -text -noout | head -30
-
-          rm -f ephemeral-cert.pem ephemeral-key.pem
-
-      - name: Build Release APK (Ephemeral Signed)
-        if: steps.signing.outputs.method == 'ephemeral'
-        run: |
-          echo "No keystore or CA configured, building with ephemeral self-signed certificate"
-          ./gradlew assemblesideloadRelease \
-            -Pandroid.injected.signing.store.file=${{ github.workspace }}/app/ephemeral-keystore.p12 \
-            -Pandroid.injected.signing.store.password=ephemeral \
-            -Pandroid.injected.signing.key.alias=ephemeral \
-            -Pandroid.injected.signing.key.password=ephemeral \
-            --stacktrace --build-cache
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: scripts/ci-release-signing.sh sign "$SIGNING_MODE" sideload
 
       - name: Rename APK with version
+        env:
+          BUILT_VERSION: ${{ needs.build-sideload.outputs.version_name }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          CERT_SHA256: ${{ steps.sign.outputs.cert_sha256 }}
         run: |
-          VERSION="${{ needs.build-sideload.outputs.version_name }}"
+          VERSION="$BUILT_VERSION"
           if [ -z "$VERSION" ]; then
-            VERSION="${{ inputs.release_version }}"
+            VERSION="$RELEASE_VERSION"
           fi
           if [ -z "$VERSION" ]; then
             VERSION="1.0.0"
@@ -1191,12 +915,17 @@ jobs:
           cp "app/build/outputs/apk/sideload/release/"*.apk \
             "app/build/outputs/apk/release-renamed/FlockYou-sideload-v${VERSION}.apk"
           echo "Renamed sideload APK to FlockYou-sideload-v${VERSION}.apk"
+          # Signing info for the release job (release body / summary); not published as an asset
+          printf 'apk=FlockYou-sideload-v%s.apk\nmode=%s\ncert_sha256=%s\n' "$VERSION" "$SIGNING_MODE" "$CERT_SHA256" \
+            > app/build/outputs/apk/release-renamed/signing-sideload.txt
 
       - name: Upload Release APK (sideload)
         uses: actions/upload-artifact@v4
         with:
           name: app-sideload-release
-          path: app/build/outputs/apk/release-renamed/*.apk
+          path: |
+            app/build/outputs/apk/release-renamed/*.apk
+            app/build/outputs/apk/release-renamed/signing-sideload.txt
           retention-days: 90
 
       - name: Attest Release APK (sideload)
@@ -1207,13 +936,14 @@ jobs:
 
       - name: Release Build Summary
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STEP_CA_URL: ${{ secrets.STEP_CA_URL }}
-          STEP_CA_JWK_PROVISIONER: ${{ secrets.STEP_CA_JWK_PROVISIONER }}
+          BUILT_VERSION: ${{ needs.build-sideload.outputs.version_name }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          CERT_SHA256: ${{ steps.sign.outputs.cert_sha256 }}
         run: |
-          VERSION="${{ needs.build-sideload.outputs.version_name }}"
+          VERSION="$BUILT_VERSION"
           if [ -z "$VERSION" ]; then
-            VERSION="${{ inputs.release_version }}"
+            VERSION="$RELEASE_VERSION"
           fi
           if [ -z "$VERSION" ]; then
             VERSION="1.0.0"
@@ -1235,29 +965,16 @@ jobs:
           echo "### Signing" >> $GITHUB_STEP_SUMMARY
           echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "| **Type** | Production (Configured Keystore) |" >> $GITHUB_STEP_SUMMARY
+          if [ "$SIGNING_MODE" = "keystore" ]; then
+            echo "| **Type** | Production (long-lived release keystore) |" >> $GITHUB_STEP_SUMMARY
             echo "| **Keystore** | Repository secret (\`KEYSTORE_BASE64\`) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Key Alias** | \`${{ secrets.KEY_ALIAS }}\` |" >> $GITHUB_STEP_SUMMARY
-          elif [ -n "$STEP_CA_URL" ]; then
-            echo "| **Type** | CA-Signed ([Step CA](https://smallstep.com/docs/step-ca/)) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **CA URL** | \`$STEP_CA_URL\` |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Provisioner** | \`$STEP_CA_JWK_PROVISIONER\` (JWK) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Algorithm** | RSA 2048-bit |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Subject** | \`CN=Flock You Release,O=FlockYou,L=CI,ST=GitHub Actions,C=US\` |" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "> **Note:** This APK is signed with a certificate issued by your Step CA using JWK provisioner authentication." >> $GITHUB_STEP_SUMMARY
           else
-            echo "| **Type** | Ephemeral (Self-Signed Certificate) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Generated By** | [Smallstep CLI](https://smallstep.com/docs/step-cli/) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Algorithm** | RSA 2048-bit |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Validity** | 1 year (ephemeral, CI-only) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Subject** | \`CN=Flock You Ephemeral,O=FlockYou,L=CI,ST=GitHub Actions,C=US\` |" >> $GITHUB_STEP_SUMMARY
+            echo "| **Type** | ONE-OFF key generated for this run (not upgradable) |" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "| **Certificate SHA-256** | \`$CERT_SHA256\` |" >> $GITHUB_STEP_SUMMARY
+          if [ "$SIGNING_MODE" != "keystore" ]; then
             echo "" >> $GITHUB_STEP_SUMMARY
-            echo "> **Note:** This APK is signed with an ephemeral self-signed certificate generated during CI." >> $GITHUB_STEP_SUMMARY
-            echo "> For production releases, configure one of:" >> $GITHUB_STEP_SUMMARY
-            echo "> - **Keystore:** \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`" >> $GITHUB_STEP_SUMMARY
-            echo "> - **Step CA:** \`STEP_CA_URL\`, \`STEP_CA_ROOT_CRT\`/\`STEP_CA_FINGERPRINT\`, \`STEP_CA_JWK_PROVISIONER\`, \`STEP_CA_JWK_KEY\`" >> $GITHUB_STEP_SUMMARY
+            echo "> **Warning:** signed with a one-off key. It cannot be installed over a previous release, and later releases cannot be installed over it, without uninstalling (which erases the app's data). Add the repository secrets \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\` and \`KEY_PASSWORD\` to make releases upgradable." >> $GITHUB_STEP_SUMMARY
           fi
           echo "" >> $GITHUB_STEP_SUMMARY
 
@@ -1280,7 +997,6 @@ jobs:
           echo "- [Download Artifact](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})" >> $GITHUB_STEP_SUMMARY
           echo "- [View Attestations](${{ github.server_url }}/${{ github.repository }}/attestations)" >> $GITHUB_STEP_SUMMARY
           echo "- [Workflow File](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/.github/workflows/android-ci.yml)" >> $GITHUB_STEP_SUMMARY
-          echo "- [Smallstep CLI Docs](https://smallstep.com/docs/step-cli/)" >> $GITHUB_STEP_SUMMARY
           echo "- [SLSA Provenance Spec](https://slsa.dev/spec/v1.0/provenance)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
@@ -1296,9 +1012,7 @@ jobs:
       - name: Cleanup sensitive files
         if: always()
         run: |
-          rm -f app/release-keystore.jks
-          rm -f app/ephemeral-keystore.p12
-          rm -f app/ca-signed-keystore.p12
+          rm -f "$RUNNER_TEMP/release-keystore.jks" app/release-keystore.jks
           rm -rf app/build/outputs/apk/release-renamed
 
   build-release-system:
@@ -1325,7 +1039,7 @@ jobs:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
           packages: 'platform-tools'
@@ -1356,194 +1070,52 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Determine signing method
+      - name: Determine signing mode
         id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STEP_CA_URL: ${{ secrets.STEP_CA_URL }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "method=keystore" >> $GITHUB_OUTPUT
-            echo "Using configured keystore for signing"
-          elif [ -n "$STEP_CA_URL" ]; then
-            echo "method=step-ca" >> $GITHUB_OUTPUT
-            echo "Using Step CA for signing"
-          else
-            echo "method=ephemeral" >> $GITHUB_OUTPUT
-            echo "Using ephemeral self-signed certificate for signing"
-          fi
-
-      - name: Decode Keystore
-        if: steps.signing.outputs.method == 'keystore'
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
-          echo "Keystore decoded"
-
-      - name: Build Release APK (Signed)
-        if: steps.signing.outputs.method == 'keystore'
-        env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew assemblesystemRelease \
-            -Pandroid.injected.signing.store.file=${{ github.workspace }}/app/release-keystore.jks \
-            -Pandroid.injected.signing.store.password=$KEYSTORE_PASSWORD \
-            -Pandroid.injected.signing.key.alias=$KEY_ALIAS \
-            -Pandroid.injected.signing.key.password=$KEY_PASSWORD \
-            --stacktrace --build-cache
+          # keystore: all four secrets set (long-lived key, releases upgradable in place)
+          # ephemeral: none set (one-off key for this run; see the warning it prints)
+          # any other combination fails
+          scripts/ci-release-signing.sh mode
 
-      - name: Install step CLI
-        if: steps.signing.outputs.method != 'keystore'
-        run: |
-          wget -q https://dl.smallstep.com/cli/docs-cli-install/latest/step-cli_amd64.deb
-          sudo dpkg -i step-cli_amd64.deb
-          rm step-cli_amd64.deb
-          step version
-
-      - name: Configure Step CA
-        id: step-ca-config
-        if: steps.signing.outputs.method == 'step-ca'
+      - name: Build Release APK
         env:
-          STEP_CA_URL: ${{ secrets.STEP_CA_URL }}
-          STEP_CA_ROOT_CRT: ${{ secrets.STEP_CA_ROOT_CRT }}
-          STEP_CA_FINGERPRINT: ${{ secrets.STEP_CA_FINGERPRINT }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          # Read by the signingConfig in app/build.gradle.kts (sideload/system only; the oem
+          # flavor is never Gradle-signed). Passwords via env, never -P arguments.
+          FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "Configuring step CLI for CA: $STEP_CA_URL"
-
-          if [ -n "$STEP_CA_ROOT_CRT" ]; then
-            echo "$STEP_CA_ROOT_CRT" > /tmp/step-ca-root.crt
-            step ca bootstrap --ca-url "$STEP_CA_URL" --root /tmp/step-ca-root.crt --install
-          elif [ -n "$STEP_CA_FINGERPRINT" ]; then
-            step ca bootstrap --ca-url "$STEP_CA_URL" --fingerprint "$STEP_CA_FINGERPRINT" --install
-          else
-            echo "Either STEP_CA_ROOT_CRT or STEP_CA_FINGERPRINT must be provided"
-            exit 1
+          if [ "$SIGNING_MODE" = "keystore" ]; then
+            export FLOCKYOU_RELEASE_STORE_FILE="$RUNNER_TEMP/release-keystore.jks"
           fi
+          ./gradlew assemblesystemRelease --stacktrace --build-cache
 
-          echo "Step CA configured"
-          step ca health
-
-      - name: Request Certificate from Step CA (JWK Auth)
-        id: step-ca-cert
-        if: steps.signing.outputs.method == 'step-ca'
+      - name: Sign and verify Release APK
+        id: sign
         env:
-          STEP_CA_URL: ${{ secrets.STEP_CA_URL }}
-          STEP_CA_JWK_PROVISIONER: ${{ secrets.STEP_CA_JWK_PROVISIONER }}
-          STEP_CA_JWK_KEY: ${{ secrets.STEP_CA_JWK_KEY }}
-          STEP_CA_JWK_PASSWORD: ${{ secrets.STEP_CA_JWK_PASSWORD }}
-        run: |
-          echo "Requesting certificate from Step CA using JWK provisioner..."
-
-          echo "$STEP_CA_JWK_KEY" > /tmp/jwk-key.json
-          chmod 600 /tmp/jwk-key.json
-
-          step crypto keypair ca-cert-pub.pem ca-cert-key.pem \
-            --kty RSA \
-            --size 2048 \
-            --no-password \
-            --insecure
-
-          if [ -n "$STEP_CA_JWK_PASSWORD" ]; then
-            echo "$STEP_CA_JWK_PASSWORD" | step ca certificate \
-              "CN=Flock You Release,O=FlockYou,L=CI,ST=GitHub Actions,C=US" \
-              ca-cert.pem \
-              ca-cert-key.pem \
-              --provisioner "$STEP_CA_JWK_PROVISIONER" \
-              --provisioner-password-file /dev/stdin \
-              --not-after 8760h \
-              --force
-          else
-            step ca certificate \
-              "CN=Flock You Release,O=FlockYou,L=CI,ST=GitHub Actions,C=US" \
-              ca-cert.pem \
-              ca-cert-key.pem \
-              --provisioner "$STEP_CA_JWK_PROVISIONER" \
-              --not-after 8760h \
-              --force
-          fi
-
-          step ca root ca-root.pem
-          cat ca-cert.pem ca-root.pem > ca-cert-chain.pem
-
-          openssl pkcs12 -export \
-            -in ca-cert-chain.pem \
-            -inkey ca-cert-key.pem \
-            -out app/ca-signed-keystore.p12 \
-            -name ca-signed \
-            -passout pass:ca-signed
-
-          keytool -list -keystore app/ca-signed-keystore.p12 -storepass ca-signed -storetype PKCS12
-
-          echo "CA-signed keystore created"
-          echo "Certificate details:"
-          step certificate inspect ca-cert.pem
-          echo "Certificate fingerprint:"
-          step certificate fingerprint ca-cert.pem
-
-          rm -f /tmp/jwk-key.json ca-cert.pem ca-cert-key.pem ca-cert-chain.pem ca-root.pem ca-cert-pub.pem /tmp/step-ca-root.crt
-
-      - name: Build Release APK (CA Signed)
-        if: steps.signing.outputs.method == 'step-ca'
-        run: |
-          echo "Building with CA-signed certificate from Step CA"
-          ./gradlew assemblesystemRelease \
-            -Pandroid.injected.signing.store.file=${{ github.workspace }}/app/ca-signed-keystore.p12 \
-            -Pandroid.injected.signing.store.password=ca-signed \
-            -Pandroid.injected.signing.key.alias=ca-signed \
-            -Pandroid.injected.signing.key.password=ca-signed \
-            --stacktrace --build-cache
-
-      - name: Generate Ephemeral Self-Signed Certificate
-        if: steps.signing.outputs.method == 'ephemeral'
-        run: |
-          echo "Generating ephemeral self-signed certificate with step CLI..."
-
-          step certificate create \
-            "CN=Flock You Ephemeral,O=FlockYou,L=CI,ST=GitHub Actions,C=US" \
-            ephemeral-cert.pem \
-            ephemeral-key.pem \
-            --profile self-signed \
-            --subtle \
-            --not-after 8760h \
-            --no-password \
-            --insecure \
-            --kty RSA \
-            --size 2048
-
-          openssl pkcs12 -export \
-            -in ephemeral-cert.pem \
-            -inkey ephemeral-key.pem \
-            -out app/ephemeral-keystore.p12 \
-            -name ephemeral \
-            -passout pass:ephemeral
-
-          keytool -list -keystore app/ephemeral-keystore.p12 -storepass ephemeral -storetype PKCS12
-
-          echo "Ephemeral keystore created"
-          echo "Certificate details:"
-          openssl x509 -in ephemeral-cert.pem -text -noout | head -30
-
-          rm -f ephemeral-cert.pem ephemeral-key.pem
-
-      - name: Build Release APK (Ephemeral Signed)
-        if: steps.signing.outputs.method == 'ephemeral'
-        run: |
-          echo "No keystore or CA configured, building with ephemeral self-signed certificate"
-          ./gradlew assemblesystemRelease \
-            -Pandroid.injected.signing.store.file=${{ github.workspace }}/app/ephemeral-keystore.p12 \
-            -Pandroid.injected.signing.store.password=ephemeral \
-            -Pandroid.injected.signing.key.alias=ephemeral \
-            -Pandroid.injected.signing.key.password=ephemeral \
-            --stacktrace --build-cache
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: scripts/ci-release-signing.sh sign "$SIGNING_MODE" system
 
       - name: Rename APK with version
+        env:
+          BUILT_VERSION: ${{ needs.build-system.outputs.version_name }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          CERT_SHA256: ${{ steps.sign.outputs.cert_sha256 }}
         run: |
-          VERSION="${{ needs.build-system.outputs.version_name }}"
+          VERSION="$BUILT_VERSION"
           if [ -z "$VERSION" ]; then
-            VERSION="${{ inputs.release_version }}"
+            VERSION="$RELEASE_VERSION"
           fi
           if [ -z "$VERSION" ]; then
             VERSION="1.0.0"
@@ -1554,12 +1126,17 @@ jobs:
           cp "app/build/outputs/apk/system/release/"*.apk \
             "app/build/outputs/apk/release-renamed/FlockYou-system-v${VERSION}.apk"
           echo "Renamed system APK to FlockYou-system-v${VERSION}.apk"
+          # Signing info for the release job (release body / summary); not published as an asset
+          printf 'apk=FlockYou-system-v%s.apk\nmode=%s\ncert_sha256=%s\n' "$VERSION" "$SIGNING_MODE" "$CERT_SHA256" \
+            > app/build/outputs/apk/release-renamed/signing-system.txt
 
       - name: Upload Release APK (system)
         uses: actions/upload-artifact@v4
         with:
           name: app-system-release
-          path: app/build/outputs/apk/release-renamed/*.apk
+          path: |
+            app/build/outputs/apk/release-renamed/*.apk
+            app/build/outputs/apk/release-renamed/signing-system.txt
           retention-days: 90
 
       - name: Attest Release APK (system)
@@ -1570,13 +1147,14 @@ jobs:
 
       - name: Release Build Summary
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STEP_CA_URL: ${{ secrets.STEP_CA_URL }}
-          STEP_CA_JWK_PROVISIONER: ${{ secrets.STEP_CA_JWK_PROVISIONER }}
+          BUILT_VERSION: ${{ needs.build-system.outputs.version_name }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          CERT_SHA256: ${{ steps.sign.outputs.cert_sha256 }}
         run: |
-          VERSION="${{ needs.build-system.outputs.version_name }}"
+          VERSION="$BUILT_VERSION"
           if [ -z "$VERSION" ]; then
-            VERSION="${{ inputs.release_version }}"
+            VERSION="$RELEASE_VERSION"
           fi
           if [ -z "$VERSION" ]; then
             VERSION="1.0.0"
@@ -1598,29 +1176,16 @@ jobs:
           echo "### Signing" >> $GITHUB_STEP_SUMMARY
           echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "| **Type** | Production (Configured Keystore) |" >> $GITHUB_STEP_SUMMARY
+          if [ "$SIGNING_MODE" = "keystore" ]; then
+            echo "| **Type** | Production (long-lived release keystore) |" >> $GITHUB_STEP_SUMMARY
             echo "| **Keystore** | Repository secret (\`KEYSTORE_BASE64\`) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Key Alias** | \`${{ secrets.KEY_ALIAS }}\` |" >> $GITHUB_STEP_SUMMARY
-          elif [ -n "$STEP_CA_URL" ]; then
-            echo "| **Type** | CA-Signed ([Step CA](https://smallstep.com/docs/step-ca/)) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **CA URL** | \`$STEP_CA_URL\` |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Provisioner** | \`$STEP_CA_JWK_PROVISIONER\` (JWK) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Algorithm** | RSA 2048-bit |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Subject** | \`CN=Flock You Release,O=FlockYou,L=CI,ST=GitHub Actions,C=US\` |" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "> **Note:** This APK is signed with a certificate issued by your Step CA using JWK provisioner authentication." >> $GITHUB_STEP_SUMMARY
           else
-            echo "| **Type** | Ephemeral (Self-Signed Certificate) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Generated By** | [Smallstep CLI](https://smallstep.com/docs/step-cli/) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Algorithm** | RSA 2048-bit |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Validity** | 1 year (ephemeral, CI-only) |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Subject** | \`CN=Flock You Ephemeral,O=FlockYou,L=CI,ST=GitHub Actions,C=US\` |" >> $GITHUB_STEP_SUMMARY
+            echo "| **Type** | ONE-OFF key generated for this run (not upgradable) |" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "| **Certificate SHA-256** | \`$CERT_SHA256\` |" >> $GITHUB_STEP_SUMMARY
+          if [ "$SIGNING_MODE" != "keystore" ]; then
             echo "" >> $GITHUB_STEP_SUMMARY
-            echo "> **Note:** This APK is signed with an ephemeral self-signed certificate generated during CI." >> $GITHUB_STEP_SUMMARY
-            echo "> For production releases, configure one of:" >> $GITHUB_STEP_SUMMARY
-            echo "> - **Keystore:** \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`" >> $GITHUB_STEP_SUMMARY
-            echo "> - **Step CA:** \`STEP_CA_URL\`, \`STEP_CA_ROOT_CRT\`/\`STEP_CA_FINGERPRINT\`, \`STEP_CA_JWK_PROVISIONER\`, \`STEP_CA_JWK_KEY\`" >> $GITHUB_STEP_SUMMARY
+            echo "> **Warning:** signed with a one-off key. It cannot be installed over a previous release, and later releases cannot be installed over it, without uninstalling (which erases the app's data). Add the repository secrets \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\` and \`KEY_PASSWORD\` to make releases upgradable." >> $GITHUB_STEP_SUMMARY
           fi
           echo "" >> $GITHUB_STEP_SUMMARY
 
@@ -1643,7 +1208,6 @@ jobs:
           echo "- [Download Artifact](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})" >> $GITHUB_STEP_SUMMARY
           echo "- [View Attestations](${{ github.server_url }}/${{ github.repository }}/attestations)" >> $GITHUB_STEP_SUMMARY
           echo "- [Workflow File](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/.github/workflows/android-ci.yml)" >> $GITHUB_STEP_SUMMARY
-          echo "- [Smallstep CLI Docs](https://smallstep.com/docs/step-cli/)" >> $GITHUB_STEP_SUMMARY
           echo "- [SLSA Provenance Spec](https://slsa.dev/spec/v1.0/provenance)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
@@ -1659,9 +1223,7 @@ jobs:
       - name: Cleanup sensitive files
         if: always()
         run: |
-          rm -f app/release-keystore.jks
-          rm -f app/ephemeral-keystore.p12
-          rm -f app/ca-signed-keystore.p12
+          rm -f "$RUNNER_TEMP/release-keystore.jks" app/release-keystore.jks
           rm -rf app/build/outputs/apk/release-renamed
 
   # ===========================================
@@ -1689,11 +1251,18 @@ jobs:
 
       - name: Determine version
         id: version
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          BUILT_VERSION: ${{ needs.build-oem.outputs.version_name }}
         run: |
-          if [ -n "${{ inputs.release_version }}" ]; then
-            VERSION="${{ inputs.release_version }}"
+          if [ -n "$RELEASE_VERSION" ] && ! printf '%s' "$RELEASE_VERSION" | grep -Eq '^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$'; then
+            echo "::error::release_version must look like 1.2.3 or 1.2.3-rc1"
+            exit 1
+          fi
+          if [ -n "$RELEASE_VERSION" ]; then
+            VERSION="$RELEASE_VERSION"
           else
-            VERSION="${{ needs.build-oem.outputs.version_name }}"
+            VERSION="$BUILT_VERSION"
           fi
 
           if [ -z "$VERSION" ]; then
@@ -1706,15 +1275,30 @@ jobs:
 
       - name: Generate Release Notes
         id: notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
+          NOTES=""
+          # Signing information written by the build jobs (release-apk/signing-<flavor>.txt)
+          ONE_OFF=false
+          SIGNING_TABLE="### Signing certificates"$'\n\n'"| APK | Key | Certificate SHA-256 |"$'\n'"|-----|-----|---------------------|"$'\n'
+          for f in release-apk/signing-*.txt; do
+            [ -f "$f" ] || continue
+            apk="$(sed -n 's/^apk=//p' "$f")"
+            mode="$(sed -n 's/^mode=//p' "$f")"
+            sha="$(sed -n 's/^cert_sha256=//p' "$f")"
+            if [ "$mode" = "keystore" ]; then kind="release keystore"; else kind="one-off (this release only)"; ONE_OFF=true; fi
+            SIGNING_TABLE="$SIGNING_TABLE| $apk | $kind | \`$sha\` |"$'\n'
+          done
+          if [ "$ONE_OFF" = "true" ]; then
+            NOTES="> [!WARNING]"$'\n'"> **This release is signed with a one-off key generated for this build.** It cannot be installed over a previous release, and a later release cannot be installed over it, without uninstalling the app first - and uninstalling erases the app's data (detection history, settings). Repository maintainers: configuring the secrets \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\` and \`KEY_PASSWORD\` makes future releases upgradable."$'\n\n'
+            echo "::warning title=One-off signing key::This release is signed with a one-off key and is not upgradable in place."
+          fi
 
-          # Start with custom notes if provided
-          if [ -n "${{ inputs.release_notes }}" ]; then
-            NOTES="${{ inputs.release_notes }}"
-            NOTES="$NOTES"$'\n\n'
-          else
-            NOTES=""
+          # Then custom notes if provided (passed via env, never interpolated into the script)
+          if [ -n "$RELEASE_NOTES" ]; then
+            NOTES="$NOTES$RELEASE_NOTES"$'\n\n'
           fi
 
           # Add standard release info
@@ -1734,14 +1318,16 @@ jobs:
           NOTES="$NOTES- Location permissions for scanning"$'\n'
           NOTES="$NOTES- Bluetooth permissions for BLE detection"$'\n\n'
           NOTES="$NOTES---"$'\n'
-          NOTES="$NOTES*Based on [colonelpanichacks/flock-you](https://github.com/colonelpanichacks/flock-you)*"
+          NOTES="$NOTES*Based on [colonelpanichacks/flock-you](https://github.com/colonelpanichacks/flock-you)*"$'\n\n'
+          NOTES="$NOTES$SIGNING_TABLE"
+          printf '%s' "$ONE_OFF" > one_off_signing.txt
 
           # Save to file to handle multiline
-          echo "$NOTES" > release_notes.md
+          printf '%s\n' "$NOTES" > release_notes.md
           echo "Generated release notes"
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: "Flock You ${{ steps.version.outputs.tag }}"
@@ -1760,6 +1346,13 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Version:** ${{ steps.version.outputs.tag }}" >> $GITHUB_STEP_SUMMARY
           echo "**Pre-release:** ${{ inputs.pre_release }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if [ "$(cat one_off_signing.txt 2>/dev/null)" = "true" ]; then
+            echo "> **Warning:** signed with a one-off key; not installable over previous releases without uninstalling (data loss). Configure \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\` to make releases upgradable." >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "### Signing" >> $GITHUB_STEP_SUMMARY
+          cat release-apk/signing-*.txt >> $GITHUB_STEP_SUMMARY 2>/dev/null || true
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Artifacts" >> $GITHUB_STEP_SUMMARY
           ls -la release-apk/ >> $GITHUB_STEP_SUMMARY
@@ -1782,7 +1375,7 @@ jobs:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
           packages: 'platform-tools'

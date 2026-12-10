@@ -159,6 +159,8 @@
         android:name=".FlockYouApplication"
         android:allowBackup="false"
         android:fullBackupOnly="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="${appLabel}"
@@ -176,6 +178,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.FlockYou">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -339,15 +342,27 @@
             </intent-filter>
         </receiver>
 
-        <!-- SIM State Receiver - Detects SIM removal -->
+        <!-- SIM State Receiver - Detects SIM removal. Exported because SIM_STATE_CHANGED
+             comes from the telephony process, not the system uid; it is a protected
+             broadcast that only the platform can send, and the receiver ignores every other
+             action and reads only the slot index from the intent. Whether this manifest
+             delivery reaches a non-running app on current Android is unverified; the
+             runtime registration in NukeTriggerMonitor does not depend on it. -->
         <receiver
             android:name=".service.nuke.SimStateReceiver"
             android:enabled="${featureNukeEnabled}"
-            android:exported="false">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.SIM_STATE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- In-app relay of SIM state changes seen at runtime (NukeTriggerMonitor).
+             Not exported: other apps must not be able to send these. -->
+        <receiver
+            android:name=".service.nuke.SimStateRelayReceiver"
+            android:enabled="${featureNukeEnabled}"
+            android:exported="false" />
 
         <!-- Network Isolation Receiver - Detects airplane mode/network loss -->
         <receiver

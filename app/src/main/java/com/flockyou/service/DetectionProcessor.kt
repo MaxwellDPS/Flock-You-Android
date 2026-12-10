@@ -15,6 +15,7 @@ import com.flockyou.BuildConfig
 import com.flockyou.MainActivity
 import com.flockyou.R
 import com.flockyou.ui.EmergencyAlertActivity
+import com.flockyou.data.repository.UpsertResult
 import com.flockyou.data.model.*
 import com.flockyou.detection.handler.BleDetectionContext
 import com.flockyou.detection.handler.BleDetectionResult
@@ -88,6 +89,8 @@ internal suspend fun ScanningService.storedDetectionCount(): Int {
 }
 
 internal suspend fun ScanningService.handleDetection(detection: Detection) {
+    // Pattern toggles and built-in rule categories (DetectionSettingsGate)
+    if (!patternAllows(detection)) return
     // Decide the store once so a mid-call flip cannot send one detection down both paths
     val storeInMemory = useEphemeralStorage
 
@@ -95,14 +98,18 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         // Apply privacy settings (strip location if disabled)
         val privacyAwareDetection = applyPrivacySettings(detection)
 
-        // Run quick false positive check before storage
+        // Run quick false positive check before storage. Its score gates alerting, but it is
+        // a pre-filter, not the stored analysis: analyzedAt means "an analysis result was
+        // stored at this time" and is left null so the pending-analysis worker (analyzedAt IS
+        // NULL) picks the detection up. In-memory detections never reach that worker, so for
+        // them the quick check is the only analysis and is stamped.
         val detectionWithFp = try {
             val quickFpResult = falsePositiveAnalyzer.quickCheckWithContext(privacyAwareDetection)
             privacyAwareDetection.copy(
                 fpScore = quickFpResult.confidence,
                 fpReason = quickFpResult.primaryReason,
                 fpCategory = quickFpResult.category?.name,
-                analyzedAt = System.currentTimeMillis(),
+                analyzedAt = if (storeInMemory) System.currentTimeMillis() else null,
                 llmAnalyzed = false
             )
         } catch (e: Exception) {
@@ -111,25 +118,34 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         }
 
         // Choose storage based on ephemeral mode (Priority 1)
-        val isNew = if (storeInMemory) {
+        val upsert = if (storeInMemory) {
             // Ephemeral mode (or database unavailable): store in RAM only
-            ephemeralRepository.upsertDetection(detectionWithFp).also { broadcastEphemeralDetections() }
+            ephemeralRepository.upsertDetectionWithResult(detectionWithFp).also { broadcastEphemeralDetections() }
         } else {
             // Normal mode: persist to encrypted database
-            repository.upsertDetection(detectionWithFp)
+            repository.upsertDetectionWithResult(detectionWithFp)
+        }
+        // New row, or an existing row raised to a more serious level/method (e.g. a known
+        // tracker now following the user). `stored` keeps the existing row's id on escalation.
+        val stored = upsert.detection
+        // Every real sighting feeds the per-device history used for following detection
+        if (upsert.outcome != UpsertResult.Outcome.THROTTLED) {
+            crossDomainAnalyzer.recordSighting(stored, detectionWithFp)
         }
 
-        if (isNew) {
-            // New detection (atomic updates - detections arrive concurrently)
-            ScanningServiceState.detectionCount.update { it + 1 }
-            ScanningServiceState.scanStats.update { it.copy(detectionsCreated = it.detectionsCreated + 1) }
-            ScanningServiceState.lastDetection.value = detectionWithFp
+        if (upsert.shouldAlert) {
+            if (upsert.isNew) {
+                // New detection (atomic updates - detections arrive concurrently)
+                ScanningServiceState.detectionCount.update { it + 1 }
+                ScanningServiceState.scanStats.update { it.copy(detectionsCreated = it.detectionsCreated + 1) }
+            }
+            ScanningServiceState.lastDetection.value = stored
             broadcastLastDetection()
             broadcastStateToClients()
 
             // Register with cross-domain analyzer for correlation analysis
             try {
-                crossDomainAnalyzer.registerDetection(detectionWithFp)
+                crossDomainAnalyzer.registerDetection(stored)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to register detection with correlation analyzer: ${e.message}")
             }
@@ -142,7 +158,7 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
                 try {
                     BackgroundAnalysisWorker.triggerForDetections(
                         this@handleDetection,
-                        listOf(detectionWithFp.id)
+                        listOf(stored.id)
                     )
                     if (BuildConfig.DEBUG) {
                         Log.d(TAG, "Queued detection for LLM analysis: ${detectionWithFp.id}")
@@ -158,7 +174,7 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
             if (fpScore == null || fpScore < com.flockyou.ai.FalsePositiveAnalyzer.HIGH_CONFIDENCE_FP_THRESHOLD) {
                 // "This is my device" lowers alerting only (never for behavioural detections).
                 // Per-device-type alert overrides are applied inside alertUser().
-                alertUser(detectionWithFp, isOwnDevice = isOwnDeviceForAlerting(detectionWithFp))
+                alertUser(stored, isOwnDevice = isOwnDeviceForAlerting(stored))
             } else {
                 Log.i(TAG, "Alert suppressed due to high FP confidence: ${detectionWithFp.deviceType} - " +
                         "${detectionWithFp.macAddress ?: detectionWithFp.ssid} " +
@@ -308,21 +324,34 @@ internal fun ScanningService.alertUser(detection: Detection, isOwnDevice: Boolea
     }
 
     if (decision.popup) {
-        try {
+        val launched = try {
             showEmergencyPopup(detection)
-            // Emergency popup handles its own sound and vibration, skip regular alert
-            return
         } catch (e: Exception) {
-            // e.g. background activity start blocked - fall through to a normal notification
             Log.e(TAG, "Emergency popup failed, falling back to notification", e)
+            false
         }
+        // Always post the notification too, carrying the popup as its full-screen intent: a
+        // background activity start can be refused without any exception, and then this
+        // notification is the alert. When the popup was launched it plays its own alarm and
+        // vibration, so the notification is posted silently.
+        if (!launched && decision.vibrate) {
+            vibrateForAlert(com.flockyou.data.AlertPolicy.vibrationPattern(notifSettings, decision.alertLevel))
+        }
+        sendDetectionNotification(
+            detection,
+            silent = launched,
+            alertLevel = decision.alertLevel,
+            fullScreenIntent = emergencyPopupPendingIntent(detection)
+        )
+        return
     }
 
     if (decision.vibrate) {
         vibrateForAlert(com.flockyou.data.AlertPolicy.vibrationPattern(notifSettings, decision.alertLevel))
     }
 
-    // Send notification
+    // Send notification. The alert channels have no vibration of their own (the app vibrates
+    // above, honouring the setting and pattern), so this never vibrates a second time.
     sendDetectionNotification(detection, silent = decision.silent, alertLevel = decision.alertLevel)
 }
 
@@ -382,13 +411,8 @@ internal fun isInQuietHours(
     hourOfDay: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
 ): Boolean = com.flockyou.data.AlertPolicy.isInQuietHours(settings, hourOfDay)
 
-/**
- * Shows a full-screen CMAS/WEA-style emergency alert popup for critical threats.
- * This displays above the lock screen and plays an alarm sound.
- */
-internal fun ScanningService.showEmergencyPopup(detection: Detection) {
-    Log.w(TAG, "Showing emergency popup for CRITICAL detection: ${detection.deviceType}")
-
+/** Intent for the full-screen CMAS/WEA-style emergency alert for [detection]. */
+private fun ScanningService.emergencyPopupIntent(detection: Detection): Intent {
     val notifSettings = currentNotificationSettings
 
     val title = "SURVEILLANCE ALERT"
@@ -405,7 +429,7 @@ internal fun ScanningService.showEmergencyPopup(detection: Detection) {
         append("\nTake appropriate security measures.")
     }
 
-    val intent = EmergencyAlertActivity.createIntent(
+    return EmergencyAlertActivity.createIntent(
         context = this,
         title = title,
         message = message,
@@ -415,21 +439,56 @@ internal fun ScanningService.showEmergencyPopup(detection: Detection) {
         playSound = notifSettings.sound,
         vibrate = notifSettings.vibrate
     )
+}
 
-    startActivity(intent)
+private fun ScanningService.emergencyPopupPendingIntent(detection: Detection): PendingIntent =
+    PendingIntent.getActivity(
+        this,
+        detection.id.hashCode(),
+        emergencyPopupIntent(detection),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+/**
+ * Shows the full-screen emergency alert popup for critical threats (above the lock screen,
+ * with an alarm sound).
+ *
+ * Android 10+ blocks activity starts from the background unless the app is exempt. The
+ * exemptions that apply here are the overlay permission (AlertPolicy only chooses the popup
+ * when it is granted) and START_ACTIVITIES_FROM_BACKGROUND on the platform-signed OEM build.
+ * A refused start throws nothing, so the caller always posts a notification as well.
+ *
+ * @return false if the activity was certainly not started
+ */
+internal fun ScanningService.showEmergencyPopup(detection: Detection): Boolean {
+    Log.d(TAG, "Showing emergency popup for CRITICAL detection: ${detection.deviceType}")
+    val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+        Settings.canDrawOverlays(this) ||
+        checkSelfPermission("android.permission.START_ACTIVITIES_FROM_BACKGROUND") ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    if (!allowed) return false
+    startActivity(emergencyPopupIntent(detection))
+    return true
 }
 
 internal fun ScanningService.sendDetectionNotification(
     detection: Detection,
     silent: Boolean = false,
-    alertLevel: ThreatLevel = detection.threatLevel
+    alertLevel: ThreatLevel = detection.threatLevel,
+    // Shown full screen only if USE_FULL_SCREEN_INTENT is granted; otherwise a heads-up
+    fullScreenIntent: PendingIntent? = null
 ) {
     val notifSettings = currentNotificationSettings
     val pendingIntent = PendingIntent.getActivity(
         this,
-        0,
-        Intent(this, MainActivity::class.java),
-        PendingIntent.FLAG_IMMUTABLE
+        // Per-detection request code: otherwise every notification shares one PendingIntent
+        detection.id.hashCode(),
+        Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            // Lookup key only; MainActivity opens this detection's detail sheet
+            putExtra(com.flockyou.scanner.flipper.FlipperAlertManager.EXTRA_DETECTION_ID, detection.id)
+        },
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
     // Alerts go to the high-importance alert channels (created in FlockYouApplication for every
@@ -456,6 +515,7 @@ internal fun ScanningService.sendDetectionNotification(
         )
         .setSilent(silent || !notifSettings.sound)
         .setAutoCancel(true)
+        .apply { fullScreenIntent?.let { setFullScreenIntent(it, true) } }
         .build()
 
     val notificationManager = getSystemService(NotificationManager::class.java)
@@ -495,7 +555,7 @@ internal fun ScanningService.sendDetectionBroadcast(detection: Detection) {
         }
 
         // Allow explicit receivers
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
@@ -514,7 +574,7 @@ internal fun ScanningService.sendCellularAnomalyBroadcast(anomaly: CellularMonit
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_DESCRIPTION, anomaly.description)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, anomaly.severity.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
@@ -536,7 +596,7 @@ internal fun ScanningService.broadcastShannonAnomaly(anomaly: com.flockyou.shann
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, anomaly.severity.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
         putExtra("confidence", anomaly.confidence)
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
@@ -555,7 +615,7 @@ internal fun ScanningService.sendSatelliteAnomalyBroadcast(anomaly: com.flockyou
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_DESCRIPTION, anomaly.description)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, anomaly.severity.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
@@ -576,7 +636,7 @@ internal fun ScanningService.sendWifiAnomalyBroadcast(anomaly: RogueWifiMonitor.
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_SSID, anomaly.ssid)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_MAC_ADDRESS, anomaly.bssid)
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
@@ -595,7 +655,7 @@ internal fun ScanningService.sendRfAnomalyBroadcast(anomaly: RfSignalAnalyzer.Rf
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_DESCRIPTION, anomaly.description)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, anomaly.severity.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
@@ -614,7 +674,7 @@ internal fun ScanningService.sendUltrasonicAnomalyBroadcast(anomaly: UltrasonicD
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_DESCRIPTION, anomaly.description)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, anomaly.severity.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
@@ -640,7 +700,7 @@ internal fun ScanningService.sendGnssAnomalyBroadcast(anomaly: com.flockyou.moni
             anomaly.latitude?.let { putExtra(com.flockyou.data.BroadcastSettings.EXTRA_LATITUDE, it) }
             anomaly.longitude?.let { putExtra(com.flockyou.data.BroadcastSettings.EXTRA_LONGITUDE, it) }
         }
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
@@ -712,7 +772,8 @@ internal fun ScanningService.processBleWithHandler(
         advertisingRate = advertisingRate,
         timestamp = System.currentTimeMillis(),
         latitude = currentLocation?.latitude,
-        longitude = currentLocation?.longitude
+        longitude = currentLocation?.longitude,
+        fastPairServiceData = com.flockyou.detection.handler.BleDetectionHandler.fastPairServiceDataHex(scanResult.scanRecord)
     )
 
     // Delegate to the handler

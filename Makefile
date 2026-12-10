@@ -17,7 +17,11 @@ PACKAGE_DEBUG := com.flockyou.debug
 
 # APK paths
 APK_SIDELOAD_DEBUG := app/build/outputs/apk/sideload/debug/app-sideload-debug.apk
+# Release APKs are signed only when FLOCKYOU_RELEASE_STORE_FILE / _STORE_PASSWORD /
+# _KEY_ALIAS / _KEY_PASSWORD are set in the environment (see app/build.gradle.kts).
+# Otherwise Gradle writes app-<flavor>-release-unsigned.apk, which cannot be installed.
 APK_SIDELOAD_RELEASE := app/build/outputs/apk/sideload/release/app-sideload-release.apk
+APK_SIDELOAD_RELEASE_UNSIGNED := app/build/outputs/apk/sideload/release/app-sideload-release-unsigned.apk
 APK_SYSTEM_DEBUG := app/build/outputs/apk/system/debug/app-system-debug.apk
 APK_SYSTEM_RELEASE := app/build/outputs/apk/system/release/app-system-release.apk
 APK_OEM_DEBUG := app/build/outputs/apk/oem/debug/app-oem-debug.apk
@@ -34,11 +38,11 @@ help:
 	@echo "Build Commands:"
 	@echo "  make build            Build sideload debug APK (default)"
 	@echo "  make build-debug      Build sideload debug APK"
-	@echo "  make build-release    Build sideload release APK"
+	@echo "  make build-release    Build sideload release APK (unsigned unless FLOCKYOU_RELEASE_* env vars are set)"
 	@echo "  make system-debug     Build system debug APK"
 	@echo "  make system-release   Build system release APK"
 	@echo "  make oem-debug        Build OEM debug APK"
-	@echo "  make oem-release      Build OEM release APK"
+	@echo "  make oem-release      Build OEM release APK (always unsigned; sign with the platform key)"
 	@echo "  make build-all        Build all variants"
 	@echo ""
 	@echo "Install Commands:"
@@ -97,7 +101,16 @@ sideload: build-debug
 	$(ADB) shell am start -n $(PACKAGE_DEBUG)/com.flockyou.MainActivity
 
 sideload-release: build-release
-	@echo "Installing sideload release APK..."
+	@if [ -f "$(APK_SIDELOAD_RELEASE)" ] && \
+	    { [ ! -f "$(APK_SIDELOAD_RELEASE_UNSIGNED)" ] || [ "$(APK_SIDELOAD_RELEASE)" -nt "$(APK_SIDELOAD_RELEASE_UNSIGNED)" ]; }; then \
+		echo "Installing signed sideload release APK..."; \
+	else \
+		echo "ERROR: the sideload release APK was built UNSIGNED ($(APK_SIDELOAD_RELEASE_UNSIGNED))."; \
+		echo "Set FLOCKYOU_RELEASE_STORE_FILE, FLOCKYOU_RELEASE_STORE_PASSWORD,"; \
+		echo "FLOCKYOU_RELEASE_KEY_ALIAS and FLOCKYOU_RELEASE_KEY_PASSWORD and run again,"; \
+		echo "or sign it yourself with apksigner."; \
+		exit 1; \
+	fi
 	$(ADB) install -r $(APK_SIDELOAD_RELEASE)
 	@echo "Installed successfully. Launching app..."
 	$(ADB) shell am start -n $(PACKAGE)/com.flockyou.MainActivity

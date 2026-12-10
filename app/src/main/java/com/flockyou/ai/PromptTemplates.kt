@@ -60,7 +60,7 @@ What specific steps should the user take?
 Device Type: ${detection.deviceType.displayName}
 Protocol: ${detection.protocol.displayName}
 Detection Method: ${detection.detectionMethod.displayName}
-Signal: ${detection.signalStrength.displayName} (${detection.rssi} dBm)
+Signal: ${SignalLabels.describe(detection)}
 Threat Level: ${detection.threatLevel.displayName}
 Threat Score: ${detection.threatScore}/100
 ${sanitize(detection.manufacturer)?.takeIf { it.isNotEmpty() }?.let { "Manufacturer: $it" } ?: ""}
@@ -139,7 +139,7 @@ Analysis:
 
 === YOUR ANALYSIS ===
 Device: ${detection.deviceType.displayName}
-Signal: ${detection.signalStrength.displayName} (${detection.rssi} dBm)
+Signal: ${SignalLabels.describe(detection)}
 Threat: ${detection.threatLevel.displayName}
 ${enrichedSection}
 $privilegeSection
@@ -179,7 +179,7 @@ Detection:
 - Type: ${detection.deviceType.displayName}
 - Protocol: ${detection.protocol.displayName}
 - Method: ${detection.detectionMethod.displayName}
-- Signal: ${detection.rssi} dBm (${detection.signalStrength.displayName})
+- Signal: ${SignalLabels.describe(detection)}
 - Threat Level: ${detection.threatLevel.displayName}
 - Threat Score: ${detection.threatScore}/100
 - Times Seen: ${detection.seenCount}

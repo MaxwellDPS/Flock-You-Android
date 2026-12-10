@@ -25,6 +25,8 @@ bool flock_protocol_parse_lf_probe(
     if (!flock_protocol_parse_header(buffer, length, &header)) {
         return false;
     }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
 
     if (header.type != FlockMsgTypeLfProbeTx || header.payload_length < 2) {
         return false;
@@ -56,6 +58,8 @@ bool flock_protocol_parse_ir_strobe(
     if (!flock_protocol_parse_header(buffer, length, &header)) {
         return false;
     }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
 
     if (header.type != FlockMsgTypeIrStrobeTx || header.payload_length < 5) {
         return false;
@@ -90,6 +94,8 @@ bool flock_protocol_parse_zigbee_beacon(
     if (!flock_protocol_parse_header(buffer, length, &header)) {
         return false;
     }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
 
     if (header.type != FlockMsgTypeZigbeeBeaconTx || header.payload_length < 1) {
         return false;
@@ -122,6 +128,8 @@ bool flock_protocol_parse_gpio_pulse(
     if (!flock_protocol_parse_header(buffer, length, &header)) {
         return false;
     }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
 
     if (header.type != FlockMsgTypeGpioPulseTx || header.payload_length < 8) {
         return false;
@@ -152,6 +160,8 @@ bool flock_protocol_parse_subghz_replay(
     if (!flock_protocol_parse_header(buffer, length, &header)) {
         return false;
     }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
 
     if (header.type != FlockMsgTypeSubGhzReplayTx || header.payload_length < 7) {
         return false;
@@ -192,6 +202,8 @@ bool flock_protocol_parse_wiegand_replay(
     if (!flock_protocol_parse_header(buffer, length, &header)) {
         return false;
     }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
 
     if (header.type != FlockMsgTypeWiegandReplayTx || header.payload_length < 9) {
         return false;
@@ -208,8 +220,8 @@ bool flock_protocol_parse_wiegand_replay(
                           ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 24);
     payload->bit_length = p[8];
 
-    if (payload->bit_length < 26) payload->bit_length = 26;
-    if (payload->bit_length > 48) payload->bit_length = 48;
+    // bit_length is validated by the handler (unsupported lengths rejected,
+    // not silently changed)
 
     return true;
 }
@@ -227,6 +239,8 @@ bool flock_protocol_parse_magspoof(
     if (!flock_protocol_parse_header(buffer, length, &header)) {
         return false;
     }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
 
     if (header.type != FlockMsgTypeMagSpoofTx || header.payload_length < 2) {
         return false;
@@ -238,7 +252,8 @@ bool flock_protocol_parse_magspoof(
 
     const uint8_t* p = buffer + HEADER_SIZE;
     payload->track1_len = p[0];
-    if (payload->track1_len > 79) payload->track1_len = 79;
+    // Reject rather than clamp: clamping would misalign the track2 length byte
+    if (payload->track1_len > 79) return false;
 
     size_t offset = 1;
     if (length < HEADER_SIZE + offset + payload->track1_len + 1) {
@@ -250,7 +265,7 @@ bool flock_protocol_parse_magspoof(
     offset += payload->track1_len;
 
     payload->track2_len = p[offset];
-    if (payload->track2_len > 40) payload->track2_len = 40;
+    if (payload->track2_len > 40) return false;
     offset++;
 
     if (length < HEADER_SIZE + offset + payload->track2_len) {
@@ -272,6 +287,8 @@ bool flock_protocol_parse_ibutton(
     if (!flock_protocol_parse_header(buffer, length, &header)) {
         return false;
     }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
 
     if (header.type != FlockMsgTypeIButtonEmulate || header.payload_length < 8) {
         return false;
@@ -294,6 +311,8 @@ bool flock_protocol_parse_nrf24_inject(
     if (!flock_protocol_parse_header(buffer, length, &header)) {
         return false;
     }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
 
     if (header.type != FlockMsgTypeNrf24InjectTx || header.payload_length < 6) {
         return false;

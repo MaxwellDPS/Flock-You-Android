@@ -119,12 +119,18 @@ class MainActivity : FragmentActivity() {
     private var lockStateResolved by mutableStateOf(false)
     private var showGettingStartedDialog by mutableStateOf(false)
 
+    // Detection / correlation a notification tap asked to show. Held here until the app is
+    // unlocked; only then handed to the main screen (see DeepLink for what is trusted).
+    private var pendingDeepLink by mutableStateOf<DeepLink?>(null)
+
     // SharedPreferences for Getting Started dialog
     private val prefs: SharedPreferences by lazy {
         getSharedPreferences("flockyou_prefs", Context.MODE_PRIVATE)
     }
 
     private val PREF_GETTING_STARTED_SHOWN = "getting_started_shown"
+    // "Skip for now" on the battery-optimisation screen, remembered across launches
+    private val PREF_BATTERY_OPTIMIZATION_SKIPPED = "battery_optimization_skipped"
 
     // Privilege mode detection
     private lateinit var privilegeMode: PrivilegeMode
@@ -134,7 +140,9 @@ class MainActivity : FragmentActivity() {
         add(Manifest.permission.ACCESS_FINE_LOCATION)
         add(Manifest.permission.ACCESS_COARSE_LOCATION)
         add(Manifest.permission.READ_PHONE_STATE)
-        add(Manifest.permission.RECORD_AUDIO) // For ultrasonic beacon detection
+        if (OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) {
+            add(Manifest.permission.RECORD_AUDIO) // For ultrasonic beacon detection
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             add(Manifest.permission.BLUETOOTH_SCAN)
             add(Manifest.permission.BLUETOOTH_CONNECT)
@@ -228,6 +236,11 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // A restored instance already handled its launch intent
+        if (savedInstanceState == null) {
+            pendingDeepLink = parseDeepLink(intent)
+        }
+
         // Detect privilege mode at startup
         privilegeMode = PrivilegeModeDetector.detect(this)
         isPrivilegedMode = privilegeMode.isPrivileged
@@ -306,6 +319,21 @@ class MainActivity : FragmentActivity() {
                     lockStateResolved = true
                 }
 
+                // Hand a notification deep link to the main screen only once the app is
+                // unlocked. Re-check the lock right before, so a link that arrives while the
+                // ON_START lock check is still running cannot open a sheet above the lock.
+                var deliveredDeepLink by remember { mutableStateOf<DeepLink?>(null) }
+                LaunchedEffect(pendingDeepLink, lockStateResolved, showLockScreen) {
+                    val link = pendingDeepLink ?: return@LaunchedEffect
+                    if (!lockStateResolved || showLockScreen) return@LaunchedEffect
+                    if (appLockManager.shouldShowLockScreen()) {
+                        showLockScreen = true
+                        return@LaunchedEffect
+                    }
+                    deliveredDeepLink = link
+                    pendingDeepLink = null
+                }
+
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -321,7 +349,10 @@ class MainActivity : FragmentActivity() {
                             BatteryOptimizationScreen(
                                 isOptimizationDisabled = isBatteryOptimizationDisabled(),
                                 onRequestDisable = { requestDisableBatteryOptimization() },
-                                onSkip = { batteryOptimizationChecked = true }
+                                onSkip = {
+                                    prefs.edit().putBoolean(PREF_BATTERY_OPTIMIZATION_SKIPPED, true).apply()
+                                    batteryOptimizationChecked = true
+                                }
                             )
                         }
                         !lockStateResolved -> {
@@ -337,7 +368,9 @@ class MainActivity : FragmentActivity() {
                                 detectionRepository = detectionRepository,
                                 ephemeralRepository = ephemeralRepository,
                                 nukeSettingsRepository = nukeSettingsRepository,
-                                duressAuthenticator = duressAuthenticator
+                                duressAuthenticator = duressAuthenticator,
+                                deepLink = deliveredDeepLink,
+                                onDeepLinkHandled = { deliveredDeepLink = null }
                             )
 
                             // Getting Started dialog
@@ -382,6 +415,17 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // singleTop: a notification tap while the activity exists arrives here instead of
+        // recreating the activity (which used to drop the back stack)
+        setIntent(intent)
+        parseDeepLink(intent)?.let { pendingDeepLink = it }
+    }
+
+    private fun parseDeepLink(intent: Intent?): DeepLink? =
+        intent?.let { DeepLink.parse { key -> it.getStringExtra(key) } }
+
     override fun onResume() {
         super.onResume()
         // Re-check permissions when returning from the system settings page
@@ -391,7 +435,7 @@ class MainActivity : FragmentActivity() {
         }
         // Re-check battery optimization when returning to app (user may have just changed it)
         if (permissionsGranted && !batteryOptimizationChecked) {
-            if (isBatteryOptimizationDisabled()) {
+            if (isBatteryOptimizationDisabled() || isBatteryOptimizationSkipped()) {
                 batteryOptimizationChecked = true
             }
         }
@@ -402,8 +446,11 @@ class MainActivity : FragmentActivity() {
         return powerManager.isIgnoringBatteryOptimizations(packageName)
     }
 
+    private fun isBatteryOptimizationSkipped(): Boolean =
+        prefs.getBoolean(PREF_BATTERY_OPTIMIZATION_SKIPPED, false)
+
     private fun checkBatteryOptimization() {
-        batteryOptimizationChecked = isBatteryOptimizationDisabled()
+        batteryOptimizationChecked = isBatteryOptimizationDisabled() || isBatteryOptimizationSkipped()
     }
 
     @SuppressLint("BatteryLife")
@@ -427,9 +474,10 @@ class MainActivity : FragmentActivity() {
 
     private fun requestBackgroundLocation() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // Its own launcher: the multi-permission callback treats a fast answer while the
+            // essential permissions are missing as "don't ask again" and opens app settings
             backgroundLocationRequested = true
-            permissionRequestStartedAt = android.os.SystemClock.elapsedRealtime()
-            permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         }
     }
 }
@@ -459,9 +507,18 @@ fun AppNavigation(
     detectionRepository: DetectionRepository,
     ephemeralRepository: EphemeralDetectionRepository,
     nukeSettingsRepository: NukeSettingsRepository,
-    duressAuthenticator: DuressAuthenticator
+    duressAuthenticator: DuressAuthenticator,
+    deepLink: DeepLink? = null,
+    onDeepLinkHandled: () -> Unit = {}
 ) {
     val navController = rememberNavController()
+
+    // A notification deep link always shows on the main screen: return there first
+    LaunchedEffect(deepLink) {
+        if (deepLink != null) {
+            navController.popBackStack("main", inclusive = false)
+        }
+    }
     val context = androidx.compose.ui.platform.LocalContext.current
 
     // DEBUG: Check for pending navigation from screenshot automation
@@ -501,7 +558,9 @@ fun AppNavigation(
                 onNavigateToSatelliteDetection = { navController.navigateSingleTop("satellite_detection") },
                 onNavigateToWifiSecurity = { navController.navigateSingleTop("wifi_security") },
                 onNavigateToServiceHealth = { navController.navigateSingleTop("service_health") },
-                onNavigateToActiveProbes = { navController.navigateSingleTop("active_probes") }
+                onNavigateToActiveProbes = { navController.navigateSingleTop("active_probes") },
+                deepLink = deepLink,
+                onDeepLinkHandled = onDeepLinkHandled
             )
         }
         if (OemFeatureFlags.MAP_ENABLED) composable("map") {
@@ -520,7 +579,8 @@ fun AppNavigation(
                 onNavigateToAllDetections = { navController.navigateSingleTop("all_detections") },
                 onNavigateToAiSettings = { navController.navigateSingleTop("ai_settings") },
                 onNavigateToServiceHealth = { navController.navigateSingleTop("service_health") },
-                onNavigateToTestMode = { navController.navigateSingleTop("test_mode") }
+                onNavigateToTestMode = { navController.navigateSingleTop("test_mode") },
+                onNavigateToFlipperSettings = { navController.navigateSingleTop("flipper_settings") }
             )
         }
         composable("nearby") {
@@ -593,6 +653,13 @@ fun AppNavigation(
         composable("service_health") {
             ServiceHealthStatusScreen(
                 onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
+        // Flipper settings (scan modules, WIPS, connection); linked from Settings.
+        if (OemFeatureFlags.FLIPPER_ZERO_ENABLED) composable("flipper_settings") {
+            com.flockyou.ui.screens.FlipperSettingsScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigateToActiveProbes = { navController.navigateSingleTop("active_probes") }
             )
         }
         composable("active_probes") {

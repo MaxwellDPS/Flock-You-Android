@@ -82,9 +82,6 @@ fun AllDetectionsScreen(
                         1 -> IconButton(onClick = { showAddRuleSheet = true }) {
                             Icon(Icons.Default.Add, contentDescription = "Add Custom Rule")
                         }
-                        2 -> IconButton(onClick = { showAddHeuristicSheet = true }) {
-                            Icon(Icons.Default.Add, contentDescription = "Add Heuristic Rule")
-                        }
                     }
                 }
             )
@@ -179,15 +176,8 @@ fun AllDetectionsScreen(
                     onDeleteRule = viewModel::deleteCustomRule,
                     onAddRule = { showAddRuleSheet = true }
                 )
-                2 -> HeuristicRulesTab(
-                    heuristicRules = settings.heuristicRules,
-                    searchQuery = searchQuery,
-                    selectedScannerType = selectedScannerType,
-                    onToggleRule = viewModel::toggleHeuristicRule,
-                    onEditRule = { editingHeuristicRule = it },
-                    onDeleteRule = viewModel::deleteHeuristicRule,
-                    onAddRule = { showAddHeuristicSheet = true }
-                )
+                // Heuristic rules are not evaluated by the scanner (settings fix, finding 17)
+                2 -> com.flockyou.ui.components.settings.HeuristicRulesUnavailableNotice(settings.heuristicRules.size)
                 3 -> CategoriesTab(
                     settings = settings,
                     onToggleCategory = viewModel::toggleCategory
@@ -378,7 +368,7 @@ private fun AllPatternsTab(
     ouiLookupViewModel: OuiLookupViewModel = hiltViewModel()
 ) {
 
-    val allPatterns = remember(customRules, searchQuery, selectedCategory, selectedScannerType) {
+    val unfilteredPatterns = remember(customRules) {
         val patterns = mutableListOf<AllPatternsTabPattern>()
 
         // Add SSID patterns
@@ -462,16 +452,26 @@ private fun AllPatternsTab(
             ))
         }
 
-        // Filter by search query, category, and scanner type
-        patterns.filter { p ->
+        patterns
+    }
+
+    // Filter by search query and scanner type. The category chips are built from this list,
+    // before the category filter, so the other categories stay selectable after picking one.
+    val chipSourcePatterns = remember(unfilteredPatterns, searchQuery, selectedScannerType) {
+        unfilteredPatterns.filter { p ->
             val matchesSearch = searchQuery.isEmpty() ||
                 p.name.contains(searchQuery, ignoreCase = true) ||
                 p.pattern.contains(searchQuery, ignoreCase = true) ||
                 p.description.contains(searchQuery, ignoreCase = true) ||
                 p.deviceType.name.contains(searchQuery, ignoreCase = true)
-            val matchesCategory = selectedCategory == null || p.category == selectedCategory
             val matchesScannerType = selectedScannerType == null || p.scannerType == selectedScannerType
-            matchesSearch && matchesCategory && matchesScannerType
+            matchesSearch && matchesScannerType
+        }
+    }
+
+    val allPatterns = remember(chipSourcePatterns, selectedCategory) {
+        chipSourcePatterns.filter { p ->
+            selectedCategory == null || p.category == selectedCategory
         }.sortedWith(compareBy({ !it.isCustom }, { it.category }, { it.threatScore * -1 }))
     }
 
@@ -492,9 +492,9 @@ private fun AllPatternsTab(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 categories.filter { cat ->
-                    allPatterns.any { it.category == cat } || cat == selectedCategory
+                    chipSourcePatterns.any { it.category == cat } || cat == selectedCategory
                 }.forEach { category ->
-                    val count = allPatterns.count { it.category == category }
+                    val count = chipSourcePatterns.count { it.category == category }
                     FilterChip(
                         selected = selectedCategory == category,
                         onClick = { onCategorySelected(category) },
@@ -1612,7 +1612,7 @@ private fun AddEditRuleBottomSheet(
                         num in parts[0].toInt()..parts[1].toInt()
                     } else false
                 }
-                else -> Regex(pattern).containsMatchIn(testInput)
+                else -> com.flockyou.data.RuleRegexSafety.compile(pattern)?.let { com.flockyou.data.RuleRegexSafety.containsMatch(it, testInput) } ?: false
             }
         } catch (e: Exception) {
             false
@@ -1620,20 +1620,8 @@ private fun AddEditRuleBottomSheet(
     }
 
     // Validate pattern
-    fun validatePattern(): Boolean {
-        return try {
-            when (type) {
-                RuleType.MAC_PREFIX -> pattern.matches(Regex("^([0-9A-Fa-f]{2}:){0,2}[0-9A-Fa-f]{2}$"))
-                RuleType.CELLULAR_LAC_RANGE, RuleType.RF_FREQUENCY_RANGE, RuleType.ULTRASONIC_FREQUENCY -> {
-                    pattern.matches(Regex("^\\d+-\\d+$"))
-                }
-                RuleType.BLE_SERVICE_UUID -> pattern.matches(Regex("^[0-9a-fA-F-]+$"))
-                else -> { Regex(pattern); true }
-            }
-        } catch (e: Exception) {
-            false
-        }
-    }
+    // Same checks the scanning service applies (RuleRegexSafety: syntax, length, ReDoS)
+    fun validatePattern(): Boolean = com.flockyou.data.RuleRegexSafety.validateRule(type, pattern) == null
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         LazyColumn(
@@ -1959,7 +1947,9 @@ private fun AddEditHeuristicRuleBottomSheet(
     var conditionLogic by remember { mutableStateOf(existingRule?.conditionLogic ?: ConditionLogic.AND) }
     var deviceType by remember { mutableStateOf(existingRule?.deviceType ?: DeviceType.UNKNOWN_SURVEILLANCE) }
     var threatScore by remember { mutableStateOf(existingRule?.threatScore?.toString() ?: "50") }
-    var cooldownSeconds by remember { mutableStateOf((existingRule?.cooldownMs ?: 60000L) / 1000) }
+    // Kept as text so the field can be cleared while editing; only a valid value can be saved.
+    var cooldownText by remember { mutableStateOf(((existingRule?.cooldownMs ?: 60000L) / 1000).toString()) }
+    val cooldownSeconds = parseCooldownSeconds(cooldownText)
     var showDeviceTypePicker by remember { mutableStateOf(false) }
     var showAddConditionDialog by remember { mutableStateOf(false) }
 
@@ -2234,12 +2224,18 @@ private fun AddEditHeuristicRuleBottomSheet(
             // Cooldown
             item {
                 OutlinedTextField(
-                    value = cooldownSeconds.toString(),
+                    value = cooldownText,
                     onValueChange = {
-                        cooldownSeconds = it.toLongOrNull() ?: 60L
+                        if (isAcceptableCooldownInput(it)) cooldownText = it
                     },
                     label = { Text("Cooldown (seconds)") },
-                    supportingText = { Text("Minimum time between alerts from this rule") },
+                    isError = cooldownSeconds == null,
+                    supportingText = {
+                        Text(
+                            if (cooldownSeconds == null) "Enter a whole number of seconds (0 or more)"
+                            else "Minimum time between alerts from this rule"
+                        )
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -2273,6 +2269,7 @@ private fun AddEditHeuristicRuleBottomSheet(
                     Button(
                         onClick = {
                             val score = threatScore.toIntOrNull()?.coerceIn(0, 100) ?: 50
+                            val cooldown = cooldownSeconds ?: return@Button
 
                             onSave(
                                 HeuristicRule(
@@ -2284,13 +2281,13 @@ private fun AddEditHeuristicRuleBottomSheet(
                                     conditionLogic = conditionLogic,
                                     deviceType = deviceType,
                                     threatScore = score,
-                                    cooldownMs = cooldownSeconds * 1000L,
+                                    cooldownMs = cooldown * 1000L,
                                     enabled = existingRule?.enabled ?: true,
                                     createdAt = existingRule?.createdAt ?: System.currentTimeMillis()
                                 )
                             )
                         },
-                        enabled = name.isNotBlank() && conditions.isNotEmpty(),
+                        enabled = name.isNotBlank() && conditions.isNotEmpty() && cooldownSeconds != null,
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.Save, contentDescription = null)

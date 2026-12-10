@@ -276,7 +276,8 @@ private fun detectMultimodalSurveillance(detections: List<Detection>): List<Patt
 internal fun generateRuleBasedAnalysis(
     detection: Detection,
     contextualInsights: ContextualInsights?,
-    detectionRegistry: DetectionRegistry
+    detectionRegistry: DetectionRegistry,
+    enrichedData: EnrichedDetectorData? = null
 ): AiAnalysisResult {
     // Convert local ContextualInsights to PromptTemplates version
     val templateInsights = contextualInsights?.let {
@@ -292,7 +293,9 @@ internal fun generateRuleBasedAnalysis(
     // Generate enterprise-grade description
     val enterpriseDesc = PromptTemplates.generateEnterpriseDescription(
         detection = detection,
-        enrichedData = null, // Enriched data handled separately via LLM path
+        // The handler's own analysis (false-positive likelihood, IMSI-catcher score,
+        // downgrade chain, ...) when the caller has it
+        enrichedData = enrichedData,
         contextualInsights = templateInsights,
         falsePositiveResult = null // Will be populated by FP analyzer
     )
@@ -1118,6 +1121,8 @@ internal suspend fun performBatchAnalysisInternal(
             anomalies = anomalies,
             processingTimeMs = System.currentTimeMillis() - startTime
         )
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
     } catch (e: Exception) {
         Log.e(TAG, "Batch analysis failed", e)
         BatchAnalysisResult(
@@ -1305,6 +1310,8 @@ internal suspend fun generateThreatAssessmentInternal(
             modelUsed = currentModelId,
             wasOnDevice = true
         )
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
     } catch (e: Exception) {
         Log.e(TAG, "Error generating threat assessment", e)
         AiAnalysisResult(

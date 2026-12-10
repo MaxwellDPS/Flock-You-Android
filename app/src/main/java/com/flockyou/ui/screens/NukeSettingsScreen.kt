@@ -21,6 +21,7 @@ import com.flockyou.data.NukeSettingsRepository
 import com.flockyou.security.AppLockManager
 import com.flockyou.security.DuressAuthenticator
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -142,12 +143,14 @@ fun NukeSettingsScreen(
                         SliderSetting(
                             label = "Reset counter after",
                             value = settings.failedAuthResetHours.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setFailedAuthResetHours(it.toInt()) } },
-                            valueRange = 1f..72f,
+                            // Same 1..168 h bound as NukeSettingsRepository.setFailedAuthResetHours,
+                            // snapping to whole hours.
+                            onValueChange = { scope.launch { nukeSettingsRepository.setFailedAuthResetHours(it.roundToInt()) } },
+                            valueRange = 1f..168f,
                             valueLabel = "${settings.failedAuthResetHours} hours",
-                            steps = 70,
+                            steps = 166,
                             minLabel = "1 hour",
-                            maxLabel = "3 days"
+                            maxLabel = "7 days"
                         )
                     }
                 }

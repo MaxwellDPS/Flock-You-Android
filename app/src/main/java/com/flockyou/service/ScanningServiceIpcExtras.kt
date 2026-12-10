@@ -25,6 +25,10 @@ internal fun ScanningService.handleDetectionIpcMessage(msg: Message): Boolean {
     // Read everything out of the Message now: it is recycled once handleMessage() returns.
     val data = msg.data
     return when (msg.what) {
+        ScanningServiceIpc.MSG_CLEAR_WIFI_RF_ANOMALIES -> {
+            clearWifiRfAnomalies()
+            true
+        }
         ScanningServiceIpc.MSG_UPDATE_EPHEMERAL_DETECTION -> {
             val json = data?.getString(ScanningServiceIpc.KEY_DETECTION_JSON)
             val detection = try {

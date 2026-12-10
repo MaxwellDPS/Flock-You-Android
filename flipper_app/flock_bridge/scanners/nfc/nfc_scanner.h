@@ -133,6 +133,13 @@ void flock_nfc_scanner_stop(FlockNfcScanner* scanner);
 bool flock_nfc_scanner_is_running(FlockNfcScanner* scanner);
 
 /**
+ * Periodic housekeeping; call from the owner's thread (never from the scan
+ * callback). After a detection the scanner reports nothing more until this
+ * restarts it once the cooldown has elapsed.
+ */
+void flock_nfc_scanner_tick(FlockNfcScanner* scanner);
+
+/**
  * Get scanner statistics.
  */
 void flock_nfc_scanner_get_stats(FlockNfcScanner* scanner, FlockNfcScannerStats* stats);

@@ -31,6 +31,7 @@ class CrossDomainCorrelator {
         private const val SPATIAL_THRESHOLD_M = 50.0     // 50 meters
         private const val MIN_CORRELATION_SCORE = 0.4f   // Minimum to report
         private const val MAX_DETECTIONS = 1000
+        private const val MAX_THREATS = 200
         private const val CLEANUP_AGE_MS = 2 * 60 * 60 * 1000L  // 2 hours
         private const val CLEANUP_INTERVAL_MS = 5 * 60 * 1000L  // 5 minutes
     }
@@ -71,8 +72,11 @@ class CrossDomainCorrelator {
         threatLevel: ThreatLevel,
         indicators: List<String>
     ) {
+        // Keyed on the device, not the per-advertisement id: repeat sightings of the same
+        // device update one entry, so a correlated pair accumulates locations over time.
+        val key = "ble:${macAddress.uppercase()}"
         val detection = DomainDetection(
-            id = id,
+            id = key,
             domain = DetectionDomain.BLE,
             timestamp = System.currentTimeMillis(),
             latitude = latitude,
@@ -84,11 +88,12 @@ class CrossDomainCorrelator {
                 "mac" to macAddress,
                 "name" to (deviceName ?: ""),
                 "manufacturer" to (manufacturerId?.toString() ?: ""),
-                "uuids" to serviceUuids.joinToString(",")
+                "uuids" to serviceUuids.joinToString(","),
+                "detectionId" to id
             )
         )
 
-        bleDetections[id] = detection
+        bleDetections[key] = detection
         enforceLimit(bleDetections)
         correlate(detection)
     }
@@ -107,8 +112,9 @@ class CrossDomainCorrelator {
         threatLevel: ThreatLevel,
         indicators: List<String>
     ) {
+        val key = "wifi:${bssid.uppercase()}"
         val detection = DomainDetection(
-            id = id,
+            id = key,
             domain = DetectionDomain.WIFI,
             timestamp = System.currentTimeMillis(),
             latitude = latitude,
@@ -119,11 +125,12 @@ class CrossDomainCorrelator {
             metadata = mapOf(
                 "ssid" to ssid,
                 "bssid" to bssid,
-                "channel" to channel.toString()
+                "channel" to channel.toString(),
+                "detectionId" to id
             )
         )
 
-        wifiDetections[id] = detection
+        wifiDetections[key] = detection
         enforceLimit(wifiDetections)
         correlate(detection)
     }
@@ -142,8 +149,9 @@ class CrossDomainCorrelator {
         threatLevel: ThreatLevel,
         indicators: List<String>
     ) {
+        val key = "rf:$frequency:${protocolName ?: "unknown"}"
         val detection = DomainDetection(
-            id = id,
+            id = key,
             domain = DetectionDomain.RF,
             timestamp = System.currentTimeMillis(),
             latitude = latitude,
@@ -154,11 +162,12 @@ class CrossDomainCorrelator {
             metadata = mapOf(
                 "frequency" to frequency.toString(),
                 "modulation" to modulation,
-                "protocol" to (protocolName ?: "unknown")
+                "protocol" to (protocolName ?: "unknown"),
+                "detectionId" to id
             )
         )
 
-        rfDetections[id] = detection
+        rfDetections[key] = detection
         enforceLimit(rfDetections)
         correlate(detection)
     }
@@ -176,8 +185,9 @@ class CrossDomainCorrelator {
         threatLevel: ThreatLevel,
         indicators: List<String>
     ) {
+        val key = "us:$frequency:$source"
         val detection = DomainDetection(
-            id = id,
+            id = key,
             domain = DetectionDomain.ULTRASONIC,
             timestamp = System.currentTimeMillis(),
             latitude = latitude,
@@ -188,11 +198,12 @@ class CrossDomainCorrelator {
             metadata = mapOf(
                 "frequency" to frequency.toString(),
                 "amplitude" to amplitudeDb.toString(),
-                "source" to source
+                "source" to source,
+                "detectionId" to id
             )
         )
 
-        ultrasonicDetections[id] = detection
+        ultrasonicDetections[key] = detection
         enforceLimit(ultrasonicDetections)
         correlate(detection)
     }
@@ -220,6 +231,11 @@ class CrossDomainCorrelator {
             for ((_, detection) in detections) {
                 // Skip old detections
                 if (now - detection.timestamp > TEMPORAL_WINDOW_MS * 2) continue
+
+                // Co-location alone is not a correlation (any phone near any WiFi network
+                // would qualify): require a known multi-protocol signature or two detections
+                // that are each at least MEDIUM.
+                if (!isMeaningfulPair(newDetection, detection)) continue
 
                 val match = calculateCorrelation(newDetection, detection)
                 if (match.score >= MIN_CORRELATION_SCORE) {
@@ -314,6 +330,11 @@ class CrossDomainCorrelator {
         )
     }
 
+    private fun isMeaningfulPair(d1: DomainDetection, d2: DomainDetection): Boolean =
+        checkSignatureCorrelation(d1, d2) > 0f ||
+            (d1.threatLevel.severity >= ThreatLevel.MEDIUM.severity &&
+                d2.threatLevel.severity >= ThreatLevel.MEDIUM.severity)
+
     /**
      * Check for known multi-protocol tracker signatures
      */
@@ -328,7 +349,8 @@ class CrossDomainCorrelator {
                 .metadata["frequency"]?.toLongOrNull()
             if (rfFreq != null) {
                 val rfMatches = TrackerDatabase.findRfByFrequency(rfFreq)
-                if (rfMatches.any { it.category == TrackerCategory.GPS_TRACKER }) {
+                // Band-wide entries match every 433/868/915 MHz device; only specific ones count
+                if (rfMatches.any { it.category == TrackerCategory.GPS_TRACKER && !it.bandWide }) {
                     return 0.2f
                 }
             }
@@ -466,6 +488,7 @@ class CrossDomainCorrelator {
         )
 
         correlatedThreats[threatId] = threat
+        enforceThreatLimit()
         updateThreatsFlow()
 
         Log.i(TAG, "Correlated threat: ${linkedDetections.size} domains, score=${bestMatch.score}, level=$aggregatedLevel")
@@ -477,6 +500,16 @@ class CrossDomainCorrelator {
         // and gave the same pair a new ID every minute so it was never recognised as ongoing.
         val ids = listOf(match.detection1.id, match.detection2.id).sorted()
         return "threat_${ids[0]}_${ids[1]}"
+    }
+
+    /** Keep at most MAX_THREATS correlated threats, dropping the least recently updated. */
+    private fun enforceThreatLimit() {
+        val excess = correlatedThreats.size - MAX_THREATS
+        if (excess <= 0) return
+        correlatedThreats.entries
+            .sortedBy { it.value.timestamp }
+            .take(excess)
+            .forEach { correlatedThreats.remove(it.key, it.value) }
     }
 
     private fun upgradesThreatLevel(level: ThreatLevel): ThreatLevel {
