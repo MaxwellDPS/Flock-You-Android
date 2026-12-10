@@ -79,7 +79,22 @@ data class ScanStatistics(
     /** True when this app switched the throttle off itself (privileged builds). */
     val wifiThrottleBypassActive: Boolean = false,
     /** Interval the service is currently pacing WiFi scan requests at. */
-    val wifiScanIntervalMs: Long = 0L
+    val wifiScanIntervalMs: Long = 0L,
+    /** Wall-clock time the device entered deep doze (device idle), null when not idle. */
+    val wifiDeviceIdleSinceMs: Long? = null,
+    /**
+     * True while idle scans go through the privileged WifiScanner path; false while idle means
+     * the system has paused WiFi scanning (WifiManager.startScan() is refused in device idle).
+     */
+    val wifiIdlePrivilegedScan: Boolean = false,
+    /** Scan requests not made, or refused, because the device was idle. Not errors. */
+    val wifiIdleSkippedScans: Int = 0,
+    /** End of the most recent finished idle period (wall clock), null if none this session. */
+    val wifiLastIdleEndMs: Long? = null,
+    /** Length of that idle period. */
+    val wifiLastIdleDurationMs: Long = 0L,
+    /** Whether WiFi scanning was paused during it (false: the privileged path kept scanning). */
+    val wifiLastIdlePaused: Boolean = false
 )
 
 /** Overall scanning status */
@@ -117,6 +132,8 @@ sealed class SubsystemStatus {
     object Disabled : SubsystemStatus()
     data class Error(val code: Int, val message: String) : SubsystemStatus()
     data class PermissionDenied(val permission: String) : SubsystemStatus()
+    /** Working as designed but held back by the system (e.g. WiFi scans in device idle). */
+    data class Paused(val reason: String) : SubsystemStatus()
 
     fun toIpcString(): String = when (this) {
         is Idle -> "Idle"
@@ -124,6 +141,7 @@ sealed class SubsystemStatus {
         is Disabled -> "Disabled"
         is Error -> "Error:${this.code}:${this.message}"
         is PermissionDenied -> "PermissionDenied:${this.permission}"
+        is Paused -> "Paused:${this.reason}"
     }
 
     companion object {
@@ -136,6 +154,7 @@ sealed class SubsystemStatus {
                 Error(parts.getOrNull(0)?.toIntOrNull() ?: -1, parts.getOrElse(1) { "Unknown" })
             }
             str.startsWith("PermissionDenied:") -> PermissionDenied(str.removePrefix("PermissionDenied:"))
+            str.startsWith("Paused:") -> Paused(str.removePrefix("Paused:"))
             else -> Idle
         }
     }

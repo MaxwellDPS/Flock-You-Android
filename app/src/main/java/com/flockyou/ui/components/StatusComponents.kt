@@ -329,6 +329,11 @@ fun SubsystemIndicator(
             Icons.Default.Lock,
             "No Perm"
         )
+        is com.flockyou.service.SubsystemStatus.Paused -> Triple(
+            StatusDisabled,
+            Icons.Default.PauseCircle,
+            "Paused"
+        )
     }
 
     Surface(

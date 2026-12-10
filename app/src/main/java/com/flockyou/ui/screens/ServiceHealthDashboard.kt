@@ -493,6 +493,7 @@ private fun SubsystemRow(
                 com.flockyou.service.SubsystemStatus.Disabled -> "Disabled" to MaterialTheme.colorScheme.outline
                 is com.flockyou.service.SubsystemStatus.Error -> "Error" to MaterialTheme.colorScheme.error
                 is com.flockyou.service.SubsystemStatus.PermissionDenied -> "No Permission" to MaterialTheme.colorScheme.error
+                is com.flockyou.service.SubsystemStatus.Paused -> "Paused" to FlockTheme.colors.statusDisabled
             }
 
             // Use pulsing indicator for active status
