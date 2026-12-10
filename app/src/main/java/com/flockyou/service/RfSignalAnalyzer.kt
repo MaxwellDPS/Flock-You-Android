@@ -72,6 +72,9 @@ class RfSignalAnalyzer(
         private const val SIGNAL_HISTORY_SIZE = 120 // ~2 minutes for stable baseline
         private const val JAMMER_SIGNAL_DROP_THRESHOLD = 25 // dBm drop required
         private const val ANOMALY_COOLDOWN_MS = 180_000L // 3 minutes between same alert type
+        private const val MAX_DETECTED_ANOMALIES = 100
+        private const val ANOMALY_LIST_HARD_LIMIT = 500
+        private const val MAX_TRACKED_HIDDEN_BSSIDS = 1000
         private const val DENSE_NETWORK_THRESHOLD = 40 // High network density threshold
         private const val DRONE_DETECTION_COOLDOWN_MS = 300_000L // 5 minutes
 
@@ -159,9 +162,21 @@ class RfSignalAnalyzer(
     }
 
     // Monitoring state
-    private var isMonitoring = false
-    private var currentLatitude: Double? = null
-    private var currentLongitude: Double? = null
+    @Volatile private var isMonitoring = false
+    @Volatile private var currentLatitude: Double? = null
+    @Volatile private var currentLongitude: Double? = null
+    private val locationFixTracker = LocationFixTracker(stalenessThresholdMs = 120_000L)
+
+    /**
+     * Guards all analysis state below. Scans are analysed on the scan thread while the wipe
+     * and the debug export reach clearAnomalies() / clearHistory() / exportDebugInfo() from
+     * the IPC thread; the collections here are plain (non-concurrent) ones.
+     */
+    private val stateLock = Any()
+
+    /** Per-network jammer evidence (strong, stable networks lost abruptly). */
+    private val strongBssidTracker = StrongBssidTracker()
+    private var lastJammerEvidence = StrongBssidTracker.Evidence(0, 0)
 
     // Signal history for trend analysis
     private val signalHistory = mutableListOf<RfSnapshot>()
@@ -203,6 +218,8 @@ class RfSignalAnalyzer(
     val dronesDetected: StateFlow<List<DroneInfo>> = _detectedDrones.asStateFlow()
 
     private val detectedAnomalies = mutableListOf<RfAnomaly>()
+    /** Anomaly ids the service has processed; only these may be trimmed from the list. */
+    private val handledAnomalyIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val eventHistory = mutableListOf<RfEvent>()
     private val maxEventHistory = 200
 
@@ -421,7 +438,12 @@ class RfSignalAnalyzer(
         Log.d(TAG, "Stopped RF signal analysis")
     }
 
-    fun updateLocation(latitude: Double, longitude: Double) {
+    /**
+     * @param fixTimeMs when the fix was taken (e.g. elapsedRealtime). The service re-pushes
+     * its cached location every few seconds; a push that is not a newer fix is ignored.
+     */
+    fun updateLocation(latitude: Double, longitude: Double, fixTimeMs: Long? = null) {
+        if (fixTimeMs != null && !locationFixTracker.update(latitude, longitude, fixTimeMs)) return
         currentLatitude = latitude
         currentLongitude = longitude
     }
@@ -433,7 +455,7 @@ class RfSignalAnalyzer(
         if (!isMonitoring) return
 
         try {
-            analyzeWifiScanInternal(results)
+            synchronized(stateLock) { analyzeWifiScanInternal(results) }
             errorCallback?.onScanSuccess(DetectorHealthStatus.DETECTOR_RF_SIGNAL)
         } catch (e: Exception) {
             Log.e(TAG, "Error analyzing RF environment", e)
@@ -470,6 +492,14 @@ class RfSignalAnalyzer(
             baselineSignalStrength = signalHistory.map { it.averageSignalStrength }.average().toInt()
             Log.d(TAG, "Baseline established: $baselineNetworkCount networks, ${baselineSignalStrength}dBm avg")
         }
+
+        // Per-network evidence for the jammer check
+        val scanRssi = HashMap<String, Int>(validResults.size)
+        for (result in validResults) {
+            val bssid = result.BSSID?.uppercase() ?: continue
+            scanRssi[bssid] = result.level
+        }
+        lastJammerEvidence = strongBssidTracker.update(scanRssi)
 
         // Check for jammers
         checkForJammer(snapshot)
@@ -709,6 +739,14 @@ class RfSignalAnalyzer(
         hiddenBssidHistory.entries.removeIf { (_, timestamps) ->
             timestamps.all { it < cutoffTime }
         }
+        // Count cap as well as age: a dense area could hold thousands within 5 minutes
+        if (hiddenBssidHistory.size > MAX_TRACKED_HIDDEN_BSSIDS) {
+            hiddenBssidHistory.entries
+                .sortedBy { it.value.lastOrNull() ?: 0L }
+                .take(hiddenBssidHistory.size - MAX_TRACKED_HIDDEN_BSSIDS)
+                .map { it.key }
+                .forEach { hiddenBssidHistory.remove(it) }
+        }
         hiddenNetworkFirstAppearance.entries.removeIf { (bssid, _) ->
             bssid !in hiddenBssidHistory
         }
@@ -774,10 +812,15 @@ class RfSignalAnalyzer(
 
         // Check if current reading looks like jamming (significant drop to 1/3 or less)
         val networkDropThreshold = (baseline * JAMMER_NETWORK_DROP_RATIO).toInt()
-        // With no networks at all there is no signal left to compare (the average is a
-        // placeholder), so the network drop alone has to carry it. Otherwise a jammer that
-        // wipes out every network is undetectable whenever the baseline signal was weak.
+        // The drop in network count must come with evidence that networks were knocked out
+        // rather than left behind. Jamming removes the weak networks first, so the average
+        // RSSI of the survivors rises: it cannot be the main test. The main test is the loss
+        // of networks that were strong and stable up to the scan they vanished in (walking
+        // or driving away, a network fades before it is lost). See StrongBssidTracker.
+        // With no networks at all, the network drop alone carries it. The user's "signal
+        // drop" slider still applies to the survivors' average as an additional route.
         val signalDropped = current == 0 ||
+            StrongBssidTracker.indicatesJamming(lastJammerEvidence) ||
             snapshot.averageSignalStrength < baselineSignal - effectiveThresholds.jammerSignalDropDb
         val looksLikeJamming = baseline >= NORMAL_NETWORK_FLOOR &&
             current <= networkDropThreshold &&
@@ -835,6 +878,7 @@ class RfSignalAnalyzer(
                 confidence = if (consecutiveJammerReadings >= 5) AnomalyConfidence.HIGH else AnomalyConfidence.MEDIUM,
                 contributingFactors = listOf(
                     "Network count: $baseline → $current (${((baseline - current) * 100 / baseline)}% drop)",
+                    "Strong, stable networks lost abruptly: ${lastJammerEvidence.lostStrong} of ${lastJammerEvidence.strongTotal}",
                     "Signal strength: ${baselineSignal}dBm → ${recentAvgSignal}dBm",
                     "Sustained for $consecutiveJammerReadings readings"
                 )
@@ -1353,6 +1397,16 @@ class RfSignalAnalyzer(
         )
 
         detectedAnomalies.add(anomaly)
+        // Bounded, newest kept; an anomaly the service has not processed is never dropped
+        // (only above the hard limit, for a consumer that is gone).
+        if (detectedAnomalies.size > MAX_DETECTED_ANOMALIES) {
+            val kept = trimAnomalyList(
+                detectedAnomalies.toList(), MAX_DETECTED_ANOMALIES, ANOMALY_LIST_HARD_LIMIT
+            ) { it.id in handledAnomalyIds }
+            detectedAnomalies.clear()
+            detectedAnomalies.addAll(kept)
+            handledAnomalyIds.retainAll(kept.map { it.id }.toSet())
+        }
         _anomalies.value = detectedAnomalies.toList()
 
         addTimelineEvent(
@@ -1383,11 +1437,14 @@ class RfSignalAnalyzer(
             longitude = currentLongitude
         )
 
-        eventHistory.add(0, event)
-        if (eventHistory.size > maxEventHistory) {
-            eventHistory.removeAt(eventHistory.size - 1)
+        // Reached from startMonitoring()/stopMonitoring() on other threads as well
+        synchronized(stateLock) {
+            eventHistory.add(0, event)
+            while (eventHistory.size > maxEventHistory) {
+                eventHistory.removeAt(eventHistory.size - 1)
+            }
+            _rfEvents.value = eventHistory.toList()
         }
-        _rfEvents.value = eventHistory.toList()
     }
 
     private fun frequencyToChannel(frequency: Int): Int {
@@ -1411,26 +1468,44 @@ class RfSignalAnalyzer(
         }
     }
 
+    /** The service has stored / acted on this anomaly, so the list may drop it when trimming. */
+    fun markAnomalyHandled(id: String) {
+        handledAnomalyIds.add(id)
+    }
+
     fun clearAnomalies() {
-        detectedAnomalies.clear()
-        _anomalies.value = emptyList()
+        synchronized(stateLock) {
+            detectedAnomalies.clear()
+            handledAnomalyIds.clear()
+            lastAnomalyTimes.clear()
+            _anomalies.value = emptyList()
+        }
     }
 
     fun clearHistory() {
-        signalHistory.clear()
-        detectedDrones.clear()
-        eventHistory.clear()
-        pendingDroneSightings.clear()
-        pendingDroneLastSeen.clear()
-        hiddenBssidHistory.clear()
-        lastHiddenBssidSet = emptySet()
-        hiddenNetworkFirstAppearance.clear()
-        _rfEvents.value = emptyList()
-        _detectedDrones.value = emptyList()
-        baselineNetworkCount = null
-        baselineSignalStrength = null
-        consecutiveJammerReadings = 0
-        consecutiveInterferenceReadings = 0
+        synchronized(stateLock) {
+            strongBssidTracker.clear()
+            lastJammerEvidence = StrongBssidTracker.Evidence(0, 0)
+            sustainedLowReadings = 0
+            jammerAlertActive = false
+            currentLatitude = null
+            currentLongitude = null
+            locationFixTracker.clear()
+            signalHistory.clear()
+            detectedDrones.clear()
+            eventHistory.clear()
+            pendingDroneSightings.clear()
+            pendingDroneLastSeen.clear()
+            hiddenBssidHistory.clear()
+            lastHiddenBssidSet = emptySet()
+            hiddenNetworkFirstAppearance.clear()
+            _rfEvents.value = emptyList()
+            _detectedDrones.value = emptyList()
+            baselineNetworkCount = null
+            baselineSignalStrength = null
+            consecutiveJammerReadings = 0
+            consecutiveInterferenceReadings = 0
+        }
     }
 
     fun destroy() {
@@ -1441,7 +1516,9 @@ class RfSignalAnalyzer(
      * Export debug information for tuning detection algorithms.
      * Returns a JSON-formatted string with all internal state.
      */
-    fun exportDebugInfo(): String {
+    fun exportDebugInfo(): String = synchronized(stateLock) { exportDebugInfoLocked() }
+
+    private fun exportDebugInfoLocked(): String {
         val sb = StringBuilder()
         val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.getDefault())
         val now = System.currentTimeMillis()
