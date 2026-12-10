@@ -57,6 +57,9 @@ env:
   JAVA_VERSION: '17'
   JAVA_DISTRIBUTION: 'temurin'
   SKIP_FLIPPER_BUILD: 'true'  # ufbt not installed in CI
+  # Read by app/build.gradle.kts: versionName (and a derived versionCode) of a release run.
+  # Empty on push / pull_request runs, which keeps the local default version.
+  FLOCKYOU_VERSION_NAME: ${{ inputs.release_version }}
 
 permissions:
   contents: read
