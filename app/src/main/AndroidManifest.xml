@@ -345,10 +345,11 @@
         <receiver
             android:name=".service.nuke.SimStateReceiver"
             android:enabled="${featureNukeEnabled}"
-            android:exported="true">
-            <!-- Exported because SIM_STATE_CHANGED comes from the telephony process, not the
-                 system uid; it is a protected broadcast, so no app can send it. The receiver
-                 ignores any other action. -->
+            android:exported="false">
+            <!-- Not exported: SIM_STATE_CHANGED comes from the telephony process and is
+                 delivered through the exported runtime receiver in NukeTriggerMonitor, which
+                 relays it here as the in-app action com.flockyou.nuke.CHECK_SIM. Exporting
+                 this receiver would let any app inject CHECK_SIM deliveries. -->
             <intent-filter>
                 <action android:name="android.intent.action.SIM_STATE_CHANGED" />
             </intent-filter>

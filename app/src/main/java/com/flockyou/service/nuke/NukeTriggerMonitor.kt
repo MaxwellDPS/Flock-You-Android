@@ -87,8 +87,9 @@ object NukeTriggerMonitor {
      * SIM state changes. SIM_STATE_CHANGED is sent by the telephony process (not the
      * system uid), so a non-exported receiver does not get it; it is a protected
      * broadcast, so only the platform can send it and exporting this receiver is safe.
-     * Being sticky, the current state is delivered on registration as well, which records
-     * a SIM that is present (and catches a removal that happened while the app was dead).
+     * Being sticky, the current state is delivered on registration as well; it is relayed
+     * flagged as an initial delivery, which records a SIM that is present and can only
+     * trigger for a SIM recorded as present before (removed while the app was dead).
      */
     private fun registerSimReceiver(context: Context) {
         val receiver = object : BroadcastReceiver() {
@@ -98,6 +99,10 @@ object NukeTriggerMonitor {
                     val relay = Intent(context, SimStateReceiver::class.java)
                         .setAction(SimStateReceiver.ACTION_CHECK_SIM)
                     intent.extras?.let { relay.putExtras(it) }
+                    // The sticky delivery on registration reports the current state, not a
+                    // change: it may record a SIM, and may only trigger for a SIM recorded
+                    // as present before (SimRemovalPolicy)
+                    relay.putExtra(SimStateReceiver.EXTRA_INITIAL_DELIVERY, isInitialStickyBroadcast)
                     context.sendBroadcast(relay)
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to relay SIM state", e)

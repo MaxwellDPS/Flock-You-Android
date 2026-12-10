@@ -351,10 +351,27 @@ class NukeSettingsRepository(
 
     suspend fun setNukeEnabled(enabled: Boolean) {
         val wasArmed = isDeadManSwitchArmed()
+        val simWasArmed = isSimTriggerArmed()
         context.nukeSettingsDataStore.edit { preferences ->
             preferences[PreferencesKeys.NUKE_ENABLED] = enabled
         }
         syncDeadManSwitch(wasArmed)
+        syncSimBaseline(simWasArmed)
+    }
+
+    private suspend fun isSimTriggerArmed(): Boolean {
+        val current = settings.first()
+        return current.nukeEnabled && current.simRemovalTriggerEnabled
+    }
+
+    /**
+     * Arming the SIM-removal trigger records the current SIM state as the baseline, so
+     * arming itself can never wipe and only a later removal counts.
+     */
+    private suspend fun syncSimBaseline(wasArmed: Boolean) {
+        if (!wasArmed && isSimTriggerArmed()) {
+            com.flockyou.service.nuke.SimStateReceiver.recordBaseline(context)
+        }
     }
 
     private suspend fun isDeadManSwitchArmed(): Boolean {
@@ -501,9 +518,11 @@ class NukeSettingsRepository(
     // ========================================
 
     suspend fun setSimRemovalTriggerEnabled(enabled: Boolean) {
+        val wasArmed = isSimTriggerArmed()
         context.nukeSettingsDataStore.edit { preferences ->
             preferences[PreferencesKeys.SIM_REMOVAL_TRIGGER_ENABLED] = enabled
         }
+        syncSimBaseline(wasArmed)
     }
 
     suspend fun setSimRemovalDelaySeconds(seconds: Int) {

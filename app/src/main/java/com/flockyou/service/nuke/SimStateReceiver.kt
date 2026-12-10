@@ -3,6 +3,7 @@ package com.flockyou.service.nuke
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.telephony.TelephonyManager
 import android.util.Log
 import com.flockyou.data.NukeSettingsRepository
@@ -14,7 +15,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 
 /**
@@ -41,6 +45,63 @@ class SimStateReceiver : BroadcastReceiver() {
          * Carries the original extras.
          */
         const val ACTION_CHECK_SIM = "com.flockyou.nuke.CHECK_SIM"
+
+        /** Set on relays of an initial sticky delivery (state at registration, not a change). */
+        const val EXTRA_INITIAL_DELIVERY = "com.flockyou.nuke.extra.INITIAL_DELIVERY"
+
+        /** How long a reported ABSENT must persist before it counts as a removal. */
+        private const val ABSENT_SETTLE_MS = 3_000L
+
+        /** Serialises deliveries so duplicates (manifest + relays) see each other's record. */
+        private val handleMutex = Mutex()
+
+        private fun readRecord(prefs: SharedPreferences, slot: Int) = SimRemovalPolicy.SlotRecord(
+            lastState = prefs.getInt(lastStateKey(slot), SimRemovalPolicy.STATE_UNSETTLED),
+            wasPresent = prefs.getBoolean(wasPresentKey(slot), false)
+        )
+
+        private fun writeRecord(prefs: SharedPreferences, slot: Int, record: SimRemovalPolicy.SlotRecord) {
+            prefs.edit()
+                .putInt(lastStateKey(slot), record.lastState)
+                .putBoolean(wasPresentKey(slot), record.wasPresent)
+                .commit()
+        }
+
+        internal fun telephonySimState(context: Context, slot: Int): Int = try {
+            val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+            telephonyManager.getSimState(slot)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to get SIM state", e)
+            -1
+        }
+
+        /**
+         * Record the current state of every slot as the baseline, without triggering.
+         * Called when the SIM-removal trigger is armed, so arming can never cause a wipe
+         * and later decisions compare against the state at arming time.
+         */
+        suspend fun recordBaseline(context: Context) = handleMutex.withLock {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+                @Suppress("DEPRECATION")
+                val slots = telephonyManager.phoneCount.coerceAtLeast(1)
+                for (slot in 0 until slots) {
+                    val decision = SimRemovalPolicy.decide(
+                        previous = readRecord(prefs, slot),
+                        newState = telephonySimState(context, slot),
+                        initialDelivery = true,
+                        armed = false,
+                        onlyIfPreviouslyPresent = true
+                    )
+                    writeRecord(prefs, slot, decision.record)
+                }
+                // A wipe pending from an earlier arming no longer has a baseline
+                prefs.edit().remove(KEY_PENDING_SLOT).commit()
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to record SIM baseline", e)
+            }
+        }
 
         /** Extra-reported state mapped from the legacy "ss" string, or -1. */
         internal fun stateFromLegacyExtra(value: String?): Int = when (value) {
@@ -76,8 +137,6 @@ class SimStateReceiver : BroadcastReceiver() {
         // Slot whose removal scheduled the pending wipe
         private const val KEY_PENDING_SLOT = "pending_nuke_slot"
 
-        // Card-level "present" state reported by SIM_CARD_STATE_CHANGED (API 29+)
-        private const val SIM_STATE_PRESENT = 11
 
         // State is tracked per slot: on dual-SIM devices an empty second slot reports
         // ABSENT and must not count as a removal, and a READY on one slot must not
@@ -113,89 +172,73 @@ class SimStateReceiver : BroadcastReceiver() {
 
         Log.d(TAG, "SIM state changed: ${intent.action}")
 
+        // Must be read before goAsync(), which detaches the pending result
+        val initialDelivery = isInitialStickyBroadcast ||
+            intent.getBooleanExtra(EXTRA_INITIAL_DELIVERY, false)
+
         // Use goAsync() for proper async handling in BroadcastReceiver
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                handleSimStateChange(context, intent)
+                handleSimStateChange(context, intent, initialDelivery)
             } finally {
                 pendingResult.finish()
             }
         }
     }
 
-    private suspend fun handleSimStateChange(context: Context, intent: Intent) {
+    private suspend fun handleSimStateChange(
+        context: Context,
+        intent: Intent,
+        initialDelivery: Boolean
+    ) = handleMutex.withLock {
         val settings = nukeSettingsRepository.settings.first()
+        val armed = settings.nukeEnabled && settings.simRemovalTriggerEnabled
 
-        // Check if SIM removal trigger is enabled
-        if (!settings.nukeEnabled || !settings.simRemovalTriggerEnabled) {
-            Log.d(TAG, "SIM removal trigger is disabled")
-            return
-        }
-
+        // State is recorded even while the trigger is off, so the baseline is current when
+        // it is armed; only the trigger decision depends on the settings.
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-        // Get current SIM state
         val slot = slotIndex(intent)
-        val simState = getSimState(context, intent, slot)
-        val previousSimState = prefs.getInt(lastStateKey(slot), -1)
-        val simWasPresent = prefs.getBoolean(wasPresentKey(slot), false)
+        val simState = settledSimState(context, intent, slot)
 
-        Log.d(TAG, "SIM slot $slot state: $simState (previous: $previousSimState, wasPresent: $simWasPresent)")
+        val decision = SimRemovalPolicy.decide(
+            previous = readRecord(prefs, slot),
+            newState = simState,
+            initialDelivery = initialDelivery,
+            armed = armed,
+            onlyIfPreviouslyPresent = settings.simRemovalTriggerOnPreviouslyPresent
+        )
+        writeRecord(prefs, slot, decision.record)
 
-        // Update state tracking
-        when (simState) {
-            TelephonyManager.SIM_STATE_READY,
-            SIM_STATE_PRESENT -> {
-                // SIM is present - record this
-                prefs.edit()
-                    .putBoolean(wasPresentKey(slot), true)
-                    .putInt(lastStateKey(slot), simState)
-                    .apply()
+        Log.d(TAG, "SIM slot $slot state: $simState (initial: $initialDelivery, trigger: ${decision.trigger})")
 
-                // Cancel a pending SIM nuke only if it was this slot's SIM that went missing
-                val pendingSlot = prefs.getInt(KEY_PENDING_SLOT, -1)
-                if (pendingSlot == -1 || pendingSlot == slot) {
-                    prefs.edit().remove(KEY_PENDING_SLOT).apply()
-                    NukeWorker.cancelNuke(context, NukeWorker.WORK_NAME_SIM)
-                    Log.d(TAG, "SIM is back, cancelled any pending nuke")
-                }
-            }
-
-            TelephonyManager.SIM_STATE_ABSENT -> {
-                prefs.edit()
-                    .putInt(lastStateKey(slot), simState)
-                    .apply()
-
-                // Repeated ABSENT broadcasts for the same slot are not a new removal
-                if (previousSimState == TelephonyManager.SIM_STATE_ABSENT) {
-                    return
-                }
-
-                // A slot that never held a SIM is not a removal. For secondary slots this
-                // always applies (an empty second slot is normal); for the primary slot
-                // it follows the user's setting.
-                if (!simWasPresent && (slot != 0 || settings.simRemovalTriggerOnPreviouslyPresent)) {
-                    Log.d(TAG, "SIM absent but was never present in this slot - skipping trigger")
-                    return
-                }
-
-                Log.d(TAG, "SIM card removed")
-                prefs.edit().putInt(KEY_PENDING_SLOT, slot).apply()
-                triggerNuke(context, settings)
-            }
-
-            -1 -> {
-                // Unknown state - nothing to record
-            }
-
-            else -> {
-                // Other states (PIN locked, PUK locked, etc.) - just track
-                prefs.edit()
-                    .putInt(lastStateKey(slot), simState)
-                    .apply()
+        if (decision.simPresent) {
+            // Cancel a pending SIM nuke only if it was this slot's SIM that went missing
+            val pendingSlot = prefs.getInt(KEY_PENDING_SLOT, -1)
+            if (pendingSlot == -1 || pendingSlot == slot) {
+                prefs.edit().remove(KEY_PENDING_SLOT).commit()
+                NukeWorker.cancelNuke(context, NukeWorker.WORK_NAME_SIM)
             }
         }
+
+        if (decision.trigger) {
+            Log.d(TAG, "SIM card removed")
+            prefs.edit().putInt(KEY_PENDING_SLOT, slot).commit()
+            triggerNuke(context, settings)
+        }
+    }
+
+    /**
+     * Current state of [slot]. A reported removal only counts once TelephonyManager still
+     * says ABSENT after [ABSENT_SETTLE_MS]; boot, modem restarts and SIM refreshes pass
+     * through short ABSENT/NOT_READY phases.
+     */
+    private suspend fun settledSimState(context: Context, intent: Intent, slot: Int): Int {
+        val candidate = getSimState(context, intent, slot)
+        if (candidate != TelephonyManager.SIM_STATE_ABSENT) return candidate
+        delay(ABSENT_SETTLE_MS)
+        val confirmed = telephonySimState(context, slot)
+        return if (confirmed == -1) SimRemovalPolicy.STATE_UNSETTLED else confirmed
     }
 
     private fun getSimState(context: Context, intent: Intent, slot: Int): Int {
@@ -209,15 +252,7 @@ class SimStateReceiver : BroadcastReceiver() {
         }
 
         // What telephony reports for the slot right now
-        val telephonyState = try {
-            val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
-            telephonyManager.getSimState(slot)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to get SIM state", e)
-            -1
-        }
-
-        return resolveSimState(telephonyState, extrasState)
+        return resolveSimState(telephonySimState(context, slot), extrasState)
     }
 
     private suspend fun triggerNuke(context: Context, settings: com.flockyou.data.NukeSettings) {
