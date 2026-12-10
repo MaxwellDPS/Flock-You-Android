@@ -375,7 +375,10 @@ internal fun ScanningService.alertUser(
     baseline: com.flockyou.baseline.BaselineAssessment? = null,
     // The app's own false-positive estimate at alert time (quick rule-based check); null when
     // none was made. Used by AlertPrecisionPolicy only.
-    fpScore: Float? = alerted.fpScore
+    fpScore: Float? = alerted.fpScore,
+    // Wording of the notification when the generic "<device type> / <level> threat" would not say
+    // what happened (drone flight patterns); never shown on a redacted alert
+    alertText: AlertTextOverride? = null
 ) {
     // Same level/score rule as storage, so a broadcast never carries a contradicting score
     val detection = com.flockyou.detection.ThreatScoring.reconcile(alerted)
@@ -435,7 +438,8 @@ internal fun ScanningService.alertUser(
             silent = launched,
             alertLevel = decision.alertLevel,
             fullScreenIntent = emergencyPopupPendingIntent(detection),
-            placeTag = placeBaseline.tag
+            placeTag = placeBaseline.tag,
+            alertText = alertText
         )
         return
     }
@@ -450,7 +454,8 @@ internal fun ScanningService.alertUser(
     sendDetectionNotification(
         detection,
         silent = decision.silent, alertLevel = decision.alertLevel,
-        placeTag = placeBaseline.tag
+        placeTag = placeBaseline.tag,
+        alertText = alertText
     )
 }
 
@@ -577,10 +582,11 @@ internal fun ScanningService.sendDetectionNotification(
     // Shown full screen only if USE_FULL_SCREEN_INTENT is granted; otherwise a heads-up
     fullScreenIntent: PendingIntent? = null,
     // "new at Home" / "baseline at Home" (place profiles), appended to the text
-    placeTag: String? = null
+    placeTag: String? = null,
+    alertText: AlertTextOverride? = null
 ) {
     // Text, channel, grouping, buttons and watch behaviour: DetectionAlertNotifications.kt
-    postDetectionAlert(detection, silent, alertLevel, fullScreenIntent, placeTag)
+    postDetectionAlert(detection, silent, alertLevel, fullScreenIntent, placeTag, alertText)
 }
 
 // ==================== Automation Broadcasts ====================

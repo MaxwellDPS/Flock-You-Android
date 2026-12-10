@@ -88,7 +88,8 @@ object DetectionSettingsGate {
     private fun wifiPattern(d: Detection): WifiPattern? {
         // Remote ID is gated per transport where the frame is received (RemoteIdScanHooks):
         // one drone is a single detection that may be fed by Bluetooth and WiFi alike
-        if (d.detectionMethod == DetectionMethod.DRONE_REMOTE_ID) return null
+        // (the flight-pattern methods of the same row are gated in RemoteIdFlightAlerts.kt)
+        if (com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(d.detectionMethod)) return null
         if (d.detectionMethod == DetectionMethod.WIFI_SURVEILLANCE_VAN) return WifiPattern.SURVEILLANCE_VAN
         if (d.detectionMethod in JOINED_NETWORK_METHODS) return WifiPattern.JOINED_NETWORK_MITM
         return when (d.deviceType) {

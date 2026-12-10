@@ -564,6 +564,11 @@ internal class WifiScanController(
         requestPending.set(false)
         pendingIsPrivileged = false
         idleExitRetryAt = 0L
+        if (idlePolicy.deviceIdle) {
+            // Warning level so a release build shows that scans made in device idle return results
+            val count = runCatching { wifiManager.scanResults.size }.getOrDefault(-1)
+            Log.w(TAG, "WiFi scan results in device idle: $count networks")
+        }
         idlePolicy.onScanSuccess()
         pacer.recordSuccess()
         val now = System.currentTimeMillis()

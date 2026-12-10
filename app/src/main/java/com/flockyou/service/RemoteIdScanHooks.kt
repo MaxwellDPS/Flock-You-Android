@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.flockyou.data.BlePattern
 import com.flockyou.data.WifiPattern
+import com.flockyou.detection.remoteid.DroneFlightPattern
 import com.flockyou.detection.remoteid.RemoteIdDetectionFactory
 import com.flockyou.detection.remoteid.RemoteIdFrame
 import com.flockyou.detection.remoteid.RemoteIdParser
@@ -154,7 +155,9 @@ internal suspend fun ScanningService.handleRemoteIdFrame(
         messages = frame.messages,
         phoneLatitude = location?.latitude,
         phoneLongitude = location?.longitude,
-        ssid = ssid
+        ssid = ssid,
+        // Approach / circling / following analysis, per the user's toggles (RemoteIdFlightAlerts.kt)
+        flightPatterns = DroneFlightPattern.enabledFor(currentDetectionSettings, transport)
     ) ?: return
 
     try {
@@ -178,7 +181,7 @@ internal suspend fun ScanningService.handleRemoteIdFrame(
         // With location storage off, the distance (phone to drone) is left out as well:
         // next to the drone's own coordinates it would give the phone's position away
         val snapshot = if (currentPrivacySettings.storeLocationWithDetections) update.snapshot
-        else update.snapshot.copy(distanceToDroneM = null, distanceToOperatorM = null)
+        else update.snapshot.copy(distanceToDroneM = null, distanceToOperatorM = null, flightDetail = null)
         val detection = RemoteIdDetectionFactory.toDetection(
             update.copy(canonicalAddress = canonical, snapshot = snapshot),
             // Threat is scored on the measured distance even when it is not stored
@@ -197,6 +200,8 @@ internal suspend fun ScanningService.handleRemoteIdFrame(
         } else {
             repository.updateRemoteIdSnapshot(canonical, name, rawData)
         }
+        // A flight pattern that has just started: raise the row and alert once per episode
+        raiseDroneFlightAlert(update, detection, canonical, storeInMemory)
         broadcastDetectionRefresh()
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e

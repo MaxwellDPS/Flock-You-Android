@@ -111,16 +111,26 @@ class EphemeralDetectionRepository @Inject constructor(
     /** Same contract as [DetectionRepository.getRemoteIdDetectionByName]. */
     suspend fun getRemoteIdDetectionByName(deviceName: String): Detection? =
         _detections.value.find {
-            it.detectionMethod == com.flockyou.data.model.DetectionMethod.DRONE_REMOTE_ID && it.deviceName == deviceName
+            com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(it.detectionMethod) && it.deviceName == deviceName
         }
 
     /** Same contract as [DetectionRepository.updateRemoteIdSnapshot]. */
     suspend fun updateRemoteIdSnapshot(macAddress: String, deviceName: String, rawData: String) = mutex.withLock {
         _detections.value = _detections.value.map {
-            if (it.macAddress == macAddress && it.detectionMethod == com.flockyou.data.model.DetectionMethod.DRONE_REMOTE_ID) {
+            if (it.macAddress == macAddress && com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(it.detectionMethod)) {
                 it.copy(rawData = rawData, deviceName = deviceName)
             } else it
         }
+    }
+
+    /** Same contract as [DetectionRepository.raiseRemoteIdFlightPattern]. */
+    suspend fun raiseRemoteIdFlightPattern(macAddress: String, incoming: Detection): Detection? = mutex.withLock {
+        val existing = _detections.value.find {
+            it.macAddress == macAddress && !DetectionUpsertPolicy.isTestMode(it)
+        } ?: return@withLock null
+        val raised = DetectionUpsertPolicy.raiseForFlightPattern(existing, incoming) ?: return@withLock null
+        _detections.value = _detections.value.map { if (it.id == existing.id) raised else it }
+        raised
     }
 
     suspend fun insertDetection(detection: Detection) = mutex.withLock {

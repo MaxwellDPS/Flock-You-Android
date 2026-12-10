@@ -4,6 +4,7 @@ import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DetectionSource
+import com.flockyou.data.model.MatchedPatterns
 import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
@@ -84,6 +85,28 @@ object RemoteIdDetectionFactory {
             matchedPatterns = "ASTM F3411 Remote ID broadcast ($heardOn); ${threat.reason}",
             rawData = snapshot.toRawData(),
             lastSeenTimestamp = now
+        )
+    }
+
+    /** Stored instead of the numbers of a flight pattern when distances must not be stored. */
+    const val FLIGHT_DETAIL_NOT_STORED = "details not stored (location storage is off)"
+
+    /**
+     * [base] (the drone's regular detection, from [toDetection]) as a flight-pattern detection:
+     * the pattern's method, its score through the normal score-to-severity mapping (never below
+     * what proximity alone gave), and the pattern as an additional matched-pattern line.
+     *
+     * @param storeDetail false when location storage is off: the line then carries no range
+     *   (a range next to the drone's coordinates would place the phone)
+     */
+    fun withFlightPattern(base: Detection, finding: DroneFlightFinding, storeDetail: Boolean): Detection {
+        val score = maxOf(base.threatScore, finding.pattern.score)
+        val line = if (storeDetail) finding.text else "${finding.pattern.headline}: $FLIGHT_DETAIL_NOT_STORED"
+        return base.copy(
+            detectionMethod = finding.pattern.method,
+            threatScore = score,
+            threatLevel = ThreatScoring.scoreToSeverity(score),
+            matchedPatterns = MatchedPatterns.toJson(MatchedPatterns.parse(base.matchedPatterns) + line)
         )
     }
 }

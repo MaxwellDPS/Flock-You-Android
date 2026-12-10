@@ -89,6 +89,7 @@ fun MapScreen(
     // Imported camera dataset layer (MapKnownCameraLayer.kt)
     val knownCameraLayer: KnownCameraMapViewModel = hiltViewModel()
     val knownCamerasVisible by knownCameraLayer.layerVisible.collectAsState()
+    val liveDrones = rememberLiveDroneMapState() // drone-map wiring (MapLiveDroneLayer.kt)
 
     // GPS status state
     var gpsStatus by remember { mutableStateOf(GpsStatus.SEARCHING) }
@@ -314,6 +315,7 @@ fun MapScreen(
     }
 
     KnownCameraMapLayer(mapView = mapView, viewModel = knownCameraLayer)
+    LiveDroneMapSection(mapView = mapView, state = liveDrones) // drone-map wiring
 
     // Track zoom level changes
     LaunchedEffect(mapView) {
@@ -350,6 +352,7 @@ fun MapScreen(
 
                     // Known cameras layer on/off (only once a dataset is imported)
                     KnownCameraLayerToggle(knownCameraLayer)
+                    LiveDroneMapToggle(liveDrones) // drone-map wiring
                     // Route sweep report and exports for a trip / time window
                     if (onNavigateToRouteSweep != null) {
                         IconButton(onClick = onNavigateToRouteSweep) {
@@ -416,13 +419,17 @@ fun MapScreen(
                 uiState.allDetectionsWithLocation.isNotEmpty()
 
             // The known-camera layer needs the map even when there is no detection to show
-            if (!hasLocationData && filteredDetections.isNotEmpty() && !knownCamerasVisible) {
+            if (!hasLocationData && filteredDetections.isNotEmpty() && !knownCamerasVisible &&
+                !liveDrones.layerVisible // drone-map wiring
+            ) {
                 // Empty state - detections exist but no location data
                 MapEmptyState(
                     hasDetections = true,
                     onRequestPermissions = requestLocationPermissions
                 )
-            } else if (filteredDetections.isEmpty() && !filtersHideEverything && !knownCamerasVisible) {
+            } else if (filteredDetections.isEmpty() && !filtersHideEverything && !knownCamerasVisible &&
+                !liveDrones.layerVisible // drone-map wiring
+            ) {
                 // Empty state - no detections at all
                 MapEmptyState(
                     hasDetections = false,
@@ -480,6 +487,7 @@ fun MapScreen(
                 }
             }
 
+            LiveDronePanel(liveDrones, Modifier.align(Alignment.TopCenter)) // drone-map wiring
             // GPS Status Indicator (top-start corner)
             GpsStatusIndicator(
                 status = gpsStatus,

@@ -70,8 +70,8 @@ object DetectionUpsertPolicy {
      */
     fun canFuzzyMerge(incoming: Detection, existing: Detection): Boolean =
         canMerge(incoming, existing) &&
-            incoming.detectionMethod != com.flockyou.data.model.DetectionMethod.DRONE_REMOTE_ID &&
-            existing.detectionMethod != com.flockyou.data.model.DetectionMethod.DRONE_REMOTE_ID
+            !com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(incoming.detectionMethod) &&
+            !com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(existing.detectionMethod)
 
     /**
      * Returns the existing row raised to the incoming sighting's severity, or null when the
@@ -101,6 +101,19 @@ object DetectionUpsertPolicy {
                 matchedPatterns = mergeMatchedPatterns(existing.matchedPatterns, incoming.matchedPatterns)
             )
         )
+    }
+
+    /**
+     * [existing] (the stored row of a Remote ID drone) with the flight pattern of [incoming] on
+     * it, or null when [existing] is not a Remote ID row. Same never-downgrade rule as
+     * [escalate]: level, score and method only move up, so a drone that followed the user and
+     * now merely approaches keeps "following"; the pattern text of [incoming] is merged either way.
+     */
+    fun raiseForFlightPattern(existing: Detection, incoming: Detection): Detection? {
+        if (!com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(existing.detectionMethod)) return null
+        if (!canMerge(incoming, existing)) return null
+        return escalate(existing, incoming)
+            ?: existing.copy(matchedPatterns = mergeMatchedPatterns(existing.matchedPatterns, incoming.matchedPatterns))
     }
 
     /**
