@@ -2,6 +2,7 @@ package com.flockyou.data.repository
 
 import android.util.Log
 import com.flockyou.data.model.*
+import com.flockyou.detection.ThreatScoring
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -60,16 +61,18 @@ class DetectionRepository @Inject constructor(
         return detectionDao.getAllDetectionsSnapshot()
     }
 
+    // Every write passes through ThreatScoring.reconcile: a stored row's score always lies in
+    // the band of its threat level (the level is authoritative; see ThreatScoring.alignScore).
     suspend fun insertDetection(detection: Detection) {
-        detectionDao.insertDetection(detection)
+        detectionDao.insertDetection(ThreatScoring.reconcile(detection))
     }
     
     suspend fun insertDetections(detections: List<Detection>) {
-        detectionDao.insertDetections(detections)
+        detectionDao.insertDetections(detections.map(ThreatScoring::reconcile))
     }
     
     suspend fun updateDetection(detection: Detection) {
-        detectionDao.updateDetection(detection)
+        detectionDao.updateDetection(ThreatScoring.reconcile(detection))
     }
     
     /** Set or clear the user's note on one detection without touching other columns. */
@@ -145,8 +148,9 @@ class DetectionRepository @Inject constructor(
         val existing = existingByMac ?: existingBySsid ?: existingByServiceUuid ?: existingByComposite
 
         if (existing == null) {
-            insertDetection(detection)
-            return UpsertResult(UpsertResult.Outcome.NEW, detection)
+            val consistent = ThreatScoring.reconcile(detection)
+            insertDetection(consistent)
+            return UpsertResult(UpsertResult.Outcome.NEW, consistent)
         }
 
         // Update the row that actually matched. The match may have come from the SSID,
@@ -154,11 +158,14 @@ class DetectionRepository @Inject constructor(
         // different (e.g. rotated) MAC, so updating by the new sighting's own MAC or
         // SSID could touch zero rows and silently drop the sighting.
         val escalated = DetectionUpsertPolicy.escalate(existing, detection)
+        val seenAt = DetectionUpsertPolicy.sightingTime(detection)
+        val refreshedPatterns = if (escalated == null) DetectionUpsertPolicy.refreshedPatterns(existing, detection) else null
         if (escalated != null) {
             detectionDao.updateEscalationById(
                 id = existing.id,
-                timestamp = detection.timestamp,
-                rssi = detection.rssi,
+                timestamp = seenAt,
+                rssi = DetectionUpsertPolicy.measuredRssi(detection),
+                signalStrength = DetectionUpsertPolicy.measuredSignalStrength(detection)?.name,
                 latitude = detection.latitude,
                 longitude = detection.longitude,
                 threatLevel = escalated.threatLevel,
@@ -168,27 +175,67 @@ class DetectionRepository @Inject constructor(
             )
             Log.i(TAG, "Escalated ${existing.id}: ${existing.threatLevel}/${existing.detectionMethod} -> " +
                 "${escalated.threatLevel}/${escalated.detectionMethod}")
+        } else if (refreshedPatterns != null) {
+            detectionDao.updateSeenWithPatternsById(
+                id = existing.id,
+                timestamp = seenAt,
+                rssi = DetectionUpsertPolicy.measuredRssi(detection),
+                signalStrength = DetectionUpsertPolicy.measuredSignalStrength(detection)?.name,
+                latitude = detection.latitude,
+                longitude = detection.longitude,
+                matchedPatterns = refreshedPatterns
+            )
         } else {
             detectionDao.updateSeenById(
                 id = existing.id,
-                timestamp = detection.timestamp,
-                rssi = detection.rssi,
+                timestamp = seenAt,
+                rssi = DetectionUpsertPolicy.measuredRssi(detection),
+                signalStrength = DetectionUpsertPolicy.measuredSignalStrength(detection)?.name,
                 latitude = detection.latitude,
                 longitude = detection.longitude
             )
         }
         // The row as now stored (it keeps the existing id)
-        val stored = (escalated ?: existing).copy(
-            lastSeenTimestamp = detection.timestamp,
-            rssi = detection.rssi,
-            latitude = detection.latitude ?: existing.latitude,
-            longitude = detection.longitude ?: existing.longitude,
-            seenCount = existing.seenCount + 1,
-            isActive = true
+        val stored = DetectionUpsertPolicy.applySighting(
+            (escalated ?: existing).copy(matchedPatterns = refreshedPatterns ?: (escalated ?: existing).matchedPatterns),
+            existing, detection, seenAt
         )
         return UpsertResult(
             if (escalated != null) UpsertResult.Outcome.ESCALATED else UpsertResult.Outcome.SEEN_AGAIN,
             stored
+        )
+    }
+
+    /**
+     * Record a re-sighting of a stored row found by the caller (subsystem detections, which
+     * look the row up themselves instead of going through [upsertDetectionWithResult]):
+     * advances last seen and the seen count, refreshes measured RSSI/location, and, when
+     * [incoming] is by the same method, its patterns and raw analysis text. The score is
+     * never lowered and stays in the stored level's band; level, method and id are kept.
+     */
+    suspend fun recordResighting(existing: Detection, incoming: Detection): Detection {
+        val seenAt = DetectionUpsertPolicy.sightingTime(incoming)
+        val patterns = DetectionUpsertPolicy.refreshedPatterns(existing, incoming)
+        val rawData = incoming.rawData?.takeIf { incoming.detectionMethod == existing.detectionMethod }
+        val score = DetectionUpsertPolicy.resightingScore(existing, incoming)
+        detectionDao.updateResightingById(
+            id = existing.id,
+            timestamp = seenAt,
+            rssi = DetectionUpsertPolicy.measuredRssi(incoming),
+            signalStrength = DetectionUpsertPolicy.measuredSignalStrength(incoming)?.name,
+            latitude = incoming.latitude,
+            longitude = incoming.longitude,
+            matchedPatterns = patterns,
+            rawData = rawData,
+            threatScore = score
+        )
+        return DetectionUpsertPolicy.applySighting(
+            existing.copy(
+                matchedPatterns = patterns ?: existing.matchedPatterns,
+                rawData = rawData ?: existing.rawData,
+                threatScore = score
+            ),
+            existing, incoming, seenAt
         )
     }
 

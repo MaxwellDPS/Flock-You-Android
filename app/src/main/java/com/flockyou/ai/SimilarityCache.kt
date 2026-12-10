@@ -78,12 +78,8 @@ data class DetectionFeatures(
         private fun parseMatchedPatterns(patterns: String?): Set<String> {
             if (patterns.isNullOrBlank()) return emptySet()
             return try {
-                // Patterns are stored as JSON array: ["pattern1", "pattern2"]
-                patterns.removeSurrounding("[", "]")
-                    .split(",")
-                    .map { it.trim().removeSurrounding("\"") }
-                    .filter { it.isNotBlank() }
-                    .toSet()
+                // Several stored formats exist (JSON array, bracket list, free text)
+                com.flockyou.data.model.MatchedPatterns.parse(patterns).toSet()
             } catch (e: Exception) {
                 emptySet()
             }

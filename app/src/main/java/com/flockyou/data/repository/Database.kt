@@ -184,26 +184,55 @@ interface DetectionDao {
      * Record a re-sighting of one specific row. Used when the match was found by a key
      * other than the new sighting's own MAC/SSID (e.g. a rotated BLE MAC matched by
      * service UUID), where updating by the new key would touch zero rows.
-     * COALESCE keeps the stored location when the new sighting has no GPS fix.
+     * COALESCE keeps the stored location when the new sighting has no GPS fix, and the stored
+     * RSSI / signal strength when it has no measurement (pass null; see
+     * DetectionUpsertPolicy.measuredRssi). signalStrength is the enum name.
      */
-    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = :timestamp, rssi = :rssi, latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude) WHERE id = :id")
-    suspend fun updateSeenById(id: String, timestamp: Long, rssi: Int, latitude: Double?, longitude: Double?)
+    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = MAX(lastSeenTimestamp, :timestamp), rssi = COALESCE(:rssi, rssi), signalStrength = COALESCE(:signalStrength, signalStrength), latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude) WHERE id = :id")
+    suspend fun updateSeenById(id: String, timestamp: Long, rssi: Int?, signalStrength: String?, latitude: Double?, longitude: Double?)
+
+    /**
+     * [updateSeenById] that also stores refreshed matched patterns (a newer assessment by the
+     * same detection method; see DetectionUpsertPolicy.refreshedPatterns).
+     */
+    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = MAX(lastSeenTimestamp, :timestamp), rssi = COALESCE(:rssi, rssi), signalStrength = COALESCE(:signalStrength, signalStrength), latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude), matchedPatterns = :matchedPatterns WHERE id = :id")
+    suspend fun updateSeenWithPatternsById(id: String, timestamp: Long, rssi: Int?, signalStrength: String?, latitude: Double?, longitude: Double?, matchedPatterns: String?)
 
     /**
      * Raise a stored row to a more serious sighting (higher threat level or a more serious
      * detection method) and record the re-sighting. Callers must never pass a lower level.
      */
-    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = :timestamp, rssi = :rssi, latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude), threatLevel = :threatLevel, threatScore = :threatScore, detectionMethod = :detectionMethod, matchedPatterns = :matchedPatterns WHERE id = :id")
+    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = MAX(lastSeenTimestamp, :timestamp), rssi = COALESCE(:rssi, rssi), signalStrength = COALESCE(:signalStrength, signalStrength), latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude), threatLevel = :threatLevel, threatScore = :threatScore, detectionMethod = :detectionMethod, matchedPatterns = :matchedPatterns WHERE id = :id")
     suspend fun updateEscalationById(
         id: String,
         timestamp: Long,
-        rssi: Int,
+        rssi: Int?,
+        signalStrength: String?,
         latitude: Double?,
         longitude: Double?,
         threatLevel: ThreatLevel,
         threatScore: Int,
         detectionMethod: DetectionMethod,
         matchedPatterns: String?
+    )
+
+    /**
+     * Re-sighting of a subsystem finding (cellular, GNSS, RF, ultrasonic anomalies), which
+     * looks its row up itself: [updateSeenById] plus the latest analysis (patterns and raw
+     * text, kept when null) and the score as computed by DetectionUpsertPolicy.resightingScore
+     * (never lower, inside the stored level's band). Level, method and id are not touched.
+     */
+    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = MAX(lastSeenTimestamp, :timestamp), rssi = COALESCE(:rssi, rssi), signalStrength = COALESCE(:signalStrength, signalStrength), latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude), matchedPatterns = COALESCE(:matchedPatterns, matchedPatterns), rawData = COALESCE(:rawData, rawData), threatScore = :threatScore WHERE id = :id")
+    suspend fun updateResightingById(
+        id: String,
+        timestamp: Long,
+        rssi: Int?,
+        signalStrength: String?,
+        latitude: Double?,
+        longitude: Double?,
+        matchedPatterns: String?,
+        rawData: String?,
+        threatScore: Int
     )
 
     /** Stored row of a Remote ID drone, found by its device name (which carries the UAS ID). */

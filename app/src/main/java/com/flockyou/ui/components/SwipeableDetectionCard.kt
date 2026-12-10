@@ -31,10 +31,8 @@ import java.util.*
 fun parseMatchedPatterns(patterns: String?): List<Pair<String, String>> {
     if (patterns.isNullOrBlank() || patterns == "[]" || patterns == "null") return emptyList()
     return try {
-        // Strip JSON array brackets and split
-        val cleaned = patterns.trimStart('[').trimEnd(']')
-        cleaned.split(",").mapNotNull { entry ->
-            val trimmed = entry.trim().trim('"')
+        // Shared reader for every stored format (JSON array, bracket list, free text)
+        com.flockyou.data.model.MatchedPatterns.parse(patterns).mapNotNull { trimmed ->
             if (trimmed.isBlank()) return@mapNotNull null
             val colonIndex = trimmed.indexOf(':')
             if (colonIndex > 0) {
