@@ -518,13 +518,29 @@ internal object SsidPatterns {
         ),
 
         // Toll Systems
+        // Toll readers talk to tags over RFID / DSRC, not WiFi, so a toll SSID is at most the
+        // roadside cabinet's maintenance network. Such a network is named after the equipment
+        // ("toll_gantry_04", "FasTrak-Plaza-2") and keeps the old score. A bare brand name
+        // ("FasTrak", "EZPass 7") is what people call hotspots, cars and businesses: a real
+        // drive matched a nearby hotspot named that way, the app's own FP estimate was 40%,
+        // and it still alerted. The brand alone is one weak indicator, so it is recorded at
+        // LOW instead of being dropped. matchSsidPattern() takes the first match: the
+        // equipment pattern must stay above the brand-only one.
         DetectionPattern(
             type = PatternType.SSID_REGEX,
-            pattern = "(?i)^(ezpass|sunpass|fastrak|toll[_-]?gantry).*",
+            pattern = "(?i)^((ezpass|sunpass|fastrak)[_ -]?(gantry|plaza|lane|rsu|reader|cabinet|maint)|toll[_ -]?(gantry|plaza|reader|rsu)).*",
             deviceType = DeviceType.TOLL_READER,
             manufacturer = null,
             threatScore = 50,
             description = "Electronic toll collection system"
+        ),
+        DetectionPattern(
+            type = PatternType.SSID_REGEX,
+            pattern = "(?i)^(ezpass|sunpass|fastrak).*",
+            deviceType = DeviceType.TOLL_READER,
+            manufacturer = null,
+            threatScore = 30,
+            description = "Toll brand name in network name only (often a hotspot named after the tag)"
         ),
 
         // ==================== Network Attack/Pentest Device Patterns ====================
