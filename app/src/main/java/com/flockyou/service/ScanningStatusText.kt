@@ -26,11 +26,14 @@ internal object ScanningStatusText {
         detectionCount: Int,
         ble: SubsystemStatus,
         wifi: SubsystemStatus,
-        monitorCapturing: Boolean
+        monitorCapturing: Boolean,
+        /** USB sniffer boards that are capturing right now (EspSnifferSubsystem.kt). */
+        snifferBoards: Int = 0
     ): String {
         val parts = mutableListOf<String>()
         if (monitorCapturing) parts.add(MONITOR_MODE_NOTICE)
         parts.add("Detections: $detectionCount")
+        if (snifferBoards > 0) parts.add(if (snifferBoards == 1) "USB sniffer board on" else "$snifferBoards USB sniffer boards on")
 
         when (ble) {
             is SubsystemStatus.Error -> parts.add("BLE: Error ${ble.code}")

@@ -120,7 +120,8 @@ internal fun ScanningService.buildStatusText(): String = ScanningStatusText.buil
     wifi = wifiStatus.value,
     monitorCapturing = ScanningStatusText.monitorCapturing(
         ScanningServiceState.wifiMonitorStatus.value, WifiMonitorGate.ownsRadio
-    )
+    ),
+    snifferBoards = ScanningServiceState.espSnifferStatus.value.boards.count { it.capturing }
 )
 
 /**

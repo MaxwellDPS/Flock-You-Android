@@ -70,6 +70,8 @@ private object EspSnifferRuntime {
     var workerJob: Job? = null
     var manager: EspSnifferManager? = null
     var wants: EspSnifferWants? = null
+    /** Set while a service owns the boards; lets the stop path update its notification. */
+    var refreshNotification: (() -> Unit)? = null
 }
 
 /** Follow the sniffer settings, the protocol switches and the scanning state. */
@@ -124,11 +126,16 @@ private fun ScanningService.applyEspSnifferWants(wants: EspSnifferWants?): Unit 
         }
     })
     EspSnifferRuntime.manager = manager
+    EspSnifferRuntime.refreshNotification = { refreshStatusNotification() }
 
     EspSnifferRuntime.workerJob = serviceScope.launch {
         launch {
+            var shown = 0
             manager.status.collect { status ->
                 ScanningServiceState.espSnifferStatus.value = status.copy(zigbeeThreadDevices = census.deviceCount)
+                // The notification says when a board starts or stops capturing
+                val capturing = status.boards.count { it.capturing }
+                if (capturing != shown) { shown = capturing; refreshStatusNotification() }
             }
         }
         launch {
@@ -153,7 +160,9 @@ private fun stopEspSniffer(): Unit = synchronized(EspSnifferRuntime) {
     EspSnifferRuntime.manager?.stop()
     EspSnifferRuntime.manager = null
     EspSnifferRuntime.wants = null
+    val hadBoards = ScanningServiceState.espSnifferStatus.value.capturing
     ScanningServiceState.espSnifferStatus.value = com.flockyou.scanner.esp.EspSnifferStatus()
+    if (hadBoards) EspSnifferRuntime.refreshNotification?.invoke()
 }
 
 private suspend inline fun guarded(what: String, block: () -> Unit) {
