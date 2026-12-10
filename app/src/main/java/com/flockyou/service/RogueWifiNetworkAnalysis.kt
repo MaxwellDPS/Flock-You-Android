@@ -225,19 +225,18 @@ internal fun RogueWifiMonitor.getManufacturerFromOui(oui: String): String {
 
         // === Dahua (Chinese state-linked, second largest) ===
         "E0:50:8B", "3C:EF:8C", "4C:11:BF", "A0:BD:1D",
-        "90:02:A9", "B0:A7:32" -> "Dahua"
+        "90:02:A9" -> "Dahua"
 
         // === Known spy/covert camera manufacturers ===
         "00:18:AE" -> "Shenzhen TVT (Hidden Cameras)"
         "7C:DD:90" -> "Shenzhen Ogemray (Spy Cameras)"
-        "D4:D2:52" -> "Shenzhen Bilian (Mini Cameras)"
         "E8:AB:FA" -> "Shenzhen Reecam (Nanny Cams)"
         "AC:B7:4D" -> "LIFI Labs (Covert Cameras)"
-        "EC:71:DB" -> "Shenzhen iComm (IP Cameras)"
+        "EC:71:DB" -> "Reolink"
         "48:02:2A" -> "Shenzhen B-Link (Mini Cameras)"
 
         // === Espressif (IoT chipsets - common in cheap cameras) ===
-        "5C:CF:7F", "60:01:94", "A4:7B:9D", "24:0A:C4", "84:F3:EB" -> "Espressif (IoT Chip)"
+        "5C:CF:7F", "60:01:94", "A4:7B:9D", "24:0A:C4", "84:F3:EB", "B0:A7:32" -> "Espressif (IoT Chip)"
 
         // === Common consumer camera brands ===
         "2C:AA:8E", "D0:3F:27" -> "Wyze Labs"

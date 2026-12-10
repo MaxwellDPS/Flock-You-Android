@@ -75,8 +75,11 @@ class RogueWifiMonitor(
         internal const val EVIL_TWIN_NEW_AP_AGE_MS = 15 * 60_000L
         private const val FOLLOWING_LOCATION_THRESHOLD = 0.001 // ~100m in lat/lon
 
-        // Hidden camera OUI prefixes (common IoT camera manufacturers)
-        // Based on FCC filings, security research, and real-world detections
+        // Hidden camera OUI prefixes (common IoT camera manufacturers).
+        // Vendor names follow the bundled IEEE registry (assets/oui.csv). Two prefixes are not in
+        // that list and are kept as found, unverified: AC:B7:4D and 00:62:6E.
+        // D4:D2:52 was removed: the registry assigns it to Intel Corporate (laptop WiFi cards),
+        // not a camera maker, so it flagged ordinary laptop hotspots as hidden cameras.
         internal val HIDDEN_CAMERA_OUIS = setOf(
             // === Hikvision (world's largest surveillance camera maker) ===
             "B4:A3:82", // Hangzhou Hikvision
@@ -94,16 +97,13 @@ class RogueWifiMonitor(
             "4C:11:BF", // Zhejiang Dahua
             "A0:BD:1D", // Zhejiang Dahua
             "90:02:A9", // Zhejiang Dahua
-            "B0:A7:32", // Zhejiang Dahua
 
             // === Known spy/covert camera manufacturers ===
             "00:18:AE", // Shenzhen TVT (common in hidden cameras)
             "7C:DD:90", // Shenzhen Ogemray (spy cameras)
-            "D4:D2:52", // Shenzhen Bilian (mini/pinhole cameras)
             "E8:AB:FA", // Shenzhen Reecam (nanny cams)
-            "AC:B7:4D", // LIFI Labs (covert cameras)
-            "00:62:6E", // Shenzhen various IoT/cameras
-            "EC:71:DB", // Shenzhen iComm (hidden cameras)
+            "AC:B7:4D", // LIFI Labs (covert cameras): not in oui.csv, unverified
+            "00:62:6E", // Shenzhen various IoT/cameras: not in oui.csv, unverified
             "48:02:2A", // Shenzhen B-Link (mini cameras)
 
             // === Common IP camera chipset manufacturers ===
@@ -114,10 +114,10 @@ class RogueWifiMonitor(
             "A4:7B:9D", // Espressif
             "24:0A:C4", // Espressif
             "84:F3:EB", // Espressif
+            "B0:A7:32", // Espressif (was listed as Dahua)
 
             // === Reolink (common in Airbnb/hotel hidden cams) ===
             "EC:71:DB", // Reolink
-            "9C:8E:CD", // Reolink
 
             // === YI/Xiaomi cameras (common, often unauthorized placement) ===
             "78:8B:2A", // Xiaomi/YI
