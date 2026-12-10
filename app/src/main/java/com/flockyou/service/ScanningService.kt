@@ -238,6 +238,10 @@ class ScanningService : Service() {
     @Inject
     lateinit var geofenceWatcher: com.flockyou.service.nuke.GeofenceWatcher
 
+    // Place profiles / environment baselines (PlaceBaselineHooks.kt)
+    @Inject
+    lateinit var placeBaselineEngine: PlaceBaselineEngine
+
     // ==================== Settings State ====================
 
     internal var currentBroadcastSettings: com.flockyou.data.BroadcastSettings = com.flockyou.data.BroadcastSettings()
@@ -298,6 +302,7 @@ class ScanningService : Service() {
     internal var scanSettingsJob: Job? = null
     internal var notificationSettingsJob: Job? = null
     internal var detectionSettingsJob: Job? = null
+    internal var placeBaselineJob: Job? = null
 
     // Location update jobs (for proper lifecycle management)
     internal var cellularLocationJob: Job? = null

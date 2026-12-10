@@ -33,6 +33,9 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
     // Custom rules and built-in category switches (ServiceRuleHooks.kt)
     startRuleSettingsCollector()
 
+    // Place profiles: places, learned baselines and the alert-behaviour setting (PlaceBaselineHooks.kt)
+    startPlaceBaseline()
+
     // Collect broadcast settings
     broadcastSettingsJob = serviceScope.launch {
         broadcastSettingsRepository.settings.collect { settings ->
@@ -208,6 +211,7 @@ internal fun ScanningService.stopSettingsCollectors() {
     detectionSettingsJob?.cancel()
     detectionSettingsJob = null
     stopRuleSettingsCollector()
+    stopPlaceBaseline()
 }
 
 /**

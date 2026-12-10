@@ -292,6 +292,8 @@ internal fun ScanningService.onLocationUpdated(location: Location) {
     // Learned-signature detections carry the location like every other detection
     learnedSignatureHandler.updateLocation(location.latitude, location.longitude)
     locationStatus.value = SubsystemStatus.Active
+    // Place profiles: presence at a saved place (PlaceBaselineHooks.kt)
+    notifyPlaceBaselineLocation(location)
     try {
         // Geofence nuke trigger: this is the only place the app receives location updates
         geofenceWatcher.checkLocation(location)

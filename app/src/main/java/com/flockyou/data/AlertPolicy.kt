@@ -48,8 +48,9 @@ data class AlertDecision(
  *
  * Order of precedence:
  *  1. master switch, 2. per-device-type override (mute / silent / forced level),
- *  3. per-threat-level toggles (evaluated on the alerting level), 4. own-device marker,
- *  5. Do Not Disturb, 6. quiet hours, 7. emergency popup rules.
+ *  3. per-threat-level toggles (evaluated on the alerting level), 4. place baseline (no
+ *  notification / silent, never for CRITICAL), 5. own-device marker, 6. Do Not Disturb,
+ *  7. quiet hours, 8. emergency popup rules.
  */
 object AlertPolicy {
 
@@ -80,6 +81,10 @@ object AlertPolicy {
      * @param inQuietHours result of [isInQuietHours] for the current time
      * @param dndActive the system is in Do Not Disturb (any filter other than "all")
      * @param canShowPopup the overlay permission needed for the full-screen alert is granted
+     * @param baselineEffect the detection is part of the normal environment of the saved place
+     *   the user is at (see [com.flockyou.baseline.PlaceBaselinePolicy.alertEffect], which
+     *   already excludes everything that must always alert). Ignored when the alerting level
+     *   is CRITICAL; a HIGH alert is at most silenced.
      */
     fun decide(
         settings: NotificationSettings,
@@ -89,7 +94,8 @@ object AlertPolicy {
         isOwnDevice: Boolean,
         inQuietHours: Boolean,
         dndActive: Boolean,
-        canShowPopup: Boolean
+        canShowPopup: Boolean,
+        baselineEffect: com.flockyou.baseline.BaselineAlertEffect = com.flockyou.baseline.BaselineAlertEffect.NONE
     ): AlertDecision {
         if (!settings.enabled) return AlertDecision.none(threatLevel, "notifications disabled")
 
@@ -103,10 +109,19 @@ object AlertPolicy {
 
         val critical = level == ThreatLevel.CRITICAL
 
+        // Place baseline: never for a CRITICAL alerting level (including a forced one)
+        val baseline = if (critical) com.flockyou.baseline.BaselineAlertEffect.NONE else baselineEffect
+        if (baseline == com.flockyou.baseline.BaselineAlertEffect.SUPPRESS &&
+            level.severity < ThreatLevel.HIGH.severity
+        ) {
+            return AlertDecision.none(level, "baseline at saved place")
+        }
+
         // Things that make the alert silent (still posted, never hidden)
         val silentReason = when {
             mode == DeviceAlertMode.SILENT -> "device type set to silent"
             isOwnDevice -> "own device"
+            baseline != com.flockyou.baseline.BaselineAlertEffect.NONE -> "baseline at saved place"
             dndActive && !(critical && settings.bypassDnd) -> "do not disturb"
             inQuietHours && !critical -> "quiet hours"
             else -> null
