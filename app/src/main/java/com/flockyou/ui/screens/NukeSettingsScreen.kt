@@ -36,6 +36,7 @@ fun NukeSettingsScreen(
 
     var showDuressPinDialog by remember { mutableStateOf(false) }
     var showAddDangerZoneDialog by remember { mutableStateOf(false) }
+    var showArmConfirmDialog by remember { mutableStateOf(false) }
     var expandedSection by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
@@ -61,7 +62,15 @@ fun NukeSettingsScreen(
             item {
                 MasterEnableCard(
                     enabled = settings.nukeEnabled,
-                    onEnabledChange = { scope.launch { nukeSettingsRepository.setNukeEnabled(it) } }
+                    onEnabledChange = { enable ->
+                        if (enable) {
+                            // Arming re-activates every previously configured trigger at
+                            // once - require an explicit confirmation
+                            showArmConfirmDialog = true
+                        } else {
+                            scope.launch { nukeSettingsRepository.setNukeEnabled(false) }
+                        }
+                    }
                 )
             }
 
@@ -170,16 +179,19 @@ fun NukeSettingsScreen(
                             checked = settings.deadManSwitchWarningEnabled,
                             onCheckedChange = { scope.launch { nukeSettingsRepository.setDeadManSwitchWarningEnabled(it) } }
                         )
-                        if (settings.deadManSwitchWarningEnabled) {
+                        // The warning has to come before the wipe: limit the lead time
+                        // to less than the time until wipe
+                        val maxWarningHours = (settings.deadManSwitchHours - 1).coerceIn(1, 48)
+                        if (settings.deadManSwitchWarningEnabled && maxWarningHours > 1) {
                             SliderSetting(
                                 label = "Warning before wipe",
-                                value = settings.deadManSwitchWarningHours.toFloat(),
+                                value = settings.deadManSwitchWarningHours.coerceIn(1, maxWarningHours).toFloat(),
                                 onValueChange = { scope.launch { nukeSettingsRepository.setDeadManSwitchWarningHours(it.toInt()) } },
-                                valueRange = 1f..48f,
-                                valueLabel = "${settings.deadManSwitchWarningHours} hours",
-                                steps = 46,
+                                valueRange = 1f..maxWarningHours.toFloat(),
+                                valueLabel = "${settings.deadManSwitchWarningHours.coerceIn(1, maxWarningHours)} hours",
+                                steps = (maxWarningHours - 2).coerceAtLeast(0),
                                 minLabel = "1 hour",
-                                maxLabel = "2 days"
+                                maxLabel = formatHours(maxWarningHours)
                             )
                         }
                     }
@@ -442,6 +454,40 @@ fun NukeSettingsScreen(
                 }
             }
         }
+    }
+
+    // Confirmation before arming the master switch
+    if (showArmConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showArmConfirmDialog = false },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null) },
+            title = { Text("Arm emergency wipe?") },
+            text = {
+                Text(
+                    "All triggers that are switched on below become active immediately, " +
+                        "including any you configured earlier. A triggered wipe permanently " +
+                        "deletes app data and cannot be undone."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showArmConfirmDialog = false
+                        scope.launch { nukeSettingsRepository.setNukeEnabled(true) }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text("Arm")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showArmConfirmDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     // Duress PIN Dialog
@@ -879,12 +925,18 @@ private fun SetDuressPinDialog(
                             confirmPin = ""
                         } else {
                             scope.launch {
-                                val (normalHash, normalSalt) = appLockManager.getStoredPinCredentials()
-                                val success = duressAuthenticator.setDuressPin(
-                                    pin = pin,
-                                    normalPinHash = normalHash,
-                                    normalPinSalt = normalSalt
-                                )
+                                val success = try {
+                                    val (normalHash, normalSalt) = appLockManager.getStoredPinCredentials()
+                                    duressAuthenticator.setDuressPin(
+                                        pin = pin,
+                                        normalPinHash = normalHash,
+                                        normalPinSalt = normalSalt
+                                    )
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    false
+                                }
                                 if (success) {
                                     onPinSet()
                                 } else {
@@ -987,9 +1039,10 @@ private fun AddDangerZoneDialog(
 
                     when {
                         name.isBlank() -> error = "Name is required"
-                        lat == null || lat < -90 || lat > 90 -> error = "Invalid latitude"
-                        lon == null || lon < -180 || lon > 180 -> error = "Invalid longitude"
-                        rad == null || rad < 10 || rad > 50000 -> error = "Radius must be 10-50000m"
+                        // "NaN"/"Infinity" parse successfully and pass plain range comparisons
+                        lat == null || !lat.isFinite() || lat < -90 || lat > 90 -> error = "Invalid latitude"
+                        lon == null || !lon.isFinite() || lon < -180 || lon > 180 -> error = "Invalid longitude"
+                        rad == null || !rad.isFinite() || rad < 10 || rad > 50000 -> error = "Radius must be 10-50000m"
                         else -> {
                             onAdd(
                                 DangerZone(

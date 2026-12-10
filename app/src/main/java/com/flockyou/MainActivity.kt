@@ -81,6 +81,15 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         private const val TAG = "MainActivity"
+
+        // A permission request that returns faster than this was answered by the system
+        // without showing a dialog ("don't ask again" state).
+        private const val PERMISSION_AUTO_DENY_THRESHOLD_MS = 400L
+
+        // Set when the activity stops for a configuration change (rotation etc.) so the
+        // recreated instance does not treat it as a background -> foreground transition.
+        @Volatile
+        private var stoppedForConfigChange = false
     }
 
     @Inject
@@ -104,6 +113,9 @@ class MainActivity : FragmentActivity() {
     private var permissionsGranted by mutableStateOf(false)
     private var batteryOptimizationChecked by mutableStateOf(false)
     private var showLockScreen by mutableStateOf(true)
+    // False until the first lock check has finished; nothing is drawn before that so neither
+    // app content nor a spurious lock screen flashes at startup.
+    private var lockStateResolved by mutableStateOf(false)
     private var showGettingStartedDialog by mutableStateOf(false)
 
     // SharedPreferences for Getting Started dialog
@@ -132,12 +144,50 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private var permissionRequestStartedAt = 0L
+    private var backgroundLocationRequested = false
+
     private val backgroundLocationLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { granted ->
+    ) { _ ->
         // Whether granted or not, proceed - background location is important but not blocking
-        // Re-check all permissions including background location
         checkPermissions()
+        onPermissionsResolved()
+    }
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        // Only the essential permissions (location + Bluetooth) gate the app. Optional ones
+        // (microphone, phone state, notifications, nearby WiFi) may be denied.
+        val essentialGranted = hasEssentialPermissions()
+        if (!essentialGranted) {
+            permissionsGranted = false
+            // The system stops showing the dialog after repeated denials; the request then
+            // returns immediately. Send the user to app settings instead of dead-ending.
+            val elapsed = android.os.SystemClock.elapsedRealtime() - permissionRequestStartedAt
+            if (elapsed < PERMISSION_AUTO_DENY_THRESHOLD_MS) {
+                openAppSettings()
+            }
+            return@registerForActivityResult
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            !backgroundLocationRequested &&
+            !permissions.containsKey(Manifest.permission.ACCESS_BACKGROUND_LOCATION) &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                != PackageManager.PERMISSION_GRANTED
+        ) {
+            // Android 10+ requires background location to be requested separately.
+            // Asked once; the answer does not block the app.
+            backgroundLocationRequested = true
+            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            return@registerForActivityResult
+        }
+        permissionsGranted = true
+        onPermissionsResolved()
+    }
+
+    private fun onPermissionsResolved() {
         if (permissionsGranted) {
             checkBatteryOptimization()
             if (!prefs.getBoolean(PREF_GETTING_STARTED_SHOWN, false)) {
@@ -146,25 +196,31 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private val permissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val foregroundGranted = permissions.values.all { it }
-        if (foregroundGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            // Android 10+ requires background location to be requested separately
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
-                backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                return@registerForActivityResult
-            }
+    private fun hasPermission(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    /** Location (precise or approximate) plus Bluetooth on Android 12+. */
+    private fun hasEssentialPermissions(): Boolean {
+        val location = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
+            hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+        val bluetooth = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            hasPermission(Manifest.permission.BLUETOOTH_SCAN) &&
+                hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            true
         }
-        permissionsGranted = foregroundGranted
-        if (permissionsGranted) {
-            checkBatteryOptimization()
-            if (!prefs.getBoolean(PREF_GETTING_STARTED_SHOWN, false)) {
-                showGettingStartedDialog = true
-            }
+        return location && bluetooth
+    }
+
+    private fun openAppSettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to open app settings", e)
         }
     }
 
@@ -191,17 +247,46 @@ class MainActivity : FragmentActivity() {
                 val securitySettings by appLockManager.settings.collectAsState(initial = SecuritySettings())
                 val scope = rememberCoroutineScope()
                 val lifecycleOwner = LocalLifecycleOwner.current
+                val currentSecuritySettings by rememberUpdatedState(securitySettings)
+
+                // Keep app content out of screenshots and the recents thumbnail while app lock is on
+                LaunchedEffect(securitySettings.appLockEnabled) {
+                    if (securitySettings.appLockEnabled) {
+                        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    } else {
+                        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                }
 
                 // Handle app lifecycle for lock screen
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         when (event) {
                             Lifecycle.Event.ON_STOP -> {
-                                appLockManager.onAppBackgrounded()
+                                if (isChangingConfigurations) {
+                                    // Rotation etc. is not the app going to the background
+                                    stoppedForConfigChange = true
+                                } else {
+                                    appLockManager.onAppBackgrounded()
+                                    // With "lock immediately", cover the content synchronously so
+                                    // nothing is visible for the first frames after returning.
+                                    val s = currentSecuritySettings
+                                    if (s.appLockEnabled &&
+                                        s.lockMethod != com.flockyou.data.LockMethod.NONE &&
+                                        s.lockOnBackground &&
+                                        s.lockTimeoutSeconds == 0
+                                    ) {
+                                        showLockScreen = true
+                                    }
+                                }
                             }
                             Lifecycle.Event.ON_START -> {
+                                val afterConfigChange = stoppedForConfigChange
+                                stoppedForConfigChange = false
                                 scope.launch {
-                                    appLockManager.onAppForegrounded()
+                                    if (!afterConfigChange) {
+                                        appLockManager.onAppForegrounded()
+                                    }
                                     showLockScreen = appLockManager.shouldShowLockScreen()
                                 }
                             }
@@ -217,6 +302,7 @@ class MainActivity : FragmentActivity() {
                 // Initial lock screen check
                 LaunchedEffect(Unit) {
                     showLockScreen = appLockManager.shouldShowLockScreen()
+                    lockStateResolved = true
                 }
 
                 Surface(
@@ -237,14 +323,13 @@ class MainActivity : FragmentActivity() {
                                 onSkip = { batteryOptimizationChecked = true }
                             )
                         }
-                        showLockScreen -> {
-                            LockScreen(
-                                appLockManager = appLockManager,
-                                settings = securitySettings,
-                                onUnlocked = { showLockScreen = false }
-                            )
+                        !lockStateResolved -> {
+                            // Waiting for the initial lock check; draw only the background.
                         }
                         else -> {
+                            // The lock screen is drawn on top of the navigation host instead of
+                            // replacing it, so locking does not throw away the back stack,
+                            // ViewModels or pending activity results (file picker, share sheet).
                             AppNavigation(
                                 appLockManager = appLockManager,
                                 privacySettingsRepository = privacySettingsRepository,
@@ -265,6 +350,30 @@ class MainActivity : FragmentActivity() {
                                     }
                                 )
                             }
+
+                            if (showLockScreen) {
+                                // A full-screen dialog window sits above any sheets or dialogs
+                                // the underlying screens have open.
+                                Dialog(
+                                    onDismissRequest = { moveTaskToBack(true) },
+                                    properties = DialogProperties(
+                                        dismissOnBackPress = true,
+                                        dismissOnClickOutside = false,
+                                        usePlatformDefaultWidth = false
+                                    )
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.fillMaxSize(),
+                                        color = MaterialTheme.colorScheme.background
+                                    ) {
+                                        LockScreen(
+                                            appLockManager = appLockManager,
+                                            settings = securitySettings,
+                                            onUnlocked = { showLockScreen = false }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -274,6 +383,11 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Re-check permissions when returning from the system settings page
+        if (!permissionsGranted && hasEssentialPermissions()) {
+            permissionsGranted = true
+            onPermissionsResolved()
+        }
         // Re-check battery optimization when returning to app (user may have just changed it)
         if (permissionsGranted && !batteryOptimizationChecked) {
             if (isBatteryOptimizationDisabled()) {
@@ -300,25 +414,34 @@ class MainActivity : FragmentActivity() {
     }
     
     private fun checkPermissions() {
-        val foregroundGranted = requiredPermissions.all { permission ->
-            ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-        }
-        val backgroundLocationGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true // Pre-Q: foreground location permission covers background use
-        }
-        permissionsGranted = foregroundGranted && backgroundLocationGranted
+        // Background location, microphone, phone state, notifications and nearby-WiFi are
+        // requested but never block the app.
+        permissionsGranted = hasEssentialPermissions()
     }
     
     private fun requestPermissions() {
+        permissionRequestStartedAt = android.os.SystemClock.elapsedRealtime()
         permissionLauncher.launch(requiredPermissions.toTypedArray())
     }
 
     private fun requestBackgroundLocation() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            backgroundLocationRequested = true
+            permissionRequestStartedAt = android.os.SystemClock.elapsedRealtime()
             permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
         }
+    }
+}
+
+/** Navigate without stacking a duplicate when the button is tapped twice. */
+private fun androidx.navigation.NavController.navigateSingleTop(route: String) {
+    navigate(route) { launchSingleTop = true }
+}
+
+/** Pop only when there is something above the start destination (guards double-tap on back). */
+private fun androidx.navigation.NavController.popBackGuarded() {
+    if (previousBackStackEntry != null) {
+        popBackStack()
     }
 }
 
@@ -362,60 +485,60 @@ fun AppNavigation(
     ) {
         composable("main") {
             MainScreen(
-                onNavigateToMap = { navController.navigate("map") },
-                onNavigateToSettings = { navController.navigate("settings") },
-                onNavigateToNearby = { navController.navigate("nearby") },
-                onNavigateToRfDetection = { navController.navigate("rf_detection") },
-                onNavigateToUltrasonicDetection = { navController.navigate("ultrasonic_detection") },
-                onNavigateToSatelliteDetection = { navController.navigate("satellite_detection") },
-                onNavigateToWifiSecurity = { navController.navigate("wifi_security") },
-                onNavigateToServiceHealth = { navController.navigate("service_health") },
-                onNavigateToActiveProbes = { navController.navigate("active_probes") }
+                onNavigateToMap = { navController.navigateSingleTop("map") },
+                onNavigateToSettings = { navController.navigateSingleTop("settings") },
+                onNavigateToNearby = { navController.navigateSingleTop("nearby") },
+                onNavigateToRfDetection = { navController.navigateSingleTop("rf_detection") },
+                onNavigateToUltrasonicDetection = { navController.navigateSingleTop("ultrasonic_detection") },
+                onNavigateToSatelliteDetection = { navController.navigateSingleTop("satellite_detection") },
+                onNavigateToWifiSecurity = { navController.navigateSingleTop("wifi_security") },
+                onNavigateToServiceHealth = { navController.navigateSingleTop("service_health") },
+                onNavigateToActiveProbes = { navController.navigateSingleTop("active_probes") }
             )
         }
         composable("map") {
             MapScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("settings") {
             SettingsScreen(
-                onNavigateBack = { navController.popBackStack() },
-                onNavigateToNotifications = { navController.navigate("notifications") },
-                onNavigateToDetectionSettings = { navController.navigate("detection_settings") },
-                onNavigateToSecurity = { navController.navigate("security") },
-                onNavigateToPrivacy = { navController.navigate("privacy") },
-                onNavigateToNuke = { navController.navigate("nuke_settings") },
-                onNavigateToAllDetections = { navController.navigate("all_detections") },
-                onNavigateToAiSettings = { navController.navigate("ai_settings") },
-                onNavigateToServiceHealth = { navController.navigate("service_health") },
-                onNavigateToTestMode = { navController.navigate("test_mode") }
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigateToNotifications = { navController.navigateSingleTop("notifications") },
+                onNavigateToDetectionSettings = { navController.navigateSingleTop("detection_settings") },
+                onNavigateToSecurity = { navController.navigateSingleTop("security") },
+                onNavigateToPrivacy = { navController.navigateSingleTop("privacy") },
+                onNavigateToNuke = { navController.navigateSingleTop("nuke_settings") },
+                onNavigateToAllDetections = { navController.navigateSingleTop("all_detections") },
+                onNavigateToAiSettings = { navController.navigateSingleTop("ai_settings") },
+                onNavigateToServiceHealth = { navController.navigateSingleTop("service_health") },
+                onNavigateToTestMode = { navController.navigateSingleTop("test_mode") }
             )
         }
         composable("nearby") {
             NearbyDevicesScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("notifications") {
             NotificationSettingsScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("all_detections") {
             AllDetectionsScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("detection_settings") {
             DetectionSettingsScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("security") {
             SecuritySettingsScreen(
                 appLockManager = appLockManager,
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("privacy") {
@@ -423,7 +546,7 @@ fun AppNavigation(
                 privacySettingsRepository = privacySettingsRepository,
                 detectionRepository = detectionRepository,
                 ephemeralRepository = ephemeralRepository,
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("nuke_settings") {
@@ -431,47 +554,47 @@ fun AppNavigation(
                 nukeSettingsRepository = nukeSettingsRepository,
                 appLockManager = appLockManager,
                 duressAuthenticator = duressAuthenticator,
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("rf_detection") {
             RfDetectionScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("ultrasonic_detection") {
             UltrasonicDetectionScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("satellite_detection") {
             SatelliteDetectionScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("wifi_security") {
             WifiSecurityScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("ai_settings") {
             AiSettingsScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("service_health") {
             ServiceHealthStatusScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("active_probes") {
             ActiveProbesScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("test_mode") {
             TestModeSettingsScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
     }

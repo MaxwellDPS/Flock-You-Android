@@ -52,17 +52,12 @@
 -keep class * extends com.flockyou.service.ScanningService$SubsystemStatus { *; }
 
 # ============================================================
-# KOTLIN INTRINSICS - Prevent R8 from removing null checks
+# KOTLIN INTRINSICS
 # ============================================================
--assumenosideeffects class kotlin.jvm.internal.Intrinsics {
-    static void checkNotNull(...);
-    static void checkNotNullParameter(...);
-    static void checkParameterIsNotNull(...);
-    static void checkNotNullExpressionValue(...);
-    static void checkExpressionValueIsNotNull(...);
-    static void checkReturnedValueIsNotNull(...);
-    static void throwUninitializedPropertyAccessException(...);
-}
+# Do NOT add -assumenosideeffects for kotlin.jvm.internal.Intrinsics here.
+# A previous rule did, under a comment saying it preserved null checks. It does the
+# opposite: it tells R8 those calls can be deleted, which strips every Kotlin null check
+# and the lateinit "not initialized" guard from release builds. With no rule, R8 keeps them.
 
 # ============================================================
 # NUCLEAR OPTION - DISABLE OBFUSCATION FOR ENTIRE APP
@@ -717,3 +712,11 @@
 -keep class * {
     @androidx.annotation.Keep *;
 }
+
+# ============================================================
+# DATASTORE (multi-process)
+# ============================================================
+# MultiProcessDataStoreFactory coordinates the UI and :scanning processes through a small
+# JNI library (libdatastore_shared_counter.so). datastore-core ships no consumer rules,
+# so pin the class whose native methods that library binds to by name.
+-keep class androidx.datastore.core.NativeSharedCounter { *; }

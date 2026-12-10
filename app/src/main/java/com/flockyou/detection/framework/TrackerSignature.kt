@@ -589,19 +589,34 @@ enum class BleAddressCategory(val displayName: String) {
 }
 
 /**
- * Determine BLE address category from MAC address bytes
+ * Determine BLE address category from MAC address bytes.
+ *
+ * The public/random distinction is NOT encoded in the address itself - it comes from the
+ * advertising PDU (TxAdd bit). Pass [isRandomAddress] from the scanner whenever it is known.
+ * Only for random addresses do the two most significant bits carry a sub-type
+ * (Bluetooth Core Spec Vol 6, Part B, 1.3.2):
+ *   11 = static, 01 = resolvable private, 00 = non-resolvable private, 10 = reserved.
+ *
+ * @param isRandomAddress true/false when the scanner reported the address type, null if unknown.
+ *   When unknown the bits are interpreted as if the address were random, except that 00 is
+ *   reported as PUBLIC (the most common real-world case for that pattern).
  */
-fun classifyBleAddress(macBytes: ByteArray): BleAddressCategory {
+fun classifyBleAddress(macBytes: ByteArray, isRandomAddress: Boolean? = null): BleAddressCategory {
     if (macBytes.size < 6) return BleAddressCategory.PUBLIC
+    if (isRandomAddress == false) return BleAddressCategory.PUBLIC
 
     val upperTwoBits = (macBytes[0].toInt() and 0xC0) shr 6
 
     return when (upperTwoBits) {
-        0b00 -> BleAddressCategory.PUBLIC           // 00 = Public
-        0b11 -> BleAddressCategory.RANDOM_STATIC    // 11 = Random Static
-        0b01 -> BleAddressCategory.RANDOM_RESOLVABLE // 01 = Resolvable Private
-        0b10 -> BleAddressCategory.RANDOM_NON_RESOLVABLE // 10 = Non-resolvable Private
-        else -> BleAddressCategory.PUBLIC
+        0b11 -> BleAddressCategory.RANDOM_STATIC
+        0b01 -> BleAddressCategory.RANDOM_RESOLVABLE
+        0b00 -> if (isRandomAddress == true) {
+            BleAddressCategory.RANDOM_NON_RESOLVABLE
+        } else {
+            BleAddressCategory.PUBLIC
+        }
+        // 10 is reserved for random addresses; treat as non-resolvable rather than invent a type
+        else -> BleAddressCategory.RANDOM_NON_RESOLVABLE
     }
 }
 
@@ -610,7 +625,7 @@ fun classifyBleAddress(macBytes: ByteArray): BleAddressCategory {
  */
 fun parseMacAddress(mac: String): ByteArray {
     return mac.split(":")
-        .map { it.toInt(16).toByte() }
+        .mapNotNull { it.toIntOrNull(16)?.toByte() }
         .toByteArray()
 }
 

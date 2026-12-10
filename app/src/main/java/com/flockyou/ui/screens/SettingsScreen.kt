@@ -93,10 +93,17 @@ fun SettingsScreen(
         }
     }
     
-    // Scan timing settings state - these remain local for scan interval/duration
-    var wifiInterval by remember { mutableStateOf(35) }
-    var bleDuration by remember { mutableStateOf(10) }
-    var trackSeenDevices by remember { mutableStateOf(true) }
+    // Scan timing settings - seeded from (and written back to) the persisted scan settings,
+    // so the sliders show the stored values and toggles do not push stale defaults to the service.
+    val scanTiming: ScanTimingSettingsHolder = hiltViewModel()
+    val persistedScanSettings by scanTiming.settings.collectAsState()
+    var wifiInterval by remember(persistedScanSettings.wifiScanIntervalSeconds) {
+        mutableStateOf(persistedScanSettings.wifiScanIntervalSeconds)
+    }
+    var bleDuration by remember(persistedScanSettings.bleScanDurationSeconds) {
+        mutableStateOf(persistedScanSettings.bleScanDurationSeconds)
+    }
+    val trackSeenDevices = persistedScanSettings.trackSeenDevices
 
     // Detection toggles are now derived from persisted detectionSettings
     // Use derivedStateOf to avoid recomposition issues
@@ -160,6 +167,7 @@ fun SettingsScreen(
                     onToggleBle = { enabled ->
                         // Persist to DataStore via ViewModel
                         viewModel.setGlobalDetectionEnabled(ble = enabled)
+                        scanTiming.setEnableBle(enabled)
                         updateScanSettings(
                             viewModel, wifiInterval, bleDuration,
                             enabled, enableWifi, enableCellular, trackSeenDevices
@@ -168,6 +176,7 @@ fun SettingsScreen(
                     onToggleWifi = { enabled ->
                         // Persist to DataStore via ViewModel
                         viewModel.setGlobalDetectionEnabled(wifi = enabled)
+                        scanTiming.setEnableWifi(enabled)
                         updateScanSettings(
                             viewModel, wifiInterval, bleDuration,
                             enableBle, enabled, enableCellular, trackSeenDevices
@@ -203,18 +212,10 @@ fun SettingsScreen(
                     onPresetSelected = { preset ->
                         // Persist the preset via ViewModel - this updates all patterns and thresholds
                         viewModel.applyProtectionPreset(preset)
-                        // Also update ScanningService settings for immediate effect
-                        val presetEnableBle = preset != ProtectionPreset.CUSTOM || enableBle
-                        val presetEnableWifi = when (preset) {
-                            ProtectionPreset.ESSENTIAL -> false
-                            ProtectionPreset.CUSTOM -> enableWifi
-                            else -> true
-                        }
-                        val presetEnableCellular = true
-                        updateScanSettings(
-                            viewModel, wifiInterval, bleDuration,
-                            presetEnableBle, presetEnableWifi, presetEnableCellular, trackSeenDevices
-                        )
+                        // A preset changes patterns and thresholds only. It does not change the
+                        // persisted BLE/WiFi/cellular master toggles, so nothing is pushed to the
+                        // service's scan config here (pushing hard-coded flags used to switch WiFi
+                        // scanning off for ESSENTIAL while the toggle still showed it on).
                     },
                     showBottomSheet = showPresetBottomSheet,
                     onDismissBottomSheet = { showPresetBottomSheet = false }
@@ -326,6 +327,7 @@ fun SettingsScreen(
                         expanded = bleExpanded,
                         onCategoryToggle = { enabled ->
                             viewModel.setGlobalDetectionEnabled(ble = enabled)
+                            scanTiming.setEnableBle(enabled)
                             updateScanSettings(
                                 viewModel, wifiInterval, bleDuration,
                                 enabled, enableWifi, enableCellular, trackSeenDevices
@@ -356,6 +358,7 @@ fun SettingsScreen(
                                     valueRange = 5f..30f,
                                     steps = 4,
                                     onValueChangeFinished = {
+                                        scanTiming.setBleScanDuration(bleDuration)
                                         updateScanSettings(
                                             viewModel, wifiInterval, bleDuration,
                                             enableBle, enableWifi, enableCellular, trackSeenDevices
@@ -364,7 +367,15 @@ fun SettingsScreen(
                                 )
                             }
                         },
-                        onResetDefaults = { bleDuration = 10 }
+                        onResetDefaults = {
+                            val defaultDuration = com.flockyou.data.ScanSettings().bleScanDurationSeconds
+                            bleDuration = defaultDuration
+                            scanTiming.setBleScanDuration(defaultDuration)
+                            updateScanSettings(
+                                viewModel, wifiInterval, defaultDuration,
+                                enableBle, enableWifi, enableCellular, trackSeenDevices
+                            )
+                        }
                     )
                 }
 
@@ -378,6 +389,7 @@ fun SettingsScreen(
                         expanded = wifiExpanded,
                         onCategoryToggle = { enabled ->
                             viewModel.setGlobalDetectionEnabled(wifi = enabled)
+                            scanTiming.setEnableWifi(enabled)
                             updateScanSettings(
                                 viewModel, wifiInterval, bleDuration,
                                 enableBle, enabled, enableCellular, trackSeenDevices
@@ -413,6 +425,7 @@ fun SettingsScreen(
                                     valueRange = 30f..120f,
                                     steps = 8,
                                     onValueChangeFinished = {
+                                        scanTiming.setWifiScanInterval(wifiInterval)
                                         updateScanSettings(
                                             viewModel, wifiInterval, bleDuration,
                                             enableBle, enableWifi, enableCellular, trackSeenDevices
@@ -421,7 +434,15 @@ fun SettingsScreen(
                                 )
                             }
                         },
-                        onResetDefaults = { wifiInterval = 35 }
+                        onResetDefaults = {
+                            val defaultInterval = com.flockyou.data.ScanSettings().wifiScanIntervalSeconds
+                            wifiInterval = defaultInterval
+                            scanTiming.setWifiScanInterval(defaultInterval)
+                            updateScanSettings(
+                                viewModel, defaultInterval, bleDuration,
+                                enableBle, enableWifi, enableCellular, trackSeenDevices
+                            )
+                        }
                     )
                 }
 
@@ -975,6 +996,10 @@ fun SettingsScreen(
                                         showKillConfirmation = false
                                         BootReceiver.setAutoStartOnBoot(context, false)
                                         autoStartOnBoot = false
+                                        // Tell the :scanning process to stop itself and cancel its
+                                        // watchdog; forceStop() alone only touches this process and
+                                        // the service stays alive through the app's binding.
+                                        viewModel.serviceConnection.stopServiceCompletely()
                                         ScanningService.forceStop(context)
                                     },
                                     colors = ButtonDefaults.buttonColors(

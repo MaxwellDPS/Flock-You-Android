@@ -7,6 +7,7 @@ import com.flockyou.data.RfPattern
 import com.flockyou.data.UltrasonicPattern
 import com.flockyou.worker.DataRetentionWorker
 import com.flockyou.worker.OuiUpdateWorker
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 // ========== Settings Mutations (extension functions on MainViewModel) ==========
@@ -126,12 +127,15 @@ fun MainViewModel.triggerOuiUpdate() {
 
     val workId = OuiUpdateWorker.triggerImmediateUpdate(application)
 
-    // Observe work completion
+    // Observe work completion. first{} ends the collection once the work is finished (or its
+    // record is gone) so each trigger does not leave a collector running forever.
     viewModelScope.launch {
-        workManager.getWorkInfoByIdFlow(workId).collect { workInfo ->
-            if (workInfo?.state?.isFinished == true) {
-                _isOuiUpdating.value = false
+        try {
+            workManager.getWorkInfoByIdFlow(workId).first { workInfo ->
+                workInfo == null || workInfo.state.isFinished
             }
+        } finally {
+            _isOuiUpdating.value = false
         }
     }
 }
@@ -231,8 +235,11 @@ fun MainViewModel.setEphemeralMode(enabled: Boolean) {
             // Clear persistent storage when enabling ephemeral mode
             repository.deleteAllDetections()
         } else {
-            // Clear ephemeral storage when disabling
+            // Clear ephemeral storage when disabling. The detections live in the scanning
+            // service's process, so the clear has to go over IPC; the local call only covers
+            // this process's (normally empty) instance.
             ephemeralRepository.clearAll()
+            serviceConnection.clearEphemeralDetections()
         }
     }
 }
@@ -271,8 +278,9 @@ fun MainViewModel.performQuickWipe() {
         // Clear persistent database
         repository.deleteAllDetections()
 
-        // Clear ephemeral storage
+        // Clear ephemeral storage (this process and, over IPC, the scanning service's copy)
         ephemeralRepository.clearAll()
+        serviceConnection.clearEphemeralDetections()
 
         // Clear service runtime data via IPC
         serviceConnection.clearSeenDevices()

@@ -43,6 +43,11 @@ class UnwantedTrackingDetector {
         // Detection thresholds
         private const val STRONG_SIGNAL_THRESHOLD = -60  // dBm
         private const val FOLLOWING_LOCATIONS_THRESHOLD = 3
+
+        private const val MAX_TRACKED_DEVICES = 500
+
+        // A gap this long without sightings restarts the "continuous presence" clock
+        private const val PRESENCE_GAP_MS = 20 * 60 * 1000L
     }
 
     // Track potential stalking devices
@@ -75,30 +80,32 @@ class UnwantedTrackingDetector {
     ): UnwantedTrackingResult {
         val now = System.currentTimeMillis()
 
-        // Check for FD6F (Exposure Notification / Unwanted Tracking) service
-        val hasFd6f = serviceUuids.any {
-            it.contains("FD6F", ignoreCase = true) ||
-            it.contains(APPLE_FD6F_UUID, ignoreCase = true)
-        }
+        // Separation signal: a Find My accessory away from its owner broadcasts Apple
+        // manufacturer data of type 0x12 (offline finding) with length 0x19.
+        // NOTE: service 0xFD6F is the Apple/Google Exposure Notification service, NOT an AirTag
+        // separation alert, so it is deliberately not used here (it used to mark any device
+        // advertising it as a separated AirTag at CRITICAL).
+        val hasFd6f = isFindMySeparatedAdvertisement(manufacturerId, manufacturerData)
 
         // Check for Find My service (potential tracker)
         val hasFindMy = serviceUuids.any {
-            it.contains("7DFC9000", ignoreCase = true)
-        }
+            it.startsWith("7DFC9000", ignoreCase = true)
+        } || isFindMyAdvertisement(manufacturerId, manufacturerData)
 
-        // Check for Samsung SmartTag
-        val hasSmartTag = serviceUuids.any {
-            it.contains("FD5A", ignoreCase = true)
-        } || manufacturerId == ManufacturerIds.SAMSUNG
+        // Check for Samsung SmartTag. Company ID 0x0075 alone is every Galaxy phone/TV/watch,
+        // so the SmartTag service (or name) is required.
+        val hasSmartTag = serviceUuids.any { is16BitUuid(it, "FD5A") } ||
+            (manufacturerId == ManufacturerIds.SAMSUNG &&
+                deviceName?.contains("smart", ignoreCase = true) == true &&
+                deviceName?.contains("tag", ignoreCase = true) == true)
 
         // Check for Tile
         val hasTile = serviceUuids.any {
-            it.contains("FEED", ignoreCase = true) ||
-            it.contains("FE5A", ignoreCase = true)
+            is16BitUuid(it, "FEED") || is16BitUuid(it, "FEEC")
         } || manufacturerId == ManufacturerIds.TILE
 
         // Generate device identifier (survives MAC rotation)
-        val deviceId = generateDeviceId(manufacturerId, manufacturerData, serviceUuids, deviceName)
+        val deviceId = generateDeviceId(macAddress, manufacturerId, manufacturerData, serviceUuids, deviceName)
 
         // Track the device
         val tracker = trackedDevices.getOrPut(deviceId) {
@@ -138,7 +145,7 @@ class UnwantedTrackingDetector {
         }
 
         // Cleanup old data
-        if (trackedDevices.size > 500) {
+        if (trackedDevices.size > MAX_TRACKED_DEVICES) {
             cleanupOldDevices()
         }
 
@@ -146,9 +153,37 @@ class UnwantedTrackingDetector {
     }
 
     /**
+     * True if [uuid] is the given 16-bit UUID, in short form or as the full Bluetooth base
+     * UUID. Exact comparison: substring matching also hit unrelated 128-bit UUIDs that merely
+     * contain the same four hex digits.
+     */
+    private fun is16BitUuid(uuid: String, shortUuid: String): Boolean {
+        val normalized = uuid.trim()
+        return normalized.equals(shortUuid, ignoreCase = true) ||
+            normalized.equals("0000$shortUuid-0000-1000-8000-00805F9B34FB", ignoreCase = true)
+    }
+
+    /** Offset of the Apple continuity payload (skips a leading 0x4C 0x00 company ID if present). */
+    private fun appleDataOffset(data: ByteArray): Int =
+        if (data.size >= 2 && data[0] == 0x4C.toByte() && data[1] == 0x00.toByte()) 2 else 0
+
+    private fun isFindMyAdvertisement(manufacturerId: Int?, manufacturerData: ByteArray?): Boolean {
+        if (manufacturerId != ManufacturerIds.APPLE || manufacturerData == null) return false
+        val offset = appleDataOffset(manufacturerData)
+        return manufacturerData.size > offset && manufacturerData[offset] == 0x12.toByte()
+    }
+
+    private fun isFindMySeparatedAdvertisement(manufacturerId: Int?, manufacturerData: ByteArray?): Boolean {
+        if (!isFindMyAdvertisement(manufacturerId, manufacturerData) || manufacturerData == null) return false
+        val offset = appleDataOffset(manufacturerData)
+        return manufacturerData.size > offset + 1 && manufacturerData[offset + 1] == 0x19.toByte()
+    }
+
+    /**
      * Generate stable device identifier
      */
     private fun generateDeviceId(
+        macAddress: String,
         manufacturerId: Int?,
         manufacturerData: ByteArray?,
         serviceUuids: List<String>,
@@ -176,7 +211,9 @@ class UnwantedTrackingDetector {
         return if (components.isNotEmpty()) {
             components.joinToString("_")
         } else {
-            "unknown_${System.nanoTime()}"
+            // No stable identifier: key on the MAC. A time-based key created a new tracked
+            // entry for every advertisement.
+            "mac_$macAddress"
         }
     }
 
@@ -196,13 +233,14 @@ class UnwantedTrackingDetector {
         // FD6F is a critical indicator - Apple specifically broadcasts this
         // when an AirTag has been separated from its owner
         if (hasFd6f) {
-            indicators.add("⚠️ Device broadcasting separation alert (FD6F)")
+            indicators.add("⚠️ Find My device broadcasting in separated (lost) mode")
             indicators.add("This tracker has been away from its owner for extended period")
             threatScore += 50
         }
 
         // Check tracking duration
-        val trackingDuration = now - tracker.firstSeen
+        // Continuous presence, not time since first-ever sighting
+        val trackingDuration = now - tracker.presenceStart
         if (trackingDuration > FOLLOWING_TIME_THRESHOLD_MS) {
             val hours = trackingDuration / (60 * 60 * 1000f)
             indicators.add("Tracker present for ${String.format("%.1f", hours)} hours")
@@ -419,6 +457,17 @@ class UnwantedTrackingDetector {
         val old = trackedDevices.entries.filter { it.value.lastSeen < cutoff }
         old.forEach { trackedDevices.remove(it.key) }
 
+        // Age-based removal alone leaves the map over the cap (and this function running on
+        // every advertisement) whenever many devices were seen in the last 24h: also evict
+        // the least recently seen down to 80% of the cap.
+        if (trackedDevices.size > MAX_TRACKED_DEVICES) {
+            val excess = trackedDevices.size - (MAX_TRACKED_DEVICES * 4 / 5)
+            trackedDevices.entries
+                .sortedBy { it.value.lastSeen }
+                .take(excess)
+                .forEach { trackedDevices.remove(it.key) }
+        }
+
         val oldAlerts = recentAlerts.entries.filter { it.value < cutoff }
         oldAlerts.forEach { recentAlerts.remove(it.key) }
     }
@@ -456,6 +505,8 @@ class UnwantedTrackingDetector {
         var manufacturerId: Int?
     ) {
         var lastSeen: Long = firstSeen
+        /** Start of the current uninterrupted presence period */
+        var presenceStart: Long = firstSeen
         var hasReceivedFd6f: Boolean = false
         private val sightings = mutableListOf<TrackerSighting>()
 
@@ -467,6 +518,7 @@ class UnwantedTrackingDetector {
             timestamp: Long,
             hasFd6f: Boolean
         ) {
+            if (timestamp - lastSeen > PRESENCE_GAP_MS) presenceStart = timestamp
             lastSeen = timestamp
             if (hasFd6f) hasReceivedFd6f = true
 

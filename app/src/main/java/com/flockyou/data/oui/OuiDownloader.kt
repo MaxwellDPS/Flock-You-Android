@@ -71,6 +71,8 @@ class OuiDownloader @Inject constructor(
                     parseOuiCsv(inputStream)
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: IOException) {
             Log.e(TAG, "Network error downloading OUI data", e)
             OuiDownloadResult.Error("Network error: ${e.message}", e)

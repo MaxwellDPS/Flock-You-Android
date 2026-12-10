@@ -16,6 +16,7 @@ import com.flockyou.data.OuiSettingsRepository
 import com.flockyou.data.repository.OuiRepository
 import com.flockyou.service.BootReceiver
 import com.flockyou.service.ScanningService
+import com.flockyou.service.nuke.NukeTriggerMonitor
 import com.flockyou.util.NotificationChannelIds
 import com.flockyou.worker.BackgroundAnalysisWorker
 import com.flockyou.worker.DeadManSwitchWorker
@@ -78,6 +79,18 @@ class FlockYouApplication : Application(), Configuration.Provider {
         // Initialize OEM defaults and auto-start service for OEM builds
         initializeOemBackground()
 
+        // Wipe triggers that need runtime registration (connectivity, USB state).
+        // Wanted in every process so they keep working while only :scanning is alive.
+        NukeTriggerMonitor.start(this)
+
+        // Everything below belongs to the main process. Application.onCreate also runs
+        // in the :scanning service process, where loading the AI model wastes memory
+        // and where two processes would race to (re)schedule the same WorkManager jobs.
+        if (!isMainProcess()) {
+            Log.d(TAG, "Secondary process - skipping main-process initialization")
+            return
+        }
+
         // Initialize OUI database updates
         applicationScope.launch {
             initializeOuiUpdates()
@@ -92,6 +105,20 @@ class FlockYouApplication : Application(), Configuration.Provider {
         applicationScope.launch {
             initializeDeadManSwitch()
         }
+    }
+
+    private fun isMainProcess(): Boolean {
+        val processName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            getProcessName()
+        } else {
+            val pid = android.os.Process.myPid()
+            (getSystemService(ACTIVITY_SERVICE) as? android.app.ActivityManager)
+                ?.runningAppProcesses
+                ?.firstOrNull { it.pid == pid }
+                ?.processName
+        }
+        // Unknown name: behave as before rather than skip initialization
+        return processName == null || processName == packageName
     }
 
     /**

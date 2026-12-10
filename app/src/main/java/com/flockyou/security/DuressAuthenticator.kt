@@ -3,14 +3,17 @@ package com.flockyou.security
 import android.content.Context
 import android.util.Base64
 import android.util.Log
+import com.flockyou.BuildConfig
 import com.flockyou.data.NukeSettingsRepository
+import com.flockyou.worker.NukeWorker
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
@@ -106,7 +109,7 @@ class DuressAuthenticator @Inject constructor(
         SecureMemory.clear(duressSalt)
 
         if (isDuressPin) {
-            Log.w(TAG, "DURESS PIN DETECTED - Triggering nuke")
+            if (BuildConfig.DEBUG) Log.w(TAG, "DURESS PIN DETECTED - Triggering nuke")
             triggerDuressNuke(settings.duressPinShowFakeApp)
             return DuressCheckResult.DuressPin
         }
@@ -131,6 +134,30 @@ class DuressAuthenticator @Inject constructor(
     }
 
     /**
+     * Check whether [pin] equals the stored duress PIN, WITHOUT triggering anything.
+     * Used to reject an unlock PIN that would collide with the duress PIN.
+     * The comparison is made whenever a duress PIN is stored, even if the feature is
+     * currently switched off, because it can be switched back on later.
+     */
+    suspend fun matchesDuressPin(pin: String): Boolean = withContext(Dispatchers.Default) {
+        val settings = nukeSettingsRepository.settings.first()
+        if (settings.duressPinHash.isBlank() || settings.duressPinSalt.isBlank()) {
+            return@withContext false
+        }
+
+        val duressSalt = Base64.decode(settings.duressPinSalt, Base64.NO_WRAP)
+        val enteredHash = deriveKey(pin, duressSalt)
+        val expectedHash = Base64.decode(settings.duressPinHash, Base64.NO_WRAP)
+
+        val matches = MessageDigest.isEqual(enteredHash, expectedHash)
+
+        SecureMemory.clear(enteredHash)
+        SecureMemory.clear(duressSalt)
+
+        matches
+    }
+
+    /**
      * Set a new duress PIN.
      *
      * @param pin The duress PIN to set (4-8 digits)
@@ -142,8 +169,17 @@ class DuressAuthenticator @Inject constructor(
         pin: String,
         normalPinHash: String?,
         normalPinSalt: String?
+    ): Boolean = withContext(Dispatchers.Default) {
+        // PBKDF2 is CPU-intensive - keep it off the main thread
+        setDuressPinInternal(pin, normalPinHash, normalPinSalt)
+    }
+
+    private suspend fun setDuressPinInternal(
+        pin: String,
+        normalPinHash: String?,
+        normalPinSalt: String?
     ): Boolean {
-        if (pin.length < 4 || pin.length > 8) {
+        if (pin.length < 4 || pin.length > 8 || !pin.all { it.isDigit() }) {
             Log.w(TAG, "Duress PIN must be 4-8 digits")
             return false
         }
@@ -185,6 +221,8 @@ class DuressAuthenticator @Inject constructor(
 
             Log.i(TAG, "Duress PIN set successfully")
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to set duress PIN", e)
             false
@@ -234,15 +272,32 @@ class DuressAuthenticator @Inject constructor(
         }
     }
 
+    /**
+     * Start the duress wipe.
+     *
+     * The wipe is handed to WorkManager, which persists the request: force-closing the
+     * app right after entering the duress PIN no longer prevents it, because the pending
+     * work runs the next time the process starts. An in-process attempt is started as
+     * well so the wipe does not depend on scheduler latency; NukeManager serializes the two.
+     */
+    @Suppress("UNUSED_PARAMETER")
     private fun triggerDuressNuke(showFakeApp: Boolean) {
+        try {
+            NukeWorker.scheduleDuressNuke(context)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to persist duress wipe request", e)
+        }
+
         scope.launch {
             // Execute the nuke
             val result = nukeManager.executeNuke(NukeTriggerSource.DURESS_PIN)
 
-            if (result.success) {
-                Log.w(TAG, "Duress nuke completed - showFakeApp: $showFakeApp")
-            } else {
-                Log.e(TAG, "Duress nuke failed: ${result.errorMessage}")
+            if (BuildConfig.DEBUG) {
+                if (result.success) {
+                    Log.w(TAG, "Duress nuke completed")
+                } else {
+                    Log.e(TAG, "Duress nuke failed: ${result.errorMessage}")
+                }
             }
         }
     }

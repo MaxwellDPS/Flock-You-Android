@@ -707,6 +707,7 @@ class DetectionConfigRepositoryImpl @Inject constructor(
 
     private val gson: Gson = GsonBuilder()
         .setPrettyPrinting()
+        .registerProtocolConfigAdapters() // sealed ProtocolConfig needs a type-keyed adapter
         .create()
 
     private object Keys {

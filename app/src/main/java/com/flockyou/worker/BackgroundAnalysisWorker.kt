@@ -659,21 +659,26 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
 
                 results[detection.id] = fpResult
 
-                // Persist the analysis result to the database
-                val updatedDetection = detection.copy(
+                // Persist ONLY the analysis columns. The detection was read as a snapshot before
+                // a potentially minutes-long LLM run; writing the whole row back (the previous
+                // @Update of detection.copy(...)) reverted everything the scanner or user had
+                // changed since: seenCount, lastSeen, rssi, location, isActive, notes, and
+                // resurrected rows the user had dismissed.
+                detectionRepository.updateFpAnalysis(
+                    detectionId = detection.id,
                     fpScore = fpResult.confidence,
                     fpReason = fpResult.primaryReason,
                     fpCategory = fpResult.allReasons.firstOrNull()?.category?.name,
-                    analyzedAt = System.currentTimeMillis(),
                     llmAnalyzed = fpResult.analysisMethod == FpAnalysisMethod.LLM_ENHANCED
                 )
-                detectionRepository.updateDetection(updatedDetection)
 
                 if (BuildConfig.DEBUG) {
                     Log.v(TAG, "Analyzed ${detection.id}: FP=${fpResult.isFalsePositive}, " +
                             "confidence=${(fpResult.confidence * 100).toInt()}%, " +
                             "method=${fpResult.analysisMethod} - saved to DB")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e // worker stopped - do not swallow
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to analyze detection ${detection.id}: ${e.message}")
                 results[detection.id] = null

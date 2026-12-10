@@ -66,6 +66,10 @@ class ShannonDiagMonitor(
     private val nasParser = NasMessageParser()
     private var reconnectAttempts = 0
 
+    // Open diagnostic stream, kept so stopMonitoring() can close it and unblock read()
+    @Volatile
+    private var activeStream: FileInputStream? = null
+
     // ==================== Lifecycle ====================
 
     fun startMonitoring() {
@@ -92,6 +96,11 @@ class ShannonDiagMonitor(
     fun stopMonitoring() {
         readJob?.cancel()
         readJob = null
+        // FileInputStream.read() blocks and ignores coroutine cancellation. Closing the stream
+        // makes the blocked read throw, so the IO thread and file descriptor are released now
+        // instead of whenever the modem next sends a byte.
+        try { activeStream?.close() } catch (_: Exception) {}
+        activeStream = null
         _status.value = ShannonDiagStatus.IDLE
         Log.d(TAG, "Shannon diagnostic monitoring stopped")
     }
@@ -110,8 +119,11 @@ class ShannonDiagMonitor(
             var stream: FileInputStream? = null
             try {
                 stream = FileInputStream(DIAG_DEVICE_PATH)
+                activeStream = stream
                 _status.value = ShannonDiagStatus.ACTIVE
-                reconnectAttempts = 0
+                // reconnectAttempts is reset only after data has actually been read (below).
+                // Resetting it on open let an "open succeeds, read fails" device retry forever
+                // without ever reaching ERROR.
                 Log.i(TAG, "Connected to Shannon diagnostic interface")
 
                 val buffer = ByteArray(READ_BUFFER_SIZE)
@@ -126,10 +138,15 @@ class ShannonDiagMonitor(
                         break
                     }
 
+                    // Cancelled while blocked in read(): do not feed the shared parser
+                    if (!isActive) break
+
                     if (bytesRead <= 0) {
                         delay(10) // Avoid busy-wait on empty reads
                         continue
                     }
+
+                    reconnectAttempts = 0
 
                     // Parse frames from raw bytes
                     val frames = frameParser.feed(buffer, 0, bytesRead)
@@ -163,6 +180,7 @@ class ShannonDiagMonitor(
                 errorCallback?.invoke("Shannon Diagnostics", "Error: ${e.message}")
             } finally {
                 try { stream?.close() } catch (_: Exception) {}
+                if (activeStream === stream) activeStream = null
             }
         }
     }

@@ -46,8 +46,10 @@ fun LockScreen(
     var isLockedOut by remember { mutableStateOf(appLockManager.isLockedOut()) }
     var remainingLockoutTime by remember { mutableStateOf(0L) }
 
-    // Update lockout status
-    LaunchedEffect(Unit) {
+    // Update lockout status. Keyed on isLockedOut so the countdown restarts whenever a
+    // new lockout begins (previously the loop ended once and the card stayed at
+    // "0 seconds" with the keypad hidden).
+    LaunchedEffect(isLockedOut) {
         while (true) {
             isLockedOut = appLockManager.isLockedOut()
             remainingLockoutTime = appLockManager.getRemainingLockoutTime()
@@ -60,8 +62,39 @@ fun LockScreen(
     LaunchedEffect(settings.lockMethod) {
         if (settings.lockMethod == LockMethod.BIOMETRIC ||
             settings.lockMethod == LockMethod.PIN_OR_BIOMETRIC) {
-            triggerBiometric(context, appLockManager, onUnlocked) { errorMsg ->
+            triggerBiometric(context, appLockManager, settings.lockMethod, onUnlocked) { errorMsg ->
                 error = errorMsg
+            }
+        }
+    }
+
+    // Verification is started explicitly (Unlock button). PINs are 4-8 digits, so
+    // verifying automatically at 4 digits made longer PINs impossible to enter and
+    // counted every attempt as a failure (towards lockout and the failed-auth wipe).
+    val submitPin: () -> Unit = {
+        if (!isVerifying && enteredPin.length >= 4) {
+            val pinToVerify = enteredPin
+            isVerifying = true
+            scope.launch {
+                try {
+                    when (appLockManager.verifyPinWithResultAsync(pinToVerify)) {
+                        // The duress PIN must look exactly like a successful unlock
+                        is AppLockManager.PinVerificationResult.Success,
+                        is AppLockManager.PinVerificationResult.DuressTriggered -> onUnlocked()
+                        else -> {
+                            val remaining = appLockManager.getRemainingAttempts()
+                            isLockedOut = appLockManager.isLockedOut()
+                            error = if (isLockedOut || remaining <= 0) {
+                                "Too many attempts. Please wait."
+                            } else {
+                                "Incorrect PIN ($remaining attempts remaining)"
+                            }
+                            enteredPin = ""
+                        }
+                    }
+                } finally {
+                    isVerifying = false
+                }
             }
         }
     }
@@ -166,30 +199,6 @@ fun LockScreen(
                             if (!isVerifying && enteredPin.length < 8) {
                                 enteredPin += number
                                 error = null
-
-                                // Auto-verify when 4+ digits entered
-                                if (enteredPin.length >= 4) {
-                                    val pinToVerify = enteredPin
-                                    isVerifying = true
-                                    scope.launch {
-                                        try {
-                                            if (appLockManager.verifyPinAsync(pinToVerify)) {
-                                                onUnlocked()
-                                            } else {
-                                                val attempts = appLockManager.getFailedAttempts()
-                                                error = if (attempts >= 5) {
-                                                    "Too many attempts. Please wait."
-                                                } else {
-                                                    "Incorrect PIN (${5 - attempts} attempts remaining)"
-                                                }
-                                                enteredPin = ""
-                                                isLockedOut = appLockManager.isLockedOut()
-                                            }
-                                        } finally {
-                                            isVerifying = false
-                                        }
-                                    }
-                                }
                             }
                         },
                         onBackspaceClick = {
@@ -199,17 +208,35 @@ fun LockScreen(
                         },
                         onBiometricClick = if (settings.lockMethod == LockMethod.PIN_OR_BIOMETRIC) {
                             {
-                                triggerBiometric(context, appLockManager, onUnlocked) { errorMsg ->
+                                triggerBiometric(context, appLockManager, settings.lockMethod, onUnlocked) { errorMsg ->
                                     error = errorMsg
                                 }
                             }
                         } else null
                     )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Button(
+                        onClick = submitPin,
+                        enabled = !isVerifying && enteredPin.length >= 4,
+                        modifier = Modifier.fillMaxWidth(0.6f)
+                    ) {
+                        if (isVerifying) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Text("Unlock")
+                        }
+                    }
                 } else {
                     // Biometric only
                     Button(
                         onClick = {
-                            triggerBiometric(context, appLockManager, onUnlocked) { errorMsg ->
+                            triggerBiometric(context, appLockManager, settings.lockMethod, onUnlocked) { errorMsg ->
                                 error = errorMsg
                             }
                         }
@@ -345,6 +372,7 @@ private fun NumberButton(
 private fun triggerBiometric(
     context: android.content.Context,
     appLockManager: AppLockManager,
+    lockMethod: LockMethod,
     onSuccess: () -> Unit,
     onError: (String) -> Unit
 ) {
@@ -364,7 +392,9 @@ private fun triggerBiometric(
                 executor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                        appLockManager.unlock()
+                        // Clears the failed-attempt, lockout and failed-auth wipe counters
+                        // in addition to unlocking
+                        appLockManager.onBiometricSuccess()
                         onSuccess()
                     }
 
@@ -384,7 +414,7 @@ private fun triggerBiometric(
             val promptInfo = BiometricPrompt.PromptInfo.Builder()
                 .setTitle(context.getString(R.string.unlock_app_title))
                 .setSubtitle("Authenticate to access the app")
-                .setNegativeButtonText("Use PIN")
+                .setNegativeButtonText(if (lockMethod == LockMethod.BIOMETRIC) "Cancel" else "Use PIN")
                 .build()
 
             biometricPrompt.authenticate(promptInfo)

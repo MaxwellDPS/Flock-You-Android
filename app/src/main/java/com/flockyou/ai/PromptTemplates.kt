@@ -525,9 +525,9 @@ ${data.contributingFactors.joinToString("\n") { "- $it" }.ifEmpty { "- None" }}"
                 val a = data.analysis
                 """
 === ENRICHED BLE DATA ===
-Device: ${a.deviceName ?: "Unknown"} (${a.deviceCategory.displayName})
+Device: ${sanitize(a.deviceName).ifEmpty { "Unknown" }} (${a.deviceCategory.displayName})
 MAC: ${a.macAddress}
-Manufacturer: ${a.manufacturer ?: "Unknown"}
+Manufacturer: ${sanitize(a.manufacturer).ifEmpty { "Unknown" }}
 Signal: ${a.rssi} dBm${a.estimatedDistanceMeters?.let { " (~${String.format("%.1f", it)}m)" } ?: ""}
 Advertising Rate: ${String.format("%.1f", a.advertisingRate)} pps
 Connectable: ${a.isConnectable}
@@ -539,8 +539,8 @@ ${if (a.falsePositiveLikelihood > 30f) "FP LIKELIHOOD: ${String.format("%.0f", a
             is EnrichedDetectorData.WifiSsidMatch -> {
                 """
 === ENRICHED WIFI SSID MATCH DATA ===
-SSID: ${data.ssid.ifEmpty { "(Hidden)" }}
-BSSID: ${data.bssid}
+SSID: ${sanitize(data.ssid, 64).ifEmpty { "(Hidden)" }}
+BSSID: ${sanitize(data.bssid, 32)}
 Channel: ${data.channel} (${data.frequencyMhz} MHz, ${data.frequencyBand})
 Security: ${data.capabilities}
 Signal: ${data.rssiDbm} dBm
@@ -822,19 +822,9 @@ private const val MAX_INPUT_LENGTH = 256
  * @return Sanitized string safe for prompt interpolation
  */
 internal fun sanitize(input: String?, maxLength: Int = MAX_INPUT_LENGTH): String {
-    if (input.isNullOrBlank()) return ""
-
-    return input
-        // Truncate to max length
-        .take(maxLength)
-        // Remove control characters except space, tab, newline
-        .replace(Regex("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]"), "")
-        // Strip potential prompt injection markers
-        .replace(Regex("</?(?:start_of_turn|end_of_turn|system|user|model|assistant|human)>", RegexOption.IGNORE_CASE), "[FILTERED]")
-        .replace(Regex("\\[/?(?:INST|SYS|SYSTEM|USER)\\]", RegexOption.IGNORE_CASE), "[FILTERED]")
-        // Normalize excessive whitespace
-        .replace(Regex("\\s{3,}"), "  ")
-        .trim()
+    // Delegates to the one shared sanitizer (single-line output, markers stripped to a
+    // fixpoint, no angle brackets). See PromptSanitizer.
+    return PromptSanitizer.clean(input, maxLength, replacement = "[FILTERED]")
 }
 
 /**

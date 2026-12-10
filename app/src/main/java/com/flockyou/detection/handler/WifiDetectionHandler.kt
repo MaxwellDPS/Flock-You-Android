@@ -652,7 +652,8 @@ class WifiDetectionHandler @Inject constructor(
      */
     private fun frequencyToChannel(frequencyMhz: Int): Int {
         return when {
-            frequencyMhz in 2412..2484 -> (frequencyMhz - 2407) / 5
+            frequencyMhz == 2484 -> 14 // Channel 14 is off the 5 MHz grid
+            frequencyMhz in 2412..2472 -> (frequencyMhz - 2407) / 5
             frequencyMhz in 5170..5825 -> (frequencyMhz - 5000) / 5
             frequencyMhz in 5955..7115 -> (frequencyMhz - 5950) / 5 // 6 GHz band
             else -> 0

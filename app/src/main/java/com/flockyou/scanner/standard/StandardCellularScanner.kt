@@ -70,8 +70,11 @@ class StandardCellularScanner(
     private val _anomalies = MutableSharedFlow<List<CellularAnomaly>>(replay = 1, extraBufferCapacity = 10)
     override val anomalies: Flow<List<CellularAnomaly>> = _anomalies.asSharedFlow()
 
+    // Guards detectedAnomalies / lastCellInfo: cell updates arrive both from the
+    // telephony callback and from requestCellInfoUpdate() on another thread.
+    private val stateLock = Any()
     private val detectedAnomalies = mutableListOf<CellularAnomaly>()
-    private var lastCellInfo: List<CellInfo>? = null
+    @Volatile private var lastCellInfo: List<CellInfo>? = null
     private var lastUpdateTime = 0L
 
     // For Android S+ (API 31)
@@ -259,15 +262,19 @@ class StandardCellularScanner(
     }
 
     private fun handleCellInfoUpdate(cellInfo: List<CellInfo>) {
-        lastCellInfo = cellInfo
-        lastUpdateTime = System.currentTimeMillis()
+        synchronized(stateLock) {
+            lastUpdateTime = System.currentTimeMillis()
 
-        scope.launch {
-            _cellInfo.emit(cellInfo)
+            scope.launch {
+                _cellInfo.emit(cellInfo)
+            }
+
+            // Check for anomalies. lastCellInfo must still hold the PREVIOUS snapshot
+            // here: checkForTowerChanges() compares against it.
+            analyzeForAnomalies(cellInfo)
+
+            lastCellInfo = cellInfo
         }
-
-        // Check for anomalies
-        analyzeForAnomalies(cellInfo)
 
         Log.d(TAG, "Cell info updated: ${cellInfo.size} cells")
     }
@@ -295,8 +302,9 @@ class StandardCellularScanner(
             while (detectedAnomalies.size > 100) {
                 detectedAnomalies.removeAt(0)
             }
+            val snapshot = detectedAnomalies.toList()
             scope.launch {
-                _anomalies.emit(detectedAnomalies.toList())
+                _anomalies.emit(snapshot)
             }
         }
     }

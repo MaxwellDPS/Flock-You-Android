@@ -39,6 +39,10 @@ class FlipperClient(private val context: Context) {
     private val _status = MutableStateFlow<FlipperStatusResponse?>(null)
     val status: StateFlow<FlipperStatusResponse?> = _status.asStateFlow()
 
+    // RSSI of the active Bluetooth connection (null when not on Bluetooth)
+    private val _connectionRssi = MutableStateFlow<Int?>(null)
+    val connectionRssi: StateFlow<Int?> = _connectionRssi.asStateFlow()
+
     init {
         initializeClients()
     }
@@ -60,6 +64,11 @@ class FlipperClient(private val context: Context) {
                         }
                     }
                 }
+                scope.launch {
+                    client.currentRssi.collect { rssi ->
+                        _connectionRssi.value = rssi
+                    }
+                }
                 // Note: WIPS events are handled in handleMessage() via WipsAlert messages.
                 // Do NOT also collect from client.wipsEvents to avoid duplicate emissions.
             }
@@ -76,8 +85,13 @@ class FlipperClient(private val context: Context) {
                         }
                         if (state == FlipperConnectionState.READY && _connectionType.value != ConnectionType.USB) {
                             Log.i(TAG, "USB connected, switching to USB mode")
+                            val previousType = _connectionType.value
                             _connectionType.value = ConnectionType.USB
                             _connectionState.value = state
+                            if (previousType == ConnectionType.BLUETOOTH) {
+                                // Only one transport at a time: drop the now-ignored BLE link
+                                bleClient?.disconnect()
+                            }
                         }
                     }
                 }
@@ -119,7 +133,8 @@ class FlipperClient(private val context: Context) {
                     bssid = message.alert.bssids.firstOrNull() ?: "",
                     description = message.alert.description,
                     severity = message.alert.severity,
-                    timestamp = message.alert.timestamp
+                    // The Flipper reports uptime, not wall-clock time
+                    timestamp = System.currentTimeMillis()
                 )
                 _wipsEvents.emit(event)
             }
@@ -129,12 +144,45 @@ class FlipperClient(private val context: Context) {
 
     fun connectBluetooth(deviceAddress: String) {
         Log.i(TAG, "Connecting via Bluetooth to: $deviceAddress")
+        releaseUsbIfActive()
         _connectionType.value = ConnectionType.BLUETOOTH
         scope.launch { bleClient?.connect(deviceAddress) }
     }
 
+    /**
+     * Connect via Bluetooth and suspend until the attempt has finished.
+     * @return true if the connection reached READY.
+     */
+    suspend fun connectBluetoothAndAwait(deviceAddress: String): Boolean {
+        Log.i(TAG, "Connecting via Bluetooth (awaiting result) to: $deviceAddress")
+        releaseUsbIfActive()
+        _connectionType.value = ConnectionType.BLUETOOTH
+        return bleClient?.connect(deviceAddress) ?: false
+    }
+
+    private fun releaseUsbIfActive() {
+        if (_connectionType.value == ConnectionType.USB) {
+            _connectionType.value = ConnectionType.NONE
+            usbClient?.disconnect()
+        }
+    }
+
+    fun startRssiMonitoring() {
+        if (_connectionType.value == ConnectionType.BLUETOOTH) {
+            bleClient?.startRssiMonitoring()
+        }
+    }
+
+    fun stopRssiMonitoring() {
+        bleClient?.stopRssiMonitoring()
+    }
+
     fun connectUsb(device: UsbDevice) {
         Log.i(TAG, "Connecting via USB to: ${device.deviceName}")
+        if (_connectionType.value == ConnectionType.BLUETOOTH) {
+            _connectionType.value = ConnectionType.NONE
+            bleClient?.disconnect()
+        }
         _connectionType.value = ConnectionType.USB
         usbClient?.connect(device)
     }
@@ -216,7 +264,7 @@ class FlipperClient(private val context: Context) {
 
     fun destroy() {
         disconnect()
-        bleClient?.disconnect()
+        bleClient?.destroy()
         usbClient?.destroy()
         scope.cancel()
     }

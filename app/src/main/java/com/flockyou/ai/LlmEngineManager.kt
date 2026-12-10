@@ -10,6 +10,7 @@ import com.flockyou.data.LlmEnginePreference
 import com.flockyou.data.ModelFormat
 import com.flockyou.data.model.Detection
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,6 +76,14 @@ class LlmEngineManager @Inject constructor(
     // Track the currently loaded model (for MediaPipe)
     private var _currentModel: AiModel = AiModel.RULE_BASED
 
+    // True when the user explicitly chose the Rule-Based engine. While set, no code path
+    // may "upgrade" the active engine to an LLM just because one happens to be loaded.
+    @Volatile
+    private var ruleBasedOnly = false
+
+    /** Whether the user has explicitly restricted analysis to the rule-based engine. */
+    fun isRuleBasedOnly(): Boolean = ruleBasedOnly
+
     init {
         // Initialize health tracking for all engines
         LlmEngine.entries.forEach { engine ->
@@ -104,6 +113,7 @@ class LlmEngineManager @Inject constructor(
         // Parse the engine preference
         val enginePreference = LlmEnginePreference.entries.find { it.id == settings.preferredEngine }
             ?: LlmEnginePreference.AUTO
+        ruleBasedOnly = enginePreference == LlmEnginePreference.RULE_BASED
 
         // Determine the engine based on user preference
         val initResult = when (enginePreference) {
@@ -248,9 +258,11 @@ class LlmEngineManager @Inject constructor(
             getMediaPipeModelsByPreference()
         }
 
+        var attemptedLoad = false
         for (model in modelsToTry) {
             val modelFile = findModelFile(modelDir, model)
             if (modelFile != null) {
+                attemptedLoad = true
                 Log.d(TAG, "Found model file: ${modelFile.name} for ${model.displayName}")
 
                 val config = InferenceConfig.fromSettings(settings)
@@ -266,8 +278,14 @@ class LlmEngineManager @Inject constructor(
             }
         }
 
-        Log.w(TAG, "No MediaPipe-compatible models found")
-        recordFailure(LlmEngine.MEDIAPIPE, "No compatible models found")
+        if (attemptedLoad) {
+            recordFailure(LlmEngine.MEDIAPIPE, "Model file present but failed to load")
+        } else {
+            // Nothing downloaded yet. That is not an engine fault: counting it as one
+            // marked MediaPipe "unhealthy" and made the init that runs right after the
+            // user downloads a model skip it for the next five minutes.
+            Log.w(TAG, "No MediaPipe-compatible models found")
+        }
         null
     }
 
@@ -331,6 +349,9 @@ class LlmEngineManager @Inject constructor(
         val currentActive = _activeEngine.value
 
         Log.d(TAG, "syncActiveEngine: geminiReady=$geminiReady, mediaPipeReady=$mediaPipeReady, current=$currentActive")
+
+        // Honour an explicit Rule-Based choice: never upgrade away from it.
+        if (ruleBasedOnly) return
 
         // Upgrade to better engine if available
         when {
@@ -430,6 +451,8 @@ class LlmEngineManager @Inject constructor(
                 processingTimeMs = System.currentTimeMillis() - startTime,
                 modelUsed = "none"
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Detection analysis failed with exception: ${e.message}", e)
             AiAnalysisResult(
@@ -498,6 +521,15 @@ class LlmEngineManager @Inject constructor(
                     null
                 }
             }
+        } catch (e: TimeoutCancellationException) {
+            // The engine's own time limit: a failure of this engine, not a cancellation
+            // of the caller. (If the caller's scope really was cancelled, recordFailure
+            // suspends and rethrows.)
+            Log.w(TAG, "Engine $engine timed out")
+            recordFailure(engine, "Timed out")
+            null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Engine $engine threw exception", e)
             recordFailure(engine, e.message ?: "Exception")
@@ -537,6 +569,8 @@ class LlmEngineManager @Inject constructor(
                                     recordSuccess(LlmEngine.GEMINI_NANO)
                                     return@withTimeoutOrNull response
                                 }
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 Log.e(TAG, "Gemini Nano generation failed", e)
                                 recordFailure(LlmEngine.GEMINI_NANO, e.message ?: "Generation failed")
@@ -551,6 +585,8 @@ class LlmEngineManager @Inject constructor(
                                     recordSuccess(LlmEngine.MEDIAPIPE)
                                     return@withTimeoutOrNull response
                                 }
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 Log.e(TAG, "MediaPipe generation failed", e)
                                 recordFailure(LlmEngine.MEDIAPIPE, e.message ?: "Generation failed")
@@ -574,6 +610,8 @@ class LlmEngineManager @Inject constructor(
                                         recordSuccess(LlmEngine.GEMINI_NANO)
                                         return@withTimeoutOrNull response
                                     }
+                                } catch (e: CancellationException) {
+                                    throw e
                                 } catch (e: Exception) {
                                     Log.e(TAG, "Gemini Nano fallback generation failed", e)
                                 }
@@ -587,6 +625,8 @@ class LlmEngineManager @Inject constructor(
                                         recordSuccess(LlmEngine.MEDIAPIPE)
                                         return@withTimeoutOrNull response
                                     }
+                                } catch (e: CancellationException) {
+                                    throw e
                                 } catch (e: Exception) {
                                     Log.e(TAG, "MediaPipe fallback generation failed", e)
                                 }
@@ -606,6 +646,8 @@ class LlmEngineManager @Inject constructor(
         } catch (e: TimeoutCancellationException) {
             Log.w(TAG, "Text generation timed out: ${e.message}")
             null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Text generation failed with exception: ${e.message}", e)
             null
@@ -656,6 +698,22 @@ class LlmEngineManager @Inject constructor(
     suspend fun resetEngineHealth(engine: LlmEngine) = healthMutex.withLock {
         engineHealth[engine] = EngineHealth()
         Log.i(TAG, "Reset health for engine: $engine")
+    }
+
+    /**
+     * Release every LLM engine and fall back to rule-based analysis, keeping the manager
+     * usable. Used when the user selects the Rule-Based model or deletes the model file:
+     * without this the native session (and roughly 1 GB of model memory) stayed loaded
+     * and kept being used.
+     */
+    suspend fun unloadLlmEngines() {
+        geminiNanoClient.cleanup()
+        mediaPipeLlmClient.cleanup()
+        _activeEngine.value = LlmEngine.RULE_BASED
+        _currentModel = AiModel.RULE_BASED
+        isInitialized = true
+        _engineStatus.value = EngineStatus.Ready(LlmEngine.RULE_BASED)
+        Log.i(TAG, "LLM engines unloaded; using rule-based analysis")
     }
 
     /**

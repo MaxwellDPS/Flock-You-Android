@@ -970,6 +970,10 @@ class GnssDetectionHandler @Inject constructor() {
             score += 10
         }
 
+        // Keep the score consistent with calculateThreatLevel(), which uses the larger
+        // likelihood: a 100% spoofing likelihood must not yield CRITICAL with a ~40 score.
+        score = maxOf(score, maxOf(context.spoofingLikelihood, context.jammingLikelihood).toInt())
+
         return score.coerceIn(0, 100)
     }
 
@@ -1096,14 +1100,11 @@ class GnssDetectionHandler @Inject constructor() {
         val expected = mutableSetOf(
             ConstellationType.GPS,
             ConstellationType.GLONASS,
-            ConstellationType.GALILEO  // EU system, globally available
+            ConstellationType.GALILEO,  // EU system, globally available
+            ConstellationType.BEIDOU    // BeiDou-3 (BDS-3) has provided global coverage since 2020
         )
 
         if (lat != null && lon != null) {
-            // BeiDou has better coverage in Asia-Pacific
-            if (lon > 70 && lon < 180) {
-                expected.add(ConstellationType.BEIDOU)
-            }
             // QZSS primarily covers Japan and surrounding area
             if (lat > 20 && lat < 50 && lon > 120 && lon < 150) {
                 expected.add(ConstellationType.QZSS)

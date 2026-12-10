@@ -3,14 +3,13 @@ package com.flockyou.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.detectionDataStore: DataStore<Preferences> by preferencesDataStore(name = "detection_settings")
+private val Context.detectionDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "detection_settings")
 
 // ==================== Detection Pattern Settings ====================
 
@@ -360,33 +359,36 @@ class DetectionSettingsRepository @Inject constructor(
     
     val settings: Flow<DetectionSettings> = context.detectionDataStore.data.map { prefs ->
         // Parse disabled patterns
+        // When a key has never been written (fresh install, or after resetToDefaults()
+        // clears the store) fall back to each pattern's defaultEnabled flag. An absent key
+        // must not mean "nothing disabled", or every off-by-default pattern turns on.
         val disabledCellular = prefs[Keys.DISABLED_CELLULAR_PATTERNS]?.split(",")?.mapNotNull {
             try { CellularPattern.valueOf(it) } catch (e: Exception) { null }
-        }?.toSet() ?: emptySet()
+        }?.toSet() ?: CellularPattern.values().filter { !it.defaultEnabled }.toSet()
 
         val disabledSatellite = prefs[Keys.DISABLED_SATELLITE_PATTERNS]?.split(",")?.mapNotNull {
             try { SatellitePattern.valueOf(it) } catch (e: Exception) { null }
-        }?.toSet() ?: emptySet()
+        }?.toSet() ?: SatellitePattern.values().filter { !it.defaultEnabled }.toSet()
 
         val disabledBle = prefs[Keys.DISABLED_BLE_PATTERNS]?.split(",")?.mapNotNull {
             try { BlePattern.valueOf(it) } catch (e: Exception) { null }
-        }?.toSet() ?: emptySet()
+        }?.toSet() ?: BlePattern.values().filter { !it.defaultEnabled }.toSet()
 
         val disabledWifi = prefs[Keys.DISABLED_WIFI_PATTERNS]?.split(",")?.mapNotNull {
             try { WifiPattern.valueOf(it) } catch (e: Exception) { null }
-        }?.toSet() ?: emptySet()
+        }?.toSet() ?: WifiPattern.values().filter { !it.defaultEnabled }.toSet()
 
         val disabledGnss = prefs[Keys.DISABLED_GNSS_PATTERNS]?.split(",")?.mapNotNull {
             try { GnssPattern.valueOf(it) } catch (e: Exception) { null }
-        }?.toSet() ?: emptySet()
+        }?.toSet() ?: GnssPattern.values().filter { !it.defaultEnabled }.toSet()
 
         val disabledRf = prefs[Keys.DISABLED_RF_PATTERNS]?.split(",")?.mapNotNull {
             try { RfPattern.valueOf(it) } catch (e: Exception) { null }
-        }?.toSet() ?: emptySet()
+        }?.toSet() ?: RfPattern.values().filter { !it.defaultEnabled }.toSet()
 
         val disabledUltrasonic = prefs[Keys.DISABLED_ULTRASONIC_PATTERNS]?.split(",")?.mapNotNull {
             try { UltrasonicPattern.valueOf(it) } catch (e: Exception) { null }
-        }?.toSet() ?: emptySet()
+        }?.toSet() ?: UltrasonicPattern.values().filter { !it.defaultEnabled }.toSet()
 
         // Parse current preset
         val currentPreset = prefs[Keys.CURRENT_PRESET]?.let {
@@ -470,7 +472,8 @@ class DetectionSettingsRepository @Inject constructor(
     // Toggle individual patterns
     suspend fun toggleCellularPattern(pattern: CellularPattern, enabled: Boolean) {
         context.detectionDataStore.edit { prefs ->
-            val current = prefs[Keys.DISABLED_CELLULAR_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet() ?: mutableSetOf()
+            val current = prefs[Keys.DISABLED_CELLULAR_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet()
+                ?: CellularPattern.values().filter { !it.defaultEnabled }.map { it.name }.toMutableSet()
             if (enabled) {
                 current.remove(pattern.name)
             } else {
@@ -482,7 +485,8 @@ class DetectionSettingsRepository @Inject constructor(
     
     suspend fun toggleSatellitePattern(pattern: SatellitePattern, enabled: Boolean) {
         context.detectionDataStore.edit { prefs ->
-            val current = prefs[Keys.DISABLED_SATELLITE_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet() ?: mutableSetOf()
+            val current = prefs[Keys.DISABLED_SATELLITE_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet()
+                ?: SatellitePattern.values().filter { !it.defaultEnabled }.map { it.name }.toMutableSet()
             if (enabled) {
                 current.remove(pattern.name)
             } else {
@@ -494,7 +498,8 @@ class DetectionSettingsRepository @Inject constructor(
     
     suspend fun toggleBlePattern(pattern: BlePattern, enabled: Boolean) {
         context.detectionDataStore.edit { prefs ->
-            val current = prefs[Keys.DISABLED_BLE_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet() ?: mutableSetOf()
+            val current = prefs[Keys.DISABLED_BLE_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet()
+                ?: BlePattern.values().filter { !it.defaultEnabled }.map { it.name }.toMutableSet()
             if (enabled) {
                 current.remove(pattern.name)
             } else {
@@ -506,7 +511,8 @@ class DetectionSettingsRepository @Inject constructor(
     
     suspend fun toggleWifiPattern(pattern: WifiPattern, enabled: Boolean) {
         context.detectionDataStore.edit { prefs ->
-            val current = prefs[Keys.DISABLED_WIFI_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet() ?: mutableSetOf()
+            val current = prefs[Keys.DISABLED_WIFI_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet()
+                ?: WifiPattern.values().filter { !it.defaultEnabled }.map { it.name }.toMutableSet()
             if (enabled) {
                 current.remove(pattern.name)
             } else {
@@ -518,7 +524,8 @@ class DetectionSettingsRepository @Inject constructor(
 
     suspend fun toggleGnssPattern(pattern: GnssPattern, enabled: Boolean) {
         context.detectionDataStore.edit { prefs ->
-            val current = prefs[Keys.DISABLED_GNSS_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet() ?: mutableSetOf()
+            val current = prefs[Keys.DISABLED_GNSS_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet()
+                ?: GnssPattern.values().filter { !it.defaultEnabled }.map { it.name }.toMutableSet()
             if (enabled) {
                 current.remove(pattern.name)
             } else {
@@ -530,7 +537,8 @@ class DetectionSettingsRepository @Inject constructor(
 
     suspend fun toggleRfPattern(pattern: RfPattern, enabled: Boolean) {
         context.detectionDataStore.edit { prefs ->
-            val current = prefs[Keys.DISABLED_RF_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet() ?: mutableSetOf()
+            val current = prefs[Keys.DISABLED_RF_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet()
+                ?: RfPattern.values().filter { !it.defaultEnabled }.map { it.name }.toMutableSet()
             if (enabled) {
                 current.remove(pattern.name)
             } else {
@@ -542,7 +550,8 @@ class DetectionSettingsRepository @Inject constructor(
 
     suspend fun toggleUltrasonicPattern(pattern: UltrasonicPattern, enabled: Boolean) {
         context.detectionDataStore.edit { prefs ->
-            val current = prefs[Keys.DISABLED_ULTRASONIC_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet() ?: mutableSetOf()
+            val current = prefs[Keys.DISABLED_ULTRASONIC_PATTERNS]?.split(",")?.filter { it.isNotEmpty() }?.toMutableSet()
+                ?: UltrasonicPattern.values().filter { !it.defaultEnabled }.map { it.name }.toMutableSet()
             if (enabled) {
                 current.remove(pattern.name)
             } else {

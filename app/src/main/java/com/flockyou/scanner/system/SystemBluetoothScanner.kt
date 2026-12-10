@@ -53,6 +53,9 @@ class SystemBluetoothScanner(
 
         // UID for system attribution (telephony/radio)
         private const val SYSTEM_UID_RADIO = 1001
+
+        private const val SCAN_RESTART_BASE_DELAY_MS = 6_000L
+        private const val SCAN_RESTART_MAX_DELAY_MS = 60_000L
     }
 
     private val bluetoothManager: BluetoothManager by lazy {
@@ -85,8 +88,13 @@ class SystemBluetoothScanner(
 
     private var currentConfig = BleScanConfig()
     private var scanCycleJob: Job? = null
-    private var isScanningActive = false
+    @Volatile private var isScanningActive = false
     private var useWorkSourceAttribution = false
+
+    // Restart back-off state. Android allows only 5 scan starts per 30s per app;
+    // restarting a failing scan every second gets the app's scans silently blocked.
+    @Volatile private var consecutiveScanFailures = 0
+    @Volatile private var scanPermanentlyFailed = false
 
     // Cache for WorkSource method (thread-safe via synchronized)
     @Volatile
@@ -95,12 +103,14 @@ class SystemBluetoothScanner(
 
     private val scanCallbackImpl = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
+            consecutiveScanFailures = 0
             scope.launch {
                 _scanResults.emit(result)
             }
         }
 
         override fun onBatchScanResults(results: MutableList<ScanResult>) {
+            consecutiveScanFailures = 0
             scope.launch {
                 _batchedResults.emit(results)
                 results.forEach { _scanResults.emit(it) }
@@ -118,7 +128,17 @@ class SystemBluetoothScanner(
             }
             Log.e(TAG, "BLE scan failed: $errorMsg")
             _lastError.value = errorMsg
-            isScanningActive = false
+            when (errorCode) {
+                // The scan is in fact running under this callback - nothing to restart
+                SCAN_FAILED_ALREADY_STARTED -> isScanningActive = true
+                // Will never succeed on this device - do not keep retrying
+                SCAN_FAILED_FEATURE_UNSUPPORTED -> {
+                    isScanningActive = false
+                    scanPermanentlyFailed = true
+                }
+                // Transient: the watchdog in startScanCycle() restarts with back-off
+                else -> isScanningActive = false
+            }
         }
     }
 
@@ -148,6 +168,8 @@ class SystemBluetoothScanner(
 
         _isActive.value = true
         _lastError.value = null
+        consecutiveScanFailures = 0
+        scanPermanentlyFailed = false
 
         // Check if we have privileged permissions for continuous scanning
         val hasPrivileged = hasPermission(PERMISSION_BLUETOOTH_PRIVILEGED)
@@ -234,7 +256,21 @@ class SystemBluetoothScanner(
                     delay(1000)
                     // Periodically check if scan is still active
                     if (!isScanningActive && _isActive.value) {
-                        Log.w(TAG, "Scan stopped unexpectedly, restarting")
+                        if (scanPermanentlyFailed) {
+                            Log.e(TAG, "BLE scanning unsupported on this device, not restarting")
+                            break
+                        }
+                        // Exponential back-off: 6s, 12s, 24s ... capped at 60s. Even the
+                        // first restart waits long enough to stay under the platform's
+                        // 5-starts-per-30s limit.
+                        val failures = consecutiveScanFailures.coerceAtMost(4)
+                        val backoffMs = (SCAN_RESTART_BASE_DELAY_MS shl failures)
+                            .coerceAtMost(SCAN_RESTART_MAX_DELAY_MS)
+                        Log.w(TAG, "Scan stopped unexpectedly, restarting in ${backoffMs}ms (failures=$consecutiveScanFailures)")
+                        delay(backoffMs)
+                        if (!_isActive.value || isScanningActive) continue
+                        // Count this attempt; a delivered scan result resets the counter
+                        consecutiveScanFailures++
                         startScan()
                     }
                 }

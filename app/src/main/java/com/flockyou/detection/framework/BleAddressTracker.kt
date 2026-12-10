@@ -28,6 +28,12 @@ class BleAddressTracker {
         private const val FOLLOWING_LOCATION_THRESHOLD = 3  // 3+ locations = following
         private const val CLEANUP_INTERVAL_MS = 5 * 60 * 1000L  // 5 minutes
         private const val MAX_AGE_MS = 2 * 60 * 60 * 1000L  // 2 hours max tracking
+
+        // A new MAC is only treated as a rotation of an already-tracked payload if that payload
+        // was seen this recently. Generic payloads (same vendor + model) are shared by many
+        // unrelated devices, so without continuity three different phones at three places
+        // would be merged into one "rotating, following" device.
+        private const val PAYLOAD_MERGE_CONTINUITY_MS = 5 * 60 * 1000L
     }
 
     // Track devices by their consistent identifiers (payload hash, service UUIDs)
@@ -60,7 +66,8 @@ class BleAddressTracker {
         serviceUuids: List<String>,
         rssi: Int,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        isRandomAddress: Boolean? = null
     ): BleTrackingAnalysis {
         val now = System.currentTimeMillis()
 
@@ -72,10 +79,11 @@ class BleAddressTracker {
 
         // Classify address type
         val macBytes = parseMacAddress(macAddress)
-        val addressCategory = classifyBleAddress(macBytes)
+        val addressCategory = classifyBleAddress(macBytes, isRandomAddress)
 
         // Generate payload hash for correlation across MAC rotations
         val payloadHash = generatePayloadHash(
+            macAddress,
             deviceName,
             manufacturerId,
             manufacturerData,
@@ -114,23 +122,30 @@ class BleAddressTracker {
         manufacturerId: Int?,
         serviceUuids: List<String>
     ): TrackedDevice {
-        // First check by payload hash (survives MAC rotation)
+        // A known MAC is the strongest identity: check it first
+        val existingByMac = devicesByMac[macAddress]
+        if (existingByMac != null) {
+            devicesByPayloadHash.putIfAbsent(payloadHash, existingByMac)
+            return existingByMac
+        }
+
+        // New MAC: treat it as a rotation of a tracked payload only when that payload was
+        // seen recently (temporal continuity). Otherwise it is a different device that
+        // merely advertises the same generic payload.
+        val now = System.currentTimeMillis()
         val existingByPayload = devicesByPayloadHash[payloadHash]
-        if (existingByPayload != null) {
+        if (existingByPayload != null && now - existingByPayload.lastSeen <= PAYLOAD_MERGE_CONTINUITY_MS) {
             devicesByMac[macAddress] = existingByPayload
             return existingByPayload
         }
 
-        // Check by MAC address
-        val existingByMac = devicesByMac[macAddress]
-        if (existingByMac != null) {
-            devicesByPayloadHash[payloadHash] = existingByMac
-            return existingByMac
-        }
-
-        // Create new device
+        // Create new device (unique id if the payload hash is already taken by a stale device)
         val newDevice = TrackedDevice(
-            primaryPayloadHash = payloadHash,
+            primaryPayloadHash = if (existingByPayload == null) {
+                payloadHash
+            } else {
+                "$payloadHash-${macAddress.takeLast(5).replace(":", "")}"
+            },
             deviceName = deviceName,
             manufacturerId = manufacturerId,
             serviceUuids = serviceUuids.toMutableSet()
@@ -152,6 +167,7 @@ class BleAddressTracker {
      * Generate a hash of the advertisement payload for correlation
      */
     private fun generatePayloadHash(
+        macAddress: String,
         deviceName: String?,
         manufacturerId: Int?,
         manufacturerData: ByteArray?,
@@ -184,8 +200,9 @@ class BleAddressTracker {
         return if (components.isNotEmpty()) {
             components.sorted().joinToString("|").hashCode().toString(16)
         } else {
-            // Fallback - no stable identifiers
-            "unknown_${System.currentTimeMillis()}"
+            // Fallback - no stable identifiers. Key on the MAC: a time-based key created a new
+            // map entry for every single advertisement and grew without bound.
+            "mac_$macAddress"
         }
     }
 
@@ -199,7 +216,7 @@ class BleAddressTracker {
         val now = System.currentTimeMillis()
 
         // Calculate metrics
-        val uniqueMacs = device.getUniqueMacsInWindow(ROTATION_DETECTION_WINDOW_MS)
+        val uniqueMacs = device.getSequentialMacsInWindow(ROTATION_DETECTION_WINDOW_MS)
         val isRotating = uniqueMacs >= MIN_ADDRESSES_FOR_ROTATION
 
         val rotationInterval = device.estimateRotationInterval()
@@ -251,7 +268,7 @@ class BleAddressTracker {
         )
 
         // Update suspicious devices state if needed
-        if (threatLevel.ordinal >= com.flockyou.data.model.ThreatLevel.MEDIUM.ordinal) {
+        if (threatLevel.severity >= com.flockyou.data.model.ThreatLevel.MEDIUM.severity) {
             updateSuspiciousDevices(device, threatLevel, indicators)
         }
 
@@ -313,11 +330,6 @@ class BleAddressTracker {
     private fun findMatchingSignatures(device: TrackedDevice): List<BleTrackerSignature> {
         val matches = mutableListOf<BleTrackerSignature>()
 
-        // Check by manufacturer ID
-        device.manufacturerId?.let { mfrId ->
-            matches.addAll(TrackerDatabase.findByManufacturerId(mfrId))
-        }
-
         // Check by service UUIDs
         device.serviceUuids.forEach { uuid ->
             matches.addAll(TrackerDatabase.findByServiceUuid(uuid))
@@ -326,6 +338,19 @@ class BleAddressTracker {
         // Check by device name
         device.deviceName?.let { name ->
             matches.addAll(TrackerDatabase.findByDeviceName(name))
+        }
+
+        // Manufacturer ID is vendor-level evidence only: 0x004C is every iPhone and Mac, 0x0075
+        // every Galaxy device. It confirms a signature that also matched by UUID or name, and
+        // stands alone only for signatures that define nothing more specific to check.
+        val corroboratedIds = matches.map { it.id }.toSet()
+        device.manufacturerId?.let { mfrId ->
+            matches.addAll(
+                TrackerDatabase.findByManufacturerId(mfrId).filter { sig ->
+                    sig.id in corroboratedIds ||
+                        (sig.serviceUuids.isEmpty() && sig.namePatterns.isEmpty())
+                }
+            )
         }
 
         return matches.distinctBy { it.id }
@@ -461,6 +486,10 @@ class BleAddressTracker {
             }
         }
 
+        // Devices replaced under their payload hash are only reachable through the MAC map
+        devicesByMac.entries.removeIf { it.value.lastSeen < cutoff }
+        devicesByPayloadHash.entries.removeIf { it.value.lastSeen < cutoff }
+
         Log.d(TAG, "Cleaned up ${oldPayloadHashes.size} old devices, ${devicesByPayloadHash.size} remaining")
     }
 
@@ -550,6 +579,26 @@ class BleAddressTracker {
                 .size
         }
 
+        /**
+         * Number of MACs used one after another in the window. Address rotation is sequential:
+         * once a device moves to a new address the old one does not come back. If an earlier
+         * MAC reappears after a different one (A, B, A) these are separate devices seen
+         * concurrently that share a payload, not one device rotating - report 1.
+         */
+        fun getSequentialMacsInWindow(windowMs: Long): Int {
+            val cutoff = System.currentTimeMillis() - windowMs
+            val superseded = mutableSetOf<String>()
+            var current: String? = null
+            for (sighting in sightings.toList().filter { it.timestamp > cutoff }.sortedBy { it.timestamp }) {
+                val mac = sighting.macAddress
+                if (mac == current) continue
+                if (mac in superseded) return 1
+                current?.let { superseded.add(it) }
+                current = mac
+            }
+            return superseded.size + if (current != null) 1 else 0
+        }
+
         fun estimateRotationInterval(): Long? {
             if (macAddresses.size < 2) return null
 
@@ -599,7 +648,11 @@ class BleAddressTracker {
             return sightings
                 .filter { it.latitude != null && it.longitude != null }
                 .map { LocationPoint(it.latitude!!, it.longitude!!, it.timestamp) }
-                .distinctBy { "${it.latitude.toInt()}_${it.longitude.toInt()}" }
+                // ~100 m buckets. Whole-degree buckets (~111 km) collapsed every history to one
+                // point, which made the following score always 0.
+                .distinctBy {
+                    "${Math.round(it.latitude * 1000)}_${Math.round(it.longitude * 1000)}"
+                }
         }
 
         fun getPayloadConsistency(): Float {

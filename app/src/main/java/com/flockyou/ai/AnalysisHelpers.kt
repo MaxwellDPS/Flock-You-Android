@@ -28,13 +28,16 @@ internal suspend fun gatherContextualInsights(
 ): ContextualInsights {
     val allDetections = detectionRepository.getAllDetectionsSnapshot()
 
-    // Find detections at same location
+    // Find OTHER detections at the same location. The detection being analysed is
+    // usually already in the repository; counting it would make every stored detection
+    // look like it has company.
     val detectionLat = detection.latitude
     val detectionLon = detection.longitude
     val nearbyDetections = if (detectionLat != null && detectionLon != null) {
         allDetections.filter { other ->
             val otherLat = other.latitude
             val otherLon = other.longitude
+            other.id != detection.id &&
             otherLat != null && otherLon != null &&
             calculateDistanceMeters(detectionLat, detectionLon, otherLat, otherLon) < CLUSTER_RADIUS_METERS
         }
@@ -50,8 +53,8 @@ internal suspend fun gatherContextualInsights(
     val timePattern = analyzeTimePattern(sameDeviceHistory)
 
     // Detect clusters
-    val clusterInfo = if (nearbyDetections.size > 2) {
-        "Part of ${nearbyDetections.size}-device surveillance cluster within ${CLUSTER_RADIUS_METERS.toInt()}m"
+    val clusterInfo = if (nearbyDetections.size >= 2) {
+        "Part of ${nearbyDetections.size + 1}-device surveillance cluster within ${CLUSTER_RADIUS_METERS.toInt()}m"
     } else null
 
     // Historical context
@@ -62,8 +65,12 @@ internal suspend fun gatherContextualInsights(
     } else null
 
     return ContextualInsights(
-        isKnownLocation = nearbyDetections.size > 1,
-        locationPattern = if (nearbyDetections.size > 1) "Seen ${nearbyDetections.size} times at this location" else null,
+        // "Known" here only means other detections have been logged at this spot. It
+        // says nothing about whose location it is - see buildFpContextInfo.
+        isKnownLocation = nearbyDetections.isNotEmpty(),
+        locationPattern = if (nearbyDetections.isNotEmpty()) {
+            "${nearbyDetections.size} other detection(s) logged at this location"
+        } else null,
         timePattern = timePattern,
         clusterInfo = clusterInfo,
         historicalContext = historicalContext
@@ -102,15 +109,18 @@ internal fun buildFpContextInfo(
     val currentHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
     val isNightTime = currentHour < 6 || currentHour >= 22
 
-    // Check if at a known/familiar location
-    val isKnownLocation = contextualInsights?.isKnownLocation ?: false
-
+    // Home / work / safe-area must come from locations the user has configured. The app
+    // stores none today, so they stay unset. They must NOT be inferred from
+    // ContextualInsights.isKnownLocation: that only means other detections were logged
+    // nearby, and treating it as "home" (with the detection's own coordinates as the
+    // home position) handed a +0.5 false-positive weight to anything found in a cluster
+    // - the same condition that marks a surveillance hotspot.
     return FpContextInfo(
-        isAtHome = isKnownLocation && detection.latitude != null,
-        homeLatitude = if (isKnownLocation) detection.latitude else null,
-        homeLongitude = if (isKnownLocation) detection.longitude else null,
+        isAtHome = false,
+        homeLatitude = null,
+        homeLongitude = null,
         isAtWork = false, // Would need user preference storage
-        isKnownSafeArea = isKnownLocation,
+        isKnownSafeArea = false,
         isNightTime = isNightTime,
         recentlyTraveled = false // Would need location history
     )
@@ -251,10 +261,10 @@ Detection Method: ${detection.detectionMethod.displayName}
 Signal: ${detection.signalStrength.displayName} (${detection.rssi} dBm)
 Threat Level: ${detection.threatLevel.displayName}
 Threat Score: ${detection.threatScore}/100
-${detection.manufacturer?.let { "Manufacturer: $it" } ?: ""}
-${detection.deviceName?.let { "Device Name: $it" } ?: ""}
-${detection.ssid?.let { "Network SSID: $it" } ?: ""}
-${detection.matchedPatterns?.let { "Matched Patterns: $it" } ?: ""}
+${sanitize(detection.manufacturer).takeIf { it.isNotEmpty() }?.let { "Manufacturer: $it" } ?: ""}
+${sanitize(detection.deviceName).takeIf { it.isNotEmpty() }?.let { "Device Name: $it" } ?: ""}
+${sanitize(detection.ssid).takeIf { it.isNotEmpty() }?.let { "Network SSID: $it" } ?: ""}
+${sanitize(detection.matchedPatterns).takeIf { it.isNotEmpty() }?.let { "Matched Patterns: $it" } ?: ""}
 $contextSection
 
 Provide your analysis with specific recommendations for this detection.
@@ -352,7 +362,29 @@ internal data class CacheEntry(
 internal data class CachedAnalysis(
     val result: AiAnalysisResult,
     val timestamp: Long,
-    val expiryMs: Long
+    val expiryMs: Long,
+    /**
+     * Identity of the device this result was produced for, or null when the entry is
+     * device-type-generic (pre-populated text). A non-null entry is only served back to
+     * the same device: results carry per-device conclusions (false-positive verdict,
+     * "your own device" banner, location context, LLM narrative) that must not be
+     * handed to a different device of the same type.
+     */
+    val deviceIdentity: String? = null
+)
+
+/** Stable identity of the physical device behind a detection, for cache scoping. */
+internal fun cacheDeviceIdentity(detection: Detection): String =
+    detection.macAddress ?: detection.ssid ?: detection.deviceName ?: detection.id
+
+/** Drop the per-device false-positive conclusions from a result. */
+internal fun AiAnalysisResult.withoutFalsePositiveVerdict(): AiAnalysisResult = copy(
+    isFalsePositive = false,
+    falsePositiveConfidence = 0f,
+    falsePositiveBanner = null,
+    falsePositiveReasons = emptyList(),
+    isFalsePositiveLikely = false,
+    falsePositiveLikelihoodPercent = 0
 )
 
 /** Cache statistics tracking */
@@ -444,6 +476,11 @@ internal fun tryFastPathCache(
         return null
     }
 
+    // Entry belongs to a different device of the same classification: not reusable.
+    if (cached.deviceIdentity != null && cached.deviceIdentity != cacheDeviceIdentity(detection)) {
+        return null
+    }
+
     cacheStats.fastPathHits++
     cacheStats.hits++
     Log.d(TAG, "Fast-path cache hit for key: $key")
@@ -463,7 +500,8 @@ internal fun addToFastPathCache(
     fastPathCache[key] = CachedAnalysis(
         result = result,
         timestamp = System.currentTimeMillis(),
-        expiryMs = expiryMs
+        expiryMs = expiryMs,
+        deviceIdentity = cacheDeviceIdentity(detection)
     )
     Log.d(TAG, "Added to fast-path cache: $key (expiry: ${expiryMs / 1000 / 60} min)")
 }
@@ -526,11 +564,22 @@ internal fun findSimilarCachedResult(
 
         val similarity = computeDetectionSimilarity(detection, entry.detection)
         if (similarity >= SEMANTIC_SIMILARITY_THRESHOLD) {
+            val sameDevice = cacheDeviceIdentity(detection) == cacheDeviceIdentity(entry.detection)
+
+            // The similarity score has no device identity in it. A result that concluded
+            // "false positive" for one device (e.g. the user's own AirTag) says nothing
+            // about another device that merely looks alike, so never reuse it across
+            // devices; and when reusing a non-FP result, drop its FP fields.
+            if (!sameDevice && (entry.result.isFalsePositive || entry.result.isFalsePositiveLikely)) {
+                continue
+            }
+
             cacheStats.semanticHits++
             cacheStats.hits++
             Log.d(TAG, "Semantic cache hit! Similarity: ${(similarity * 100).toInt()}%")
-            return entry.result.copy(
-                analysis = entry.result.analysis?.let {
+            val reusable = if (sameDevice) entry.result else entry.result.withoutFalsePositiveVerdict()
+            return reusable.copy(
+                analysis = reusable.analysis?.let {
                     "$it\n\n_[Analysis from similar detection]_"
                 }
             )

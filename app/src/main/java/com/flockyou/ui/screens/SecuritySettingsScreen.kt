@@ -502,12 +502,9 @@ fun SecuritySettingsScreen(
     // Set PIN Dialog
     if (showSetPinDialog) {
         SetPinDialog(
+            appLockManager = appLockManager,
             onDismiss = { showSetPinDialog = false },
-            onPinSet = { pin ->
-                if (appLockManager.setPin(pin)) {
-                    showSetPinDialog = false
-                }
-            }
+            onPinSet = { showSetPinDialog = false }
         )
     }
 
@@ -526,6 +523,7 @@ fun SecuritySettingsScreen(
     if (showRemovePinDialog) {
         RemovePinDialog(
             appLockManager = appLockManager,
+            biometricAvailable = canUseBiometric,
             onDismiss = { showRemovePinDialog = false },
             onPinRemoved = {
                 showRemovePinDialog = false
@@ -536,9 +534,12 @@ fun SecuritySettingsScreen(
 
 @Composable
 private fun SetPinDialog(
+    appLockManager: AppLockManager,
     onDismiss: () -> Unit,
-    onPinSet: (String) -> Unit
+    onPinSet: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
+    var isSaving by remember { mutableStateOf(false) }
     var pin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -576,8 +577,10 @@ private fun SetPinDialog(
             Button(
                 onClick = {
                     if (step == 1) {
-                        if (pin.length < 4) {
-                            error = "PIN must be at least 4 digits"
+                        // Report weak PINs here instead of failing silently at the end
+                        val complexityError = appLockManager.validatePinComplexity(pin)
+                        if (complexityError != null) {
+                            error = complexityError
                         } else {
                             step = 2
                         }
@@ -585,11 +588,27 @@ private fun SetPinDialog(
                         if (confirmPin != pin) {
                             error = "PINs don't match"
                             confirmPin = ""
-                        } else {
-                            onPinSet(pin)
+                        } else if (!isSaving) {
+                            isSaving = true
+                            scope.launch {
+                                try {
+                                    val saveError = appLockManager.setPinChecked(pin)
+                                    if (saveError == null) {
+                                        onPinSet()
+                                    } else {
+                                        error = saveError
+                                        step = 1
+                                        pin = ""
+                                        confirmPin = ""
+                                    }
+                                } finally {
+                                    isSaving = false
+                                }
+                            }
                         }
                     }
-                }
+                },
+                enabled = !isSaving
             ) {
                 Text(if (step == 1) "Next" else "Set PIN")
             }
@@ -685,8 +704,9 @@ private fun ChangePinDialog(
                             }
                         }
                         2 -> {
-                            if (newPin.length < 4) {
-                                error = "PIN must be at least 4 digits"
+                            val complexityError = appLockManager.validatePinComplexity(newPin)
+                            if (complexityError != null) {
+                                error = complexityError
                             } else {
                                 step = 3
                             }
@@ -695,9 +715,24 @@ private fun ChangePinDialog(
                             if (confirmPin != newPin) {
                                 error = "PINs don't match"
                                 confirmPin = ""
-                            } else {
-                                appLockManager.setPin(newPin)
-                                onPinChanged()
+                            } else if (!isVerifying) {
+                                isVerifying = true
+                                scope.launch {
+                                    try {
+                                        // Only report success when the PIN was really saved
+                                        val saveError = appLockManager.setPinChecked(newPin)
+                                        if (saveError == null) {
+                                            onPinChanged()
+                                        } else {
+                                            error = saveError
+                                            step = 2
+                                            newPin = ""
+                                            confirmPin = ""
+                                        }
+                                    } finally {
+                                        isVerifying = false
+                                    }
+                                }
                             }
                         }
                     }
@@ -735,6 +770,7 @@ private fun ChangePinDialog(
 @Composable
 private fun RemovePinDialog(
     appLockManager: AppLockManager,
+    biometricAvailable: Boolean,
     onDismiss: () -> Unit,
     onPinRemoved: () -> Unit
 ) {
@@ -785,7 +821,9 @@ private fun RemovePinDialog(
                         scope.launch {
                             try {
                                 if (appLockManager.verifyPinAsync(pin)) {
-                                    appLockManager.removePin()
+                                    // Also moves the lock method off PIN so the app lock is
+                                    // not left "enabled" without anything to unlock with
+                                    appLockManager.removePinAndUpdateLock(biometricAvailable)
                                     onPinRemoved()
                                 } else {
                                     error = "Incorrect PIN"

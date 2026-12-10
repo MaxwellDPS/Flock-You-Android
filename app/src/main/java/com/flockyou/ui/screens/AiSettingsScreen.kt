@@ -52,7 +52,8 @@ fun AiSettingsScreen(
     // Model selection dialog
     var showModelSelector by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
-    var modelForImport by remember { mutableStateOf<AiModel?>(null) }
+    // Saveable: the activity can be recreated while the system file picker is open
+    var modelForImport by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<AiModel?>(null) }
 
     // File picker for model import
     val filePickerLauncher = rememberLauncherForActivityResult(

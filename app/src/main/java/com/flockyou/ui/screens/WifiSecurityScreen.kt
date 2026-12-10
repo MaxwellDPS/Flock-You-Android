@@ -959,8 +959,10 @@ private fun SuspiciousNetworksContent(networks: List<SuspiciousNetwork>) {
                 )
             }
 
+            // The monitor can report the same BSSID more than once in a scan; duplicate
+            // LazyColumn keys throw, so keep the most recent entry per BSSID.
             items(
-                items = networks,
+                items = networks.sortedByDescending { it.lastSeen }.distinctBy { it.bssid },
                 key = { it.bssid }
             ) { network ->
                 SuspiciousNetworkCard(network = network, dateFormat = dateFormat)

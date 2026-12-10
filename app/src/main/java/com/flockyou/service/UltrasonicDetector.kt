@@ -59,7 +59,10 @@ class UltrasonicDetector(
 
         // Detection thresholds
         private const val FFT_SIZE = 4096 // Good frequency resolution (~10.7 Hz per bin)
-        private const val DETECTION_THRESHOLD_DB = 30.0 // Signal must be this many dB above noise floor (increased to reduce FPs)
+        // A bucket's peak must be this many dB above the band's median level (the noise
+        // floor). Levels are dBFS from a Hann-windowed, normalised spectrum; random noise
+        // peaks sit roughly 8-9 dB above the median, so 20 dB leaves a clear margin.
+        private const val DETECTION_THRESHOLD_DB = 20.0
         private const val BEACON_DURATION_THRESHOLD_MS = 5_000L // Must persist for 5 seconds (true beacons are persistent)
         private const val MIN_DETECTIONS_TO_CONFIRM = 5 // Require multiple detections before showing in UI
         private const val ANOMALY_COOLDOWN_MS = 60_000L // 1 minute between alerts
@@ -98,6 +101,8 @@ class UltrasonicDetector(
     // Audio recording - use volatile for thread visibility
     @Volatile private var audioRecord: AudioRecord? = null
     private val audioRecordLock = Any()
+    // Only one scan may own the microphone at a time (periodic loop vs triggerScan)
+    private val scanMutex = kotlinx.coroutines.sync.Mutex()
     @Volatile private var isMonitoring = false
     @Volatile private var detectorJob: Job? = null
     private val detectorScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -117,7 +122,10 @@ class UltrasonicDetector(
     // Detection state - use concurrent collections for thread safety
     private val lastAnomalyTimes = java.util.concurrent.ConcurrentHashMap<UltrasonicAnomalyType, Long>()
     private val activeBeacons = java.util.concurrent.ConcurrentHashMap<Int, BeaconDetection>() // frequency -> detection
-    @Volatile private var noiseFloorDb = -60.0 // Baseline noise level
+    // Noise floor in dBFS, estimated from the median level of the ultrasonic band.
+    // Starts at a placeholder and is seeded from the first analysed frame.
+    @Volatile private var noiseFloorDb = -60.0
+    @Volatile private var noiseFloorSeeded = false
 
     // State flows
     private val _anomalies = MutableStateFlow<List<UltrasonicAnomaly>>(emptyList())
@@ -155,7 +163,9 @@ class UltrasonicDetector(
         var environmentalContext: EnvironmentalContext = EnvironmentalContext.UNKNOWN,
         // Cross-location tracking (same beacon at multiple user locations = suspicious)
         var seenAtHomeLocation: Boolean = false,
-        var seenAtOtherLocations: Int = 0
+        var seenAtOtherLocations: Int = 0,
+        // True once an anomaly has been emitted for this beacon
+        var anomalyReported: Boolean = false
     )
 
     data class LocationEntry(
@@ -553,7 +563,16 @@ class UltrasonicDetector(
      */
     private suspend fun performScan() {
         if (!hasPermission()) return
+        // A scan is already running; skip rather than fight over the microphone
+        if (!scanMutex.tryLock()) return
+        try {
+            performScanLocked()
+        } finally {
+            scanMutex.unlock()
+        }
+    }
 
+    private suspend fun performScanLocked() {
         withContext(Dispatchers.IO) {
             // Create secure encrypted buffer for audio samples
             var secureBuffer: SecureAudioBuffer? = null
@@ -574,16 +593,18 @@ class UltrasonicDetector(
                 secureBuffer = SecureAudioBuffer(FFT_SIZE, SAMPLE_RATE)
 
                 @Suppress("MissingPermission")
-                audioRecord = AudioRecord(
+                val recorder = AudioRecord(
                     MediaRecorder.AudioSource.MIC,
                     SAMPLE_RATE,
                     CHANNEL_CONFIG,
                     AUDIO_FORMAT,
                     bufferSize
                 )
+                synchronized(audioRecordLock) { audioRecord = recorder }
 
-                if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
+                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
                     Log.e(TAG, "AudioRecord failed to initialize")
+                    releaseAudioRecord()
                     consecutiveFailures++
                     errorCallback?.onError(
                         DetectorHealthStatus.DETECTOR_ULTRASONIC,
@@ -593,40 +614,54 @@ class UltrasonicDetector(
                     return@withContext
                 }
 
-                audioRecord?.startRecording()
+                recorder.startRecording()
 
                 // Temporary buffer for reading - will be cleared after each read
                 val tempBuffer = ShortArray(FFT_SIZE)
                 val detectedFrequencies = mutableMapOf<Int, MutableList<Double>>()
+                // Measured peak frequency per 100Hz bucket, for frequency stability analysis
+                val detectedPeakFrequencies = mutableMapOf<Int, MutableList<Int>>()
                 val scanStartTime = System.currentTimeMillis()
 
                 // Collect samples for scan duration
                 while (System.currentTimeMillis() - scanStartTime < scanDurationMs && isMonitoring) {
-                    val readCount = audioRecord?.read(tempBuffer, 0, FFT_SIZE) ?: 0
+                    val readCount = recorder.read(tempBuffer, 0, FFT_SIZE)
 
                     if (readCount > 0) {
                         // Write to secure encrypted buffer
                         secureBuffer.write(tempBuffer, readCount)
 
                         // Analyze within secure context - data decrypted only during analysis
-                        val frequencyBins = secureBuffer.analyze { samples ->
-                            analyzeFrequencies(samples, samples.size)
+                        val spectrum = secureBuffer.analyze { samples ->
+                            UltrasonicSpectrum.analyze(
+                                samples = samples,
+                                count = samples.size,
+                                sampleRate = SAMPLE_RATE,
+                                lowHz = ULTRASONIC_LOW,
+                                highHz = minOf(ULTRASONIC_HIGH, NYQUIST_LIMIT)
+                            )
                         }
 
-                        // Check for ultrasonic content
-                        for (bin in frequencyBins) {
-                            if (bin.isUltrasonic && (bin.amplitudeDb - noiseFloorDb) > DETECTION_THRESHOLD_DB) {
-                                val freqKey = (bin.frequency / 100) * 100 // Round to nearest 100Hz
-                                detectedFrequencies.getOrPut(freqKey) { mutableListOf() }
-                                    .add(bin.amplitudeDb)
+                        // Update noise floor estimate from the median level of the ultrasonic
+                        // band. The median ignores the few bins a beacon tone occupies, so the
+                        // floor tracks the room, not the signal. Seed it from the first frame.
+                        spectrum.medianDb?.let { median ->
+                            noiseFloorDb = if (!noiseFloorSeeded) {
+                                noiseFloorSeeded = true
+                                median
+                            } else {
+                                noiseFloorDb * 0.9 + median * 0.1
                             }
                         }
 
-                        // Update noise floor estimate (using lower frequencies as reference)
-                        val lowFreqBins = frequencyBins.filter { it.frequency in 1000..5000 }
-                        if (lowFreqBins.isNotEmpty()) {
-                            val avgLowFreq = lowFreqBins.map { it.amplitudeDb }.average()
-                            noiseFloorDb = noiseFloorDb * 0.95 + avgLowFreq * 0.05 // Slow adaptation
+                        // Check for ultrasonic content
+                        for (peak in spectrum.peaks) {
+                            if ((peak.amplitudeDb - noiseFloorDb) > DETECTION_THRESHOLD_DB) {
+                                detectedFrequencies.getOrPut(peak.bucketHz) { mutableListOf() }
+                                    .add(peak.amplitudeDb)
+                                detectedPeakFrequencies.getOrPut(peak.bucketHz) { mutableListOf() }
+                                    .add(peak.peakFrequencyHz)
+                            }
                         }
 
                         // Clear secure buffer after each analysis cycle
@@ -642,11 +677,10 @@ class UltrasonicDetector(
                 // Final secure clear of temp buffer
                 SecureMemory.clear(tempBuffer)
 
-                audioRecord?.stop()
                 releaseAudioRecord()
 
                 // Analyze detected frequencies
-                processDetectedFrequencies(detectedFrequencies)
+                processDetectedFrequencies(detectedFrequencies, detectedPeakFrequencies)
 
                 // Update status
                 updateStatus(detectedFrequencies)
@@ -661,6 +695,9 @@ class UltrasonicDetector(
                 consecutiveFailures = 0
                 errorCallback?.onScanSuccess(DetectorHealthStatus.DETECTOR_ULTRASONIC)
 
+            } catch (e: CancellationException) {
+                // Monitoring was stopped mid-scan: not a failure
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Error during ultrasonic scan", e)
                 consecutiveFailures++
@@ -669,8 +706,9 @@ class UltrasonicDetector(
                     "Scan error: ${e.message ?: "Unknown error"} (attempt $consecutiveFailures)",
                     recoverable = consecutiveFailures < maxConsecutiveFailures
                 )
-                releaseAudioRecord()
             } finally {
+                // Always give the microphone back, whatever path we leave by
+                releaseAudioRecord()
                 // CRITICAL: Always destroy secure buffer to wipe encryption keys
                 secureBuffer?.destroy()
             }
@@ -678,59 +716,41 @@ class UltrasonicDetector(
     }
 
     /**
-     * Simple DFT-based frequency analysis for ultrasonic range
-     * (A full FFT library would be better but this works for our purposes)
+     * Frequency analysis for the ultrasonic range.
+     * Returns the strongest level (dBFS) per 100Hz bucket; see [UltrasonicSpectrum].
      */
+    @Suppress("unused")
     private fun analyzeFrequencies(samples: ShortArray, count: Int): List<FrequencyBin> {
-        val results = mutableListOf<FrequencyBin>()
-
-        // Focus on ultrasonic frequencies only (save computation)
-        val targetFrequencies = (ULTRASONIC_LOW..minOf(ULTRASONIC_HIGH, NYQUIST_LIMIT) step 100).toList()
-
-        for (targetFreq in targetFrequencies) {
-            // Goertzel algorithm for single frequency detection (more efficient than full FFT)
-            val amplitude = goertzel(samples, count, targetFreq)
-            val amplitudeDb = 20 * log10(amplitude + 1e-10)
-
-            results.add(
-                FrequencyBin(
-                    frequency = targetFreq,
-                    amplitudeDb = amplitudeDb,
-                    isUltrasonic = targetFreq >= ULTRASONIC_LOW
-                )
+        return UltrasonicSpectrum.analyze(
+            samples = samples,
+            count = count,
+            sampleRate = SAMPLE_RATE,
+            lowHz = ULTRASONIC_LOW,
+            highHz = minOf(ULTRASONIC_HIGH, NYQUIST_LIMIT)
+        ).peaks.map {
+            FrequencyBin(
+                frequency = it.bucketHz,
+                amplitudeDb = it.amplitudeDb,
+                isUltrasonic = it.bucketHz >= ULTRASONIC_LOW
             )
         }
-
-        return results
     }
 
-    /**
-     * Goertzel algorithm - efficient single-frequency detection
-     */
-    private fun goertzel(samples: ShortArray, count: Int, targetFreq: Int): Double {
-        val normalizedFreq = targetFreq.toDouble() / SAMPLE_RATE
-        val coeff = 2 * kotlin.math.cos(2 * Math.PI * normalizedFreq)
-
-        var s0: Double
-        var s1 = 0.0
-        var s2 = 0.0
-
-        for (i in 0 until minOf(count, samples.size)) {
-            s0 = samples[i] / 32768.0 + coeff * s1 - s2
-            s2 = s1
-            s1 = s0
-        }
-
-        // Calculate magnitude
-        val power = s1 * s1 + s2 * s2 - s1 * s2 * coeff
-        return sqrt(abs(power))
-    }
-
-    private fun processDetectedFrequencies(frequencies: Map<Int, MutableList<Double>>) {
+    private fun processDetectedFrequencies(
+        frequencies: Map<Int, MutableList<Double>>,
+        peakFrequencies: Map<Int, List<Int>> = emptyMap()
+    ) {
         val now = System.currentTimeMillis()
 
         for ((freq, amplitudes) in frequencies) {
             if (amplitudes.size < 3) continue // Need consistent detection
+
+            // Measured tone frequency this scan (median of per-frame peaks); falls back to the bucket
+            val measuredFreq = peakFrequencies[freq]
+                ?.takeIf { it.isNotEmpty() }
+                ?.sorted()
+                ?.let { it[it.size / 2] }
+                ?: freq
 
             val avgAmplitude = amplitudes.average()
             val peakAmplitude = amplitudes.maxOrNull() ?: avgAmplitude
@@ -778,7 +798,7 @@ class UltrasonicDetector(
                     existing.amplitudeHistory.removeAt(0)
                 }
                 // Track frequency history for stability analysis (true beacons are stable +/-10Hz)
-                existing.frequencyHistory.add(freq)
+                existing.frequencyHistory.add(measuredFreq)
                 if (existing.frequencyHistory.size > 30) {
                     existing.frequencyHistory.removeAt(0)
                 }
@@ -792,13 +812,16 @@ class UltrasonicDetector(
                     }
                 }
                 beacon = existing
-                // Report anomaly when detection count reaches threshold (only once)
-                shouldReportAnomaly = existing.detectionCount == MIN_DETECTIONS_TO_CONFIRM
+                // Evaluate once the beacon is confirmed, and keep evaluating until it has
+                // actually been reported: the gates or the per-type cooldown may reject the
+                // first attempt, and a persistent beacon must not be dropped for good.
+                shouldReportAnomaly = !existing.anomalyReported &&
+                    existing.detectionCount >= MIN_DETECTIONS_TO_CONFIRM
             } else {
                 // New beacon detected - create but don't report anomaly yet (wait for persistence)
                 val initialAmplitudeHistory = mutableListOf(avgAmplitude)
                 val initialLocationHistory = mutableListOf<LocationEntry>()
-                val initialFrequencyHistory = mutableListOf(freq)
+                val initialFrequencyHistory = mutableListOf(measuredFreq)
                 currentLatitude?.let { lat ->
                     currentLongitude?.let { lon ->
                         initialLocationHistory.add(LocationEntry(now, lat, lon))
@@ -833,6 +856,8 @@ class UltrasonicDetector(
 
             // Report anomaly only after the beacon has been detected multiple times
             if (shouldReportAnomaly) {
+                // Timeline notes for suppressed beacons are only written on the first evaluation
+                val isFirstEvaluation = beacon.detectionCount == MIN_DETECTIONS_TO_CONFIRM
                 val analysis = buildBeaconAnalysis(beacon)
                 val detectionDuration = beacon.lastDetected - beacon.firstDetected
 
@@ -866,7 +891,7 @@ class UltrasonicDetector(
                 if (!hasSufficientDuration) {
                     // Too short duration - likely transient noise
                     Log.d(TAG, "Suppressing beacon ${freq}Hz - insufficient duration (${detectionDuration}ms < ${MIN_PERSISTENCE_FOR_ALERT_MS}ms)")
-                    addTimelineEvent(
+                    if (isFirstEvaluation) addTimelineEvent(
                         type = UltrasonicEventType.BEACON_DETECTED,
                         title = "Transient signal: ${freq}Hz",
                         description = "Brief detection (${detectionDuration/1000}s) - monitoring for persistence",
@@ -876,7 +901,7 @@ class UltrasonicDetector(
                 } else if (!meetsTrackingThreshold) {
                     // Below 40% tracking likelihood - INFO only, no anomaly record
                     Log.d(TAG, "Suppressing beacon ${freq}Hz - tracking likelihood too low (${analysis.trackingLikelihood}% < $TRACKING_LIKELIHOOD_LOW%)")
-                    addTimelineEvent(
+                    if (isFirstEvaluation) addTimelineEvent(
                         type = UltrasonicEventType.BEACON_DETECTED,
                         title = "Low-confidence signal: ${freq}Hz",
                         description = "Tracking likelihood ${String.format("%.0f", analysis.trackingLikelihood)}% - likely environmental noise",
@@ -886,7 +911,7 @@ class UltrasonicDetector(
                 } else if (isLikelyFalsePositive) {
                     // High false positive likelihood
                     Log.d(TAG, "Suppressing beacon ${freq}Hz - FP likelihood ${analysis.falsePositiveLikelihood}%")
-                    addTimelineEvent(
+                    if (isFirstEvaluation) addTimelineEvent(
                         type = UltrasonicEventType.BEACON_DETECTED,
                         title = "Possible noise: ${freq}Hz",
                         description = buildFalsePositiveDescription(analysis),
@@ -921,23 +946,28 @@ class UltrasonicDetector(
                         else -> ThreatLevel.LOW
                     }
 
-                    addTimelineEvent(
-                        type = UltrasonicEventType.BEACON_DETECTED,
-                        title = "Confirmed: ${analysis.probableSourceDescription}",
-                        description = "${analysis.whatItDoes}. ${analysis.recommendedAction}",
-                        frequency = freq,
-                        threatLevel = timelineThreatLevel
-                    )
-
-                    reportAnomaly(
+                    val reported = reportAnomaly(
                         type = anomalyType,
                         description = buildEnrichedDescription(analysis, freq),
                         technicalDetails = buildBeaconTechnicalDetails(analysis),
                         frequency = freq,
                         amplitudeDb = peakAmplitude,
                         confidence = confidence,
-                        contributingFactors = buildBeaconContributingFactors(analysis)
+                        contributingFactors = buildBeaconContributingFactors(analysis),
+                        analysis = analysis
                     )
+
+                    // If the per-type cooldown swallowed it, try again on the next scan
+                    if (reported) {
+                        beacon.anomalyReported = true
+                        addTimelineEvent(
+                            type = UltrasonicEventType.BEACON_DETECTED,
+                            title = "Confirmed: ${analysis.probableSourceDescription}",
+                            description = "${analysis.whatItDoes}. ${analysis.recommendedAction}",
+                            frequency = freq,
+                            threatLevel = timelineThreatLevel
+                        )
+                    }
                 }
             }
         }
@@ -998,12 +1028,12 @@ class UltrasonicDetector(
         confidence: AnomalyConfidence,
         contributingFactors: List<String>,
         analysis: BeaconAnalysis? = null
-    ) {
+    ): Boolean {
         val now = System.currentTimeMillis()
         val lastTime = lastAnomalyTimes[type] ?: 0
 
         if (now - lastTime < ANOMALY_COOLDOWN_MS) {
-            return
+            return false
         }
         lastAnomalyTimes[type] = now
 
@@ -1041,6 +1071,7 @@ class UltrasonicDetector(
         )
 
         Log.w(TAG, "ULTRASONIC ANOMALY [${confidence.displayName}]: ${type.displayName} - $description")
+        return true
     }
 
     private fun addTimelineEvent(
@@ -1737,10 +1768,18 @@ class UltrasonicDetector(
                 dbSignature.manufacturer.contains("Signal360", ignoreCase = true) -> KnownBeaconType.SIGNAL360
                 dbSignature.manufacturer.contains("LISNR", ignoreCase = true) -> KnownBeaconType.LISNR
                 dbSignature.manufacturer.contains("Shopkick", ignoreCase = true) -> KnownBeaconType.SHOPKICK
+                dbSignature.manufacturer.contains("Zapr", ignoreCase = true) -> KnownBeaconType.ZAPR
+                dbSignature.manufacturer.contains("TVision", ignoreCase = true) -> KnownBeaconType.TVISION
+                dbSignature.manufacturer.contains("Samba", ignoreCase = true) -> KnownBeaconType.SAMBA_TV
+                dbSignature.manufacturer.contains("Inscape", ignoreCase = true) -> KnownBeaconType.SAMBA_TV
                 else -> KnownBeaconType.UNKNOWN
             }
 
-            return beaconType to confidence.coerceIn(0f, 100f)
+            // Manufacturers with no KnownBeaconType fall through to the frequency table
+            // below instead of being reported as an unknown source.
+            if (beaconType != KnownBeaconType.UNKNOWN) {
+                return beaconType to confidence.coerceIn(0f, 100f)
+            }
         }
 
         // Fallback to frequency-based matching with enhanced beacon database

@@ -35,7 +35,15 @@ class ServiceRestartReceiver : BroadcastReceiver() {
         private const val PREFS_NAME = "service_watchdog"
         private const val KEY_LAST_HEARTBEAT = "last_heartbeat"
         private const val KEY_RESTART_ATTEMPTS = "restart_attempts"
+        private const val KEY_LAST_RESTART_ATTEMPT = "last_restart_attempt"
         private const val MAX_RESTART_ATTEMPTS = 10
+        // After this long without a restart attempt the attempt budget is refilled. Without it,
+        // ten failed starts (e.g. background-start restrictions while the screen was off) made
+        // the watchdog give up permanently until the user reopened the app.
+        private const val RESTART_ATTEMPTS_RESET_MS = 30 * 60 * 1000L
+        private const val REQUEST_CODE_RESTART = 0
+        private const val REQUEST_CODE_WATCHDOG = 1
+        private const val REQUEST_CODE_HEARTBEAT = 2
         
         /**
          * Schedule a service restart using AlarmManager
@@ -132,21 +140,35 @@ class ServiceRestartReceiver : BroadcastReceiver() {
          * Cancel the watchdog alarm
          */
         fun cancelWatchdog(context: Context) {
-            Log.d(TAG, "Canceling watchdog alarm")
+            Log.d(TAG, "Canceling watchdog, heartbeat and restart alarms")
 
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val intent = Intent(context, ServiceRestartReceiver::class.java).apply {
-                action = ACTION_RESTART
-            }
 
-            val pendingIntent = PendingIntent.getBroadcast(
-                context,
-                1,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            // All three alarms must go: the repeating watchdog (1), the self-rescheduling
+            // heartbeat (2) and any pending one-shot restart (0). Previously only the watchdog
+            // was cancelled, so the heartbeat kept firing every minute after a stop.
+            val alarms = listOf(
+                REQUEST_CODE_RESTART to ACTION_RESTART,
+                REQUEST_CODE_WATCHDOG to ACTION_RESTART,
+                REQUEST_CODE_HEARTBEAT to ACTION_HEARTBEAT
             )
-
-            alarmManager.cancel(pendingIntent)
+            for ((requestCode, alarmAction) in alarms) {
+                try {
+                    val intent = Intent(context, ServiceRestartReceiver::class.java).apply {
+                        action = alarmAction
+                    }
+                    val pendingIntent = PendingIntent.getBroadcast(
+                        context,
+                        requestCode,
+                        intent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    alarmManager.cancel(pendingIntent)
+                    pendingIntent.cancel()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to cancel alarm $requestCode", e)
+                }
+            }
 
             // Also cancel JobScheduler backup
             cancelJobSchedulerBackup(context)
@@ -171,7 +193,15 @@ class ServiceRestartReceiver : BroadcastReceiver() {
             val triggerTime = SystemClock.elapsedRealtime() + HEARTBEAT_INTERVAL_MS
 
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+                    // Exact alarms need SCHEDULE_EXACT_ALARM on Android 12+; without it the
+                    // exact call throws and the heartbeat chain silently ended.
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerTime,
+                        pendingIntent
+                    )
+                } else {
                     alarmManager.setExactAndAllowWhileIdle(
                         AlarmManager.ELAPSED_REALTIME_WAKEUP,
                         triggerTime,
@@ -198,7 +228,7 @@ class ServiceRestartReceiver : BroadcastReceiver() {
         /**
          * Check if service has gone silent (no heartbeat)
          */
-        private fun isServiceSilent(context: Context): Boolean {
+        internal fun isServiceSilent(context: Context): Boolean {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val lastHeartbeat = prefs.getLong(KEY_LAST_HEARTBEAT, 0)
             val silentDuration = System.currentTimeMillis() - lastHeartbeat
@@ -256,8 +286,19 @@ class ServiceRestartReceiver : BroadcastReceiver() {
          */
         private fun incrementRestartAttempts(context: Context): Int {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val attempts = prefs.getInt(KEY_RESTART_ATTEMPTS, 0) + 1
-            prefs.edit().putInt(KEY_RESTART_ATTEMPTS, attempts).apply()
+            val now = System.currentTimeMillis()
+            val lastAttempt = prefs.getLong(KEY_LAST_RESTART_ATTEMPT, 0L)
+            // Refill the budget after a quiet period (also handles wall-clock jumps backwards)
+            val previous = if (now - lastAttempt > RESTART_ATTEMPTS_RESET_MS || now < lastAttempt) {
+                0
+            } else {
+                prefs.getInt(KEY_RESTART_ATTEMPTS, 0)
+            }
+            val attempts = previous + 1
+            prefs.edit()
+                .putInt(KEY_RESTART_ATTEMPTS, attempts)
+                .putLong(KEY_LAST_RESTART_ATTEMPT, now)
+                .apply()
             return attempts
         }
     }
@@ -296,7 +337,7 @@ class ServiceRestartReceiver : BroadcastReceiver() {
             }
             else -> {
                 // Unknown action, try to restart
-                if (!ScanningService.isScanning.value) {
+                if (!ScanningService.isScanning.value || isServiceSilent(context)) {
                     startScanningService(context)
                 }
             }

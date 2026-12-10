@@ -201,7 +201,7 @@ class ExportDetectionsUseCase @Inject constructor(
                 d.detectionMethod.name,
                 d.rssi,
                 d.signalStrength.name,
-                d.macAddress ?: "",
+                escapeCsv(d.macAddress ?: ""),
                 escapeCsv(d.ssid ?: ""),
                 escapeCsv(d.deviceName ?: ""),
                 escapeCsv(d.manufacturer ?: ""),
@@ -216,14 +216,20 @@ class ExportDetectionsUseCase @Inject constructor(
         return sb.toString()
     }
 
+    private val CSV_FORMULA_TRIGGERS = charArrayOf('=', '+', '-', '@', '\t', '\r')
+
     /**
      * Escape value for CSV format.
      * Always quote the value to ensure consistent parsing across different CSV readers.
      */
     private fun escapeCsv(value: String): String {
+        // SSIDs and BLE names are chosen by whoever runs the device. A value starting with
+        // = + - @ (or tab / CR) is executed as a formula by Excel, LibreOffice and Sheets,
+        // so neutralise it with a leading apostrophe (OWASP CSV injection guidance).
+        val neutralised = if (value.isNotEmpty() && value[0] in CSV_FORMULA_TRIGGERS) "'$value" else value
         // Always quote values for consistent CSV parsing
         // Escape any existing quotes by doubling them
-        return "\"${value.replace("\"", "\"\"")}\""
+        return "\"${neutralised.replace("\"", "\"\"")}\""
     }
 
     private fun buildKml(detections: List<Detection>): String {
@@ -292,8 +298,10 @@ class ExportDetectionsUseCase @Inject constructor(
      * CDATA sections end with "]]>" so we need to handle this sequence.
      */
     private fun escapeCdata(value: String): String {
-        // CDATA sections cannot contain "]]>" - split it if present
-        return value.replace("]]>", "]]]]><![CDATA[>")
+        // The description is rendered as HTML by KML viewers, so device-supplied text must
+        // be HTML-escaped or an SSID like <img src=http://...> becomes live markup that
+        // phones home when the export is opened. Escaping '>' also removes any "]]>".
+        return escapeXml(value)
     }
 
     private fun toIso8601(timestamp: Long): String {

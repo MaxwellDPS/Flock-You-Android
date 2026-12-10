@@ -25,7 +25,7 @@ import javax.inject.Inject
  * a nuke when forensic extraction tools are detected.
  *
  * Detects:
- * - USB device attachment (potential Cellebrite/GrayKey connection)
+ * - Connection to a USB host with a data function active (potential Cellebrite/GrayKey)
  * - USB accessory attachment
  * - ADB debugging enabled while USB connected
  * - USB data transfer mode (vs charge-only)
@@ -35,6 +35,16 @@ class UsbWatchdogReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "UsbWatchdogReceiver"
+
+        /** Explicit in-app request to re-check the USB state (sent by [NukeTriggerMonitor]). */
+        const val ACTION_CHECK_USB = "com.flockyou.nuke.CHECK_USB"
+
+        // Sticky system broadcast describing the device-side (gadget) USB state
+        private const val ACTION_USB_STATE = "android.hardware.usb.action.USB_STATE"
+        private const val USB_CONNECTED = "connected"
+        private const val USB_CONFIGURED = "configured"
+        private const val USB_DATA_UNLOCKED = "unlocked"
+        private val USB_DATA_FUNCTIONS = listOf("mtp", "ptp", "rndis", "midi", "accessory", "ncm", "uvc")
     }
 
     @Inject
@@ -47,7 +57,7 @@ class UsbWatchdogReceiver : BroadcastReceiver() {
         Log.d(TAG, "Received: ${intent.action}")
 
         when (intent.action) {
-            UsbManager.ACTION_USB_DEVICE_ATTACHED,
+            ACTION_CHECK_USB,
             UsbManager.ACTION_USB_ACCESSORY_ATTACHED,
             Intent.ACTION_POWER_CONNECTED -> {
                 // Use goAsync() to allow async work in BroadcastReceiver
@@ -76,7 +86,8 @@ class UsbWatchdogReceiver : BroadcastReceiver() {
 
         val shouldTrigger = when {
             // Check for ADB debugging
-            settings.usbTriggerOnAdbConnection && isAdbEnabled(context) && isUsbConnected(context) -> {
+            settings.usbTriggerOnAdbConnection && isAdbEnabled(context) &&
+                (isUsbConnected(context) || isConnectedToUsbHost(context)) -> {
                 Log.w(TAG, "ADB debugging detected while USB connected!")
                 true
             }
@@ -119,25 +130,49 @@ class UsbWatchdogReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun isUsbDataMode(context: Context): Boolean {
-        // Check if USB is in data transfer mode vs charge-only
-        // This is a heuristic - actual implementation depends on device
+    /**
+     * Current device-side USB state, from the sticky USB_STATE broadcast.
+     */
+    private fun usbState(context: Context): Intent? {
         return try {
-            val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager
-            if (usbManager != null) {
-                // Check for attached devices (forensic tools)
-                val deviceList = usbManager.deviceList
-                if (deviceList.isNotEmpty()) {
-                    Log.d(TAG, "USB devices detected: ${deviceList.size}")
-                    return true
-                }
+            context.registerReceiver(null, android.content.IntentFilter(ACTION_USB_STATE))
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read USB state", e)
+            null
+        }
+    }
 
-                // Check for accessories
-                val accessoryList = usbManager.accessoryList
-                if (accessoryList != null && accessoryList.isNotEmpty()) {
-                    Log.d(TAG, "USB accessories detected: ${accessoryList.size}")
+    /** True when a USB host (computer, extraction box) has enumerated this device. */
+    private fun isConnectedToUsbHost(context: Context): Boolean {
+        return usbState(context)?.getBooleanExtra(USB_CONNECTED, false) == true
+    }
+
+    private fun isUsbDataMode(context: Context): Boolean {
+        // Data transfer mode vs charge-only.
+        //
+        // A forensic tool is a USB *host* and this device is the peripheral, so the state
+        // to look at is the gadget state. UsbManager.deviceList is the opposite direction:
+        // it lists peripherals plugged into this phone (e.g. a Flipper Zero or a USB
+        // stick), and must not cause a wipe.
+        return try {
+            val state = usbState(context)
+            if (state != null &&
+                state.getBooleanExtra(USB_CONNECTED, false) &&
+                state.getBooleanExtra(USB_CONFIGURED, false)
+            ) {
+                val dataFunctionActive = USB_DATA_FUNCTIONS.any { state.getBooleanExtra(it, false) }
+                if (dataFunctionActive || state.getBooleanExtra(USB_DATA_UNLOCKED, false)) {
+                    Log.d(TAG, "USB data function active")
                     return true
                 }
+            }
+
+            // Accessory mode: the other side is the host
+            val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager
+            val accessoryList = usbManager?.accessoryList
+            if (accessoryList != null && accessoryList.isNotEmpty()) {
+                Log.d(TAG, "USB accessories detected: ${accessoryList.size}")
+                return true
             }
             false
         } catch (e: Exception) {
@@ -154,6 +189,8 @@ class UsbWatchdogReceiver : BroadcastReceiver() {
             NukeWorker.scheduleUsbNuke(context, delaySeconds)
         } else {
             Log.w(TAG, "Executing immediate nuke due to USB trigger")
+            // Persist the request first: the receiver's process may not live long enough
+            NukeWorker.scheduleUsbNuke(context, 0)
             nukeManager.executeNuke(NukeTriggerSource.USB_CONNECTION)
         }
     }

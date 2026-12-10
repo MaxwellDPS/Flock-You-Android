@@ -3,7 +3,6 @@ package com.flockyou.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
 import com.flockyou.BuildConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -11,7 +10,7 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.privacyDataStore: DataStore<Preferences> by preferencesDataStore(name = "privacy_settings")
+private val Context.privacyDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "privacy_settings")
 
 /**
  * Data retention period options for detection history

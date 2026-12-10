@@ -551,6 +551,8 @@ class GeminiNanoClient @Inject constructor(
                 processingTimeMs = System.currentTimeMillis() - startTime,
                 modelUsed = "gemini-nano"
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error during Gemini Nano inference", e)
 
@@ -652,6 +654,8 @@ class GeminiNanoClient @Inject constructor(
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Response generation timed out")
             null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error generating response: ${e.message}", e)
             null

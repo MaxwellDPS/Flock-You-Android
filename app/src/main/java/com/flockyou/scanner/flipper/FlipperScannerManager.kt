@@ -29,6 +29,9 @@ class FlipperScannerManager @Inject constructor(
 ) {
     companion object {
         private const val TAG = "FlipperScannerManager"
+
+        // How long to let an in-progress reconnect (incl. FAP launch) settle
+        private const val RECONNECT_SETTLE_TIMEOUT_MS = 45_000L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -294,6 +297,8 @@ class FlipperScannerManager @Inject constructor(
      */
     fun connectBluetooth(deviceAddress: String, deviceName: String = "Flipper") {
         initialize()
+        // A manual connect supersedes any reconnect loop still running
+        cancelAutoReconnect()
         lastConnectedAddress = deviceAddress
         lastConnectedName = deviceName
         lastConnectionType = FlipperClient.ConnectionType.BLUETOOTH
@@ -337,11 +342,12 @@ class FlipperScannerManager @Inject constructor(
         cancelAutoReconnect()
         stopScanning()
         stopRssiMonitoring()
-        flipperClient?.disconnect()
-        // Clear last connected info to prevent auto-reconnect
+        // Clear last connected info BEFORE disconnecting so the DISCONNECTED
+        // state change cannot kick off an auto-reconnect
         lastConnectedAddress = null
         lastConnectedName = null
         lastConnectionType = FlipperClient.ConnectionType.NONE
+        flipperClient?.disconnect()
     }
 
     /**
@@ -396,89 +402,29 @@ class FlipperScannerManager @Inject constructor(
     }
 
     /**
-     * Upload a file to the connected Flipper Zero
-     * Returns true if successful
+     * Upload a file to the connected Flipper Zero.
      *
-     * On failure, sends abort command to clean up partial write state on Flipper.
+     * NOT SUPPORTED: the Flock Bridge FAP does not implement the storage-write
+     * message types (0x30-0x33). Sending them made the Flipper reject each frame and
+     * byte-resync through the raw file contents, which could be misparsed as other
+     * commands (including active-probe TX), while this method reported success.
+     * Until the FAP implements storage writes with per-chunk ACKs, fail fast and
+     * send nothing.
+     *
+     * @return always false
      */
+    @Suppress("UNUSED_PARAMETER")
     suspend fun uploadFile(
         localFile: java.io.File,
         remotePath: String,
         onProgress: (Float) -> Unit = {}
     ): Boolean {
-        if (!isConnected()) return false
-
-        return withContext(Dispatchers.IO) {
-            val client = flipperClient ?: return@withContext false
-            var writeStarted = false
-
-            try {
-                val data = localFile.readBytes()
-                val totalSize = data.size
-
-                if (totalSize == 0) {
-                    Log.w(TAG, "Cannot upload empty file: $remotePath")
-                    return@withContext false
-                }
-
-                // Send storage write command
-                // The Flipper storage protocol requires:
-                // 1. Start write with path
-                // 2. Send chunks
-                // 3. End write
-
-                val startCommand = FlipperProtocol.buildStorageWriteStartCommand(remotePath, totalSize.toLong())
-                if (!client.sendRawCommand(startCommand)) {
-                    Log.e(TAG, "Failed to send write start command")
-                    return@withContext false
-                }
-                writeStarted = true
-
-                // Send data in chunks
-                val chunkSize = 512
-                var offset = 0
-                while (offset < totalSize) {
-                    val remaining = totalSize - offset
-                    val currentChunkSize = minOf(chunkSize, remaining)
-                    val chunk = data.copyOfRange(offset, offset + currentChunkSize)
-
-                    val chunkCommand = FlipperProtocol.buildStorageWriteDataCommand(chunk)
-                    if (!client.sendRawCommand(chunkCommand)) {
-                        throw java.io.IOException("Failed to send data chunk at offset $offset")
-                    }
-
-                    offset += currentChunkSize
-                    onProgress(offset.toFloat() / totalSize)
-
-                    // Small delay to not overwhelm the connection
-                    delay(10)
-                }
-
-                // Send end command
-                val endCommand = FlipperProtocol.buildStorageWriteEndCommand()
-                if (!client.sendRawCommand(endCommand)) {
-                    throw java.io.IOException("Failed to send write end command")
-                }
-
-                onProgress(1f)
-                Log.i(TAG, "File uploaded successfully: $remotePath")
-                true
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to upload file: $remotePath", e)
-
-                // Send abort command to clean up partial write state on Flipper
-                if (writeStarted) {
-                    try {
-                        val abortCommand = FlipperProtocol.buildStorageWriteAbortCommand()
-                        client.sendRawCommand(abortCommand)
-                        Log.d(TAG, "Sent storage write abort command")
-                    } catch (abortError: Exception) {
-                        Log.w(TAG, "Failed to send abort command", abortError)
-                    }
-                }
-                false
-            }
+        Log.e(TAG, "File upload to Flipper is not supported by the Flock Bridge FAP: $remotePath")
+        _lastError.update {
+            "Upload over the Flock Bridge link is not supported. " +
+                "Install the FAP with qFlipper or copy it to the SD card."
         }
+        return false
     }
 
     /**
@@ -557,7 +503,7 @@ class FlipperScannerManager @Inject constructor(
                     delay(500) // Brief scanning animation
                     _isWifiScanning.value = false
                     updateScanSchedulerStatus()
-                    delay((currentSettings.wifiScanIntervalSeconds * 1000L) - 500)
+                    delay(((currentSettings.wifiScanIntervalSeconds * 1000L) - 500).coerceAtLeast(500L))
                 }
             }
         }
@@ -576,7 +522,7 @@ class FlipperScannerManager @Inject constructor(
                     delay(500) // Brief scanning animation
                     _isSubGhzScanning.value = false
                     updateScanSchedulerStatus()
-                    delay((currentSettings.subGhzScanIntervalSeconds * 1000L) - 500)
+                    delay(((currentSettings.subGhzScanIntervalSeconds * 1000L) - 500).coerceAtLeast(500L))
                 }
             }
         }
@@ -592,7 +538,7 @@ class FlipperScannerManager @Inject constructor(
                     delay(500) // Brief scanning animation
                     _isBleScanning.value = false
                     updateScanSchedulerStatus()
-                    delay((currentSettings.bleScanIntervalSeconds * 1000L) - 500)
+                    delay(((currentSettings.bleScanIntervalSeconds * 1000L) - 500).coerceAtLeast(500L))
                 }
             }
         }
@@ -623,11 +569,13 @@ class FlipperScannerManager @Inject constructor(
             }
         }
 
-        // Heartbeat loop
+        // Heartbeat loop. Cancel any previous one first: pauseScanning() leaves the
+        // heartbeat running, so resume/restart must not stack a second sender.
+        heartbeatJob?.cancel()
         heartbeatJob = scope.launch {
-            while (_isRunning.value) {
+            while (isActive && _isRunning.value) {
                 flipperClient?.sendHeartbeat()
-                delay(currentSettings.heartbeatIntervalSeconds * 1000L)
+                delay((currentSettings.heartbeatIntervalSeconds * 1000L).coerceAtLeast(1000L))
             }
         }
 
@@ -640,10 +588,14 @@ class FlipperScannerManager @Inject constructor(
         subGhzScanJob?.cancel()
         bleScanJob?.cancel()
         heartbeatJob?.cancel()
+        nfcScanJob?.cancel()
+        irScanJob?.cancel()
         wifiScanJob = null
         subGhzScanJob = null
         bleScanJob = null
         heartbeatJob = null
+        nfcScanJob = null
+        irScanJob = null
 
         // Update scheduler status after canceling loops
         updateScanSchedulerStatus()
@@ -1027,11 +979,14 @@ class FlipperScannerManager @Inject constructor(
 
                 Log.i(TAG, "Auto-reconnect attempt $attemptNumber/$maxAttempts")
 
-                // Attempt reconnection based on last connection type
+                // Attempt reconnection based on last connection type.
+                // Bluetooth attempts are awaited: connect() can take 15-30s (longer when
+                // it has to launch the FAP), and starting another attempt before it
+                // finishes would close the in-flight GATT.
                 when (lastConnectionType) {
                     FlipperClient.ConnectionType.BLUETOOTH -> {
                         lastConnectedAddress?.let { address ->
-                            flipperClient?.connectBluetooth(address)
+                            flipperClient?.connectBluetoothAndAwait(address)
                         }
                     }
                     FlipperClient.ConnectionType.USB -> {
@@ -1041,13 +996,28 @@ class FlipperScannerManager @Inject constructor(
                         // Try USB first, then Bluetooth
                         if (flipperClient?.connectUsb() != true) {
                             lastConnectedAddress?.let { address ->
-                                flipperClient?.connectBluetooth(address)
+                                flipperClient?.connectBluetoothAndAwait(address)
                             }
                         }
                     }
                 }
 
-                // Wait and check if connected
+                // If the attempt is still progressing (e.g. FAP launch + reconnect),
+                // let it settle before deciding it failed
+                withTimeoutOrNull(RECONNECT_SETTLE_TIMEOUT_MS) {
+                    _connectionState.first {
+                        it == FlipperConnectionState.READY ||
+                            it == FlipperConnectionState.ERROR ||
+                            it == FlipperConnectionState.DISCONNECTED
+                    }
+                }
+
+                if (_connectionState.value == FlipperConnectionState.READY) {
+                    Log.i(TAG, "Auto-reconnect successful on attempt $attemptNumber")
+                    break
+                }
+
+                // Back off before the next attempt
                 delay(delayMs)
 
                 if (_connectionState.value == FlipperConnectionState.READY) {
@@ -1089,27 +1059,29 @@ class FlipperScannerManager @Inject constructor(
 
     // ========== Bluetooth Device Scanning ==========
 
+    // Separate client used only for device discovery (never connected)
     private var bleClient: FlipperBluetoothClient? = null
+    private var deviceScanCollectJob: Job? = null
 
     /**
      * Start scanning for Flipper devices via Bluetooth.
      */
     fun startDeviceScan() {
-        if (bleClient == null) {
-            bleClient = FlipperBluetoothClient(context)
-        }
+        val client = bleClient ?: FlipperBluetoothClient(context).also { bleClient = it }
 
-        // Observe discovered devices
-        scope.launch {
-            bleClient?.discoveredDevices?.collect { devices ->
-                _discoveredDevices.value = devices
-            }
-        }
-
-        // Observe scanning state
-        scope.launch {
-            bleClient?.isScanning?.collect { scanning ->
-                _isScanningForDevices.value = scanning
+        // Observe discovery results once, not once per scan
+        if (deviceScanCollectJob?.isActive != true) {
+            deviceScanCollectJob = scope.launch {
+                launch {
+                    client.discoveredDevices.collect { devices ->
+                        _discoveredDevices.value = devices
+                    }
+                }
+                launch {
+                    client.isScanning.collect { scanning ->
+                        _isScanningForDevices.value = scanning
+                    }
+                }
             }
         }
 
@@ -1159,27 +1131,21 @@ class FlipperScannerManager @Inject constructor(
 
     private fun startRssiMonitoring() {
         rssiMonitorJob?.cancel()
+        // Read RSSI from the client that actually holds the connection
+        val client = flipperClient ?: return
         rssiMonitorJob = scope.launch {
-            // Get the BLE client from the FlipperClient if using Bluetooth
-            // For now, we'll monitor via the bleClient we use for scanning
-            if (bleClient == null) {
-                bleClient = FlipperBluetoothClient(context)
-            }
-
-            bleClient?.currentRssi?.collect { rssi ->
+            client.connectionRssi.collect { rssi ->
                 _connectionRssi.value = rssi
             }
         }
-
-        // Start monitoring on the underlying BLE client
-        bleClient?.startRssiMonitoring()
+        client.startRssiMonitoring()
     }
 
     private fun stopRssiMonitoring() {
         rssiMonitorJob?.cancel()
         rssiMonitorJob = null
         _connectionRssi.value = null
-        bleClient?.stopRssiMonitoring()
+        flipperClient?.stopRssiMonitoring()
     }
 
     /**

@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
@@ -167,15 +168,27 @@ interface DetectionDao {
     @Query("UPDATE detections SET isActive = 0 WHERE macAddress = :macAddress")
     suspend fun markInactive(macAddress: String)
     
+    @Query("UPDATE detections SET isActive = 0 WHERE id = :id")
+    suspend fun markInactiveById(id: String)
+
     @Query("UPDATE detections SET isActive = 0 WHERE lastSeenTimestamp < :before")
     suspend fun markOldInactive(before: Long)
     
-    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = :timestamp, rssi = :rssi, latitude = :latitude, longitude = :longitude WHERE macAddress = :macAddress")
+    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = :timestamp, rssi = :rssi, latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude) WHERE macAddress = :macAddress")
     suspend fun updateSeenByMac(macAddress: String, timestamp: Long, rssi: Int, latitude: Double?, longitude: Double?)
     
-    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = :timestamp, rssi = :rssi, latitude = :latitude, longitude = :longitude WHERE ssid = :ssid")
+    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = :timestamp, rssi = :rssi, latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude) WHERE ssid = :ssid")
     suspend fun updateSeenBySsid(ssid: String, timestamp: Long, rssi: Int, latitude: Double?, longitude: Double?)
     
+    /**
+     * Record a re-sighting of one specific row. Used when the match was found by a key
+     * other than the new sighting's own MAC/SSID (e.g. a rotated BLE MAC matched by
+     * service UUID), where updating by the new key would touch zero rows.
+     * COALESCE keeps the stored location when the new sighting has no GPS fix.
+     */
+    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = :timestamp, rssi = :rssi, latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude) WHERE id = :id")
+    suspend fun updateSeenById(id: String, timestamp: Long, rssi: Int, latitude: Double?, longitude: Double?)
+
     @Query("SELECT COUNT(*) FROM detections")
     fun getTotalDetectionCount(): Flow<Int>
     
@@ -197,7 +210,19 @@ interface DetectionDao {
     @Query("SELECT * FROM detections WHERE deviceType = :deviceType AND lastSeenTimestamp > :since ORDER BY lastSeenTimestamp DESC LIMIT 50")
     suspend fun getRecentDetectionsByType(deviceType: String, since: Long): List<Detection>
 
-    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = :timestamp, rssi = :rssi, latitude = :latitude, longitude = :longitude WHERE serviceUuids LIKE '%' || :serviceUuid || '%'")
+    /**
+     * Targeted user-annotation updates. Prefer these over a whole-row @Update from a
+     * Detection snapshot held by the UI: the service process keeps writing seenCount,
+     * lastSeenTimestamp, rssi and FP fields to the same row, and a stale snapshot would
+     * roll those back (and can drop a note saved moments earlier).
+     */
+    @Query("UPDATE detections SET userNote = :note WHERE id = :id")
+    suspend fun updateUserNote(id: String, note: String?)
+
+    @Query("UPDATE detections SET confirmedThreat = :confirmed WHERE id = :id")
+    suspend fun updateConfirmedThreat(id: String, confirmed: Boolean)
+
+    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = :timestamp, rssi = :rssi, latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude) WHERE serviceUuids LIKE '%' || :serviceUuid || '%'")
     suspend fun updateSeenByServiceUuid(serviceUuid: String, timestamp: Long, rssi: Int, latitude: Double?, longitude: Double?)
 
     // Related detections queries
@@ -279,6 +304,10 @@ object DatabaseKeyManager {
     private const val LEGACY_PREFS_KEY_PASSPHRASE = "encrypted_db_passphrase"
     private const val LEGACY_PREFS_KEY_IV = "db_passphrase_iv"
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+    private const val KEY_LOCK_FILE = "db_key.lock"
+    private const val LOST_SUFFIX = "_lost"
+    private const val DECRYPT_ATTEMPTS = 3
+    private const val DECRYPT_RETRY_DELAY_MS = 200L
 
     @Volatile
     private var cachedSecurityLevel: DatabaseSecurityLevel? = null
@@ -360,47 +389,153 @@ object DatabaseKeyManager {
         }
     }
 
+    /** Thrown when the Keystore entry protecting the passphrase no longer exists. */
+    private class DatabaseKeyMissingException(message: String) : IllegalStateException(message)
+
+    private val keyLock = Any()
+
+    /**
+     * Run [block] while holding a lock that is exclusive across threads AND processes.
+     *
+     * The UI process and the `:scanning` process can both reach the database on a cold
+     * start. Without this, each could generate its own passphrase (or Keystore key) and
+     * overwrite the other's, leaving a passphrase that does not match the database.
+     */
+    internal fun <T> withKeyLock(context: Context, block: () -> T): T = synchronized(keyLock) {
+        val lockFile = java.io.File(context.noBackupFilesDir, KEY_LOCK_FILE)
+        java.io.RandomAccessFile(lockFile, "rw").use { raf ->
+            val fileLock = raf.channel.lock()
+            try {
+                block()
+            } finally {
+                try {
+                    fileLock.release()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to release key lock", e)
+                }
+            }
+        }
+    }
+
+    /**
+     * Preferences holding the wrapped passphrase.
+     *
+     * MODE_MULTI_PROCESS is deprecated but is still the only way to make
+     * getSharedPreferences() re-read the file when another process has changed it, which
+     * is what is needed here: under [withKeyLock] the second process must see the
+     * passphrase the first one just committed instead of its own stale (empty) cache.
+     */
+    @Suppress("DEPRECATION")
+    private fun keyPrefs(context: Context): SharedPreferences =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE or Context.MODE_MULTI_PROCESS)
+
     /**
      * Get or create the database passphrase with hardware-backed protection.
      * The passphrase is generated once and stored encrypted using Android Keystore.
+     *
+     * @throws IllegalStateException if the stored passphrase exists but cannot be
+     *         decrypted right now for a reason that may be temporary. The stored
+     *         passphrase is left untouched in that case.
      */
-    fun getOrCreatePassphrase(context: Context): ByteArray {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    fun getOrCreatePassphrase(context: Context): ByteArray =
+        withKeyLock(context) { getOrCreatePassphraseLocked(context) }
+
+    /** Caller must hold [withKeyLock]. */
+    internal fun getOrCreatePassphraseLocked(context: Context): ByteArray {
+        val prefs = keyPrefs(context)
 
         val encryptedPassphrase = prefs.getString(PREFS_KEY_PASSPHRASE, null)
         val ivString = prefs.getString(PREFS_KEY_IV, null)
 
-        return if (encryptedPassphrase != null && ivString != null) {
-            // Decrypt existing passphrase
-            try {
-                decryptPassphrase(
-                    Base64.decode(encryptedPassphrase, Base64.NO_WRAP),
-                    Base64.decode(ivString, Base64.NO_WRAP)
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to decrypt passphrase", e)
-                // Try to migrate from legacy key
-                if (tryMigrateLegacyPassphrase(context, prefs)) {
-                    getOrCreatePassphrase(context) // Retry after migration
-                } else {
-                    Log.w(TAG, "Generating new passphrase - existing encrypted data will be lost")
-                    generateAndStoreNewPassphrase(context, prefs)
-                }
-            }
-        } else {
+        if (encryptedPassphrase == null || ivString == null) {
             // Check for legacy passphrase and migrate
-            if (tryMigrateLegacyPassphrase(context, prefs)) {
-                getOrCreatePassphrase(context) // Retry after migration
+            return if (tryMigrateLegacyPassphrase(context, prefs)) {
+                getOrCreatePassphraseLocked(context) // Retry after migration
             } else {
                 generateAndStoreNewPassphrase(context, prefs)
             }
         }
+
+        // Decrypt existing passphrase. Keystore calls can fail transiently (keystore daemon
+        // busy, StrongBox hiccup), so retry briefly before deciding anything.
+        var lastError: Exception? = null
+        for (attempt in 0 until DECRYPT_ATTEMPTS) {
+            try {
+                return decryptPassphrase(
+                    Base64.decode(encryptedPassphrase, Base64.NO_WRAP),
+                    Base64.decode(ivString, Base64.NO_WRAP)
+                )
+            } catch (e: Exception) {
+                lastError = e
+                Log.e(TAG, "Failed to decrypt passphrase (attempt ${attempt + 1})", e)
+                if (isPermanentKeyLoss(e)) break
+                if (attempt < DECRYPT_ATTEMPTS - 1) {
+                    try {
+                        Thread.sleep(DECRYPT_RETRY_DELAY_MS)
+                    } catch (ie: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                }
+            }
+        }
+        val error = lastError
+
+        // Try to migrate from legacy key
+        if (tryMigrateLegacyPassphrase(context, prefs)) {
+            return getOrCreatePassphraseLocked(context) // Retry after migration
+        }
+
+        if (error == null || !isPermanentKeyLoss(error)) {
+            // Possibly temporary. Generating a new passphrase here would orphan the
+            // existing database for good, so fail this attempt and keep what is stored.
+            throw IllegalStateException("Database passphrase is temporarily unavailable", error)
+        }
+
+        // The wrapping key is gone or the stored blob is undecryptable: the old passphrase
+        // cannot be recovered. Keep the old blob for diagnosis and start a new one.
+        // DatabaseKeyMigration decides what happens to an existing database file (re-key
+        // if it still uses the legacy zero key, otherwise move it aside - never delete).
+        Log.w(TAG, "Stored database passphrase is unrecoverable; generating a new one")
+        prefs.edit()
+            .putString(PREFS_KEY_PASSPHRASE + LOST_SUFFIX, encryptedPassphrase)
+            .putString(PREFS_KEY_IV + LOST_SUFFIX, ivString)
+            .commit()
+        if (error is KeyPermanentlyInvalidatedException || error is java.security.UnrecoverableKeyException) {
+            try {
+                val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
+                keyStore.load(null)
+                keyStore.deleteEntry(KEYSTORE_ALIAS)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not delete invalidated database key", e)
+            }
+        }
+        return generateAndStoreNewPassphrase(context, prefs)
+    }
+
+    /**
+     * True only for failures that cannot fix themselves: the Keystore entry is missing or
+     * permanently invalidated, or the stored blob does not authenticate under the key.
+     */
+    private fun isPermanentKeyLoss(e: Exception): Boolean {
+        var t: Throwable? = e
+        while (t != null) {
+            if (t is DatabaseKeyMissingException ||
+                t is KeyPermanentlyInvalidatedException ||
+                t is java.security.UnrecoverableKeyException ||
+                t is javax.crypto.AEADBadTagException
+            ) return true
+            t = t.cause
+        }
+        return false
     }
 
     private fun generateAndStoreNewPassphrase(
         context: Context,
         prefs: SharedPreferences
     ): ByteArray {
+        // A new passphrase invalidates any earlier "database matches the stored key" check.
+        DatabaseKeyMigration.invalidateVerification(context)
+
         // Generate a random 32-byte passphrase
         val passphrase = ByteArray(32)
         SecureRandom().nextBytes(passphrase)
@@ -423,7 +558,7 @@ object DatabaseKeyManager {
             .putString(PREFS_KEY_PASSPHRASE, Base64.encodeToString(encryptedPassphrase, Base64.NO_WRAP))
             .putString(PREFS_KEY_IV, Base64.encodeToString(iv, Base64.NO_WRAP))
             .putString(PREFS_KEY_SECURITY_LEVEL, securityLevel.name)
-            .apply()
+            .commit() // synchronous: the other process reads this under the key lock
 
         Log.i(TAG, "Generated new database passphrase with security level: $securityLevel")
         return passphrase
@@ -436,7 +571,7 @@ object DatabaseKeyManager {
         val secretKey = if (keyStore.containsAlias(KEYSTORE_ALIAS)) {
             (keyStore.getEntry(KEYSTORE_ALIAS, null) as KeyStore.SecretKeyEntry).secretKey
         } else {
-            throw IllegalStateException("Database key not found")
+            throw DatabaseKeyMissingException("Database key not found")
         }
 
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -584,7 +719,7 @@ object DatabaseKeyManager {
                 .putString(PREFS_KEY_SECURITY_LEVEL, securityLevel.name)
                 .remove(LEGACY_PREFS_KEY_PASSPHRASE)
                 .remove(LEGACY_PREFS_KEY_IV)
-                .apply()
+                .commit()
 
             // Clear passphrase from memory
             passphrase.fill(0)
@@ -624,6 +759,7 @@ abstract class FlockYouDatabase : RoomDatabase() {
 
     companion object {
         private const val TAG = "FlockYouDatabase"
+        private const val DATABASE_NAME = "flockyou_database_encrypted"
 
         @Volatile
         private var INSTANCE: FlockYouDatabase? = null
@@ -756,25 +892,38 @@ abstract class FlockYouDatabase : RoomDatabase() {
 
         fun getDatabase(context: Context): FlockYouDatabase {
             return INSTANCE ?: synchronized(this) {
+                // Re-check inside the lock: another thread may have built it meanwhile.
+                INSTANCE?.let { return@synchronized it }
+
                 // Load SQLCipher native library
                 System.loadLibrary("sqlcipher")
 
-                // Get or create encryption passphrase
-                val passphrase = DatabaseKeyManager.getOrCreatePassphrase(context)
-                val factory = SupportOpenHelperFactory(passphrase)
+                // Get or create the encryption passphrase and make sure the database on
+                // disk is actually keyed with it (see DatabaseKeyMigration for why older
+                // databases are not). Held under a cross-process lock so the UI and
+                // :scanning processes cannot race each other here.
+                val appContext = context.applicationContext
+                val key = DatabaseKeyManager.withKeyLock(appContext) {
+                    val passphrase = DatabaseKeyManager.getOrCreatePassphraseLocked(appContext)
+                    DatabaseKeyMigration.resolveKey(appContext, DATABASE_NAME, passphrase)
+                }
 
-                // Clear passphrase from memory after factory creation
-                // The factory has already copied the passphrase internally
-                java.util.Arrays.fill(passphrase, 0.toByte())
+                // Do NOT zero this array. SupportOpenHelperFactory keeps the reference (it
+                // does not copy), and SQLCipher reads it every time a connection is opened.
+                // Clearing it here is what left earlier databases keyed with zero bytes.
+                val factory = SupportOpenHelperFactory(key)
 
                 Log.d(TAG, "Creating encrypted database")
 
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     FlockYouDatabase::class.java,
-                    "flockyou_database_encrypted"  // New name to avoid conflicts with old unencrypted DB
+                    DATABASE_NAME  // New name to avoid conflicts with old unencrypted DB
                 )
                     .openHelperFactory(factory)
+                    // The UI process and the :scanning process each hold their own Room
+                    // instance. Without this, Flows in one never see the other's writes.
+                    .enableMultiInstanceInvalidation()
                     .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                     .fallbackToDestructiveMigration() // Only as last resort
                     .build()

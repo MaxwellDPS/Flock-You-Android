@@ -161,6 +161,115 @@ class DetectionPatternsTest {
         assertFalse("Should return false for non-Raven device", result)
     }
 
+    @Test
+    fun `isRavenDevice ignores standard SIG services on their own`() {
+        // A BLE thermometer: Device Information + Health Thermometer
+        val thermometer = listOf(
+            UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb"),
+            UUID.fromString("00001809-0000-1000-8000-00805f9b34fb")
+        )
+        assertFalse("Thermometer is not a Raven", DetectionPatterns.isRavenDevice(thermometer))
+
+        // A bike computer: Device Information + Location and Navigation
+        val bikeComputer = listOf(
+            UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb"),
+            UUID.fromString("00001819-0000-1000-8000-00805f9b34fb")
+        )
+        assertFalse("Bike computer is not a Raven", DetectionPatterns.isRavenDevice(bikeComputer))
+    }
+
+    @Test
+    fun `isRavenDevice detects Raven custom services and legacy profile`() {
+        val current = listOf(
+            UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb"),
+            UUID.fromString("00003100-0000-1000-8000-00805f9b34fb")
+        )
+        assertTrue("Custom GPS service + device info is a Raven", DetectionPatterns.isRavenDevice(current))
+
+        val twoCustom = listOf(
+            UUID.fromString("00003200-0000-1000-8000-00805f9b34fb"),
+            UUID.fromString("00003300-0000-1000-8000-00805f9b34fb")
+        )
+        assertTrue("Two custom services is a Raven", DetectionPatterns.isRavenDevice(twoCustom))
+
+        val legacy = listOf(
+            UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb"),
+            UUID.fromString("00001809-0000-1000-8000-00805f9b34fb"),
+            UUID.fromString("00001819-0000-1000-8000-00805f9b34fb")
+        )
+        assertTrue("Legacy 1.1.x profile is a Raven", DetectionPatterns.isRavenDevice(legacy))
+    }
+
+    // ==================== Over-broad Pattern Regression Tests ====================
+
+    @Test
+    fun `tightened BLE name patterns still match intended devices`() {
+        val expected = mapOf(
+            "Body 3" to DeviceType.BODY_CAMERA,
+            "Flex 2" to DeviceType.BODY_CAMERA,
+            "DA-1234" to DeviceType.BODY_CAMERA,
+            "FirstVu HD" to DeviceType.BODY_CAMERA,
+            "Signal Sidearm" to DeviceType.AXON_POLICE_TECH,
+            "Signal" to DeviceType.AXON_POLICE_TECH,
+            "Momentum_FW" to DeviceType.FLIPPER_ZERO,
+            "Unleashed" to DeviceType.FLIPPER_ZERO
+        )
+        expected.forEach { (name, type) ->
+            val result = DetectionPatterns.matchBleNamePattern(name)
+            assertNotNull("Should match BLE name: $name", result)
+            assertEquals("Wrong device type for $name", type, result?.deviceType)
+        }
+    }
+
+    @Test
+    fun `tightened BLE name patterns ignore benign consumer devices`() {
+        listOf(
+            "Body+",                      // Withings scale
+            "Flexispot Desk",
+            "Datalogic Scanner",
+            "Daikin AC",
+            "Dad's iPhone",
+            "SignalRGB",
+            "MOMENTUM 4",                 // Sennheiser headphones
+            "Momentum True Wireless 3"
+        ).forEach { name ->
+            assertNull("Should not match benign BLE name: $name", DetectionPatterns.matchBleNamePattern(name))
+        }
+    }
+
+    @Test
+    fun `tightened SSID patterns still match intended devices`() {
+        val expected = mapOf(
+            "FS_A1B2C3" to DeviceType.FLOCK_SAFETY_CAMERA,
+            "Body3_X1" to DeviceType.BODY_CAMERA,
+            "ASTRO25_Site1" to DeviceType.POLICE_RADIO,
+            "VERRA-0012" to DeviceType.SPEED_CAMERA,
+            "RedLightCam3" to DeviceType.RED_LIGHT_CAMERA,
+            "ATS-1234" to DeviceType.RED_LIGHT_CAMERA
+        )
+        expected.forEach { (ssid, type) ->
+            val result = DetectionPatterns.matchSsidPattern(ssid)
+            assertNotNull("Should match SSID: $ssid", result)
+            assertEquals("Wrong device type for $ssid", type, result?.deviceType)
+        }
+    }
+
+    @Test
+    fun `tightened SSID patterns ignore benign networks`() {
+        listOf(
+            "FS_Guest",
+            "fs-office",
+            "Flexispot",
+            "BodyWorks WiFi",
+            "Astro-5G",
+            "Verrazano-5G",
+            "Redlight Cafe",
+            "ATSomething"
+        ).forEach { ssid ->
+            assertNull("Should not match benign SSID: $ssid", DetectionPatterns.matchSsidPattern(ssid))
+        }
+    }
+
     // ==================== Threat Score Tests ====================
 
     @Test

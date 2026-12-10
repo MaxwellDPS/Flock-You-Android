@@ -36,8 +36,11 @@ import com.flockyou.service.ScanningService
 import com.flockyou.service.ScanningServiceConnection
 import android.util.Log
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import javax.inject.Inject
@@ -176,6 +179,7 @@ data class MainUiState(
     val flipperShowDevicePicker: Boolean = false
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class MainViewModel @Inject constructor(
     internal val application: Application,
@@ -311,6 +315,14 @@ class MainViewModel @Inject constructor(
 
     // Job for loading related detections (to cancel previous loads)
     private var loadRelatedJob: Job? = null
+
+    // Job that reconciles the optimistic isScanning flag with the service's real state
+    private var scanStateReconcileJob: Job? = null
+
+    // True while ephemeral mode is on: detections then live only in the scanning service's
+    // memory and reach the UI over IPC, not through Room.
+    @Volatile
+    internal var ephemeralModeActive: Boolean = false
 
     // Track detection IDs that have been prioritized for enrichment
     internal val _prioritizedEnrichmentIds = MutableStateFlow<Set<String>>(emptySet())
@@ -531,15 +543,29 @@ class MainViewModel @Inject constructor(
             }
         }
 
-        // Database state collection - consolidated
+        // Detection list collection - consolidated.
+        // Normal mode reads Room; ephemeral mode reads the service's in-memory list over IPC
+        // (the Room tables are empty by design in that mode).
         viewModelScope.launch {
-            combine(
-                repository.allDetections,
-                repository.totalDetectionCount,
-                repository.highThreatCount
-            ) { detections, totalCount, highThreatCount ->
-                Triple(detections, totalCount, highThreatCount)
-            }.collect { (detections, totalCount, highThreatCount) ->
+            privacySettingsRepository.settings
+                .map { it.ephemeralModeEnabled }
+                .distinctUntilChanged()
+                .flatMapLatest { ephemeral ->
+                    ephemeralModeActive = ephemeral
+                    if (ephemeral) {
+                        serviceConnection.ephemeralDetections.map { detections ->
+                            Triple(detections, detections.size, countHighThreat(detections))
+                        }
+                    } else {
+                        combine(
+                            repository.allDetections,
+                            repository.totalDetectionCount,
+                            repository.highThreatCount
+                        ) { detections, totalCount, highThreatCount ->
+                            Triple(detections, totalCount, highThreatCount)
+                        }
+                    }
+                }.collect { (detections, totalCount, highThreatCount) ->
                 _uiState.update {
                     it.copy(
                         detections = detections,
@@ -558,19 +584,26 @@ class MainViewModel @Inject constructor(
             }
         }
 
-        // Observe cross-domain correlated threats
+        // Observe cross-domain correlated threats. Correlation runs in the scanning service's
+        // process, so the results come over IPC (the UI-process analyzer is never fed).
         viewModelScope.launch {
-            crossDomainAnalyzer.correlatedThreats.collect { threats ->
+            serviceConnection.correlatedThreats.collect { threats ->
                 _uiState.update { it.copy(correlatedThreats = threats) }
             }
         }
 
-        // Compute related detection counts when detections change
+        // Compute related detection counts whenever the displayed list changes (Room emission,
+        // manual refresh or ephemeral list), off the main thread.
         viewModelScope.launch {
-            repository.allDetections.collect { detections ->
-                val counts = computeRelatedCounts(detections)
-                _uiState.update { it.copy(relatedDetectionCounts = counts) }
-            }
+            _uiState
+                .map { it.detections }
+                .distinctUntilChanged { old, new -> old === new }
+                .mapLatest { detections ->
+                    withContext(Dispatchers.Default) { computeRelatedCounts(detections) }
+                }
+                .collect { counts ->
+                    _uiState.update { it.copy(relatedDetectionCounts = counts) }
+                }
         }
 
         // Check Orbot status periodically
@@ -579,7 +612,9 @@ class MainViewModel @Inject constructor(
                 try {
                     _isOrbotInstalled.value = orbotHelper.isOrbotInstalled()
                     if (_isOrbotInstalled.value) {
-                        val settings = networkSettings.value
+                        // Read from the repository: networkSettings is a WhileSubscribed StateFlow
+                        // and only holds defaults unless a settings screen is collecting it.
+                        val settings = networkSettingsRepository.settings.first()
                         _isOrbotRunning.value = orbotHelper.isOrbotRunning(
                             settings.torProxyHost,
                             settings.torProxyPort
@@ -796,7 +831,7 @@ class MainViewModel @Inject constructor(
                 it.id in _uiState.value.selectedDetectionIds
             }
             detections.forEach { detection ->
-                val updated = detection.copy(
+                val updated = liveRow(detection).copy(
                     fpCategory = "USER_REVIEWED",
                     fpReason = "Manually reviewed and dismissed by user",
                     analyzedAt = System.currentTimeMillis()
@@ -813,7 +848,7 @@ class MainViewModel @Inject constructor(
                 it.id in _uiState.value.selectedDetectionIds
             }
             detections.forEach { detection ->
-                val updated = detection.copy(
+                val updated = liveRow(detection).copy(
                     fpScore = 0.9f,
                     fpCategory = "USER_MARKED_FP",
                     fpReason = "Manually marked as false positive by user",
@@ -827,26 +862,52 @@ class MainViewModel @Inject constructor(
 
     // --- Related detection count computation ---
 
-    private fun computeRelatedCounts(detections: List<com.flockyou.data.model.Detection>): Map<String, Int> {
+    private fun countHighThreat(detections: List<Detection>): Int =
+        detections.count { it.threatLevel == ThreatLevel.CRITICAL || it.threatLevel == ThreatLevel.HIGH }
+
+    /**
+     * For each detection, the number of other detections that share its MAC address or share its
+     * device type and protocol within 10 minutes. O(n log n): grouped and counted with a sliding
+     * window instead of comparing every pair.
+     */
+    private fun computeRelatedCounts(detections: List<Detection>): Map<String, Int> {
         if (detections.size < 2) return emptyMap()
-        val counts = mutableMapOf<String, Int>()
-        for (detection in detections) {
-            var related = 0
-            for (other in detections) {
-                if (other.id == detection.id) continue
-                // MAC match
-                if (detection.macAddress != null && detection.macAddress == other.macAddress) {
-                    related++
-                    continue
-                }
-                // Same device type within proximity and 10 minutes
-                if (detection.deviceType == other.deviceType &&
-                    detection.protocol == other.protocol &&
-                    kotlin.math.abs(detection.timestamp - other.timestamp) < 600_000
-                ) {
-                    related++
-                }
+        val windowMs = 600_000L
+
+        // For every detection in the group: how many others in the group are within the window
+        fun neighboursWithinWindow(group: List<Detection>, into: MutableMap<String, Int>) {
+            if (group.size < 2) return
+            val sorted = group.sortedBy { it.timestamp }
+            var lo = 0
+            var hi = 0
+            for (i in sorted.indices) {
+                val ts = sorted[i].timestamp
+                while (ts - sorted[lo].timestamp >= windowMs) lo++
+                if (hi < i) hi = i
+                while (hi + 1 < sorted.size && sorted[hi + 1].timestamp - ts < windowMs) hi++
+                val count = hi - lo
+                if (count > 0) into[sorted[i].id] = count
             }
+        }
+
+        val withMac = detections.filter { it.macAddress != null }
+        val macGroupSizes = withMac.groupingBy { it.macAddress }.eachCount()
+
+        val typeNeighbours = HashMap<String, Int>()
+        detections.groupBy { it.deviceType to it.protocol }
+            .values.forEach { neighboursWithinWindow(it, typeNeighbours) }
+
+        // Detections matching on both MAC and type/time would otherwise be counted twice
+        val bothNeighbours = HashMap<String, Int>()
+        withMac.groupBy { Triple(it.macAddress, it.deviceType, it.protocol) }
+            .values.forEach { neighboursWithinWindow(it, bothNeighbours) }
+
+        val counts = HashMap<String, Int>()
+        for (detection in detections) {
+            val macMatches = detection.macAddress?.let { (macGroupSizes[it] ?: 1) - 1 } ?: 0
+            val related = macMatches +
+                (typeNeighbours[detection.id] ?: 0) -
+                (bothNeighbours[detection.id] ?: 0)
             if (related > 0) {
                 counts[detection.id] = related
             }
@@ -856,11 +917,31 @@ class MainViewModel @Inject constructor(
 
     // --- Enriched data access ---
 
+    // Enriched data for the detection whose detail sheet is open (detection id -> data).
+    // The cache that holds it lives in the scanning service's process, so it is fetched over IPC.
+    private val _selectedEnrichedData =
+        MutableStateFlow<Pair<String, com.flockyou.ai.EnrichedDetectorData>?>(null)
+    val selectedEnrichedData: StateFlow<Pair<String, com.flockyou.ai.EnrichedDetectorData>?> =
+        _selectedEnrichedData.asStateFlow()
+
     /**
-     * Retrieve enriched detector data for a detection, if available in cache.
+     * Retrieve enriched detector data for a detection: the local cache first (same-process
+     * producers such as test mode), then whatever was fetched from the service for the
+     * currently selected detection.
      */
     fun getEnrichedData(detectionId: String): com.flockyou.ai.EnrichedDetectorData? {
         return enrichedDataCache.get(detectionId)
+            ?: _selectedEnrichedData.value?.takeIf { it.first == detectionId }?.second
+    }
+
+    private fun requestEnrichedData(detectionId: String) {
+        if (enrichedDataCache.get(detectionId) != null) return
+        serviceConnection.getEnrichedData(detectionId) { data ->
+            // Invoked on a background thread; MutableStateFlow is thread-safe
+            if (data != null && _selectedDetectionId.value == detectionId) {
+                _selectedEnrichedData.value = detectionId to data
+            }
+        }
     }
 
     override fun onCleared() {
@@ -886,9 +967,31 @@ class MainViewModel @Inject constructor(
 
         // Request state after a short delay to ensure we get the actual service state
         // This handles the race condition where IPC client isn't registered yet
-        viewModelScope.launch {
+        reconcileScanningState()
+    }
+
+    /**
+     * The isScanning flag is set optimistically. If the service never changes state (it failed
+     * to start, or the stop message was dropped because the binder was not connected) its flow
+     * does not re-emit, so copy the real value back explicitly.
+     */
+    private fun reconcileScanningState() {
+        scanStateReconcileJob?.cancel()
+        scanStateReconcileJob = viewModelScope.launch {
             delay(500)
             serviceConnection.requestState()
+            delay(2500)
+            val actual = serviceConnection.isScanning.value
+            _uiState.update { state ->
+                if (state.isScanning != actual) {
+                    state.copy(
+                        isScanning = actual,
+                        scanStatus = com.flockyou.service.ScanStatus.fromIpcString(serviceConnection.scanStatus.value)
+                    )
+                } else {
+                    state
+                }
+            }
         }
     }
 
@@ -901,6 +1004,8 @@ class MainViewModel @Inject constructor(
         // Also stop the service
         val intent = Intent(application, ScanningService::class.java)
         application.stopService(intent)
+
+        reconcileScanningState()
     }
 
     fun toggleScanning() {
@@ -922,6 +1027,18 @@ class MainViewModel @Inject constructor(
     }
 
     /**
+     * The row as it is stored right now. Detail sheets and cards hold snapshots that go stale
+     * while the service keeps updating the row (seen count, RSSI, FP analysis) or the user adds
+     * a note, so every edit starts from the live row instead of overwriting it with old values.
+     */
+    private suspend fun liveRow(detection: Detection): Detection =
+        try {
+            repository.getDetectionById(detection.id) ?: detection
+        } catch (e: Exception) {
+            detection
+        }
+
+    /**
      * Mark a detection as reviewed/dismissed.
      * This updates the detection to have a lower threat score indicating it was manually reviewed.
      */
@@ -929,8 +1046,7 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             // Mark as reviewed - preserve existing fpScore if set, don't artificially increase it
             // "Reviewed" means user looked at it and dismissed, NOT that it's a false positive
-            val updatedDetection = detection.copy(
-                fpScore = detection.fpScore, // Keep existing score - don't change FP likelihood
+            val updatedDetection = liveRow(detection).copy(
                 fpCategory = "USER_REVIEWED",
                 fpReason = "Manually reviewed and dismissed by user",
                 analyzedAt = System.currentTimeMillis()
@@ -945,7 +1061,7 @@ class MainViewModel @Inject constructor(
      */
     fun markAsFalsePositive(detection: Detection) {
         viewModelScope.launch {
-            val updatedDetection = detection.copy(
+            val updatedDetection = liveRow(detection).copy(
                 fpScore = 0.9f, // High FP score - user confirmed false positive
                 fpCategory = "USER_MARKED_FP",
                 fpReason = "Manually marked as false positive by user",
@@ -956,18 +1072,29 @@ class MainViewModel @Inject constructor(
     }
 
     /**
-     * Undo marking a detection (reset FP fields if user-marked).
+     * Undo a swipe "reviewed" / "false positive" mark.
+     *
+     * @param detection the detection as it was BEFORE it was marked (the snackbar keeps that
+     * snapshot). Its FP fields are restored onto the stored row.
      */
     fun undoMarkDetection(detection: Detection) {
         viewModelScope.launch {
-            // Only reset if it was user-marked
-            if (detection.fpCategory == "USER_REVIEWED" || detection.fpCategory == "USER_MARKED_FP") {
-                val updatedDetection = detection.copy(
-                    fpScore = null,
-                    fpCategory = null,
-                    fpReason = null,
-                    analyzedAt = null
-                )
+            val live = liveRow(detection)
+            // Only undo a user mark
+            if (live.fpCategory == "USER_REVIEWED" || live.fpCategory == "USER_MARKED_FP") {
+                val snapshotWasUserMarked =
+                    detection.fpCategory == "USER_REVIEWED" || detection.fpCategory == "USER_MARKED_FP"
+                val updatedDetection = if (snapshotWasUserMarked) {
+                    // Caller passed the already-marked row: nothing to restore, clear the mark
+                    live.copy(fpScore = null, fpCategory = null, fpReason = null, analyzedAt = null)
+                } else {
+                    live.copy(
+                        fpScore = detection.fpScore,
+                        fpCategory = detection.fpCategory,
+                        fpReason = detection.fpReason,
+                        analyzedAt = detection.analyzedAt
+                    )
+                }
                 repository.updateDetection(updatedDetection)
             }
         }
@@ -979,7 +1106,7 @@ class MainViewModel @Inject constructor(
      */
     fun markAsConfirmedThreat(detection: Detection) {
         viewModelScope.launch {
-            val updatedDetection = detection.copy(
+            val updatedDetection = liveRow(detection).copy(
                 confirmedThreat = true,
                 fpScore = 0.0f, // Low FP score - user confirmed it's a real threat
                 fpCategory = "USER_CONFIRMED_THREAT",
@@ -997,7 +1124,7 @@ class MainViewModel @Inject constructor(
      */
     fun updateUserNote(detection: Detection, note: String?) {
         viewModelScope.launch {
-            val updatedDetection = detection.copy(
+            val updatedDetection = liveRow(detection).copy(
                 userNote = note?.takeIf { it.isNotBlank() }
             )
             repository.updateDetection(updatedDetection)
@@ -1008,6 +1135,8 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             repository.deleteAllDetections()
         }
+        // Ephemeral-mode detections live in the scanning service's memory
+        serviceConnection.clearEphemeralDetections()
     }
 
     fun clearErrors() {
@@ -1049,13 +1178,17 @@ class MainViewModel @Inject constructor(
      * even if Room's Flow emissions don't trigger properly with SQLCipher.
      */
     private suspend fun refreshDetections() {
+        // In ephemeral mode the list comes from the service over IPC, not from Room
+        if (ephemeralModeActive) return
         try {
             val detections = repository.getAllDetectionsSnapshot()
             val totalCount = repository.getTotalDetectionCount()
+            if (ephemeralModeActive) return
             _uiState.update {
                 it.copy(
                     detections = detections,
-                    totalCount = totalCount
+                    totalCount = totalCount,
+                    highThreatCount = countHighThreat(detections)
                 )
             }
         } catch (e: Exception) {
@@ -1080,6 +1213,8 @@ class MainViewModel @Inject constructor(
         // Cancel previous load job
         loadRelatedJob?.cancel()
         _selectedDetectionId.value = detection.id
+        _selectedEnrichedData.value = null
+        requestEnrichedData(detection.id)
 
         loadRelatedJob = viewModelScope.launch {
             try {
@@ -1099,6 +1234,7 @@ class MainViewModel @Inject constructor(
     fun clearRelatedDetections() {
         loadRelatedJob?.cancel()
         _selectedDetectionId.value = null
+        _selectedEnrichedData.value = null
         _relatedDetections.value = emptyList()
     }
 

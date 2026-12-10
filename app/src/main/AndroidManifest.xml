@@ -27,6 +27,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -190,7 +191,7 @@
             android:name=".service.ScanningService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="location|connectedDevice|specialUse"
+            android:foregroundServiceType="location|connectedDevice|microphone|specialUse"
             android:stopWithTask="false"
             android:process=":scanning">
             <property
@@ -212,8 +213,6 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
         
@@ -221,7 +220,8 @@
         <receiver
             android:name=".service.ServiceRestartReceiver"
             android:enabled="true"
-            android:exported="false">
+            android:exported="false"
+            android:process=":scanning">
             <intent-filter>
                 <action android:name="com.flockyou.RESTART_SERVICE" />
                 <action android:name="com.flockyou.SERVICE_HEARTBEAT" />
@@ -233,6 +233,7 @@
             android:name=".service.ServiceRestartJobService"
             android:enabled="true"
             android:exported="false"
+            android:process=":scanning"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         
         <!-- File Provider for sharing exported files -->
@@ -318,7 +319,9 @@
             android:enabled="true"
             android:exported="false">
             <intent-filter>
-                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+                <!-- USB_DEVICE_ATTACHED (host mode: a peripheral plugged into this phone) is
+                     deliberately not a trigger. Device-side USB state is relayed at runtime
+                     by NukeTriggerMonitor. -->
                 <action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" />
                 <action android:name="android.intent.action.POWER_CONNECTED" />
             </intent-filter>
@@ -350,10 +353,10 @@
             android:name=".service.nuke.BootWatcher"
             android:enabled="true"
             android:exported="true">
+            <!-- Only the protected BOOT_COMPLETED: the unprotected QUICKBOOT actions let any
+                 app fake reboots and trip the rapid-reboot wipe -->
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
 

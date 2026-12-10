@@ -18,7 +18,7 @@ internal object SsidPatterns {
         ),
         DetectionPattern(
             type = PatternType.SSID_REGEX,
-            pattern = "(?i)^fs[_-].*",
+            pattern = "(?i)^fs[_-](?=.*\\d).+",
             deviceType = DeviceType.FLOCK_SAFETY_CAMERA,
             manufacturer = "Flock Safety",
             threatScore = 90,
@@ -120,7 +120,7 @@ internal object SsidPatterns {
         ),
         DetectionPattern(
             type = PatternType.SSID_REGEX,
-            pattern = "(?i)^astro[_-]?.*",
+            pattern = "(?i)^astro([_ -]?(25|p25|apx|radio|site|trunk).*|[_-][0-9a-f]{4,})",
             deviceType = DeviceType.POLICE_RADIO,
             manufacturer = "Motorola Solutions",
             threatScore = 70,
@@ -155,7 +155,7 @@ internal object SsidPatterns {
         ),
         DetectionPattern(
             type = PatternType.SSID_REGEX,
-            pattern = "(?i)^(axon[_-]?)?(body|flex)[_-]?[234]?.*",
+            pattern = "(?i)^(axon[_-]?(body|flex)|(body|flex)[_-]?[234](?![0-9])).*",
             deviceType = DeviceType.BODY_CAMERA,
             manufacturer = "Axon Enterprise",
             threatScore = 80,
@@ -470,7 +470,7 @@ internal object SsidPatterns {
         // Speed Cameras
         DetectionPattern(
             type = PatternType.SSID_REGEX,
-            pattern = "(?i)^(speed[_-]?cam|redflex|verra|xerox[_-]?ats).*",
+            pattern = "(?i)^(speed[_-]?cam|redflex|verra([_ -]?mobility|[_-])|xerox[_-]?ats).*",
             deviceType = DeviceType.SPEED_CAMERA,
             manufacturer = null,
             threatScore = 70,
@@ -480,7 +480,7 @@ internal object SsidPatterns {
         // Red Light Cameras
         DetectionPattern(
             type = PatternType.SSID_REGEX,
-            pattern = "(?i)^(red[_-]?light|intersection[_-]?cam|ats[_-]?).*",
+            pattern = "(?i)^(red[_-]?light[_-]?(cam|enf|[0-9])|intersection[_-]?cam|ats[_-]).*",
             deviceType = DeviceType.RED_LIGHT_CAMERA,
             manufacturer = null,
             threatScore = 65,

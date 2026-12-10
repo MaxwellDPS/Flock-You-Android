@@ -278,7 +278,11 @@ dependencies {
     implementation("org.osmdroid:osmdroid-android:6.1.18")
     
     // DataStore
-    implementation("androidx.datastore:datastore-preferences:1.0.0")
+    // 1.1+ is required for MultiProcessDataStoreFactory: settings are written by the UI
+    // process and read by the :scanning process (see data/MultiProcessDataStore.kt).
+    implementation("androidx.datastore:datastore-preferences:1.1.7")
+    // okio is used directly by the multi-process Preferences serializer adapter.
+    implementation("com.squareup.okio:okio:3.6.0")
     
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")

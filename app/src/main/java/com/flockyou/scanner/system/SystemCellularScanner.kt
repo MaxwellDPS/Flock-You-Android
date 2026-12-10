@@ -80,6 +80,9 @@ class SystemCellularScanner(
     private val _anomalies = MutableSharedFlow<List<CellularAnomaly>>(replay = 1, extraBufferCapacity = 10)
     override val anomalies: Flow<List<CellularAnomaly>> = _anomalies.asSharedFlow()
 
+    // Guards detectedAnomalies / cellHistory / lastCellInfo: cell updates arrive both
+    // from the telephony callback and from requestCellInfoUpdate() on another thread.
+    private val stateLock = Any()
     private val detectedAnomalies = mutableListOf<CellularAnomaly>()
     private var lastCellInfo: List<CellInfo>? = null
 
@@ -360,14 +363,15 @@ class SystemCellularScanner(
     }
 
     private fun handleCellInfoUpdate(cellInfo: List<CellInfo>) {
-        lastCellInfo = cellInfo
-
         scope.launch {
             _cellInfo.emit(cellInfo)
         }
 
-        // Enhanced anomaly detection with privileged access
-        analyzeForAnomalies(cellInfo)
+        synchronized(stateLock) {
+            // Enhanced anomaly detection with privileged access
+            analyzeForAnomalies(cellInfo)
+            lastCellInfo = cellInfo
+        }
 
         Log.d(TAG, "Cell info updated: ${cellInfo.size} cells")
     }
@@ -614,28 +618,33 @@ class SystemCellularScanner(
     }
 
     private fun updateCellHistory(cellId: String, lac: Int?, signalStrength: Int?) {
-        cellHistory.add(
-            CellHistoryEntry(
-                timestamp = System.currentTimeMillis(),
-                cellId = cellId,
-                lac = lac,
-                signalStrength = signalStrength
+        synchronized(stateLock) {
+            cellHistory.add(
+                CellHistoryEntry(
+                    timestamp = System.currentTimeMillis(),
+                    cellId = cellId,
+                    lac = lac,
+                    signalStrength = signalStrength
+                )
             )
-        )
 
-        // Keep only last 100 entries
-        while (cellHistory.size > 100) {
-            cellHistory.removeAt(0)
+            // Keep only last 100 entries
+            while (cellHistory.size > 100) {
+                cellHistory.removeAt(0)
+            }
         }
     }
 
     private fun addAnomaly(anomaly: CellularAnomaly) {
-        detectedAnomalies.add(anomaly)
-        while (detectedAnomalies.size > 100) {
-            detectedAnomalies.removeAt(0)
+        val snapshot = synchronized(stateLock) {
+            detectedAnomalies.add(anomaly)
+            while (detectedAnomalies.size > 100) {
+                detectedAnomalies.removeAt(0)
+            }
+            detectedAnomalies.toList()
         }
         scope.launch {
-            _anomalies.emit(detectedAnomalies.toList())
+            _anomalies.emit(snapshot)
         }
     }
 

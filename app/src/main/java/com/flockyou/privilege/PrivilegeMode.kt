@@ -125,6 +125,7 @@ object PrivilegeModeDetector {
     private const val PERMISSION_BLUETOOTH_PRIVILEGED = "android.permission.BLUETOOTH_PRIVILEGED"
     private const val PERMISSION_LOCAL_MAC_ADDRESS = "android.permission.LOCAL_MAC_ADDRESS"
     private const val PERMISSION_CONNECTIVITY_INTERNAL = "android.permission.CONNECTIVITY_INTERNAL"
+    private const val PERMISSION_NETWORK_SETTINGS = "android.permission.NETWORK_SETTINGS"
 
     // Cache the detected mode
     @Volatile
@@ -172,6 +173,12 @@ object PrivilegeModeDetector {
         val hasBluetoothPrivileged = hasPermission(context, PERMISSION_BLUETOOTH_PRIVILEGED)
         val hasLocalMac = hasPermission(context, PERMISSION_LOCAL_MAC_ADDRESS)
         val hasConnectivityInternal = hasPermission(context, PERMISSION_CONNECTIVITY_INTERNAL)
+        // WifiManager.setScanThrottleEnabled() requires NETWORK_SETTINGS, which is
+        // signature-level: a priv-app that is not platform-signed never holds it, whatever
+        // other privileged permissions it has. Inferring the capability from
+        // BLUETOOTH_PRIVILEGED / CONNECTIVITY_INTERNAL reported "can disable" when the call
+        // would fail, and the 10 s scan interval chosen on that basis hit the throttle.
+        val hasNetworkSettings = hasPermission(context, PERMISSION_NETWORK_SETTINGS)
 
         Log.d(TAG, "Permissions: peersMac=$hasPeersMac, privilegedPhone=$hasPrivilegedPhone, btPrivileged=$hasBluetoothPrivileged")
 
@@ -187,10 +194,9 @@ object PrivilegeModeDetector {
 
         // System Mode: Privileged app with system permissions
         if (isPrivilegedApp || isSystemApp) {
-            val canDisableThrottle = hasConnectivityInternal || hasBluetoothPrivileged
             return PrivilegeMode.System(
                 hasPrivilegedPermissions = hasBluetoothPrivileged,
-                canDisableThrottling = canDisableThrottle,
+                canDisableThrottling = hasNetworkSettings,
                 hasPeersMacPermission = hasPeersMac || hasLocalMac
             )
         }
@@ -199,7 +205,7 @@ object PrivilegeModeDetector {
         if (hasPeersMac || hasBluetoothPrivileged || hasLocalMac) {
             return PrivilegeMode.System(
                 hasPrivilegedPermissions = hasBluetoothPrivileged,
-                canDisableThrottling = hasBluetoothPrivileged,
+                canDisableThrottling = hasNetworkSettings,
                 hasPeersMacPermission = hasPeersMac || hasLocalMac
             )
         }

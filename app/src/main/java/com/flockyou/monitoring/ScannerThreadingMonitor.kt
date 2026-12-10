@@ -65,6 +65,9 @@ class ScannerThreadingMonitor @Inject constructor() {
     // Coroutine job tracking
     private val activeJobs = ConcurrentHashMap<String, MutableSet<JobInfo>>()
 
+    // Scanners deliberately stopped; these are idle, not stalled
+    private val inactiveScanners: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     // IPC metrics
     private val ipcMetrics = IpcMetrics()
 
@@ -125,7 +128,19 @@ class ScannerThreadingMonitor @Inject constructor() {
      */
     fun recordExecutionStart(scannerId: String): Long {
         val tracker = executionTracker[scannerId] ?: return -1
+        inactiveScanners.remove(scannerId)
         return tracker.startExecution()
+    }
+
+    /**
+     * Mark a scanner as deliberately stopped (disabled by the user or by scan stop).
+     *
+     * A stopped scanner is not "stalled": without this, a scanner that ran once and was then
+     * turned off was reported as stalled forever and cost 15 health points. The mark is
+     * cleared automatically the next time the scanner records an execution.
+     */
+    fun markScannerStopped(scannerId: String) {
+        inactiveScanners.add(scannerId)
     }
 
     /**
@@ -300,6 +315,7 @@ class ScannerThreadingMonitor @Inject constructor() {
 
     private fun isStalled(scannerId: String, tracker: ExecutionTracker?): Boolean {
         if (tracker == null) return false
+        if (scannerId in inactiveScanners) return false
         val lastExecution = tracker.getLastExecutionTime()
         if (lastExecution == 0L) return false
 
@@ -315,6 +331,7 @@ class ScannerThreadingMonitor @Inject constructor() {
 
     private fun getStalledDuration(scannerId: String, tracker: ExecutionTracker?): Long {
         if (tracker == null) return 0L
+        if (scannerId in inactiveScanners) return 0L
         val lastExecution = tracker.getLastExecutionTime()
         if (lastExecution == 0L) return 0L
         return System.currentTimeMillis() - lastExecution

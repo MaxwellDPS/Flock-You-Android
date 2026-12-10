@@ -3,6 +3,8 @@ package com.flockyou.security
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -10,12 +12,20 @@ import androidx.security.crypto.MasterKey
 import com.flockyou.data.LockMethod
 import com.flockyou.data.SecuritySettings
 import com.flockyou.data.SecuritySettingsRepository
+import com.flockyou.BuildConfig
+import com.flockyou.worker.DeadManSwitchWorker
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
@@ -63,6 +73,10 @@ class AppLockManager @Inject constructor(
         private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
         private const val KEY_LOCKOUT_UNTIL = "lockout_until"
         private const val KEY_LOCKOUT_COUNT = "lockout_count"
+        // Monotonic lockout bookkeeping (immune to system clock changes)
+        private const val KEY_LOCKOUT_ELAPSED_UNTIL = "lockout_elapsed_until"
+        private const val KEY_LOCKOUT_DURATION = "lockout_duration"
+        private const val KEY_LOCKOUT_BOOT_COUNT = "lockout_boot_count"
         private const val KEY_SECURITY_LEVEL = "security_level"
         private const val KEY_BIOMETRIC_KEY_ALIAS = "flockyou_biometric_key"
 
@@ -93,6 +107,9 @@ class AppLockManager @Inject constructor(
     val lastUnlockTime: StateFlow<Long> = _lastUnlockTime.asStateFlow()
 
     private var backgroundTime: Long = 0L
+
+    // Background work that must not run on the caller's (usually main) thread
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
      * Secure storage that FAILS CLOSED - no fallback to unencrypted storage.
@@ -295,6 +312,53 @@ class AppLockManager @Inject constructor(
     }
 
     /**
+     * Validate and set a new PIN off the main thread.
+     *
+     * In addition to [setPin] this rejects a PIN that equals the duress PIN: the duress
+     * check runs first on every unlock, so an identical unlock PIN would wipe the data
+     * on each normal unlock.
+     *
+     * @return null on success, or a user-facing error message
+     */
+    suspend fun setPinChecked(pin: String): String? = withContext(Dispatchers.Default) {
+        validatePinComplexity(pin)?.let { return@withContext it }
+
+        val matchesDuress = try {
+            duressAuthenticator.matchesDuressPin(pin)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not compare new PIN with duress PIN", e)
+            return@withContext "Could not verify PIN. Please try again."
+        }
+        if (matchesDuress) {
+            // Deliberately vague: do not confirm on screen that a duress PIN exists
+            return@withContext "This PIN cannot be used. Choose a different PIN."
+        }
+
+        if (setPin(pin)) null else "Failed to save PIN. Please try again."
+    }
+
+    /**
+     * Remove the PIN and keep the lock settings consistent with what is left.
+     * Without a PIN, PIN-based lock methods cannot show a lock screen, so fall back to
+     * biometric-only when available and otherwise turn the app lock off explicitly
+     * (instead of leaving it "enabled" but silently inactive).
+     */
+    suspend fun removePinAndUpdateLock(biometricAvailable: Boolean) {
+        removePin()
+        val current = securitySettingsRepository.settings.first()
+        if (current.lockMethod == LockMethod.PIN || current.lockMethod == LockMethod.PIN_OR_BIOMETRIC) {
+            if (biometricAvailable) {
+                securitySettingsRepository.setLockMethod(LockMethod.BIOMETRIC)
+            } else {
+                securitySettingsRepository.setLockMethod(LockMethod.NONE)
+                securitySettingsRepository.setAppLockEnabled(false)
+            }
+        }
+    }
+
+    /**
      * Remove the current PIN.
      */
     fun removePin() {
@@ -336,7 +400,11 @@ class AppLockManager @Inject constructor(
      * @param pin The PIN to verify
      * @return PinVerificationResult indicating the outcome
      */
-    suspend fun verifyPinWithResultAsync(pin: String): PinVerificationResult {
+    suspend fun verifyPinWithResultAsync(pin: String): PinVerificationResult =
+        // PBKDF2 (120K iterations, up to three derivations) must not run on the main thread
+        withContext(Dispatchers.Default) { verifyPinInternal(pin) }
+
+    private suspend fun verifyPinInternal(pin: String): PinVerificationResult {
         if (isLockedOut()) {
             Log.w(TAG, "PIN verification blocked - account locked out")
             return PinVerificationResult.LockedOut
@@ -351,8 +419,12 @@ class AppLockManager @Inject constructor(
 
             when (duressResult) {
                 is DuressCheckResult.DuressPin -> {
-                    Log.w(TAG, "DURESS PIN ENTERED - triggering emergency wipe")
-                    // The DuressAuthenticator handles the nuke trigger
+                    if (BuildConfig.DEBUG) Log.w(TAG, "DURESS PIN ENTERED - triggering emergency wipe")
+                    // The DuressAuthenticator handles the nuke trigger.
+                    // To an observer this must look exactly like a normal unlock.
+                    clearFailedAttempts()
+                    _isLocked.value = false
+                    backgroundTime = 0L
                     return PinVerificationResult.DuressTriggered
                 }
                 is DuressCheckResult.NormalPin -> {
@@ -395,6 +467,8 @@ class AppLockManager @Inject constructor(
                 Log.w(TAG, "PIN verification failed")
                 PinVerificationResult.InvalidPin
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error verifying PIN", e)
             recordFailedAttempt()
@@ -433,6 +507,8 @@ class AppLockManager @Inject constructor(
     suspend fun verifyPinAsync(pin: String): Boolean {
         return when (verifyPinWithResultAsync(pin)) {
             is PinVerificationResult.Success -> true
+            // The duress PIN must be indistinguishable from the real one for the caller
+            is PinVerificationResult.DuressTriggered -> true
             else -> false
         }
     }
@@ -482,6 +558,22 @@ class AppLockManager @Inject constructor(
         _isLocked.value = false
         _lastUnlockTime.value = System.currentTimeMillis()
         backgroundTime = 0L
+        recordDeadManSwitchAuthentication()
+    }
+
+    /**
+     * Reset the dead man's switch timer. Without this the timer would only ever be set
+     * once and the switch would wipe data N hours after being enabled, regardless of use.
+     * Runs in the background: the encrypted prefs it touches are too slow for the main thread.
+     */
+    private fun recordDeadManSwitchAuthentication() {
+        backgroundScope.launch {
+            try {
+                DeadManSwitchWorker.recordAuthentication(context)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to record authentication for dead man's switch", e)
+            }
+        }
     }
 
     /**
@@ -524,7 +616,8 @@ class AppLockManager @Inject constructor(
      * Called when the app goes to background.
      */
     fun onAppBackgrounded() {
-        backgroundTime = System.currentTimeMillis()
+        // Monotonic clock: changing the system time must not skip the lock timeout
+        backgroundTime = SystemClock.elapsedRealtime()
     }
 
     /**
@@ -536,6 +629,9 @@ class AppLockManager @Inject constructor(
 
         if (!settings.appLockEnabled || settings.lockMethod == LockMethod.NONE) {
             _isLocked.value = false
+            // No app lock configured: opening the app is the only "authentication" there
+            // is, and it must still reset the dead man's switch timer.
+            recordDeadManSwitchAuthentication()
             return
         }
 
@@ -550,7 +646,7 @@ class AppLockManager @Inject constructor(
             return
         }
 
-        val elapsed = System.currentTimeMillis() - backgroundTime
+        val elapsed = SystemClock.elapsedRealtime() - backgroundTime
         if (backgroundTime > 0 && elapsed > timeoutMs) {
             lock()
         }
@@ -566,11 +662,82 @@ class AppLockManager @Inject constructor(
             return false
         }
 
-        if (!isPinSet() && settings.lockMethod != LockMethod.BIOMETRIC) {
-            return false
+        if (settings.lockMethod != LockMethod.BIOMETRIC) {
+            val pinSet = try {
+                encryptedPrefs.getString(KEY_PIN_HASH, null) != null
+            } catch (e: Exception) {
+                // FAIL CLOSED: the lock is enabled but secure storage is unreadable.
+                // Skipping the lock screen here would silently disable the app lock.
+                Log.e(TAG, "Secure storage unavailable while app lock is enabled - staying locked", e)
+                return _isLocked.value
+            }
+            if (!pinSet) {
+                return false
+            }
         }
 
         return _isLocked.value
+    }
+
+    /**
+     * Number of device boots, used to tell whether an elapsedRealtime value was
+     * recorded during the current boot. Returns -1 if unavailable.
+     */
+    private fun currentBootCount(): Int {
+        return try {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT)
+        } catch (e: Exception) {
+            -1
+        }
+    }
+
+    /**
+     * Remaining lockout in milliseconds, measured on the monotonic clock so that changing
+     * the system time cannot shorten (or clear) a lockout. After a reboot the monotonic
+     * reference is gone, so the full lockout duration starts again.
+     */
+    private fun remainingLockoutMs(): Long {
+        val prefs = encryptedPrefs
+        val duration = prefs.getLong(KEY_LOCKOUT_DURATION, 0L)
+        if (duration <= 0L) {
+            // Legacy wall-clock lockout written by an older version
+            val legacyUntil = prefs.getLong(KEY_LOCKOUT_UNTIL, 0L)
+            if (legacyUntil <= 0L) return 0L
+            val remaining = (legacyUntil - System.currentTimeMillis())
+                .coerceAtMost(_lockoutConfig.maxLockoutDurationMs)
+            if (remaining <= 0L) {
+                prefs.edit().remove(KEY_LOCKOUT_UNTIL).apply()
+                return 0L
+            }
+            return remaining
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        val bootCount = currentBootCount()
+        val storedBoot = prefs.getInt(KEY_LOCKOUT_BOOT_COUNT, -1)
+        val elapsedUntil = prefs.getLong(KEY_LOCKOUT_ELAPSED_UNTIL, 0L)
+
+        val sameBoot = bootCount == storedBoot && elapsedUntil - now <= duration
+        if (!sameBoot) {
+            // Rebooted since the lockout started: restart the full lockout from now
+            prefs.edit()
+                .putLong(KEY_LOCKOUT_ELAPSED_UNTIL, now + duration)
+                .putInt(KEY_LOCKOUT_BOOT_COUNT, bootCount)
+                .apply()
+            return duration
+        }
+
+        val remaining = elapsedUntil - now
+        if (remaining <= 0L) {
+            prefs.edit()
+                .remove(KEY_LOCKOUT_UNTIL)
+                .remove(KEY_LOCKOUT_ELAPSED_UNTIL)
+                .remove(KEY_LOCKOUT_DURATION)
+                .remove(KEY_LOCKOUT_BOOT_COUNT)
+                .apply()
+            return 0L
+        }
+        return remaining
     }
 
     /**
@@ -578,16 +745,7 @@ class AppLockManager @Inject constructor(
      */
     fun isLockedOut(): Boolean {
         return try {
-            val lockoutUntil = encryptedPrefs.getLong(KEY_LOCKOUT_UNTIL, 0)
-            if (lockoutUntil > System.currentTimeMillis()) {
-                true
-            } else {
-                // Clear lockout if expired
-                if (lockoutUntil > 0) {
-                    encryptedPrefs.edit().remove(KEY_LOCKOUT_UNTIL).apply()
-                }
-                false
-            }
+            remainingLockoutMs() > 0L
         } catch (e: Exception) {
             Log.e(TAG, "Error checking lockout status", e)
             false
@@ -599,9 +757,7 @@ class AppLockManager @Inject constructor(
      */
     fun getRemainingLockoutTime(): Long {
         return try {
-            val lockoutUntil = encryptedPrefs.getLong(KEY_LOCKOUT_UNTIL, 0)
-            val remaining = lockoutUntil - System.currentTimeMillis()
-            if (remaining > 0) remaining else 0
+            remainingLockoutMs()
         } catch (e: Exception) {
             0
         }
@@ -637,9 +793,11 @@ class AppLockManager @Inject constructor(
                     config.lockoutDurationMs
                 }
 
-                val lockoutUntil = System.currentTimeMillis() + lockoutDuration
                 encryptedPrefs.edit()
-                    .putLong(KEY_LOCKOUT_UNTIL, lockoutUntil)
+                    .remove(KEY_LOCKOUT_UNTIL)
+                    .putLong(KEY_LOCKOUT_ELAPSED_UNTIL, SystemClock.elapsedRealtime() + lockoutDuration)
+                    .putLong(KEY_LOCKOUT_DURATION, lockoutDuration)
+                    .putInt(KEY_LOCKOUT_BOOT_COUNT, currentBootCount())
                     .putInt(KEY_LOCKOUT_COUNT, lockoutCount)
                     .apply()
                 Log.w(TAG, "Account locked out for ${lockoutDuration / 1000} seconds after $attempts failed attempts (lockout #$lockoutCount)")
@@ -654,6 +812,9 @@ class AppLockManager @Inject constructor(
             encryptedPrefs.edit()
                 .remove(KEY_FAILED_ATTEMPTS)
                 .remove(KEY_LOCKOUT_UNTIL)
+                .remove(KEY_LOCKOUT_ELAPSED_UNTIL)
+                .remove(KEY_LOCKOUT_DURATION)
+                .remove(KEY_LOCKOUT_BOOT_COUNT)
                 .remove(KEY_LOCKOUT_COUNT)
                 .apply()
         } catch (e: Exception) {

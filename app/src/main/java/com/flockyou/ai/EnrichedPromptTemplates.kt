@@ -645,8 +645,8 @@ Threat Level: ${detection.threatLevel.displayName}
 Threat Score: ${detection.threatScore}/100
 
 === NETWORK CHARACTERISTICS ===
-SSID: ${enrichedData.ssid.ifEmpty { "(Hidden Network)" }}
-BSSID (MAC): ${enrichedData.bssid}
+SSID: ${sanitize(enrichedData.ssid, 64).ifEmpty { "(Hidden Network)" }}
+BSSID (MAC): ${sanitize(enrichedData.bssid, 32)}
 Channel: ${enrichedData.channel} (${enrichedData.frequencyMhz} MHz, ${enrichedData.frequencyBand})
 Security/Capabilities: ${enrichedData.capabilities}
 Signal Strength: ${enrichedData.rssiDbm} dBm

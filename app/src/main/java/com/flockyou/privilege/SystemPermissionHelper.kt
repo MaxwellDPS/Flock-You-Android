@@ -239,7 +239,9 @@ object SystemPermissionHelper {
     fun shouldSkipPermissionRequests(context: Context): Boolean {
         val mode = PrivilegeModeDetector.detect(context)
         return when (mode) {
-            is PrivilegeMode.OEM -> true  // OEM apps have everything pre-granted
+            // Normally pre-granted, but verify: if a dangerous permission was not
+            // pre-granted on this ROM or has been revoked, the UI must still be able to ask.
+            is PrivilegeMode.OEM -> hasAllCorePermissions(context)
             is PrivilegeMode.System -> hasAllCorePermissions(context)  // Check if system install has them
             is PrivilegeMode.Sideload -> false  // Always need to request
         }

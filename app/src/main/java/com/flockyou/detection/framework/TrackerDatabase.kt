@@ -29,7 +29,7 @@ object TrackerDatabase {
             name = "Apple",
             products = listOf("AirTag", "Find My Accessories", "iPhone", "iPad", "MacBook"),
             trackerLikelihood = 0.7f,
-            notes = "AirTags use Find My network with FD6F service UUID when separated"
+            notes = "AirTags use the Find My network (Apple manufacturer data type 0x12; length 0x19 when separated from owner)"
         ),
         ManufacturerIds.GOOGLE to TrackerManufacturerInfo(
             name = "Google",
@@ -107,11 +107,16 @@ object TrackerDatabase {
         ),
 
         // IoT/Smart Home
+        // Amazon and Ring share company ID 0x0171: one entry (a second map entry with the
+        // same key silently replaced this one).
         ManufacturerIds.AMAZON to TrackerManufacturerInfo(
-            name = "Amazon",
-            products = listOf("Echo", "Ring", "Sidewalk Bridge"),
-            trackerLikelihood = 0.2f,
-            notes = "Amazon Sidewalk mesh network capability"
+            name = "Amazon / Ring",
+            products = listOf(
+                "Echo", "Sidewalk Bridge",
+                "Ring Doorbell", "Ring Spotlight", "Ring Floodlight"
+            ),
+            trackerLikelihood = 0.3f,
+            notes = "Amazon Sidewalk mesh network capability; Ring video doorbell and security"
         ),
         ManufacturerIds.MICROSOFT to TrackerManufacturerInfo(
             name = "Microsoft",
@@ -158,12 +163,6 @@ object TrackerDatabase {
             products = listOf("Arlo Pro", "Arlo Ultra", "Arlo Essential"),
             trackerLikelihood = 0.3f,
             notes = "Security camera systems"
-        ),
-        ManufacturerIds.RING_AMAZON to TrackerManufacturerInfo(
-            name = "Ring (Amazon)",
-            products = listOf("Ring Doorbell", "Ring Spotlight", "Ring Floodlight"),
-            trackerLikelihood = 0.3f,
-            notes = "Video doorbell and security"
         )
     )
 
@@ -193,12 +192,13 @@ object TrackerDatabase {
             description = "Device participates in Apple's Find My crowdsourced tracking network"
         ),
 
-        // Exposure Notification / Unwanted Tracking Alert
+        // Exposure Notification (Apple/Google contact tracing). This is NOT an AirTag
+        // "separated from owner" signal; it was previously mislabelled as one at CRITICAL.
         "0000FD6F-0000-1000-8000-00805F9B34FB" to ServiceUuidInfo(
-            name = "Exposure Notification / Unwanted Tracking",
-            category = TrackerCategory.COVERT_TRACKER,
-            threatLevel = ThreatLevel.CRITICAL,
-            description = "AirTag or Find My device separated from owner - potential stalking"
+            name = "Exposure Notification",
+            category = TrackerCategory.PERSONAL_TRACKER,
+            threatLevel = ThreatLevel.INFO,
+            description = "Apple/Google Exposure Notification (contact tracing) beacon - not a tracker"
         ),
 
         // Tile tracker
@@ -284,8 +284,7 @@ object TrackerDatabase {
             description = "Apple AirTag Bluetooth tracker with Find My network",
             manufacturerIds = setOf(ManufacturerIds.APPLE),
             serviceUuids = setOf(
-                "7DFC9000-7D1C-4951-86AA-8D9728F8D66C",  // Find My
-                "0000FD6F-0000-1000-8000-00805F9B34FB"   // Unwanted tracking alert
+                "7DFC9000-7D1C-4951-86AA-8D9728F8D66C"  // Find My
             ),
             beaconProtocol = BeaconProtocolType.FIND_MY,
             usesRandomAddress = true,
@@ -910,9 +909,18 @@ object TrackerDatabase {
      * Find BLE tracker signature by service UUID
      */
     fun findByServiceUuid(uuid: String): List<BleTrackerSignature> {
-        val normalizedUuid = uuid.uppercase()
+        // Exact match only; a 16-bit short form is expanded to the Bluetooth base UUID.
+        // Substring matching let any UUID fragment (or a 128-bit UUID that happens to contain
+        // the same hex digits) match a tracker signature.
+        val trimmed = uuid.trim().uppercase()
+        if (trimmed.isEmpty()) return emptyList()
+        val normalizedUuid = if (trimmed.length == 4) {
+            "0000$trimmed-0000-1000-8000-00805F9B34FB"
+        } else {
+            trimmed
+        }
         return BLE_TRACKER_SIGNATURES.filter { signature ->
-            signature.serviceUuids.any { it.uppercase().contains(normalizedUuid) }
+            signature.serviceUuids.any { it.uppercase() == normalizedUuid }
         }
     }
 

@@ -354,7 +354,6 @@ class CellularDetectionHandler @Inject constructor(
             Log.d(TAG, "Rate limiting detection ${detectionMethod.name}")
             return null
         }
-        lastDetectionTime[detectionMethod] = now
 
         // Check severity threshold - only HIGH and CRITICAL generate detections by default
         if (context.severity != null && context.severity !in listOf(ThreatLevel.HIGH, ThreatLevel.CRITICAL)) {
@@ -368,6 +367,11 @@ class CellularDetectionHandler @Inject constructor(
                 return null
             }
         }
+
+        // Start the rate-limit window only for anomalies that are actually reported. Stamping
+        // it before the severity filter let a dropped LOW anomaly suppress a HIGH one of the
+        // same method arriving seconds later.
+        lastDetectionTime[detectionMethod] = now
 
         // Build the detection
         val detection = buildDetection(context, detectionMethod)

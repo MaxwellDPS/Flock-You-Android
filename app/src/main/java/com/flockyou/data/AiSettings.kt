@@ -5,7 +5,6 @@ import com.flockyou.config.NetworkConfig
 import android.content.SharedPreferences
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -14,7 +13,7 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.aiSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "ai_settings")
+private val Context.aiSettingsDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "ai_settings")
 
 /**
  * AI analysis settings for LOCAL ON-DEVICE LLM inference only.

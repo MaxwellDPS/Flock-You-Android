@@ -289,6 +289,13 @@ object DetectionPatterns {
     
     val ravenServiceUuidSet: Set<UUID> = ravenServiceUuids.map { it.uuid }.toSet()
 
+    /** Standard Bluetooth SIG services that Raven also exposes; not Raven-specific on their own. */
+    val ravenStandardSigServiceUuids: Set<UUID> = setOf(
+        UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb"),
+        UUID.fromString("00001809-0000-1000-8000-00805f9b34fb"),
+        UUID.fromString("00001819-0000-1000-8000-00805f9b34fb")
+    )
+
     // ==================== CACHED REGEX PATTERNS ====================
     // Pre-compile all regex patterns for performance - avoids recompilation on every match
 
@@ -481,9 +488,15 @@ object DetectionPatterns {
      * Check if this is a Raven device based on service UUIDs
      */
     fun isRavenDevice(serviceUuids: List<UUID>): Boolean {
-        // Need at least 2 Raven-specific services to confirm
-        val matchCount = serviceUuids.count { it in ravenServiceUuidSet }
-        return matchCount >= 2
+        // Need at least 2 Raven services to confirm - but three entries in the list are
+        // standard Bluetooth SIG services (Device Information 0x180A, Health Thermometer 0x1809,
+        // Location and Navigation 0x1819) that ordinary thermometers and bike computers
+        // advertise. Those only count alongside a Raven custom service (0x3100-0x3500), or when
+        // all three appear together (the legacy 1.1.x firmware profile).
+        val matched = serviceUuids.filter { it in ravenServiceUuidSet }.toSet()
+        if (matched.size < 2) return false
+        val customCount = matched.count { it !in ravenStandardSigServiceUuids }
+        return customCount >= 1 || matched.containsAll(ravenStandardSigServiceUuids)
     }
     
     /**

@@ -274,6 +274,8 @@ class AiSettingsViewModel @Inject constructor(
             } finally {
                 _isDownloading.value = false
                 _selectedModelForDownload.value = null
+                // Keep the "downloaded" markers in sync with what is on disk
+                loadDownloadedModels()
             }
         }
     }
@@ -290,6 +292,7 @@ class AiSettingsViewModel @Inject constructor(
             detectionAnalyzer.cancelDownload()
             _isDownloading.value = false
             _downloadProgress.value = 0
+            loadDownloadedModels()
             Toast.makeText(
                 application,
                 "Download cancelled",
@@ -329,6 +332,7 @@ class AiSettingsViewModel @Inject constructor(
     fun deleteModel() {
         viewModelScope.launch {
             val success = detectionAnalyzer.deleteModel()
+            loadDownloadedModels()
             if (success) {
                 Toast.makeText(
                     application,
@@ -481,6 +485,8 @@ class AiSettingsViewModel @Inject constructor(
             } finally {
                 _isDownloading.value = false
                 _selectedModelForDownload.value = null
+                // Keep the "downloaded" markers in sync with what is on disk
+                loadDownloadedModels()
             }
         }
     }

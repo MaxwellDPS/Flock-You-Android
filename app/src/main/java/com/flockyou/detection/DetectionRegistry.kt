@@ -302,6 +302,19 @@ class DetectionRegistry @Inject constructor(
         }
         handlersByProtocol[handler.protocol] = handler
 
+        // A replaced handler must leave every index, otherwise it lingers in allHandlers /
+        // customHandlers (so it is still returned and still runs) and keeps stale device
+        // type mappings that unregisterHandler() can no longer reach.
+        if (existingProtocolHandler != null && existingProtocolHandler !== handler) {
+            allHandlers.remove(existingProtocolHandler)
+            customHandlers.remove(existingProtocolHandler)
+            handlersByDeviceType.forEach { (deviceType, mappedHandler) ->
+                if (mappedHandler === existingProtocolHandler) {
+                    handlersByDeviceType.remove(deviceType, existingProtocolHandler)
+                }
+            }
+        }
+
         // Map by device types
         handler.supportedDeviceTypes.forEach { deviceType ->
             val existingDeviceHandler = handlersByDeviceType[deviceType]

@@ -3,7 +3,6 @@ package com.flockyou.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 import com.google.gson.Gson
@@ -14,8 +13,8 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.notificationDataStore: DataStore<Preferences> by preferencesDataStore(name = "notification_settings")
-private val Context.ruleDataStore: DataStore<Preferences> by preferencesDataStore(name = "rule_settings")
+private val Context.notificationDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "notification_settings")
+private val Context.ruleDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "rule_settings")
 
 // ==================== Notification Settings ====================
 

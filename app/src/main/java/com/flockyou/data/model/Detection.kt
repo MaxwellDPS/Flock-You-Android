@@ -281,7 +281,15 @@ enum class ThreatLevel(val displayName: String, val description: String) {
     HIGH("High", "Confirmed surveillance device - recording vehicle data"),
     MEDIUM("Medium", "Likely surveillance equipment"),
     LOW("Low", "Possible surveillance device"),
-    INFO("Info", "Device of interest - may not be surveillance")
+    INFO("Info", "Device of interest - may not be surveillance");
+
+    /**
+     * Numeric severity: INFO = 0 ... CRITICAL = 4. Higher means more severe.
+     *
+     * Always compare on this. The enum is declared most-severe-first, so `ordinal`,
+     * `compareTo`, `maxOf` and `>=` on the enum itself run the opposite way.
+     */
+    val severity: Int get() = INFO.ordinal - ordinal
 }
 
 /**

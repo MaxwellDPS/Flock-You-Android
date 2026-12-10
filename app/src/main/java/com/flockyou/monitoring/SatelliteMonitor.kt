@@ -20,7 +20,6 @@ import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresPermission
 import androidx.core.content.ContextCompat
-import com.flockyou.config.NetworkConfig
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
@@ -29,8 +28,6 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.SignalStrength as DetectionSignalStrength
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
-import java.net.HttpURLConnection
-import java.net.URL
 import java.time.Instant
 import java.time.Duration
 
@@ -97,12 +94,11 @@ import java.time.Duration
  *   CellSignalStrengthNr for ssRSRP/ssRSRQ/ssSINR measurements
  *
  * Network RTT measurement:
- *   HTTP HEAD to configurable DNS endpoints (NetworkConfig.DNS_CHECK_URLS)
- *   3 measurements, median used for orbit estimation
- *   Note: This measures application-layer RTT, not true radio RTT. It includes
- *   server processing time and any backhaul latency, so it is an upper bound
- *   on the satellite link RTT. Sufficient for distinguishing LEO (<100ms) from
- *   GEO (>250ms) and detecting ground-based spoofing (<15ms).
+ *   Not performed. An earlier version timed HTTPS HEAD requests to third-party
+ *   hosts every analysis cycle. That sent traffic off-device (privacy invariant),
+ *   was not bound to the cellular network, and measured DNS + TCP + TLS + HTTP
+ *   rather than the radio round trip, so it could not tell LEO from GEO. Android
+ *   exposes no on-device radio RTT for NTN links, so measuredRttMs stays null.
  */
 class SatelliteMonitor(
     private val context: Context,
@@ -156,13 +152,23 @@ class SatelliteMonitor(
             val S_BAND_UL_LOW = 2170 // MHz
             val S_BAND_UL_HIGH = 2200 // MHz
 
-            // NR ARFCN ranges for NTN bands (3GPP TS 38.101)
-            // L-band n253-n255: ARFCN 422000-434000
-            // S-band n256: ARFCN 434001-440000
-            val NRARFCN_NTN_L_BAND_LOW = 422000
-            val NRARFCN_NTN_L_BAND_HIGH = 434000
-            val NRARFCN_NTN_S_BAND_LOW = 434001
+            // NR-ARFCN ranges for the NTN downlink bands (3GPP TS 38.101-5).
+            // Below 3 GHz the global raster is 5 kHz (TS 38.104 section 5.4.2.1), so
+            // N_REF = F_REF[MHz] / 0.005 = F_REF[MHz] * 200:
+            //   n253 DL 1518.0-1525.0 MHz -> 303600-305000
+            //   n255 DL 1525.0-1559.0 MHz -> 305000-311800
+            //   n256 DL 2170.0-2200.0 MHz -> 434000-440000
+            //   n254 DL 2483.5-2500.0 MHz -> 496700-500000
+            // (The previous 422000-434000 "L-band" range is 2110-2170 MHz, i.e. the
+            // terrestrial n1/n66 downlink.)
+            // These ranges overlap terrestrial bands (n24, n65/n66, n53/n41), so an ARFCN
+            // inside them is consistent with NTN but never proves it on its own.
+            val NRARFCN_NTN_L_BAND_LOW = 303600
+            val NRARFCN_NTN_L_BAND_HIGH = 311800
+            val NRARFCN_NTN_S_BAND_LOW = 434000
             val NRARFCN_NTN_S_BAND_HIGH = 440000
+            val NRARFCN_NTN_N254_LOW = 496700
+            val NRARFCN_NTN_N254_HIGH = 500000
 
             // Check if frequency is in NTN band
             fun isNTNFrequency(freqMHz: Int): Boolean {
@@ -177,7 +183,8 @@ class SatelliteMonitor(
              */
             fun isValidNtnArfcn(nrarfcn: Int): Boolean {
                 return nrarfcn in NRARFCN_NTN_L_BAND_LOW..NRARFCN_NTN_L_BAND_HIGH ||
-                       nrarfcn in NRARFCN_NTN_S_BAND_LOW..NRARFCN_NTN_S_BAND_HIGH
+                       nrarfcn in NRARFCN_NTN_S_BAND_LOW..NRARFCN_NTN_S_BAND_HIGH ||
+                       nrarfcn in NRARFCN_NTN_N254_LOW..NRARFCN_NTN_N254_HIGH
             }
 
             /**
@@ -185,8 +192,9 @@ class SatelliteMonitor(
              */
             fun getNtnBandFromArfcn(nrarfcn: Int): String? {
                 return when (nrarfcn) {
-                    in NRARFCN_NTN_L_BAND_LOW..NRARFCN_NTN_L_BAND_HIGH -> "L-band (n253-n255)"
+                    in NRARFCN_NTN_L_BAND_LOW..NRARFCN_NTN_L_BAND_HIGH -> "L-band (n253/n255)"
                     in NRARFCN_NTN_S_BAND_LOW..NRARFCN_NTN_S_BAND_HIGH -> "S-band (n256)"
+                    in NRARFCN_NTN_N254_LOW..NRARFCN_NTN_N254_HIGH -> "S-band (n254)"
                     else -> null
                 }
             }
@@ -428,7 +436,13 @@ class SatelliteMonitor(
     private val _satelliteState = MutableStateFlow(SatelliteConnectionState())
     val satelliteState: StateFlow<SatelliteConnectionState> = _satelliteState.asStateFlow()
     
-    private val _anomalies = MutableSharedFlow<SatelliteAnomaly>(replay = 100)
+    // No replay: this monitor outlives scan stop/start, and a replay cache made every new
+    // collector re-process up to 100 old anomalies as fresh detections.
+    private val _anomalies = MutableSharedFlow<SatelliteAnomaly>(
+        replay = 0,
+        extraBufferCapacity = 64,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
+    )
     val anomalies: SharedFlow<SatelliteAnomaly> = _anomalies.asSharedFlow()
     
     // Connection history for pattern detection (thread-safe)
@@ -446,8 +460,21 @@ class SatelliteMonitor(
     private var currentModemState: SatelliteModemState = SatelliteModemState.UNKNOWN
     private var satelliteEnabled: Boolean? = null
     private var satelliteProvisioned: Boolean? = null
+    @Suppress("unused")
     private var lastRttMeasurementMs: Long? = null
     private var lastNrarfcn: Int? = null
+
+    /**
+     * Last NTN determination from NetworkRegistrationInfo, shared by every detection path:
+     * true = registered on NTN, false = platform explicitly reports terrestrial (API 35+),
+     * null = unknown (older API, or no ServiceState seen yet).
+     */
+    @Volatile
+    private var lastRegInfoNtn: Boolean? = null
+
+    /** NRARFCN already reported as outside the NTN bands for the current connection. */
+    @Volatile
+    private var lastReportedInvalidNrarfcn: Int? = null
     
     /**
      * Satellite Connection State
@@ -1033,6 +1060,17 @@ class SatelliteMonitor(
         coroutineScope.cancel()
         coroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
+        // Drop connection state so a stale "connected" does not survive a stop/start
+        _satelliteState.update { cur ->
+            SatelliteConnectionState(
+                isConnected = false,
+                satelliteManagerSupported = cur.satelliteManagerSupported
+            )
+        }
+        lastRegInfoNtn = null
+        lastReportedInvalidNrarfcn = null
+        connectionHistory.clear()
+
         errorCallback?.onDetectorStopped(com.flockyou.service.DetectorHealthStatus.DETECTOR_SATELLITE)
     }
     
@@ -1087,41 +1125,16 @@ class SatelliteMonitor(
             val operatorName = telephonyManager.networkOperatorName ?: ""
             val simOperator = telephonyManager.simOperatorName ?: ""
             
-            val connectionType = detectSatelliteConnectionType(operatorName, simOperator)
-            val wasConnectedBefore = _satelliteState.value.isConnected
-            
-            if (connectionType != SatelliteConnectionType.NONE) {
-                val cellInfo = extractSatelliteCellInfo()
-                val newState = SatelliteConnectionState(
-                    isConnected = true,
-                    connectionType = connectionType,
-                    networkName = operatorName,
-                    operatorName = simOperator,
-                    radioTechnology = mapNetworkTypeToNTN(networkType),
-                    provider = detectProvider(operatorName),
-                    capabilities = getCapabilitiesForProvider(connectionType),
-                    nrarfcn = cellInfo?.nrarfcn,
-                    ntnSignalStrength = cellInfo?.signalStrength,
-                    cellInfo = cellInfo,
-                    satelliteManagerSupported = _satelliteState.value.satelliteManagerSupported
-                )
+            val plmn = try { telephonyManager.networkOperator ?: "" } catch (_: Exception) { "" }
+            val connectionType = detectSatelliteConnectionType(operatorName, simOperator, plmn)
 
-                _satelliteState.value = newState
-                
-                // Log connection event
-                recordConnectionEvent(newState, wasConnectedBefore)
-                
-                // Check for anomalies
-                if (!wasConnectedBefore) {
-                    checkForConnectionAnomaly(newState)
-                }
-            } else if (wasConnectedBefore) {
-                // Disconnected from satellite
-                _satelliteState.value = SatelliteConnectionState(isConnected = false)
-                
-                // Update last terrestrial signal
-                updateTerrestrialBaseline()
-            }
+            applySatelliteDetermination(
+                connectionType = connectionType,
+                networkName = operatorName,
+                simOperatorName = simOperator,
+                plmn = plmn,
+                radioTechnology = mapNetworkTypeToNTN(networkType)
+            )
         }
     }
     
@@ -1134,57 +1147,25 @@ class SatelliteMonitor(
             val operatorName = serviceState.operatorAlphaLong ?: ""
             val operatorNumeric = serviceState.operatorNumeric ?: ""
 
-            // Check for NTN-specific service state
-            var ntnDetectedViaRegInfo = false
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val networkRegInfo = serviceState.networkRegistrationInfoList
+            // Refresh the shared NTN determination from the registration info
+            updateRegInfoNtn(serviceState)
 
-                networkRegInfo.forEach { regInfo ->
-                    if (checkNetworkRegistrationForSatellite(regInfo)) {
-                        ntnDetectedViaRegInfo = true
-                    }
-                }
+            val simOperator = try { telephonyManager.simOperatorName ?: "" } catch (_: Exception) { "" }
+
+            // Same determination as the DisplayInfo and periodic paths
+            val connectionType = detectSatelliteConnectionType(operatorName, simOperator, operatorNumeric)
+
+            if (connectionType != SatelliteConnectionType.NONE) {
+                Log.i(TAG, "Satellite detected via ServiceState: $operatorName (PLMN=$operatorNumeric, regInfoNtn=$lastRegInfoNtn)")
             }
 
-            // Detect satellite by operator name + PLMN
-            val connectionType = detectSatelliteConnectionType(operatorName, "", operatorNumeric)
-            val wasConnectedBefore = _satelliteState.value.isConnected
-
-            if (connectionType != SatelliteConnectionType.NONE || ntnDetectedViaRegInfo) {
-                val effectiveType = if (connectionType != SatelliteConnectionType.NONE) connectionType
-                    else SatelliteConnectionType.GENERIC_NTN
-
-                Log.i(TAG, "Satellite detected via ServiceState: $operatorName (PLMN=$operatorNumeric, regInfo=$ntnDetectedViaRegInfo)")
-
-                val cellInfo = extractSatelliteCellInfo()
-                val newState = SatelliteConnectionState(
-                    isConnected = true,
-                    connectionType = effectiveType,
-                    networkName = operatorName.ifEmpty { _satelliteState.value.networkName },
-                    operatorName = operatorNumeric.ifEmpty { _satelliteState.value.operatorName },
-                    radioTechnology = _satelliteState.value.radioTechnology,
-                    provider = detectProvider(operatorName),
-                    capabilities = getCapabilitiesForProvider(effectiveType),
-                    nrarfcn = cellInfo?.nrarfcn ?: _satelliteState.value.nrarfcn,
-                    ntnSignalStrength = cellInfo?.signalStrength,
-                    cellInfo = cellInfo,
-                    satelliteManagerSupported = _satelliteState.value.satelliteManagerSupported
-                )
-
-                _satelliteState.value = newState
-
-                if (!wasConnectedBefore) {
-                    recordConnectionEvent(newState, false)
-                    checkForConnectionAnomaly(newState)
-                }
-            } else if (wasConnectedBefore && operatorName.isNotEmpty()) {
-                // Check if we've left satellite
-                val currentPlmn = try { telephonyManager.networkOperator ?: "" } catch (_: Exception) { "" }
-                if (currentPlmn.isNotEmpty() && currentPlmn !in KNOWN_NTN_PLMNS) {
-                    _satelliteState.value = SatelliteConnectionState(isConnected = false)
-                    updateTerrestrialBaseline()
-                }
-            }
+            applySatelliteDetermination(
+                connectionType = connectionType,
+                networkName = operatorName,
+                simOperatorName = simOperator,
+                plmn = operatorNumeric,
+                radioTechnology = null
+            )
         }
     }
     
@@ -1196,12 +1177,16 @@ class SatelliteMonitor(
             val level = signalStrength.level
             
             // If connected to satellite, update signal
-            if (_satelliteState.value.isConnected) {
-                _satelliteState.value = _satelliteState.value.copy(
-                    signalStrength = level,
-                    lastUpdate = System.currentTimeMillis()
-                )
-            } else {
+            var connected = false
+            _satelliteState.update { cur ->
+                connected = cur.isConnected
+                if (cur.isConnected) {
+                    cur.copy(signalStrength = level, lastUpdate = System.currentTimeMillis())
+                } else {
+                    cur
+                }
+            }
+            if (!connected) {
                 // Track terrestrial signal for anomaly detection
                 val currentDbm = getBestSignalDbm(signalStrength)
                 if (currentDbm != null && currentDbm > MIN_SIGNAL_FOR_TERRESTRIAL_DBM) {
@@ -1213,71 +1198,176 @@ class SatelliteMonitor(
     }
     
     /**
-     * Detect satellite connection type from network name and/or PLMN
+     * Detect satellite connection type from network name and/or PLMN.
+     *
+     * This is the single determination used by every detection path (DisplayInfo,
+     * ServiceState and the periodic check), so they cannot disagree and flap.
+     *
+     * - Names are matched as whole tokens (see [SatelliteNameMatcher]); substring matching
+     *   flagged terrestrial operators such as "INDOSAT".
+     * - Known provider names (Starlink / Skylo) always count.
+     * - Generic indicators (SAT / NTN / D2D) count unless the platform explicitly reports the
+     *   registration as terrestrial (isNonTerrestrialNetwork() == false on API 35+).
+     * - An explicit NTN registration counts even when the operator name is an ordinary one.
+     * - NR-ARFCN is never used here: every NTN band overlaps a terrestrial band.
      */
     private fun detectSatelliteConnectionType(
         operatorName: String,
         simOperator: String,
         plmn: String? = null
     ): SatelliteConnectionType {
-        val combinedName = "$operatorName $simOperator".uppercase()
+        val names = listOf(operatorName, simOperator)
 
         // T-Mobile Starlink - check by name
-        if (STARLINK_NETWORK_NAMES.any { combinedName.contains(it.uppercase()) }) {
+        if (SatelliteNameMatcher.matchesAny(names, STARLINK_NETWORK_NAMES)) {
             return SatelliteConnectionType.T_MOBILE_STARLINK
         }
 
-        // T-Mobile Starlink - check by PLMN (MCC+MNC) if name didn't match
-        // T-Mobile satellite uses same PLMNs: 310260, 311490, 310120
-        val effectivePlmn = plmn ?: try {
-            telephonyManager.networkOperator ?: ""
-        } catch (_: Exception) { "" }
-
-        if (effectivePlmn.isNotEmpty() && effectivePlmn in KNOWN_NTN_PLMNS) {
-            // PLMN is a known NTN operator - check if we're actually on satellite
-            // by looking for NTN-band NRARFCN or satellite indicators in service state
-            if (combinedName.contains("SAT") || combinedName.contains("NTN") ||
-                combinedName.contains("D2D") || combinedName.contains("SATELLITE")) {
-                return when (effectivePlmn) {
-                    "310260", "311490", "310120" -> SatelliteConnectionType.T_MOBILE_STARLINK
-                    "310410" -> SatelliteConnectionType.GENERIC_NTN // AT&T/AST SpaceMobile
-                    else -> SatelliteConnectionType.GENERIC_NTN
-                }
-            }
-        }
-
         // Skylo NTN (Pixel)
-        if (SKYLO_NETWORK_NAMES.any { combinedName.contains(it.uppercase()) }) {
+        if (SatelliteNameMatcher.matchesAny(names, SKYLO_NETWORK_NAMES)) {
             return SatelliteConnectionType.SKYLO_NTN
         }
 
-        // Generic satellite indicators
-        if (SATELLITE_NETWORK_INDICATORS.any { combinedName.contains(it.uppercase()) }) {
-            return SatelliteConnectionType.GENERIC_NTN
+        val ntnFlag = lastRegInfoNtn
+        val genericIndicator = SatelliteNameMatcher.hasGenericIndicator(names)
+
+        if (ntnFlag == true || (genericIndicator && ntnFlag != false)) {
+            val effectivePlmn = plmn ?: try {
+                telephonyManager.networkOperator ?: ""
+            } catch (_: Exception) { "" }
+
+            return when (effectivePlmn) {
+                // T-Mobile satellite uses the same PLMNs as its terrestrial network
+                "310260", "311490", "310120" -> SatelliteConnectionType.T_MOBILE_STARLINK
+                else -> SatelliteConnectionType.GENERIC_NTN // incl. 310410 AT&T/AST SpaceMobile
+            }
         }
 
         return SatelliteConnectionType.NONE
     }
-    
+
     /**
-     * Detect satellite provider
+     * Detect satellite provider. Derived from the detected connection type first, so the
+     * provider cannot disagree with it (e.g. "Satellite SOS" is Skylo), then from names.
      */
-    private fun detectProvider(networkName: String): SatelliteProvider {
-        val name = networkName.uppercase()
-        return when {
-            name.contains("STARLINK") || name.contains("SPACEX") ||
-                name.contains("T-SAT") || name.contains("TSAT") ||
-                name.contains("T-SATELLITE") || name.contains("TMO SAT") -> SatelliteProvider.STARLINK
-            name.contains("SKYLO") -> SatelliteProvider.SKYLO
-            name.contains("GLOBALSTAR") -> SatelliteProvider.GLOBALSTAR
-            name.contains("AST") -> SatelliteProvider.AST_SPACEMOBILE
-            name.contains("LYNK") -> SatelliteProvider.LYNK
-            name.contains("IRIDIUM") -> SatelliteProvider.IRIDIUM
-            name.contains("INMARSAT") -> SatelliteProvider.INMARSAT
-            else -> SatelliteProvider.UNKNOWN
+    private fun detectProvider(
+        connectionType: SatelliteConnectionType,
+        networkName: String,
+        simOperatorName: String = "",
+        plmn: String? = null
+    ): SatelliteProvider {
+        when (connectionType) {
+            SatelliteConnectionType.T_MOBILE_STARLINK -> return SatelliteProvider.STARLINK
+            SatelliteConnectionType.SKYLO_NTN -> return SatelliteProvider.SKYLO
+            else -> {}
+        }
+        val byName = SatelliteNameMatcher.detectProvider(listOf(networkName, simOperatorName))
+        if (byName != SatelliteProvider.UNKNOWN) return byName
+        return if (plmn == "310410") SatelliteProvider.AST_SPACEMOBILE else SatelliteProvider.UNKNOWN
+    }
+
+    /**
+     * Refresh [lastRegInfoNtn] from a ServiceState.
+     */
+    private fun updateRegInfoNtn(serviceState: ServiceState) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        var anyNtn = false
+        var anyExplicitTerrestrial = false
+        serviceState.networkRegistrationInfoList.forEach { regInfo ->
+            when (checkNetworkRegistrationForSatellite(regInfo)) {
+                true -> anyNtn = true
+                false -> anyExplicitTerrestrial = true
+                null -> {}
+            }
+        }
+        lastRegInfoNtn = when {
+            anyNtn -> true
+            anyExplicitTerrestrial -> false
+            else -> null
         }
     }
-    
+
+    /**
+     * Apply a satellite determination to the shared state. Every detection path ends here.
+     *
+     * Connection events and connection anomalies are raised only on a real
+     * disconnected -> connected transition, and the state is cleared as soon as the
+     * determination says we are no longer on satellite.
+     */
+    private suspend fun applySatelliteDetermination(
+        connectionType: SatelliteConnectionType,
+        networkName: String,
+        simOperatorName: String,
+        plmn: String,
+        radioTechnology: Int?
+    ) {
+        if (connectionType == SatelliteConnectionType.NONE) {
+            // No service / no operator info and no explicit terrestrial flag: nothing to conclude
+            if (networkName.isBlank() && plmn.isBlank() && lastRegInfoNtn != false) return
+
+            var disconnected = false
+            _satelliteState.update { cur ->
+                disconnected = cur.isConnected
+                if (cur.isConnected) {
+                    SatelliteConnectionState(
+                        isConnected = false,
+                        satelliteManagerSupported = cur.satelliteManagerSupported
+                    )
+                } else {
+                    cur
+                }
+            }
+            if (disconnected) {
+                lastReportedInvalidNrarfcn = null
+                updateTerrestrialBaseline()
+            }
+            return
+        }
+
+        val cellInfo = extractSatelliteCellInfo()
+        val provider = detectProvider(connectionType, networkName, simOperatorName, plmn)
+        var newlyConnected: SatelliteConnectionState? = null
+
+        _satelliteState.update { cur ->
+            val next = if (cur.isConnected) {
+                cur.copy(
+                    connectionType = connectionType,
+                    networkName = networkName.ifEmpty { cur.networkName },
+                    operatorName = plmn.ifEmpty { cur.operatorName },
+                    radioTechnology = radioTechnology ?: cur.radioTechnology,
+                    provider = provider,
+                    capabilities = getCapabilitiesForProvider(connectionType),
+                    nrarfcn = cellInfo?.nrarfcn ?: cur.nrarfcn,
+                    ntnSignalStrength = cellInfo?.signalStrength ?: cur.ntnSignalStrength,
+                    cellInfo = cellInfo ?: cur.cellInfo,
+                    lastUpdate = System.currentTimeMillis()
+                )
+            } else {
+                SatelliteConnectionState(
+                    isConnected = true,
+                    connectionType = connectionType,
+                    networkName = networkName,
+                    operatorName = plmn.ifEmpty { simOperatorName },
+                    radioTechnology = radioTechnology ?: NTRadioTechnology.UNKNOWN,
+                    provider = provider,
+                    capabilities = getCapabilitiesForProvider(connectionType),
+                    nrarfcn = cellInfo?.nrarfcn,
+                    ntnSignalStrength = cellInfo?.signalStrength,
+                    cellInfo = cellInfo,
+                    satelliteManagerSupported = cur.satelliteManagerSupported
+                )
+            }
+            newlyConnected = if (cur.isConnected) null else next
+            next
+        }
+
+        newlyConnected?.let { state ->
+            lastReportedInvalidNrarfcn = null
+            recordConnectionEvent(state, false)
+            checkForConnectionAnomaly(state)
+        }
+    }
+
     /**
      * Map network type to NTN radio technology
      */
@@ -1335,10 +1425,13 @@ class SatelliteMonitor(
     }
 
     /**
-     * Check network registration for satellite indicators
+     * Check network registration for satellite indicators.
+     *
+     * @return true if the registration is NTN, false if the platform explicitly reports it as
+     *   terrestrial (API 35+), null if not registered or unknown (older API without a match).
      */
     @RequiresApi(Build.VERSION_CODES.R)
-    private fun checkNetworkRegistrationForSatellite(regInfo: NetworkRegistrationInfo): Boolean {
+    private fun checkNetworkRegistrationForSatellite(regInfo: NetworkRegistrationInfo): Boolean? {
         val accessNetworkTech = regInfo.accessNetworkTechnology
         val domain = regInfo.domain
         val availableServices = regInfo.availableServices
@@ -1346,36 +1439,30 @@ class SatelliteMonitor(
 
         Log.d(TAG, "Network Registration: tech=$accessNetworkTech, domain=$domain, services=$availableServices, registered=$isRegistered")
 
-        if (!isRegistered) return false
+        if (!isRegistered) return null
 
         // Android 15+ (API 35) reports NTN directly via isNonTerrestrialNetwork(). Its toString()
         // always contains the field names "isNonTerrestrialNetwork=" and "satelliteTechnology=",
         // so substring-matching the whole string flags every terrestrial network as satellite.
-        val regInfoStr = regInfo.toString().uppercase()
-        val isNtn = nonTerrestrialFlag(regInfo)
-            ?: NTN_VALUE_PATTERN.containsMatchIn(regInfoStr) // pre-35: match values, never field names
+        val explicitFlag = nonTerrestrialFlag(regInfo)
+        if (explicitFlag != null) {
+            if (explicitFlag) Log.i(TAG, "NTN reported by NetworkRegistrationInfo.isNonTerrestrialNetwork()")
+            return explicitFlag
+        }
 
-        if (isNtn) {
+        // pre-35: match values, never field names
+        val regInfoStr = regInfo.toString().uppercase()
+        if (NTN_VALUE_PATTERN.containsMatchIn(regInfoStr)) {
             Log.i(TAG, "NTN detected in NetworkRegistrationInfo: $regInfoStr")
             return true
         }
 
-        // Also check if NR tech + known NTN PLMN suggests satellite
-        if (accessNetworkTech == TelephonyManager.NETWORK_TYPE_NR) {
-            val plmn = try { telephonyManager.networkOperator ?: "" } catch (_: Exception) { "" }
-            if (plmn in KNOWN_NTN_PLMNS) {
-                // NR on a known NTN PLMN - check NRARFCN for NTN band
-                val nrarfcn = extractNrArfcn()
-                if (nrarfcn != null && NTNBands.isValidNtnArfcn(nrarfcn)) {
-                    Log.i(TAG, "NTN band NRARFCN detected: $nrarfcn on PLMN $plmn")
-                    return true
-                }
-            }
-        }
-
-        return false
+        // NR-ARFCN is deliberately not consulted. The NTN bands overlap terrestrial bands
+        // (n256 downlink 2170-2200 MHz sits inside n66), so "NR on a known NTN PLMN with an
+        // ARFCN in an NTN range" also describes an ordinary T-Mobile / AT&T 5G cell.
+        return null
     }
-    
+
     /**
      * Record connection event for pattern analysis
      */
@@ -1559,6 +1646,8 @@ class SatelliteMonitor(
                         == PackageManager.PERMISSION_GRANTED) {
                         checkCurrentState()
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "Error in periodic check", e)
                 }
@@ -1571,38 +1660,30 @@ class SatelliteMonitor(
      * Check current satellite state
      */
     @RequiresPermission(Manifest.permission.READ_PHONE_STATE)
-    private fun checkCurrentState() {
+    private suspend fun checkCurrentState() {
         val operatorName = telephonyManager.networkOperatorName ?: ""
         val plmn = telephonyManager.networkOperator ?: ""
         val simOperator = telephonyManager.simOperatorName ?: ""
+
+        // Refresh the shared NTN determination; callbacks may not have fired yet (or at all
+        // below API 31). Needs location permission on some releases, so failure is expected.
+        try {
+            telephonyManager.serviceState?.let { updateRegInfoNtn(it) }
+        } catch (e: SecurityException) {
+            Log.d(TAG, "ServiceState unavailable for periodic check: ${e.message}")
+        }
+
         val connectionType = detectSatelliteConnectionType(operatorName, simOperator, plmn)
 
-        if (connectionType != SatelliteConnectionType.NONE && !_satelliteState.value.isConnected) {
-            val cellInfo = extractSatelliteCellInfo()
-            _satelliteState.value = SatelliteConnectionState(
-                isConnected = true,
-                connectionType = connectionType,
-                networkName = operatorName,
-                operatorName = plmn,
-                provider = detectProvider(operatorName),
-                capabilities = getCapabilitiesForProvider(connectionType),
-                nrarfcn = cellInfo?.nrarfcn,
-                ntnSignalStrength = cellInfo?.signalStrength,
-                cellInfo = cellInfo,
-                satelliteManagerSupported = _satelliteState.value.satelliteManagerSupported
-            )
-        } else if (_satelliteState.value.isConnected) {
-            // Already connected - refresh cell info
-            val cellInfo = extractSatelliteCellInfo()
-            if (cellInfo != null) {
-                _satelliteState.value = _satelliteState.value.copy(
-                    nrarfcn = cellInfo.nrarfcn ?: _satelliteState.value.nrarfcn,
-                    ntnSignalStrength = cellInfo.signalStrength ?: _satelliteState.value.ntnSignalStrength,
-                    cellInfo = cellInfo,
-                    lastUpdate = System.currentTimeMillis()
-                )
-            }
-        }
+        // Same path as the callbacks: records the connection event, runs the connection
+        // anomaly checks on a new connection, and clears the state once we have left satellite.
+        applySatelliteDetermination(
+            connectionType = connectionType,
+            networkName = operatorName,
+            simOperatorName = simOperator,
+            plmn = plmn,
+            radioTechnology = null
+        )
 
         // Report successful check for health monitoring
         errorCallback?.onScanSuccess(com.flockyou.service.DetectorHealthStatus.DETECTOR_SATELLITE)
@@ -1625,52 +1706,27 @@ class SatelliteMonitor(
     }
     
     /**
-     * Perform timing analysis for NTN anomaly detection
+     * Perform periodic NTN parameter analysis while connected.
+     *
+     * No network RTT probe is made here (see the class comment): the old probe contacted
+     * third-party hosts every cycle and did not measure the satellite link.
      */
     private suspend fun performTimingAnalysis() {
-        val state = _satelliteState.value
-
         // Extract NRARFCN from current cell info
-        val nrarfcn = extractNrArfcn()
-        if (nrarfcn != null) {
-            lastNrarfcn = nrarfcn
-            _satelliteState.value = state.copy(nrarfcn = nrarfcn)
+        val nrarfcn = extractNrArfcn() ?: return
+        lastNrarfcn = nrarfcn
 
-            // Validate NRARFCN against NTN bands
-            if (!NTNBands.isValidNtnArfcn(nrarfcn) && state.isConnected) {
-                emitNrarfcnAnomaly(nrarfcn)
-            }
+        var connected = false
+        _satelliteState.update { cur ->
+            connected = cur.isConnected
+            if (cur.isConnected) cur.copy(nrarfcn = nrarfcn) else cur
         }
 
-        // Measure network RTT for orbit validation
-        val rttMs = measureNetworkRtt()
-        if (rttMs != null) {
-            lastRttMeasurementMs = rttMs
-            val estimatedOrbit = estimateOrbitFromRtt(rttMs)
-
-            _satelliteState.value = _satelliteState.value.copy(
-                measuredRttMs = rttMs,
-                estimatedOrbit = estimatedOrbit
-            )
-
-            // Check for RTT/orbit mismatch if connected to satellite
-            if (state.isConnected) {
-                checkRttOrbitMismatch(rttMs, state.provider)
-            }
-        }
-
-        // Provider-specific timing validation
-        when (state.provider) {
-            SatelliteProvider.STARLINK -> {
-                // Starlink LEO should have consistent timing (20-80ms)
-                if (rttMs != null && (rttMs < 15 || rttMs > 100)) {
-                    Log.w(TAG, "Starlink timing anomaly: RTT=${rttMs}ms (expected 20-80ms)")
-                }
-            }
-            SatelliteProvider.SKYLO -> {
-                // Skylo uses various satellites, expect LEO-MEO timing
-            }
-            else -> {}
+        // Validate NRARFCN against NTN bands. Report once per ARFCN per connection rather
+        // than on every tick.
+        if (connected && !NTNBands.isValidNtnArfcn(nrarfcn) && lastReportedInvalidNrarfcn != nrarfcn) {
+            lastReportedInvalidNrarfcn = nrarfcn
+            emitNrarfcnAnomaly(nrarfcn)
         }
     }
 
@@ -1782,64 +1838,6 @@ class SatelliteMonitor(
     }
 
     /**
-     * Measure network round-trip time using HTTP HEAD request
-     * Uses multiple measurements and returns median for accuracy
-     */
-    private suspend fun measureNetworkRtt(): Long? = withContext(Dispatchers.IO) {
-        try {
-            val measurements = mutableListOf<Long>()
-            // Use configurable DNS check URLs for OEM customization
-            val endpoints = NetworkConfig.DNS_CHECK_URLS
-
-            // Take 3 measurements with different endpoints for reliability
-            for (i in 0 until 3) {
-                val endpoint = endpoints[i % endpoints.size]
-                val rtt = measureSingleRtt(endpoint)
-                if (rtt != null) {
-                    measurements.add(rtt)
-                }
-                delay(100) // Small delay between measurements
-            }
-
-            if (measurements.isEmpty()) return@withContext null
-
-            // Return median of measurements
-            measurements.sorted().let { sorted ->
-                sorted[sorted.size / 2]
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error measuring network RTT", e)
-            null
-        }
-    }
-
-    /**
-     * Measure single RTT to an endpoint
-     */
-    private fun measureSingleRtt(endpoint: String): Long? {
-        return try {
-            val start = SystemClock.elapsedRealtimeNanos()
-            val connection = URL(endpoint).openConnection() as HttpURLConnection
-            connection.connectTimeout = 5000
-            connection.readTimeout = 1000
-            connection.requestMethod = "HEAD"
-            connection.instanceFollowRedirects = false
-            connection.connect()
-            val responseCode = connection.responseCode
-            connection.disconnect()
-
-            if (responseCode in 200..399) {
-                val end = SystemClock.elapsedRealtimeNanos()
-                (end - start) / 1_000_000 // Convert to milliseconds
-            } else {
-                null
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    /**
      * Estimate orbit type from measured RTT
      */
     private fun estimateOrbitFromRtt(rttMs: Long): OrbitType {
@@ -1871,6 +1869,9 @@ class SatelliteMonitor(
     /**
      * Check for RTT/orbit mismatch anomaly
      */
+    // Not called at present: there is no on-device RTT source (see class comment). Kept so a
+    // future radio-level measurement can be validated against the claimed provider's orbit.
+    @Suppress("unused")
     private suspend fun checkRttOrbitMismatch(measuredRtt: Long, claimedProvider: SatelliteProvider) {
         val estimatedOrbit = estimateOrbitFromRtt(measuredRtt)
         val expectedOrbit = getExpectedOrbit(claimedProvider)
@@ -1928,10 +1929,11 @@ class SatelliteMonitor(
             technicalDetails = mapOf(
                 "nrarfcn" to nrarfcn,
                 "expected_l_band_range" to "${NTNBands.NRARFCN_NTN_L_BAND_LOW}-${NTNBands.NRARFCN_NTN_L_BAND_HIGH}",
-                "expected_s_band_range" to "${NTNBands.NRARFCN_NTN_S_BAND_LOW}-${NTNBands.NRARFCN_NTN_S_BAND_HIGH}"
+                "expected_s_band_range" to "${NTNBands.NRARFCN_NTN_S_BAND_LOW}-${NTNBands.NRARFCN_NTN_S_BAND_HIGH}",
+                "expected_n254_range" to "${NTNBands.NRARFCN_NTN_N254_LOW}-${NTNBands.NRARFCN_NTN_N254_HIGH}"
             ),
             recommendations = listOf(
-                "Legitimate NTN uses L-band (n253-n255) or S-band (n256)",
+                "Legitimate NR-NTN uses L-band (n253/n255) or S-band (n254/n256)",
                 "This could indicate a misconfigured or spoofed connection",
                 "Monitor other network indicators for anomalies"
             )
@@ -2331,7 +2333,8 @@ class SatelliteMonitor(
             deviceName = "🛰️ ${formatAnomalyTypeName(anomaly.type)}",
             macAddress = null,
             ssid = _satelliteState.value.networkName,
-            rssi = _satelliteState.value.signalStrength?.let { it * -20 - 40 } ?: -80, // Convert level to approximate dBm
+            // Level 0 (none) .. 4 (excellent) -> approx. -120 .. -40 dBm
+            rssi = _satelliteState.value.signalStrength?.let { -120 + it.coerceIn(0, 4) * 20 } ?: -80,
             signalStrength = when (_satelliteState.value.signalStrength) {
                 4 -> DetectionSignalStrength.EXCELLENT
                 3 -> DetectionSignalStrength.GOOD

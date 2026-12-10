@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -73,6 +74,13 @@ class AutoMainScreen(carContext: CarContext) : Screen(carContext) {
 
     /** Whether boost mode is currently active (faster scanning when Android Auto is connected) */
     private var isBoostModeActive: Boolean = false
+
+    /**
+     * Whether the service has confirmed that scanning is running. Until it has, an empty
+     * detection list means "no data", not "no threats", and must not be shown as All Clear.
+     */
+    @Volatile
+    private var isScanningActive: Boolean = false
 
     /**
      * IPC connection to the ScanningService.
@@ -152,6 +160,24 @@ class AutoMainScreen(carContext: CarContext) : Screen(carContext) {
      */
     private fun startObservingDetections() {
         Log.d(TAG, "Starting detection observation via IPC")
+
+        // Retry calls this again: drop the previous collectors instead of stacking duplicates
+        scope.coroutineContext.cancelChildren()
+
+        // Observe whether scanning is actually running
+        scope.launch {
+            try {
+                serviceConnection.isScanning.collect { scanning ->
+                    Log.d(TAG, "Scanning active: $scanning")
+                    isScanningActive = scanning
+                    invalidate()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error observing scanning state", e)
+            }
+        }
 
         // Observe service connection state
         scope.launch {
@@ -381,6 +407,16 @@ class AutoMainScreen(carContext: CarContext) : Screen(carContext) {
                 color = CarColor.YELLOW,
                 isCritical = false
             )
+            !isScanningActive -> StatusInfo(
+                // Not scanning (service stopped, not yet bound, or still starting): never
+                // claim "All Clear" when nothing is actually looking for threats.
+                text = STATUS_NOT_SCANNING,
+                icon = CarIcon.Builder(
+                    IconCompat.createWithResource(carContext, R.drawable.ic_radar)
+                ).setTint(CarColor.YELLOW).build(),
+                color = CarColor.YELLOW,
+                isCritical = false
+            )
             else -> StatusInfo(
                 text = carContext.getString(R.string.auto_status_safe) + boostSuffix,
                 icon = CarIcon.Builder(
@@ -459,5 +495,8 @@ class AutoMainScreen(carContext: CarContext) : Screen(carContext) {
 
     companion object {
         private const val TAG = "AutoMainScreen"
+
+        /** Shown instead of "All Clear" while the scanning service is not running. */
+        private const val STATUS_NOT_SCANNING = "Scanning Not Active"
     }
 }

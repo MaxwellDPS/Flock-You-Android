@@ -114,10 +114,16 @@ private fun detectFollowingPattern(detections: List<Detection>): List<PatternIns
     val patterns = mutableListOf<PatternInsight>()
 
     for ((_, deviceDetections) in byDevice) {
-        val locations = deviceDetections.mapNotNull {
-            if (it.latitude != null && it.longitude != null) it.latitude to it.longitude
-            else null
-        }.distinct()
+        // Distinct means physically apart: exact coordinate inequality would count
+        // ordinary GPS jitter at one spot as several locations.
+        val locations = mutableListOf<Pair<Double, Double>>()
+        for (det in deviceDetections) {
+            val lat = det.latitude ?: continue
+            val lon = det.longitude ?: continue
+            if (locations.none { calculateDistanceMeters(lat, lon, it.first, it.second) < CLUSTER_RADIUS_METERS }) {
+                locations.add(lat to lon)
+            }
+        }
 
         if (locations.size >= 2) {
             // Same device detected at multiple distinct locations
@@ -1152,14 +1158,14 @@ internal fun findSurveillanceHotspots(detections: List<Detection>): List<Surveil
             val avgLon = nearby.mapNotNull { it.longitude }.average()
             val dominantType = nearby.groupBy { it.deviceType }
                 .maxByOrNull { it.value.size }?.key ?: DeviceType.UNKNOWN_SURVEILLANCE
-            val maxThreat = nearby.maxOfOrNull { it.threatLevel.ordinal } ?: 0
+            val maxThreat = nearby.maxByOrNull { it.threatLevel.severity }?.threatLevel ?: ThreatLevel.INFO
 
             hotspots.add(SurveillanceHotspot(
                 latitude = avgLat,
                 longitude = avgLon,
                 radiusMeters = CLUSTER_RADIUS_METERS.toInt(),
                 deviceCount = nearby.size,
-                threatLevel = ThreatLevel.entries[maxThreat].displayName,
+                threatLevel = maxThreat.displayName,
                 dominantDeviceType = dominantType.displayName
             ))
         }

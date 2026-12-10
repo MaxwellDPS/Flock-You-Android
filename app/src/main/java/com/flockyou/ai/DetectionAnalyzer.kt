@@ -141,6 +141,7 @@ class DetectionAnalyzer @Inject constructor(
         private const val MAX_FEEDBACK_HISTORY_SIZE = 500
         private const val DOWNLOAD_TIMEOUT_SECONDS = 300L
         private const val MAX_DOWNLOAD_RETRIES = 3
+        private const val DEGRADED_RESULT_CACHE_MS = 60_000L // rule-based fallback while an LLM is loaded
         private const val INITIAL_RETRY_DELAY_MS = 1000L
     }
 
@@ -171,6 +172,10 @@ class DetectionAnalyzer @Inject constructor(
     private val feedbackMutex = Mutex()
 
     // Reusable HTTP client with connection pooling for model downloads
+    // In-flight model download, so cancelDownload() can abort it
+    @Volatile private var activeDownloadCall: okhttp3.Call? = null
+    private val downloadCancelled = AtomicBoolean(false)
+
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
@@ -283,9 +288,16 @@ class DetectionAnalyzer @Inject constructor(
      * 2. MediaPipe LLM (Gemma models) - Stable API, works on most devices
      * 3. Rule-based analysis - Always available fallback
      */
-    suspend fun initializeModel(): Boolean = modelStateMutex.withLock {
+    suspend fun initializeModel(): Boolean = modelStateMutex.withLock { initializeModelLocked() }
+
+    /**
+     * Body of [initializeModel]. The caller MUST already hold [modelStateMutex]
+     * (kotlinx Mutex is not reentrant, so code that holds the lock - e.g. [selectModel] -
+     * has to call this instead of [initializeModel], or it deadlocks on itself).
+     */
+    private suspend fun initializeModelLocked(): Boolean {
         Log.i(TAG, "=== initializeModel START ===")
-        withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.IO) {
             try {
                 val settings = aiSettingsRepository.settings.first()
                 Log.d(TAG, "initializeModel settings: enabled=${settings.enabled}, selectedModel=${settings.selectedModel}")
@@ -382,6 +394,8 @@ class DetectionAnalyzer @Inject constructor(
                 _modelStatus.value = AiModelStatus.Ready
                 Log.i(TAG, "Now using rule-based analysis as fallback")
                 true
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Error initializing AI model", e)
                 // Reset model state on error to ensure consistent state
@@ -531,6 +545,17 @@ class DetectionAnalyzer @Inject constructor(
     private suspend fun initializeMediaPipeForFpAnalysis(): Boolean = withContext(Dispatchers.IO) {
         Log.i(TAG, "Attempting lazy MediaPipe initialization for FP analysis")
 
+        // Honour the user's choice: with AI off, or the Rule-Based model/engine selected,
+        // never load an LLM behind their back.
+        val fpSettings = aiSettingsRepository.settings.first()
+        if (!fpSettings.enabled ||
+            fpSettings.selectedModel == AiModel.RULE_BASED.id ||
+            llmEngineManager.isRuleBasedOnly()
+        ) {
+            Log.d(TAG, "Rule-based analysis selected or AI disabled - skipping MediaPipe init")
+            return@withContext false
+        }
+
         // If MediaPipe is already ready, nothing to do
         if (mediaPipeLlmClient.isReady()) {
             Log.d(TAG, "MediaPipe already ready for FP analysis")
@@ -637,12 +662,16 @@ class DetectionAnalyzer @Inject constructor(
             Log.d(TAG, "Skipping lazy init: enabled=${settings.enabled}, modelFromSettings=${modelFromSettings.id}, isModelLoaded=$isModelLoaded")
         }
 
-        // FAST-PATH: Try fast-path cache first (O(1) lookup by device type + method + protocol)
-        val fastPathResult = tryFastPathCache(detection, fastPathCache, cacheStats)
-        if (fastPathResult != null) {
-            return@withContext fastPathResult.copy(
-                processingTimeMs = System.currentTimeMillis() - startTime
-            )
+        // FAST-PATH: Try fast-path cache first (O(1) lookup by device type + method + protocol).
+        // Only when analysis is enabled: a cached result must not be served after the
+        // user has turned AI analysis off.
+        if (settings.enabled && settings.analyzeDetections) {
+            val fastPathResult = tryFastPathCache(detection, fastPathCache, cacheStats)
+            if (fastPathResult != null) {
+                return@withContext fastPathResult.copy(
+                    processingTimeMs = System.currentTimeMillis() - startTime
+                )
+            }
         }
 
         // Check if already analyzing - return early with informative message
@@ -763,7 +792,18 @@ class DetectionAnalyzer @Inject constructor(
 
             // Cache result with variable expiry based on device type
             if (finalResult.success) {
-                val deviceExpiryMs = getCacheExpiryForDevice(detection.deviceType)
+                // A rule-based answer produced while an LLM engine is loaded means the LLM
+                // failed or timed out this time. Keep it only briefly so the next request
+                // retries the LLM instead of serving the fallback for the full expiry.
+                val degradedFallback = finalResult.modelUsed?.startsWith("rule-based") == true &&
+                    (llmEngineManager.isEngineReady(LlmEngine.GEMINI_NANO) ||
+                        llmEngineManager.isEngineReady(LlmEngine.MEDIAPIPE)) &&
+                    !llmEngineManager.isRuleBasedOnly()
+                val deviceExpiryMs = if (degradedFallback) {
+                    DEGRADED_RESULT_CACHE_MS
+                } else {
+                    getCacheExpiryForDevice(detection.deviceType)
+                }
                 cacheMutex.withLock {
                     pruneCache(analysisCache, fastPathCache)
                     analysisCache[cacheKey] = CacheEntry(
@@ -774,7 +814,9 @@ class DetectionAnalyzer @Inject constructor(
                     )
                 }
                 // Also add to fast-path cache for quick lookups
-                addToFastPathCache(detection, finalResult, fastPathCache)
+                if (!degradedFallback) {
+                    addToFastPathCache(detection, finalResult, fastPathCache)
+                }
             }
 
             finalResult
@@ -841,7 +883,10 @@ class DetectionAnalyzer @Inject constructor(
         val settings = aiSettingsRepository.settings.first()
 
         // Step 1: Check cache first (instant return if hit)
-        val cachedResult = tryGetCachedResult(detection, settings)
+        // (skipped when AI analysis is disabled, so a stale LLM result is not shown)
+        val cachedResult = if (settings.enabled && settings.analyzeDetections) {
+            tryGetCachedResult(detection, settings)
+        } else null
         if (cachedResult != null) {
             Log.d(TAG, "Cache hit for progressive analysis - returning cached LLM result")
             emit(ProgressiveAnalysisResult.LlmResult(
@@ -949,8 +994,7 @@ class DetectionAnalyzer @Inject constructor(
         // Try fast-path cache first
         val fastPathResult = tryFastPathCache(detection, fastPathCache, cacheStats)
         if (fastPathResult != null) {
-            cacheStats.hits++
-            cacheStats.fastPathHits++
+            // Hit statistics are already recorded inside tryFastPathCache
             return fastPathResult
         }
 
@@ -1292,6 +1336,14 @@ class DetectionAnalyzer @Inject constructor(
             // Get HF token from settings for authenticated downloads
             val hfToken = aiSettingsRepository.settings.first().huggingFaceToken.takeIf { it.isNotBlank() }
 
+            downloadCancelled.set(false)
+            // A new or re-downloaded model deserves a clean slate: stale failure counts
+            // would make the engine manager skip it for minutes.
+            llmEngineManager.resetEngineHealth(LlmEngine.MEDIAPIPE)
+            // Importing/downloading a model is the user action that re-enables MediaPipe
+            // after it was disabled for repeated native crashes.
+            mediaPipeLlmClient.resetCrashTracking()
+
             // Retry logic with exponential backoff
             var lastException: Exception? = null
             repeat(MAX_DOWNLOAD_RETRIES) { attempt ->
@@ -1307,6 +1359,7 @@ class DetectionAnalyzer @Inject constructor(
                         return@withContext true
                     }
                 } catch (e: IOException) {
+                    if (downloadCancelled.get()) throw IOException("Download cancelled")
                     lastException = e
                     Log.w(TAG, "Download attempt ${attempt + 1} failed: ${e.message}")
                     if (attempt < MAX_DOWNLOAD_RETRIES - 1) {
@@ -1318,6 +1371,9 @@ class DetectionAnalyzer @Inject constructor(
             }
 
             throw lastException ?: Exception("Download failed after $MAX_DOWNLOAD_RETRIES attempts")
+        } catch (e: CancellationException) {
+            _modelStatus.value = AiModelStatus.Error("Download cancelled")
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Model download failed", e)
             _modelStatus.value = AiModelStatus.Error(e.message ?: "Download failed")
@@ -1358,13 +1414,17 @@ class DetectionAnalyzer @Inject constructor(
 
         val request = requestBuilder.build()
 
-        httpClient.newCall(request).execute().use { response ->
+        if (downloadCancelled.get()) throw IOException("Download cancelled")
+        val call = httpClient.newCall(request)
+        activeDownloadCall = call
+        try {
+        call.execute().use { response ->
             // Handle resume response (206) or fresh download (200)
             if (!response.isSuccessful && response.code != 206) {
                 // If resume fails with 416 (Range Not Satisfiable), start fresh
                 if (response.code == 416) {
                     tempFile.delete()
-                    return downloadWithResume(downloadUrl, tempFile, finalFile, expectedSize, onProgress)
+                    return downloadWithResume(downloadUrl, tempFile, finalFile, expectedSize, onProgress, hfToken)
                 }
                 // Handle authentication errors (shouldn't happen with public repos)
                 if (response.code == 401 || response.code == 403) {
@@ -1387,6 +1447,7 @@ class DetectionAnalyzer @Inject constructor(
                     var read: Int
 
                     while (input.read(buffer).also { read = it } != -1) {
+                        coroutineContext.ensureActive()
                         output.write(buffer, 0, read)
                         downloadedBytes += read
 
@@ -1417,6 +1478,9 @@ class DetectionAnalyzer @Inject constructor(
                 throw IOException("Failed to rename temp file to final file")
             }
         }
+        } finally {
+            activeDownloadCall = null
+        }
     }
 
     /**
@@ -1441,21 +1505,38 @@ class DetectionAnalyzer @Inject constructor(
             val modelDir = context.getDir("ai_models", Context.MODE_PRIVATE)
             val fileExtension = AiModel.getFileExtension(model)
             val modelFile = File(modelDir, "${model.id}$fileExtension")
+            // Copy to a temp file and rename when complete: a cancelled or failed copy
+            // must not leave a truncated file under the real model name (it would pass
+            // the size checks and then fail, or crash, at load time).
+            val importTemp = File(modelDir, "${model.id}$fileExtension.import")
+            importTemp.delete()
+
+            // input.available() is not the file size; ask the provider instead
+            val declaredSize = try {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            } catch (e: Exception) {
+                -1L
+            }
 
             // Copy from Uri to internal storage
             context.contentResolver.openInputStream(uri)?.use { input ->
-                val fileSize = input.available().toLong().coerceAtLeast(1L)
-                FileOutputStream(modelFile).use { output ->
+                val fileSize = if (declaredSize > 0) declaredSize else input.available().toLong().coerceAtLeast(1L)
+                var lastImportProgress = -1
+                FileOutputStream(importTemp).use { output ->
                     val buffer = ByteArray(8192)
                     var bytesRead: Int
                     var totalRead = 0L
 
                     while (input.read(buffer).also { bytesRead = it } != -1) {
+                        coroutineContext.ensureActive()
                         output.write(buffer, 0, bytesRead)
                         totalRead += bytesRead
                         val progress = ((totalRead * 100) / fileSize).toInt().coerceIn(0, 99)
-                        _modelStatus.value = AiModelStatus.Downloading(progress)
-                        onProgress(progress)
+                        if (progress != lastImportProgress) {
+                            lastImportProgress = progress
+                            _modelStatus.value = AiModelStatus.Downloading(progress)
+                            onProgress(progress)
+                        }
                     }
                 }
             } ?: run {
@@ -1463,11 +1544,31 @@ class DetectionAnalyzer @Inject constructor(
                 return@withContext false
             }
 
-            // Verify the file was copied successfully
-            if (!modelFile.exists() || modelFile.length() < 1000) {
+            // Verify the copy before it replaces anything
+            if (!importTemp.exists() || importTemp.length() < 1000 ||
+                (declaredSize > 0 && importTemp.length() != declaredSize)
+            ) {
+                importTemp.delete()
                 _modelStatus.value = AiModelStatus.Error("File copy failed or file too small")
                 return@withContext false
             }
+
+            // Release the session that may have the old file open, then swap files
+            mediaPipeLlmClient.cleanup()
+            if (modelFile.exists() && !modelFile.delete()) {
+                importTemp.delete()
+                _modelStatus.value = AiModelStatus.Error("Could not replace existing model file")
+                return@withContext false
+            }
+            if (!importTemp.renameTo(modelFile)) {
+                importTemp.delete()
+                _modelStatus.value = AiModelStatus.Error("Could not move imported model into place")
+                return@withContext false
+            }
+            llmEngineManager.resetEngineHealth(LlmEngine.MEDIAPIPE)
+            // Importing/downloading a model is the user action that re-enables MediaPipe
+            // after it was disabled for repeated native crashes.
+            mediaPipeLlmClient.resetCrashTracking()
 
             Log.i(TAG, "Model imported: ${modelFile.name} (${modelFile.length() / 1024 / 1024} MB)")
 
@@ -1481,6 +1582,10 @@ class DetectionAnalyzer @Inject constructor(
 
             // Initialize the model (AI is now enabled)
             initializeModel()
+        } catch (e: CancellationException) {
+            // The partial ".import" file is removed at the start of the next import
+            _modelStatus.value = AiModelStatus.Error("Import cancelled")
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error importing model", e)
             _modelStatus.value = AiModelStatus.Error("Import failed: ${e.message}")
@@ -1507,8 +1612,11 @@ class DetectionAnalyzer @Inject constructor(
      */
     fun cancelDownload() {
         geminiNanoClient.cancelDownload()
-        // Note: MediaPipe downloads are handled separately via HTTP client
-        // For now, we can cancel Gemini Nano downloads
+        // Abort the HTTP model download too: cancelling the OkHttp call makes the blocked
+        // read throw, and the flag stops the retry loop from starting again. The partial
+        // .tmp file is kept so a later download resumes.
+        downloadCancelled.set(true)
+        activeDownloadCall?.cancel()
         Log.i(TAG, "Download cancellation requested")
     }
 
@@ -1574,6 +1682,9 @@ class DetectionAnalyzer @Inject constructor(
      */
     suspend fun deleteModel(): Boolean = withContext(Dispatchers.IO) {
         try {
+            // Close the native session before removing the file it has mapped
+            llmEngineManager.unloadLlmEngines()
+
             val modelDir = context.getDir("ai_models", Context.MODE_PRIVATE)
             modelDir.listFiles()?.forEach { it.delete() }
 
@@ -1583,9 +1694,12 @@ class DetectionAnalyzer @Inject constructor(
             isModelLoaded = true
             _modelStatus.value = AiModelStatus.Ready
             analysisCache.clear()
+            fastPathCache.clear()
 
             Log.i(TAG, "Model deleted, using rule-based analysis")
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error deleting model", e)
             false
@@ -1607,6 +1721,8 @@ class DetectionAnalyzer @Inject constructor(
             currentModel = model
             isModelLoaded = true
             aiSettingsRepository.setSelectedModel(modelId)
+            // Release the native LLM session; otherwise it stays loaded and keeps being used
+            llmEngineManager.unloadLlmEngines()
             _modelStatus.value = AiModelStatus.Ready
             return@withLock true
         }
@@ -1619,7 +1735,7 @@ class DetectionAnalyzer @Inject constructor(
             }
             currentModel = model
             aiSettingsRepository.setSelectedModel(modelId)
-            return@withLock initializeModel()
+            return@withLock initializeModelLocked()
         }
 
         // Check if model file exists (check both .task and .bin extensions)
@@ -1640,7 +1756,7 @@ class DetectionAnalyzer @Inject constructor(
         return@withLock if (actualFile != null) {
             currentModel = model
             aiSettingsRepository.setSelectedModel(modelId)
-            initializeModel()
+            initializeModelLocked()
         } else {
             Log.d(TAG, "Model file not found: ${modelFile.absolutePath} or ${alternateFile.absolutePath}")
             false // Need to download first

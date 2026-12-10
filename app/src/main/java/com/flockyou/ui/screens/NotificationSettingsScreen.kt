@@ -609,6 +609,18 @@ private fun EmergencyPopupSettingCard(
     val hasOverlayPermission = remember {
         mutableStateOf(Settings.canDrawOverlays(context))
     }
+    // Re-check when returning from the system overlay-permission screen; otherwise the
+    // cached "false" sends the user back to system settings on every tap.
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                hasOverlayPermission.value = Settings.canDrawOverlays(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),

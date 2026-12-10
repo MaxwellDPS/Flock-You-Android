@@ -31,6 +31,12 @@ data class TorConnectionStatus(
     val error: String? = null
 )
 
+/**
+ * Thrown when the user has enabled Tor routing but Tor cannot be used right now.
+ * Callers must treat this as a failed request, never retry over a direct connection.
+ */
+class TorUnavailableException(message: String) : java.io.IOException(message)
+
 @Singleton
 class TorAwareHttpClient @Inject constructor(
     private val networkSettingsRepository: NetworkSettingsRepository,
@@ -52,7 +58,7 @@ class TorAwareHttpClient @Inject constructor(
     }
 
     // Cache Tor clients by host:port to avoid recreating them
-    private val torClientCache = mutableMapOf<String, OkHttpClient>()
+    private val torClientCache = java.util.concurrent.ConcurrentHashMap<String, OkHttpClient>()
 
     /**
      * DNS resolver that prevents DNS leaks when using Tor.
@@ -83,7 +89,11 @@ class TorAwareHttpClient @Inject constructor(
     /**
      * Get an OkHttpClient configured based on current network settings.
      * If Tor is enabled and Orbot is running, returns a SOCKS proxy client.
-     * Otherwise returns a direct connection client.
+     * If Tor is disabled, returns a direct connection client.
+     *
+     * @throws TorUnavailableException if Tor is enabled but Orbot is missing or not
+     *         running. The user asked for Tor, so the request must fail rather than
+     *         quietly go out over the real IP address.
      */
     suspend fun getClient(): OkHttpClient {
         val settings = networkSettingsRepository.settings.first()
@@ -92,6 +102,8 @@ class TorAwareHttpClient @Inject constructor(
 
     /**
      * Get an OkHttpClient for specific settings.
+     *
+     * @throws TorUnavailableException if Tor is enabled but cannot be used right now.
      */
     suspend fun getClientForSettings(settings: NetworkSettings): OkHttpClient {
         if (!settings.useTorProxy) {
@@ -100,14 +112,16 @@ class TorAwareHttpClient @Inject constructor(
         }
 
         if (!orbotHelper.isOrbotInstalled()) {
-            Log.w(TAG, "Tor enabled but Orbot not installed, falling back to direct connection")
-            return directClient
+            Log.w(TAG, "Tor enabled but Orbot not installed; refusing direct connection")
+            throw TorUnavailableException("Tor is enabled but Orbot is not installed")
         }
 
         val isRunning = orbotHelper.isOrbotRunning(settings.torProxyHost, settings.torProxyPort)
         if (!isRunning) {
-            Log.w(TAG, "Tor enabled but Orbot not running on ${settings.torProxyHost}:${settings.torProxyPort}, falling back to direct connection")
-            return directClient
+            Log.w(TAG, "Tor enabled but Orbot not running on ${settings.torProxyHost}:${settings.torProxyPort}; refusing direct connection")
+            throw TorUnavailableException(
+                "Tor is enabled but Orbot is not running on ${settings.torProxyHost}:${settings.torProxyPort}"
+            )
         }
 
         Log.d(TAG, "Using Tor proxy at ${settings.torProxyHost}:${settings.torProxyPort}")
@@ -241,6 +255,12 @@ class TorAwareHttpClient @Inject constructor(
      * Get country information for an IP address using ip-api.com.
      */
     private fun getIpCountry(client: OkHttpClient, ip: String): Pair<String?, String?> {
+        // Cleartext HTTP is blocked by network_security_config.xml, and a plain-HTTP
+        // lookup would expose the exit IP query to the exit node anyway. Skip it.
+        if (!NetworkConfig.IP_LOOKUP_URL.startsWith("https://", ignoreCase = true)) {
+            Log.d(TAG, "IP lookup URL is not HTTPS; skipping country lookup")
+            return Pair(null, null)
+        }
         return try {
             val request = Request.Builder()
                 .url("${NetworkConfig.IP_LOOKUP_URL}/$ip?fields=country,countryCode")

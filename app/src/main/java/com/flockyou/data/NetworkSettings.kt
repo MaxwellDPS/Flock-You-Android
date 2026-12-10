@@ -3,14 +3,13 @@ package com.flockyou.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.networkDataStore: DataStore<Preferences> by preferencesDataStore(name = "network_settings")
+private val Context.networkDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "network_settings")
 
 data class NetworkSettings(
     val useTorProxy: Boolean = false,

@@ -24,6 +24,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -123,6 +125,20 @@ class DetectionDetailScreen(
     private fun startObservingDetections() {
         Log.d(TAG, "Starting detection observation for ID: $detectionId")
 
+        // Retry calls this again: drop previous collectors instead of stacking duplicates
+        scope.coroutineContext.cancelChildren()
+
+        // The list starts empty until the first IPC payload arrives, so "not in the list"
+        // only means "not found" once the service has had time to answer.
+        scope.launch {
+            delay(NOT_FOUND_TIMEOUT_MS)
+            if (isLoading && detection == null) {
+                Log.w(TAG, "Detection $detectionId not received within timeout")
+                isLoading = false
+                invalidate()
+            }
+        }
+
         scope.launch {
             try {
                 serviceConnection.activeDetections.collectLatest { detections ->
@@ -140,9 +156,11 @@ class DetectionDetailScreen(
                         Log.w(TAG, "Detection not found in active list: $detectionId")
                         // Detection might have expired or been cleared
                         // Keep showing what we have, or show not found
-                        if (detection == null) {
+                        if (detection == null && detections.isNotEmpty()) {
+                            // Real data arrived and it is not in it - show not found message.
+                            // (An empty list may just be the initial value; the timeout
+                            // above covers the genuinely-empty case.)
                             isLoading = false
-                            // Detection was never found - show not found message
                         }
                     }
                     invalidate()
@@ -306,5 +324,8 @@ class DetectionDetailScreen(
 
     companion object {
         private const val TAG = "DetectionDetailScreen"
+
+        /** How long to wait for the service's detection list before showing "not found". */
+        private const val NOT_FOUND_TIMEOUT_MS = 8_000L
     }
 }

@@ -380,9 +380,10 @@ class RuleBasedAnalyzer @Inject constructor() {
         }
 
         // Adjust based on signal strength (closer = potentially higher threat)
-        return if (detection.rssi > -50 && baseThreat.ordinal < ThreatLevel.CRITICAL.ordinal) {
-            // Very close device - bump up threat by one level
-            ThreatLevel.entries[baseThreat.ordinal + 1]
+        return if (detection.rssi > -50 && baseThreat != ThreatLevel.CRITICAL) {
+            // Very close device - bump up threat by one level.
+            // The enum is declared most-severe-first, so "one level up" is ordinal - 1.
+            ThreatLevel.entries[baseThreat.ordinal - 1]
         } else {
             baseThreat
         }

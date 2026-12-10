@@ -372,6 +372,20 @@ class SatelliteDetectionHandler @Inject constructor(
             return null
         }
 
+        // Callers do not always pass the terrestrial context explicitly; SatelliteMonitor
+        // records it in the anomaly's technicalDetails, so fall back to that. Without this the
+        // MEDIUM-severity threshold checks below could never pass.
+        val details = anomaly.technicalDetails
+        val effectiveTerrestrialSignalDbm = lastTerrestrialSignalDbm
+            ?: (details["lastTerrestrialSignal"] as? Number)?.toInt()?.takeIf { it != Int.MIN_VALUE }
+        val effectiveTimeSinceTerrestrialMs = timeSinceGoodTerrestrialMs
+            ?: (details["timeSinceSwitch"] as? Number)?.toLong()
+        val effectiveHandoffCount = if (recentHandoffCount > 0) {
+            recentHandoffCount
+        } else {
+            (details["eventCount"] as? Number)?.toInt() ?: 0
+        }
+
         // Check severity threshold - only HIGH and CRITICAL generate detections by default
         // SATELLITE_SWITCHOVER is always allowed through as an informational alert
         if (anomaly.type != SatelliteAnomalyType.SATELLITE_SWITCHOVER &&
@@ -380,9 +394,9 @@ class SatelliteDetectionHandler @Inject constructor(
             if (anomaly.severity == AnomalySeverity.MEDIUM) {
                 if (!meetsThresholds(
                     anomaly,
-                    lastTerrestrialSignalDbm,
-                    timeSinceGoodTerrestrialMs,
-                    recentHandoffCount,
+                    effectiveTerrestrialSignalDbm,
+                    effectiveTimeSinceTerrestrialMs,
+                    effectiveHandoffCount,
                     settings.satelliteThresholds
                 )) {
                     Log.d(TAG, "Anomaly doesn't meet thresholds: ${anomaly.type}")
@@ -397,9 +411,9 @@ class SatelliteDetectionHandler @Inject constructor(
         val context = createContext(
             anomaly = anomaly,
             connectionState = connectionState,
-            lastTerrestrialSignalDbm = lastTerrestrialSignalDbm,
-            timeSinceGoodTerrestrialMs = timeSinceGoodTerrestrialMs,
-            recentHandoffCount = recentHandoffCount,
+            lastTerrestrialSignalDbm = effectiveTerrestrialSignalDbm,
+            timeSinceGoodTerrestrialMs = effectiveTimeSinceTerrestrialMs,
+            recentHandoffCount = effectiveHandoffCount,
             latitude = latitude,
             longitude = longitude,
             isUrbanArea = isUrbanArea
@@ -974,13 +988,15 @@ class SatelliteDetectionHandler @Inject constructor(
             SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION,
             SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA -> {
                 // Check if terrestrial signal was good enough
-                val signalOk = (lastTerrestrialSignalDbm ?: -120) > thresholds.minSignalForTerrestrial
-                val timeOk = (timeSinceGoodTerrestrialMs ?: Long.MAX_VALUE) < thresholds.unexpectedSatelliteThresholdMs
+                // Unknown context must not suppress the anomaly (the monitor already applied
+                // its own checks before raising it); only filter on values we actually have.
+                val signalOk = lastTerrestrialSignalDbm?.let { it > thresholds.minSignalForTerrestrial } ?: true
+                val timeOk = timeSinceGoodTerrestrialMs?.let { it < thresholds.unexpectedSatelliteThresholdMs } ?: true
                 signalOk && timeOk
             }
 
             SatelliteAnomalyType.FORCED_SATELLITE_HANDOFF -> {
-                (timeSinceGoodTerrestrialMs ?: Long.MAX_VALUE) < thresholds.rapidHandoffThresholdMs
+                timeSinceGoodTerrestrialMs?.let { it < thresholds.rapidHandoffThresholdMs } ?: true
             }
 
             SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> {
@@ -1317,7 +1333,7 @@ class SatelliteDetectionHandler @Inject constructor(
             satelliteId = anomaly.technicalDetails["satelliteId"]?.toString(),
             ntnParameters = ntnParameters,
             timingAdvance = anomaly.technicalDetails["timingAdvance"]?.toString()?.toLongOrNull(),
-            signalStrength = connectionState.signalStrength?.let { it * -20 - 40 }, // Convert level to approximate dBm
+            signalStrength = connectionState.signalStrength?.let { -120 + it * 20 }, // Level 0-4 (4 = best) to approximate dBm
             hasTerrestrialCoverage = lastTerrestrialSignalDbm != null &&
                 lastTerrestrialSignalDbm > SatelliteMonitor.MIN_SIGNAL_FOR_TERRESTRIAL_DBM,
             lastTerrestrialSignalDbm = lastTerrestrialSignalDbm,

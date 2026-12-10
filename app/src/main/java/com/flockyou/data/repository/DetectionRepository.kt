@@ -72,6 +72,16 @@ class DetectionRepository @Inject constructor(
         detectionDao.updateDetection(detection)
     }
     
+    /** Set or clear the user's note on one detection without touching other columns. */
+    suspend fun updateUserNote(detectionId: String, note: String?) {
+        detectionDao.updateUserNote(detectionId, note)
+    }
+
+    /** Set the user's "confirmed threat" flag without touching other columns. */
+    suspend fun updateConfirmedThreat(detectionId: String, confirmed: Boolean) {
+        detectionDao.updateConfirmedThreat(detectionId, confirmed)
+    }
+
     suspend fun deleteDetection(detection: Detection) {
         detectionDao.deleteDetection(detection)
     }
@@ -120,52 +130,17 @@ class DetectionRepository @Inject constructor(
         val existing = existingByMac ?: existingBySsid ?: existingByServiceUuid ?: existingByComposite
 
         return if (existing != null) {
-            // Update existing - increment seen count
-            when {
-                detection.macAddress != null -> {
-                    detectionDao.updateSeenByMac(
-                        macAddress = detection.macAddress,
-                        timestamp = detection.timestamp,
-                        rssi = detection.rssi,
-                        latitude = detection.latitude,
-                        longitude = detection.longitude
-                    )
-                }
-                detection.ssid != null -> {
-                    detectionDao.updateSeenBySsid(
-                        ssid = detection.ssid,
-                        timestamp = detection.timestamp,
-                        rssi = detection.rssi,
-                        latitude = detection.latitude,
-                        longitude = detection.longitude
-                    )
-                }
-                existingByServiceUuid != null -> {
-                    // Update by service UUID
-                    detection.serviceUuids?.split(",")?.firstOrNull()?.trim()?.let { uuid ->
-                        detectionDao.updateSeenByServiceUuid(
-                            serviceUuid = uuid,
-                            timestamp = detection.timestamp,
-                            rssi = detection.rssi,
-                            latitude = detection.latitude,
-                            longitude = detection.longitude
-                        )
-                    }
-                }
-                existingByComposite != null -> {
-                    // Update the matched detection directly
-                    detectionDao.updateDetection(
-                        existing.copy(
-                            lastSeenTimestamp = detection.timestamp,
-                            rssi = detection.rssi,
-                            latitude = detection.latitude ?: existing.latitude,
-                            longitude = detection.longitude ?: existing.longitude,
-                            seenCount = existing.seenCount + 1,
-                            isActive = true
-                        )
-                    )
-                }
-            }
+            // Update the row that actually matched. The match may have come from the SSID,
+            // a service UUID or the composite key while the new sighting carries a
+            // different (e.g. rotated) MAC, so updating by the new sighting's own MAC or
+            // SSID could touch zero rows and silently drop the sighting.
+            detectionDao.updateSeenById(
+                id = existing.id,
+                timestamp = detection.timestamp,
+                rssi = detection.rssi,
+                latitude = detection.latitude,
+                longitude = detection.longitude
+            )
             false // Not a new detection
         } else {
             // Insert new
@@ -226,8 +201,9 @@ class DetectionRepository @Inject constructor(
      * Sets isActive to false to indicate the user has acknowledged it.
      */
     suspend fun markAsReviewed(detectionId: String) {
-        val detection = getDetectionById(detectionId) ?: return
-        detectionDao.updateDetection(detection.copy(isActive = false))
+        // Targeted update: a read-modify-write of the whole row here could overwrite
+        // fields the scanning process wrote in between.
+        detectionDao.markInactiveById(detectionId)
         Log.d(TAG, "Detection marked as reviewed: $detectionId")
     }
 

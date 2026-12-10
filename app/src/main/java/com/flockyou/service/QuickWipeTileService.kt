@@ -140,6 +140,8 @@ class QuickWipeTileService : TileService() {
                 serviceConnection.clearErrors()
                 serviceConnection.clearLearnedSignatures()
                 serviceConnection.resetDetectionCount()
+                // Ephemeral-mode detections live in the :scanning process as well
+                serviceConnection.clearEphemeralDetections()
             }
 
             Log.i(TAG, "Quick Wipe completed successfully")
@@ -147,6 +149,8 @@ class QuickWipeTileService : TileService() {
             withContext(Dispatchers.Main) {
                 updateTileAfterWipe()
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error during Quick Wipe", e)
         }

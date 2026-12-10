@@ -35,7 +35,6 @@ fun PrivacySettingsScreen(
     onNavigateBack: () -> Unit,
     viewModel: MainViewModel = hiltViewModel()
 ) {
-    @Suppress("UNUSED_VARIABLE")
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by privacySettingsRepository.settings.collectAsState(initial = PrivacySettings())
@@ -43,6 +42,45 @@ fun PrivacySettingsScreen(
     var showQuickWipeDialog by remember { mutableStateOf(false) }
     var showUltrasonicConsentDialog by remember { mutableStateOf(false) }
     var showUltrasonicRevokeDialog by remember { mutableStateOf(false) }
+    var showEphemeralConfirmDialog by remember { mutableStateOf(false) }
+
+    // Ultrasonic detection needs the microphone. If RECORD_AUDIO was denied at onboarding the
+    // setting used to be switched on anyway and the card claimed "Actively scanning" while the
+    // detector could not record. Request the permission first and only enable once it is granted.
+    var pendingUltrasonicConsent by remember { mutableStateOf(false) }
+    val enableUltrasonic: (Boolean) -> Unit = { withConsent ->
+        scope.launch {
+            if (withConsent) {
+                privacySettingsRepository.enableUltrasonicWithConsent()
+            } else {
+                privacySettingsRepository.setUltrasonicDetectionEnabled(true)
+            }
+        }
+    }
+    val micPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            enableUltrasonic(pendingUltrasonicConsent)
+        } else {
+            android.widget.Toast.makeText(
+                context,
+                "Microphone permission is required for ultrasonic detection",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+    val requestEnableUltrasonic: (Boolean) -> Unit = { withConsent ->
+        val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (hasMic) {
+            enableUltrasonic(withConsent)
+        } else {
+            pendingUltrasonicConsent = withConsent
+            micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -107,12 +145,12 @@ fun PrivacySettingsScreen(
                             Switch(
                                 checked = settings.ephemeralModeEnabled,
                                 onCheckedChange = { enabled ->
-                                    scope.launch {
-                                        privacySettingsRepository.setEphemeralModeEnabled(enabled)
-                                        if (enabled) {
-                                            // Clear persistent storage when enabling ephemeral mode
-                                            detectionRepository.deleteAllDetections()
-                                        } else {
+                                    if (enabled) {
+                                        // Enabling erases the saved history, so confirm first
+                                        showEphemeralConfirmDialog = true
+                                    } else {
+                                        scope.launch {
+                                            privacySettingsRepository.setEphemeralModeEnabled(false)
                                             // Clear ephemeral storage when disabling
                                             ephemeralRepository.clearAll()
                                         }
@@ -518,10 +556,8 @@ fun PrivacySettingsScreen(
                                 onCheckedChange = { enabled ->
                                     if (enabled) {
                                         if (settings.ultrasonicConsentAcknowledged) {
-                                            // Already consented, just enable
-                                            scope.launch {
-                                                privacySettingsRepository.setUltrasonicDetectionEnabled(true)
-                                            }
+                                            // Already consented, just enable (after mic permission check)
+                                            requestEnableUltrasonic(false)
                                         } else {
                                             // Show consent dialog
                                             showUltrasonicConsentDialog = true
@@ -625,6 +661,44 @@ fun PrivacySettingsScreen(
             onConfirmWipe = {
                 showQuickWipeDialog = false
                 viewModel.performQuickWipe()
+            }
+        )
+    }
+
+    // Ephemeral mode confirmation - enabling deletes the persisted detection history
+    if (showEphemeralConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showEphemeralConfirmDialog = false },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null) },
+            title = { Text("Enable Ephemeral Mode?") },
+            text = {
+                Text(
+                    "This permanently deletes all saved detections from the encrypted database. " +
+                    "From now on detections are kept in memory only and are lost when the " +
+                    "service restarts.\n\nThis cannot be undone."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showEphemeralConfirmDialog = false
+                        scope.launch {
+                            privacySettingsRepository.setEphemeralModeEnabled(true)
+                            // Clear persistent storage when enabling ephemeral mode
+                            detectionRepository.deleteAllDetections()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text("Delete History & Enable")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEphemeralConfirmDialog = false }) {
+                    Text("Cancel")
+                }
             }
         )
     }
@@ -747,9 +821,7 @@ fun PrivacySettingsScreen(
                 Button(
                     onClick = {
                         showUltrasonicConsentDialog = false
-                        scope.launch {
-                            privacySettingsRepository.enableUltrasonicWithConsent()
-                        }
+                        requestEnableUltrasonic(true)
                     }
                 ) {
                     Icon(Icons.Default.Check, contentDescription = null)

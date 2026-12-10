@@ -34,6 +34,8 @@ enum class WifiSecurityType {
             2 -> WPA
             3 -> WPA2
             4 -> WPA3
+            5 -> WPA2  // WPA2-Enterprise (WifiSecurityWPA2Enterprise in flock_protocol.h)
+            6 -> WPA3  // WPA3-Enterprise (WifiSecurityWPA3Enterprise in flock_protocol.h)
             else -> UNKNOWN
         }
     }

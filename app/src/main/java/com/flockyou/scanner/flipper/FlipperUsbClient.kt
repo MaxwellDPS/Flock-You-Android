@@ -244,6 +244,7 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
                 // Check if driver has any ports
                 if (driver.ports.isEmpty()) {
                     Log.e(TAG, "No serial ports found for device")
+                    closeUsbConnectionQuietly(connection)
                     _connectionState.value = FlipperConnectionState.ERROR
                     return@launch
                 }
@@ -296,11 +297,28 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
                 _connectionState.value = FlipperConnectionState.READY
                 Log.i(TAG, "Connected to Flipper Zero via USB on port $portIndex of $portCount")
 
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Connection failed", e)
+                // Do not leak the device connection if the port never became usable
+                if (serialPort == null) {
+                    usbConnection?.let { closeUsbConnectionQuietly(it) }
+                }
                 _connectionState.value = FlipperConnectionState.ERROR
                 isLaunchingFap = false
             }
+        }
+    }
+
+    private fun closeUsbConnectionQuietly(connection: UsbDeviceConnection) {
+        try {
+            connection.close()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error closing USB connection", e)
+        }
+        if (usbConnection === connection) {
+            usbConnection = null
         }
     }
 

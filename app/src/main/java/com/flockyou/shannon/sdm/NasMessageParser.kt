@@ -12,8 +12,10 @@ package com.flockyou.shannon.sdm
  * - Security Mode Command with null cipher (EEA0/A5/0): Disabling encryption
  *   allows interception of all traffic
  * - Silent SMS (Type 0): Used by law enforcement to ping device location without
- *   user notification
- * - Forced 2G redirect: RRC redirect to GSM bands enables easier interception
+ *   user notification. Decoded structurally from LTE EMM Downlink NAS Transport
+ *   (CP-DATA -> RP-DATA -> SMS-DELIVER TP-PID); see [checkForSilentSms].
+ * - Forced 2G redirect: RRC redirect to GSM bands enables easier interception.
+ *   NOT currently detected: see [parseRrc].
  * - Authentication anomalies: Malformed RAND/AUTN parameters
  *
  * NAS message IDs are from 3GPP TS 24.301 (LTE), TS 24.008 (GSM), and
@@ -28,6 +30,7 @@ class NasMessageParser {
         private const val LTE_AUTH_REQUEST: Byte = 0x52
         private const val LTE_IDENTITY_REQUEST: Byte = 0x55
         private const val LTE_SECURITY_MODE_COMMAND: Byte = 0x5D
+        private const val LTE_DOWNLINK_NAS_TRANSPORT: Byte = 0x62
 
         // GSM MM message IDs (3GPP TS 24.008)
         private const val GSM_IDENTITY_REQUEST: Byte = 0x18
@@ -35,23 +38,22 @@ class NasMessageParser {
         private const val GSM_CM_SERVICE_ACCEPT: Byte = 0x21
         private const val GSM_CIPHERING_MODE_COMMAND: Byte = 0x35
 
-        // 5G NR NAS message IDs (3GPP TS 24.501)
-        private const val NR_IDENTITY_REQUEST: Byte = 0x5C
+        // 5G NR NAS message IDs (3GPP TS 24.501 table 9.7.1).
+        // 0x5B is Identity request; 0x5C is the Identity *response* (uplink).
+        private const val NR_IDENTITY_REQUEST: Byte = 0x5B
         private const val NR_AUTH_REQUEST: Byte = 0x56
         private const val NR_SECURITY_MODE_COMMAND: Byte = 0x5D
         private const val NR_REGISTRATION_REJECT: Byte = 0x44
 
-        // SMS CP message types (3GPP TS 24.011)
+        // SMS (3GPP TS 24.011 / TS 23.040)
+        private const val SMS_PROTOCOL_DISCRIMINATOR = 0x09
         private const val CP_DATA: Byte = 0x01
+        private const val RP_DATA_NETWORK_TO_MS = 0x01
+        private const val TP_PID_TYPE_0: Byte = 0x40 // Short Message Type 0 ("silent SMS")
 
-        // Identity types
-        private const val IDENTITY_TYPE_IMSI: Byte = 0x01
-        private const val IDENTITY_TYPE_IMEI: Byte = 0x02
-        private const val IDENTITY_TYPE_TMSI: Byte = 0x04
-        private const val IDENTITY_TYPE_SUCI: Byte = 0x07 // 5G
-
-        // LTE RRC redirect type
-        private const val RRC_REDIRECT_GERAN: Byte = 0x01 // Redirect to GSM/EDGE
+        // 5GMM Authentication request optional IEIs (3GPP TS 24.501 section 8.2.1)
+        private const val NR_IEI_RAND: Byte = 0x21
+        private const val NR_IEI_AUTN: Byte = 0x20
     }
 
     /**
@@ -67,6 +69,7 @@ class NasMessageParser {
             SdmFrameParser.TYPE_LTE_NAS_EMM -> parseLteEmm(frame)
             SdmFrameParser.TYPE_NR_NAS -> parseNrNas(frame)
             SdmFrameParser.TYPE_GSM_MM -> parseGsmMm(frame)
+            SdmFrameParser.TYPE_GSM_RR -> parseGsmRr(frame)
             SdmFrameParser.TYPE_LTE_NAS_ESM -> parseLteEsm(frame)
             SdmFrameParser.TYPE_LTE_RRC, SdmFrameParser.TYPE_NR_RRC -> parseRrc(frame)
             else -> null
@@ -90,6 +93,7 @@ class NasMessageParser {
             LTE_AUTH_REQUEST -> parseLteAuthRequest(frame, payload)
             LTE_ATTACH_REJECT -> parseRegistrationReject(frame, payload, "ATTACH_REJECT")
             LTE_TAU_REJECT -> parseRegistrationReject(frame, payload, "TAU_REJECT")
+            LTE_DOWNLINK_NAS_TRANSPORT -> checkForSilentSms(frame)
             else -> null
         }
     }
@@ -130,24 +134,47 @@ class NasMessageParser {
     }
 
     /**
-     * Parse LTE ESM messages -- check for silent SMS in piggybacked NAS.
+     * Parse GSM RR (Radio Resource) messages.
+     *
+     * CIPHERING MODE COMMAND is an RR message (3GPP TS 44.018 section 9.1.9), not an MM one,
+     * so an A5/0 downgrade arrives here.
      */
-    private fun parseLteEsm(frame: SdmFrame): NasSignalingEvent? {
-        // SMS CP-DATA can be carried in ESM containers
-        return checkForSilentSms(frame)
+    private fun parseGsmRr(frame: SdmFrame): NasSignalingEvent? {
+        val payload = frame.payload
+        if (payload.isEmpty()) return null
+
+        val messageType = findNasMessageType(payload) ?: return null
+
+        return when (messageType) {
+            GSM_CIPHERING_MODE_COMMAND -> parseGsmCipheringModeCommand(frame, payload)
+            else -> null
+        }
     }
+
+    /**
+     * Parse LTE ESM messages.
+     *
+     * Nothing security-relevant is decoded from ESM. SMS over LTE NAS is carried in EMM
+     * Downlink NAS Transport, not in ESM; the previous byte scan here ("0x01 followed
+     * within 20 bytes by 0x40") matched ordinary ESM traffic and raised false Silent SMS
+     * alerts while never seeing a real one.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private fun parseLteEsm(frame: SdmFrame): NasSignalingEvent? = null
 
     /**
      * Parse RRC messages for forced 2G redirects.
      */
+    @Suppress("UNUSED_PARAMETER")
     private fun parseRrc(frame: SdmFrame): NasSignalingEvent? {
-        val payload = frame.payload
-        if (payload.size < 2) return null
-
-        // Look for RRC Connection Release with redirect indication
-        // The exact byte position depends on the RRC message structure
-        // We look for redirect-to-GERAN patterns
-        return checkForForced2gRedirect(frame, payload)
+        // Forced-2G redirect detection is disabled. RRC is ASN.1 UPER (bit-packed, not
+        // byte-aligned), so redirectedCarrierInfo cannot be located by scanning bytes. The
+        // previous heuristic (any 0x01 preceded by a 0x2X/0x3X byte, anywhere in any LTE/NR
+        // RRC payload, either direction) matched normal traffic within minutes and raised
+        // HIGH alerts. Re-enabling needs a real UPER decode of RRCConnectionRelease /
+        // RRCRelease verified against a modem capture. Encryption downgrades to 2G are
+        // still detected by CellularMonitor from the serving-cell RAT.
+        return null
     }
 
     // ==================== Identity Request Parsing ====================
@@ -158,10 +185,18 @@ class NasMessageParser {
         authType: AuthType
     ): NasSignalingEvent? {
         val identityTypeByte = findIdentityType(payload) ?: return null
-        val identityType = IdentityType.fromByte(identityTypeByte) ?: return null
+        val identityType = if (authType == AuthType.NR_5G) {
+            IdentityType.fromNrByte(identityTypeByte)
+        } else {
+            IdentityType.fromByte(identityTypeByte) ?: return null
+        }
 
         // Only flag suspicious identity types -- TMSI/GUTI requests are normal operation
         if (identityType == IdentityType.TMSI || identityType == IdentityType.UNKNOWN) return null
+
+        // In 5GS a SUCI request is the routine (concealed) identification procedure; the
+        // permanent identity is never requested in the clear, so only IMEI/IMEISV is notable.
+        if (authType == AuthType.NR_5G && identityType == IdentityType.SUCI) return null
 
         return NasSignalingEvent.IdentityRequest(
             timestamp = frame.timestamp,
@@ -216,11 +251,21 @@ class NasMessageParser {
     }
 
     private fun parseGsmCipheringModeCommand(frame: SdmFrame, payload: ByteArray): NasSignalingEvent? {
-        // GSM Ciphering Mode Command: cipher algorithm in bits 1-3 of byte after msg type
+        // Cipher Mode Setting IE (3GPP TS 44.018 section 10.5.2.9), low nibble of the octet
+        // after the message type:
+        //   bit 1 (SC):   0 = no ciphering, 1 = start ciphering
+        //   bits 4-2:     algorithm identifier, 000 = A5/1, 001 = A5/2, 010 = A5/3 ...
+        // Null cipher is SC = 0. The identifier is zero-based from A5/1, so decoding it
+        // directly as the A5 number reported every normal A5/1 command as A5/0.
         val algosByte = findSecurityAlgorithmsByte(payload) ?: return null
-        val cipherAlgoId = (algosByte.toInt() shr 1) and 0x07
+        val setting = algosByte.toInt()
+        val startCiphering = (setting and 0x01) != 0
 
-        val cipherAlgorithm = CipherAlgorithm.fromGsmId(cipherAlgoId)
+        val cipherAlgorithm = if (startCiphering) {
+            CipherAlgorithm.fromGsmId(((setting shr 1) and 0x07) + 1)
+        } else {
+            CipherAlgorithm.A5_0
+        }
 
         return NasSignalingEvent.SecurityModeCommand(
             timestamp = frame.timestamp,
@@ -235,9 +280,10 @@ class NasMessageParser {
     // ==================== Authentication Request Parsing ====================
 
     private fun parseLteAuthRequest(frame: SdmFrame, payload: ByteArray): NasSignalingEvent? {
-        // LTE Authentication Request contains RAND (16 bytes) and AUTN (16 bytes)
+        // LTE Authentication Request (3GPP TS 24.301 section 8.2.7):
+        // message type, NAS KSI, RAND (V, 16 bytes), AUTN (LV: length octet + 16 bytes).
         // Check for malformed values that indicate a fake base station
-        val (randValid, autnValid) = validateAuthParams(payload)
+        val (randValid, autnValid) = validateAuthParams(payload, autnHasLengthOctet = true)
 
         // Only flag as anomaly if parameters look wrong
         if (randValid && autnValid) return null
@@ -253,7 +299,7 @@ class NasMessageParser {
     }
 
     private fun parseNrAuthRequest(frame: SdmFrame, payload: ByteArray): NasSignalingEvent? {
-        val (randValid, autnValid) = validateAuthParams(payload)
+        val (randValid, autnValid) = validateNrAuthParams(payload)
         if (randValid && autnValid) return null
 
         return NasSignalingEvent.AuthenticationRequest(
@@ -267,7 +313,7 @@ class NasMessageParser {
     }
 
     private fun parseGsmAuthRequest(frame: SdmFrame, payload: ByteArray): NasSignalingEvent? {
-        val (randValid, _) = validateAuthParams(payload)
+        val (randValid, _) = validateAuthParams(payload, autnHasLengthOctet = false)
         if (randValid) return null
 
         return NasSignalingEvent.AuthenticationRequest(
@@ -282,57 +328,68 @@ class NasMessageParser {
 
     // ==================== Silent SMS Detection ====================
 
+    /**
+     * Detect a Type 0 ("silent") SMS in an LTE EMM Downlink NAS Transport message.
+     *
+     * Decodes the nesting defined by the specs rather than scanning for byte values:
+     *   Downlink NAS transport (TS 24.301 8.2.12): message type 0x62, NAS message container (LV)
+     *   CP-DATA (TS 24.011 7.2.1): PD/TI octet (PD = 9), message type 0x01, CP-User data (LV)
+     *   RP-DATA network->MS (TS 24.011 7.3.1): MTI, reference, originator (LV),
+     *     destination (LV), RP-User data (LV)
+     *   SMS-DELIVER (TS 23.040 9.2.2.1): first octet (TP-MTI = 00), TP-OA, TP-PID
+     * Any structural mismatch returns null. Only downlink frames are considered.
+     */
     private fun checkForSilentSms(frame: SdmFrame): NasSignalingEvent? {
-        val payload = frame.payload
-        if (payload.size < 5) return null
+        if (!frame.isDownlink) return null
+        val p = frame.payload
+        fun u(i: Int) = p[i].toInt() and 0xFF
 
-        // Look for SMS CP-DATA containing TP-PID = 0x40 (Type 0 SMS)
-        // Type 0 SMS: silently received, no notification, used for location pinging
-        for (i in 0 until payload.size - 2) {
-            if (payload[i] == CP_DATA) {
-                // Search for TP-PID field
-                for (j in i + 1 until minOf(payload.size, i + 20)) {
-                    if (payload[j] == 0x40.toByte()) {
-                        return NasSignalingEvent.SilentSms(
-                            timestamp = frame.timestamp,
-                            wallClockMs = System.currentTimeMillis(),
-                            isDownlink = frame.isDownlink
-                        )
-                    }
-                }
-            }
-        }
-        return null
-    }
+        var pos = 1 // after the message type
+        if (p.size < pos + 1) return null
 
-    // ==================== Forced 2G Redirect Detection ====================
+        // NAS message container (LV)
+        val containerLen = u(pos); pos += 1
+        val containerEnd = pos + containerLen
+        if (containerLen < 2 || containerEnd > p.size) return null
 
-    private fun checkForForced2gRedirect(frame: SdmFrame, payload: ByteArray): NasSignalingEvent? {
-        // RRC Connection Release with redirect to GERAN (2G)
-        // Look for redirect indication in RRC payload
-        if (payload.size < 3) return null
+        // CP-DATA header
+        if ((u(pos) and 0x0F) != SMS_PROTOCOL_DISCRIMINATOR) return null
+        if (p[pos + 1] != CP_DATA) return null
+        pos += 2
 
-        // Check for GERAN redirect target in RRC release messages
-        // The exact encoding varies but we look for the redirect-to-GERAN IE
-        for (i in 0 until payload.size - 1) {
-            if (payload[i] == RRC_REDIRECT_GERAN) {
-                // Verify this is in a redirect context (check surrounding bytes)
-                // This is a simplified check -- real implementation would need full ASN.1 parsing
-                val hasRedirectContext = i > 0 && (
-                    payload[i - 1].toInt() and 0xF0 == 0x20 || // RRC release redirect IE
-                    payload[i - 1].toInt() and 0xF0 == 0x30    // Mobility from EUTRA IE
-                )
-                if (hasRedirectContext) {
-                    return NasSignalingEvent.Forced2gRedirect(
-                        timestamp = frame.timestamp,
-                        wallClockMs = System.currentTimeMillis(),
-                        sourceRat = if (frame.type == SdmFrameParser.TYPE_NR_RRC) "NR" else "LTE",
-                        isDownlink = frame.isDownlink
-                    )
-                }
-            }
-        }
-        return null
+        // CP-User data (LV) holding the RPDU
+        if (pos >= containerEnd) return null
+        val rpduLen = u(pos); pos += 1
+        val rpduEnd = pos + rpduLen
+        if (rpduLen < 5 || rpduEnd > containerEnd) return null
+
+        // RP-DATA (network to MS)
+        if ((u(pos) and 0x07) != RP_DATA_NETWORK_TO_MS) return null
+        pos += 2 // MTI + message reference
+        if (pos >= rpduEnd) return null
+        pos += 1 + u(pos) // RP-Originator Address (LV)
+        if (pos >= rpduEnd) return null
+        pos += 1 + u(pos) // RP-Destination Address (LV, empty in this direction)
+        if (pos >= rpduEnd) return null
+        val tpduLen = u(pos); pos += 1
+        val tpduEnd = pos + tpduLen
+        if (tpduLen < 4 || tpduEnd > rpduEnd) return null
+
+        // SMS-DELIVER
+        if ((u(pos) and 0x03) != 0x00) return null // TP-MTI
+        pos += 1
+        val oaDigits = u(pos)
+        if (oaDigits > 20) return null // TP-OA is at most 20 semi-octets
+        pos += 2 + (oaDigits + 1) / 2 // length octet + type-of-address + address digits
+        if (pos >= tpduEnd) return null
+
+        if (p[pos] != TP_PID_TYPE_0) return null
+
+        return NasSignalingEvent.SilentSms(
+            timestamp = frame.timestamp,
+            wallClockMs = System.currentTimeMillis(),
+            isDownlink = frame.isDownlink
+        )
     }
 
     // ==================== Registration Reject ====================
@@ -385,12 +442,15 @@ class NasMessageParser {
     }
 
     /**
-     * Validate RAND and AUTN authentication parameters.
+     * Validate RAND and AUTN authentication parameters (LTE and GSM layouts).
      * Returns (randValid, autnValid).
      *
      * Fake base stations sometimes send all-zero or patterned RAND values.
+     *
+     * @param autnHasLengthOctet true for LTE, where AUTN is an LV element (one length octet
+     *   before the 16 value bytes); false where AUTN is not validated (GSM).
      */
-    private fun validateAuthParams(payload: ByteArray): Pair<Boolean, Boolean> {
+    private fun validateAuthParams(payload: ByteArray, autnHasLengthOctet: Boolean): Pair<Boolean, Boolean> {
         // RAND (16 bytes) starts after message type (1) + KSI (1)
         val offset = 2
         if (payload.size < offset + 16) return Pair(true, true) // Can't validate
@@ -399,14 +459,57 @@ class NasMessageParser {
         val rand = payload.copyOfRange(offset, offset + 16)
         val randValid = !isAllZeros(rand) && !isRepeatingPattern(rand)
 
-        // Check AUTN (16 bytes after RAND)
-        val autnValid = if (payload.size >= offset + 32) {
-            val autn = payload.copyOfRange(offset + 16, offset + 32)
-            !isAllZeros(autn)
+        if (!autnHasLengthOctet) return Pair(randValid, true)
+
+        // AUTN: length octet, then the value
+        val lenPos = offset + 16
+        val autnValid = if (payload.size > lenPos) {
+            val autnLen = payload[lenPos].toInt() and 0xFF
+            val start = lenPos + 1
+            if (autnLen == 16 && payload.size >= start + autnLen) {
+                !isAllZeros(payload.copyOfRange(start, start + autnLen))
+            } else {
+                true // Can't validate
+            }
         } else {
             true // Can't validate
         }
 
+        return Pair(randValid, autnValid)
+    }
+
+    /**
+     * Validate RAND and AUTN in a 5GMM Authentication request (3GPP TS 24.501 section 8.2.1):
+     * message type, ngKSI, ABBA (LV), then optional IEs RAND (IEI 0x21, TV, 16 bytes) and
+     * AUTN (IEI 0x20, TLV). Returns (true, true) whenever the layout cannot be followed.
+     */
+    private fun validateNrAuthParams(payload: ByteArray): Pair<Boolean, Boolean> {
+        var randValid = true
+        var autnValid = true
+
+        if (payload.size < 3) return Pair(true, true)
+        var pos = 3 + (payload[2].toInt() and 0xFF) // skip message type, ngKSI, ABBA (LV)
+
+        while (pos < payload.size) {
+            when (payload[pos]) {
+                NR_IEI_RAND -> {
+                    if (payload.size < pos + 17) return Pair(randValid, autnValid)
+                    val rand = payload.copyOfRange(pos + 1, pos + 17)
+                    randValid = !isAllZeros(rand) && !isRepeatingPattern(rand)
+                    pos += 17
+                }
+                NR_IEI_AUTN -> {
+                    if (payload.size < pos + 2) return Pair(randValid, autnValid)
+                    val len = payload[pos + 1].toInt() and 0xFF
+                    if (payload.size < pos + 2 + len) return Pair(randValid, autnValid)
+                    if (len == 16) {
+                        autnValid = !isAllZeros(payload.copyOfRange(pos + 2, pos + 2 + len))
+                    }
+                    pos += 2 + len
+                }
+                else -> return Pair(randValid, autnValid) // EAP message or unknown IE: stop
+            }
+        }
         return Pair(randValid, autnValid)
     }
 
@@ -577,6 +680,19 @@ enum class IdentityType(val displayName: String) {
             3 -> IMEISV
             4 -> TMSI
             7 -> SUCI
+            else -> UNKNOWN
+        }
+
+        /**
+         * 5GS identity type (3GPP TS 24.501 section 9.11.3.3). The values differ from
+         * LTE/GSM: 1 is SUCI (not IMSI), 3 is IMEI, 5 is IMEISV.
+         */
+        fun fromNrByte(b: Byte): IdentityType = when (b.toInt() and 0x07) {
+            1 -> SUCI
+            2 -> TMSI   // 5G-GUTI
+            3 -> IMEI
+            4 -> TMSI   // 5G-S-TMSI
+            5 -> IMEISV
             else -> UNKNOWN
         }
     }
