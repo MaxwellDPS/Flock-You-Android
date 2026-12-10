@@ -298,4 +298,6 @@ internal fun ScanningService.onLocationUpdated(location: Location) {
     } catch (e: Exception) {
         Log.e(TAG, "Geofence check failed", e)
     }
+    // "Known ALPR ahead" from the imported camera dataset (KnownCameraHooks.kt)
+    checkKnownCameraProximity(location)
 }

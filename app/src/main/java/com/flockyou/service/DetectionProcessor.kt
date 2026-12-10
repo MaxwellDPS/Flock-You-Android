@@ -96,7 +96,9 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
 
     try {
         // Apply privacy settings (strip location if disabled)
-        val privacyAwareDetection = applyPrivacySettings(detection)
+        // A live Flock / ALPR detection at a mapped camera location is annotated and its
+        // score raised (KnownCameraHooks.kt); everything else passes through unchanged.
+        val privacyAwareDetection = applyPrivacySettings(corroborateWithKnownCameras(detection))
 
         // Run quick false positive check before storage. Its score gates alerting, but it is
         // a pre-filter, not the stored analysis: analyzedAt means "an analysis result was

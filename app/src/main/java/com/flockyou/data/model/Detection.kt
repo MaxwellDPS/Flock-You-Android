@@ -130,6 +130,7 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     RF_JAMMER("RF Jammer", "Sudden drop in all wireless signals indicating jamming"),
     RF_DRONE("Drone Detected", "Drone WiFi signal detected nearby"),
     RF_SURVEILLANCE_AREA("Surveillance Area", "High concentration of surveillance cameras"),
+    KNOWN_CAMERA_LOCATION("Known Camera Location", "Location listed in a camera dataset the user imported"),
     RF_SPECTRUM_ANOMALY("Spectrum Anomaly", "Unusual RF spectrum activity"),
     RF_UNUSUAL_ACTIVITY("Unusual RF Activity", "Abnormal wireless activity patterns"),
     RF_INTERFERENCE("RF Interference", "Significant change in RF environment"),
@@ -315,6 +316,7 @@ enum class DetectionSource(val displayName: String) {
     GNSS("GNSS/Satellite"),
     AUDIO("Audio Analysis"),
     SHANNON_SDM("Shannon Modem SDM"),
+    CAMERA_DATASET("Imported Camera Dataset"),
     UNKNOWN("Unknown Source")
 }
 
