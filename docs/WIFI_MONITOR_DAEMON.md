@@ -103,6 +103,19 @@ restarted, the daemon must leave monitor mode and give the chip back to the WiFi
 in the state it was in before `START` (WiFi on stays on). A crashed app must never leave the
 phone without WiFi.
 
+## Switching it on for a test
+
+Until the settings screen has the switch, the OEM build takes it from the adb shell:
+
+```
+adb shell am broadcast -a com.flockyou.SET_WIFI_MONITOR --ez enabled true -p com.flockyou
+```
+
+The receiver (`WifiMonitorShellReceiver`, OEM flavor only) requires the sender to hold
+`android.permission.DUMP`, which the shell and the system have and no installed app can
+get. It writes the `enableWifiMonitorMode` setting and nothing else; scanning must be
+running for capture to start. `--ez enabled false` switches it off again.
+
 ## ACTION (transmits; not used by the app yet)
 
 Only when not streaming, and only with WiFi on:
