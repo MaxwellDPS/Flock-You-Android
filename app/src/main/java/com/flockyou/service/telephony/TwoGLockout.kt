@@ -1,3 +1,6 @@
+// REASON_ENABLE_2G (3) is the hidden ALLOWED_NETWORK_TYPES_REASON_ENABLE_2G value, used on purpose; see the class comment.
+@file:SuppressLint("WrongConstant")
+
 package com.flockyou.service.telephony
 
 import android.Manifest
@@ -148,12 +151,10 @@ internal class TwoGLockout(
                 != PackageManager.PERMISSION_GRANTED
             ) return
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                manager.createNotificationChannel(
-                    NotificationChannel(CHANNEL_ID, "Cellular protection actions", NotificationManager.IMPORTANCE_DEFAULT)
-                        .apply { description = "Tells you when the app changes a radio setting to protect you" }
-                )
-            }
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Cellular protection actions", NotificationManager.IMPORTANCE_DEFAULT)
+                    .apply { description = "Tells you when the app changes a radio setting to protect you" }
+            )
             val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
             val pending = launch?.let {
                 PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

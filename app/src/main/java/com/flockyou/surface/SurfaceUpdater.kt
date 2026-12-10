@@ -2,7 +2,6 @@ package com.flockyou.surface
 
 import android.content.ComponentName
 import android.content.Context
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.service.quicksettings.TileService
@@ -204,7 +203,6 @@ object SurfaceUpdater {
 
     /** Active tiles only refresh when asked to. */
     fun requestTileRefresh(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         for (tile in listOf(ScanToggleTileService::class.java, ThreatStatusTileService::class.java)) {
             try {
                 TileService.requestListeningState(context, ComponentName(context, tile))

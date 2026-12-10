@@ -259,6 +259,7 @@ internal class OemNetworkScanner(
         }
     }
 
+    @SuppressLint("NewApi") // activeScan is only set by a scan started after isAvailable()
     fun stop() {
         timeoutJob?.cancel()
         timeoutJob = null
@@ -354,8 +355,10 @@ internal class OemNetworkScanner(
     private fun plmn(mcc: String?, mnc: String?): String? =
         if (mcc.isNullOrEmpty() || mnc.isNullOrEmpty()) null else mcc + mnc
 
+    @SuppressLint("InlinedApi") // compile-time constant, only compared
     private fun valid(value: Int): Int? = value.takeIf { it != CellInfo.UNAVAILABLE && it >= 0 }
 
+    @SuppressLint("InlinedApi") // compile-time constant, only compared
     private fun dbm(value: Int): Int? = value.takeIf { it != CellInfo.UNAVAILABLE && it in -160..0 }
 
     private fun hasPermission(permission: String): Boolean =

@@ -109,36 +109,34 @@ class FlipperAlertManager @Inject constructor(
      * Create notification channels for Flipper detection alerts.
      */
     private fun createNotificationChannels() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            // Standard detection channel
-            val detectionChannel = NotificationChannel(
-                NotificationChannelIds.FLIPPER_DETECTION,
-                "Flipper Detection Alerts",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Alerts for surveillance devices detected by Flipper Zero"
-                enableVibration(true)
-                enableLights(true)
-                setShowBadge(true)
-            }
-
-            // Critical detection channel (can bypass DND)
-            val criticalChannel = NotificationChannel(
-                NotificationChannelIds.FLIPPER_CRITICAL,
-                "Flipper Critical Alerts",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Critical surveillance threat alerts from Flipper Zero"
-                enableVibration(true)
-                enableLights(true)
-                setShowBadge(true)
-                setBypassDnd(true)
-            }
-
-            notificationManager.createNotificationChannel(detectionChannel)
-            notificationManager.createNotificationChannel(criticalChannel)
-            Log.d(TAG, "Flipper notification channels created")
+        // Standard detection channel
+        val detectionChannel = NotificationChannel(
+            NotificationChannelIds.FLIPPER_DETECTION,
+            "Flipper Detection Alerts",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Alerts for surveillance devices detected by Flipper Zero"
+            enableVibration(true)
+            enableLights(true)
+            setShowBadge(true)
         }
+
+        // Critical detection channel (can bypass DND)
+        val criticalChannel = NotificationChannel(
+            NotificationChannelIds.FLIPPER_CRITICAL,
+            "Flipper Critical Alerts",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Critical surveillance threat alerts from Flipper Zero"
+            enableVibration(true)
+            enableLights(true)
+            setShowBadge(true)
+            setBypassDnd(true)
+        }
+
+        notificationManager.createNotificationChannel(detectionChannel)
+        notificationManager.createNotificationChannel(criticalChannel)
+        Log.d(TAG, "Flipper notification channels created")
     }
 
     /**
@@ -240,22 +238,17 @@ class FlipperAlertManager @Inject constructor(
         }
 
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                // Use amplitudes for more nuanced haptic feedback
-                val amplitudes = IntArray(pattern.pattern.size) { index ->
-                    if (index % 2 == 0) 0 else when (threatLevel) {
-                        ThreatLevel.CRITICAL -> 255
-                        ThreatLevel.HIGH -> 220
-                        ThreatLevel.MEDIUM -> 180
-                        else -> 150
-                    }
+            // Use amplitudes for more nuanced haptic feedback
+            val amplitudes = IntArray(pattern.pattern.size) { index ->
+                if (index % 2 == 0) 0 else when (threatLevel) {
+                    ThreatLevel.CRITICAL -> 255
+                    ThreatLevel.HIGH -> 220
+                    ThreatLevel.MEDIUM -> 180
+                    else -> 150
                 }
-                val effect = VibrationEffect.createWaveform(pattern.pattern, amplitudes, -1)
-                vibrator.vibrate(effect)
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(pattern.pattern, -1)
             }
+            val effect = VibrationEffect.createWaveform(pattern.pattern, amplitudes, -1)
+            vibrator.vibrate(effect)
             Log.d(TAG, "Triggered haptic feedback: ${pattern.displayName} for ${threatLevel.name}")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to trigger haptic feedback", e)
@@ -544,13 +537,8 @@ class FlipperAlertManager @Inject constructor(
      */
     fun testHapticPattern(pattern: FlipperHapticPattern) {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val effect = VibrationEffect.createWaveform(pattern.pattern, -1)
-                vibrator.vibrate(effect)
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(pattern.pattern, -1)
-            }
+            val effect = VibrationEffect.createWaveform(pattern.pattern, -1)
+            vibrator.vibrate(effect)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to test haptic pattern", e)
         }

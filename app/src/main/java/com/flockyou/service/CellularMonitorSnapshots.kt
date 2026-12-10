@@ -1,5 +1,9 @@
+// These constants are compile-time ints/strings that are only compared or passed on; inlining them is safe below their API level.
+@file:SuppressLint("InlinedApi")
+
 package com.flockyou.service
 
+import android.annotation.SuppressLint
 import android.os.Build
 import android.telephony.*
 import android.util.Log
@@ -155,6 +159,7 @@ internal fun CellularMonitor.updateCellStatus(snapshot: CellSnapshot) {
     // Override the network generation if we're actually on 5G NSA
     var effectiveNetworkType = snapshot.networkType
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        @Suppress("DEPRECATION") // NR_NSA_MMWAVE is still reported by older Android versions
         val is5gNsa = displayInfoOverrideType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA ||
             displayInfoOverrideType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA_MMWAVE ||
             displayInfoOverrideType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_ADVANCED
@@ -210,6 +215,7 @@ internal fun CellularMonitor.updateSeenCellTower(snapshot: CellSnapshot) {
     var effectiveNetworkType = snapshot.networkType
     var networkGen = getNetworkGeneration(snapshot.networkType)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        @Suppress("DEPRECATION") // NR_NSA_MMWAVE is still reported by older Android versions
         val is5gNsa = displayInfoOverrideType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA ||
             displayInfoOverrideType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA_MMWAVE ||
             displayInfoOverrideType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_ADVANCED

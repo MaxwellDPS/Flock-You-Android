@@ -73,6 +73,7 @@ internal fun CellularMonitor.getNetworkTypeName(networkType: Int): String {
  * Get human-readable name for TelephonyDisplayInfo override network type.
  * Used for 5G NSA detection logging.
  */
+@Suppress("DEPRECATION") // NR_NSA_MMWAVE is still reported by older Android versions
 internal fun CellularMonitor.getOverrideTypeName(overrideType: Int): String {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         when (overrideType) {

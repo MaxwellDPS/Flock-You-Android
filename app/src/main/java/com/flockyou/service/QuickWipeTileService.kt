@@ -7,7 +7,6 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
-import androidx.annotation.RequiresApi
 import com.flockyou.R
 import com.flockyou.data.PrivacySettingsRepository
 import com.flockyou.data.repository.DetectionRepository
@@ -23,7 +22,6 @@ import javax.inject.Inject
  *
  * Priority 2 Feature: Quick Wipe
  */
-@RequiresApi(Build.VERSION_CODES.N)
 @AndroidEntryPoint
 class QuickWipeTileService : TileService() {
 

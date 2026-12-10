@@ -10,7 +10,6 @@ import android.telephony.CellInfoGsm
 import android.telephony.CellInfoLte
 import android.telephony.CellInfoNr
 import android.telephony.CellInfoWcdma
-import android.telephony.PhoneStateListener
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
@@ -100,7 +99,7 @@ class SystemCellularScanner(
 
     // For pre-Android S
     @Suppress("DEPRECATION")
-    private var phoneStateListener: PhoneStateListener? = null
+    private var phoneStateListener: android.telephony.PhoneStateListener? = null
 
     // Cached IMEI/IMSI for performance
     private var cachedImei: String? = null
@@ -205,12 +204,7 @@ class SystemCellularScanner(
         cachedImei?.let { return it }
 
         return try {
-            val imei = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                telephonyManager.getImei(slotIndex)
-            } else {
-                @Suppress("DEPRECATION")
-                telephonyManager.deviceId
-            }
+            val imei = telephonyManager.getImei(slotIndex)
             cachedImei = imei
             imei
         } catch (e: SecurityException) {
@@ -256,11 +250,7 @@ class SystemCellularScanner(
         if (!hasPrivilegedAccess()) return null
 
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                telephonyManager.getMeid(slotIndex)
-            } else {
-                null
-            }
+            telephonyManager.getMeid(slotIndex)
         } catch (e: Exception) {
             Log.e(TAG, "Error getting MEID", e)
             null
@@ -316,7 +306,7 @@ class SystemCellularScanner(
 
     @Suppress("DEPRECATION")
     private fun registerPhoneStateListener() {
-        phoneStateListener = object : PhoneStateListener() {
+        phoneStateListener = object : android.telephony.PhoneStateListener() {
             @Deprecated("Deprecated in Java")
             override fun onCellInfoChanged(cellInfo: MutableList<CellInfo>?) {
                 cellInfo?.let { handleCellInfoUpdate(it) }
@@ -331,7 +321,7 @@ class SystemCellularScanner(
         try {
             telephonyManager.listen(
                 phoneStateListener,
-                PhoneStateListener.LISTEN_CELL_INFO or PhoneStateListener.LISTEN_SERVICE_STATE
+                android.telephony.PhoneStateListener.LISTEN_CELL_INFO or android.telephony.PhoneStateListener.LISTEN_SERVICE_STATE
             )
         } catch (e: SecurityException) {
             Log.e(TAG, "Failed to register phone state listener", e)
@@ -353,7 +343,7 @@ class SystemCellularScanner(
             @Suppress("DEPRECATION")
             phoneStateListener?.let {
                 try {
-                    telephonyManager.listen(it, PhoneStateListener.LISTEN_NONE)
+                    telephonyManager.listen(it, android.telephony.PhoneStateListener.LISTEN_NONE)
                 } catch (e: Exception) {
                     Log.w(TAG, "Error unregistering phone state listener", e)
                 }
@@ -651,12 +641,7 @@ class SystemCellularScanner(
     @SuppressLint("MissingPermission", "HardwareIds")
     private fun cacheDeviceIdentifiers() {
         try {
-            cachedImei = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                telephonyManager.imei
-            } else {
-                @Suppress("DEPRECATION")
-                telephonyManager.deviceId
-            }
+            cachedImei = telephonyManager.imei
             cachedImsi = telephonyManager.subscriberId
             Log.d(TAG, "Device identifiers cached")
         } catch (e: Exception) {

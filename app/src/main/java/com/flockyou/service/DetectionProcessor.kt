@@ -462,12 +462,7 @@ internal fun ScanningService.alertUser(
 /** Vibrate once with [pattern]; never throws. */
 internal fun ScanningService.vibrateForAlert(pattern: LongArray) {
     try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator.vibrate(pattern, -1)
-        }
+        vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
     } catch (e: Exception) {
         Log.w(TAG, "Vibration failed: ${e.message}")
     }
@@ -967,22 +962,20 @@ internal fun ScanningService.alertUserOfCorrelation(correlation: com.flockyou.ai
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
 
         // Create high-priority alert channel if needed
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            // The original channel was created with a fixed vibration pattern, which Android
-            // does not let an app change afterwards. Replace it.
-            notificationManager.deleteNotificationChannel("flockyou_correlation_alert")
-            val alertChannel = NotificationChannel(
-                "flockyou_correlation_alert_v2",
-                "Correlation Alerts",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Critical cross-domain surveillance correlation alerts"
-                // Vibration is done directly (below) so the user's vibrate switch and pattern
-                // are honoured; a channel-level pattern cannot be changed after creation.
-                enableVibration(false)
-            }
-            notificationManager.createNotificationChannel(alertChannel)
+        // The original channel was created with a fixed vibration pattern, which Android
+        // does not let an app change afterwards. Replace it.
+        notificationManager.deleteNotificationChannel("flockyou_correlation_alert")
+        val alertChannel = NotificationChannel(
+            "flockyou_correlation_alert_v2",
+            "Correlation Alerts",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Critical cross-domain surveillance correlation alerts"
+            // Vibration is done directly (below) so the user's vibrate switch and pattern
+            // are honoured; a channel-level pattern cannot be changed after creation.
+            enableVibration(false)
         }
+        notificationManager.createNotificationChannel(alertChannel)
 
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
