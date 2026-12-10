@@ -127,4 +127,20 @@ class SimRemovalPolicyTest {
         assertFalse(decide(baselineNoSim.record, SIM_STATE_ABSENT, initial = true).trigger)
         assertFalse(decide(baselineNoSim.record, SIM_STATE_ABSENT).trigger)
     }
+
+    @Test
+    fun `a removal delivered by both entry points is processed once`() {
+        // The handler serialises deliveries and stores the record between them; the second
+        // delivery (manifest after runtime relay, live or initial) sees ABSENT recorded.
+        for (secondInitial in listOf(false, true)) {
+            val first = decide(present, SIM_STATE_ABSENT)
+            val second = decide(first.record, SIM_STATE_ABSENT, initial = secondInitial)
+            assertTrue(first.trigger)
+            assertFalse(second.trigger)
+        }
+        // Same when the first of the two is the initial sticky delivery at startup
+        val firstInitial = decide(present, SIM_STATE_ABSENT, initial = true)
+        assertTrue(firstInitial.trigger)
+        assertFalse(decide(firstInitial.record, SIM_STATE_ABSENT).trigger)
+    }
 }
