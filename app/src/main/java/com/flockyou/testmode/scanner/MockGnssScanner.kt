@@ -175,6 +175,7 @@ class MockGnssScanner {
     }
 
     /** Forget the scenario's state, anomalies and replayed emissions. Call while stopped. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // resetReplayCache
     fun reset() {
         mockState = null
         synchronized(detectedAnomalies) { detectedAnomalies.clear() }

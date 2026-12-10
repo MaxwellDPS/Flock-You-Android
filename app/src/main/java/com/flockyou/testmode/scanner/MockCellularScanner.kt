@@ -110,6 +110,7 @@ class MockCellularScanner : ICellularScanner {
      * Forget the scenario's state and anomalies, including the replayed last emission, so a
      * new scenario does not keep producing the previous one's anomalies. Call while stopped.
      */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // resetReplayCache
     fun reset() {
         mockState = null
         synchronized(detectedAnomalies) { detectedAnomalies.clear() }

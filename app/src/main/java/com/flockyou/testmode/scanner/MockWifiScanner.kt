@@ -166,6 +166,7 @@ class MockWifiScanner : IWifiScanner {
     }
 
     /** Forget the scenario's networks and the replayed last emission. Call while stopped. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // resetReplayCache
     fun reset() {
         mockNetworks = emptyList()
         _scanResults.resetReplayCache()

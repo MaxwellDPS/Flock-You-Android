@@ -155,6 +155,7 @@ class MockAudioScanner {
     }
 
     /** Forget the scenario's beacons and the replayed last detection. Call while stopped. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // resetReplayCache
     fun reset() {
         mockBeacons = emptyList()
         _detections.resetReplayCache()
