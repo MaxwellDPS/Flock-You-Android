@@ -37,9 +37,12 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.flockyou.locate.TrackerLocate
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.SecuritySettings
 import com.flockyou.privilege.PrivilegeMode
@@ -51,6 +54,7 @@ import com.flockyou.ui.screens.MainScreen
 import com.flockyou.ui.screens.MapScreen
 import com.flockyou.ui.screens.SettingsScreen
 import com.flockyou.ui.screens.NearbyDevicesScreen
+import com.flockyou.ui.screens.TrackerLocateScreen
 import com.flockyou.ui.screens.NotificationSettingsScreen
 import com.flockyou.ui.screens.AllDetectionsScreen
 import com.flockyou.ui.screens.DetectionSettingsScreen
@@ -559,6 +563,7 @@ fun AppNavigation(
                 onNavigateToWifiSecurity = { navController.navigateSingleTop("wifi_security") },
                 onNavigateToServiceHealth = { navController.navigateSingleTop("service_health") },
                 onNavigateToActiveProbes = { navController.navigateSingleTop("active_probes") },
+                onNavigateToTrackerLocate = { target -> navController.navigateSingleTop(TrackerLocate.route(target)) },
                 deepLink = deepLink,
                 onDeepLinkHandled = onDeepLinkHandled
             )
@@ -585,6 +590,19 @@ fun AppNavigation(
         }
         composable("nearby") {
             NearbyDevicesScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onLocateTracker = { target -> navController.navigateSingleTop(TrackerLocate.route(target)) }
+            )
+        }
+        composable(
+            route = TrackerLocate.ROUTE,
+            arguments = listOf(
+                navArgument(TrackerLocate.ARG_ADDRESS) { type = NavType.StringType; defaultValue = "" },
+                navArgument(TrackerLocate.ARG_NAME) { type = NavType.StringType; defaultValue = "" },
+                navArgument(TrackerLocate.ARG_TYPE) { type = NavType.StringType; defaultValue = "" }
+            )
+        ) {
+            TrackerLocateScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
