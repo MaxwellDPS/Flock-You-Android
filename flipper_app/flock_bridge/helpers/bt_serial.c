@@ -18,6 +18,7 @@ struct FlockBtSerial {
     bool running;
     bool paused;  // True when temporarily stopped for BLE scanning
     bool advertising;  // True when advertising and waiting for connection
+    uint32_t tx_in_progress;  // Senders currently using `profile` (under mutex)
 
     FuriStreamBuffer* rx_stream;
     FuriMutex* mutex;
@@ -109,6 +110,19 @@ static void bt_status_callback(BtStatus status, void* context) {
     if (callback && was_connected != is_connected) {
         callback(ctx, is_connected);
     }
+}
+
+// Wait (bounded) until no sender is using bt->profile. Call with bt->mutex
+// NOT held, after marking the profile unusable for new senders.
+static void bt_serial_wait_tx_idle(FlockBtSerial* bt) {
+    for (int i = 0; i < 500; i++) {
+        furi_mutex_acquire(bt->mutex, FuriWaitForever);
+        uint32_t busy = bt->tx_in_progress;
+        furi_mutex_release(bt->mutex);
+        if (busy == 0) return;
+        furi_delay_ms(1);
+    }
+    FURI_LOG_W(TAG, "Timed out waiting for BT TX to finish");
 }
 
 // ============================================================================
@@ -210,6 +224,12 @@ void flock_bt_serial_stop(FlockBtSerial* bt) {
 
     FURI_LOG_I(TAG, "Stopping Bluetooth Serial");
 
+    // Block new senders and let in-flight ones finish before the profile goes away
+    furi_mutex_acquire(bt->mutex, FuriWaitForever);
+    bt->connected = false;
+    furi_mutex_release(bt->mutex);
+    bt_serial_wait_tx_idle(bt);
+
     // Clear event callback
     if (bt->profile) {
         ble_profile_serial_set_event_callback(bt->profile, 0, NULL, NULL);
@@ -242,14 +262,20 @@ bool flock_bt_serial_send(FlockBtSerial* bt, const uint8_t* data, size_t length)
         return false;
     }
 
+    // Snapshot the profile under the mutex and mark it in use, so pause/stop
+    // (which free it) wait for this send to finish.
     furi_mutex_acquire(bt->mutex, FuriWaitForever);
 
-    if (!bt->connected) {
+    FuriHalBleProfileBase* profile = bt->profile;
+    if (!bt->connected || bt->paused || !profile) {
         furi_mutex_release(bt->mutex);
         return false;
     }
+    bt->tx_in_progress++;
 
     furi_mutex_release(bt->mutex);
+
+    bool ok = true;
 
     // Send data through BLE serial profile
     // Note: ble_profile_serial_tx expects non-const data
@@ -262,15 +288,20 @@ bool flock_bt_serial_send(FlockBtSerial* bt, const uint8_t* data, size_t length)
         }
 
         // Cast away const - the function doesn't modify the data
-        bool result = ble_profile_serial_tx(bt->profile, (uint8_t*)(data + sent), (uint16_t)chunk_size);
+        bool result = ble_profile_serial_tx(profile, (uint8_t*)(data + sent), (uint16_t)chunk_size);
         if (!result) {
             FURI_LOG_E(TAG, "Failed to send BT data");
-            return false;
+            ok = false;
+            break;
         }
         sent += chunk_size;
     }
 
-    return true;
+    furi_mutex_acquire(bt->mutex, FuriWaitForever);
+    bt->tx_in_progress--;
+    furi_mutex_release(bt->mutex);
+
+    return ok;
 }
 
 bool flock_bt_serial_is_connected(FlockBtSerial* bt) {
@@ -327,6 +358,13 @@ bool flock_bt_serial_pause(FlockBtSerial* bt) {
     if (was_connected) {
         FURI_LOG_W(TAG, "BLE client will be disconnected during scan");
     }
+
+    // Block new senders, then let in-flight sends finish before freeing the profile
+    bt->connected = false;
+    bt->paused = true;
+    furi_mutex_release(bt->mutex);
+    bt_serial_wait_tx_idle(bt);
+    furi_mutex_acquire(bt->mutex, FuriWaitForever);
 
     // Stop the serial profile event callback
     if (bt->profile) {

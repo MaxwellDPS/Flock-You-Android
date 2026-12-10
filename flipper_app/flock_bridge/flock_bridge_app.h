@@ -135,6 +135,13 @@ struct FlockUsbCdc {
     // Callback for received data
     void (*data_callback)(void* context, uint8_t* data, size_t length);
     void* callback_context;
+
+    // Link state. `connected` is written from the USB interrupt callbacks; the
+    // RX thread reports changes of it to state_callback (thread context).
+    bool dtr_seen;
+    bool reported_connected;
+    void (*state_callback)(void* context, bool connected);
+    void* state_context;
 };
 
 // ============================================================================
@@ -228,7 +235,34 @@ struct FlockBridgeApp {
 
     // Mutex for thread safety
     FuriMutex* mutex;
+
+    // Serialises message dispatch across transports (USB CDC RX thread and BT
+    // serial callback). Lock order: dispatch_mutex, then mutex. Probe handlers
+    // run holding dispatch_mutex only, so long transmits do not block the
+    // detection callbacks that take `mutex`.
+    FuriMutex* dispatch_mutex;
+    uint8_t dispatch_frame[512];  // Complete frame copied out of rx_buffer (dispatch_mutex)
+
+    // Active probe authorisation. Off at start; can only be armed from the
+    // Flipper's own UI (Settings) and expires automatically.
+    volatile bool probes_armed;
+    volatile uint32_t probes_armed_until;  // furi tick
 };
+
+// ============================================================================
+// Active Probe Authorisation
+// ============================================================================
+
+#define FLOCK_PROBES_ARM_DURATION_MS (5 * 60 * 1000)  // auto-disarm after 5 minutes
+
+/** Arm transmitting probes for FLOCK_PROBES_ARM_DURATION_MS. Call only from the Flipper UI. */
+void flock_bridge_probes_arm(FlockBridgeApp* app);
+
+/** Disarm transmitting probes. */
+void flock_bridge_probes_disarm(FlockBridgeApp* app);
+
+/** True if transmitting probes are armed and the arm window has not expired. */
+bool flock_bridge_probes_armed(FlockBridgeApp* app);
 
 // ============================================================================
 // Application Lifecycle
@@ -268,6 +302,15 @@ bool flock_usb_cdc_send(FlockUsbCdc* usb, const uint8_t* data, size_t length);
 void flock_usb_cdc_set_callback(
     FlockUsbCdc* usb,
     void (*callback)(void* context, uint8_t* data, size_t length),
+    void* context);
+
+/**
+ * Register a callback for USB link connect/disconnect (DTR / CDC state / first
+ * data). Invoked from the USB CDC RX thread, never from interrupt context.
+ */
+void flock_usb_cdc_set_state_callback(
+    FlockUsbCdc* usb,
+    void (*callback)(void* context, bool connected),
     void* context);
 
 // ============================================================================

@@ -101,6 +101,35 @@ static void flock_bridge_bt_state_changed(void* context, bool connected) {
 }
 
 // ============================================================================
+// USB CDC Connection State Callback
+// ============================================================================
+// Called from the USB CDC RX thread when the host opens/closes the port (DTR,
+// CDC state) or first sends data. flock_bridge_send_data() routes replies by
+// app->usb_connected, so this must track the real link state.
+
+static void flock_bridge_usb_state_changed(void* context, bool connected) {
+    FlockBridgeApp* app = context;
+    if (!app) return;
+
+    furi_mutex_acquire(app->mutex, FuriWaitForever);
+    app->usb_connected = connected;
+
+    if (connected) {
+        FURI_LOG_I(TAG, "USB host connected");
+        app->connection_mode = FlockConnectionUsb;
+        notification_message(app->notifications, &sequence_blink_green_100);
+    } else {
+        FURI_LOG_I(TAG, "USB host disconnected");
+        if (app->connection_mode == FlockConnectionUsb) {
+            app->connection_mode = app->bt_connected ? FlockConnectionBluetooth : FlockConnectionNone;
+        }
+        notification_message(app->notifications, &sequence_blink_red_100);
+    }
+
+    furi_mutex_release(app->mutex);
+}
+
+// ============================================================================
 // Application Lifecycle
 // ============================================================================
 
@@ -118,6 +147,11 @@ FlockBridgeApp* flock_bridge_app_alloc(void) {
 
     // Allocate mutex
     app->mutex = furi_mutex_alloc(FuriMutexTypeRecursive);
+    app->dispatch_mutex = furi_mutex_alloc(FuriMutexTypeNormal);
+
+    // Transmitting probes stay disarmed until armed from the Flipper UI
+    app->probes_armed = false;
+    app->probes_armed_until = 0;
 
     // GUI
     app->gui = furi_record_open(RECORD_GUI);
@@ -128,6 +162,7 @@ FlockBridgeApp* flock_bridge_app_alloc(void) {
     if (!app->view_dispatcher) {
         FURI_LOG_E(TAG, "Failed to allocate view_dispatcher");
         furi_mutex_free(app->mutex);
+        furi_mutex_free(app->dispatch_mutex);
         free(app);
         return NULL;
     }
@@ -141,6 +176,7 @@ FlockBridgeApp* flock_bridge_app_alloc(void) {
         FURI_LOG_E(TAG, "Invalid scene handlers configuration");
         view_dispatcher_free(app->view_dispatcher);
         furi_mutex_free(app->mutex);
+        furi_mutex_free(app->dispatch_mutex);
         free(app);
         return NULL;
     }
@@ -149,6 +185,7 @@ FlockBridgeApp* flock_bridge_app_alloc(void) {
         FURI_LOG_E(TAG, "Failed to allocate scene_manager");
         view_dispatcher_free(app->view_dispatcher);
         furi_mutex_free(app->mutex);
+        furi_mutex_free(app->dispatch_mutex);
         free(app);
         return NULL;
     }
@@ -171,6 +208,7 @@ FlockBridgeApp* flock_bridge_app_alloc(void) {
         scene_manager_free(app->scene_manager);
         view_dispatcher_free(app->view_dispatcher);
         furi_mutex_free(app->mutex);
+        furi_mutex_free(app->dispatch_mutex);
         free(app);
         return NULL;
     }
@@ -191,6 +229,7 @@ FlockBridgeApp* flock_bridge_app_alloc(void) {
     app->usb_cdc = flock_usb_cdc_alloc();
     if (app->usb_cdc) {
         flock_usb_cdc_set_callback(app->usb_cdc, flock_bridge_data_received, app);
+        flock_usb_cdc_set_state_callback(app->usb_cdc, flock_bridge_usb_state_changed, app);
     }
 
     // Bluetooth Serial - for communication with Android app
@@ -246,6 +285,14 @@ FlockBridgeApp* flock_bridge_app_alloc(void) {
             external_radio_configure(app->external_radio, &ext_config);
         }
 
+        // WIPS engine analyzes WiFi networks, which only come from the ESP32
+        if (app->external_radio) {
+            app->wips_engine = flock_wips_engine_alloc();
+            if (app->wips_engine) {
+                flock_wips_engine_set_callback(app->wips_engine, on_wips_alert, app);
+            }
+        }
+
         // Allocate detection scheduler
         FURI_LOG_I(TAG, "Allocating detection scheduler");
         app->detection_scheduler = detection_scheduler_alloc();
@@ -256,7 +303,10 @@ FlockBridgeApp* flock_bridge_app_alloc(void) {
             SchedulerConfig sched_config = {
                 .enable_subghz = app->radio_settings.enable_subghz,
                 .enable_ble = app->radio_settings.enable_ble,
-                .enable_wifi = app->radio_settings.enable_wifi && app->external_radio != NULL,
+                // WiFi scanner is created lazily when an ESP32 with WiFi connects;
+                // the user toggle (applied via flock_bridge_apply_radio_settings)
+                // decides whether it runs, so it can be switched on at runtime.
+                .enable_wifi = app->external_radio != NULL,
                 .enable_ir = app->radio_settings.enable_ir,
                 .enable_nfc = app->radio_settings.enable_nfc,
                 .radio_sources = {
@@ -315,16 +365,19 @@ void flock_bridge_app_free(FlockBridgeApp* app) {
     // Save settings before exit
     flock_bridge_save_settings(app);
 
-    // Stop and free detection scheduler
+    // Stop the scheduler, then the external radio worker (it dispatches
+    // frames into the scheduler's router), then free both.
     if (app->detection_scheduler) {
         detection_scheduler_stop(app->detection_scheduler);
+    }
+    if (app->external_radio) {
+        external_radio_stop(app->external_radio);
+    }
+    if (app->detection_scheduler) {
         detection_scheduler_free(app->detection_scheduler);
         app->detection_scheduler = NULL;
     }
-
-    // Stop and free external radio
     if (app->external_radio) {
-        external_radio_stop(app->external_radio);
         external_radio_free(app->external_radio);
         app->external_radio = NULL;
     }
@@ -341,9 +394,10 @@ void flock_bridge_app_free(FlockBridgeApp* app) {
         flock_bt_serial_free(app->bt_serial);
     }
 
-    // Free WIPS engine
+    // Free WIPS engine (scheduler and radio already stopped: no more WiFi callbacks)
     if (app->wips_engine) {
         flock_wips_engine_free(app->wips_engine);
+        app->wips_engine = NULL;
     }
 
     // Remove views from dispatcher - must match all registered views
@@ -370,8 +424,37 @@ void flock_bridge_app_free(FlockBridgeApp* app) {
 
     // Free mutex
     furi_mutex_free(app->mutex);
+    furi_mutex_free(app->dispatch_mutex);
 
     free(app);
+}
+
+// ============================================================================
+// Active Probe Authorisation
+// ============================================================================
+
+void flock_bridge_probes_arm(FlockBridgeApp* app) {
+    if (!app) return;
+    app->probes_armed_until = furi_get_tick() + furi_ms_to_ticks(FLOCK_PROBES_ARM_DURATION_MS);
+    app->probes_armed = true;
+    FURI_LOG_W(TAG, "Active probes ARMED for %d s", FLOCK_PROBES_ARM_DURATION_MS / 1000);
+}
+
+void flock_bridge_probes_disarm(FlockBridgeApp* app) {
+    if (!app) return;
+    app->probes_armed = false;
+    FURI_LOG_I(TAG, "Active probes disarmed");
+}
+
+bool flock_bridge_probes_armed(FlockBridgeApp* app) {
+    if (!app || !app->probes_armed) return false;
+    // Wrap-safe expiry check
+    if ((int32_t)(app->probes_armed_until - furi_get_tick()) <= 0) {
+        app->probes_armed = false;
+        FURI_LOG_I(TAG, "Active probes auto-disarmed (timeout)");
+        return false;
+    }
+    return true;
 }
 
 // ============================================================================
