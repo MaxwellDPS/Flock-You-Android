@@ -5,16 +5,22 @@
 #define USB_CDC_RX_BUFFER_SIZE 512
 #define USB_CDC_TX_BUFFER_SIZE 512
 #define FLOCK_CDC_CHANNEL 1  // Use channel 1 for Flock, channel 0 stays with CLI
+// The RX thread runs the whole message handler (protocol parse + probe handlers)
+// through data_callback, so it needs a real stack.
+#define USB_CDC_RX_THREAD_STACK 4096
+// Max wait for the previous IN packet to leave the endpoint before sending the next
+#define USB_CDC_TX_COMPLETE_TIMEOUT_MS 20
 
 // Forward declarations
 static int32_t usb_cdc_rx_thread(void* context);
 static void cdc_rx_callback(void* context);
+static void cdc_tx_callback(void* context);
 static void cdc_state_callback(void* context, CdcState state);
 static void cdc_ctrl_line_callback(void* context, CdcCtrlLine ctrl_lines);
 
 // CDC callbacks for channel 1
 static CdcCallbacks cdc_callbacks = {
-    .tx_ep_callback = NULL,
+    .tx_ep_callback = cdc_tx_callback,
     .rx_ep_callback = cdc_rx_callback,
     .state_callback = cdc_state_callback,
     .ctrl_line_callback = cdc_ctrl_line_callback,
@@ -35,6 +41,16 @@ static void cdc_rx_callback(void* context) {
     // Release the semaphore to wake up the RX thread
     if (usb->rx_semaphore) {
         furi_semaphore_release(usb->rx_semaphore);
+    }
+}
+
+static void cdc_tx_callback(void* context) {
+    FlockUsbCdc* usb = context;
+    if (!usb) return;
+
+    // Previous IN packet was taken by the host - endpoint is free again
+    if (usb->tx_semaphore) {
+        furi_semaphore_release(usb->tx_semaphore);
     }
 }
 
@@ -136,11 +152,14 @@ FlockUsbCdc* flock_usb_cdc_alloc(void) {
     // Allocate semaphore for RX signaling (binary semaphore: max 1, initial 0)
     usb->rx_semaphore = furi_semaphore_alloc(1, 0);
 
+    // TX completion semaphore (binary, starts free: endpoint is idle)
+    usb->tx_semaphore = furi_semaphore_alloc(1, 1);
+
     // Allocate stream buffers
     usb->rx_stream = furi_stream_buffer_alloc(USB_CDC_RX_BUFFER_SIZE, 1);
     usb->tx_stream = furi_stream_buffer_alloc(USB_CDC_TX_BUFFER_SIZE, 1);
 
-    if (!usb->mutex || !usb->rx_semaphore || !usb->rx_stream || !usb->tx_stream) {
+    if (!usb->mutex || !usb->rx_semaphore || !usb->tx_semaphore || !usb->rx_stream || !usb->tx_stream) {
         FURI_LOG_E(TAG, "Failed to allocate resources");
         flock_usb_cdc_free(usb);
         return NULL;
@@ -170,6 +189,9 @@ void flock_usb_cdc_free(FlockUsbCdc* usb) {
     // Free semaphore
     if (usb->rx_semaphore) {
         furi_semaphore_free(usb->rx_semaphore);
+    }
+    if (usb->tx_semaphore) {
+        furi_semaphore_free(usb->tx_semaphore);
     }
 
     // Free mutex
@@ -217,7 +239,7 @@ bool flock_usb_cdc_start(FlockUsbCdc* usb) {
 
     // Start RX thread
     usb->running = true;
-    usb->rx_thread = furi_thread_alloc_ex("FlockUsbCdcRx", 1024, usb_cdc_rx_thread, usb);
+    usb->rx_thread = furi_thread_alloc_ex("FlockUsbCdcRx", USB_CDC_RX_THREAD_STACK, usb_cdc_rx_thread, usb);
     furi_thread_start(usb->rx_thread);
 
     // Don't assume connected - wait for actual communication or DTR signal
@@ -287,6 +309,14 @@ bool flock_usb_cdc_send(FlockUsbCdc* usb, const uint8_t* data, size_t length) {
     while (sent < length && chunks_sent < max_chunks) {
         size_t to_send = length - sent;
         if (to_send > 64) to_send = 64; // CDC max packet size
+
+        // Wait until the endpoint finished the previous packet; writing into a busy
+        // IN endpoint silently drops the chunk. On timeout (host not reading, or a
+        // firmware that never reports TX completion) fall through and send anyway,
+        // which is what this code always did.
+        if (usb->tx_semaphore) {
+            furi_semaphore_acquire(usb->tx_semaphore, USB_CDC_TX_COMPLETE_TIMEOUT_MS);
+        }
 
         memcpy(tx_buf, data + sent, to_send);
         furi_hal_cdc_send(FLOCK_CDC_CHANNEL, tx_buf, to_send);
@@ -489,7 +519,7 @@ bool flock_usb_cdc_resume(FlockUsbCdc* usb) {
     // Restart RX thread
     usb->running = true;
     usb->paused = false;
-    usb->rx_thread = furi_thread_alloc_ex("FlockUsbCdcRx", 1024, usb_cdc_rx_thread, usb);
+    usb->rx_thread = furi_thread_alloc_ex("FlockUsbCdcRx", USB_CDC_RX_THREAD_STACK, usb_cdc_rx_thread, usb);
     furi_thread_start(usb->rx_thread);
 
     // Keep previous connected state (will be set true when DTR received or data comes in)
