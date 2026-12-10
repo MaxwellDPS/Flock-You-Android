@@ -5,7 +5,7 @@
 // Alert Emission
 // ============================================================================
 
-void wips_emit_alert(
+bool wips_emit_alert(
     FlockWipsEngine* engine,
     WipsAlertType type,
     WipsSeverity severity,
@@ -13,6 +13,27 @@ void wips_emit_alert(
     const uint8_t bssids[][6],
     uint8_t bssid_count,
     const char* description) {
+
+    uint32_t now = furi_get_tick();
+    static const uint8_t no_bssid[6] = {0};
+    const uint8_t* key_bssid = (bssid_count > 0) ? bssids[0] : no_bssid;
+
+    // Suppress repeats of the same alert within the dedupe window
+    for (uint8_t i = 0; i < MAX_ALERT_RECORDS; i++) {
+        WipsAlertRecord* r = &engine->alert_records[i];
+        if (r->valid && r->type == (uint8_t)type && mac_equals(r->bssid, key_bssid)) {
+            if ((now - r->last_emitted) < furi_ms_to_ticks(WIPS_ALERT_DEDUPE_MS)) {
+                return false;
+            }
+            r->valid = false;  // expired; re-recorded below
+        }
+    }
+    WipsAlertRecord* rec = &engine->alert_records[engine->alert_record_head];
+    rec->type = (uint8_t)type;
+    memcpy(rec->bssid, key_bssid, 6);
+    rec->last_emitted = now;
+    rec->valid = true;
+    engine->alert_record_head = (engine->alert_record_head + 1) % MAX_ALERT_RECORDS;
 
     FlockWipsAlert alert = {0};
     alert.timestamp = furi_get_tick() / 1000; // Seconds since boot
@@ -37,6 +58,7 @@ void wips_emit_alert(
     if (engine->config.alert_callback) {
         engine->config.alert_callback(&alert, engine->config.callback_context);
     }
+    return true;
 }
 
 // ============================================================================
@@ -130,13 +152,36 @@ uint8_t flock_wips_engine_analyze(
             continue;
         }
 
-        // Run detection algorithms
-        alert_count += wips_detect_evil_twin(engine, scan_result, i, safe_network_count);
+        // Run detection algorithms (evil twin compares against networks seen
+        // so far, so it runs before this network is recorded)
+        alert_count += wips_detect_evil_twin(engine, net);
         alert_count += wips_detect_weak_encryption(engine, net);
         alert_count += wips_detect_suspicious_open(engine, net);
 
         // Update known networks database
-        wips_update_known_networks(engine, net, scan_result->timestamp);
+        wips_update_known_networks(engine, net, furi_get_tick());
+    }
+
+    furi_mutex_release(engine->mutex);
+    return alert_count;
+}
+
+uint8_t flock_wips_engine_analyze_network(
+    FlockWipsEngine* engine,
+    const FlockWifiNetwork* network) {
+
+    if (!engine || !network) return 0;
+
+    furi_mutex_acquire(engine->mutex, FuriWaitForever);
+
+    uint8_t alert_count = 0;
+    if (network->ssid[0] == '\0') {
+        alert_count += wips_detect_hidden_strong(engine, network);
+    } else {
+        alert_count += wips_detect_evil_twin(engine, network);
+        alert_count += wips_detect_weak_encryption(engine, network);
+        alert_count += wips_detect_suspicious_open(engine, network);
+        wips_update_known_networks(engine, network, furi_get_tick());
     }
 
     furi_mutex_release(engine->mutex);
@@ -212,10 +257,12 @@ void flock_wips_engine_reset(FlockWipsEngine* engine) {
     engine->known_network_count = 0;
     engine->deauth_record_head = 0;
     engine->probe_response_head = 0;
+    engine->alert_record_head = 0;
 
     memset(engine->known_networks, 0, sizeof(engine->known_networks));
     memset(engine->deauth_records, 0, sizeof(engine->deauth_records));
     memset(engine->probe_responses, 0, sizeof(engine->probe_responses));
+    memset(engine->alert_records, 0, sizeof(engine->alert_records));
     memset(&engine->stats, 0, sizeof(engine->stats));
 
     furi_mutex_release(engine->mutex);
