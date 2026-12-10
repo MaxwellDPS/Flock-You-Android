@@ -99,6 +99,8 @@ class BleAddressTracker {
             serviceUuids = serviceUuids
         )
 
+        if (manufacturerData != null) trackedDevice.manufacturerData = manufacturerData
+
         // Update device tracking
         trackedDevice.updateSighting(
             macAddress = macAddress,
@@ -180,7 +182,14 @@ class BleAddressTracker {
 
         // Include first few bytes of manufacturer data (stable portion)
         manufacturerData?.let { data ->
-            if (data.size >= 4) {
+            if (TrackerDatabase.isFindMyPayload(manufacturerId, data)) {
+                // Find My (type 0x12): after type and length come a status byte and the
+                // rotating public key, which changes with every MAC rotation. Hash only the
+                // type and length, or rotating-MAC linking never works for AirTags.
+                val offset = TrackerDatabase.appleDataOffset(data)
+                val stable = data.copyOfRange(offset, minOf(data.size, offset + 2))
+                components.add("findmy:${stable.toHexString()}")
+            } else if (data.size >= 4) {
                 // Use first 4 bytes as they're often stable identifiers
                 val prefix = data.take(4).toByteArray().toHexString()
                 components.add("mfrdata:$prefix")
@@ -347,6 +356,11 @@ class BleAddressTracker {
         device.manufacturerId?.let { mfrId ->
             matches.addAll(
                 TrackerDatabase.findByManufacturerId(mfrId).filter { sig ->
+                    // An iBeacon signature needs the iBeacon frame (0x02 0x15), not just the
+                    // Apple company id that every iPhone, Mac and AirPods advertises.
+                    if (sig.beaconProtocol == BeaconProtocolType.IBEACON &&
+                        !TrackerDatabase.isIBeaconPayload(mfrId, device.manufacturerData)
+                    ) return@filter false
                     sig.id in corroboratedIds ||
                         (sig.serviceUuids.isEmpty() && sig.namePatterns.isEmpty())
                 }
@@ -537,6 +551,10 @@ class BleAddressTracker {
         var manufacturerId: Int?,
         val serviceUuids: MutableSet<String>
     ) {
+        /** Latest manufacturer data seen (needed to confirm payload-specific signatures). */
+        @Volatile
+        var manufacturerData: ByteArray? = null
+
         val firstSeen: Long = System.currentTimeMillis()
         var lastSeen: Long = firstSeen
         val sightings = mutableListOf<DeviceSighting>()
