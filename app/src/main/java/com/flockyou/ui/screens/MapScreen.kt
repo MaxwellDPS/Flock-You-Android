@@ -208,12 +208,16 @@ fun MapScreen(
                 it.latitude != null && it.longitude != null
             }
 
+            // Drone and operator positions broadcast over Remote ID (RemoteIdMapOverlays)
+            val remoteIdPoints = com.flockyou.ui.components.RemoteIdMapOverlays.update(map, filteredDetections)
+
             if (detectionsWithCoords.isEmpty()) {
                 map.invalidate()
                 return@let
             }
 
             val points = mutableListOf<GeoPoint>()
+            points.addAll(remoteIdPoints)
 
             // Determine if we should cluster based on zoom level
             val shouldCluster = shouldClusterMarkers

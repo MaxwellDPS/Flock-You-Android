@@ -48,6 +48,18 @@ object DetectionUpsertPolicy {
         isTestMode(incoming) == isTestMode(existing)
 
     /**
+     * Whether the fuzzy fallback (composite key, location proximity, SSID similarity) may
+     * merge [incoming] into [existing]. Remote ID drones are told apart by their broadcast
+     * ID and matched by exact address only: two drones heard from the same spot are the same
+     * device type, protocol and phone location, and the fuzzy fallback would fold them into
+     * one row.
+     */
+    fun canFuzzyMerge(incoming: Detection, existing: Detection): Boolean =
+        canMerge(incoming, existing) &&
+            incoming.detectionMethod != com.flockyou.data.model.DetectionMethod.DRONE_REMOTE_ID &&
+            existing.detectionMethod != com.flockyou.data.model.DetectionMethod.DRONE_REMOTE_ID
+
+    /**
      * Returns the existing row raised to the incoming sighting's severity, or null when the
      * incoming sighting is not more serious.
      *

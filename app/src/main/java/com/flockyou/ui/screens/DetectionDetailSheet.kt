@@ -180,6 +180,22 @@ fun DetectionDetailSheet(
                 Spacer(modifier = Modifier.height(12.dp))
             }
 
+            // Drone Remote ID: identity, drone position/altitude/speed, operator position
+            com.flockyou.detection.remoteid.RemoteIdSnapshot.fromRawData(detection.rawData)?.let { remoteId ->
+                item {
+                    RemoteIdDetailSection(remoteId)
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+            }
+
+            // UWB note for tracker types with a UWB model (owner-side precision finding)
+            if (com.flockyou.detection.uwb.UwbCapability.trackerUwb(detection.deviceType) != null) {
+                item {
+                    TrackerUwbNote(detection.deviceType)
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+            }
+
             // Detection Reliability Note (feasibility-aware)
             if (privilegeMode != null) {
                 val reliabilityNote = FeasibilityData.getDetectionReliabilityNote(detection, privilegeMode)
@@ -545,6 +561,9 @@ fun DetectionDetailSheet(
                                                 icon = createDetailMapMarkerDrawable(detection.threatLevel)
                                             }
                                             overlays.add(marker)
+                                            // Drone / operator position from Remote ID, if any
+                                            com.flockyou.detection.remoteid.RemoteIdSnapshot.fromRawData(detection.rawData)
+                                                ?.let { RemoteIdMapOverlays.add(this, it) }
                                         }
                                     },
                                     onRelease = { map -> map.onDetach() }

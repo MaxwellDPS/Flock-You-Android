@@ -588,7 +588,10 @@ fun DetectionCard(
                         )
 
                         // Raw data frame toggle and display
-                        detection.rawData?.let { rawData ->
+                        // (a Remote ID snapshot is JSON, shown decoded in the detail sheet, not a hex frame)
+                        detection.rawData?.takeUnless {
+                            com.flockyou.detection.remoteid.RemoteIdSnapshot.isRemoteIdRawData(it)
+                        }?.let { rawData ->
                             if (rawData.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Divider(

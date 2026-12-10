@@ -206,6 +206,14 @@ interface DetectionDao {
         matchedPatterns: String?
     )
 
+    /** Stored row of a Remote ID drone, found by its device name (which carries the UAS ID). */
+    @Query("SELECT * FROM detections WHERE detectionMethod = 'DRONE_REMOTE_ID' AND deviceName = :deviceName ORDER BY lastSeenTimestamp DESC LIMIT 1")
+    suspend fun getRemoteIdDetectionByName(deviceName: String): Detection?
+
+    /** Replace the Remote ID snapshot (rawData) and name of a drone's row with the latest broadcast. */
+    @Query("UPDATE detections SET rawData = :rawData, deviceName = :deviceName WHERE macAddress = :macAddress AND detectionMethod = 'DRONE_REMOTE_ID'")
+    suspend fun updateRemoteIdSnapshot(macAddress: String, deviceName: String, rawData: String)
+
     /*
      * Upsert match lookups. Each one only returns rows on the same side of the test-mode
      * boundary as the incoming detection (test rows carry "[TEST_MODE" in matchedPatterns),

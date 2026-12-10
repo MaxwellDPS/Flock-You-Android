@@ -729,6 +729,7 @@ object DescriptionGenerator {
         detection.manufacturer?.let { details.appendLine("Manufacturer OUI: $it") }
         detection.ssid?.let { details.appendLine("SSID: $it") }
         detection.matchedPatterns?.let { details.appendLine("Matched Patterns: $it") }
+        DetectionContextLines.forPrompt(detection).takeIf { it.isNotEmpty() }?.let { details.appendLine(it) }
 
         when (enrichedData) {
             is EnrichedDetectorData.Cellular -> {

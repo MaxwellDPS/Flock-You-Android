@@ -193,6 +193,9 @@ internal suspend fun ScanningService.processBleScanResult(result: ScanResult) {
         detectorCallbackImpl.onScanSuccess(DetectorHealthStatus.DETECTOR_BLE)
     }
 
+    // Drone Remote ID (ASTM F3411) service data: RemoteIdScanHooks.kt
+    if (processRemoteIdBle(result)) return
+
     // ==================== Handler-Based Detection ====================
     val handlerResult = processBleWithHandler(result, advertisingRate)
     if (handlerResult != null) {
@@ -263,6 +266,9 @@ internal suspend fun ScanningService.processWifiScanResults() {
 
     // Feed results to monitors via handler
     processWifiWithHandler(results)
+
+    // Drone Remote ID vendor element in beacons (API 30+): RemoteIdScanHooks.kt
+    processRemoteIdWifi(results)
 
     // Update location on the handler before processing
     currentLocation?.let { location ->

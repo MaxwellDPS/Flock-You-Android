@@ -84,6 +84,9 @@ object DetectionSettingsGate {
     }
 
     private fun wifiPattern(d: Detection): WifiPattern? {
+        // Remote ID is gated per transport where the frame is received (RemoteIdScanHooks):
+        // one drone is a single detection that may be fed by Bluetooth and WiFi alike
+        if (d.detectionMethod == DetectionMethod.DRONE_REMOTE_ID) return null
         if (d.detectionMethod == DetectionMethod.WIFI_SURVEILLANCE_VAN) return WifiPattern.SURVEILLANCE_VAN
         return when (d.deviceType) {
             DeviceType.POLICE_RADIO, DeviceType.POLICE_VEHICLE, DeviceType.MOTOROLA_POLICE_TECH -> WifiPattern.POLICE_HOTSPOT

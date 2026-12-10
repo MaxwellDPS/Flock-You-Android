@@ -238,6 +238,13 @@ class ScanningService : Service() {
     @Inject
     lateinit var geofenceWatcher: com.flockyou.service.nuke.GeofenceWatcher
 
+    // Drone Remote ID (RemoteIdScanHooks.kt)
+    @Inject
+    lateinit var remoteIdTracker: com.flockyou.detection.remoteid.RemoteIdTracker
+
+    @Volatile
+    internal var remoteIdNanScanner: com.flockyou.scanner.remoteid.RemoteIdNanScanner? = null
+
     // ==================== Settings State ====================
 
     internal var currentBroadcastSettings: com.flockyou.data.BroadcastSettings = com.flockyou.data.BroadcastSettings()
@@ -1155,6 +1162,7 @@ class ScanningService : Service() {
         stopShannonDiagMonitoring()
         stopSatelliteMonitoring()
         stopRogueWifiMonitoring()
+        stopRemoteIdNanScanner()
         stopRfSignalAnalysis()
         stopUltrasonicDetection()
         stopGnssMonitoring()
@@ -1244,6 +1252,8 @@ class ScanningService : Service() {
                     setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
                     setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
                 }
+                // Bluetooth 5 extended / long-range advertising (drone Remote ID)
+                configureRemoteIdBleScan(this)
             }
             .build()
 

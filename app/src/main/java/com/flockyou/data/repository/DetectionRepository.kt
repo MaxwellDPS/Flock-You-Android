@@ -201,9 +201,17 @@ class DetectionRepository @Inject constructor(
         val candidates = detectionDao.getRecentDetectionsByType(
             deviceType = detection.deviceType.name,
             since = System.currentTimeMillis() - COMPOSITE_KEY_WINDOW_MS
-        ).filter { DetectionUpsertPolicy.canMerge(detection, it) }
+        ).filter { DetectionUpsertPolicy.canFuzzyMerge(detection, it) }
         return deduplicator.findMatch(detection, candidates)
     }
+
+    /** Stored row of a Remote ID drone, by device name (see RemoteIdDetectionFactory.deviceNameFor). */
+    suspend fun getRemoteIdDetectionByName(deviceName: String): Detection? =
+        detectionDao.getRemoteIdDetectionByName(deviceName)
+
+    /** Store the latest Remote ID snapshot (drone / operator position) on the drone's row. */
+    suspend fun updateRemoteIdSnapshot(macAddress: String, deviceName: String, rawData: String) =
+        detectionDao.updateRemoteIdSnapshot(macAddress, deviceName, rawData)
 
     /**
      * Update false positive analysis results for a detection

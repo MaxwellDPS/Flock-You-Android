@@ -129,6 +129,7 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     // RF signal analysis methods
     RF_JAMMER("RF Jammer", "Sudden drop in all wireless signals indicating jamming"),
     RF_DRONE("Drone Detected", "Drone WiFi signal detected nearby"),
+    DRONE_REMOTE_ID("Drone Remote ID", "Drone identified by its ASTM F3411 Remote ID broadcast (Bluetooth / WiFi)"),
     RF_SURVEILLANCE_AREA("Surveillance Area", "High concentration of surveillance cameras"),
     RF_SPECTRUM_ANOMALY("Spectrum Anomaly", "Unusual RF spectrum activity"),
     RF_UNUSUAL_ACTIVITY("Unusual RF Activity", "Abnormal wireless activity patterns"),
