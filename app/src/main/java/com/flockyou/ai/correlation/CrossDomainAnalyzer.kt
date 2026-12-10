@@ -38,7 +38,10 @@ import kotlin.math.sqrt
  */
 @Singleton
 class CrossDomainAnalyzer @Inject constructor(
-    private val llmEngineManager: LlmEngineManager
+    private val llmEngineManager: LlmEngineManager,
+    /** Tracker history written by BleDetectionHandler: the one source of tracker place counts. */
+    private val trackerLedger: com.flockyou.detection.framework.TrackerFollowingLedger =
+        com.flockyou.detection.framework.TrackerFollowingLedger()
 ) {
     companion object {
         private const val TAG = "CrossDomainAnalyzer"
@@ -120,14 +123,15 @@ class CrossDomainAnalyzer @Inject constructor(
      *   stays the same when the device's MAC rotates and the upsert still matched the row
      * @param sighting this sighting (its location and timestamp are recorded)
      */
-    fun recordSighting(stored: Detection, sighting: Detection) {
+    fun recordSighting(stored: Detection, sighting: Detection, isOwnDevice: Boolean = false) {
         if (stored.protocol != DetectionProtocol.BLUETOOTH_LE) return
         sightingHistory.record(
             deviceKey = stored.id,
             latest = stored,
             latitude = sighting.latitude,
             longitude = sighting.longitude,
-            timestamp = sighting.timestamp
+            timestamp = sighting.timestamp,
+            ownDevice = isOwnDevice
         )
     }
 
@@ -339,29 +343,64 @@ class CrossDomainAnalyzer @Inject constructor(
      * Detect Following Pattern - same device seen at multiple locations.
      *
      * Based on the per-device sighting history (see [recordSighting]). A device counts while
-     * it has been seen within [timeWindowMs] and has stops at enough distinct places (at
-     * least 50 m apart) within the history age limit.
+     * it has been seen within [timeWindowMs] and has enough distinct places within the history
+     * age limit, by the [com.flockyou.detection.framework.DistinctPlaces] rule (more than 50 m
+     * from every counted place and at least 5 minutes after the last one).
+     *
+     * Precision change (test drive v0.0.5): places used to be any stops 50 m apart, with no time
+     * spacing. At driving speed every sighting of a car next to you became a new "place", so a
+     * Tile in the user's own car showed "18 distinct locations" after 41 minutes while the
+     * tracker row (which always used the 5-minute spacing) said 5. A device that really travels
+     * with the user to 3 places over 10+ minutes is still reported (CrossDomainFollowingTest).
      */
     private fun detectFollowingPattern(now: Long, timeWindowMs: Long): List<CorrelatedThreat> {
         val correlations = mutableListOf<CorrelatedThreat>()
 
+        // One entry per device. A tracker the BLE handler knows is counted from the shared
+        // TrackerFollowingLedger, so the card shows the same number as the tracker row, and
+        // rows of one tracker's linked addresses form one device. Other BLE devices are
+        // counted from their own stops with the same DistinctPlaces rule.
+        val ledgerSeen = HashSet<String>()
         for (history in sightingHistory.snapshot(now)) {
             val stops = history.stops
             if (now - stops.maxOf { it.lastSeen } > timeWindowMs) continue
+            // A device the user marked as theirs (exact address) is recorded, never alerted
+            if (history.ownDevice) continue
 
-            // Find distinct locations (at least 50m apart)
-            val distinctLocations = mutableListOf<DeviceSightingHistory.Stop>()
-            for (stop in stops) {
-                val isDistinct = distinctLocations.none { existing ->
-                    haversineDistance(stop.latitude, stop.longitude, existing.latitude, existing.longitude) < 50
+            val summary = history.latest.macAddress?.let { trackerLedger.summary(it) }
+            if (summary != null && !ledgerSeen.add(summary.deviceKey)) continue
+
+            val distinctLocations: List<DeviceSightingHistory.Stop>
+            val followingDuration: Long
+            val deviceKey: String
+            if (summary != null) {
+                distinctLocations = summary.places.map {
+                    DeviceSightingHistory.Stop(it.latitude!!, it.longitude!!, it.timestamp, it.timestamp)
                 }
-                if (isDistinct) distinctLocations.add(stop)
+                followingDuration = summary.lastSeen - summary.firstSeen
+                deviceKey = summary.deviceKey
+            } else {
+                // Same place rule as the tracker row (DistinctPlaces): far from every place
+                // already counted AND at least 5 minutes after the last one. Counting every stop
+                // 50 m apart made one drive past a device "18 distinct locations" in minutes.
+                val points = stops.map { com.flockyou.detection.framework.DistinctPlaces.Point(it.firstSeen, it.latitude, it.longitude) }
+                val sorted = points.sortedBy { it.timestamp }
+                val indices = com.flockyou.detection.framework.DistinctPlaces.anchorIndices(
+                    sorted,
+                    com.flockyou.detection.framework.DistinctPlaces.DEFAULT_RADIUS_METERS,
+                    com.flockyou.detection.framework.DistinctPlaces.DEFAULT_MIN_INTERVAL_MS
+                )
+                distinctLocations = indices.map { i ->
+                    val p = sorted[i]
+                    DeviceSightingHistory.Stop(p.latitude, p.longitude, p.timestamp, p.timestamp)
+                }
+                followingDuration = stops.maxOf { it.lastSeen } - stops.minOf { it.firstSeen }
+                deviceKey = history.deviceKey
             }
 
             if (distinctLocations.size >= config.followingPatternMinLocations) {
                 val deviceId = history.latest.macAddress ?: history.latest.deviceName ?: history.deviceKey
                 val detections = listOf(history.latest)
-                val followingDuration = stops.maxOf { it.lastSeen } - stops.minOf { it.firstSeen }
 
                 // Calculate correlation score based on location count and duration.
                 // Meeting the minimum location count is already the documented pattern
@@ -387,7 +426,7 @@ class CrossDomainAnalyzer @Inject constructor(
 
                 correlations.add(
                     CorrelatedThreat(
-                        id = stableCorrelationId("following", listOf(history.deviceKey)),
+                        id = stableCorrelationId("following", listOf(deviceKey)),
                         detections = detections,
                         correlationType = CorrelationType.FOLLOWING_PATTERN,
                         correlationScore = correlationScore,

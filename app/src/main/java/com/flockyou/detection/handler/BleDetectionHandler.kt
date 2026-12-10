@@ -61,7 +61,10 @@ import javax.inject.Singleton
  */
 @Singleton
 class BleDetectionHandler @Inject constructor(
-    @ApplicationContext internal val context: Context
+    @ApplicationContext internal val context: Context,
+    /** Per-device tracker history shared with CrossDomainAnalyzer (one following count). */
+    internal val trackerLedger: com.flockyou.detection.framework.TrackerFollowingLedger =
+        com.flockyou.detection.framework.TrackerFollowingLedger()
 ) {
 
     companion object {
@@ -269,23 +272,9 @@ class BleDetectionHandler @Inject constructor(
 
     // ==================== Tracker Following Detection State ====================
 
-    /**
-     * Tracking history for consumer trackers to detect stalking patterns.
-     * Key: MAC address, Value: List of sightings with location and time
-     */
-    internal val trackerSightings = ConcurrentHashMap<String, CopyOnWriteArrayList<TrackerSighting>>()
-
-    /**
-     * Signal strength history for proximity analysis.
-     * Key: MAC address, Value: List of RSSI readings with timestamps
-     */
-    internal val rssiHistory = ConcurrentHashMap<String, CopyOnWriteArrayList<RssiReading>>()
-
-    /**
-     * Duration tracking for how long trackers have been near the user.
-     * Key: MAC address, Value: First seen timestamp
-     */
-    internal val trackerFirstSeen = ConcurrentHashMap<String, Long>()
+    // Tracker sighting, RSSI and presence history lives in [trackerLedger] (per device, across
+    // proven address hand-overs). Time source for it, replaceable in tests.
+    internal var trackerClock: () -> Long = { System.currentTimeMillis() }
 
     /**
      * Axon Signal activation tracking for correlation analysis.
@@ -373,10 +362,8 @@ class BleDetectionHandler @Inject constructor(
         packetTimestamps.entries.removeIf { entry ->
             entry.value.none { now - it <= RATE_CALCULATION_WINDOW_MS }
         }
-        rssiHistory.entries.removeIf { entry -> entry.value.none { it.timestamp >= trackerCutoff } }
-        trackerSightings.entries.removeIf { entry -> entry.value.none { it.timestamp >= trackerCutoff } }
+        trackerLedger.prune(now)
         axonActivations.entries.removeIf { entry -> entry.value.none { it.timestamp >= trackerCutoff } }
-        trackerFirstSeen.keys.removeIf { !rssiHistory.containsKey(it) }
         deviceNameHistory.entries.removeIf { entry -> entry.value.none { it.timestamp >= spamCutoff } }
         spamSourceTracker.prune(now)
     }
@@ -389,7 +376,7 @@ class BleDetectionHandler @Inject constructor(
     internal val MIN_LOCATIONS_FOR_FOLLOWING: Int get() = effectiveThresholds.minLocationsForFollowing
 
     /** Maximum distance (meters) between sightings to be considered same location */
-    internal val SAME_LOCATION_RADIUS_METERS = 50.0
+    internal val SAME_LOCATION_RADIUS_METERS = com.flockyou.detection.framework.DistinctPlaces.DEFAULT_RADIUS_METERS
 
     /** Minimum time between sightings to count as a new location visit (minutes) */
     internal val MIN_TIME_BETWEEN_LOCATIONS_MINUTES = 5
@@ -483,9 +470,7 @@ class BleDetectionHandler @Inject constructor(
     fun clearHistory() {
         lastDetectionTime.clear()
         packetTimestamps.clear()
-        trackerSightings.clear()
-        rssiHistory.clear()
-        trackerFirstSeen.clear()
+        trackerLedger.clear()
         axonActivations.clear()
         // Clear BLE spam detection state
         appleAdvertisements.clear()
