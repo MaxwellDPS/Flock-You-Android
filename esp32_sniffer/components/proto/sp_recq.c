@@ -10,6 +10,9 @@
 
 static void ring_write(sp_ring_t *r, size_t pos, const uint8_t *src, size_t n)
 {
+    if (n == 0) {
+        return; /* an empty payload may come with a NULL pointer */
+    }
     pos %= r->cap;
     size_t first = r->cap - pos;
     if (first > n) {
@@ -21,6 +24,9 @@ static void ring_write(sp_ring_t *r, size_t pos, const uint8_t *src, size_t n)
 
 static void ring_read(const sp_ring_t *r, size_t pos, uint8_t *dst, size_t n)
 {
+    if (n == 0) {
+        return;
+    }
     pos %= r->cap;
     size_t first = r->cap - pos;
     if (first > n) {
