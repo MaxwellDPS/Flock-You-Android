@@ -44,6 +44,13 @@ class UltrasonicDetector(
     companion object {
         private const val TAG = "UltrasonicDetector"
 
+        // Bounds for the anomaly list mirrored to the service and every IPC client
+        internal const val MAX_DETECTED_ANOMALIES = 50
+        internal const val ANOMALY_LIST_HARD_LIMIT = 200
+
+        // A location fix older than this is not used as a sample of where a beacon was heard
+        internal const val LOCATION_STALENESS_THRESHOLD_MS = 2 * 60 * 1000L
+
         // Audio parameters
         private const val SAMPLE_RATE = 44100 // 44.1kHz - standard for detecting up to ~22kHz
         private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
@@ -114,9 +121,13 @@ class UltrasonicDetector(
     private var scanDurationMs: Long = DEFAULT_SCAN_DURATION_MS
     private var scanIntervalMs: Long = DEFAULT_SCAN_INTERVAL_MS
 
-    // Location
-    private var currentLatitude: Double? = null
-    private var currentLongitude: Double? = null
+    // Location (last known; for display on anomalies/events)
+    @Volatile private var currentLatitude: Double? = null
+    @Volatile private var currentLongitude: Double? = null
+    // Fix time of the location above. The service re-pushes its cached fix every few
+    // seconds; only a fresh fix counts as a sample of where a beacon was heard.
+    private val locationFixes = LocationFixTracker(LOCATION_STALENESS_THRESHOLD_MS)
+    internal var elapsedClock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
 
     // Detection state - use concurrent collections for thread safety
     private val lastAnomalyTimes = java.util.concurrent.ConcurrentHashMap<UltrasonicAnomalyType, Long>()
@@ -139,7 +150,11 @@ class UltrasonicDetector(
     private val _activeBeacons = MutableStateFlow<List<BeaconDetection>>(emptyList())
     val beaconsDetected: StateFlow<List<BeaconDetection>> = _activeBeacons.asStateFlow()
 
+    // Oldest first, bounded (see addDetectedAnomaly). Guarded by anomalyListLock.
     private val detectedAnomalies = java.util.concurrent.CopyOnWriteArrayList<UltrasonicAnomaly>()
+    private val anomalyListLock = Any()
+    // Anomalies the service has processed for good; only these may be trimmed
+    private val handledAnomalyIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val eventHistory = java.util.concurrent.CopyOnWriteArrayList<UltrasonicEvent>()
     private val maxEventHistory = 100
 
@@ -538,9 +553,21 @@ class UltrasonicDetector(
         Log.d(TAG, "Stopped ultrasonic detection")
     }
 
-    fun updateLocation(latitude: Double, longitude: Double) {
+    /**
+     * @param fixElapsedRealtimeMs when the fix was taken (elapsedRealtime clock); null = now.
+     *   A re-push of the same cached fix does not refresh it.
+     */
+    fun updateLocation(latitude: Double, longitude: Double, fixElapsedRealtimeMs: Long? = null) {
+        locationFixes.update(latitude, longitude, fixElapsedRealtimeMs ?: elapsedClock())
         currentLatitude = latitude
         currentLongitude = longitude
+    }
+
+    /** The current location if its fix is recent enough to stand for "here, now"; else null. */
+    internal fun freshLocation(): Pair<Double, Double>? {
+        if (!locationFixes.isFresh(elapsedClock())) return null
+        val fix = locationFixes.lastFix ?: return null
+        return fix.latitude to fix.longitude
     }
 
     /**
@@ -805,13 +832,12 @@ class UltrasonicDetector(
                 if (existing.frequencyHistory.size > 30) {
                     existing.frequencyHistory.removeAt(0)
                 }
-                // Track location history for cross-location detection
-                currentLatitude?.let { lat ->
-                    currentLongitude?.let { lon ->
-                        existing.locationHistory.add(LocationEntry(now, lat, lon))
-                        if (existing.locationHistory.size > 20) {
-                            existing.locationHistory.removeAt(0)
-                        }
+                // Track location history for cross-location detection. Only a fresh fix is a
+                // sample: a stale cached fix would add dwell time at a place already left.
+                freshLocation()?.let { (lat, lon) ->
+                    existing.locationHistory.add(LocationEntry(now, lat, lon))
+                    if (existing.locationHistory.size > 20) {
+                        existing.locationHistory.removeAt(0)
                     }
                 }
                 beacon = existing
@@ -825,10 +851,8 @@ class UltrasonicDetector(
                 val initialAmplitudeHistory = mutableListOf(avgAmplitude)
                 val initialLocationHistory = mutableListOf<LocationEntry>()
                 val initialFrequencyHistory = mutableListOf(measuredFreq)
-                currentLatitude?.let { lat ->
-                    currentLongitude?.let { lon ->
-                        initialLocationHistory.add(LocationEntry(now, lat, lon))
-                    }
+                freshLocation()?.let { (lat, lon) ->
+                    initialLocationHistory.add(LocationEntry(now, lat, lon))
                 }
 
                 beacon = BeaconDetection(
@@ -1061,8 +1085,7 @@ class UltrasonicDetector(
             analysis = analysis
         )
 
-        detectedAnomalies.add(anomaly)
-        _anomalies.value = detectedAnomalies.toList()
+        addDetectedAnomaly(anomaly)
 
         addTimelineEvent(
             type = UltrasonicEventType.ANOMALY_DETECTED,
@@ -1073,7 +1096,7 @@ class UltrasonicDetector(
             threatLevel = severity
         )
 
-        Log.w(TAG, "ULTRASONIC ANOMALY [${confidence.displayName}]: ${type.displayName} - $description")
+        Log.d(TAG, "ULTRASONIC ANOMALY [${confidence.displayName}]: ${type.displayName} - $description")
         return true
     }
 
@@ -1136,9 +1159,39 @@ class UltrasonicDetector(
         }
     }
 
+    /**
+     * Append an anomaly and keep the list bounded: the oldest anomalies the service has
+     * already processed are dropped first; unprocessed ones are kept (see [trimAnomalyList]).
+     */
+    internal fun addDetectedAnomaly(anomaly: UltrasonicAnomaly) {
+        synchronized(anomalyListLock) {
+            detectedAnomalies.add(anomaly)
+            if (detectedAnomalies.size > MAX_DETECTED_ANOMALIES) {
+                val kept = trimAnomalyList(
+                    detectedAnomalies, MAX_DETECTED_ANOMALIES, ANOMALY_LIST_HARD_LIMIT
+                ) { it.id in handledAnomalyIds }
+                detectedAnomalies.clear()
+                detectedAnomalies.addAll(kept)
+                handledAnomalyIds.retainAll(kept.map { it.id }.toSet())
+            }
+            _anomalies.value = detectedAnomalies.toList()
+        }
+    }
+
+    /**
+     * Called by the service once an anomaly has been processed for good (stored, alerted or
+     * found to be a duplicate). Only processed anomalies are trimmed from the bounded list.
+     */
+    fun markAnomalyHandled(id: String) {
+        handledAnomalyIds.add(id)
+    }
+
     fun clearAnomalies() {
-        detectedAnomalies.clear()
-        _anomalies.value = emptyList()
+        synchronized(anomalyListLock) {
+            detectedAnomalies.clear()
+            handledAnomalyIds.clear()
+            _anomalies.value = emptyList()
+        }
     }
 
     fun clearHistory() {
