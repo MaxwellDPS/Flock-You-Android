@@ -70,6 +70,7 @@ typedef enum {
 
     // Scanner Status/Metadata Messages
     FlockMsgTypeSubGhzScanStatus = 0x40, // Sub-GHz scanner status/metadata
+    FlockMsgTypeSubGhzDecoded = 0x41,    // Decoded Sub-GHz frame: decoder name + decoder text
 
     FlockMsgTypeError = 0xFF,
 } FlockMessageType;
@@ -202,6 +203,24 @@ typedef struct {
     uint8_t detection_count;
     FlockSubGhzDetection detections[MAX_SUBGHZ_DETECTIONS];
 } FlockSubGhzScanResult;
+
+// Decoded Sub-GHz frame message (FlockMsgTypeSubGhzDecoded).
+// Sent in addition to the FlockSubGhzScanResult for a decoded frame. It carries
+// what the firmware's protocol decoder printed for the frame (the output of
+// subghz_protocol_decoder_base_get_string(): key / ID / sensor values, in the
+// decoder's own text format), so the phone can read identifiers such as a tyre
+// pressure sensor ID. The text is passed through untouched; the phone parses it.
+// Wire layout: this 27-byte header followed by text_length bytes of text
+// (no terminator).
+#define FLOCK_SUBGHZ_DECODED_TEXT_MAX 160
+typedef struct __attribute__((packed)) {
+    uint32_t timestamp;      // Uptime in seconds
+    uint32_t frequency;      // Frequency in Hz
+    int8_t rssi;             // Signal strength dBm
+    uint8_t protocol_id;     // SubGhzProtocolId (0 = not in the name table)
+    uint8_t text_length;     // Bytes of decoder text following this header
+    char protocol_name[16];  // Decoder name, same as FlockSubGhzDetection
+} FlockSubGhzDecodedHeader;
 
 // Sub-GHz scan status/metadata message (28 bytes packed)
 // Sent periodically to provide real-time scanner state to the app
@@ -485,6 +504,19 @@ size_t flock_protocol_create_heartbeat(uint8_t* buffer, size_t buffer_size);
 size_t flock_protocol_serialize_single_subghz(
     uint32_t timestamp,
     const FlockSubGhzDetection* detection,
+    uint8_t* buffer,
+    size_t buffer_size);
+
+/**
+ * Serialize a decoded Sub-GHz frame (FlockMsgTypeSubGhzDecoded): the detection's
+ * frequency / RSSI / protocol plus the decoder's text, truncated to
+ * FLOCK_SUBGHZ_DECODED_TEXT_MAX bytes.
+ * Returns the number of bytes written, or 0 on error.
+ */
+size_t flock_protocol_serialize_subghz_decoded(
+    uint32_t timestamp,
+    const FlockSubGhzDetection* detection,
+    const char* decoded_text,
     uint8_t* buffer,
     size_t buffer_size);
 

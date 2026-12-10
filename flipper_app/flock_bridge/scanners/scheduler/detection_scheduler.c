@@ -135,6 +135,7 @@ static void allocate_scanners_on_demand(DetectionScheduler* scheduler) {
                 .detect_jamming = true,
                 .rssi_threshold = -90,
                 .callback = scheduler_subghz_callback_impl,
+                .decoded_callback = scheduler_subghz_decoded_callback_impl,
                 .callback_context = scheduler,
             };
             subghz_scanner_configure(scheduler->subghz_internal, &subghz_config);

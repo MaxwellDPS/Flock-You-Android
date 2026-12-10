@@ -109,6 +109,11 @@ void scheduler_subghz_callback_impl(
     SubGhzSignalType signal_type,
     void* context);
 
+void scheduler_subghz_decoded_callback_impl(
+    const FlockSubGhzDetection* detection,
+    const char* decoded_text,
+    void* context);
+
 void scheduler_ble_callback_impl(
     const BleDeviceExtended* device,
     void* context);

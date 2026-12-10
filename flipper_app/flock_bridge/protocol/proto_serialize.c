@@ -397,6 +397,53 @@ size_t flock_protocol_serialize_single_subghz(
     return total_size;
 }
 
+size_t flock_protocol_serialize_subghz_decoded(
+    uint32_t timestamp,
+    const FlockSubGhzDetection* detection,
+    const char* decoded_text,
+    uint8_t* buffer,
+    size_t buffer_size) {
+
+    if (!detection || !decoded_text || !buffer) return 0;
+
+    size_t text_len = strlen(decoded_text);
+    if (text_len > FLOCK_SUBGHZ_DECODED_TEXT_MAX) {
+        text_len = FLOCK_SUBGHZ_DECODED_TEXT_MAX;
+    }
+
+    size_t payload_size = sizeof(FlockSubGhzDecodedHeader) + text_len;
+    size_t total_size = HEADER_SIZE + payload_size;
+
+    if (buffer_size < total_size) return 0;
+
+    write_header(buffer, FlockMsgTypeSubGhzDecoded, (uint16_t)payload_size);
+
+    uint8_t* p = buffer + HEADER_SIZE;
+
+    // Timestamp
+    *p++ = (uint8_t)(timestamp & 0xFF);
+    *p++ = (uint8_t)((timestamp >> 8) & 0xFF);
+    *p++ = (uint8_t)((timestamp >> 16) & 0xFF);
+    *p++ = (uint8_t)((timestamp >> 24) & 0xFF);
+
+    // Frequency
+    *p++ = (uint8_t)(detection->frequency & 0xFF);
+    *p++ = (uint8_t)((detection->frequency >> 8) & 0xFF);
+    *p++ = (uint8_t)((detection->frequency >> 16) & 0xFF);
+    *p++ = (uint8_t)((detection->frequency >> 24) & 0xFF);
+
+    *p++ = (uint8_t)detection->rssi;
+    *p++ = detection->protocol_id;
+    *p++ = (uint8_t)text_len;
+
+    memcpy(p, detection->protocol_name, sizeof(detection->protocol_name));
+    p += sizeof(detection->protocol_name);
+
+    memcpy(p, decoded_text, text_len);
+
+    return total_size;
+}
+
 size_t flock_protocol_serialize_single_ble(
     uint32_t timestamp,
     const FlockBleDevice* device,

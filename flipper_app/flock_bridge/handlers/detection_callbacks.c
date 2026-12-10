@@ -49,6 +49,23 @@ void on_subghz_scan_status(const FlockSubGhzScanStatus* status, void* context) {
     furi_mutex_release(app->mutex);
 }
 
+void on_subghz_decoded(const FlockSubGhzDetection* detection, const char* decoded_text, void* context) {
+    FlockBridgeApp* app = context;
+    if (!app || !detection || !decoded_text) return;
+
+    furi_mutex_acquire(app->mutex, FuriWaitForever);
+
+    // Serialized straight into the shared TX buffer (no stack copy of the text)
+    uint32_t timestamp = furi_get_tick() / 1000;
+    size_t len = flock_protocol_serialize_subghz_decoded(
+        timestamp, detection, decoded_text, app->tx_buffer, sizeof(app->tx_buffer));
+    if (len > 0) {
+        flock_bridge_send_data(app, app->tx_buffer, len);
+    }
+
+    furi_mutex_release(app->mutex);
+}
+
 void on_ble_detection(const FlockBleDevice* device, void* context) {
     FlockBridgeApp* app = context;
     if (!app || !device) return;
