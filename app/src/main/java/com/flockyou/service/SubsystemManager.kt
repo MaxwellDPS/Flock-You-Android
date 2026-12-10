@@ -44,6 +44,9 @@ import java.util.*
 
 private const val TAG = "ScanningService"
 
+/** A stored joined-network finding suppresses an equal one for the same network this long. */
+private const val JOINED_NETWORK_REPEAT_MS = 60 * 60_000L
+
 // ==================== Cellular Monitoring ====================
 
 internal fun ScanningService.startCellularMonitoring() {
@@ -363,6 +366,8 @@ internal fun ScanningService.startRogueWifiMonitoring() {
     Log.d(TAG, "Starting rogue WiFi monitoring")
 
     rogueWifiMonitor?.startMonitoring()
+    // Network-layer checks of the joined network; reports through rogueWifiMonitor's anomalies
+    startJoinedNetworkMonitoring()
 
     // Collect status updates
     rogueWifiStatusJob = serviceScope.launch {
@@ -413,7 +418,12 @@ internal fun ScanningService.startRogueWifiMonitoring() {
                     val existing = findStoredDetection(det.macAddress, det.ssid)
                         ?.takeIf {
                             it.detectionMethod == det.detectionMethod &&
-                                it.threatLevel.severity >= det.threatLevel.severity
+                                it.threatLevel.severity >= det.threatLevel.severity &&
+                                // A joined-network finding is an event on a network the user
+                                // keeps returning to (their own router): an old row for the
+                                // same BSSID must not swallow a new incident
+                                (anomaly.type !in JoinedNetworkReport.ANOMALY_TYPES ||
+                                    det.timestamp - it.timestamp < JOINED_NETWORK_REPEAT_MS)
                         }
 
                     if (existing == null) {
@@ -475,6 +485,7 @@ internal fun ScanningService.stopRogueWifiMonitoring() {
     rogueWifiAnomalyJob = null
     rogueWifiEventsJob?.cancel()
     rogueWifiEventsJob = null
+    stopJoinedNetworkMonitoring()
     rogueWifiMonitor?.stopMonitoring()
     Log.d(TAG, "Rogue WiFi monitoring stopped")
 }

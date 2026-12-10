@@ -33,6 +33,9 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
     // Custom rules and built-in category switches (ServiceRuleHooks.kt)
     startRuleSettingsCollector()
 
+    // Place profiles: places, learned baselines and the alert-behaviour setting (PlaceBaselineHooks.kt)
+    startPlaceBaseline()
+
     // Collect broadcast settings
     broadcastSettingsJob = serviceScope.launch {
         broadcastSettingsRepository.settings.collect { settings ->
@@ -69,6 +72,7 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
 
             // Update cellular monitor ephemeral mode
             cellularMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
+            joinedNetworkMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
 
             // Handle ultrasonic detection opt-in/opt-out changes
             // On first emission, start if enabled (handles service restart with ultrasonic already enabled)
@@ -178,6 +182,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 applyPersistedCellularEnabled(settings.enableCellularDetection)
             }
             isFirstEmission = false
+            // Opt-in WiFi Aware receiver for drone Remote ID follows its toggle at once
+            updateRemoteIdNanScanner(settings)
             // Update RF signal analyzer with hidden network anomaly setting
             rfSignalAnalyzer?.enableHiddenNetworkRfAnomaly = settings.enableHiddenNetworkRfAnomaly
             // Update rogue WiFi monitor with tracking distance threshold
@@ -187,6 +193,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             bleDetectionHandler.applyThresholds(settings.bleThresholds)
             wifiDetectionHandler.applyThresholds(settings.wifiThresholds)
             rogueWifiMonitor?.applyThresholds(settings.wifiThresholds)
+            joinedNetworkMonitor?.enabled =
+                com.flockyou.data.WifiPattern.JOINED_NETWORK_MITM in settings.enabledWifiPatterns
             gnssSatelliteMonitor?.applyThresholds(settings.gnssThresholds)
             rfSignalAnalyzer?.applyThresholds(settings.rfThresholds)
             ultrasonicDetector?.applyThresholds(settings.ultrasonicThresholds)
@@ -208,6 +216,7 @@ internal fun ScanningService.stopSettingsCollectors() {
     detectionSettingsJob?.cancel()
     detectionSettingsJob = null
     stopRuleSettingsCollector()
+    stopPlaceBaseline()
 }
 
 /**

@@ -86,6 +86,24 @@ sealed class TestScenario(
         protocols = setOf(DetectionProtocol.WIFI, DetectionProtocol.BLUETOOTH_LE)
     )
 
+    /** Camera smart glasses, non-Flock ALPR, enterprise camera and Sidewalk endpoint */
+    data object CameraGlassesAndAlpr : TestScenario(
+        id = "camera_glasses_alpr",
+        name = "Camera Glasses & Other ALPR",
+        description = "Simulates Ray-Ban Meta / Spectacles glasses, a Genetec ALPR, a Hikvision camera and a Sidewalk endpoint",
+        threatLevel = ThreatLevel.HIGH,
+        protocols = setOf(DetectionProtocol.WIFI, DetectionProtocol.BLUETOOTH_LE)
+    )
+
+    /** Vehicle tail seen through its tyre pressure sensor (Flipper Sub-GHz) */
+    data object TpmsVehicleTail : TestScenario(
+        id = "tpms_vehicle_tail",
+        name = "Vehicle Tail (TPMS)",
+        description = "Simulates a car whose tyre sensor ID keeps reappearing along a drive",
+        threatLevel = ThreatLevel.HIGH,
+        protocols = setOf(DetectionProtocol.RF)
+    )
+
     companion object {
         fun all(): List<TestScenario> = listOf(
             TrackerFollowing,
@@ -95,7 +113,9 @@ sealed class TestScenario(
             UltrasonicBeacon,
             HighThreatEnvironment,
             NormalEnvironment,
-            DroneSurveillance
+            DroneSurveillance,
+            CameraGlassesAndAlpr,
+            TpmsVehicleTail
         )
 
         fun fromId(id: String): TestScenario? = all().find { it.id == id }
@@ -110,7 +130,26 @@ data class TestScenarioData(
     val bleDevices: List<MockBleDevice> = emptyList(),
     val cellularState: MockCellularState? = null,
     val gnssState: MockGnssState? = null,
-    val audioBeacons: List<MockAudioBeacon> = emptyList()
+    val audioBeacons: List<MockAudioBeacon> = emptyList(),
+    val tpmsFrames: List<MockTpmsFrame> = emptyList()
+)
+
+/**
+ * One scripted tyre sensor frame as the Flipper would deliver it: decoder name plus the
+ * decoder's text, placed on a simulated drive.
+ *
+ * @property minutesIntoDrive when the frame is received, counted from the start of the drive
+ * @property metersAlongRoute how far the drive has got by then
+ * @property ownVehicle a sensor of the user's own car (marked "mine" in the scenario)
+ */
+data class MockTpmsFrame(
+    val protocolName: String,
+    val decoderText: String,
+    val frequencyHz: Long,
+    val rssi: Int,
+    val minutesIntoDrive: Int,
+    val metersAlongRoute: Int,
+    val ownVehicle: Boolean = false
 )
 
 /**

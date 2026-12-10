@@ -1,0 +1,33 @@
+<!-- card
+group: Components
+title: Chips
+description: ProtocolChip and StatusChip (display only) and Material FilterChip as used in FilterBottomSheet / QuickFiltersRow (interactive).
+height: 352
+-->
+<p class="ds-label">ProtocolChip(protocol)</p>
+<div class="row wrap">
+  <span class="chip proto-wifi">{{icon:wifi}}WiFi</span>
+  <span class="chip proto-ble">{{icon:bluetooth}}Bluetooth LE</span>
+  <span class="chip proto-cellular">{{icon:cell_tower}}Cellular</span>
+  <span class="chip proto-satellite">{{icon:satellite}}Satellite</span>
+  <span class="chip proto-gnss">{{icon:gps}}GNSS/GPS</span>
+  <span class="chip proto-audio">{{icon:hearing}}Audio/Ultrasonic</span>
+  <span class="chip proto-rf">{{icon:antenna}}RF Analysis</span>
+</div>
+<p class="ds-label">Filter chips - unselected, selected, disabled (min height 32dp inside a 48dp touch row)</p>
+<div class="row wrap">
+  <span class="fchip">Critical</span>
+  <span class="fchip selected">{{icon:check_circle}}High</span>
+  <span class="fchip selected">{{icon:check_circle}}Active only</span>
+  <span class="fchip">Last 24h</span>
+  <span class="fchip disabled">RF</span>
+</div>
+<p class="ds-label">Counts</p>
+<div class="row wrap">
+  <span class="pill-count">5 of 12 patterns</span>
+  <span class="pill-count">3 filters</span>
+</div>
+<div class="do-dont" style="margin-top:var(--fy-space-md)">
+  <div><h4>Do</h4><div class="t-body-small">Display chips: tinted container (colour at <code>opacity.tint</code> over surface) with the same colour as content. Interactive chips: Material FilterChip.</div></div>
+  <div class="dont"><h4>Don't</h4><div class="t-body-small">Make a display chip clickable, or define a private <code>*Chip</code> composable in a screen file.</div></div>
+</div>

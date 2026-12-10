@@ -106,6 +106,11 @@ typedef void (*SubGhzDetectionCallback)(
     const FlockSubGhzDetection* detection,
     void* context);
 
+typedef void (*SubGhzDecodedFrameCallback)(
+    const FlockSubGhzDetection* detection,
+    const char* decoded_text,
+    void* context);
+
 typedef void (*BleDetectionCallback)(
     const FlockBleDevice* device,
     void* context);
@@ -166,6 +171,7 @@ typedef struct {
     // Callbacks
     SubGhzDetectionCallback subghz_callback;
     SubGhzScanStatusCallback subghz_status_callback;  // Scanner status updates
+    SubGhzDecodedFrameCallback subghz_decoded_callback; // Decoder text of decoded frames (optional)
     BleDetectionCallback ble_callback;
     WifiDetectionCallback wifi_callback;
     WifiDeauthCallback wifi_deauth_callback;

@@ -1,0 +1,20 @@
+<!-- card
+group: Components
+title: Section header
+description: SectionHeader(title, icon, action) in ui/components/CommonComponents.kt. The one header for settings and list sections.
+height: 416
+-->
+<div class="stack">
+  <div class="section-header">Scanning</div>
+  <div class="section-header">{{icon:shield}}Security</div>
+  <div class="section-header">Detection patterns<span class="action"><span class="pill-count">5 of 12</span></span></div>
+  <div class="section-header">Thresholds<span class="action btn text" style="min-height:var(--fy-size-touch-target)">Reset</span></div>
+</div>
+<h3 class="ds-sub">Spec</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Type</td><td><code>labelMedium</code>, bold, uppercase</td></tr>
+  <tr><td>Colour</td><td><code>colorScheme.primary</code></td></tr>
+  <tr><td>Padding</td><td><code>spacing.sm</code> vertical; the screen supplies <code>spacing.lg</code> horizontal</td></tr>
+  <tr><td>Gap above</td><td><code>spacing.xl</code> between sections</td></tr>
+  <tr><td>Accessibility</td><td><code>semantics { heading() }</code></td></tr>
+</tbody></table>

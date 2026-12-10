@@ -366,6 +366,23 @@ class TestFlockSubGhzDetection:
         assert unpacked.protocol_name == original.protocol_name
 
 
+class TestFlockSubGhzDecoded:
+    """Tests for the decoded Sub-GHz frame message (0x41)."""
+
+    def test_parse_subghz_decoded(self):
+        text = "Schrader GG4\r\nId:0x1A2B3C4D\r\n"
+        payload = struct.pack('<IIbBB', 120, 433920000, -71, 0, len(text))
+        payload += b"Schrader GG4".ljust(16, b'\x00') + text.encode()
+        ts, freq, rssi, proto_id, name, decoded = FlockProtocol.parse_subghz_decoded(payload)
+        assert (ts, freq, rssi, proto_id) == (120, 433920000, -71, 0)
+        assert name == "Schrader GG4"
+        assert decoded == text
+
+    def test_parse_subghz_decoded_too_short(self):
+        with pytest.raises(ValueError):
+            FlockProtocol.parse_subghz_decoded(b'\x00' * 26)
+
+
 class TestFlockNfcDetection:
     """Tests for NFC detection structure encoding/decoding."""
 

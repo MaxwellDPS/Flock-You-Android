@@ -51,10 +51,14 @@ fun DetectionDetailSheet(
     relatedDetections: List<Detection> = emptyList(),
     onRelatedDetectionClick: (Detection) -> Unit = {},
     onSeeAllRelatedClick: (() -> Unit)? = null,
-    privilegeMode: PrivilegeMode? = null
+    privilegeMode: PrivilegeMode? = null,
+    // Open "Locate tracker" for this detection; null when it is not a locatable BLE tracker
+    onLocate: (() -> Unit)? = null
 ) {
     val threatColor = detection.threatLevel.toColor()
     val deviceInfo = DetectionPatterns.getDeviceTypeInfo(detection.deviceType)
+    // "Baseline at Home" / "New at Home" (place profiles), provided by the owning screen
+    val placeBaseline = com.flockyou.ui.components.LocalPlaceBaseline.current
     val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy HH:mm:ss", Locale.getDefault()) }
 
     // State for the Add Note dialog
@@ -146,6 +150,16 @@ fun DetectionDetailSheet(
                 )
             }
 
+            // Place profile: where this device stands at a saved place
+            if (placeBaseline != null && placeBaseline.tag != null) {
+                item {
+                    com.flockyou.ui.components.PlaceBaselineLine(
+                        assessment = placeBaseline,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
+            }
+
             // Detection Timeline
             item {
                 DetectionTimeline(
@@ -178,6 +192,22 @@ fun DetectionDetailSheet(
                     )
                 }
                 Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            // Drone Remote ID: identity, drone position/altitude/speed, operator position
+            com.flockyou.detection.remoteid.RemoteIdSnapshot.fromRawData(detection.rawData)?.let { remoteId ->
+                item {
+                    RemoteIdDetailSection(remoteId)
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+            }
+
+            // UWB note for tracker types with a UWB model (owner-side precision finding)
+            if (com.flockyou.detection.uwb.UwbCapability.trackerUwb(detection.deviceType) != null) {
+                item {
+                    TrackerUwbNote(detection.deviceType)
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
             }
 
             // Detection Reliability Note (feasibility-aware)
@@ -545,6 +575,9 @@ fun DetectionDetailSheet(
                                                 icon = createDetailMapMarkerDrawable(detection.threatLevel)
                                             }
                                             overlays.add(marker)
+                                            // Drone / operator position from Remote ID, if any
+                                            com.flockyou.detection.remoteid.RemoteIdSnapshot.fromRawData(detection.rawData)
+                                                ?.let { RemoteIdMapOverlays.add(this, it) }
                                         }
                                     },
                                     onRelease = { map -> map.onDetach() }
@@ -1198,6 +1231,19 @@ fun DetectionDetailSheet(
                     showSeeAll = onSeeAllRelatedClick != null
                 )
                 Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+
+        if (onLocate != null) {
+            Button(
+                onClick = onLocate,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Locate this tracker")
             }
         }
 

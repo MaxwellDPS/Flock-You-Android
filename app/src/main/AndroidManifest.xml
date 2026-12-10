@@ -34,6 +34,10 @@
     <!-- Vibration for alerts -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Camera for the manual Bug Sweep IR spotter only. Requested at runtime when the user
+         opens that tool; frames are analysed in memory and never stored or sent. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
     <!-- Audio recording for ultrasonic beacon detection -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
@@ -127,6 +131,13 @@
     <uses-permission android:name="android.permission.READ_CELL_BROADCASTS"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- WATCH APPOPS: Device Integrity names the app that is using the microphone or camera
+         (AppOpsManager.startWatchingActive). Without it (sideload) the monitor still reports
+         that a sensor is in use, just not by which app.
+         Protection level: signature|privileged -->
+    <uses-permission android:name="android.permission.WATCH_APPOPS"
+        tools:ignore="ProtectedPermissions" />
+
     <!-- INTERACT_ACROSS_USERS, MANAGE_USERS and PACKAGE_USAGE_STATS were requested here but
          never used by any code path; removed so the privapp allowlist is not wider than
          what the app exercises. -->
@@ -146,9 +157,22 @@
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
     <uses-feature android:name="android.hardware.wifi" android:required="true" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <!-- The CAMERA permission implies these features; the app must stay installable without them -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
 
     <!-- Android Auto is optional - app works without it -->
     <uses-feature android:name="android.hardware.type.automotive" android:required="false" />
+
+    <!-- Device Integrity monitoring-app audit: scoring every installed app on who installed
+         it, whether it hides its launcher icon and which permissions it was granted needs
+         the full package list (Android 11+ filters it otherwise). Used on the device only;
+         the list is never stored or sent anywhere. See integrity/StalkerwareAuditor.kt. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
 
     <!-- Package visibility for Orbot detection (required Android 11+) -->
     <queries>
@@ -308,6 +332,103 @@
                 <action android:name="com.flockyou.ACTION_QUICK_WIPE_CONFIRMED" />
             </intent-filter>
         </receiver>
+
+        <!-- ================================================================== -->
+        <!-- GLANCEABLE SURFACES: home-screen widget, status tiles, alert actions -->
+        <!-- ================================================================== -->
+        <!-- All in the :scanning process: the scanning state and the recent detections
+             live there (surface/SurfaceUpdater.kt), so nothing crosses the IPC boundary. -->
+
+        <!-- Home-screen widget, 4x2. Exported as every app widget provider must be; it
+             only reacts to the AppWidgetManager callbacks. -->
+        <receiver
+            android:name=".surface.StatusWidgetProvider"
+            android:exported="true"
+            android:label="Status"
+            android:process=":scanning">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_status_info" />
+        </receiver>
+
+        <!-- Home-screen widget, 2x1 -->
+        <receiver
+            android:name=".surface.CompactStatusWidgetProvider"
+            android:exported="true"
+            android:label="Status (compact)"
+            android:process=":scanning">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_status_compact_info" />
+        </receiver>
+
+        <!-- Widget stop button, refresh and wipe signals from the UI process -->
+        <receiver
+            android:name=".surface.SurfaceActionReceiver"
+            android:exported="false"
+            android:process=":scanning" />
+
+        <!-- Invisible trampoline that starts scanning for the widget button and the scan
+             tile (a location / microphone foreground service may only be started while
+             the app is visible) -->
+        <activity
+            android:name=".surface.ScanControlActivity"
+            android:exported="false"
+            android:theme="@style/Theme.FlockYou.Transparent"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="" />
+
+        <!-- Quick Settings tile: start / stop scanning -->
+        <service
+            android:name=".surface.ScanToggleTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_radar"
+            android:label="Scan"
+            android:process=":scanning"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <!-- Quick Settings tile: current threat level -->
+        <service
+            android:name=".surface.ThreatStatusTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_shield"
+            android:label="Status"
+            android:process=":scanning"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="false" />
+        </service>
+
+        <!-- "Mark reviewed" / "Mark false positive" buttons of detection alerts (phone
+             and bridged watch notifications) -->
+        <receiver
+            android:name=".service.DetectionAlertActionReceiver"
+            android:exported="false"
+            android:process=":scanning" />
 
         <!-- Flipper Alert Quick Action Receiver -->
         <receiver

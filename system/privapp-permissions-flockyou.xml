@@ -55,6 +55,9 @@
         <!-- Observe cell-broadcast (WEA/CMAS/ETWS) deliveries -->
         <permission name="android.permission.READ_CELL_BROADCASTS"/>
 
+        <!-- Device Integrity: name the app using the microphone / camera -->
+        <permission name="android.permission.WATCH_APPOPS"/>
+
         <!-- INTERACT_ACROSS_USERS, MANAGE_USERS and PACKAGE_USAGE_STATS used to be listed
              here. The manifest no longer requests them (no code used them). -->
 

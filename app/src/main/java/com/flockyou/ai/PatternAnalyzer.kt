@@ -671,6 +671,12 @@ private fun getComprehensiveDeviceInfoLegacy(deviceType: DeviceType): DeviceInfo
             surveillanceType = "Hidden Video Recording",
             legalFramework = "Generally illegal in private spaces without consent"
         )
+        DeviceType.SMART_GLASSES -> DeviceInfo(
+            description = "Camera smart glasses (Ray-Ban/Oakley Meta, Snap Spectacles, Vuzix). The wearer can photograph, film or livestream people nearby with little visible indication.",
+            category = "Wearable Recording",
+            surveillanceType = "Covert Photo/Video Recording",
+            legalFramework = "Recording consent and privacy laws vary by jurisdiction and venue"
+        )
 
         // Retail & Commercial Tracking
         DeviceType.BLUETOOTH_BEACON -> DeviceInfo(
@@ -831,6 +837,11 @@ private fun getComprehensiveDeviceInfoLegacy(deviceType: DeviceType): DeviceInfo
             description = "Possible mobile surveillance van detected. May contain advanced monitoring equipment including IMSI catchers, cameras, or listening devices.",
             category = "Mobile Surveillance",
             surveillanceType = "Multi-Modal Surveillance"
+        )
+        DeviceType.VEHICLE_TPMS -> DeviceInfo(
+            description = "Tyre pressure sensor of a nearby vehicle. Each sensor broadcasts a fixed ID; the same ID received at several places along your route means the same vehicle was near you each time.",
+            category = "Vehicle",
+            surveillanceType = "Physical Following"
         )
 
         // Misc Surveillance

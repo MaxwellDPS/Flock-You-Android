@@ -466,6 +466,16 @@ SDM detections=DEFINITIVE modem evidence"""
                 "Detected via disconnect frequency heuristic. Android cannot enter WiFi monitor mode - true deauth frame observation not possible."
             com.flockyou.data.model.DetectionMethod.WIFI_KARMA_ATTACK ->
                 "Inferred from probe response behavior. Cannot confirm true karma attack without monitor mode."
+            com.flockyou.data.model.DetectionMethod.WIFI_NETWORK_MITM,
+            com.flockyou.data.model.DetectionMethod.WIFI_GATEWAY_CHANGE ->
+                if (mode is PrivilegeMode.Sideload)
+                    "Based on the connection state Android reports. The gateway's hardware address (the direct sign of ARP spoofing) is not readable by a sideloaded app on Android 10+, so only address, DNS and validation changes are seen."
+                else
+                    "Based on the connection state Android reports, plus the gateway's hardware address where the build allows reading the neighbour table."
+            com.flockyou.data.model.DetectionMethod.WIFI_DNS_TAMPERING,
+            com.flockyou.data.model.DetectionMethod.WIFI_SECURITY_DOWNGRADE,
+            com.flockyou.data.model.DetectionMethod.WIFI_LINK_STATE_ANOMALY ->
+                "Observed passively from the connection state Android reports; no traffic is sent to test the network. DHCP renewals and router restarts can cause the same change."
             else -> {
                 if (mode is PrivilegeMode.Sideload)
                     "WiFi scanning is throttled to 4 scans per 2 minutes on sideloaded installs."

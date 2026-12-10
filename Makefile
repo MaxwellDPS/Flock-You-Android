@@ -4,7 +4,7 @@
 .PHONY: help build build-debug build-release clean test lint \
         sideload sideload-release install uninstall \
         system-debug system-release oem-debug oem-release \
-        logcat devices update-oui flipper-fap
+        logcat devices update-oui flipper-fap design-tokens design-check design-artifact
 
 # Default target
 .DEFAULT_GOAL := help
@@ -55,6 +55,9 @@ help:
 	@echo "  make clean            Clean build artifacts"
 	@echo "  make test             Run unit tests"
 	@echo "  make lint             Run lint checks"
+	@echo "  make design-tokens    Regenerate Kotlin/CSS/preview cards from design-system/tokens/tokens.json"
+	@echo "  make design-check     Fail if the design system has drifted from tokens.json"
+	@echo "  make design-artifact  Build the claude.ai Design System page files into build/design-system-artifact"
 	@echo "  make logcat           Show app logs (filtered)"
 	@echo "  make devices          List connected ADB devices"
 	@echo ""
@@ -132,6 +135,17 @@ lint:
 	$(GRADLE) lint
 
 check: lint test
+
+# Design system: regenerate / verify everything derived from design-system/tokens/tokens.json
+design-tokens:
+	python3 scripts/design_tokens.py
+
+design-check:
+	python3 scripts/design_tokens.py --check
+
+# File tree of the Design System page on claude.ai (see design-system/README.md, "Publishing to Claude")
+design-artifact:
+	python3 scripts/design_system_artifact.py --out build/design-system-artifact
 
 # ============================================================================
 # Cleanup

@@ -348,7 +348,8 @@ class DetectionBatcher @Inject constructor() {
 
             // Video Surveillance
             DeviceType.CCTV_CAMERA, DeviceType.PTZ_CAMERA, DeviceType.THERMAL_CAMERA,
-            DeviceType.NIGHT_VISION, DeviceType.HIDDEN_CAMERA -> "VIDEO_SURVEILLANCE"
+            DeviceType.NIGHT_VISION, DeviceType.HIDDEN_CAMERA,
+            DeviceType.SMART_GLASSES -> "VIDEO_SURVEILLANCE"
 
             // Retail Tracking
             DeviceType.BLUETOOTH_BEACON, DeviceType.RETAIL_TRACKER, DeviceType.CROWD_ANALYTICS -> "RETAIL_TRACKING"
@@ -383,7 +384,10 @@ class DetectionBatcher @Inject constructor() {
             DetectionMethod.WIFI_DEAUTH_ATTACK, DetectionMethod.WIFI_HIDDEN_CAMERA,
             DetectionMethod.WIFI_ROGUE_AP, DetectionMethod.WIFI_SIGNAL_ANOMALY,
             DetectionMethod.WIFI_FOLLOWING, DetectionMethod.WIFI_SURVEILLANCE_VAN,
-            DetectionMethod.WIFI_KARMA_ATTACK -> "WIFI"
+            DetectionMethod.WIFI_KARMA_ATTACK,
+            DetectionMethod.WIFI_NETWORK_MITM, DetectionMethod.WIFI_GATEWAY_CHANGE,
+            DetectionMethod.WIFI_DNS_TAMPERING, DetectionMethod.WIFI_SECURITY_DOWNGRADE,
+            DetectionMethod.WIFI_LINK_STATE_ANOMALY -> "WIFI"
 
             // Cellular Methods
             DetectionMethod.CELL_ENCRYPTION_DOWNGRADE, DetectionMethod.CELL_SUSPICIOUS_NETWORK,

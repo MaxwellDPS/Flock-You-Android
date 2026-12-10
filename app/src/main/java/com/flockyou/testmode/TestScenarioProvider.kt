@@ -1,6 +1,7 @@
 package com.flockyou.testmode
 
 import com.flockyou.data.model.DeviceType
+import com.flockyou.data.model.VendorBleSignatures
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.random.Random
@@ -54,6 +55,8 @@ class TestScenarioProvider @Inject constructor() {
             "high_threat_environment" -> createHighThreatEnvironmentData()
             "normal_environment" -> createNormalEnvironmentData()
             "drone_surveillance" -> createDroneSurveillanceData()
+            "camera_glasses_alpr" -> createCameraGlassesAlprData()
+            "tpms_vehicle_tail" -> createTpmsVehicleTailData()
             else -> TestScenarioData()
         }
     }
@@ -143,7 +146,7 @@ class TestScenarioProvider @Inject constructor() {
                 // Flock Safety ALPR camera
                 MockWifiNetwork(
                     ssid = "Flock-${generateHexString(6).uppercase()}",
-                    bssid = generateRandomMac("B4:A3:82"),  // Quectel OUI (used in Flock)
+                    bssid = generateRandomMac("B4:1E:52"),  // Flock Safety IEEE OUI (B4:A3:82 is Hikvision)
                     rssi = varyRssi(-55),
                     frequency = 2437,
                     capabilities = "[WPA2-PSK-CCMP][ESS]",
@@ -165,7 +168,7 @@ class TestScenarioProvider @Inject constructor() {
                 // Camera BLE beacon
                 MockBleDevice(
                     name = "CAM-${generateHexString(4).uppercase()}",
-                    macAddress = generateRandomMac("B4:A3:82"),
+                    macAddress = generateRandomMac("B4:1E:52"),
                     rssi = varyRssi(-60),
                     serviceUuids = emptyList(),
                     manufacturerId = null,
@@ -217,7 +220,7 @@ class TestScenarioProvider @Inject constructor() {
                 // Flock camera
                 MockWifiNetwork(
                     ssid = "Flock-${generateHexString(6).uppercase()}",
-                    bssid = generateRandomMac("B4:A3:82"),
+                    bssid = generateRandomMac("B4:1E:52"),
                     rssi = varyRssi(-50),
                     frequency = 2437,
                     capabilities = "[WPA2-PSK-CCMP][ESS]",
@@ -357,6 +360,108 @@ class TestScenarioProvider @Inject constructor() {
                     manufacturerData = null,
                     deviceType = DeviceType.DRONE
                 )
+            )
+        )
+    }
+
+    /**
+     * Camera smart glasses, a non-Flock ALPR, an enterprise camera and a Sidewalk endpoint.
+     * Identifiers are the real Bluetooth SIG / IEEE values the detectors match on
+     * (VendorBleSignatures.kt, DetectionPatternsVendorOuis.kt).
+     */
+    private fun createCameraGlassesAlprData(): TestScenarioData {
+        val metaService = VendorBleSignatures.fromShort(VendorBleSignatures.UUID16_META_TECHNOLOGIES).toString()
+        val amaService = VendorBleSignatures.fromShort(VendorBleSignatures.UUID16_AMAZON_AMA).toString()
+        return TestScenarioData(
+            wifiNetworks = listOf(
+                // Genetec AutoVu ALPR hotspot
+                MockWifiNetwork(
+                    ssid = "AutoVu-SharpV-${generateHexString(4)}",
+                    bssid = generateRandomMac("0C:BF:15"),  // Genetec Inc. IEEE OUI
+                    rssi = varyRssi(-62),
+                    frequency = 2437,
+                    capabilities = "[WPA2-PSK-CCMP][ESS]",
+                    deviceType = DeviceType.LICENSE_PLATE_READER
+                ),
+                // Hikvision camera in AP / setup mode (matched by OUI)
+                MockWifiNetwork(
+                    ssid = "",
+                    bssid = generateRandomMac("BC:AD:28"),  // Hangzhou Hikvision IEEE OUI
+                    rssi = varyRssi(-70),
+                    frequency = 2412,
+                    capabilities = "[WPA2-PSK-CCMP][ESS]",
+                    isHidden = true,
+                    deviceType = DeviceType.CCTV_CAMERA
+                )
+            ),
+            bleDevices = listOf(
+                // Ray-Ban Meta: Luxottica company ID + Meta service UUID, no name
+                MockBleDevice(
+                    name = null,
+                    macAddress = generateRandomMac(),
+                    rssi = varyRssi(-58),
+                    serviceUuids = listOf(metaService),
+                    manufacturerId = VendorBleSignatures.COMPANY_LUXOTTICA,
+                    manufacturerData = byteArrayOf(0x01, 0x00, Random.nextInt(256).toByte()),
+                    deviceType = DeviceType.SMART_GLASSES
+                ),
+                // Snap Spectacles by name
+                MockBleDevice(
+                    name = "Spectacles ${generateHexString(4)}",
+                    macAddress = generateRandomMac(),
+                    rssi = varyRssi(-66),
+                    serviceUuids = emptyList(),
+                    manufacturerId = VendorBleSignatures.COMPANY_SNAPCHAT,
+                    manufacturerData = byteArrayOf(0x00),
+                    deviceType = DeviceType.SMART_GLASSES
+                ),
+                // Amazon Sidewalk endpoint (sdk-sidewalk advertising layout, app ID 0x21)
+                MockBleDevice(
+                    name = null,
+                    macAddress = generateRandomMac(),
+                    rssi = varyRssi(-75),
+                    serviceUuids = listOf(amaService),
+                    manufacturerId = VendorBleSignatures.COMPANY_AMAZON,
+                    manufacturerData = byteArrayOf(0x21, 0x13, 0x80.toByte(), 0xA0.toByte(), 0x01, 0x02, 0x03, 0x04),
+                    deviceType = DeviceType.AMAZON_SIDEWALK
+                )
+            )
+        )
+    }
+
+    /**
+     * Creates mock data for the TPMS vehicle tail scenario: a 75 minute drive on which the
+     * user's own four sensors are heard throughout, several cars pass once, and one foreign
+     * sensor turns up at three places and then again after a 50 minute gap.
+     */
+    private fun createTpmsVehicleTailData(): TestScenarioData {
+        fun frame(id: String, minute: Int, meters: Int, rssi: Int, own: Boolean = false, bar: Double = 2.3) =
+            MockTpmsFrame(
+                protocolName = "Schrader GG4",
+                decoderText = "Schrader GG4\r\nId:0x$id\r\nTemp:24 C Bar:$bar",
+                frequencyHz = 433_920_000L,
+                rssi = rssi,
+                minutesIntoDrive = minute,
+                metersAlongRoute = meters,
+                ownVehicle = own
+            )
+
+        val own = listOf("0A11C0DE", "0A11C0DF", "0A11C0E0", "0A11C0E1")
+        val tail = "5E7A11C3"
+        return TestScenarioData(
+            tpmsFrames = listOf(
+                frame(own[0], 0, 0, -48, own = true),
+                frame(own[1], 1, 300, -50, own = true),
+                frame(tail, 2, 900, -74, bar = 2.6),
+                frame("71C4D210", 4, 2_000, -80),              // passing car
+                frame(own[2], 6, 3_500, -49, own = true),
+                frame(tail, 9, 5_000, -77, bar = 2.6),
+                frame("2B90F3A7", 11, 6_500, -83),             // passing car
+                frame(own[3], 13, 8_000, -51, own = true),
+                frame(tail, 17, 10_500, -72, bar = 2.6),       // third place: following
+                frame("9D03E5B8", 20, 12_000, -85),            // passing car
+                frame(own[0], 60, 13_000, -48, own = true),
+                frame(tail, 72, 16_000, -70, bar = 2.6)        // again after 55 minutes apart
             )
         )
     }

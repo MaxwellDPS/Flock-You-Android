@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.flockyou.ui.theme.FlockTheme
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -30,7 +31,8 @@ fun SettingsItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .heightIn(min = FlockTheme.sizes.rowMinHeight)
+                .padding(FlockTheme.spacing.lg),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -38,7 +40,7 @@ fun SettingsItem(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary
             )
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(FlockTheme.spacing.lg))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,

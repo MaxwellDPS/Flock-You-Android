@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -150,13 +151,13 @@ internal fun SatelliteApiSupportCard(
                                 .size(8.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (available) Color(0xFF4CAF50) else Color(0xFF9E9E9E)
+                                    if (available) FlockTheme.colors.statusActive else FlockTheme.colors.statusInactive
                                 )
                         )
                         Text(
                             text = if (available) "Available" else "N/A",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (available) Color(0xFF4CAF50) else Color(0xFF9E9E9E)
+                            color = if (available) FlockTheme.colors.statusActive else FlockTheme.colors.statusInactive
                         )
                     }
                 }
@@ -166,14 +167,14 @@ internal fun SatelliteApiSupportCard(
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Color(0xFFFFC107).copy(alpha = 0.1f),
+                    color = FlockTheme.colors.statusDisabled.copy(alpha = 0.1f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "Start scanning to collect satellite data",
                         modifier = Modifier.padding(8.dp),
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFFFC107)
+                        color = FlockTheme.colors.statusDisabled
                     )
                 }
             }
@@ -207,12 +208,12 @@ private fun ApiSupportRow(
                 imageVector = if (supported) Icons.Default.CheckCircle else Icons.Default.Cancel,
                 contentDescription = null,
                 modifier = Modifier.size(14.dp),
-                tint = if (supported) Color(0xFF4CAF50) else Color(0xFF9E9E9E)
+                tint = if (supported) FlockTheme.colors.statusActive else FlockTheme.colors.statusInactive
             )
             Text(
                 text = value,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (supported) Color(0xFF4CAF50) else Color(0xFF9E9E9E)
+                color = if (supported) FlockTheme.colors.statusActive else FlockTheme.colors.statusInactive
             )
         }
     }

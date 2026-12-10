@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -105,9 +106,9 @@ internal fun CellularStatusContent(
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = when (cellularStatus) {
-                                is com.flockyou.service.SubsystemStatus.Active -> Color(0xFF4CAF50)
-                                is com.flockyou.service.SubsystemStatus.PermissionDenied -> Color(0xFFF44336)
-                                else -> Color(0xFF9E9E9E)
+                                is com.flockyou.service.SubsystemStatus.Active -> FlockTheme.colors.statusActive
+                                is com.flockyou.service.SubsystemStatus.PermissionDenied -> FlockTheme.colors.statusError
+                                else -> FlockTheme.colors.statusInactive
                             }
                         ) {
                             Text(
@@ -159,11 +160,11 @@ internal fun CellularStatusContent(
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = when (cellStatus.networkGeneration) {
-                                    "5G" -> Color(0xFF2196F3)
-                                    "4G" -> Color(0xFF4CAF50)
-                                    "3G" -> Color(0xFFFFC107)
-                                    "2G" -> Color(0xFFF44336)
-                                    else -> Color(0xFF9E9E9E)
+                                    "5G" -> FlockTheme.colors.network5G
+                                    "4G" -> FlockTheme.colors.network4G
+                                    "3G" -> FlockTheme.colors.network3G
+                                    "2G" -> FlockTheme.colors.network2G
+                                    else -> FlockTheme.colors.statusInactive
                                 }
                             ) {
                                 Text(
@@ -435,12 +436,7 @@ private fun AnomalyCard(
     anomaly: CellularMonitor.CellularAnomaly,
     dateFormat: SimpleDateFormat
 ) {
-    val severityColor = when (anomaly.severity) {
-        com.flockyou.data.model.ThreatLevel.CRITICAL -> Color(0xFFD32F2F)
-        com.flockyou.data.model.ThreatLevel.HIGH -> Color(0xFFF57C00)
-        com.flockyou.data.model.ThreatLevel.MEDIUM -> Color(0xFFFBC02D)
-        else -> Color(0xFF9E9E9E)
-    }
+    val severityColor = FlockTheme.colors.threat(anomaly.severity).accent
     
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -535,11 +531,11 @@ private fun SeenCellTowerCard(
                     Surface(
                         shape = RoundedCornerShape(4.dp),
                         color = when (tower.networkGeneration) {
-                            "5G" -> Color(0xFF2196F3)
-                            "4G" -> Color(0xFF4CAF50)
-                            "3G" -> Color(0xFFFFC107)
-                            "2G" -> Color(0xFFF44336)
-                            else -> Color(0xFF9E9E9E)
+                            "5G" -> FlockTheme.colors.network5G
+                            "4G" -> FlockTheme.colors.network4G
+                            "3G" -> FlockTheme.colors.network3G
+                            "2G" -> FlockTheme.colors.network2G
+                            else -> FlockTheme.colors.statusInactive
                         }
                     ) {
                         Text(

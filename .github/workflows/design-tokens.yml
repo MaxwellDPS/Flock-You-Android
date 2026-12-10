@@ -1,0 +1,44 @@
+name: Design tokens
+
+# Fails when the design-system library, the Compose token constants or the Android colour resources have
+# drifted from design-system/tokens/tokens.json, or when a WCAG contrast pair no longer holds.
+# Fix locally with: python3 scripts/design_tokens.py
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'design-system/**'
+      - 'scripts/design_tokens.py'
+      - 'scripts/design_system_artifact.py'
+      - 'app/src/main/java/com/flockyou/ui/theme/**'
+      - 'app/src/main/res/values/colors.xml'
+      - 'app/src/main/res/values/design_tokens_colors.xml'
+      - '.github/workflows/design-tokens.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'design-system/**'
+      - 'scripts/design_tokens.py'
+      - 'scripts/design_system_artifact.py'
+      - 'app/src/main/java/com/flockyou/ui/theme/**'
+      - 'app/src/main/res/values/colors.xml'
+      - 'app/src/main/res/values/design_tokens_colors.xml'
+      - '.github/workflows/design-tokens.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Tokens in sync
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Check generated files and contrast
+        run: python3 scripts/design_tokens.py --check
+      - name: Build and validate the Design System page files (nothing is published)
+        run: python3 scripts/design_system_artifact.py --out "$RUNNER_TEMP/design-system-artifact"

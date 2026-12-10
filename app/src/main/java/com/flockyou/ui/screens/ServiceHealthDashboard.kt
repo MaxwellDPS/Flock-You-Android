@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -159,8 +160,8 @@ private fun SystemHealthScoreCard(
     val scoreable = isScanning && hasHealthData && totalDetectors > 0
     val scoreColor = when {
         !scoreable -> MaterialTheme.colorScheme.outline
-        healthPercentage >= 0.8f -> Color(0xFF4CAF50)
-        healthPercentage >= 0.5f -> Color(0xFFFFC107)
+        healthPercentage >= 0.8f -> FlockTheme.colors.statusActive
+        healthPercentage >= 0.5f -> FlockTheme.colors.statusDisabled
         else -> MaterialTheme.colorScheme.error
     }
 
@@ -273,12 +274,12 @@ private fun QuickActionsRow(
                     Icon(
                         Icons.Default.Warning,
                         contentDescription = null,
-                        tint = Color(0xFFFFC107),
+                        tint = FlockTheme.colors.statusDisabled,
                         modifier = Modifier.size(18.dp)
                     )
                 },
                 colors = AssistChipDefaults.assistChipColors(
-                    containerColor = Color(0xFFFFC107).copy(alpha = 0.2f)
+                    containerColor = FlockTheme.colors.statusDisabled.copy(alpha = 0.2f)
                 )
             )
         }
@@ -291,12 +292,12 @@ private fun QuickActionsRow(
                     Icon(
                         Icons.Default.CheckCircle,
                         contentDescription = null,
-                        tint = Color(0xFF4CAF50),
+                        tint = FlockTheme.colors.statusActive,
                         modifier = Modifier.size(18.dp)
                     )
                 },
                 colors = AssistChipDefaults.assistChipColors(
-                    containerColor = Color(0xFF4CAF50).copy(alpha = 0.2f)
+                    containerColor = FlockTheme.colors.statusActive.copy(alpha = 0.2f)
                 )
             )
         }
@@ -408,13 +409,13 @@ private fun IpcDebugContent(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(if (isBound) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error)
+                        .background(if (isBound) FlockTheme.colors.statusActive else MaterialTheme.colorScheme.error)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = if (isBound) "Connected" else "Disconnected",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isBound) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error
+                    color = if (isBound) FlockTheme.colors.statusActive else MaterialTheme.colorScheme.error
                 )
             }
         }
@@ -439,7 +440,7 @@ private fun IpcDebugContent(
             Text(
                 text = if (isScanning) "Yes" else "No",
                 style = MaterialTheme.typography.bodySmall,
-                color = if (isScanning) Color(0xFF4CAF50) else MaterialTheme.colorScheme.outline
+                color = if (isScanning) FlockTheme.colors.statusActive else MaterialTheme.colorScheme.outline
             )
         }
     }
@@ -488,7 +489,7 @@ private fun SubsystemRow(
         Row(verticalAlignment = Alignment.CenterVertically) {
             val (statusText, statusColor) = when (status) {
                 com.flockyou.service.SubsystemStatus.Idle -> "Idle" to MaterialTheme.colorScheme.outline
-                com.flockyou.service.SubsystemStatus.Active -> "Active" to Color(0xFF4CAF50)
+                com.flockyou.service.SubsystemStatus.Active -> "Active" to FlockTheme.colors.statusActive
                 com.flockyou.service.SubsystemStatus.Disabled -> "Disabled" to MaterialTheme.colorScheme.outline
                 is com.flockyou.service.SubsystemStatus.Error -> "Error" to MaterialTheme.colorScheme.error
                 is com.flockyou.service.SubsystemStatus.PermissionDenied -> "No Permission" to MaterialTheme.colorScheme.error
@@ -549,13 +550,13 @@ private fun DeviceCountRow(
             Spacer(modifier = Modifier.width(8.dp))
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = if (activeCount > 0) Color(0xFF4CAF50).copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant
+                color = if (activeCount > 0) FlockTheme.colors.statusActive.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant
             ) {
                 Text(
                     text = "$activeCount active",
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (activeCount > 0) Color(0xFF4CAF50) else MaterialTheme.colorScheme.outline
+                    color = if (activeCount > 0) FlockTheme.colors.statusActive else MaterialTheme.colorScheme.outline
                 )
             }
         }

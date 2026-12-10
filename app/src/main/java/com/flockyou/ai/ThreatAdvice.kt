@@ -74,6 +74,7 @@ internal object ThreatAdvice {
         DeviceType.AXON_POLICE_TECH,
         DeviceType.BODY_CAMERA,
         DeviceType.HIDDEN_CAMERA,
+        DeviceType.SMART_GLASSES,
         DeviceType.HIDDEN_TRANSMITTER,
         DeviceType.DRONE,
         DeviceType.RING_DOORBELL,
@@ -141,6 +142,9 @@ internal object ThreatAdvice {
         DeviceType.TRAFFIC_SENSOR,
         DeviceType.PALANTIR_DEVICE -> Category.AWARENESS
 
+        // A vehicle near the user, not a device on the user: "search your belongings" does
+        // not apply, so it gets the threat-level wording (its own steps are in DeviceTypeInfo)
+        DeviceType.VEHICLE_TPMS,
         DeviceType.UNKNOWN_SURVEILLANCE -> Category.UNCLASSIFIED
     }
 

@@ -652,6 +652,8 @@ class UltrasonicDetector(
                     bufferSize
                 )
                 synchronized(audioRecordLock) { audioRecord = recorder }
+                // Device Integrity's microphone monitor must not report our own recording
+                com.flockyou.integrity.OwnAudioSessions.add(recorder.audioSessionId)
 
                 if (recorder.state != AudioRecord.STATE_INITIALIZED) {
                     Log.e(TAG, "AudioRecord failed to initialize")
@@ -690,6 +692,13 @@ class UltrasonicDetector(
                                 sampleRate = SAMPLE_RATE,
                                 lowHz = analysisBand.lowHz,
                                 highHz = analysisBand.highHz
+                            )
+                        }
+
+                        // Scan capture tap: throttled spectrum peaks (no audio), only while recording
+                        com.flockyou.capture.CaptureTaps.recorder?.record { t ->
+                            com.flockyou.capture.CaptureSummaries.ultrasonic(
+                                t, spectrum.medianDb, spectrum.peaks.map { it.peakFrequencyHz to it.amplitudeDb }
                             )
                         }
 

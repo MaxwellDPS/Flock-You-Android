@@ -154,6 +154,8 @@ internal fun ScanningService.handleNukeInitiated() {
     isDatabaseAvailable.value = false
     // In-memory WiFi/RF anomaly lists are not in the database (ServiceDataPurge.kt)
     try { clearWifiRfAnomalies() } catch (e: Exception) { Log.e(TAG, "Failed to clear anomaly lists", e) }
+    // Widget / tiles: forget the recent detections and blank the widget
+    try { com.flockyou.surface.SurfaceUpdater.wipe(applicationContext) } catch (e: Exception) { Log.e(TAG, "Failed to clear surfaces", e) }
 
     serviceScope.launch {
         try {
@@ -289,13 +291,19 @@ internal fun ScanningService.updateForegroundServiceType(includeMicrophone: Bool
 /** Single entry point for every location fix the service receives. */
 internal fun ScanningService.onLocationUpdated(location: Location) {
     currentLocation = location
+    // Scan capture tap (dropped or coarsened by the recorder according to the capture options)
+    com.flockyou.capture.CaptureTaps.recorder?.let { recorder -> captureLocation(recorder, location) }
     // Learned-signature detections carry the location like every other detection
     learnedSignatureHandler.updateLocation(location.latitude, location.longitude)
     locationStatus.value = SubsystemStatus.Active
+    // Place profiles: presence at a saved place (PlaceBaselineHooks.kt)
+    notifyPlaceBaselineLocation(location)
     try {
         // Geofence nuke trigger: this is the only place the app receives location updates
         geofenceWatcher.checkLocation(location)
     } catch (e: Exception) {
         Log.e(TAG, "Geofence check failed", e)
     }
+    // "Known ALPR ahead" from the imported camera dataset (KnownCameraHooks.kt)
+    checkKnownCameraProximity(location)
 }

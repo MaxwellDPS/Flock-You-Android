@@ -126,14 +126,24 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     WIFI_FOLLOWING("Following Network", "Network appearing at multiple locations you visit"),
     WIFI_SURVEILLANCE_VAN("Surveillance Van", "Mobile hotspot matching surveillance patterns"),
     WIFI_KARMA_ATTACK("Karma Attack", "AP responding to all probe requests"),
+    // Joined-network (network-layer) methods, see service/JoinedNetworkMonitor.kt
+    WIFI_NETWORK_MITM("Network Interception", "Several independent changes on the joined network that match traffic interception"),
+    WIFI_GATEWAY_CHANGE("Gateway Change", "Default gateway address or hardware address changed on the joined network"),
+    WIFI_DNS_TAMPERING("DNS Change", "DNS servers or encrypted-DNS state changed on the joined network"),
+    WIFI_SECURITY_DOWNGRADE("WiFi Security Downgrade", "Joined network name reappeared with weaker or no encryption"),
+    WIFI_LINK_STATE_ANOMALY("Connectivity State Anomaly", "Captive portal, validation loss or proxy appeared on an established connection"),
     // RF signal analysis methods
     RF_JAMMER("RF Jammer", "Sudden drop in all wireless signals indicating jamming"),
     RF_DRONE("Drone Detected", "Drone WiFi signal detected nearby"),
+    DRONE_REMOTE_ID("Drone Remote ID", "Drone identified by its ASTM F3411 Remote ID broadcast (Bluetooth / WiFi)"),
     RF_SURVEILLANCE_AREA("Surveillance Area", "High concentration of surveillance cameras"),
+    KNOWN_CAMERA_LOCATION("Known Camera Location", "Location listed in a camera dataset the user imported"),
     RF_SPECTRUM_ANOMALY("Spectrum Anomaly", "Unusual RF spectrum activity"),
     RF_UNUSUAL_ACTIVITY("Unusual RF Activity", "Abnormal wireless activity patterns"),
     RF_INTERFERENCE("RF Interference", "Significant change in RF environment"),
     RF_HIDDEN_TRANSMITTER("Hidden Transmitter", "Possible covert RF transmission detected"),
+    RF_TPMS_FOLLOWING("Vehicle Following (TPMS)", "Same tyre pressure sensor ID seen at several places along your route"),
+    RF_TPMS_SIGHTING("Tyre Sensor Sighting", "Tyre pressure sensor of a nearby vehicle received"),
     // Ultrasonic detection methods
     ULTRASONIC_TRACKING_BEACON("Tracking Beacon", "Ultrasonic beacon for cross-device tracking"),
     ULTRASONIC_AD_BEACON("Ad Beacon", "Advertising/TV tracking ultrasonic signal"),
@@ -182,7 +192,10 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     // Law enforcement detection methods
     ACOUSTIC_SENSOR("Acoustic Sensor", "ShotSpotter or similar acoustic gunshot sensor"),
     FORENSIC_DEVICE("Forensic Device", "Mobile forensics device detected"),
-    SURVEILLANCE_SYSTEM("Surveillance System", "General surveillance system detected")
+    SURVEILLANCE_SYSTEM("Surveillance System", "General surveillance system detected"),
+    // Manual bug sweep findings (saved by the user from the Bug Sweep tool)
+    MANUAL_MAGNETIC_SWEEP("Magnetic Sweep Finding", "Magnetic anomaly the user saved during a manual magnetometer sweep"),
+    MANUAL_IR_SWEEP("IR Sweep Finding", "Infrared light source the user saved during a manual camera sweep")
 }
 
 enum class DeviceType(val displayName: String, val emoji: String) {
@@ -202,6 +215,7 @@ enum class DeviceType(val displayName: String, val emoji: String) {
     // WiFi threat device types
     ROGUE_AP("Rogue Access Point", "🏴"),
     HIDDEN_CAMERA("Hidden Camera", "📹"),
+    SMART_GLASSES("Camera Smart Glasses", "🕶️"),
     SURVEILLANCE_VAN("Surveillance Van", "🚙"),
     TRACKING_DEVICE("Tracking Device", "📍"),
     // RF device types
@@ -211,6 +225,7 @@ enum class DeviceType(val displayName: String, val emoji: String) {
     RF_INTERFERENCE("RF Interference", "⚡"),
     RF_ANOMALY("RF Anomaly", "📊"),
     HIDDEN_TRANSMITTER("Hidden Transmitter", "📻"),
+    VEHICLE_TPMS("Vehicle Tyre Sensor (TPMS)", "🚗"),
     // Audio device types
     ULTRASONIC_BEACON("Ultrasonic Beacon", "🔊"),
     // Satellite device types
@@ -315,6 +330,8 @@ enum class DetectionSource(val displayName: String) {
     GNSS("GNSS/Satellite"),
     AUDIO("Audio Analysis"),
     SHANNON_SDM("Shannon Modem SDM"),
+    MANUAL_SWEEP("Manual Bug Sweep"),
+    CAMERA_DATASET("Imported Camera Dataset"),
     UNKNOWN("Unknown Source")
 }
 

@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -38,7 +39,8 @@ import java.util.*
 @Composable
 fun NearbyDevicesScreen(
     viewModel: MainViewModel = hiltViewModel(),
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onLocateTracker: (com.flockyou.locate.LocateTarget) -> Unit = {}
 ) {
     // Collect UI state from ViewModel (data comes via IPC from service process)
     val uiState by viewModel.uiState.collectAsState()
@@ -280,7 +282,16 @@ fun NearbyDevicesScreen(
                                     items = devices.sortedByDescending { it.lastSeen },
                                     key = { it.id }
                                 ) { device ->
-                                    SeenDeviceCard(device = device, isBle = page == 0)
+                                    val locateTarget = if (page == 0) {
+                                        remember(device.id, device.manufacturerData, device.serviceUuids, device.name) {
+                                            com.flockyou.locate.TrackerLocate.targetFor(device)
+                                        }
+                                    } else null
+                                    SeenDeviceCard(
+                                        device = device,
+                                        isBle = page == 0,
+                                        onLocate = locateTarget?.let { target -> { onLocateTracker(target) } }
+                                    )
                                 }
 
                                 item {
@@ -350,12 +361,9 @@ private fun UltrasonicStatusContent(
     ) {
         // Main status card
         item {
-            val threatColor = when (ultrasonicStatus?.threatLevel) {
-                com.flockyou.data.model.ThreatLevel.CRITICAL -> Color(0xFFD32F2F)
-                com.flockyou.data.model.ThreatLevel.HIGH -> Color(0xFFF44336)
-                com.flockyou.data.model.ThreatLevel.MEDIUM -> Color(0xFFFF9800)
-                com.flockyou.data.model.ThreatLevel.LOW -> Color(0xFFFFC107)
-                else -> Color(0xFF4CAF50)
+            val threatColor = when (val level = ultrasonicStatus?.threatLevel) {
+                null, com.flockyou.data.model.ThreatLevel.INFO -> FlockTheme.colors.statusActive
+                else -> FlockTheme.colors.threat(level).accent
             }
 
             Card(
@@ -396,9 +404,9 @@ private fun UltrasonicStatusContent(
                                         .clip(CircleShape)
                                         .background(
                                             when {
-                                                isActive -> Color(0xFF4CAF50)
-                                                isScanning -> Color(0xFFFFC107)
-                                                else -> Color(0xFF9E9E9E)
+                                                isActive -> FlockTheme.colors.statusActive
+                                                isScanning -> FlockTheme.colors.statusDisabled
+                                                else -> FlockTheme.colors.statusInactive
                                             }
                                         )
                                 )
@@ -617,10 +625,10 @@ private fun UltrasonicBeaconCard(
 ) {
     val sourceColor = when {
         beacon.possibleSource.contains("SilverPush") || beacon.possibleSource.contains("Alphonso") ->
-            Color(0xFFF44336)
-        beacon.possibleSource.contains("Retail") -> Color(0xFFFF9800)
+            FlockTheme.colors.statusError
+        beacon.possibleSource.contains("Retail") -> FlockTheme.colors.statusWarning
         beacon.possibleSource.contains("Cross-Device") -> Color(0xFFE91E63)
-        else -> Color(0xFFFFC107)
+        else -> FlockTheme.colors.statusDisabled
     }
 
     Card(
@@ -697,13 +705,7 @@ private fun UltrasonicAnomalyCard(
     anomaly: UltrasonicAnomaly,
     dateFormat: SimpleDateFormat
 ) {
-    val severityColor = when (anomaly.severity) {
-        com.flockyou.data.model.ThreatLevel.CRITICAL -> Color(0xFFD32F2F)
-        com.flockyou.data.model.ThreatLevel.HIGH -> Color(0xFFF44336)
-        com.flockyou.data.model.ThreatLevel.MEDIUM -> Color(0xFFFF9800)
-        com.flockyou.data.model.ThreatLevel.LOW -> Color(0xFFFFC107)
-        com.flockyou.data.model.ThreatLevel.INFO -> Color(0xFF2196F3)
-    }
+    val severityColor = FlockTheme.colors.threat(anomaly.severity).accent
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -796,12 +798,12 @@ private fun GnssStatusContent(
         // Main GNSS status card
         item {
             val riskColor = when (spoofingRisk) {
-                SpoofingRiskLevel.NONE -> Color(0xFF4CAF50)
+                SpoofingRiskLevel.NONE -> FlockTheme.colors.statusActive
                 SpoofingRiskLevel.LOW -> Color(0xFF8BC34A)
-                SpoofingRiskLevel.MEDIUM -> Color(0xFFFF9800)
-                SpoofingRiskLevel.HIGH -> Color(0xFFF44336)
-                SpoofingRiskLevel.CRITICAL -> Color(0xFFD32F2F)
-                SpoofingRiskLevel.UNKNOWN -> Color(0xFF9E9E9E)
+                SpoofingRiskLevel.MEDIUM -> FlockTheme.colors.statusWarning
+                SpoofingRiskLevel.HIGH -> FlockTheme.colors.statusError
+                SpoofingRiskLevel.CRITICAL -> FlockTheme.colors.statusError
+                SpoofingRiskLevel.UNKNOWN -> FlockTheme.colors.statusInactive
             }
 
             Card(
@@ -842,9 +844,9 @@ private fun GnssStatusContent(
                                         .clip(CircleShape)
                                         .background(
                                             when {
-                                                hasFix -> Color(0xFF4CAF50)
-                                                isScanning -> Color(0xFFFFC107)
-                                                else -> Color(0xFF9E9E9E)
+                                                hasFix -> FlockTheme.colors.statusActive
+                                                isScanning -> FlockTheme.colors.statusDisabled
+                                                else -> FlockTheme.colors.statusInactive
                                             }
                                         )
                                 )
@@ -886,13 +888,13 @@ private fun GnssStatusContent(
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFFD32F2F).copy(alpha = 0.2f)
+                                    color = FlockTheme.colors.statusError.copy(alpha = 0.2f)
                                 ) {
                                     Text(
                                         text = "JAMMING",
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFFD32F2F),
+                                        color = FlockTheme.colors.statusError,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
@@ -1108,8 +1110,8 @@ private fun SatelliteStatusContent(
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(
                                     when {
-                                        satelliteState?.isConnected == true -> Color(0xFF4CAF50)
-                                        isScanning -> Color(0xFFFFC107)
+                                        satelliteState?.isConnected == true -> FlockTheme.colors.statusActive
+                                        isScanning -> FlockTheme.colors.statusDisabled
                                         else -> Color.Gray
                                     }
                                 )

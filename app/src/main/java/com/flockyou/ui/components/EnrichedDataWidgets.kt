@@ -1,5 +1,6 @@
 package com.flockyou.ui.components
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -108,6 +109,7 @@ fun EnrichedDataSection(
                         is EnrichedDetectorData.RfEnvironment -> RfEnvironmentWidget(enrichedData)
                         is EnrichedDetectorData.WifiSsidMatch -> WifiSsidWidget(enrichedData)
                         is EnrichedDetectorData.Shannon -> ShannonWidget(enrichedData)
+                        is EnrichedDetectorData.TpmsFollowing -> TpmsFollowingWidget(enrichedData)
                     }
                 }
             }
@@ -127,9 +129,9 @@ private fun CellularWidget(data: EnrichedDetectorData.Cellular) {
             label = "IMSI Catcher Score",
             value = "${analysis.imsiCatcherScore}/100",
             color = when {
-                analysis.imsiCatcherScore >= 70 -> Color(0xFFE53935)
-                analysis.imsiCatcherScore >= 40 -> Color(0xFFFFA726)
-                else -> Color(0xFF66BB6A)
+                analysis.imsiCatcherScore >= 70 -> FlockTheme.colors.statusError
+                analysis.imsiCatcherScore >= 40 -> FlockTheme.colors.statusWarning
+                else -> FlockTheme.colors.statusActive
             }
         )
 
@@ -139,7 +141,7 @@ private fun CellularWidget(data: EnrichedDetectorData.Cellular) {
                 icon = Icons.Default.Lock,
                 label = "Encryption Chain",
                 value = analysis.encryptionDowngradeChain.joinToString(" -> "),
-                color = if (analysis.encryptionDowngraded) Color(0xFFE53935) else Color(0xFF66BB6A)
+                color = if (analysis.encryptionDowngraded) FlockTheme.colors.statusError else FlockTheme.colors.statusActive
             )
         }
 
@@ -149,9 +151,9 @@ private fun CellularWidget(data: EnrichedDetectorData.Cellular) {
             label = "Cell Trust",
             value = "${analysis.cellTrustScore}/100 (seen ${analysis.cellSeenCount}x)",
             color = when {
-                analysis.cellTrustScore >= 70 -> Color(0xFF66BB6A)
-                analysis.cellTrustScore >= 40 -> Color(0xFFFFA726)
-                else -> Color(0xFFE53935)
+                analysis.cellTrustScore >= 70 -> FlockTheme.colors.statusActive
+                analysis.cellTrustScore >= 40 -> FlockTheme.colors.statusWarning
+                else -> FlockTheme.colors.statusError
             }
         )
 
@@ -199,7 +201,7 @@ private fun GnssWidget(data: EnrichedDetectorData.Gnss) {
             icon = Icons.Default.BarChart,
             label = "C/N0",
             value = "%.1f dB-Hz (var: %.2f)".format(analysis.currentCn0Mean, analysis.cn0Variance),
-            color = if (analysis.cn0TooUniform) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (analysis.cn0TooUniform) FlockTheme.colors.statusError else MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         // Constellation health
@@ -245,9 +247,9 @@ private fun BleWidget(data: EnrichedDetectorData.Ble) {
                 label = "Tracker Suspicion",
                 value = "${analysis.suspicionScore}/100",
                 color = when {
-                    analysis.suspicionScore >= 70 -> Color(0xFFE53935)
-                    analysis.suspicionScore >= 40 -> Color(0xFFFFA726)
-                    else -> Color(0xFF66BB6A)
+                    analysis.suspicionScore >= 70 -> FlockTheme.colors.statusError
+                    analysis.suspicionScore >= 40 -> FlockTheme.colors.statusWarning
+                    else -> FlockTheme.colors.statusActive
                 }
             )
 
@@ -256,7 +258,7 @@ private fun BleWidget(data: EnrichedDetectorData.Ble) {
                 icon = Icons.Default.LocationOn,
                 label = "Sightings",
                 value = "${analysis.trackerSightingCount} sightings across ${analysis.distinctLocationCount} locations",
-                color = if (analysis.isFollowingUser) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (analysis.isFollowingUser) FlockTheme.colors.statusError else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
@@ -275,7 +277,7 @@ private fun BleWidget(data: EnrichedDetectorData.Ble) {
                 icon = Icons.Default.Warning,
                 label = "BLE Spam",
                 value = "${analysis.spamType ?: "Unknown"} (${analysis.spamEventsPerSecond}/s)",
-                color = Color(0xFFFFA726)
+                color = FlockTheme.colors.statusWarning
             )
         }
 
@@ -318,7 +320,7 @@ private fun UltrasonicWidget(data: EnrichedDetectorData.Ultrasonic) {
             icon = Icons.Default.Schedule,
             label = "Persistence",
             value = "${analysis.totalDetectionCount} detections at ${analysis.locationsDetected} locations",
-            color = if (analysis.followingUser) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (analysis.followingUser) FlockTheme.colors.statusError else MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         // Risk indicators
@@ -358,7 +360,7 @@ private fun WifiFollowingWidget(data: EnrichedDetectorData.WifiFollowing) {
             icon = Icons.Default.DirectionsWalk,
             label = "Movement",
             value = "$movement | Path correlation: ${(analysis.pathCorrelation * 100).toInt()}%",
-            color = if (analysis.possibleFootSurveillance) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (analysis.possibleFootSurveillance) FlockTheme.colors.statusError else MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         // Signal
@@ -408,9 +410,9 @@ private fun RfEnvironmentWidget(data: EnrichedDetectorData.RfEnvironment) {
             label = "RF Threat Score",
             value = "${data.rfThreatScore}/100",
             color = when {
-                data.rfThreatScore >= 70 -> Color(0xFFE53935)
-                data.rfThreatScore >= 40 -> Color(0xFFFFA726)
-                else -> Color(0xFF66BB6A)
+                data.rfThreatScore >= 70 -> FlockTheme.colors.statusError
+                data.rfThreatScore >= 40 -> FlockTheme.colors.statusWarning
+                else -> FlockTheme.colors.statusActive
             }
         )
 
@@ -478,6 +480,47 @@ private fun ShannonWidget(data: EnrichedDetectorData.Shannon) {
     }
 }
 
+@Composable
+private fun TpmsFollowingWidget(data: EnrichedDetectorData.TpmsFollowing) {
+    val a = data.analysis
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MetricRow(
+            icon = Icons.Default.DirectionsCar,
+            label = "Following Score",
+            value = "${a.score}/100",
+            color = when {
+                a.score >= 70 -> Color(0xFFE53935)
+                a.score >= 50 -> Color(0xFFFFA726)
+                else -> Color(0xFF66BB6A)
+            }
+        )
+        MetricRow(
+            icon = Icons.Default.Place,
+            label = "Seen",
+            value = "${a.sightings} times at ${a.distinctLocations} places, " +
+                "${a.episodes} encounter(s) on ${a.days} day(s)",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        MetricRow(
+            icon = Icons.Default.Sensors,
+            label = "Sensor",
+            value = "ID ${a.sensorId} (${a.protocol})",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (a.ownVehicleCandidate) {
+            MetricRow(
+                icon = Icons.Default.Info,
+                label = "Possibly your own vehicle",
+                value = "Heard when you set off. Mark it as mine in the Flipper tab if it is.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (a.reasons.isNotEmpty()) {
+            IndicatorList(label = "Evidence", items = a.reasons)
+        }
+    }
+}
+
 // ========== Shared Helper Composables ==========
 
 @Composable
@@ -524,9 +567,9 @@ private fun ThreatGauge(
     modifier: Modifier = Modifier
 ) {
     val gaugeColor = when {
-        value >= 70f -> Color(0xFFE53935)
-        value >= 40f -> Color(0xFFFFA726)
-        else -> Color(0xFF66BB6A)
+        value >= 70f -> FlockTheme.colors.statusError
+        value >= 40f -> FlockTheme.colors.statusWarning
+        else -> FlockTheme.colors.statusActive
     }
 
     Column(modifier = modifier) {
@@ -615,14 +658,14 @@ private fun FpIndicatorRow(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(6.dp),
-        color = Color(0xFF66BB6A).copy(alpha = 0.1f)
+        color = FlockTheme.colors.statusActive.copy(alpha = 0.1f)
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Default.Info,
                     contentDescription = null,
-                    tint = Color(0xFF66BB6A),
+                    tint = FlockTheme.colors.statusActive,
                     modifier = Modifier.size(14.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
@@ -630,7 +673,7 @@ private fun FpIndicatorRow(
                     text = "FP Likelihood: ${likelihood.toInt()}%",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF66BB6A)
+                    color = FlockTheme.colors.statusActive
                 )
             }
             if (indicators.isNotEmpty()) {
@@ -658,4 +701,5 @@ private fun EnrichedDetectorData.protocolLabel(): String = when (this) {
     is EnrichedDetectorData.RfEnvironment -> "RF Environment"
     is EnrichedDetectorData.WifiSsidMatch -> "WiFi SSID"
     is EnrichedDetectorData.Shannon -> "Shannon SDM"
+    is EnrichedDetectorData.TpmsFollowing -> "Tyre Sensor Following"
 }

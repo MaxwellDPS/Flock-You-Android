@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -45,12 +46,12 @@ internal fun GnssMainStatusCard(
     val spoofingRisk = gnssStatus?.spoofingRiskLevel ?: SpoofingRiskLevel.UNKNOWN
 
     val riskColor = when (spoofingRisk) {
-        SpoofingRiskLevel.NONE -> Color(0xFF4CAF50)
+        SpoofingRiskLevel.NONE -> FlockTheme.colors.statusActive
         SpoofingRiskLevel.LOW -> Color(0xFF8BC34A)
-        SpoofingRiskLevel.MEDIUM -> Color(0xFFFF9800)
-        SpoofingRiskLevel.HIGH -> Color(0xFFF44336)
-        SpoofingRiskLevel.CRITICAL -> Color(0xFFD32F2F)
-        SpoofingRiskLevel.UNKNOWN -> Color(0xFF9E9E9E)
+        SpoofingRiskLevel.MEDIUM -> FlockTheme.colors.statusWarning
+        SpoofingRiskLevel.HIGH -> FlockTheme.colors.statusError
+        SpoofingRiskLevel.CRITICAL -> FlockTheme.colors.statusError
+        SpoofingRiskLevel.UNKNOWN -> FlockTheme.colors.statusInactive
     }
 
     Card(
@@ -93,9 +94,9 @@ internal fun GnssMainStatusCard(
                                 .clip(CircleShape)
                                 .background(
                                     when {
-                                        hasFix -> Color(0xFF4CAF50)
-                                        isScanning -> Color(0xFFFFC107)
-                                        else -> Color(0xFF9E9E9E)
+                                        hasFix -> FlockTheme.colors.statusActive
+                                        isScanning -> FlockTheme.colors.statusDisabled
+                                        else -> FlockTheme.colors.statusInactive
                                     }
                                 )
                         )
@@ -137,13 +138,13 @@ internal fun GnssMainStatusCard(
                         Spacer(modifier = Modifier.height(4.dp))
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFFD32F2F).copy(alpha = 0.2f)
+                            color = FlockTheme.colors.statusError.copy(alpha = 0.2f)
                         ) {
                             Text(
                                 text = "JAMMING",
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFD32F2F),
+                                color = FlockTheme.colors.statusError,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -272,9 +273,9 @@ internal fun GnssConstellationCard(gnssStatus: GnssEnvironmentStatus) {
 @Composable
 internal fun GnssSatelliteCard(satellite: SatelliteInfo) {
     val signalColor = when {
-        satellite.cn0DbHz >= 40 -> Color(0xFF4CAF50)
-        satellite.cn0DbHz >= 25 -> Color(0xFFFFC107)
-        else -> Color(0xFFF44336)
+        satellite.cn0DbHz >= 40 -> FlockTheme.colors.statusActive
+        satellite.cn0DbHz >= 25 -> FlockTheme.colors.statusDisabled
+        else -> FlockTheme.colors.statusError
     }
 
     Card(
@@ -324,13 +325,13 @@ internal fun GnssSatelliteCard(satellite: SatelliteInfo) {
                     if (satellite.usedInFix) {
                         Surface(
                             shape = RoundedCornerShape(4.dp),
-                            color = Color(0xFF4CAF50).copy(alpha = 0.2f)
+                            color = FlockTheme.colors.statusActive.copy(alpha = 0.2f)
                         ) {
                             Text(
                                 text = "IN FIX",
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF4CAF50)
+                                color = FlockTheme.colors.statusActive
                             )
                         }
                     }
@@ -347,14 +348,14 @@ internal fun GnssSatelliteCard(satellite: SatelliteInfo) {
                         Text(
                             text = "EPH",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF4CAF50)
+                            color = FlockTheme.colors.statusActive
                         )
                     }
                     if (satellite.hasAlmanac) {
                         Text(
                             text = "ALM",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF2196F3)
+                            color = FlockTheme.colors.threatInfo.accent
                         )
                     }
                     satellite.carrierFrequencyHz?.let {
@@ -391,13 +392,7 @@ internal fun GnssAnomalyCard(
     anomaly: GnssAnomaly,
     dateFormat: SimpleDateFormat
 ) {
-    val severityColor = when (anomaly.severity) {
-        com.flockyou.data.model.ThreatLevel.CRITICAL -> Color(0xFFD32F2F)
-        com.flockyou.data.model.ThreatLevel.HIGH -> Color(0xFFF44336)
-        com.flockyou.data.model.ThreatLevel.MEDIUM -> Color(0xFFFF9800)
-        com.flockyou.data.model.ThreatLevel.LOW -> Color(0xFFFFC107)
-        com.flockyou.data.model.ThreatLevel.INFO -> Color(0xFF2196F3)
-    }
+    val severityColor = com.flockyou.ui.theme.FlockTheme.colors.threat(anomaly.severity).accent
 
     var expanded by remember { mutableStateOf(false) }
 
@@ -591,13 +586,13 @@ internal fun GnssMeasurementsCard(measurements: GnssMeasurementData) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
                     shape = RoundedCornerShape(4.dp),
-                    color = Color(0xFFFF9800).copy(alpha = 0.1f)
+                    color = FlockTheme.colors.statusWarning.copy(alpha = 0.1f)
                 ) {
                     Text(
                         text = "⚠️ Multipath detected on $multipathCount satellites",
                         modifier = Modifier.padding(8.dp),
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFFF9800)
+                        color = FlockTheme.colors.statusWarning
                     )
                 }
             }
@@ -611,13 +606,7 @@ internal fun GnssEventCard(
     dateFormat: SimpleDateFormat
 ) {
     val eventColor = if (event.isAnomaly) {
-        when (event.threatLevel) {
-            com.flockyou.data.model.ThreatLevel.CRITICAL -> Color(0xFFD32F2F)
-            com.flockyou.data.model.ThreatLevel.HIGH -> Color(0xFFF44336)
-            com.flockyou.data.model.ThreatLevel.MEDIUM -> Color(0xFFFF9800)
-            com.flockyou.data.model.ThreatLevel.LOW -> Color(0xFFFFC107)
-            com.flockyou.data.model.ThreatLevel.INFO -> Color(0xFF2196F3)
-        }
+        FlockTheme.colors.threat(event.threatLevel).accent
     } else {
         MaterialTheme.colorScheme.primary
     }

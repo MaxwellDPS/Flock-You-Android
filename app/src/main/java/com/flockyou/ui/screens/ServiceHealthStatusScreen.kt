@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.theme.FlockTheme
 import android.util.Log
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -718,7 +719,7 @@ private fun DetectorHealthCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isRunning && isHealthy) {
                         PulsingStatusIndicator(
-                            color = Color(0xFF4CAF50),
+                            color = FlockTheme.colors.statusActive,
                             size = 8
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -728,7 +729,7 @@ private fun DetectorHealthCard(
                         color = when {
                             !isRunning -> MaterialTheme.colorScheme.surfaceVariant
                             !isHealthy -> MaterialTheme.colorScheme.errorContainer
-                            else -> Color(0xFF4CAF50).copy(alpha = 0.2f)
+                            else -> FlockTheme.colors.statusActive.copy(alpha = 0.2f)
                         }
                     ) {
                         Text(
@@ -742,7 +743,7 @@ private fun DetectorHealthCard(
                             color = when {
                                 !isRunning -> MaterialTheme.colorScheme.onSurfaceVariant
                                 !isHealthy -> MaterialTheme.colorScheme.error
-                                else -> Color(0xFF4CAF50)
+                                else -> FlockTheme.colors.statusActive
                             }
                         )
                     }

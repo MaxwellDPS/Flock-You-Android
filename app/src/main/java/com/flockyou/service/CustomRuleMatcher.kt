@@ -20,7 +20,14 @@ import java.util.UUID
  * checked) and matched with a step budget; a rule that fails validation is skipped.
  * Other rule types (cellular, satellite, RF, ultrasonic) are not evaluated.
  */
-class CustomRuleMatcher(rules: List<CustomRule>) {
+class CustomRuleMatcher(
+    rules: List<CustomRule>,
+    /**
+     * The matchedPatterns line of a detection. Signature packs ([SignaturePackMatcher]) reuse
+     * this matcher for their entries and cite the pack instead of a custom rule.
+     */
+    private val citation: (CustomRule) -> String = { "${DetectionSettingsGate.CUSTOM_RULE_MARKER} ${it.name}: ${it.pattern}" }
+) {
 
     private class Compiled(val rule: CustomRule, val regex: Regex?, val normalized: String?)
 
@@ -96,27 +103,17 @@ class CustomRuleMatcher(rules: List<CustomRule>) {
         latitude: Double?,
         longitude: Double?,
         serviceUuids: String?
-    ): Detection = Detection(
-        protocol = protocol,
-        detectionMethod = when (rule.type) {
+    ): Detection = buildDetection(
+        rule,
+        method = when (rule.type) {
             RuleType.SSID_REGEX -> DetectionMethod.SSID_PATTERN
             RuleType.BLE_NAME_REGEX -> DetectionMethod.BLE_DEVICE_NAME
             RuleType.BLE_SERVICE_UUID -> DetectionMethod.BLE_SERVICE_UUID
             else -> DetectionMethod.MAC_PREFIX
         },
-        deviceType = rule.deviceType,
-        deviceName = deviceName,
-        macAddress = mac,
-        ssid = ssid,
-        rssi = rssi,
-        signalStrength = rssiToSignalStrength(rssi),
-        latitude = latitude,
-        longitude = longitude,
-        threatLevel = scoreToThreatLevel(rule.threatScore),
-        threatScore = rule.threatScore,
-        serviceUuids = serviceUuids,
-        matchedPatterns = GSON.toJson(listOf("${DetectionSettingsGate.CUSTOM_RULE_MARKER} ${rule.name}: ${rule.pattern}")),
-        detectionSource = source
+        citation = citation(rule),
+        protocol = protocol, source = source, deviceName = deviceName, mac = mac, ssid = ssid, rssi = rssi,
+        latitude = latitude, longitude = longitude, serviceUuids = serviceUuids
     )
 
     companion object {
@@ -129,5 +126,37 @@ class CustomRuleMatcher(rules: List<CustomRule>) {
             val p = pattern.trim().lowercase()
             return if (p.length == 4) "0000$p-0000-1000-8000-00805f9b34fb" else p
         }
+
+        /** The detection a matched rule produces; shared with [SignaturePackMatcher]. */
+        internal fun buildDetection(
+            rule: CustomRule,
+            method: DetectionMethod,
+            citation: String,
+            protocol: DetectionProtocol,
+            source: DetectionSource,
+            deviceName: String?,
+            mac: String,
+            ssid: String?,
+            rssi: Int,
+            latitude: Double?,
+            longitude: Double?,
+            serviceUuids: String?
+        ): Detection = Detection(
+            protocol = protocol,
+            detectionMethod = method,
+            deviceType = rule.deviceType,
+            deviceName = deviceName,
+            macAddress = mac,
+            ssid = ssid,
+            rssi = rssi,
+            signalStrength = rssiToSignalStrength(rssi),
+            latitude = latitude,
+            longitude = longitude,
+            threatLevel = scoreToThreatLevel(rule.threatScore),
+            threatScore = rule.threatScore,
+            serviceUuids = serviceUuids,
+            matchedPatterns = GSON.toJson(listOf(citation)),
+            detectionSource = source
+        )
     }
 }

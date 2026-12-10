@@ -47,9 +47,19 @@
     **[] $VALUES;
     public *;
 }
+# TPMS sensor history, written to files/tpms/sensors.json with Gson (TpmsStateStore)
+-keep class com.flockyou.detection.tpms.TpmsEngineState { *; }
+-keep class com.flockyou.detection.tpms.TpmsSensorRecord { *; }
+-keep class com.flockyou.detection.tpms.TpmsPlace { *; }
+-keep class com.flockyou.detection.tpms.TpmsBaselineState { *; }
+-keep class com.flockyou.detection.tpms.TpmsBaselineStats { *; }
+-keep class com.flockyou.detection.tpms.TpmsLatLon { *; }
 # Keep sealed class subclasses
 -keep class * extends com.flockyou.service.ScanningService$ScanStatus { *; }
 -keep class * extends com.flockyou.service.ScanningService$SubsystemStatus { *; }
+
+# Drone Remote ID snapshot: serialized with Gson into Detection.rawData
+-keep class com.flockyou.detection.remoteid.RemoteIdSnapshot { *; }
 
 # ============================================================
 # KOTLIN INTRINSICS
@@ -760,6 +770,13 @@
 -keep class com.flockyou.data.patterns.PatternUpdateService$PatternExportDto { *; }
 -keep class com.flockyou.data.patterns.PatternUpdateService$PatternDto { *; }
 -keep class com.flockyou.data.patterns.PatternUpdateService$* { *; }
+
+# Place profiles / baselines: stored as Gson JSON (PlaceBaselineCodec); Gson needs the field
+# names and the synthetic no-arg constructors that keep defaults for missing fields
+-keep class com.flockyou.baseline.Place { *; }
+-keep class com.flockyou.baseline.BaselineEntry { *; }
+-keep class com.flockyou.baseline.PlaceBaseline { *; }
+-keep class com.flockyou.baseline.DwellCandidate { *; }
 
 # Enums inside the classes above are written by name
 -keepclassmembers enum com.flockyou.** { *; }

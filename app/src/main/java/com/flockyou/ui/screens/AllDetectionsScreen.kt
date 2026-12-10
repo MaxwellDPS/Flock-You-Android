@@ -44,7 +44,8 @@ import com.flockyou.ui.theme.*
 @Composable
 fun AllDetectionsScreen(
     viewModel: RuleSettingsViewModel = hiltViewModel(),
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onNavigateToSignaturePacks: () -> Unit = {}
 ) {
     val settings by viewModel.settings.collectAsState()
     var selectedTab by remember { mutableStateOf(0) }
@@ -77,6 +78,12 @@ fun AllDetectionsScreen(
                     }
                 },
                 actions = {
+                    // Signature packs: imported pattern bundles (SignaturePacksScreen)
+                    TextButton(onClick = onNavigateToSignaturePacks) {
+                        Icon(Icons.Default.Inventory2, contentDescription = null)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Packs")
+                    }
                     // Show appropriate add button based on tab
                     when (selectedTab) {
                         1 -> IconButton(onClick = { showAddRuleSheet = true }) {

@@ -1,0 +1,26 @@
+<!-- card
+group: Components
+title: Settings rows
+description: SettingsGroup, SettingsRow, SettingsSwitchRow and SettingsDivider in ui/components/SettingsRows.kt (SettingsItem in ui/screens/SettingsComponents.kt is the older card-per-row variant).
+height: 560
+-->
+<div class="section-header">Scanning</div>
+<div class="settings-group">
+  <div class="settings-row">{{icon:tune}}<div class="grow"><div class="title">Ultrasonic detection</div><div class="subtitle">Listen for 18-22 kHz tracking beacons</div></div><span class="switch on" role="switch" aria-checked="true"></span></div>
+  <div class="settings-divider"></div>
+  <div class="settings-row">{{icon:gps}}<div class="grow"><div class="title">GNSS spoofing detection</div><div class="subtitle">Off by default: high false-positive rate in cities</div></div><span class="switch" role="switch" aria-checked="false"></span></div>
+  <div class="settings-divider"></div>
+  <div class="settings-row">{{icon:notifications}}<div class="grow"><div class="title">Notifications</div><div class="subtitle">Alerts per threat level</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+  <div class="settings-divider"></div>
+  <div class="settings-row">{{icon:shield}}<div class="grow"><div class="title">Privilege mode</div><div class="subtitle">Sideload</div></div><span class="chip tone-warning"><span class="chip-dot"></span>Limited</span></div>
+  <div class="settings-divider"></div>
+  <div class="settings-row disabled">{{icon:antenna}}<div class="grow"><div class="title">RF analysis</div><div class="subtitle">Requires Flipper Zero</div></div><span class="switch disabled" role="switch" aria-checked="false" aria-disabled="true"></span></div>
+</div>
+<h3 class="ds-sub">Spec</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Min height</td><td><code>sizes.rowMinHeight</code> (56dp); the whole row is the target</td></tr>
+  <tr><td>Padding</td><td><code>spacing.lg</code> horizontal, <code>spacing.md</code> vertical; <code>spacing.lg</code> between icon, text and trailing</td></tr>
+  <tr><td>Title / subtitle</td><td><code>titleSmall</code> onSurface / <code>bodySmall</code> onSurfaceVariant; both wrap, never truncate</td></tr>
+  <tr><td>Switch row</td><td><code>Modifier.toggleable(role = Role.Switch)</code> on the row; the Switch has no own click handler</td></tr>
+  <tr><td>Disabled</td><td>content at <code>opacity.disabled</code>; say why in the subtitle</td></tr>
+</tbody></table>

@@ -1,0 +1,14 @@
+{"type":"header","format":"flockyou-scan-capture","version":1,"createdAtMs":1765324800000,"appVersion":"fixture","appVersionCode":1,"deviceModel":"hand-built fixture","sdkInt":34,"privilegeMode":"Sideload","options":{"redacted":false,"location":"coarse","maxBytes":8388608,"maxDurationMs":600000},"sources":["ble","wifi","cell","loc","gnss","ultra"]}
+{"t":0,"type":"loc","lat":47.61,"lon":-122.33}
+{"t":0,"type":"cell","cid":21504012,"tac":4321,"mcc":"310","mnc":"260","dbm":-97,"net":13}
+{"t":400,"type":"ble","addr":"5A:11:22:33:44:01","rssi":-71,"name":"Kitchen Speaker","conn":true}
+{"t":900,"type":"wifi","aps":[{"ssid":"Flock-ABC123","bssid":"02:AA:BB:CC:DD:01","freq":2437,"level":-62,"caps":"[WPA2-PSK-CCMP][ESS]","hidden":false},{"ssid":"MyHomeWifi","bssid":"02:AA:BB:CC:DD:02","freq":5180,"level":-48,"caps":"[WPA2-PSK-CCMP][RSN-PSK-CCMP][ESS]","hidden":false},{"ssid":"","bssid":"02:AA:BB:CC:DD:03","freq":2412,"level":-80,"caps":"[ESS]","hidden":true}]}
+{"t":1500,"type":"ble","addr":"C2:11:22:33:44:02","rssi":-58,"name":"Flipper Zero","conn":true,"tx":0}
+this line is not JSON and must be skipped
+{"t":2100,"type":"gnss","sats":18,"used":11,"cn0Mean":31.4,"cn0Min":18.0,"cn0Max":44.5,"cn0Var":52.1,"const":{"GPS":9,"GALILEO":6,"GLONASS":3}}
+{"t":2600,"type":"ultra","medianDb":-71.2,"peaks":[{"hz":18500,"db":-58.4},{"hz":20100,"db":-63.0}]}
+{"t":3000,"type":"future-sensor","value":42}
+{"t":3500,"type":"ble","addr":"5A:11:22:33:44:01","rssi":-70,"name":"Kitchen Speaker","conn":true}
+{"t":4200,"type":"wifi","aps":[{"ssid":"Flock-WEAK999","bssid":"02:AA:BB:CC:DD:04","freq":2462,"level":-96,"caps":"[ESS]","hidden":false},{"ssid":"MyHomeWifi","bssid":"02:AA:BB:CC:DD:02","freq":5180,"level":-50,"caps":"[WPA2-PSK-CCMP][RSN-PSK-CCMP][ESS]","hidden":false}]}
+{"t":5000,"type":"cell","cid":21504012,"tac":4321,"mcc":"310","mnc":"260","dbm":-95,"net":13}
+{"type":"end","t":5200,"events":10,"reason":"user"}

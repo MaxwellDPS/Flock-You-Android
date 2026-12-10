@@ -1,0 +1,108 @@
+# Bringing a screen onto the design system
+
+A checklist for making a Compose screen conform. Work top to bottom; most screens need 20 to 40 small edits and
+no restructuring.
+
+## 1. Colour
+
+- [ ] No `Color(0x...)` literals and no `Color.Red/Green/Gray/...`. Find them: `grep -n "Color(0x\|Color\.\(Red\|Green\|Blue\|Yellow\|Gray\|White\|Black\)" <file>`.
+- [ ] Scheme roles come from `MaterialTheme.colorScheme` (surface, onSurface, onSurfaceVariant, primary, error, outlineVariant ...).
+- [ ] Severity comes from the threat level, never from a local `when`:
+  - stripe, icon, chart mark: `level.toColor()` (accent, 3:1)
+  - coloured text: `level.toTextColor()` (4.5:1)
+  - badge / banner background and its content: `level.toContainerColor()` / `level.toOnContainerColor()`
+  - a score: `scoreToThreatLevel(score)` first, then the above
+- [ ] Protocol colour: `protocol.toColor()`. Status: `FlockTheme.colors.statusActive / statusWarning / statusError / statusDisabled / statusInactive`. Signal: `strength.toColor()`. Network generation: `FlockTheme.colors.network5G ...`.
+- [ ] Tinted backgrounds use `color.tintedContainer()` (opaque, contrast-checked), not `color.copy(alpha = 0.15f)` with the same colour as text on top.
+- [ ] No `.copy(alpha = ...)` on text colours to "mute" them. Use `onSurfaceVariant`.
+
+Common literal to token map:
+
+| Literal | Token |
+|---|---|
+| `0xFF4CAF50`, `0xFF2E7D32`, `0xFF66BB6A` (green "ok") | `FlockTheme.colors.statusActive` |
+| `0xFFF44336`, `0xFFD32F2F` (red "bad") | `FlockTheme.colors.statusError`, or `MaterialTheme.colorScheme.error` for destructive actions |
+| `0xFFFF9800`, `0xFFF57C00`, `0xFFFFA726` (orange) | `FlockTheme.colors.statusWarning` |
+| `0xFFFFC107`, `0xFFFBC02D` (amber) | `FlockTheme.colors.statusDisabled` (caution) |
+| `0xFF9E9E9E`, `Color.Gray` | `FlockTheme.colors.statusInactive` |
+| `0xFF2196F3`, `0xFF42A5F5` (blue "info") | `FlockTheme.colors.threatInfo.text` or `MaterialTheme.colorScheme.tertiary` |
+| a `when (threatLevel)` returning colours | `level.toColor()` / `toTextColor()` |
+
+## 2. Spacing, size, shape, elevation, motion
+
+- [ ] Padding and gaps use `FlockTheme.spacing` (`xxs 2, xs 4, sm 8, md 12, lg 16, xl 24, xxl 32, xxxl 48`). Screen edge and card padding: `lg`. Between cards in a list: `sm`. Between sections: `xl`.
+- [ ] Off-grid values (6, 10, 14, 18, 20dp) are rounded to the nearest token unless there is a reason written next to them.
+- [ ] Corners use `FlockTheme.shapes` (`xs` badges, `sm` chips and insets, `md` cards and tiles, `lg` hero cards, `xl` sheets and dialogs, `full` pills) or `MaterialTheme.shapes`. No `RoundedCornerShape(n.dp)`.
+- [ ] Icon sizes use `FlockTheme.sizes.iconXs/iconSm/iconMd/iconLg/iconXl` (14/18/24/32/64).
+- [ ] Elevation uses `FlockTheme.elevation.level0..level4`.
+- [ ] `tween(...)` durations use `FlockTheme.motion.fast/standard/emphasized/pulse/sweep`.
+
+## 3. Type
+
+- [ ] Text uses a `MaterialTheme.typography` style. No `fontSize = n.sp`.
+- [ ] Identifiers and measurements (MAC, SSID, cell ID, UUID, dBm, Hz) use `FlockTheme.typography.dataMedium` / `dataSmall`, not `fontFamily = FontFamily.Monospace` on a body style.
+- [ ] Screen title `titleLarge`; card title `titleMedium`; row title `titleSmall`; body `bodyMedium`; supporting text `bodySmall` in `onSurfaceVariant`; section header via `SectionHeader`.
+- [ ] No fixed `height` on anything that contains text. Check the screen at font scale 1.5 (add a `@Preview(fontScale = 1.5f)`).
+- [ ] In a `Row`, the text that may grow has `Modifier.weight(1f)` (or `weight(1f, fill = false)`) and `maxLines` + `TextOverflow.Ellipsis`, so badges and buttons keep their place.
+
+## 4. Use the shared components
+
+| Need | Use | Not |
+|---|---|---|
+| Section title | `SectionHeader(title, icon, action)` | a local `Text(... uppercase ...)` |
+| Settings row | `SettingsGroup { SettingsRow(...) / SettingsSwitchRow(...) ; SettingsDivider() }` | a local `*ToggleRow` / `Row { Text; Switch }` |
+| Severity label | `ThreatBadge(level)` / `ThreatBadge(level, compact = true)` | a local `*Badge` |
+| A result with a severity | `FindingCard(level, title, subtitle, icon, meta) { ... }` | a `Card` with its own stripe / colours |
+| Status pill | `StatusChip(label, tone)` | a `Surface` + dot + text |
+| Protocol pill | `ProtocolChip(protocol)` | emoji from `DetectionProtocol.icon` |
+| Nothing to show | `EmptyStateView(icon, title, message, actionLabel, onAction)` | a centred `Text` |
+| Something failed | `ErrorState(title, message, onRetry)` | a red `Text`, a toast only |
+| Waiting | `LoadingState(message)` | a bare `CircularProgressIndicator` |
+| Confirm an action | `ConfirmDialog(title, message, confirmLabel, onConfirm, onDismiss, destructive)` | a hand-built `AlertDialog` with "OK" |
+| Threat score text | `ThreatScoreText(score, level)` | `Text("$score/100", color = ...)` |
+| Collapsible block | `CollapsibleSection` / `CollapsibleCard` | a local expand state + chevron |
+
+Every list or data screen handles **empty, loading and error** explicitly.
+
+## 5. Accessibility
+
+- [ ] Every `IconButton` / clickable icon has a `contentDescription` that names the action ("Dismiss alert", not "Close icon").
+- [ ] Decorative icons next to text that says the same thing have `contentDescription = null`. A row made of icon + value gets one description on the row (`Modifier.clearAndSetSemantics { contentDescription = ... }`).
+- [ ] Touch targets are at least `FlockTheme.sizes.touchTarget` (48dp). No `IconButton(modifier = Modifier.size(24.dp))`; a `clickable` on small content gets padding or `minimumInteractiveComponentSize()`.
+- [ ] A row with a switch or checkbox is one control: `Modifier.toggleable(value, role = Role.Switch, onValueChange = ...)` on the row and `onCheckedChange = null` on the `Switch`. `SettingsSwitchRow` does this.
+- [ ] Section titles are headings (`SectionHeader` does it).
+- [ ] Meaning is never colour alone: severity has a glyph and a word, status has a word, chart series have labels.
+- [ ] Things that change by themselves and matter (an error appearing, scan state) are live regions.
+
+## 6. ThreatLevel pitfalls
+
+- Compare and sort with `.severity` (INFO = 0 ... CRITICAL = 4). `ordinal`, `compareTo`, `maxOf`, `sortedBy { it }` run backwards.
+- LOW is green and MEDIUM is amber on the one scale. Several screens had LOW = amber, MEDIUM = orange; do not copy that.
+- Show `threatLevel.name` (or `displayName`) in full. Do not abbreviate ("MEDI").
+
+## 7. When you change a shared component
+
+Update its preview card in the same change, then run `python3 scripts/design_tokens.py`:
+
+| Composable | Card source |
+|---|---|
+| `ThreatBadge` | `src/cards/component-threat-badge.html` |
+| `DetectionCard`, `SwipeableDetectionCard` | `component-detection-card.html`, `pattern-history-list.html` |
+| `FindingCard` | `component-finding-card.html` |
+| `StatusChip`, `SubsystemIndicator`, `StatusCard`, `SignalIndicator` | `component-status-indicators.html` |
+| `ProtocolChip`, filter chips | `component-chips.html` |
+| `SectionHeader` | `component-section-header.html` |
+| `SettingsRow`, `SettingsSwitchRow`, `SettingsGroup` | `component-settings-rows.html`, `pattern-settings-category.html` |
+| `EmptyStateView`, `ErrorState`, `LoadingState` | `component-feedback-states.html` |
+| `ConfirmDialog` | `component-dialogs.html` |
+| `ThreatHeader` | `component-threat-header.html`, `pattern-detail-sheet.html` |
+| `PatternAlertBanner`, `FalsePositiveBanner` | `component-banners.html` |
+| `FriendlyThresholdSlider` | `component-sliders-toggles.html` |
+
+## 8. Before you finish
+
+```bash
+python3 scripts/design_tokens.py --check
+./gradlew :app:testSideloadDebugUnitTest --tests 'com.flockyou.ui.theme.*' --tests 'com.flockyou.ui.components.*'
+grep -c "Color(0x" <your file>      # should be 0
+```

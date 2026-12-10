@@ -6,110 +6,45 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val Typography = Typography(
-    displayLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Bold,
-        fontSize = 57.sp,
-        lineHeight = 64.sp,
-        letterSpacing = (-0.25).sp
-    ),
-    displayMedium = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Bold,
-        fontSize = 45.sp,
-        lineHeight = 52.sp,
-        letterSpacing = 0.sp
-    ),
-    displaySmall = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Bold,
-        fontSize = 36.sp,
-        lineHeight = 44.sp,
-        letterSpacing = 0.sp
-    ),
-    headlineLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Bold,
-        fontSize = 32.sp,
-        lineHeight = 40.sp,
-        letterSpacing = 0.sp
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Bold,
-        fontSize = 28.sp,
-        lineHeight = 36.sp,
-        letterSpacing = 0.sp
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 24.sp,
-        lineHeight = 32.sp,
-        letterSpacing = 0.sp
-    ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = 0.sp
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.15.sp
-    ),
-    titleSmall = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.1.sp
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.5.sp
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.25.sp
-    ),
-    bodySmall = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.4.sp
-    ),
-    labelLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.1.sp
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.5.sp
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.5.sp
-    )
+/*
+ * Type scale. Sizes, line heights, weights and tracking come from design-system/tokens/tokens.json through the
+ * generated DesignTokens.Type; change them there and run scripts/design_tokens.py.
+ */
+
+private fun tokenStyle(size: Float, lineHeight: Float, weight: Int, tracking: Float, mono: Boolean) = TextStyle(
+    fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
+    fontWeight = FontWeight(weight),
+    fontSize = size.sp,
+    lineHeight = lineHeight.sp,
+    letterSpacing = tracking.sp
 )
+
+val Typography = DesignTokens.Type.run {
+    Typography(
+        displayLarge = tokenStyle(displayLargeSize, displayLargeLineHeight, displayLargeWeight, displayLargeTracking, displayLargeMono),
+        displayMedium = tokenStyle(displayMediumSize, displayMediumLineHeight, displayMediumWeight, displayMediumTracking, displayMediumMono),
+        displaySmall = tokenStyle(displaySmallSize, displaySmallLineHeight, displaySmallWeight, displaySmallTracking, displaySmallMono),
+        headlineLarge = tokenStyle(headlineLargeSize, headlineLargeLineHeight, headlineLargeWeight, headlineLargeTracking, headlineLargeMono),
+        headlineMedium = tokenStyle(headlineMediumSize, headlineMediumLineHeight, headlineMediumWeight, headlineMediumTracking, headlineMediumMono),
+        headlineSmall = tokenStyle(headlineSmallSize, headlineSmallLineHeight, headlineSmallWeight, headlineSmallTracking, headlineSmallMono),
+        titleLarge = tokenStyle(titleLargeSize, titleLargeLineHeight, titleLargeWeight, titleLargeTracking, titleLargeMono),
+        titleMedium = tokenStyle(titleMediumSize, titleMediumLineHeight, titleMediumWeight, titleMediumTracking, titleMediumMono),
+        titleSmall = tokenStyle(titleSmallSize, titleSmallLineHeight, titleSmallWeight, titleSmallTracking, titleSmallMono),
+        bodyLarge = tokenStyle(bodyLargeSize, bodyLargeLineHeight, bodyLargeWeight, bodyLargeTracking, bodyLargeMono),
+        bodyMedium = tokenStyle(bodyMediumSize, bodyMediumLineHeight, bodyMediumWeight, bodyMediumTracking, bodyMediumMono),
+        bodySmall = tokenStyle(bodySmallSize, bodySmallLineHeight, bodySmallWeight, bodySmallTracking, bodySmallMono),
+        labelLarge = tokenStyle(labelLargeSize, labelLargeLineHeight, labelLargeWeight, labelLargeTracking, labelLargeMono),
+        labelMedium = tokenStyle(labelMediumSize, labelMediumLineHeight, labelMediumWeight, labelMediumTracking, labelMediumMono),
+        labelSmall = tokenStyle(labelSmallSize, labelSmallLineHeight, labelSmallWeight, labelSmallTracking, labelSmallMono)
+    )
+}
+
+/** Monospace style for identifiers and measurements (MAC, SSID, cell ID, dBm). */
+internal val DataMediumTextStyle = DesignTokens.Type.run {
+    tokenStyle(dataMediumSize, dataMediumLineHeight, dataMediumWeight, dataMediumTracking, dataMediumMono)
+}
+
+/** Dense monospace style for technical detail rows. */
+internal val DataSmallTextStyle = DesignTokens.Type.run {
+    tokenStyle(dataSmallSize, dataSmallLineHeight, dataSmallWeight, dataSmallTracking, dataSmallMono)
+}

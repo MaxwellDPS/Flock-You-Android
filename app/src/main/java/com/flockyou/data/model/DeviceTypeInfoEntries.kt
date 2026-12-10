@@ -245,7 +245,7 @@ internal object DeviceTypeInfoEntries {
                     "📱 Use Signal, WhatsApp, or other E2E encrypted apps for sensitive communications",
                     "📍 Note your location and time - document for potential legal challenges",
                     "🚶 Leave the area if possible - StingRays have limited range (~1-2 km)",
-                    "⚙️ Disable 2G on your phone if supported (Settings → Network → Preferred type → LTE/5G only)",
+                    "⚙️ Disable 2G on your phone if supported (Settings → Network → Preferred type → LTE/5G only); Settings → Device Integrity in this app shows whether 2G is allowed",
                     "🔒 Avoid making regular phone calls or SMS - use encrypted messaging instead",
                     "📸 Look for suspicious vehicles (vans, SUVs) with antennas or running generators",
                     "⚠️ FALSE POSITIVE? This could also be triggered by poor coverage, moving between towers, or network maintenance"
@@ -325,6 +325,7 @@ internal object DeviceTypeInfoEntries {
                     "LEGAL: Recording in private spaces without consent is illegal - report to authorities"
                 )
             )
+            DeviceType.SMART_GLASSES -> DeviceTypeInfoVendorEntries.smartGlasses
             DeviceType.SURVEILLANCE_VAN -> DetectionPatterns.DeviceTypeInfo(
                 name = "Surveillance Van / Mobile Surveillance",
                 shortDescription = "Mobile Surveillance Platform",
@@ -445,7 +446,7 @@ internal object DeviceTypeInfoEntries {
             DeviceType.DRONE -> DetectionPatterns.DeviceTypeInfo(
                 name = "Drone/UAV",
                 shortDescription = "Unmanned Aerial Vehicle",
-                fullDescription = "A drone detected via its WiFi control signal. Drones can carry cameras " +
+                fullDescription = "A drone detected via its WiFi control signal or its Remote ID broadcast. Drones can carry cameras " +
                     "and other sensors for aerial surveillance.",
                 capabilities = listOf(
                     "Aerial video/photo capture",
@@ -628,6 +629,49 @@ internal object DeviceTypeInfoEntries {
                     "Data exfiltration"
                 )
             )
+            DeviceType.VEHICLE_TPMS -> DetectionPatterns.DeviceTypeInfo(
+                name = "Vehicle Tyre Pressure Sensor (TPMS)",
+                shortDescription = "Tyre Sensor ID of a Nearby Vehicle",
+                fullDescription = "Cars with direct tyre pressure monitoring have a small radio sensor in " +
+                    "each wheel. Every sensor broadcasts its pressure together with a fixed, unencrypted " +
+                    "ID at 315 MHz or 433 MHz. The ID never changes, so it identifies a vehicle the way " +
+                    "a number plate does, and it can be read by anyone with a cheap receiver.\n\n" +
+                    "This app uses that the other way round: when the SAME foreign sensor ID is received " +
+                    "at several places along your route, the same vehicle was near you at each of them. " +
+                    "Meeting it again after a long gap, somewhere else, is the pattern of a tail.\n\n" +
+                    "LIMITS:\n" +
+                    "- Range is short, about 10-40 m\n" +
+                    "- Sensors transmit only every 30-90 seconds while the vehicle moves, and rarely or " +
+                    "not at all when parked\n" +
+                    "- A Flipper Zero must be connected and listening on the right band at that moment; " +
+                    "while it hops across bands most transmissions are missed\n" +
+                    "- The Flipper firmware must be able to decode the sensor's protocol\n" +
+                    "- A vehicle has four sensors with unrelated IDs; this app cannot tell that they " +
+                    "belong together\n" +
+                    "- Some cars have no radio sensors at all (indirect TPMS)\n" +
+                    "- Someone who commutes the same route at the same time produces the same pattern\n\n" +
+                    "A missing alert therefore proves nothing. Your own vehicle's sensors are learned from " +
+                    "the start of your trips, or can be marked as yours in the Flipper tab, and are " +
+                    "never reported.",
+                capabilities = listOf(
+                    "Broadcasts a fixed 28-32 bit sensor ID in the clear",
+                    "Reports tyre pressure and usually temperature",
+                    "Lets any receiver within range re-identify the vehicle",
+                    "Cannot be switched off by the driver"
+                ),
+                privacyConcerns = listOf(
+                    "A repeated foreign ID along your route may be a vehicle following you",
+                    "Your own sensors let others track your vehicle the same way",
+                    "Roadside receivers can log passing vehicles by sensor ID"
+                ),
+                recommendations = listOf(
+                    "IS IT YOURS? If you are in your own or a borrowed car, mark its sensors as mine in the Flipper tab",
+                    "VARY YOUR ROUTE: take a few unplanned turns and see whether the same ID is received again",
+                    "LOOK: note the vehicles around you when the alert repeats; four right turns reveal a tail",
+                    "DO NOT DRIVE HOME if you believe you are followed: go to a busy, well-lit public place or a police station",
+                    "DOCUMENT: keep the sensor ID, times and places from this detection"
+                )
+            )
             DeviceType.GNSS_SPOOFER -> DetectionPatterns.DeviceTypeInfo(
                 name = "GNSS Spoofer",
                 shortDescription = "GPS/GNSS Signal Spoofing Detected",
@@ -694,13 +738,7 @@ internal object DeviceTypeInfoEntries {
                 capabilities = listOf("HD/4K video", "AI-powered detection", "Google Home integration"),
                 privacyConcerns = listOf("Data processed by Google AI", "Cloud storage", "May be subpoenaed")
             )
-            DeviceType.AMAZON_SIDEWALK -> DetectionPatterns.DeviceTypeInfo(
-                name = "Amazon Sidewalk Device",
-                shortDescription = "Amazon Mesh Network",
-                fullDescription = "Amazon Sidewalk creates a shared mesh network using Echo and Ring devices.",
-                capabilities = listOf("Mesh network connectivity", "Extends smart home range"),
-                privacyConcerns = listOf("Shares your bandwidth", "Creates neighborhood tracking network")
-            )
+            DeviceType.AMAZON_SIDEWALK -> DeviceTypeInfoVendorEntries.amazonSidewalk
             DeviceType.WYZE_CAMERA -> DetectionPatterns.DeviceTypeInfo(
                 name = "Wyze Camera",
                 shortDescription = "Budget Smart Camera",
@@ -914,9 +952,29 @@ internal object DeviceTypeInfoEntries {
             DeviceType.MAN_IN_MIDDLE -> DetectionPatterns.DeviceTypeInfo(
                 name = "MITM Device",
                 shortDescription = "Man-in-the-Middle Attack Device",
-                fullDescription = "Device positioned between user and network to intercept communications.",
-                capabilities = listOf("Traffic interception", "SSL stripping"),
-                privacyConcerns = listOf("All traffic exposed", "Identity theft risk")
+                fullDescription = "Device positioned between user and network to intercept communications.\n\n" +
+                    "On the WiFi network you are connected to, this is reported from changes the phone can " +
+                    "observe without sending anything: the default gateway's IP or hardware address changing " +
+                    "(ARP/NDP spoofing, rogue DHCP or router advertisement), DNS servers being replaced or " +
+                    "encrypted DNS no longer being used, a captive portal or loss of validation on an " +
+                    "established connection, an HTTP proxy appearing, or the same network name coming back " +
+                    "with weaker encryption. One change alone is usually routine (DHCP renewal, router " +
+                    "restart); several different ones close together are not.",
+                capabilities = listOf(
+                    "Traffic interception", "SSL stripping",
+                    "Redirecting DNS lookups to attacker-controlled answers",
+                    "Impersonating the gateway to read or alter unencrypted traffic"
+                ),
+                privacyConcerns = listOf(
+                    "All traffic exposed", "Identity theft risk",
+                    "Visited sites and app endpoints visible even when content is encrypted"
+                ),
+                recommendations = listOf(
+                    "Stop using this network for anything sensitive; switch to mobile data",
+                    "Use a VPN and keep Private DNS on a strict host name",
+                    "Do not accept certificate warnings or sign in to a portal that appeared mid-session",
+                    "On your own network: check the router's DHCP/DNS settings and connected devices"
+                )
             )
             // ==================== Flipper Zero and Hacking Tools ====================
             DeviceType.FLIPPER_ZERO -> DetectionPatterns.DeviceTypeInfo(
@@ -1200,20 +1258,8 @@ internal object DeviceTypeInfoEntries {
                 )
             )
             // Misc Surveillance
-            DeviceType.LICENSE_PLATE_READER -> DetectionPatterns.DeviceTypeInfo(
-                name = "License Plate Reader",
-                shortDescription = "ALPR Camera",
-                fullDescription = "Automated License Plate Reader camera system.",
-                capabilities = listOf("Plate capture", "Vehicle identification"),
-                privacyConcerns = listOf("Mass vehicle tracking", "Location history")
-            )
-            DeviceType.CCTV_CAMERA -> DetectionPatterns.DeviceTypeInfo(
-                name = "CCTV Camera",
-                shortDescription = "Closed-Circuit Camera",
-                fullDescription = "Standard surveillance camera system.",
-                capabilities = listOf("Video recording", "Motion detection"),
-                privacyConcerns = listOf("Continuous monitoring", "Recording retention")
-            )
+            DeviceType.LICENSE_PLATE_READER -> DeviceTypeInfoVendorEntries.licensePlateReader
+            DeviceType.CCTV_CAMERA -> DeviceTypeInfoVendorEntries.cctvCamera
             DeviceType.PTZ_CAMERA -> DetectionPatterns.DeviceTypeInfo(
                 name = "PTZ Camera",
                 shortDescription = "Pan-Tilt-Zoom Camera",

@@ -55,6 +55,7 @@ make sideload                            # Build + install + launch debug APK
 | `RogueWifiMonitor.kt` | + `RogueWifiEvilTwinDetection.kt`, `RogueWifiNetworkAnalysis.kt` | Evil twin, per-network and following analysis |
 | `RfSignalAnalyzer.kt` | + `RfHiddenNetworkAnalysis.kt`, `RfSignalAnalyzerDebug.kt` | Hidden-network analysis, debug export |
 | `ScanningService.kt` (second split) | + `ScanningServiceHealth.kt`, `ScanningServiceScanResults.kt`, `ScanningServicePlatform.kt` | Watchdog, BLE/WiFi result processing, wake lock/notification/battery |
+| `ScanningService.kt` (third split) | + `ScanningServiceScanLoop.kt`, `ScanningServiceFeatureHooks.kt` | Scan loop coroutine; detector creation/teardown and per-feature lifecycle hooks |
 | `ScanningServiceIpc.kt` | + `ScanningServiceConnection.kt` | IPC protocol object vs client connection class |
 | `CellularDetectionHandler.kt` | + `CellularDetectionContext.kt`, `CellularDetectionHandlerDescriptions.kt` | Context types, mapping and wording |
 | `DetectionPatterns.kt` (second split) | + `DetectionPatternsIdentityTables.kt`, `...RfProfiles.kt`, `...EquipmentProfiles.kt` | Data tables; the object delegates to them |
@@ -84,7 +85,7 @@ The service is split across 6 files: `ScanningService.kt` (lifecycle, scan loop)
 
 ### Navigation
 
-Compose Navigation in `MainActivity.kt` (`AppNavigation()` composable). Routes include: `main`, `map`, `settings`, `detection_settings`, `security`, `privacy`, `nuke_settings`, `ai_settings`, `flipper_settings`, `active_probes`.
+Compose Navigation in `MainActivity.kt` (`AppNavigation()` composable). Routes include: `main`, `map`, `settings`, `detection_settings`, `security`, `privacy`, `nuke_settings`, `ai_settings`, `flipper_settings`, `active_probes`, `bug_sweep`, `device_integrity`, `tracker_locate` (build with `TrackerLocate.route(target)`), `known_cameras` (only with `MAP_ENABLED`), `route_sweep`, `evidence_bundle`, `places`, `signature_packs`, `surface_settings`.
 
 ### Key Dependencies
 
@@ -253,6 +254,28 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `ai/PromptSanitizer.kt` | ~70 | Strips prompt-injection markers from detection text before it reaches the LLM |
 | `monitoring/SatelliteNameMatcher.kt` | ~60 | Token-based satellite-operator name matching (avoids "INDOSAT"/"COMCAST" substring false matches) |
 
+### Features added after the core detectors
+
+One row per feature; each package has small, single-purpose files (none over ~600 lines).
+
+| Feature | Where | What |
+|---------|-------|------|
+| Vendor signatures | `data/model/VendorBleSignatures.kt`, `DetectionPatternsVendorOuis.kt`, `DeviceTypeInfoVendorEntries.kt`, `detection/handler/BleVendorSignatureChecks.kt` | Bluetooth SIG company-ID / member-UUID signatures (camera glasses, Sidewalk endpoint frame, Verkada/Hikvision/Axis, Motorola Solutions) and IEEE OUIs for camera and ALPR makers; BLE check runs as priority 5b |
+| Drone Remote ID | `detection/remoteid/` (parser, tracker, snapshot, factory), `service/RemoteIdScanHooks.kt`, `scanner/remoteid/RemoteIdNanScanner.kt`, `ui/components/RemoteId*.kt` | ASTM F3411 over BLE 4/5 (UUID 0xFFFA), WiFi beacon IE (API 30+), opt-in WiFi Aware; one row per drone; drone and operator position in `rawData` |
+| UWB awareness | `detection/uwb/UwbCapability.kt` | Phone UWB hardware check and which tracker models carry UWB; the app never ranges |
+| Tracker locate | `locate/`, `ui/screens/TrackerLocateScreen.kt` | UI-process low-latency scan, RSSI gauge, address-rotation follower, non-owner play-sound (DULT, AirTag) |
+| Device Integrity | `integrity/`, `ui/screens/DeviceIntegrityScreen.kt` | Monitoring-app audit, mic/camera in-use monitor, USB findings, 2G exposure; findings are not detections |
+| Bug Sweep | `sweep/`, `ui/screens/BugSweep*.kt` | Magnetometer sweep and Camera2 IR-LED spotter; manual findings stored with `DetectionSource.MANUAL_SWEEP` |
+| Joined-network monitor | `service/JoinedNetwork*.kt` | Passive network-layer MITM indicators on the connected WiFi; reports through `RogueWifiMonitor.reportAnomaly` |
+| TPMS vehicle tail | `detection/tpms/`, `data/TpmsOwnVehicle.kt`, `ui/screens/TpmsSensorsCard.kt`, Flipper message `0x41` | Following by repeated tyre-sensor ID; needs Flipper firmware with TPMS decoders |
+| Known cameras | `data/cameras/`, `detection/cameras/KnownCameraProximity.kt`, `service/KnownCameraHooks.kt`, `ui/screens/MapKnownCameraLayer.kt`, `KnownCamerasSettingsScreen.kt` | User-imported camera dataset (GeoJSON / Overpass / CSV), map layer, proximity advisory, corroboration of live ALPR detections |
+| Exports | `export/` (escaping, redaction, GPX, GeoJSON, WiGLE CSV), `export/sweep/`, `export/evidence/`, `ui/screens/RouteSweep*.kt`, `EvidenceBundle*.kt` | Route sweep report, WigleWifi-1.6 CSV, passphrase-encrypted `.fyeb` evidence bundle (`docs/EVIDENCE_BUNDLE_FORMAT.md`, `scripts/open_evidence_bundle.py`) |
+| Place baselines | `baseline/`, `data/PlaceBaselineRepository.kt`, `service/PlaceBaseline*.kt`, `ui/screens/Places*.kt` | Learns what is normal at a place; changes notifications only |
+| Signature packs | `data/sigpack/`, `service/SignaturePackMatcher.kt`, `ui/screens/SignaturePacks*.kt` | Signed, user-imported pattern packs (`docs/SIGNATURE_PACKS.md`, `scripts/sigpack.py`) |
+| Scan capture & replay | `capture/`, `service/ServiceCaptureHooks.kt`, `ui/screens/ScanCaptureSection.kt` | See Debug & Test Mode |
+| Glanceable surfaces | `surface/`, `service/DetectionAlertNotifications.kt`, `data/SurfaceSettings.kt`, `ui/screens/SurfaceSettingsScreen.kt` | Home-screen widget, Quick Settings tiles, watch-bridged alerts; all run in `:scanning` |
+| Design system | `design-system/` (not in the APK), `scripts/design_tokens.py`, `ui/theme/FlockTokens.kt`, generated `ui/theme/DesignTokens.kt`, `ui/components/SeverityComponents.kt`, `FeedbackStates.kt`, `SettingsRows.kt`, `ConfirmDialog.kt` | Tokens, shared components, preview cards for `/design-sync`; `design-system/ADOPTION.md` is the checklist for a new screen |
+
 ## Sideload vs System vs OEM Variants
 
 Three product flavors with different capability tiers, detected at runtime by `PrivilegeModeDetector` (`privilege/PrivilegeMode.kt`).
@@ -279,7 +302,7 @@ ScannerFactory.createBluetoothScanner()  → StandardBluetoothScanner or SystemB
 ScannerFactory.createCellularScanner()   → StandardCellularScanner or SystemCellularScanner
 ```
 
-Test mode: `ScannerFactory.setTestMode(true, mockWifi, mockBle, mockCellular)` swaps in mock scanners.
+`ScanningService` does not use the factory: it consumes platform scan results directly. `ScannerFactory.setTestMode(...)` and the mock scanners have no caller in the service, so they do not put data through the real handlers (see Debug & Test Mode).
 
 ### OEM Feature Flags (`config/OemFeatureFlags.kt`)
 
@@ -453,7 +476,9 @@ Additional pattern types in `DetectionPatterns.kt`:
 
 **Test scenarios**: Tracker Following, Cell Site Simulator (StingRay), GNSS Spoofing, Surveillance Camera, Ultrasonic Beacon, High Threat Environment, Normal Environment (for FP testing), Drone Surveillance.
 
-**Mock scanner integration**: `ScannerFactory.setTestMode(true, mockWifi, mockBle, mockCellular)` replaces real scanners. Mock data flows through normal detection handlers. Detections marked with `[TEST_MODE]` in `matchedPatterns`. Config: `TestModeConfig(enabled, activeScenarioId, dataEmissionIntervalMs=3000)`.
+**How scenarios run**: `TestModeOrchestrator` runs in the UI process and writes detections for the scenario's mock devices straight to the repository; `testmode/TestModeClassifier.kt` types each mock with the real signature database. It does not go through `ScanningService` or the handlers. Rows carry `[TEST_MODE` at the start of `matchedPatterns`. Config: `TestModeConfig(enabled, activeScenarioId, dataEmissionIntervalMs=3000)`.
+
+**Scan capture & replay** (`capture/`, `docs/SCAN_CAPTURE_FORMAT.md`): the path that does exercise the real pipeline. A user-started recorder in the `:scanning` process writes raw scanner inputs (BLE, WiFi, cell snapshots, location; GNSS and ultrasonic summaries record-only) to a gzip JSONL capture, redacted by default. Replay feeds a capture through the real BLE/WiFi/cellular handlers and `handleDetection`; replayed rows carry `"[TEST_MODE,REPLAY]"` as the first `matchedPatterns` element. JVM regression: `CaptureRegressionHarness.runFixture("capture-fixtures/<file>")` with fixtures in `app/src/test/resources/capture-fixtures/` (`captures/` is git-ignored).
 
 ### Detection Deduplication (`detection/DetectionDeduplicator.kt`)
 
@@ -500,7 +525,7 @@ For enriched heuristic data: add fields to the appropriate `EnrichedDetectorData
 ### Debug & Testing
 
 1. Add a test scenario in `testmode/TestScenario.kt` with mock scan data for the new device
-2. Use test mode to verify the detection pipeline end-to-end: `ScannerFactory.setTestMode(true, ...)` → mock data → handler analysis → detection stored → UI display
+2. Verify the pipeline end-to-end with a capture: record or hand-build a capture fixture and run it through `CaptureRegressionHarness` (JVM) or replay it from the test-mode screen (device). Test-mode scenarios only check classification and display
 3. Write unit tests for pattern matching (positive matches AND negative matches to avoid false positives)
 4. Verify threat scoring produces appropriate severity for the device type
 
@@ -573,6 +598,8 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 - Detection processing/alerts: `service/DetectionProcessor.kt`
 - Cross-process state: `service/ScanningServiceState.kt`
 - IPC protocol/client: `service/ScanningServiceIpc.kt`
+- Scan loop body (BLE burst timing, per-cycle cleanup): `service/ScanningServiceScanLoop.kt`
+- New feature needing create/destroy wiring in the service: `service/ScanningServiceFeatureHooks.kt` (add to the existing hook functions, not to `onCreate`/`onDestroy`)
 
 **Changing LLM prompts?**
 - Single-detection prompts: `ai/PromptTemplates.kt`
@@ -598,6 +625,18 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 - **Registry values**: take OUIs from the bundled IEEE list (`assets/oui.csv`) and Bluetooth company IDs / member UUIDs from the Bluetooth SIG assigned numbers, and cite the source in a comment. Do not write them from memory.
 - **Android scan throttling**: BLE (duty cycling on Android 8+) and WiFi (4 scans per 2 minutes on Android 9+) are throttled on sideload; system/OEM modes bypass these limits.
 - **Detection accuracy**: False positives are annoying but false negatives can be dangerous. Err on the side of detection. Never reduce thresholds without documented justification and confirmation that real threats won't be masked.
+- **Test data never alerts**: `handleDetection` stores test and replay detections without alerting or feeding `CrossDomainAnalyzer`. They are recognised only by the marker at the start of `matchedPatterns` (`DetectionUpsertPolicy.isTestMode`). Never match `[TEST_MODE` elsewhere in that field: device names, SSIDs and pack or rule labels end up in it.
+- **Passive by default**: nothing a preset switches on may transmit. WiFi Aware Remote ID (joins a NAN cluster) is an explicit opt-in and is excluded from PARANOID. The joined-network monitor must never send a probe, DNS query or ARP request; pass only IP literals to `InetAddress`.
+- **No network in imports and exports**: known-camera datasets, signature packs, publisher keys and captures come from user-picked files (SAF); exports go to a SAF document or the share sheet. Every export writer takes detections already passed through `ExportRedaction`, which also scrubs positions held outside `latitude`/`longitude` (Remote ID snapshot, dataset camera ids): extend it when a detector starts storing a position in a text field.
+- **Wipe paths**: data a feature stores outside Room (place baselines, captures, TPMS sensor log, joined-network fingerprints, widget state) must be cleared by the nuke, quick wipe and screen-lock purge paths.
+- **Advisories and alert shaping do not change detection**: known-camera advisories are always INFO and skip `handleDetection`; dataset corroboration only raises a score, never above HIGH; place baselines only silence or drop a notification and never for CRITICAL, cellular, forensics, behavioural or escalating detections (`PlaceBaselinePolicy.neverSuppressReason`). Signature packs only add patterns after built-ins and custom rules.
+- **Vendor IDs are not product IDs**: score vendor-only Bluetooth signatures (e.g. Meta, which also covers Quest) below product-specific ones, and require the full Sidewalk frame layout rather than the UUID or company ID alone.
+- **Privileged permissions**: adding one means updating the manifest, `system/privapp-permissions-flockyou.xml` and `SystemPermissionHelper.PRIVILEGED_PERMISSIONS` together, then running `scripts/check-privapp-allowlist.py`; a missing allowlist entry stops a user build from booting.
+- **Starting scanning from a widget, tile or notification** goes through `surface/ScanControlActivity`: a location/microphone foreground service cannot be started from the background on Android 14. From the UI process use `SurfaceSignals`, never `SurfaceUpdater`.
+- **New `AudioRecord` users** register their session with `OwnAudioSessions.add()`, or the mic monitor reports the app's own recording.
+- **Design tokens**: colours, sizes, radii, durations and type sizes live in `design-system/tokens/tokens.json`; edit there, run `python3 scripts/design_tokens.py`, commit the generated files. UI code reads `MaterialTheme` and `FlockTheme`; severity is always `ThreatBadge` / `FindingCard` (colour + glyph + word), never a per-screen colour map. `python3 scripts/design_tokens.py --check` runs in CI. Map overlay category colours are tokens too (`FlockTheme.colors.mapKnownAlpr` etc., resources `R.color.map_*`): osmdroid overlays read the resources, Compose legends read `FlockTheme`. The Claude Design System page is built from the same tokens by `scripts/design_system_artifact.py` and is read-only (synced from code; re-sync with `/design-sync`).
+- **A new `DeviceType`** also needs a `DeviceTypeProfile` (enforced by `DeviceTypeProfileRegistryTest`), branches in `ai/ThreatAdvice.kt` and `ai/PatternAnalyzer.kt`, and, for a tracker, an entry in `TrackerLocate.TRACKER_DEVICE_TYPES`.
+- **Detection rows are one per device** (first seen, last seen, latest location). There is no per-sighting or GPS history; follower inference in the route sweep report depends on that.
 
 ## Testing
 

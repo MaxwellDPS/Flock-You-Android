@@ -2,37 +2,67 @@ package com.flockyou.ui.components
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.flockyou.data.model.*
 import com.flockyou.ui.theme.*
 
 /**
- * Get color for threat level
+ * Accent colour of a threat level: for stripes, icons and graphics (3:1 on surfaces).
+ * For coloured text use [toTextColor]; for badges use [toContainerColor] / [toOnContainerColor].
  */
 @Composable
-fun ThreatLevel.toColor(): Color = when (this) {
-    ThreatLevel.CRITICAL -> ThreatCritical
-    ThreatLevel.HIGH -> ThreatHigh
-    ThreatLevel.MEDIUM -> ThreatMedium
-    ThreatLevel.LOW -> ThreatLow
-    ThreatLevel.INFO -> ThreatInfo
+@ReadOnlyComposable
+fun ThreatLevel.toColor(): Color = FlockTheme.colors.threat(this).accent
+
+/** Text colour of a threat level: 4.5:1 on background, surface and surfaceVariant. */
+@Composable
+@ReadOnlyComposable
+fun ThreatLevel.toTextColor(): Color = FlockTheme.colors.threat(this).text
+
+/** Opaque badge / banner background of a threat level. */
+@Composable
+@ReadOnlyComposable
+fun ThreatLevel.toContainerColor(): Color = FlockTheme.colors.threat(this).container
+
+/** Content colour on [toContainerColor] (4.5:1). */
+@Composable
+@ReadOnlyComposable
+fun ThreatLevel.toOnContainerColor(): Color = FlockTheme.colors.threat(this).onContainer
+
+/**
+ * Severity glyph. Each level has its own shape so severity never depends on colour alone:
+ * octagon (critical), triangle (high), filled circle with "!" (medium), filled "i" (low), outlined "i" (info).
+ */
+fun ThreatLevel.toIcon(): ImageVector = when (this) {
+    ThreatLevel.CRITICAL -> Icons.Filled.Dangerous
+    ThreatLevel.HIGH -> Icons.Filled.Warning
+    ThreatLevel.MEDIUM -> Icons.Filled.Error
+    ThreatLevel.LOW -> Icons.Filled.Info
+    ThreatLevel.INFO -> Icons.Outlined.Info
+}
+
+/** Spoken / written severity, e.g. "Critical severity". Use in content descriptions. */
+fun ThreatLevel.toSeverityLabel(): String = when (this) {
+    ThreatLevel.INFO -> "Informational"
+    else -> "$displayName severity"
 }
 
 /**
  * Get color for signal strength
  */
 @Composable
-fun SignalStrength.toColor(): Color = when (this) {
-    SignalStrength.EXCELLENT -> SignalExcellent
-    SignalStrength.GOOD -> SignalGood
-    SignalStrength.MEDIUM -> SignalMedium
-    SignalStrength.WEAK -> SignalWeak
-    SignalStrength.VERY_WEAK -> SignalVeryWeak
-    SignalStrength.UNKNOWN -> Color.Gray
-}
+@ReadOnlyComposable
+fun SignalStrength.toColor(): Color = FlockTheme.colors.signal(this)
+
+/** Protocol hue, for protocol chips, filters and chart series. Always pair with [toIcon] and the name. */
+@Composable
+@ReadOnlyComposable
+fun DetectionProtocol.toColor(): Color = FlockTheme.colors.protocol(this)
 
 /**
  * Get icon for device type
@@ -53,6 +83,7 @@ fun DeviceType.toIcon(): ImageVector = when (this) {
     DeviceType.STINGRAY_IMSI -> Icons.Default.CellTower
     DeviceType.ROGUE_AP -> Icons.Default.WifiOff
     DeviceType.HIDDEN_CAMERA -> Icons.Default.Visibility
+    DeviceType.SMART_GLASSES -> Icons.Default.CameraFront
     DeviceType.SURVEILLANCE_VAN -> Icons.Default.DirectionsCar
     DeviceType.TRACKING_DEVICE -> Icons.Default.LocationOn
     DeviceType.RF_JAMMER -> Icons.Default.SignalCellularOff
@@ -61,6 +92,7 @@ fun DeviceType.toIcon(): ImageVector = when (this) {
     DeviceType.RF_INTERFERENCE -> Icons.Default.SettingsInputAntenna
     DeviceType.RF_ANOMALY -> Icons.Default.Insights
     DeviceType.HIDDEN_TRANSMITTER -> Icons.Default.SpeakerPhone
+    DeviceType.VEHICLE_TPMS -> Icons.Default.DirectionsCar
     DeviceType.ULTRASONIC_BEACON -> Icons.Default.Hearing
     DeviceType.SATELLITE_NTN -> Icons.Default.SatelliteAlt
     DeviceType.GNSS_SPOOFER -> Icons.Default.GpsOff

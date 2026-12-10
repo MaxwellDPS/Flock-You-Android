@@ -15,6 +15,8 @@ internal fun ScanningService.clearWifiRfAnomalies() {
         monitor.clearAnomalies()
         monitor.clearHistory()
     }
+    // Remembered gateway/DNS fingerprints of joined networks (hashed network key, local addresses)
+    joinedNetworkMonitor?.clearHistory()
     rfSignalAnalyzer?.let { analyzer ->
         analyzer.clearAnomalies()
         analyzer.clearHistory()

@@ -963,6 +963,12 @@ class GnssSatelliteMonitor(
             if (status.usedInFix(i)) usedInFix++
         }
 
+        // Scan capture tap: a throttled summary of the frame, only while the user is recording
+        com.flockyou.capture.CaptureTaps.recorder?.record { t ->
+            com.flockyou.capture.CaptureSummaries.gnss(
+                t, satelliteList.map { it.constellation.name to it.cn0DbHz }, usedInFix
+            )
+        }
         processSatelliteFrame(satelliteList, usedInFix)
     }
 

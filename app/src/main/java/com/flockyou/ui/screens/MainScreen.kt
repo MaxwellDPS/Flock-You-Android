@@ -64,6 +64,9 @@ fun MainScreen(
     onNavigateToWifiSecurity: () -> Unit = {},
     onNavigateToServiceHealth: () -> Unit = {},
     onNavigateToActiveProbes: () -> Unit = {},
+    onNavigateToBugSweep: () -> Unit = {},
+    onNavigateToTrackerLocate: (com.flockyou.locate.LocateTarget) -> Unit = {},
+    onNavigateToRouteSweep: () -> Unit = {},
     deepLink: com.flockyou.DeepLink? = null,
     onDeepLinkHandled: () -> Unit = {}
 ) {
@@ -219,6 +222,15 @@ fun MainScreen(
                             imageVector = Icons.Default.Map,
                             contentDescription = "Map"
                         )
+                    }
+                    // Route sweep report, exports and evidence bundle; shown with the history list
+                    if (pagerState.currentPage == 1) {
+                        IconButton(onClick = onNavigateToRouteSweep) {
+                            Icon(
+                                imageVector = Icons.Default.Route,
+                                contentDescription = "Route sweep report"
+                            )
+                        }
                     }
                     // Export debug info button - only shown in advanced mode
                     if (uiState.advancedMode) {
@@ -433,6 +445,7 @@ fun MainScreen(
                                 onNavigateToUltrasonicDetection = onNavigateToUltrasonicDetection,
                                 onNavigateToSatelliteDetection = onNavigateToSatelliteDetection,
                                 onNavigateToWifiSecurity = onNavigateToWifiSecurity,
+                                onNavigateToBugSweep = onNavigateToBugSweep,
                                 wifiAnomalyCount = filteredRogueWifiAnomalies.size,
                                 rfAnomalyCount = viewModel.getFilteredRfAnomalies().size,
                                 ultrasonicBeaconCount = uiState.ultrasonicBeacons.size,
@@ -763,7 +776,36 @@ fun MainScreen(
                                                 )
                                             }
                                         )
+
                                     }
+                                }
+
+                                // Place profiles: hide what is normal at a saved place
+                                val baselineCount = remember(uiState.detections, uiState.placeTags) {
+                                    viewModel.getBaselineCount()
+                                }
+                                if (baselineCount > 0 || uiState.hideBaseline) {
+                                    FilterChip(
+                                        selected = uiState.hideBaseline,
+                                        onClick = { viewModel.toggleHideBaseline() },
+                                        label = {
+                                            Text(
+                                                text = if (uiState.hideBaseline) {
+                                                    "Baseline hidden ($baselineCount)"
+                                                } else {
+                                                    "Hide baseline ($baselineCount)"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Place,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -869,6 +911,7 @@ fun MainScreen(
                                             key = { it.id }
                                         ) { detection ->
                                             if (viewModel.isOwnDevice(detection, ownDeviceKeys)) OwnDeviceMarker()
+                                            uiState.placeTags[detection.id]?.let { PlaceBaselineMarker(it) }
                                             SwipeableDetectionCard(
                                                 detection = detection,
                                                 onClick = { selectedDetection = detection },
@@ -916,6 +959,7 @@ fun MainScreen(
                                             key = { it.id }
                                         ) { detection ->
                                             if (viewModel.isOwnDevice(detection, ownDeviceKeys)) OwnDeviceMarker()
+                                            uiState.placeTags[detection.id]?.let { PlaceBaselineMarker(it) }
                                             SwipeableDetectionCard(
                                                 detection = detection,
                                                 onClick = { selectedDetection = detection },
@@ -992,6 +1036,7 @@ fun MainScreen(
                             scanSchedulerStatus = uiState.flipperScanSchedulerStatus,
                             onboardingSettings = flipperOnboardingSettings,
                             showSetupWizard = showFlipperSetupWizard,
+                            tpmsContent = { TpmsSensorsSection(viewModel.flipperScannerManager.tpmsMonitor) },
                             onShowSetupWizard = { viewModel.openFlipperSetupWizard() },
                             onDismissSetupWizard = { viewModel.dismissFlipperSetupWizard() },
                             onCompleteSetupWizard = { viewModel.completeFlipperSetupWizard() },
@@ -1159,12 +1204,22 @@ fun MainScreen(
             }
         } else null
 
-        CompositionLocalProvider(LocalOwnDeviceAction provides ownDeviceAction) {
+        CompositionLocalProvider(
+            LocalOwnDeviceAction provides ownDeviceAction,
+            LocalPlaceBaseline provides uiState.placeTags[detection.id]
+        ) {
         DetectionDetailSheet(
             detection = detection,
             enrichedData = viewModel.getEnrichedData(detection.id)
                 ?: selectedEnrichedData?.takeIf { it.first == detection.id }?.second,
             privilegeMode = viewModel.privilegeMode,
+            onLocate = com.flockyou.locate.TrackerLocate.targetFor(detection)?.let { target ->
+                {
+                    viewModel.clearRelatedDetections()
+                    selectedDetection = null
+                    onNavigateToTrackerLocate(target)
+                }
+            },
             onDismiss = {
                 viewModel.clearRelatedDetections()
                 selectedDetection = null

@@ -53,6 +53,8 @@ import java.util.*
 fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onNavigateToNotifications: () -> Unit = {},
+    onNavigateToSurfaces: () -> Unit = {},
+    onNavigateToPlaces: () -> Unit = {},
     onNavigateToDetectionSettings: () -> Unit = {},
     onNavigateToSecurity: () -> Unit = {},
     onNavigateToPrivacy: () -> Unit = {},
@@ -61,7 +63,10 @@ fun SettingsScreen(
     onNavigateToAiSettings: () -> Unit = {},
     onNavigateToServiceHealth: () -> Unit = {},
     onNavigateToTestMode: () -> Unit = {},
-    onNavigateToFlipperSettings: () -> Unit = {}
+    onNavigateToFlipperSettings: () -> Unit = {},
+    onNavigateToBugSweep: () -> Unit = {},
+    onNavigateToDeviceIntegrity: () -> Unit = {},
+    onNavigateToKnownCameras: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -572,6 +577,16 @@ fun SettingsScreen(
                         onClick = onNavigateToAllDetections
                     )
                 }
+
+                // Imported camera dataset (map layer, proximity alerts)
+                if (OemFeatureFlags.MAP_ENABLED) item {
+                    SettingsItem(
+                        icon = Icons.Default.Videocam,
+                        title = "Known Cameras",
+                        subtitle = "Import a DeFlock / OpenStreetMap camera file for the map and alerts",
+                        onClick = onNavigateToKnownCameras
+                    )
+                }
             }
 
             // 4. Alerts & Notifications Section (collapsible)
@@ -600,6 +615,24 @@ fun SettingsScreen(
                         title = "Notifications",
                         subtitle = "Alert sounds, vibration, quiet hours",
                         onClick = onNavigateToNotifications
+                    )
+                }
+
+                item {
+                    SettingsItem(
+                        icon = Icons.Default.Widgets,
+                        title = "Widget, Tiles & Watch",
+                        subtitle = "Discreet mode, alerts on a paired watch",
+                        onClick = onNavigateToSurfaces
+                    )
+                }
+
+                item {
+                    SettingsItem(
+                        icon = Icons.Default.Place,
+                        title = "Places",
+                        subtitle = "Quieter alerts for what is normal at home or work",
+                        onClick = onNavigateToPlaces
                     )
                 }
 
@@ -674,6 +707,15 @@ fun SettingsScreen(
                         title = "App Lock",
                         subtitle = "PIN and biometric authentication",
                         onClick = onNavigateToSecurity
+                    )
+                }
+
+                item {
+                    SettingsItem(
+                        icon = Icons.Default.HealthAndSafety,
+                        title = "Device Integrity",
+                        subtitle = "Monitoring apps, microphone and camera use, USB and 2G exposure on this phone",
+                        onClick = onNavigateToDeviceIntegrity
                     )
                 }
 
@@ -916,6 +958,16 @@ fun SettingsScreen(
                         title = "Service Health",
                         subtitle = "View detector status, errors, and restart counts",
                         onClick = onNavigateToServiceHealth
+                    )
+                }
+
+                // Manual bug sweep tools
+                item {
+                    SettingsItem(
+                        icon = Icons.Default.Explore,
+                        title = "Bug Sweep",
+                        subtitle = "Magnet sweep and infrared camera spotter for rooms, cars and bags",
+                        onClick = onNavigateToBugSweep
                     )
                 }
 

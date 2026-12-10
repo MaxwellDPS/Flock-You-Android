@@ -31,6 +31,20 @@ void scheduler_subghz_callback_impl(
         detection->protocol_name, detection->frequency, signal_type);
 }
 
+void scheduler_subghz_decoded_callback_impl(
+    const FlockSubGhzDetection* detection,
+    const char* decoded_text,
+    void* context) {
+
+    DetectionScheduler* scheduler = context;
+    if (!scheduler || !scheduler->running) return;
+
+    if (scheduler->config.subghz_decoded_callback) {
+        scheduler->config.subghz_decoded_callback(
+            detection, decoded_text, scheduler->config.callback_context);
+    }
+}
+
 void scheduler_ble_callback_impl(
     const BleDeviceExtended* device,
     void* context) {

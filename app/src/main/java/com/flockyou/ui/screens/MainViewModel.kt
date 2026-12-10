@@ -89,6 +89,10 @@ data class MainUiState(
     val filterMatchAll: Boolean = true, // true = AND, false = OR
     val hideFalsePositives: Boolean = true, // Hide detections flagged as FP by default
     val fpFilterThreshold: Float = 0.6f, // FP score threshold for filtering (MEDIUM_CONFIDENCE)
+    // Place profiles: hide detections that are baseline at a saved place (MainViewModelPlaces.kt)
+    val hideBaseline: Boolean = false,
+    // detection id -> where it stands at a saved place; only tagged detections are present
+    val placeTags: Map<String, com.flockyou.baseline.BaselineAssessment> = emptyMap(),
     // New unified filters
     val filterProtocols: Set<DetectionProtocol> = emptySet(), // Empty = all protocols
     val filterTimeRange: TimeRange = TimeRange.ALL_TIME,
@@ -201,7 +205,8 @@ class MainViewModel @Inject constructor(
     internal val flipperOnboardingRepository: FlipperOnboardingRepository,  // Flipper onboarding
     internal val flipperSettingsRepository: FlipperSettingsRepository,  // Flipper settings (scan modules, WIPS, etc.)
     internal val enrichedDataCache: com.flockyou.ai.EnrichedDataCache,  // Enriched detector data cache
-    internal val ownDeviceRepository: com.flockyou.data.repository.OwnDeviceRepository  // "This is my device" list
+    internal val ownDeviceRepository: com.flockyou.data.repository.OwnDeviceRepository,  // "This is my device" list
+    internal val placeBaselineRepository: com.flockyou.data.PlaceBaselineRepository  // Place profiles / baselines
 ) : AndroidViewModel(application) {
 
     /** Match keys of devices the user marked as their own (see MainViewModelOwnDevices.kt). */
@@ -397,6 +402,9 @@ class MainViewModel @Inject constructor(
     val prioritizedEnrichmentIds: StateFlow<Set<String>> = _prioritizedEnrichmentIds.asStateFlow()
 
     init {
+        // Place profiles: keep the "baseline at / new at <place>" tags current (MainViewModelPlaces.kt)
+        startPlaceTagUpdates()
+
         // The serviceConnection is now a singleton injected via Hilt
         // It is automatically bound when created by the provider
 
@@ -1193,6 +1201,8 @@ class MainViewModel @Inject constructor(
                 analyzedAt = System.currentTimeMillis()
             )
             storeUpdate(updatedDetection)
+            // A confirmed threat is never "normal" at a saved place again
+            placeBaselineRepository.excludeDetection(updatedDetection)
         }
     }
 

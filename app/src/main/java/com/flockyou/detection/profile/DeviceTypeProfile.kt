@@ -383,6 +383,36 @@ object DeviceTypeProfileRegistry {
                 )
             ),
 
+            // ==================== Vehicle tyre sensors (TPMS) ====================
+            DeviceType.VEHICLE_TPMS to DeviceTypeProfile(
+                deviceType = DeviceType.VEHICLE_TPMS,
+                description = "A tyre-pressure sensor (TPMS) of a vehicle that is not yours. Each sensor broadcasts a fixed, unencrypted ID. The same foreign ID heard at several separate places means the same vehicle was near you at each of them. This identifies a wheel, not a driver or an intent: commuters, neighbours and delivery vehicles produce the same pattern.",
+                category = "Vehicle Following",
+                surveillanceType = "Physical Surveillance",
+                typicalOperator = "Unknown - any vehicle with direct TPMS; a repeat sighting may be a tail or an ordinary shared route",
+                legalFramework = "TPMS is mandatory vehicle safety equipment; following a person may be stalking or harassment depending on jurisdiction",
+                dataCollected = listOf(
+                    "Nothing is collected by the sensor itself - it only transmits",
+                    "Its fixed ID lets anyone with a receiver recognise the vehicle",
+                    "Repeated presence near you reveals that a vehicle shares your movements"
+                ),
+                privacyImpact = PrivacyImpact.HIGH,
+                recommendations = listOf(
+                    Recommendation(1, "Check whether the sensor belongs to a vehicle you use and mark it as yours", RecommendationUrgency.HIGH),
+                    Recommendation(2, "Note the places and times, and look for the same vehicle visually", RecommendationUrgency.MEDIUM),
+                    Recommendation(3, "Vary your route; a vehicle that stays with you through unnecessary turns is not a coincidence", RecommendationUrgency.MEDIUM),
+                    Recommendation(4, "If you believe you are being followed, drive to a public, staffed place and contact the authorities", RecommendationUrgency.HIGH),
+                    Recommendation(5, "Absence of a detection proves nothing: many vehicles have no transmitting sensors and most bursts are missed", RecommendationUrgency.INFORMATIONAL)
+                ),
+                aiPromptTemplate = "Analyze this repeated tyre-sensor (TPMS) sighting. Consider: number of distinct places, separation in distance and time, separate encounters, whether the route is a shared commute, and that an ID identifies a vehicle, not intent.",
+                threatScoreBase = 40,
+                threatModifiers = listOf(
+                    ThreatModifier("Seen at three or more separate places", 20, "Unlikely to be a single shared stretch of road"),
+                    ThreatModifier("Seen on separate encounters", 20, "The vehicle found you again after losing contact"),
+                    ThreatModifier("Places lie on a routine commute", -20, "Other commuters share the same route and times")
+                )
+            ),
+
             // ==================== Fleet/Commercial Vehicles ====================
             DeviceType.FLEET_VEHICLE to DeviceTypeProfile(
                 deviceType = DeviceType.FLEET_VEHICLE,
@@ -540,7 +570,8 @@ object DeviceTypeProfileRegistry {
                     ThreatModifier("Repeated detection", 15, "Persistent presence")
                 )
             )
-        ) + hackingToolProfiles() // Hacking tool profiles live in HackingToolProfiles.kt
+        // Hacking tool profiles live in HackingToolProfiles.kt, camera glasses in WearableRecordingProfiles.kt
+        ) + hackingToolProfiles() + wearableRecordingProfiles()
     }
 
     private fun createDefaultProfile(deviceType: DeviceType): DeviceTypeProfile {

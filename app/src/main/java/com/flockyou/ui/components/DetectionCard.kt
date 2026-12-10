@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -258,6 +260,7 @@ fun DetectionCard(
     ouiLookupViewModel: OuiLookupViewModel = hiltViewModel()
 ) {
     val threatColor = detection.threatLevel.toColor()
+    val threatTextColor = detection.threatLevel.toTextColor()
     val dateFormat = remember { SimpleDateFormat("MMM dd", Locale.getDefault()) }
 
     // Calculate relative time (not memoized so it updates on recomposition)
@@ -283,10 +286,10 @@ fun DetectionCard(
         onClick = onClick
     ) {
         Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            // Colored left border based on threat level (4dp width)
+            // Severity stripe
             Box(
                 modifier = Modifier
-                    .width(4.dp)
+                    .width(FlockTheme.sizes.severityStripe)
                     .fillMaxHeight()
                     .background(threatColor)
             )
@@ -294,29 +297,30 @@ fun DetectionCard(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(12.dp)
+                    .padding(FlockTheme.spacing.md)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Threat indicator
+                    // Device tile, tinted by severity. Decorative: the title and badge next to it carry the
+                    // device name and severity for accessibility services.
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(threatColor.copy(alpha = 0.2f)),
+                            .size(FlockTheme.sizes.avatar)
+                            .clip(FlockTheme.shapes.md)
+                            .background(detection.threatLevel.toContainerColor()),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = detection.deviceType.toIcon(),
-                            contentDescription = "${detection.deviceType.displayName}, Threat level: ${detection.threatLevel.name}",
-                            tint = threatColor,
+                            contentDescription = null,
+                            tint = detection.threatLevel.toOnContainerColor(),
                             modifier = Modifier.size(28.dp)
                         )
                     }
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(FlockTheme.spacing.md))
 
                 Column(
                     modifier = Modifier.weight(1f)
@@ -324,15 +328,18 @@ fun DetectionCard(
                     Row(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // The title takes the remaining width and ellipsizes; the badge is never pushed
+                        // off the row by a long device name or a large font scale.
                         Text(
-                            text = detection.deviceType.name.replace("_", " "),
+                            text = detection.deviceType.displayName,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        ThreatBadge(threatLevel = detection.threatLevel)
+                        Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
+                        ThreatBadge(threatLevel = detection.threatLevel, compact = true)
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))
@@ -357,11 +364,11 @@ fun DetectionCard(
                     ) {
                         Icon(
                             imageVector = detection.protocol.toIcon(),
-                            contentDescription = "${detection.protocol.displayName} network",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
+                            contentDescription = detection.protocol.displayName,
+                            tint = detection.protocol.toColor(),
+                            modifier = Modifier.size(FlockTheme.sizes.iconXs)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(FlockTheme.spacing.xs))
 
                         // Standardized format for all protocols
                         val displayText = when (detection.protocol) {
@@ -401,8 +408,7 @@ fun DetectionCard(
 
                         Text(
                             text = displayText,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
+                            style = FlockTheme.typography.dataSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -418,7 +424,7 @@ fun DetectionCard(
                         text = relativeTime,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium,
-                        color = if (relativeTime == "Just now") threatColor else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (relativeTime == "Just now") threatTextColor else MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     Spacer(modifier = Modifier.height(4.dp))
@@ -441,13 +447,17 @@ fun DetectionCard(
                     // Location
                     if (detection.latitude != null && detection.longitude != null) {
                         Row(
+                            modifier = Modifier.clearAndSetSemantics {
+                                contentDescription =
+                                    "Location: %.4f, %.4f".format(detection.latitude, detection.longitude)
+                            },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Default.LocationOn,
-                                contentDescription = "Location: %.4f, %.4f".format(detection.latitude, detection.longitude),
+                                contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(FlockTheme.sizes.iconXs)
                             )
                             Spacer(modifier = Modifier.width(2.dp))
                             Text(
@@ -462,13 +472,16 @@ fun DetectionCard(
                     // Seen count
                     if (detection.seenCount > 1) {
                         Row(
+                            modifier = Modifier.clearAndSetSemantics {
+                                contentDescription = "Seen ${detection.seenCount} times"
+                            },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Visibility,
-                                contentDescription = "Seen ${detection.seenCount} times",
+                                contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(FlockTheme.sizes.iconXs)
                             )
                             Spacer(modifier = Modifier.width(2.dp))
                             Text(
@@ -483,29 +496,7 @@ fun DetectionCard(
 
                     // Active indicator
                     if (detection.isActive) {
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = StatusActive.copy(alpha = 0.2f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(RoundedCornerShape(3.dp))
-                                        .background(StatusActive)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "ACTIVE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = StatusActive
-                                )
-                            }
-                        }
+                        StatusChip(label = "ACTIVE", tone = StatusTone.ACTIVE)
                     }
                 }
             }
@@ -547,7 +538,7 @@ fun DetectionCard(
                                 text = "Score: ${detection.threatScore}/100",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = FontFamily.Monospace,
-                                color = threatColor
+                                color = threatTextColor
                             )
                         }
 
@@ -588,7 +579,10 @@ fun DetectionCard(
                         )
 
                         // Raw data frame toggle and display
-                        detection.rawData?.let { rawData ->
+                        // (a Remote ID snapshot is JSON, shown decoded in the detail sheet, not a hex frame)
+                        detection.rawData?.takeUnless {
+                            com.flockyou.detection.remoteid.RemoteIdSnapshot.isRemoteIdRawData(it)
+                        }?.let { rawData ->
                             if (rawData.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Divider(
@@ -1036,6 +1030,10 @@ private fun getHighThreatSummary(detection: Detection): String {
 private fun getMediumThreatSummary(detection: Detection): String {
     return when (detection.detectionMethod) {
         DetectionMethod.WIFI_EVIL_TWIN -> "Possible fake WiFi network mimicking a legitimate one. Don't connect."
+        DetectionMethod.WIFI_NETWORK_MITM -> "The WiFi network you are on changed in several ways that match traffic interception."
+        DetectionMethod.WIFI_GATEWAY_CHANGE -> "The router address of your WiFi network changed while you were connected."
+        DetectionMethod.WIFI_DNS_TAMPERING -> "The DNS servers of your WiFi network changed while you were connected."
+        DetectionMethod.WIFI_SECURITY_DOWNGRADE -> "Your WiFi network name came back with weaker or no encryption."
         DetectionMethod.WIFI_FOLLOWING -> "This network has appeared at multiple locations you've visited."
         DetectionMethod.TRACKER_FOLLOWING -> "Bluetooth tracker detected multiple times - may be following you."
         DetectionMethod.CELL_ENCRYPTION_DOWNGRADE -> "Your phone was forced to weaker encryption - potential interception."
@@ -1081,30 +1079,55 @@ private fun getHighThreatActions(detection: Detection): List<String> {
 }
 
 /**
- * Enhanced threat badge with more prominent styling for CRITICAL/HIGH threats.
- * Uses 14sp font size with more padding for better visibility.
+ * Severity badge: severity glyph + level name on the level's opaque container colour.
+ *
+ * Severity is carried three ways (glyph shape, text, colour), so it survives colour-vision deficiencies and
+ * greyscale. Text on the container is 4.5:1 in both themes (see DesignTokensContrastTest).
+ *
+ * @param compact smaller type and padding for dense rows (related detections, map callouts)
+ * @param showIcon set false only where the glyph is already shown next to the badge
  */
 @Composable
 fun ThreatBadge(
     threatLevel: ThreatLevel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    showIcon: Boolean = true
 ) {
-    val color = threatLevel.toColor()
-    val isCriticalOrHigh = threatLevel == ThreatLevel.CRITICAL || threatLevel == ThreatLevel.HIGH
+    val contentColor = threatLevel.toOnContainerColor()
+    val isCriticalOrHigh = threatLevel.severity >= ThreatLevel.HIGH.severity
+    val textStyle = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelLarge
 
     Surface(
-        modifier = modifier.semantics { stateDescription = "Threat level: ${threatLevel.name}" },
-        shape = RoundedCornerShape(6.dp),
-        color = color.copy(alpha = if (isCriticalOrHigh) 0.3f else 0.2f),
-        shadowElevation = if (isCriticalOrHigh) 2.dp else 0.dp
+        modifier = modifier.semantics { stateDescription = threatLevel.toSeverityLabel() },
+        shape = if (compact) FlockTheme.shapes.xs else FlockTheme.shapes.sm,
+        color = threatLevel.toContainerColor(),
+        shadowElevation = if (isCriticalOrHigh && !compact) FlockTheme.elevation.level1 else FlockTheme.elevation.level0
     ) {
-        Text(
-            text = threatLevel.name,
-            fontSize = 14.sp,
-            fontWeight = if (isCriticalOrHigh) FontWeight.ExtraBold else FontWeight.Bold,
-            color = color,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-        )
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (compact) FlockTheme.spacing.xs else FlockTheme.spacing.sm,
+                vertical = if (compact) FlockTheme.spacing.xxs else FlockTheme.spacing.xs
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
+        ) {
+            if (showIcon) {
+                Icon(
+                    imageVector = threatLevel.toIcon(),
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(if (compact) FlockTheme.sizes.iconXs else FlockTheme.sizes.iconSm)
+                )
+            }
+            Text(
+                text = threatLevel.name,
+                style = textStyle,
+                fontWeight = if (isCriticalOrHigh) FontWeight.ExtraBold else FontWeight.Bold,
+                color = contentColor,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -1139,19 +1162,19 @@ fun SignalIndicator(
     }
 
     Row(
-        modifier = modifier.semantics {
-            stateDescription = "Signal strength: $signalLabel, $rssi dBm"
+        modifier = modifier.clearAndSetSemantics {
+            contentDescription = "Signal strength: $signalLabel, $rssi dBm"
         },
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = signalIcon,
-            contentDescription = "$signalLabel signal",
+            contentDescription = null,
             tint = color,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(FlockTheme.sizes.iconXs)
         )
 
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(FlockTheme.spacing.xs))
 
         Text(
             text = signalLabel,

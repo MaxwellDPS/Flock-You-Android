@@ -1,5 +1,6 @@
 package com.flockyou.ui.components
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -90,7 +91,7 @@ fun CellularStatusCard(
                             .size(8.dp)
                             .clip(CircleShape)
                             .background(
-                                if (isMonitoring) Color(0xFF4CAF50) else Color(0xFF9E9E9E)
+                                if (isMonitoring) FlockTheme.colors.statusActive else FlockTheme.colors.statusInactive
                             )
                     )
                     Spacer(modifier = Modifier.width(4.dp))
@@ -241,11 +242,11 @@ fun CellularStatusCard(
 @Composable
 private fun NetworkGenerationBadge(generation: String) {
     val color = when (generation) {
-        "5G" -> Color(0xFF2196F3)
-        "4G" -> Color(0xFF4CAF50)
-        "3G" -> Color(0xFFFFC107)
-        "2G" -> Color(0xFFF44336)
-        else -> Color(0xFF9E9E9E)
+        "5G" -> FlockTheme.colors.network5G
+        "4G" -> FlockTheme.colors.network4G
+        "3G" -> FlockTheme.colors.network3G
+        "2G" -> FlockTheme.colors.network2G
+        else -> FlockTheme.colors.statusInactive
     }
     
     Surface(
@@ -301,12 +302,8 @@ private fun CellDetail(label: String, value: String) {
 
 @Composable
 private fun AnomalyItem(anomaly: CellularMonitor.CellularAnomaly) {
-    val color = when (anomaly.severity) {
-        com.flockyou.data.model.ThreatLevel.CRITICAL -> MaterialTheme.colorScheme.error
-        com.flockyou.data.model.ThreatLevel.HIGH -> Color(0xFFF57C00)
-        com.flockyou.data.model.ThreatLevel.MEDIUM -> MaterialTheme.colorScheme.tertiary
-        else -> MaterialTheme.colorScheme.outline
-    }
+    // Same severity scale as detection cards (was a private error / orange / blue / grey mapping).
+    val color = FlockTheme.colors.threat(anomaly.severity).text
     
     var expanded by remember { mutableStateOf(false) }
     
@@ -345,7 +342,7 @@ private fun AnomalyItem(anomaly: CellularMonitor.CellularAnomaly) {
                             shape = MaterialTheme.shapes.extraSmall,
                             color = when (anomaly.confidence) {
                                 CellularMonitor.AnomalyConfidence.CRITICAL -> MaterialTheme.colorScheme.error
-                                CellularMonitor.AnomalyConfidence.HIGH -> Color(0xFFF57C00)
+                                CellularMonitor.AnomalyConfidence.HIGH -> FlockTheme.colors.threatHigh.accent
                                 CellularMonitor.AnomalyConfidence.MEDIUM -> MaterialTheme.colorScheme.tertiary
                                 else -> MaterialTheme.colorScheme.surfaceVariant
                             }.copy(alpha = 0.3f)

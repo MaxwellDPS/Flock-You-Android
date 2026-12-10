@@ -1,0 +1,304 @@
+/* GENERATED FILE - DO NOT EDIT. Source: design-system/tokens/tokens.json */
+/* Regenerate: python3 scripts/design_tokens.py */
+/* 1dp = 1px, 1sp = 1px. Colours default to the dark theme (the app's shipping theme). */
+:root {
+  --fy-space-none: 0px;
+  --fy-space-xxs: 2px;
+  --fy-space-xs: 4px;
+  --fy-space-sm: 8px;
+  --fy-space-md: 12px;
+  --fy-space-lg: 16px;
+  --fy-space-xl: 24px;
+  --fy-space-xxl: 32px;
+  --fy-space-xxxl: 48px;
+  --fy-radius-none: 0px;
+  --fy-radius-xs: 4px;
+  --fy-radius-sm: 8px;
+  --fy-radius-md: 12px;
+  --fy-radius-lg: 16px;
+  --fy-radius-xl: 28px;
+  --fy-radius-full: 999px;
+  --fy-elevation-level0: none;
+  --fy-elevation-level1: 0 1px 2px rgb(var(--fy-shadow-color) / 0.30), 0 1px 1px rgb(var(--fy-shadow-color) / 0.22);
+  --fy-elevation-level2: 0 2px 6px rgb(var(--fy-shadow-color) / 0.30), 0 1px 3px rgb(var(--fy-shadow-color) / 0.22);
+  --fy-elevation-level3: 0 3px 12px rgb(var(--fy-shadow-color) / 0.30), 0 2px 6px rgb(var(--fy-shadow-color) / 0.22);
+  --fy-elevation-level4: 0 4px 16px rgb(var(--fy-shadow-color) / 0.30), 0 2px 8px rgb(var(--fy-shadow-color) / 0.22);
+  --fy-size-touch-target: 48px;
+  --fy-size-row-min-height: 56px;
+  --fy-size-icon-xs: 14px;
+  --fy-size-icon-sm: 18px;
+  --fy-size-icon-md: 24px;
+  --fy-size-icon-lg: 32px;
+  --fy-size-icon-xl: 64px;
+  --fy-size-avatar: 48px;
+  --fy-size-severity-stripe: 4px;
+  --fy-size-status-dot: 8px;
+  --fy-motion-fast: 150ms;
+  --fy-motion-standard: 300ms;
+  --fy-motion-emphasized: 500ms;
+  --fy-motion-pulse: 1000ms;
+  --fy-motion-sweep: 2000ms;
+  --fy-opacity-disabled: 0.38;
+  --fy-opacity-muted: 0.7;
+  --fy-opacity-tint: 0.16;
+  --fy-opacity-tint-strong: 0.24;
+  --fy-opacity-scrim: 0.5;
+  --fy-font-default: Roboto, "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --fy-font-mono: "Roboto Mono", "Droid Sans Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+:root, .theme-dark {
+  --fy-primary: #00E676;
+  --fy-on-primary: #003915;
+  --fy-primary-container: #005222;
+  --fy-on-primary-container: #6AFF94;
+  --fy-secondary: #FFB74D;
+  --fy-on-secondary: #422C00;
+  --fy-secondary-container: #5E4100;
+  --fy-on-secondary-container: #FFDDB6;
+  --fy-tertiary: #64B5F6;
+  --fy-on-tertiary: #003355;
+  --fy-tertiary-container: #004477;
+  --fy-on-tertiary-container: #D1E4FF;
+  --fy-error: #FF5252;
+  --fy-on-error: #4D0003;
+  --fy-error-container: #93000A;
+  --fy-on-error-container: #FFDAD6;
+  --fy-background: #0D1117;
+  --fy-on-background: #E1E3E1;
+  --fy-surface: #161B22;
+  --fy-on-surface: #E1E3E1;
+  --fy-surface-variant: #1F2937;
+  --fy-on-surface-variant: #C0C8C4;
+  --fy-outline: #8A938E;
+  --fy-outline-variant: #30363D;
+  --fy-inverse-surface: #E1E3E1;
+  --fy-inverse-on-surface: #191C1A;
+  --fy-inverse-primary: #006D35;
+  --fy-surface-tint: #00E676;
+  --fy-threat-critical-accent: #FF1744;
+  --fy-threat-critical-text: #FF6E82;
+  --fy-threat-critical-container: #4E1A2A;
+  --fy-threat-critical-on-container: #FF8FA0;
+  --fy-threat-high-accent: #FF5722;
+  --fy-threat-high-text: #FF8A65;
+  --fy-threat-high-container: #4E2922;
+  --fy-threat-high-on-container: #FFAB91;
+  --fy-threat-medium-accent: #FFB300;
+  --fy-threat-medium-text: #FFC233;
+  --fy-threat-medium-container: #4E3F1A;
+  --fy-threat-medium-on-container: #FFD166;
+  --fy-threat-low-accent: #8BC34A;
+  --fy-threat-low-text: #9CCC65;
+  --fy-threat-low-container: #32432C;
+  --fy-threat-low-on-container: #B5DB8A;
+  --fy-threat-info-accent: #64B5F6;
+  --fy-threat-info-text: #82C4F8;
+  --fy-threat-info-container: #294055;
+  --fy-threat-info-on-container: #A6D4FA;
+  --fy-protocol-wifi: #4DD0E1;
+  --fy-protocol-bluetooth-le: #82B1FF;
+  --fy-protocol-cellular: #FFB74D;
+  --fy-protocol-satellite: #B39DDB;
+  --fy-protocol-gnss: #4DB6AC;
+  --fy-protocol-audio: #F48FB1;
+  --fy-protocol-rf: #FF8A65;
+  --fy-status-active: #4CAF50;
+  --fy-status-error: #F8635A;
+  --fy-status-warning: #FF9800;
+  --fy-status-disabled: #FFC107;
+  --fy-status-inactive: #9E9E9E;
+  --fy-signal-excellent: #00E676;
+  --fy-signal-good: #8BC34A;
+  --fy-signal-medium: #FFEB3B;
+  --fy-signal-weak: #FF9800;
+  --fy-signal-very-weak: #FF5722;
+  --fy-signal-unknown: #9E9E9E;
+  --fy-network-gen5: #42A5F5;
+  --fy-network-gen4: #4CAF50;
+  --fy-network-gen3: #FFC107;
+  --fy-network-gen2: #F8635A;
+  --fy-map-known-alpr: #5E35B1;
+  --fy-map-known-camera: #546E7A;
+  --fy-map-remote-id-drone: #6A1B9A;
+  --fy-map-remote-id-operator: #00838F;
+  --fy-map-marker-outline: #FFFFFF;
+  --fy-shadow-color: 0 0 0;
+  color-scheme: dark;
+}
+.theme-light {
+  --fy-primary: #006D35;
+  --fy-on-primary: #FFFFFF;
+  --fy-primary-container: #B6F2C6;
+  --fy-on-primary-container: #00210C;
+  --fy-secondary: #855300;
+  --fy-on-secondary: #FFFFFF;
+  --fy-secondary-container: #FFDDB6;
+  --fy-on-secondary-container: #2A1800;
+  --fy-tertiary: #0B5CAD;
+  --fy-on-tertiary: #FFFFFF;
+  --fy-tertiary-container: #D1E4FF;
+  --fy-on-tertiary-container: #001C39;
+  --fy-error: #BA1A1A;
+  --fy-on-error: #FFFFFF;
+  --fy-error-container: #FFDAD6;
+  --fy-on-error-container: #410002;
+  --fy-background: #F6F8FA;
+  --fy-on-background: #191C1A;
+  --fy-surface: #FFFFFF;
+  --fy-on-surface: #191C1A;
+  --fy-surface-variant: #E4E9EE;
+  --fy-on-surface-variant: #414944;
+  --fy-outline: #6B746F;
+  --fy-outline-variant: #C9D1D9;
+  --fy-inverse-surface: #2E312F;
+  --fy-inverse-on-surface: #EFF1EE;
+  --fy-inverse-primary: #00E676;
+  --fy-surface-tint: #006D35;
+  --fy-threat-critical-accent: #C2002B;
+  --fy-threat-critical-text: #B00027;
+  --fy-threat-critical-container: #F6DBE1;
+  --fy-threat-critical-on-container: #8E001F;
+  --fy-threat-high-accent: #B93A00;
+  --fy-threat-high-text: #A83500;
+  --fy-threat-high-container: #F5E3DB;
+  --fy-threat-high-on-container: #8A2B00;
+  --fy-threat-medium-accent: #8A5A00;
+  --fy-threat-medium-text: #7D5200;
+  --fy-threat-medium-container: #EFE8DB;
+  --fy-threat-medium-on-container: #684400;
+  --fy-threat-low-accent: #3D6E12;
+  --fy-threat-low-text: #37640F;
+  --fy-threat-low-container: #E4EBDE;
+  --fy-threat-low-on-container: #2D520C;
+  --fy-threat-info-accent: #0B5CAD;
+  --fy-threat-info-text: #0A549E;
+  --fy-threat-info-container: #DDE8F4;
+  --fy-threat-info-on-container: #084583;
+  --fy-protocol-wifi: #00697A;
+  --fy-protocol-bluetooth-le: #2F5BD0;
+  --fy-protocol-cellular: #8A5300;
+  --fy-protocol-satellite: #5E3FA8;
+  --fy-protocol-gnss: #00695C;
+  --fy-protocol-audio: #AD1457;
+  --fy-protocol-rf: #B23C17;
+  --fy-status-active: #27702B;
+  --fy-status-error: #BF2626;
+  --fy-status-warning: #9C4E00;
+  --fy-status-disabled: #805C00;
+  --fy-status-inactive: #5F6368;
+  --fy-signal-excellent: #007439;
+  --fy-signal-good: #3D6E12;
+  --fy-signal-medium: #7A6400;
+  --fy-signal-weak: #9C4E00;
+  --fy-signal-very-weak: #B93A00;
+  --fy-signal-unknown: #5F6368;
+  --fy-network-gen5: #1565C0;
+  --fy-network-gen4: #27702B;
+  --fy-network-gen3: #805C00;
+  --fy-network-gen2: #BF2626;
+  --fy-map-known-alpr: #5E35B1;
+  --fy-map-known-camera: #546E7A;
+  --fy-map-remote-id-drone: #6A1B9A;
+  --fy-map-remote-id-operator: #00838F;
+  --fy-map-marker-outline: #FFFFFF;
+  --fy-shadow-color: 31 41 55;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: light) {
+  :root:not(.theme-dark) {
+    --fy-primary: #006D35;
+    --fy-on-primary: #FFFFFF;
+    --fy-primary-container: #B6F2C6;
+    --fy-on-primary-container: #00210C;
+    --fy-secondary: #855300;
+    --fy-on-secondary: #FFFFFF;
+    --fy-secondary-container: #FFDDB6;
+    --fy-on-secondary-container: #2A1800;
+    --fy-tertiary: #0B5CAD;
+    --fy-on-tertiary: #FFFFFF;
+    --fy-tertiary-container: #D1E4FF;
+    --fy-on-tertiary-container: #001C39;
+    --fy-error: #BA1A1A;
+    --fy-on-error: #FFFFFF;
+    --fy-error-container: #FFDAD6;
+    --fy-on-error-container: #410002;
+    --fy-background: #F6F8FA;
+    --fy-on-background: #191C1A;
+    --fy-surface: #FFFFFF;
+    --fy-on-surface: #191C1A;
+    --fy-surface-variant: #E4E9EE;
+    --fy-on-surface-variant: #414944;
+    --fy-outline: #6B746F;
+    --fy-outline-variant: #C9D1D9;
+    --fy-inverse-surface: #2E312F;
+    --fy-inverse-on-surface: #EFF1EE;
+    --fy-inverse-primary: #00E676;
+    --fy-surface-tint: #006D35;
+    --fy-threat-critical-accent: #C2002B;
+    --fy-threat-critical-text: #B00027;
+    --fy-threat-critical-container: #F6DBE1;
+    --fy-threat-critical-on-container: #8E001F;
+    --fy-threat-high-accent: #B93A00;
+    --fy-threat-high-text: #A83500;
+    --fy-threat-high-container: #F5E3DB;
+    --fy-threat-high-on-container: #8A2B00;
+    --fy-threat-medium-accent: #8A5A00;
+    --fy-threat-medium-text: #7D5200;
+    --fy-threat-medium-container: #EFE8DB;
+    --fy-threat-medium-on-container: #684400;
+    --fy-threat-low-accent: #3D6E12;
+    --fy-threat-low-text: #37640F;
+    --fy-threat-low-container: #E4EBDE;
+    --fy-threat-low-on-container: #2D520C;
+    --fy-threat-info-accent: #0B5CAD;
+    --fy-threat-info-text: #0A549E;
+    --fy-threat-info-container: #DDE8F4;
+    --fy-threat-info-on-container: #084583;
+    --fy-protocol-wifi: #00697A;
+    --fy-protocol-bluetooth-le: #2F5BD0;
+    --fy-protocol-cellular: #8A5300;
+    --fy-protocol-satellite: #5E3FA8;
+    --fy-protocol-gnss: #00695C;
+    --fy-protocol-audio: #AD1457;
+    --fy-protocol-rf: #B23C17;
+    --fy-status-active: #27702B;
+    --fy-status-error: #BF2626;
+    --fy-status-warning: #9C4E00;
+    --fy-status-disabled: #805C00;
+    --fy-status-inactive: #5F6368;
+    --fy-signal-excellent: #007439;
+    --fy-signal-good: #3D6E12;
+    --fy-signal-medium: #7A6400;
+    --fy-signal-weak: #9C4E00;
+    --fy-signal-very-weak: #B93A00;
+    --fy-signal-unknown: #5F6368;
+    --fy-network-gen5: #1565C0;
+    --fy-network-gen4: #27702B;
+    --fy-network-gen3: #805C00;
+    --fy-network-gen2: #BF2626;
+    --fy-map-known-alpr: #5E35B1;
+    --fy-map-known-camera: #546E7A;
+    --fy-map-remote-id-drone: #6A1B9A;
+    --fy-map-remote-id-operator: #00838F;
+    --fy-map-marker-outline: #FFFFFF;
+    --fy-shadow-color: 31 41 55;
+    color-scheme: light;
+  }
+}
+.t-display-large { font-family: var(--fy-font-default); font-size: 57px; line-height: 64px; font-weight: 700; letter-spacing: -0.25px; }
+.t-display-medium { font-family: var(--fy-font-default); font-size: 45px; line-height: 52px; font-weight: 700; letter-spacing: 0px; }
+.t-display-small { font-family: var(--fy-font-default); font-size: 36px; line-height: 44px; font-weight: 700; letter-spacing: 0px; }
+.t-headline-large { font-family: var(--fy-font-default); font-size: 32px; line-height: 40px; font-weight: 700; letter-spacing: 0px; }
+.t-headline-medium { font-family: var(--fy-font-default); font-size: 28px; line-height: 36px; font-weight: 700; letter-spacing: 0px; }
+.t-headline-small { font-family: var(--fy-font-default); font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: 0px; }
+.t-title-large { font-family: var(--fy-font-default); font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: 0px; }
+.t-title-medium { font-family: var(--fy-font-default); font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: 0.15px; }
+.t-title-small { font-family: var(--fy-font-default); font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: 0.1px; }
+.t-body-large { font-family: var(--fy-font-default); font-size: 16px; line-height: 24px; font-weight: 400; letter-spacing: 0.5px; }
+.t-body-medium { font-family: var(--fy-font-default); font-size: 14px; line-height: 20px; font-weight: 400; letter-spacing: 0.25px; }
+.t-body-small { font-family: var(--fy-font-default); font-size: 12px; line-height: 16px; font-weight: 400; letter-spacing: 0.4px; }
+.t-label-large { font-family: var(--fy-font-default); font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: 0.1px; }
+.t-label-medium { font-family: var(--fy-font-default); font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.5px; }
+.t-label-small { font-family: var(--fy-font-default); font-size: 11px; line-height: 16px; font-weight: 500; letter-spacing: 0.5px; }
+.t-data-medium { font-family: var(--fy-font-mono); font-size: 14px; line-height: 20px; font-weight: 400; letter-spacing: 0px; }
+.t-data-small { font-family: var(--fy-font-mono); font-size: 12px; line-height: 16px; font-weight: 400; letter-spacing: 0px; }

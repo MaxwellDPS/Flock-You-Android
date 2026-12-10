@@ -1,5 +1,6 @@
 package com.flockyou.ui.components.settings
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -254,7 +255,7 @@ private fun ScanningStatusBadge(
                         if (isScanning)
                             primaryColor.copy(alpha = dotAlpha)
                         else
-                            Color(0xFF9E9E9E)
+                            FlockTheme.colors.statusInactive
                     )
             )
             Text(

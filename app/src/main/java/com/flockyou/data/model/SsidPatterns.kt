@@ -73,11 +73,11 @@ internal object SsidPatterns {
             description = "Pigvision Surveillance System"
         ),
         
-        // Generic ALPR patterns
+        // Generic ALPR patterns (typed LICENSE_PLATE_READER, not unknown: the SSID says what it is)
         DetectionPattern(
             type = PatternType.SSID_REGEX,
             pattern = "(?i)^alpr[_-]?.*",
-            deviceType = DeviceType.UNKNOWN_SURVEILLANCE,
+            deviceType = DeviceType.LICENSE_PLATE_READER,
             manufacturer = null,
             threatScore = 80,
             description = "Generic ALPR System - Automated License Plate Reader"
@@ -85,7 +85,7 @@ internal object SsidPatterns {
         DetectionPattern(
             type = PatternType.SSID_REGEX,
             pattern = "(?i)^lpr[_-]?cam.*",
-            deviceType = DeviceType.UNKNOWN_SURVEILLANCE,
+            deviceType = DeviceType.LICENSE_PLATE_READER,
             manufacturer = null,
             threatScore = 75,
             description = "License Plate Reader Camera"
@@ -93,10 +93,39 @@ internal object SsidPatterns {
         DetectionPattern(
             type = PatternType.SSID_REGEX,
             pattern = "(?i)^vigilant[_-]?.*",
-            deviceType = DeviceType.UNKNOWN_SURVEILLANCE,
+            deviceType = DeviceType.LICENSE_PLATE_READER,
             manufacturer = "Motorola Solutions",
             threatScore = 85,
             description = "Vigilant ALPR (Motorola) - competitor to Flock"
+        ),
+        // Other ALPR vendors: brand / product-name SSIDs (no common consumer use of these words;
+        // no field capture on record). Separator-or-end after the brand keeps "Rekordbox" out.
+        DetectionPattern(
+            type = PatternType.SSID_REGEX,
+            pattern = "(?i)^(genetec[ _-]?)?(autovu|sharpv)([ _-].*)?$",
+            deviceType = DeviceType.LICENSE_PLATE_READER,
+            manufacturer = "Genetec (AutoVu)",
+            threatScore = 85,
+            description = "Genetec AutoVu SharpV ALPR camera",
+            sourceUrl = "https://www.genetec.com/products/unified-security/autovu"
+        ),
+        DetectionPattern(
+            type = PatternType.SSID_REGEX,
+            pattern = "(?i)^rekor([ _-].*)?$",
+            deviceType = DeviceType.LICENSE_PLATE_READER,
+            manufacturer = "Rekor Systems",
+            threatScore = 80,
+            description = "Rekor ALPR device (Rekor Scout / Edge)",
+            sourceUrl = "https://www.rekor.ai/"
+        ),
+        DetectionPattern(
+            type = PatternType.SSID_REGEX,
+            pattern = "(?i)^elsag([ _-].*)?$",
+            deviceType = DeviceType.LICENSE_PLATE_READER,
+            manufacturer = "Leonardo (ELSAG)",
+            threatScore = 85,
+            description = "Leonardo ELSAG ALPR camera / mobile plate reader",
+            sourceUrl = "https://www.leonardocompany-us.com/lpr"
         ),
         
         // ==================== Police Technology Patterns ====================

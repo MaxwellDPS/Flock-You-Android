@@ -206,6 +206,23 @@ class DetectionUpsertTest {
     }
 
     @Test
+    fun `policy - test marker counts only where the app writes it`() {
+        // Written by test mode and by replay
+        assertTrue(DetectionUpsertPolicy.isTestModePatterns("[TEST_MODE]"))
+        assertTrue(DetectionUpsertPolicy.isTestModePatterns("[TEST_MODE] Flock Safety camera"))
+        assertTrue(DetectionUpsertPolicy.isTestModePatterns("[TEST_MODE,EVIL_TWIN]"))
+        assertTrue(DetectionUpsertPolicy.isTestModePatterns("[\"[TEST_MODE,REPLAY]\",\"SSID pattern\"]"))
+        // Real detections: the marker inside device-supplied or user-supplied text must not
+        // turn a real detection into test data, which never alerts.
+        assertFalse(DetectionUpsertPolicy.isTestModePatterns(null))
+        assertFalse(DetectionUpsertPolicy.isTestModePatterns("[]"))
+        assertFalse(DetectionUpsertPolicy.isTestModePatterns("[\"SSID: [TEST_MODE]\"]"))
+        assertFalse(DetectionUpsertPolicy.isTestModePatterns("[\"Name pattern\",\"[TEST_MODE,REPLAY]\"]"))
+        assertFalse(DetectionUpsertPolicy.isTestModePatterns("Device [TEST_MODE] nearby"))
+        assertFalse(DetectionUpsertPolicy.isTestModePatterns("[\"[SIGNATURE_PACK] [TEST_MODE] v1\"]"))
+    }
+
+    @Test
     fun `policy - matched patterns are merged`() {
         assertEquals("[a,b]", DetectionUpsertPolicy.mergeMatchedPatterns("[a]", "[b, a]"))
         assertEquals("x", DetectionUpsertPolicy.mergeMatchedPatterns(null, "x"))

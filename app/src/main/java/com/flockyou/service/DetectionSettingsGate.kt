@@ -71,6 +71,7 @@ object DetectionSettingsGate {
 
     fun blePattern(type: DeviceType): BlePattern? = when (type) {
         DeviceType.FLOCK_SAFETY_CAMERA -> BlePattern.FLOCK_SAFETY_ALPR
+        DeviceType.LICENSE_PLATE_READER -> BlePattern.OTHER_ALPR
         DeviceType.RAVEN_GUNSHOT_DETECTOR -> BlePattern.FLOCK_RAVEN
         DeviceType.SHOTSPOTTER -> BlePattern.SHOTSPOTTER
         DeviceType.AXON_POLICE_TECH -> BlePattern.AXON_DEVICES
@@ -79,12 +80,17 @@ object DetectionSettingsGate {
         DeviceType.L3HARRIS_SURVEILLANCE -> BlePattern.L3HARRIS
         DeviceType.CELLEBRITE_FORENSICS -> BlePattern.CELLEBRITE
         DeviceType.GRAYKEY_DEVICE -> BlePattern.GRAYKEY
+        DeviceType.SMART_GLASSES -> BlePattern.SMART_GLASSES
         DeviceType.UNKNOWN_SURVEILLANCE -> BlePattern.GENERIC_SURVEILLANCE
         else -> null
     }
 
     private fun wifiPattern(d: Detection): WifiPattern? {
+        // Remote ID is gated per transport where the frame is received (RemoteIdScanHooks):
+        // one drone is a single detection that may be fed by Bluetooth and WiFi alike
+        if (d.detectionMethod == DetectionMethod.DRONE_REMOTE_ID) return null
         if (d.detectionMethod == DetectionMethod.WIFI_SURVEILLANCE_VAN) return WifiPattern.SURVEILLANCE_VAN
+        if (d.detectionMethod in JOINED_NETWORK_METHODS) return WifiPattern.JOINED_NETWORK_MITM
         return when (d.deviceType) {
             DeviceType.POLICE_RADIO, DeviceType.POLICE_VEHICLE, DeviceType.MOTOROLA_POLICE_TECH -> WifiPattern.POLICE_HOTSPOT
             DeviceType.SURVEILLANCE_VAN -> WifiPattern.SURVEILLANCE_VAN
@@ -116,6 +122,7 @@ object DetectionSettingsGate {
         DetectionMethod.RF_SPECTRUM_ANOMALY -> RfPattern.SPECTRUM_ANOMALY
         DetectionMethod.RF_INTERFERENCE -> RfPattern.INTERFERENCE
         DetectionMethod.RF_HIDDEN_TRANSMITTER -> RfPattern.HIDDEN_TRANSMITTER
+        DetectionMethod.RF_TPMS_FOLLOWING, DetectionMethod.RF_TPMS_SIGHTING -> RfPattern.TPMS_FOLLOWING
         else -> null
     }
 
@@ -158,8 +165,16 @@ object DetectionSettingsGate {
         else -> null
     }
 
+    /** Detection methods of the joined-network monitor (JoinedNetworkReport.detectionMethod). */
+    private val JOINED_NETWORK_METHODS = setOf(
+        DetectionMethod.WIFI_NETWORK_MITM, DetectionMethod.WIFI_GATEWAY_CHANGE, DetectionMethod.WIFI_DNS_TAMPERING,
+        DetectionMethod.WIFI_SECURITY_DOWNGRADE, DetectionMethod.WIFI_LINK_STATE_ANOMALY
+    )
+
     fun wifiAnomalyPattern(typeName: String): WifiPattern? = when (typeName) {
         "SURVEILLANCE_VAN" -> WifiPattern.SURVEILLANCE_VAN
+        "NETWORK_MITM", "GATEWAY_CHANGE", "DNS_TAMPERING", "SECURITY_DOWNGRADE", "LINK_STATE_ANOMALY" ->
+            WifiPattern.JOINED_NETWORK_MITM
         else -> null
     }
 

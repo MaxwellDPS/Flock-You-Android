@@ -37,20 +37,27 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.flockyou.locate.TrackerLocate
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.SecuritySettings
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.privilege.PrivilegeModeDetector
 import com.flockyou.privilege.SystemPermissionHelper
 import com.flockyou.security.AppLockManager
+import com.flockyou.ui.screens.DeviceIntegrityScreen
 import com.flockyou.ui.screens.LockScreen
 import com.flockyou.ui.screens.MainScreen
+import com.flockyou.ui.screens.KnownCamerasSettingsScreen
 import com.flockyou.ui.screens.MapScreen
 import com.flockyou.ui.screens.SettingsScreen
 import com.flockyou.ui.screens.NearbyDevicesScreen
+import com.flockyou.ui.screens.TrackerLocateScreen
+import com.flockyou.ui.screens.PlacesScreen
 import com.flockyou.ui.screens.NotificationSettingsScreen
 import com.flockyou.ui.screens.AllDetectionsScreen
 import com.flockyou.ui.screens.DetectionSettingsScreen
@@ -559,12 +566,27 @@ fun AppNavigation(
                 onNavigateToWifiSecurity = { navController.navigateSingleTop("wifi_security") },
                 onNavigateToServiceHealth = { navController.navigateSingleTop("service_health") },
                 onNavigateToActiveProbes = { navController.navigateSingleTop("active_probes") },
+                onNavigateToBugSweep = { navController.navigateSingleTop("bug_sweep") },
+                onNavigateToTrackerLocate = { target -> navController.navigateSingleTop(TrackerLocate.route(target)) },
+                onNavigateToRouteSweep = { navController.navigateSingleTop("route_sweep") },
                 deepLink = deepLink,
                 onDeepLinkHandled = onDeepLinkHandled
             )
         }
         if (OemFeatureFlags.MAP_ENABLED) composable("map") {
             MapScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigateToRouteSweep = { navController.navigateSingleTop("route_sweep") }
+            )
+        }
+        composable("route_sweep") {
+            com.flockyou.ui.screens.RouteSweepScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigateToEvidenceBundle = { navController.navigateSingleTop("evidence_bundle") }
+            )
+        }
+        composable("evidence_bundle") {
+            com.flockyou.ui.screens.EvidenceBundleScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
@@ -572,6 +594,8 @@ fun AppNavigation(
             SettingsScreen(
                 onNavigateBack = { navController.popBackGuarded() },
                 onNavigateToNotifications = { navController.navigateSingleTop("notifications") },
+                onNavigateToSurfaces = { navController.navigateSingleTop("surface_settings") },
+                onNavigateToPlaces = { navController.navigateSingleTop("places") },
                 onNavigateToDetectionSettings = { navController.navigateSingleTop("detection_settings") },
                 onNavigateToSecurity = { navController.navigateSingleTop("security") },
                 onNavigateToPrivacy = { navController.navigateSingleTop("privacy") },
@@ -580,11 +604,32 @@ fun AppNavigation(
                 onNavigateToAiSettings = { navController.navigateSingleTop("ai_settings") },
                 onNavigateToServiceHealth = { navController.navigateSingleTop("service_health") },
                 onNavigateToTestMode = { navController.navigateSingleTop("test_mode") },
-                onNavigateToFlipperSettings = { navController.navigateSingleTop("flipper_settings") }
+                onNavigateToFlipperSettings = { navController.navigateSingleTop("flipper_settings") },
+                onNavigateToBugSweep = { navController.navigateSingleTop("bug_sweep") },
+                onNavigateToDeviceIntegrity = { navController.navigateSingleTop("device_integrity") },
+                onNavigateToKnownCameras = { navController.navigateSingleTop("known_cameras") }
+            )
+        }
+        if (OemFeatureFlags.MAP_ENABLED) composable("known_cameras") {
+            KnownCamerasSettingsScreen(
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("nearby") {
             NearbyDevicesScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onLocateTracker = { target -> navController.navigateSingleTop(TrackerLocate.route(target)) }
+            )
+        }
+        composable(
+            route = TrackerLocate.ROUTE,
+            arguments = listOf(
+                navArgument(TrackerLocate.ARG_ADDRESS) { type = NavType.StringType; defaultValue = "" },
+                navArgument(TrackerLocate.ARG_NAME) { type = NavType.StringType; defaultValue = "" },
+                navArgument(TrackerLocate.ARG_TYPE) { type = NavType.StringType; defaultValue = "" }
+            )
+        ) {
+            TrackerLocateScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
@@ -593,8 +638,24 @@ fun AppNavigation(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
+        composable("surface_settings") {
+            com.flockyou.ui.screens.SurfaceSettingsScreen(
+                onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
+        composable("places") {
+            PlacesScreen(
+                onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
         composable("all_detections") {
             AllDetectionsScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigateToSignaturePacks = { navController.navigateSingleTop("signature_packs") }
+            )
+        }
+        composable("signature_packs") {
+            com.flockyou.ui.screens.SignaturePacksScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
@@ -606,6 +667,11 @@ fun AppNavigation(
         composable("security") {
             SecuritySettingsScreen(
                 appLockManager = appLockManager,
+                onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
+        composable("device_integrity") {
+            DeviceIntegrityScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
@@ -664,6 +730,12 @@ fun AppNavigation(
         }
         composable("active_probes") {
             ActiveProbesScreen(
+                onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
+        // Manual bug sweep (magnetometer + IR spotter); works in every privilege mode.
+        composable("bug_sweep") {
+            com.flockyou.ui.screens.BugSweepScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }

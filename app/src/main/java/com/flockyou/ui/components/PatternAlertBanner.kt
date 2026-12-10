@@ -181,7 +181,7 @@ private fun PatternAlertCard(
             // Dismiss button
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(com.flockyou.ui.theme.FlockTheme.sizes.touchTarget)
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,

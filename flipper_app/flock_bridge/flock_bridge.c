@@ -325,6 +325,7 @@ FlockBridgeApp* flock_bridge_app_alloc(void) {
                 .wifi_detect_deauths = true,
                 .subghz_callback = on_subghz_detection,
                 .subghz_status_callback = on_subghz_scan_status,
+                .subghz_decoded_callback = on_subghz_decoded,
                 .ble_callback = on_ble_detection,
                 .wifi_callback = on_wifi_detection,
                 .wifi_deauth_callback = on_wifi_deauth,

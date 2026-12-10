@@ -1,0 +1,44 @@
+<!-- card
+group: Components
+title: Buttons
+description: Material 3 Button, FilledTonalButton, OutlinedButton, TextButton, IconButton and the detection action buttons (DetectionActionBar).
+height: 640
+-->
+<p class="ds-label">Emphasis: one filled button per screen region</p>
+<div class="row wrap">
+  <span class="btn filled">{{icon:play}}Start Scanning</span>
+  <span class="btn tonal">Analyze</span>
+  <span class="btn outlined">Clear Filters</span>
+  <span class="btn text">Reset</span>
+</div>
+<p class="ds-label">Destructive</p>
+<div class="row wrap">
+  <span class="btn filled danger">{{icon:delete}}Wipe data</span>
+  <span class="btn text danger">Delete</span>
+</div>
+<p class="ds-label">Disabled</p>
+<div class="row wrap">
+  <span class="btn filled disabled">Start Scanning</span>
+  <span class="btn outlined disabled">Export</span>
+</div>
+<p class="ds-label">Detection actions (DetectionActionBar): safe, threat, neutral</p>
+<div class="row wrap">
+  <span class="btn safe">{{icon:shield}}Safe</span>
+  <span class="btn threat">{{icon:warning}}Threat</span>
+  <span class="btn outlined">{{icon:share}}Share</span>
+</div>
+<p class="ds-label">Icon buttons: 24dp glyph in a 48dp target (dashed outline shows the target)</p>
+<div class="row">
+  <span class="icon-btn touch-outline" role="img" aria-label="Filter">{{icon:filter}}</span>
+  <span class="icon-btn touch-outline" role="img" aria-label="More options">{{icon:more_vert}}</span>
+  <span class="icon-btn touch-outline" role="img" aria-label="Close">{{icon:close}}</span>
+</div>
+<p class="ds-label">Extended FAB</p>
+<span class="fab">{{icon:radar}}Scan</span>
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Height</td><td>40dp visual, 48dp minimum touch target (<code>sizes.touchTarget</code>)</td></tr>
+  <tr><td>Shape</td><td><code>shapes.full</code>; FAB <code>shapes.lg</code></td></tr>
+  <tr><td>Label</td><td><code>labelLarge</code>, sentence or title case, a verb</td></tr>
+  <tr><td>Icon buttons</td><td>Always a content description that names the action</td></tr>
+</tbody></table>

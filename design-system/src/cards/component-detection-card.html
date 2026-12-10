@@ -1,0 +1,78 @@
+<!-- card
+group: Components
+title: Detection card
+description: DetectionCard and SwipeableDetectionCard (ui/components). The history list item, shown for each threat level and state.
+height: 936
+-->
+<div class="stack">
+  <p class="ds-label">CRITICAL - active, with location and seen count</p>
+  <div class="card finding sev-critical"><div class="stripe"></div><div class="body">
+    <div class="head">
+      <div class="tile">{{icon:cell_tower}}</div>
+      <div class="grow">
+        <div class="row"><span class="title clamp2">StingRay / IMSI Catcher</span><span class="badge compact sev-critical">{{icon:dangerous}}CRITICAL</span></div>
+        <div class="ident"><span class="c proto-cellular row">{{icon:cell_tower xs}}</span><span class="ellipsis">2G GSM &bull; Cell 48213</span></div>
+      </div>
+      <div class="side"><span class="sev-text">Just now</span><span class="signal sig-excellent">{{icon:signal xs}}Strong</span></div>
+    </div>
+    <div class="meta"><span class="loc">{{icon:location xs}}37.7749, -122.4194</span><span>{{icon:visibility xs}}4x</span><span class="grow"></span><span class="chip tone-active"><span class="chip-dot"></span>ACTIVE</span></div>
+  </div></div>
+
+  <p class="ds-label">HIGH</p>
+  <div class="card finding sev-high"><div class="stripe"></div><div class="body">
+    <div class="head">
+      <div class="tile">{{icon:videocam}}</div>
+      <div class="grow">
+        <div class="row"><span class="title clamp2">Flock Safety ALPR</span><span class="badge compact sev-high">{{icon:warning}}HIGH</span></div>
+        <div class="ident"><span class="c proto-wifi row">{{icon:wifi xs}}</span><span class="ellipsis">Flock Group &bull; B4:1E:52:0A:9C:11</span></div>
+      </div>
+      <div class="side"><span>12m ago</span><span class="signal sig-medium">{{icon:signal xs}}Medium</span></div>
+    </div>
+  </div></div>
+
+  <p class="ds-label">MEDIUM - long name wraps to two lines, badge keeps its place</p>
+  <div class="card finding sev-medium"><div class="stripe"></div><div class="body">
+    <div class="head">
+      <div class="tile">{{icon:location}}</div>
+      <div class="grow">
+        <div class="row"><span class="title clamp2">Generic Bluetooth LE Tracker (unknown vendor)</span><span class="badge compact sev-medium">{{icon:error}}MEDIUM</span></div>
+        <div class="ident"><span class="c proto-ble row">{{icon:bluetooth xs}}</span><span class="ellipsis">7A:3F:11:C0:55:E2</span></div>
+      </div>
+      <div class="side"><span>2h ago</span><span class="signal sig-weak">{{icon:signal xs}}Weak</span></div>
+    </div>
+    <div class="meta"><span>{{icon:visibility xs}}9x</span></div>
+  </div></div>
+
+  <p class="ds-label">LOW</p>
+  <div class="card finding sev-low"><div class="stripe"></div><div class="body">
+    <div class="head">
+      <div class="tile">{{icon:hearing}}</div>
+      <div class="grow">
+        <div class="row"><span class="title clamp2">Ultrasonic Beacon</span><span class="badge compact sev-low">{{icon:info}}LOW</span></div>
+        <div class="ident"><span class="c proto-audio row">{{icon:hearing xs}}</span><span class="ellipsis">19.4 kHz</span></div>
+      </div>
+      <div class="side"><span>Dec 08</span><span class="signal sig-good">{{icon:signal xs}}Strong</span></div>
+    </div>
+  </div></div>
+
+  <p class="ds-label">INFO - advanced mode (technical inset)</p>
+  <div class="card finding sev-info"><div class="stripe"></div><div class="body">
+    <div class="head">
+      <div class="tile">{{icon:videocam}}</div>
+      <div class="grow">
+        <div class="row"><span class="title clamp2">Ring Doorbell</span><span class="badge compact sev-info">{{icon:info_outline}}INFO</span></div>
+        <div class="ident"><span class="c proto-wifi row">{{icon:wifi xs}}</span><span class="ellipsis">Ring LLC &bull; 54:E0:19:22:8D:F0</span></div>
+      </div>
+      <div class="side"><span>3h ago</span><span class="mono c sig-medium">-71 dBm</span></div>
+    </div>
+    <div class="inset"><div class="row between"><span>Method: SSID_PATTERN</span><span class="sev-text">Score: 18/100</span></div><div>Patterns: ["(?i)^ring[_-]?setup.*"]</div><div>ID: 4f1c9a2e...</div></div>
+  </div></div>
+</div>
+<h3 class="ds-sub">Hierarchy</h3>
+<table class="tok compact"><tbody>
+  <tr><td>1</td><td>Severity: stripe (<code>sizes.severityStripe</code>, accent) + tile (container) + badge</td></tr>
+  <tr><td>2</td><td>What: device display name, <code>titleSmall</code> bold, up to two lines, takes the width left by the compact badge</td></tr>
+  <tr><td>3</td><td>How it was seen: protocol glyph in protocol hue + identifier in <code>dataSmall</code></td></tr>
+  <tr><td>4</td><td>When / how close: relative time, signal label (or dBm in advanced mode)</td></tr>
+  <tr><td>5</td><td>Metadata row: location, seen count, ACTIVE status chip</td></tr>
+</tbody></table>

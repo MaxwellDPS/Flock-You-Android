@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -227,12 +228,9 @@ private fun UltrasonicMainStatusCard(
     status: UltrasonicStatus?,
     isScanning: Boolean
 ) {
-    val threatColor = when (status?.threatLevel) {
-        com.flockyou.data.model.ThreatLevel.CRITICAL -> Color(0xFFD32F2F)
-        com.flockyou.data.model.ThreatLevel.HIGH -> Color(0xFFF44336)
-        com.flockyou.data.model.ThreatLevel.MEDIUM -> Color(0xFFFF9800)
-        com.flockyou.data.model.ThreatLevel.LOW -> Color(0xFFFFC107)
-        else -> Color(0xFF4CAF50)
+    val threatColor = when (val level = status?.threatLevel) {
+        null, com.flockyou.data.model.ThreatLevel.INFO -> FlockTheme.colors.statusActive
+        else -> FlockTheme.colors.threat(level).accent
     }
 
     Card(
@@ -277,9 +275,9 @@ private fun UltrasonicMainStatusCard(
                                 .clip(CircleShape)
                                 .background(
                                     when {
-                                        status?.isScanning == true -> Color(0xFF4CAF50)
-                                        isScanning -> Color(0xFFFFC107)
-                                        else -> Color(0xFF9E9E9E)
+                                        status?.isScanning == true -> FlockTheme.colors.statusActive
+                                        isScanning -> FlockTheme.colors.statusDisabled
+                                        else -> FlockTheme.colors.statusInactive
                                     }
                                 )
                         )
@@ -498,7 +496,7 @@ private fun UltrasonicPrivacyCard() {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = Color(0xFF4CAF50).copy(alpha = 0.1f)
+            containerColor = FlockTheme.colors.statusActive.copy(alpha = 0.1f)
         )
     ) {
         Row(
@@ -510,7 +508,7 @@ private fun UltrasonicPrivacyCard() {
             Icon(
                 imageVector = Icons.Default.Shield,
                 contentDescription = null,
-                tint = Color(0xFF4CAF50),
+                tint = FlockTheme.colors.statusActive,
                 modifier = Modifier.size(32.dp)
             )
             Spacer(modifier = Modifier.width(12.dp))
@@ -519,7 +517,7 @@ private fun UltrasonicPrivacyCard() {
                     text = "Privacy Protected",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF4CAF50)
+                    color = FlockTheme.colors.statusActive
                 )
                 Text(
                     text = "Audio is encrypted in memory, analyzed for frequencies only, " +
@@ -625,13 +623,13 @@ private fun BeaconsContent(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = null,
                             modifier = Modifier.size(64.dp),
-                            tint = Color(0xFF4CAF50)
+                            tint = FlockTheme.colors.statusActive
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
                             text = "No Active Beacons",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color(0xFF4CAF50)
+                            color = FlockTheme.colors.statusActive
                         )
                         Text(
                             text = if (isScanning) "Monitoring for ultrasonic tracking..."
@@ -680,11 +678,11 @@ private fun BeaconCard(
 
     val sourceColor = when {
         beacon.possibleSource.contains("SilverPush") ||
-        beacon.possibleSource.contains("Alphonso") -> Color(0xFFD32F2F)
-        beacon.possibleSource.contains("Cross-Device") -> Color(0xFFF44336)
-        beacon.possibleSource.contains("Retail") -> Color(0xFFFF9800)
-        beacon.possibleSource.contains("Advertising") -> Color(0xFFFFC107)
-        else -> Color(0xFF2196F3)
+        beacon.possibleSource.contains("Alphonso") -> FlockTheme.colors.statusError
+        beacon.possibleSource.contains("Cross-Device") -> FlockTheme.colors.statusError
+        beacon.possibleSource.contains("Retail") -> FlockTheme.colors.statusWarning
+        beacon.possibleSource.contains("Advertising") -> FlockTheme.colors.statusDisabled
+        else -> FlockTheme.colors.threatInfo.accent
     }
 
     Card(
@@ -891,13 +889,13 @@ private fun UltrasonicAnomaliesContent(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = null,
                             modifier = Modifier.size(64.dp),
-                            tint = Color(0xFF4CAF50)
+                            tint = FlockTheme.colors.statusActive
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
                             text = "No Anomalies Detected",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color(0xFF4CAF50)
+                            color = FlockTheme.colors.statusActive
                         )
                         Text(
                             text = "No suspicious ultrasonic activity",
@@ -947,13 +945,7 @@ private fun UltrasonicAnomalyCard(
     anomaly: UltrasonicAnomaly,
     dateFormat: SimpleDateFormat
 ) {
-    val severityColor = when (anomaly.severity) {
-        com.flockyou.data.model.ThreatLevel.CRITICAL -> Color(0xFFD32F2F)
-        com.flockyou.data.model.ThreatLevel.HIGH -> Color(0xFFF44336)
-        com.flockyou.data.model.ThreatLevel.MEDIUM -> Color(0xFFFF9800)
-        com.flockyou.data.model.ThreatLevel.LOW -> Color(0xFFFFC107)
-        else -> Color(0xFF2196F3)
-    }
+    val severityColor = FlockTheme.colors.threat(anomaly.severity).accent
 
     var expanded by remember { mutableStateOf(false) }
 

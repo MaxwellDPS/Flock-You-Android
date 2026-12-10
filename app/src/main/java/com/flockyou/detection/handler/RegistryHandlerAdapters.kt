@@ -39,7 +39,8 @@ class BleRegistryHandler @Inject constructor(
         DeviceType.RAVEN_GUNSHOT_DETECTOR,
         DeviceType.BODY_CAMERA,
         DeviceType.AXON_POLICE_TECH,
-        DeviceType.MOTOROLA_POLICE_TECH
+        DeviceType.MOTOROLA_POLICE_TECH,
+        DeviceType.SMART_GLASSES
     )
 
     override val supportedMethods: Set<DetectionMethod> = setOf(

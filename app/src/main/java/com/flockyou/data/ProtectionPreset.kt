@@ -62,6 +62,7 @@ enum class ProtectionPreset(
     fun getEnabledBlePatterns(): Set<BlePattern> = when (this) {
         ESSENTIAL -> setOf(
             BlePattern.FLOCK_SAFETY_ALPR,   // Critical: Flock Safety ALPR cameras
+            BlePattern.OTHER_ALPR,           // Critical: non-Flock ALPR cameras
             BlePattern.HARRIS_STINGRAY,      // Critical: StingRay detection
             BlePattern.AXON_DEVICES,         // Critical: Body cameras
             BlePattern.CELLEBRITE,           // Critical: Phone forensics
@@ -79,10 +80,13 @@ enum class ProtectionPreset(
         ESSENTIAL -> setOf(
             WifiPattern.STINGRAY_WIFI,   // Critical: StingRay WiFi signatures
             WifiPattern.BODY_CAM_WIFI,   // Critical: Body camera hotspots
-            WifiPattern.SURVEILLANCE_VAN // Critical: Surveillance vehicle detection
+            WifiPattern.SURVEILLANCE_VAN, // Critical: Surveillance vehicle detection
+            WifiPattern.JOINED_NETWORK_MITM // Critical: interception of the network you are connected to
         )
         BALANCED -> WifiPattern.values().filter { it.defaultEnabled }.toSet()
-        PARANOID -> WifiPattern.values().toSet()
+        // Every passive pattern. WiFi Aware Remote ID is left out: listening joins a NAN cluster,
+        // which makes the phone transmit. It stays an explicit opt-in.
+        PARANOID -> WifiPattern.values().toSet() - WifiPattern.DRONE_REMOTE_ID_NAN
         CUSTOM -> WifiPattern.values().filter { it.defaultEnabled }.toSet()
     }
 

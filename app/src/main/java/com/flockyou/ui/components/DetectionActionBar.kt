@@ -1,5 +1,7 @@
 package com.flockyou.ui.components
 
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.tintedContainer
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -21,10 +23,12 @@ import com.flockyou.ui.theme.FlockYouTheme
 
 /**
  * Action colors for the detection action bar.
- * Using theme-consistent colors for safe (green), threat (red), and neutral actions.
+ * Status tokens for safe (green) and threat (red); both are AA on their tinted container in light and dark.
  */
-private val SafeActionColor = Color(0xFF4CAF50)  // Green - matches StatusActive
-private val ThreatActionColor = Color(0xFFFF5252) // Red - matches theme error color
+private val SafeActionColor: Color
+    @Composable get() = FlockTheme.colors.statusActive
+private val ThreatActionColor: Color
+    @Composable get() = FlockTheme.colors.statusError
 
 /**
  * Sticky bottom action bar for the detection detail sheet.
@@ -94,7 +98,7 @@ fun DetectionActionBar(
                     label = "Safe",
                     contentDescription = "Mark as safe - false positive",
                     enabled = isSafeEnabled,
-                    containerColor = SafeActionColor.copy(alpha = 0.15f),
+                    containerColor = SafeActionColor.tintedContainer(),
                     contentColor = SafeActionColor,
                     disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                     disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
@@ -111,7 +115,7 @@ fun DetectionActionBar(
                     label = "Threat",
                     contentDescription = "Mark as confirmed threat",
                     enabled = isThreatEnabled,
-                    containerColor = ThreatActionColor.copy(alpha = 0.15f),
+                    containerColor = ThreatActionColor.tintedContainer(),
                     contentColor = ThreatActionColor,
                     disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                     disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),

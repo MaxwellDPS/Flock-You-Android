@@ -373,6 +373,12 @@ class CellularMonitor(
         val longitude: Double?
     )
     
+    /** This snapshot as a scan-capture event at capture time [t] (ms since recording start). */
+    internal fun CellSnapshot.toCaptureEvent(t: Long) = com.flockyou.capture.CaptureEvent.Cell(
+        t = t, cellId = cellId, lac = lac, tac = tac, mcc = mcc, mnc = mnc,
+        signalDbm = signalStrength, networkType = networkType
+    )
+
     data class LocationSnapshot(
         val timestamp: Long,
         val latitude: Double,
@@ -968,6 +974,26 @@ class CellularMonitor(
         if (!isMonitoring) return
 
         val snapshot = extractCellSnapshot(cellInfoList) ?: return
+        // Scan capture tap (capture/ScanCaptureRecorder): one volatile read when not recording
+        com.flockyou.capture.CaptureTaps.recorder?.record { t -> snapshot.toCaptureEvent(t) }
+        processSnapshot(snapshot)
+    }
+
+    /**
+     * Replay-only session (capture/ServiceCaptureController): a separate instance that never
+     * registers a telephony listener and never touches the cellular database, so replayed
+     * cells cannot become "trusted" towers of the live monitor. [clock] supplies capture time.
+     */
+    internal fun beginReplaySession(clock: () -> Long) {
+        ephemeralModeEnabled = true // direct: setEphemeralMode() would wipe the persisted data
+        isDataLoaded = true
+        elapsedClock = clock
+        isMonitoring = true
+    }
+
+    /** Run one serving-cell snapshot through the tracking and anomaly analysis. */
+    internal fun processSnapshot(snapshot: CellSnapshot) {
+        if (!isMonitoring) return
         val previous = lastKnownCell
 
         // Always update history - synchronized for thread safety
