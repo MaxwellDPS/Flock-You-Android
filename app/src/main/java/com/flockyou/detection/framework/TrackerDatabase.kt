@@ -770,46 +770,8 @@ object TrackerDatabase {
      * Sub-GHz RF tracker frequency database
      */
     val RF_TRACKER_SIGNATURES: List<RfTrackerSignature> = listOf(
-        // GPS Tracker frequencies
-        RfTrackerSignature(
-            id = "gps_tracker_433",
-            name = "GPS Tracker (433 MHz)",
-            manufacturer = "Various",
-            category = TrackerCategory.GPS_TRACKER,
-            threatLevel = ThreatLevel.HIGH,
-            description = "Common GPS tracker uplink frequency",
-            frequencyRanges = listOf(
-                FrequencyRange(433_920_000L, 2_000_000L, "EU ISM band")
-            ),
-            modulationType = RfModulation.FSK,
-            regions = setOf(RfRegion.EUROPE, RfRegion.ASIA_PACIFIC)
-        ),
-        RfTrackerSignature(
-            id = "gps_tracker_868",
-            name = "GPS Tracker (868 MHz)",
-            manufacturer = "Various",
-            category = TrackerCategory.GPS_TRACKER,
-            threatLevel = ThreatLevel.HIGH,
-            description = "European GPS tracker frequency",
-            frequencyRanges = listOf(
-                FrequencyRange(868_350_000L, 2_000_000L, "EU SRD band")
-            ),
-            modulationType = RfModulation.FSK,
-            regions = setOf(RfRegion.EUROPE)
-        ),
-        RfTrackerSignature(
-            id = "gps_tracker_915",
-            name = "GPS Tracker (915 MHz)",
-            manufacturer = "Various",
-            category = TrackerCategory.GPS_TRACKER,
-            threatLevel = ThreatLevel.HIGH,
-            description = "US GPS tracker frequency",
-            frequencyRanges = listOf(
-                FrequencyRange(915_000_000L, 26_000_000L, "US ISM band")
-            ),
-            modulationType = RfModulation.FSK,
-            regions = setOf(RfRegion.NORTH_AMERICA)
-        ),
+        // Protocol- or channel-specific entries first; band-wide entries last (see bandWide).
+        // There is no Tile sub-GHz entry: Tile trackers have no sub-GHz radio.
 
         // LoRa trackers
         RfTrackerSignature(
@@ -843,20 +805,6 @@ object TrackerDatabase {
             regions = setOf(RfRegion.NORTH_AMERICA)
         ),
 
-        // Tile (RF backup)
-        RfTrackerSignature(
-            id = "tile_rf",
-            name = "Tile RF Beacon",
-            manufacturer = "Tile (Life360)",
-            category = TrackerCategory.PERSONAL_TRACKER,
-            threatLevel = ThreatLevel.HIGH,
-            description = "Tile tracker RF beacon mode",
-            frequencyRanges = listOf(
-                FrequencyRange(433_920_000L, 1_000_000L)
-            ),
-            modulationType = RfModulation.OOK
-        ),
-
         // Vehicle key fob (potential tracking indicator)
         RfTrackerSignature(
             id = "vehicle_keyfob",
@@ -874,13 +822,57 @@ object TrackerDatabase {
             protocolName = "KeeLoq"
         ),
 
+        // Band-wide entries: last resort, low severity unless corroborated
+        RfTrackerSignature(
+            id = "gps_tracker_433",
+            name = "Possible GPS Tracker (433 MHz band)",
+            manufacturer = "Various",
+            category = TrackerCategory.GPS_TRACKER,
+            threatLevel = ThreatLevel.LOW,
+            description = "433 MHz ISM band, also used by some GPS tracker uplinks",
+            frequencyRanges = listOf(
+                FrequencyRange(433_920_000L, 2_000_000L, "EU ISM band")
+            ),
+            modulationType = RfModulation.FSK,
+            regions = setOf(RfRegion.EUROPE, RfRegion.ASIA_PACIFIC),
+            bandWide = true
+        ),
+        RfTrackerSignature(
+            id = "gps_tracker_868",
+            name = "Possible GPS Tracker (868 MHz band)",
+            manufacturer = "Various",
+            category = TrackerCategory.GPS_TRACKER,
+            threatLevel = ThreatLevel.LOW,
+            description = "868 MHz SRD band, also used by some European GPS trackers",
+            frequencyRanges = listOf(
+                FrequencyRange(868_350_000L, 2_000_000L, "EU SRD band")
+            ),
+            modulationType = RfModulation.FSK,
+            regions = setOf(RfRegion.EUROPE),
+            bandWide = true
+        ),
+        RfTrackerSignature(
+            id = "gps_tracker_915",
+            name = "Possible GPS Tracker (915 MHz band)",
+            manufacturer = "Various",
+            category = TrackerCategory.GPS_TRACKER,
+            threatLevel = ThreatLevel.LOW,
+            description = "902-928 MHz ISM band, also used by some US GPS trackers",
+            frequencyRanges = listOf(
+                FrequencyRange(915_000_000L, 26_000_000L, "US ISM band")
+            ),
+            modulationType = RfModulation.FSK,
+            regions = setOf(RfRegion.NORTH_AMERICA),
+            bandWide = true
+        ),
+
         // Generic Sub-GHz tracker
         RfTrackerSignature(
             id = "generic_subghz_tracker",
             name = "Unknown Sub-GHz Tracker",
             manufacturer = "Unknown",
             category = TrackerCategory.RF_TRACKER,
-            threatLevel = ThreatLevel.MEDIUM,
+            threatLevel = ThreatLevel.LOW,
             description = "Unknown device transmitting on tracker frequencies",
             frequencyRanges = listOf(
                 FrequencyRange(300_000_000L, 50_000_000L, "300 MHz band"),
@@ -888,7 +880,8 @@ object TrackerDatabase {
                 FrequencyRange(868_000_000L, 10_000_000L, "868 MHz band"),
                 FrequencyRange(915_000_000L, 28_000_000L, "915 MHz band")
             ),
-            modulationType = RfModulation.UNKNOWN
+            modulationType = RfModulation.UNKNOWN,
+            bandWide = true
         )
     )
 
@@ -948,10 +941,13 @@ object TrackerDatabase {
     /**
      * Find RF signature by frequency
      */
-    fun findRfByFrequency(frequencyHz: Long): List<RfTrackerSignature> {
+    fun findRfByFrequency(frequencyHz: Long, protocolId: Int? = null): List<RfTrackerSignature> {
+        // Specific entries first, band-wide entries last. An entry tied to a protocol only
+        // matches when the decoded protocol is that one (when the protocol is known).
         return RF_TRACKER_SIGNATURES.filter { signature ->
-            signature.frequencyRanges.any { range -> range.contains(frequencyHz) }
-        }
+            signature.frequencyRanges.any { range -> range.contains(frequencyHz) } &&
+                (signature.protocolId == null || protocolId == null || signature.protocolId == protocolId)
+        }.sortedBy { it.bandWide }
     }
 
     /**
@@ -977,6 +973,48 @@ object TrackerDatabase {
     fun isKnownTrackerManufacturer(manufacturerId: Int): Boolean {
         val info = TRACKER_MANUFACTURERS[manufacturerId]
         return info != null && info.trackerLikelihood >= 0.7f
+    }
+
+    /**
+     * Manufacturers whose company id is on every phone, laptop and earbud they make; for these
+     * the id alone says nothing and a tracker-specific payload is required.
+     */
+    private val VENDOR_LEVEL_MANUFACTURERS = setOf(ManufacturerIds.APPLE, ManufacturerIds.SAMSUNG)
+
+    /** Offset of the Apple continuity payload (skips a leading 0x4C 0x00 company id if present). */
+    fun appleDataOffset(data: ByteArray): Int =
+        if (data.size >= 2 && data[0] == 0x4C.toByte() && data[1] == 0x00.toByte()) 2 else 0
+
+    /** Apple Find My (offline finding, continuity type 0x12) advertisement. */
+    fun isFindMyPayload(manufacturerId: Int?, data: ByteArray?): Boolean {
+        if (manufacturerId != ManufacturerIds.APPLE || data == null) return false
+        val offset = appleDataOffset(data)
+        return data.size > offset && data[offset] == 0x12.toByte()
+    }
+
+    /** Apple iBeacon advertisement (continuity type 0x02, length 0x15). */
+    fun isIBeaconPayload(manufacturerId: Int?, data: ByteArray?): Boolean {
+        if (manufacturerId != ManufacturerIds.APPLE || data == null) return false
+        val offset = appleDataOffset(data)
+        return data.size > offset + 1 && data[offset] == 0x02.toByte() && data[offset + 1] == 0x15.toByte()
+    }
+
+    /** True if [uuids] contains the Samsung SmartTag service (0xFD5A), short or full form. */
+    fun hasSmartTagService(uuids: Collection<String>): Boolean = uuids.any {
+        val u = it.trim()
+        u.equals("FD5A", ignoreCase = true) || u.equals("0000FD5A-0000-1000-8000-00805F9B34FB", ignoreCase = true)
+    }
+
+    /**
+     * True when an advertisement looks like a tracker. For Apple and Samsung the company id
+     * alone is not enough: an actual Find My (type 0x12) payload or the SmartTag (0xFD5A)
+     * service is required. Other dedicated tracker vendors qualify by company id.
+     */
+    fun isTrackerAdvertisement(manufacturerId: Int?, manufacturerData: ByteArray?, serviceUuids: Collection<String>): Boolean {
+        if (isFindMyPayload(manufacturerId, manufacturerData)) return true
+        if (hasSmartTagService(serviceUuids)) return true
+        if (manufacturerId == null || manufacturerId in VENDOR_LEVEL_MANUFACTURERS) return false
+        return isKnownTrackerManufacturer(manufacturerId)
     }
 
     /**

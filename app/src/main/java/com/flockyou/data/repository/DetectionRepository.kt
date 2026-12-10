@@ -106,20 +106,35 @@ class DetectionRepository @Inject constructor(
      * Update an existing detection's seen count and location, or insert if new.
      * Uses enhanced deduplication with throttling and composite key matching.
      */
-    suspend fun upsertDetection(detection: Detection): Boolean {
+    suspend fun upsertDetection(detection: Detection): Boolean =
+        upsertDetectionWithResult(detection).isNew
+
+    /**
+     * Like [upsertDetection] but tells NEW, ESCALATED, SEEN_AGAIN and THROTTLED apart.
+     * ESCALATED means a known device produced a more serious sighting (higher threat level,
+     * or a different method with a higher score, e.g. a tracker now following the user);
+     * the stored row is raised and the caller should alert. A less serious re-sighting never
+     * downgrades the stored row. Test-mode and real detections never match each other.
+     */
+    suspend fun upsertDetectionWithResult(detection: Detection): UpsertResult {
         // 1. Check throttling first (rapid detection suppression)
         if (deduplicator.shouldThrottle(detection)) {
             Log.d(TAG, "Throttled rapid detection: ${detection.macAddress ?: detection.ssid}")
-            return false  // Treat as duplicate
+            return UpsertResult(UpsertResult.Outcome.THROTTLED, detection)
         }
 
+        val testMode = DetectionUpsertPolicy.isTestMode(detection)
+
         // 2. Try existing match strategies (MAC, SSID)
-        val existingByMac = detection.macAddress?.let { getDetectionByMacAddress(it) }
-        val existingBySsid = if (existingByMac == null) detection.ssid?.let { getDetectionBySsid(it) } else null
+        val existingByMac = detection.macAddress?.let { detectionDao.getUpsertMatchByMac(it, testMode) }
+        val existingBySsid = if (existingByMac == null) {
+            detection.ssid?.let { detectionDao.getUpsertMatchBySsid(it, testMode) }
+        } else null
 
         // 3. Try service UUID match for BLE devices
         val existingByServiceUuid = if (existingByMac == null && existingBySsid == null) {
-            detection.serviceUuids?.split(",")?.firstOrNull()?.trim()?.let { getDetectionByServiceUuid(it) }
+            detection.serviceUuids?.split(",")?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+                ?.let { detectionDao.getUpsertMatchByServiceUuid(it, testMode) }
         } else null
 
         // 4. Try composite key match as fallback
@@ -129,11 +144,31 @@ class DetectionRepository @Inject constructor(
 
         val existing = existingByMac ?: existingBySsid ?: existingByServiceUuid ?: existingByComposite
 
-        return if (existing != null) {
-            // Update the row that actually matched. The match may have come from the SSID,
-            // a service UUID or the composite key while the new sighting carries a
-            // different (e.g. rotated) MAC, so updating by the new sighting's own MAC or
-            // SSID could touch zero rows and silently drop the sighting.
+        if (existing == null) {
+            insertDetection(detection)
+            return UpsertResult(UpsertResult.Outcome.NEW, detection)
+        }
+
+        // Update the row that actually matched. The match may have come from the SSID,
+        // a service UUID or the composite key while the new sighting carries a
+        // different (e.g. rotated) MAC, so updating by the new sighting's own MAC or
+        // SSID could touch zero rows and silently drop the sighting.
+        val escalated = DetectionUpsertPolicy.escalate(existing, detection)
+        if (escalated != null) {
+            detectionDao.updateEscalationById(
+                id = existing.id,
+                timestamp = detection.timestamp,
+                rssi = detection.rssi,
+                latitude = detection.latitude,
+                longitude = detection.longitude,
+                threatLevel = escalated.threatLevel,
+                threatScore = escalated.threatScore,
+                detectionMethod = escalated.detectionMethod,
+                matchedPatterns = escalated.matchedPatterns
+            )
+            Log.i(TAG, "Escalated ${existing.id}: ${existing.threatLevel}/${existing.detectionMethod} -> " +
+                "${escalated.threatLevel}/${escalated.detectionMethod}")
+        } else {
             detectionDao.updateSeenById(
                 id = existing.id,
                 timestamp = detection.timestamp,
@@ -141,12 +176,20 @@ class DetectionRepository @Inject constructor(
                 latitude = detection.latitude,
                 longitude = detection.longitude
             )
-            false // Not a new detection
-        } else {
-            // Insert new
-            insertDetection(detection)
-            true // New detection
         }
+        // The row as now stored (it keeps the existing id)
+        val stored = (escalated ?: existing).copy(
+            lastSeenTimestamp = detection.timestamp,
+            rssi = detection.rssi,
+            latitude = detection.latitude ?: existing.latitude,
+            longitude = detection.longitude ?: existing.longitude,
+            seenCount = existing.seenCount + 1,
+            isActive = true
+        )
+        return UpsertResult(
+            if (escalated != null) UpsertResult.Outcome.ESCALATED else UpsertResult.Outcome.SEEN_AGAIN,
+            stored
+        )
     }
 
     /**
@@ -158,7 +201,7 @@ class DetectionRepository @Inject constructor(
         val candidates = detectionDao.getRecentDetectionsByType(
             deviceType = detection.deviceType.name,
             since = System.currentTimeMillis() - COMPOSITE_KEY_WINDOW_MS
-        )
+        ).filter { DetectionUpsertPolicy.canMerge(detection, it) }
         return deduplicator.findMatch(detection, candidates)
     }
 

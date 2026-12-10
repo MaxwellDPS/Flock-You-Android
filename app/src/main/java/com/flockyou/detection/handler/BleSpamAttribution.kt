@@ -62,6 +62,9 @@ internal object BleSpamAttribution {
     ): Boolean {
         if (firstSeen == null || now - firstSeen <= windowMs) return false
         val signatures = events.mapTo(HashSet()) { payloadSignature(it.manufacturerData) }
+        // No payload to compare (e.g. Fast Pair without captured service data): consistency
+        // cannot be shown, so never exclude the address as a steady accessory.
+        if (signatures.all { it.isEmpty() }) return false
         if (signatures.size > MAX_STABLE_PAYLOAD_SIGNATURES) return false
         val names = events.mapNotNullTo(HashSet()) { it.deviceName }
         return names.size <= 1

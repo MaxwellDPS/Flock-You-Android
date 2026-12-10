@@ -30,22 +30,8 @@ internal object BleNamePatterns {
             threatScore = 100,
             description = "Raven Acoustic Gunshot Detector - listens for gunfire and 'human distress'"
         ),
-        DetectionPattern(
-            type = PatternType.BLE_NAME_REGEX,
-            pattern = "(?i)^shotspotter[_-]?.*",
-            deviceType = DeviceType.RAVEN_GUNSHOT_DETECTOR,
-            manufacturer = "SoundThinking (formerly ShotSpotter)",
-            threatScore = 100,
-            description = "ShotSpotter Acoustic Sensor - gunfire detection system"
-        ),
-        DetectionPattern(
-            type = PatternType.BLE_NAME_REGEX,
-            pattern = "(?i)^soundthinking[_-]?.*",
-            deviceType = DeviceType.RAVEN_GUNSHOT_DETECTOR,
-            manufacturer = "SoundThinking",
-            threatScore = 100,
-            description = "SoundThinking Acoustic Surveillance Device"
-        ),
+        // ShotSpotter / SoundThinking names are matched by the SHOTSPOTTER entry below
+        // (law enforcement section); duplicates here typed them as Raven and shadowed it.
         DetectionPattern(
             type = PatternType.BLE_NAME_REGEX,
             pattern = "(?i)^penguin[_-]?.*",

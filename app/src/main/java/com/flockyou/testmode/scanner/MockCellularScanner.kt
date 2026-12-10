@@ -100,10 +100,22 @@ class MockCellularScanner : ICellularScanner {
      * Clear all detected anomalies.
      */
     fun clearAnomalies() {
-        detectedAnomalies.clear()
+        synchronized(detectedAnomalies) { detectedAnomalies.clear() }
         scope.launch {
             _anomalies.emit(emptyList())
         }
+    }
+
+    /**
+     * Forget the scenario's state and anomalies, including the replayed last emission, so a
+     * new scenario does not keep producing the previous one's anomalies. Call while stopped.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // resetReplayCache
+    fun reset() {
+        mockState = null
+        synchronized(detectedAnomalies) { detectedAnomalies.clear() }
+        _anomalies.resetReplayCache()
+        _cellInfo.resetReplayCache()
     }
 
     override fun start(): Boolean {
@@ -180,7 +192,7 @@ class MockCellularScanner : ICellularScanner {
         analyzeMockCellForAnomalies(state)
 
         // Emit current anomalies
-        _anomalies.emit(detectedAnomalies.toList())
+        _anomalies.emit(synchronized(detectedAnomalies) { detectedAnomalies.toList() })
     }
 
     private fun analyzeMockCellForAnomalies(state: MockCellularState) {
@@ -248,7 +260,7 @@ class MockCellularScanner : ICellularScanner {
         }
     }
 
-    private fun addAnomaly(anomaly: CellularAnomaly) {
+    private fun addAnomaly(anomaly: CellularAnomaly) = synchronized(detectedAnomalies) {
         // Avoid duplicate anomalies of the same type within a short window
         val recentSameType = detectedAnomalies.any {
             it.type == anomaly.type &&

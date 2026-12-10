@@ -710,7 +710,8 @@ object DetectionPatterns {
         "FD5A" to StandardUuidInfo("FD5A", "Samsung SmartTag", "Samsung tracker", "Samsung trackers"),
         "FEED" to StandardUuidInfo("FEED", "Tile Tracker", "Tile service", "Tile trackers"),
         "7DFC9000" to StandardUuidInfo("7DFC9000", "Apple Find My", "Find My network", "AirTags, Find My devices"),
-        "FE9F" to StandardUuidInfo("FE9F", "Google Fast Pair", "Quick pairing", "Android devices"),
+        "FE2C" to StandardUuidInfo("FE2C", "Google Fast Pair", "Quick pairing", "Android devices"),
+        "FE9F" to StandardUuidInfo("FE9F", "Google", "Google LLC service", "Google devices"),
         "FEAA" to StandardUuidInfo("FEAA", "Eddystone", "Google beacon", "Retail/location beacons"),
         "0000" to StandardUuidInfo("0000", "Generic Service", "Custom implementation", "Various")
     )
@@ -813,10 +814,16 @@ object DetectionPatterns {
             val uuidStr = uuid.toString().uppercase()
             val shortForm = uuidStr.substring(4, 8)
 
-            // Check for standard UUID
-            val standardInfo = standardServiceUuids[shortForm]
+            // Check for standard UUID. 8-character keys (e.g. Apple Find My "7DFC9000") are the
+            // leading part of a 128-bit UUID and never equal a 4-character short form.
+            val standardInfo = standardServiceUuids.entries
+                .firstOrNull { it.key.length == 8 && uuidStr.startsWith(it.key) }?.value
+                ?: standardServiceUuids[shortForm]
             if (standardInfo != null) {
                 standardUuidInfos.add(standardInfo)
+                if (uuidStr.startsWith("7DFC9000")) {
+                    suspiciousPatterns.add("Apple Find My network service detected")
+                }
 
                 // Check for suspicious standard services
                 when (shortForm) {

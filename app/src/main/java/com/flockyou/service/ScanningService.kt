@@ -1921,7 +1921,8 @@ class ScanningService : Service() {
                         repository.getRecentDetections(sinceTimestamp).first()
                     }
 
-                    if (recentDetections.size >= 2) {
+                    // Sighting history alone can show a device following the user
+                    if (recentDetections.size >= 2 || crossDomainAnalyzer.hasSightingHistory) {
                         Log.d(TAG, "Running cross-domain correlation analysis on ${recentDetections.size} detections")
 
                         val result = crossDomainAnalyzer.analyzeCorrelations(
@@ -1933,7 +1934,9 @@ class ScanningService : Service() {
                             Log.i(TAG, "Correlation analysis found ${result.correlatedThreats.size} correlated threats")
 
                             result.mostCriticalCorrelation?.let { critical ->
-                                if (critical.combinedThreatLevel == ThreatLevel.CRITICAL) {
+                                // Stable ids: alert once per persisting correlation, not every pass
+                                if (critical.combinedThreatLevel == ThreatLevel.CRITICAL &&
+                                    crossDomainAnalyzer.shouldAlertForCorrelation(critical.id)) {
                                     alertUserOfCorrelation(critical)
                                 }
                             }

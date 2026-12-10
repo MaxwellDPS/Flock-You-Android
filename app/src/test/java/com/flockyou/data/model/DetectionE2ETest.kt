@@ -449,18 +449,14 @@ class DetectionE2ETest {
 
     @Test
     fun `Raven BLE patterns are detected`() {
-        val ravenNames = listOf(
-            "Raven-12345",
-            "ShotSpotter_Node"
-        )
+        val result = DetectionPatterns.matchBleNamePattern("Raven-12345")
+        assertNotNull("Should match Raven BLE", result)
+        assertEquals(DeviceType.RAVEN_GUNSHOT_DETECTOR, result?.deviceType)
 
-        ravenNames.forEach { name ->
-            val result = DetectionPatterns.matchBleNamePattern(name)
-            assertNotNull("Should match Raven BLE: $name", result)
-            if (result != null) {
-                assertEquals(DeviceType.RAVEN_GUNSHOT_DETECTOR, result.deviceType)
-            }
-        }
+        // ShotSpotter has its own entry; it used to be shadowed by Raven-typed duplicates
+        val shotSpotter = DetectionPatterns.matchBleNamePattern("ShotSpotter_Node")
+        assertNotNull("Should match ShotSpotter BLE", shotSpotter)
+        assertEquals(DeviceType.SHOTSPOTTER, shotSpotter?.deviceType)
     }
 
     // ==================== Detection Deduplication Tests ====================

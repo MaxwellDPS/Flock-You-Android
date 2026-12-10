@@ -198,7 +198,10 @@ class DetectionDeduplicator @Inject constructor() {
      * Uses the most specific identifier available.
      */
     private fun generateThrottleKey(detection: Detection): String {
-        return when {
+        // The detection method is part of the key: a new, more serious sighting of the same
+        // device (e.g. TRACKER_FOLLOWING after a name match) must not be throttled away by
+        // the routine re-sighting that arrived a moment earlier.
+        return "${detection.detectionMethod}|" + when {
             // MAC address is most unique
             detection.macAddress != null -> "mac:${detection.macAddress}"
 

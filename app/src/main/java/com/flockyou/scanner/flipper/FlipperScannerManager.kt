@@ -658,7 +658,7 @@ class FlipperScannerManager @Inject constructor(
                     val detection = detectionAdapter.nfcDetectionToDetection(
                         nfcDetection, timestamp, currentLatitude, currentLongitude
                     )
-                    saveDetection(detection)
+                    detection?.let { saveDetection(it) }
                 }
             }
 
@@ -709,17 +709,19 @@ class FlipperScannerManager @Inject constructor(
     private suspend fun saveDetection(detection: Detection) {
         try {
             // Choose storage based on ephemeral mode
-            val isNew = if (ephemeralModeEnabled) {
+            val result = if (ephemeralModeEnabled) {
                 // Ephemeral mode: store in RAM only
-                ephemeralRepository.upsertDetection(detection)
+                ephemeralRepository.upsertDetectionWithResult(detection)
             } else {
                 // Normal mode: persist to database
-                detectionRepository.upsertDetection(detection)
+                detectionRepository.upsertDetectionWithResult(detection)
             }
-            if (isNew) {
+            if (result.isNew) {
                 _detectionCount.update { it + 1 }
-                // Trigger alert for new detections (haptic, sound, notification)
-                alertManager.onDetection(detection, isNew = true)
+            }
+            if (result.shouldAlert) {
+                // Alert for new detections and for known devices that escalated (haptic, sound, notification)
+                alertManager.onDetection(result.detection, isNew = true)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save detection", e)

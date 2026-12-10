@@ -406,6 +406,13 @@ data class RfTrackerSignature(
     // Regional info
     val regions: Set<RfRegion> = setOf(RfRegion.WORLDWIDE),
 
+    /**
+     * True for entries that only name a whole ISM band. Every key fob, tyre sensor, weather
+     * station and doorbell in that band matches, so these rank below protocol-specific entries
+     * and carry a low severity on their own.
+     */
+    val bandWide: Boolean = false,
+
     override val protocols: Set<DetectionProtocolType> = setOf(DetectionProtocolType.SUBGHZ_RF)
 ) : TrackerSignature
 
