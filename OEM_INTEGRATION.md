@@ -22,14 +22,20 @@ The app uses Gradle product flavors to create different builds:
 
 ### Build Outputs
 
+Paths are relative to `app/build/outputs/apk/` (layout is `<flavor>/<buildType>/`).
+
 | Variant | Output APK | Application ID |
 |---------|-----------|----------------|
-| Sideload Debug | `sideloadDebug/app-sideload-debug.apk` | com.flockyou.debug |
-| Sideload Release | `sideloadRelease/app-sideload-release.apk` | com.flockyou |
-| System Debug | `systemDebug/app-system-debug.apk` | com.flockyou.debug |
-| System Release | `systemRelease/app-system-release.apk` | com.flockyou |
-| OEM Debug | `oemDebug/app-oem-debug.apk` | com.flockyou.debug |
-| OEM Release | `oemRelease/app-oem-release.apk` | com.flockyou |
+| Sideload Debug | `sideload/debug/app-sideload-debug.apk` | com.flockyou.debug |
+| Sideload Release | `sideload/release/app-sideload-release-unsigned.apk` | com.flockyou |
+| System Debug | `system/debug/app-system-debug.apk` | com.flockyou.debug |
+| System Release | `system/release/app-system-release-unsigned.apk` | com.flockyou |
+| OEM Debug | `oem/debug/app-oem-debug.apk` | com.flockyou.debug |
+| OEM Release | `oem/release/app-oem-release-unsigned.apk` | com.flockyou (or `OEM_PACKAGE_NAME`) |
+
+Notes:
+- Release APKs are **unsigned** (`-unsigned.apk`): `app/build.gradle.kts` defines no release `signingConfig`. For OEM mode the ROM build signs the APK with the platform key; for presigned System mode you must sign it yourself first.
+- Debug variants carry the `.debug` application-id suffix, so they do **not** match the `com.flockyou` allowlist / default-grant XMLs in `system/`. Do not embed a debug variant in a ROM without regenerating those files for the `.debug` package.
 
 ## Permission Differences by Mode
 
@@ -41,20 +47,24 @@ The app uses Gradle product flavors to create different builds:
 - Battery optimization exemption requires user action
 - MAC addresses may be randomized
 
+> **Implementation status.** The lists below describe what each mode's permissions *allow*. Items marked **(declared, not yet wired)** are permitted and detected by `PrivilegeModeDetector`, and privileged scanner classes exist under `scanner/system/`, but `ScanningService` does not use them yet: it currently runs the same BLE/WiFi/cellular scan code in every mode. Do not rely on these until they are wired in.
+
 ### System Mode (priv-app)
 - Many permissions pre-granted via privapp-permissions whitelist
-- Can disable WiFi scan throttling via hidden API
-- BLE continuous scanning with BLUETOOTH_PRIVILEGED
-- Real MAC addresses available
+- Can disable WiFi scan throttling via hidden API **(declared, not yet wired)** — note `setScanThrottleEnabled` needs `NETWORK_SETTINGS`, a signature permission a non-platform-signed priv-app cannot hold
+- BLE continuous scanning with BLUETOOTH_PRIVILEGED **(declared, not yet wired)**
+- Real MAC addresses available **(declared, not yet wired)**
 - Process can be more persistent
 - Still no IMEI/IMSI (requires platform signature)
 
 ### OEM Mode (platform-signed)
-- All privileges available
-- Real-time modem access
-- IMEI/IMSI access for enhanced IMSI catcher detection
-- Maximum process persistence
-- Full hidden API access
+- All privileged permissions in the manifest are granted by signature
+- Runtime permission wizard is skipped (grants come from `default-permissions-flockyou.xml`)
+- WiFi throttle bypass, continuous BLE scanning, real MAC addresses **(declared, not yet wired)**
+- IMEI/IMSI access for enhanced IMSI catcher detection **(declared, not yet wired)**
+- Real-time modem access via Shannon diagnostics: experimental, needs extra SELinux policy, unverified on real hardware (see `oem/SHANNON_INTEGRATION.md`)
+- Maximum process persistence **(declared, not yet wired)**: the manifest does not set `android:persistent`; the Doze exemption in `sysconfig-flockyou.xml` is what keeps the scanning service from being throttled
+- OEM feature flags (`OEM_FEATURE_*`): only `OEM_FEATURE_SHANNON_DIAG_ENABLED` is enforced in code today; the other seven are **declared, not yet wired** (setting them to `false` does not remove the feature, its permissions, or its manifest components)
 
 ## System App Installation
 
@@ -76,10 +86,13 @@ adb push system/privapp-permissions-flockyou.xml /system/etc/permissions/
 adb push system/privapp-permissions-flockyou.xml /system_ext/etc/permissions/
 ```
 
+> The allowlist must list **every** signature|privileged permission the manifest requests (including `SATELLITE_COMMUNICATION`). On `user` builds a priv-app that requests one that is not allowlisted stops the device from booting.
+
 ### 3. Install the APK
 
 ```bash
 # For Android 10 and earlier
+# (sign app-system-release-unsigned.apk with your release key first, e.g. apksigner -> app-system-release.apk)
 adb push app/build/outputs/apk/system/release/app-system-release.apk /system/priv-app/FlockYou/FlockYou.apk
 
 # For Android 11+
@@ -111,11 +124,12 @@ Pre-built integration files are available in the `system/` directory:
 | File | Purpose |
 |------|---------|
 | `system/Android.bp` | Soong build system module (recommended) |
-| `system/Android.mk` | Legacy Make build system module |
+| `system/Android.mk` | Legacy Make build system module (use **instead of** `Android.bp`, never alongside it — both define module `FlockYou`) |
 | `system/flockyou.mk` | Device makefile include |
 | `system/integrate-grapheneos.sh` | Automated integration script |
 | `system/privapp-permissions-flockyou.xml` | Privileged permissions whitelist |
-| `system/default-permissions-flockyou.xml` | Runtime permissions pre-grant |
+| `system/default-permissions-flockyou.xml` | Runtime permissions pre-grant (location, Bluetooth, phone state, microphone, notifications) |
+| `system/sysconfig-flockyou.xml` | Doze / App Standby exemption (`allow-in-power-save`) |
 
 ### Quick Integration (Automated)
 
@@ -130,10 +144,11 @@ Use the provided helper script:
 ```
 
 The script will:
-1. Build the appropriate APK if not already built
-2. Copy all necessary files to `vendor/flockyou/`
-3. Configure signing mode
-4. Display next steps
+1. Build the appropriate APK if not already built (accepts the `-unsigned` release output)
+2. Copy `Android.bp`, `flockyou.mk`, the three XML files and the APK to `vendor/flockyou/` (not `Android.mk`)
+3. If `OEM_PACKAGE_NAME` is customised, use the XMLs from `./gradlew generateOemSystemFiles` instead of the static `com.flockyou` ones
+4. Configure signing mode (`presigned` requires an APK you have already signed)
+5. Display next steps
 
 ### Manual Integration
 
@@ -142,12 +157,14 @@ The script will:
 ```bash
 mkdir -p ~/grapheneos/vendor/flockyou
 cp system/Android.bp ~/grapheneos/vendor/flockyou/
+cp system/flockyou.mk ~/grapheneos/vendor/flockyou/
 cp system/privapp-permissions-flockyou.xml ~/grapheneos/vendor/flockyou/
 cp system/default-permissions-flockyou.xml ~/grapheneos/vendor/flockyou/
+cp system/sysconfig-flockyou.xml ~/grapheneos/vendor/flockyou/
 
-# Build and copy the APK
+# Build and copy the APK (unsigned; the ROM build signs it with the platform key)
 ./gradlew assembleOemRelease
-cp app/build/outputs/apk/oem/release/app-oem-release.apk ~/grapheneos/vendor/flockyou/FlockYou.apk
+cp app/build/outputs/apk/oem/release/app-oem-release-unsigned.apk ~/grapheneos/vendor/flockyou/FlockYou.apk
 ```
 
 #### 2. Add to device.mk
@@ -188,9 +205,10 @@ If you prefer to use a pre-signed APK (with your own release key), modify `Andro
 
 ```diff
 - certificate: "platform",
-+ certificate: "PRESIGNED",
 + presigned: true,
 ```
+
+A presigned priv-app is not platform-signed, so it runs in System mode and receives only the privileged permissions listed in `privapp-permissions-flockyou.xml`. Signature-only permissions (e.g. `NETWORK_SETTINGS`) are not granted.
 
 ## CalyxOS / LineageOS Integration
 
@@ -276,6 +294,8 @@ If privileged permissions aren't granted:
 
 ### WiFi Throttling Not Disabled
 
+**Status: declared, not yet wired** — the scanning service does not call the throttle-bypass helper yet, so throttled scanning is the current behaviour in every mode. Once wired:
+
 The hidden API `setScanThrottleEnabled` may not be available on all ROMs:
 
 1. Check if the method exists via reflection
@@ -283,6 +303,8 @@ The hidden API `setScanThrottleEnabled` may not be available on all ROMs:
 3. Fallback behavior continues with throttled scanning
 
 ### BLE Duty Cycling Still Active
+
+**Status: declared, not yet wired** — the scanning service uses the same BLE scan/cooldown cycle in every mode today. Once wired:
 
 Without BLUETOOTH_PRIVILEGED, the OS will still duty-cycle scans:
 
@@ -391,8 +413,7 @@ Impact: Attacker gains access beyond app's intended scope
 **Mitigations**:
 - App exports minimal components (check AndroidManifest.xml)
 - ContentProviders are not exported
-- BroadcastReceivers use permission protection
-- Services require signature-level permissions for binding
+- Exported components to review: `BootReceiver` and the nuke `BootWatcher` are exported without a permission (required to receive boot broadcasts), and `FlockYouCarAppService` is exported for Android Auto. Other receivers and services are not exported; `ServiceRestartJobService` requires `BIND_JOB_SERVICE`
 
 ### Mitigation Strategies
 
@@ -415,13 +436,23 @@ Impact: Attacker gains access beyond app's intended scope
    - Direct modem interaction
    - Full hidden API access
 
-3. **Restrict permissions further** by modifying the whitelist:
+3. **Restrict permissions further** by modifying the whitelist. Do not simply delete entries: on `user` builds a privileged permission that the manifest requests but the allowlist neither grants nor denies stops the device from booting. Use `<deny-permission>` for each one you withhold:
    ```xml
    <!-- Minimal whitelist for detection without sensitive access -->
    <privapp-permissions package="com.flockyou">
        <permission name="android.permission.BLUETOOTH_PRIVILEGED"/>
        <permission name="android.permission.CONNECTIVITY_INTERNAL"/>
-       <!-- Omit READ_PRIVILEGED_PHONE_STATE if IMSI catcher detection not needed -->
+       <!-- Explicitly deny everything else privileged that the manifest requests -->
+       <deny-permission name="android.permission.READ_PRIVILEGED_PHONE_STATE"/>
+       <deny-permission name="android.permission.PEERS_MAC_ADDRESS"/>
+       <deny-permission name="android.permission.LOCAL_MAC_ADDRESS"/>
+       <deny-permission name="android.permission.NETWORK_SETTINGS"/>
+       <deny-permission name="android.permission.PERSISTENT_ACTIVITY"/>
+       <deny-permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"/>
+       <deny-permission name="android.permission.INTERACT_ACROSS_USERS"/>
+       <deny-permission name="android.permission.MANAGE_USERS"/>
+       <deny-permission name="android.permission.PACKAGE_USAGE_STATS"/>
+       <deny-permission name="android.permission.SATELLITE_COMMUNICATION"/>
    </privapp-permissions>
    ```
 

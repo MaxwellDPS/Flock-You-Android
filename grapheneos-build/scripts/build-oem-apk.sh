@@ -54,21 +54,27 @@ if [ -z "${ANDROID_HOME:-}" ] && [ -z "${ANDROID_SDK_ROOT:-}" ]; then
     fi
 fi
 
-# Build release APK
-echo "Building release APK..."
-./gradlew assembleRelease \
+# Build the OEM flavor only. `assembleRelease` would build every flavor, and the
+# sideload/system APKs must never be the one embedded in the ROM.
+echo "Building OEM release APK..."
+./gradlew assembleOemRelease \
     -Porg.gradle.parallel=true \
     -Porg.gradle.workers.max=32 \
     -Porg.gradle.caching=true \
     --no-daemon \
     --stacktrace
 
-# Find and copy the APK
-APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" -type f 2>/dev/null | head -1)
-if [ -z "${APK_PATH}" ]; then
-    # Try alternate location
-    APK_PATH=$(find . -path "*/build/outputs/apk/release/*.apk" -type f 2>/dev/null | head -1)
-fi
+# Find and copy the APK. With product flavors the output is
+# app/build/outputs/apk/<flavor>/<buildType>/, and with no signingConfig the file is
+# app-oem-release-unsigned.apk (the ROM build signs it with the platform key).
+APK_DIR="app/build/outputs/apk/oem/release"
+APK_PATH=""
+for candidate in "${APK_DIR}"/*-release.apk "${APK_DIR}"/*-release-unsigned.apk "${APK_DIR}"/*.apk; do
+    if [ -f "${candidate}" ]; then
+        APK_PATH="${candidate}"
+        break
+    fi
+done
 
 if [ -z "${APK_PATH}" ]; then
     echo "ERROR: APK not found after build"
@@ -79,6 +85,17 @@ fi
 
 mkdir -p "${OUTPUT_DIR}"
 cp "${APK_PATH}" "${OUTPUT_DIR}/flock-you.apk"
+
+# Ship the integration files next to the APK so oem-setup.sh uses the same
+# allowlist / default grants / sysconfig the app repo maintains (single source of truth).
+mkdir -p "${OUTPUT_DIR}/flockyou-system"
+cp system/Android.bp \
+   system/privapp-permissions-flockyou.xml \
+   system/default-permissions-flockyou.xml \
+   system/sysconfig-flockyou.xml \
+   "${OUTPUT_DIR}/flockyou-system/"
+mkdir -p "${OUTPUT_DIR}/flockyou-system/sepolicy"
+cp oem/sepolicy/*.te "${OUTPUT_DIR}/flockyou-system/sepolicy/" 2>/dev/null || true
 
 # Cleanup build directory to save space
 echo "Cleaning up build directory..."

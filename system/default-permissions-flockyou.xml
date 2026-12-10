@@ -34,6 +34,11 @@
         <!-- Phone state for cellular monitoring -->
         <permission name="android.permission.READ_PHONE_STATE" fixed="false"/>
 
+        <!-- Microphone for ultrasonic beacon detection. OEM mode skips the runtime
+             permission wizard, so without this grant ultrasonic detection never gets
+             the microphone. Remove if building with OEM_FEATURE_ULTRASONIC_ENABLED=false. -->
+        <permission name="android.permission.RECORD_AUDIO" fixed="false"/>
+
         <!-- Notifications -->
         <permission name="android.permission.POST_NOTIFICATIONS" fixed="false"/>
 

@@ -3,6 +3,9 @@
 # This file provides compatibility with older make-based build systems.
 # For Soong (Android.bp) based builds, use Android.bp instead.
 #
+# NOTE: Use EITHER this file OR Android.bp in the target directory, never both.
+# Both define a module named "FlockYou" and the build fails on the duplicate.
+#
 # Usage:
 #   1. Copy this directory to vendor/flockyou/ or packages/apps/FlockYou/
 #   2. Build the APK: ./gradlew assembleOemRelease (or assembleSystemRelease)
@@ -54,10 +57,11 @@ LOCAL_DEX_PREOPT := true
 # Required modules
 LOCAL_REQUIRED_MODULES := \
     privapp-permissions-flockyou.xml \
-    default-permissions-flockyou.xml
+    default-permissions-flockyou.xml \
+    sysconfig-flockyou.xml
 
-# Replace any existing installation
-LOCAL_OVERRIDES_PACKAGES := FlockYou
+# NOTE: do not set LOCAL_OVERRIDES_PACKAGES := FlockYou here. A module that
+# overrides its own name can be dropped from the image.
 
 include $(BUILD_PREBUILT)
 
@@ -92,6 +96,22 @@ LOCAL_SYSTEM_EXT_MODULE := true
 LOCAL_MODULE_PATH := $(TARGET_OUT_SYSTEM_EXT_ETC)/default-permissions
 
 LOCAL_SRC_FILES := default-permissions-flockyou.xml
+
+include $(BUILD_PREBUILT)
+
+#
+# Doze / App Standby exemption for the always-on scanning service
+#
+include $(CLEAR_VARS)
+
+LOCAL_MODULE := sysconfig-flockyou.xml
+LOCAL_MODULE_CLASS := ETC
+LOCAL_MODULE_TAGS := optional
+
+LOCAL_SYSTEM_EXT_MODULE := true
+LOCAL_MODULE_PATH := $(TARGET_OUT_SYSTEM_EXT_ETC)/sysconfig
+
+LOCAL_SRC_FILES := sysconfig-flockyou.xml
 
 include $(BUILD_PREBUILT)
 

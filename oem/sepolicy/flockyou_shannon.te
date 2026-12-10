@@ -27,6 +27,22 @@ type umts_dm0_device, dev_type, mlstrustedobject;
 
 # Grant platform_app read access to the Shannon diagnostic interface
 # This allows Flock-You (platform-signed) to read raw SDM frames
+#
+# SCOPE WARNING: platform_app is the domain of EVERY platform-signed app on the
+# device, not just Flock-You. This rule therefore gives all of them read access to
+# raw modem diagnostics (signalling, identities). Prefer the dedicated-domain form
+# at the bottom of this file, selected via seapp_contexts
+# (user=_app seinfo=platform name=com.flockyou domain=flockyou_app ...), and delete
+# this rule once that domain is in place. Do not add write/ioctl here.
+#
+# KNOWN LIMITS (unverified without a device - see oem/SHANNON_INTEGRATION.md):
+# - On Pixel device trees /dev/umts_dm0 is typically already labelled (e.g.
+#   radio_device); redefining the type / file_contexts entry above will conflict.
+#   Reuse the existing label instead of umts_dm0_device in that case.
+# - The node is usually radio-owned 0660, so DAC permissions block an app UID
+#   regardless of this rule.
+# - Read-only access cannot send the SDM start command, so the modem may never
+#   stream frames.
 allow platform_app umts_dm0_device:chr_file { open read getattr };
 
 # If using a custom app domain instead of platform_app:

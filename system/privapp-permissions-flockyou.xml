@@ -48,5 +48,12 @@
 
         <!-- Usage stats for battery optimization -->
         <permission name="android.permission.PACKAGE_USAGE_STATS"/>
+
+        <!-- Satellite (NTN) state: requested in AndroidManifest.xml for SatelliteManager.
+             Must be allowlisted or a presigned priv-app install fails the boot-time
+             "Signature|privileged permissions not in privapp-permissions allowlist" check
+             on user builds. Keep this list in sync with every privileged permission the
+             manifest requests. -->
+        <permission name="android.permission.SATELLITE_COMMUNICATION"/>
     </privapp-permissions>
 </permissions>
