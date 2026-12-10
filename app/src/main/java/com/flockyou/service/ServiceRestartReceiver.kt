@@ -11,7 +11,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
-import androidx.core.content.ContextCompat
 
 /**
  * Handles service restart requests, ensuring the scanning service
@@ -44,6 +43,9 @@ class ServiceRestartReceiver : BroadcastReceiver() {
         private const val REQUEST_CODE_RESTART = 0
         private const val REQUEST_CODE_WATCHDOG = 1
         private const val REQUEST_CODE_HEARTBEAT = 2
+        // Set on alarms scheduled as exact: their firing carries the Android 12+ exemption to
+        // start a foreground service from the background, inexact ones do not
+        private const val EXTRA_EXACT = "exact_alarm"
         
         /**
          * Schedule a service restart using AlarmManager
@@ -52,8 +54,10 @@ class ServiceRestartReceiver : BroadcastReceiver() {
             Log.d(TAG, "Scheduling service restart in ${delayMs}ms")
             
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val exact = BackgroundRestartSupport.canScheduleExactAlarms(context)
             val intent = Intent(context, ServiceRestartReceiver::class.java).apply {
                 action = ACTION_RESTART
+                putExtra(EXTRA_EXACT, exact)
             }
             
             val pendingIntent = PendingIntent.getBroadcast(
@@ -68,7 +72,7 @@ class ServiceRestartReceiver : BroadcastReceiver() {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     // Android 12+ requires checking exact alarm permission
-                    if (alarmManager.canScheduleExactAlarms()) {
+                    if (exact) {
                         alarmManager.setExactAndAllowWhileIdle(
                             AlarmManager.ELAPSED_REALTIME_WAKEUP,
                             triggerTime,
@@ -179,8 +183,10 @@ class ServiceRestartReceiver : BroadcastReceiver() {
          */
         fun scheduleHeartbeat(context: Context) {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val exact = BackgroundRestartSupport.canScheduleExactAlarms(context)
             val intent = Intent(context, ServiceRestartReceiver::class.java).apply {
                 action = ACTION_HEARTBEAT
+                putExtra(EXTRA_EXACT, exact)
             }
 
             val pendingIntent = PendingIntent.getBroadcast(
@@ -193,7 +199,7 @@ class ServiceRestartReceiver : BroadcastReceiver() {
             val triggerTime = SystemClock.elapsedRealtime() + HEARTBEAT_INTERVAL_MS
 
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+                if (!exact) {
                     // Exact alarms need SCHEDULE_EXACT_ALARM on Android 12+; without it the
                     // exact call throws and the heartbeat chain silently ended.
                     alarmManager.setAndAllowWhileIdle(
@@ -318,7 +324,7 @@ class ServiceRestartReceiver : BroadcastReceiver() {
                 // Heartbeat check - verify service is alive
                 if (!ScanningService.isScanning.value || isServiceSilent(context)) {
                     Log.w(TAG, "Service appears dead (isScanning=${ScanningService.isScanning.value}, silent=${isServiceSilent(context)})")
-                    startScanningService(context)
+                    startScanningService(context, intent)
                 } else {
                     Log.d(TAG, "Heartbeat OK - service is running")
                 }
@@ -333,46 +339,52 @@ class ServiceRestartReceiver : BroadcastReceiver() {
                 }
 
                 Log.d(TAG, "Restarting scanning service")
-                startScanningService(context)
+                startScanningService(context, intent)
             }
             else -> {
                 // Unknown action, try to restart
                 if (!ScanningService.isScanning.value || isServiceSilent(context)) {
-                    startScanningService(context)
+                    startScanningService(context, intent)
                 }
             }
         }
     }
 
-    private fun startScanningService(context: Context) {
+    private fun startScanningService(context: Context, trigger: Intent) {
         val attempts = incrementRestartAttempts(context)
 
         if (attempts > MAX_RESTART_ATTEMPTS) {
             Log.e(TAG, "Max restart attempts ($MAX_RESTART_ATTEMPTS) exceeded, giving up")
+            // Do not stop silently: the user has to bring scanning back
+            BackgroundRestartSupport.notifyScanningStopped(context)
             return
         }
 
-        try {
-            val serviceIntent = Intent(context, ScanningService::class.java).apply {
-                action = "com.flockyou.RESTART_SCANNING"
+        when (BackgroundRestartSupport.startScanningService(context, "com.flockyou.RESTART_SCANNING")) {
+            BackgroundRestartSupport.StartResult.STARTED -> {
+                Log.d(TAG, "Service restart requested successfully (attempt $attempts)")
+                // Schedule JobScheduler backup
+                scheduleJobSchedulerBackup(context)
             }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ContextCompat.startForegroundService(context, serviceIntent)
-            } else {
-                context.startService(serviceIntent)
+            BackgroundRestartSupport.StartResult.NOT_ALLOWED -> {
+                // Android 12+: this trigger carried no exemption (inexact alarm). An exact
+                // alarm does, so retry through one when possible; otherwise, or when even an
+                // exact alarm was refused, tell the user instead of failing silently.
+                val wasExact = trigger.getBooleanExtra(EXTRA_EXACT, false)
+                if (!wasExact && BackgroundRestartSupport.canScheduleExactAlarms(context)) {
+                    Log.w(TAG, "Background start not allowed (attempt $attempts); retrying via exact alarm")
+                    scheduleRestart(context, getRestartDelay(context))
+                } else {
+                    Log.w(TAG, "Background start not allowed (attempt $attempts); asking the user to reopen the app")
+                    BackgroundRestartSupport.notifyScanningStopped(context)
+                }
             }
-
-            Log.d(TAG, "Service restart requested successfully (attempt $attempts)")
-
-            // Schedule JobScheduler backup
-            scheduleJobSchedulerBackup(context)
-
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to restart service (attempt $attempts)", e)
-            // Schedule another restart attempt with backoff
-            val delay = getRestartDelay(context)
-            scheduleRestart(context, delay)
+            BackgroundRestartSupport.StartResult.FAILED -> {
+                Log.e(TAG, "Failed to restart service (attempt $attempts)")
+                // Schedule another restart attempt with backoff
+                val delay = getRestartDelay(context)
+                scheduleRestart(context, delay)
+            }
         }
     }
 }

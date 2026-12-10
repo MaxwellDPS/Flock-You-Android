@@ -4,9 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.os.Build
 import android.util.Log
-import androidx.core.content.ContextCompat
 import com.flockyou.BuildConfig
 
 /**
@@ -85,24 +83,23 @@ class BootReceiver : BroadcastReceiver() {
             startScanningService(context)
         } else {
             Log.d(TAG, "Service auto-start disabled or service was not running")
+            // Not scanning after this boot: put back a WiFi scan throttle setting that a
+            // privileged build switched off before the scanning process died
+            try {
+                com.flockyou.scanner.ScannerModeHelper(context).enableWifiThrottling()
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not restore WiFi scan throttle: ${e.message}")
+            }
         }
     }
     
     private fun startScanningService(context: Context) {
-        try {
-            val serviceIntent = Intent(context, ScanningService::class.java).apply {
-                action = "com.flockyou.START_SCANNING"
-            }
-            
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ContextCompat.startForegroundService(context, serviceIntent)
-            } else {
-                context.startService(serviceIntent)
-            }
-            
-            Log.d(TAG, "Service start requested successfully")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to start service after boot", e)
+        // BOOT_COMPLETED itself allows a background foreground-service start; if the platform
+        // still refuses, tell the user rather than leave scanning off silently.
+        when (BackgroundRestartSupport.startScanningService(context, "com.flockyou.START_SCANNING")) {
+            BackgroundRestartSupport.StartResult.STARTED -> Log.d(TAG, "Service start requested successfully")
+            BackgroundRestartSupport.StartResult.NOT_ALLOWED -> BackgroundRestartSupport.notifyScanningStopped(context)
+            BackgroundRestartSupport.StartResult.FAILED -> Log.e(TAG, "Failed to start service after boot")
         }
     }
 }

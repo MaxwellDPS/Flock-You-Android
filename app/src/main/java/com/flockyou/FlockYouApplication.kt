@@ -212,14 +212,18 @@ class FlockYouApplication : Application(), Configuration.Provider {
                 setShowBadge(false)
             }
 
-            // Detection alerts channel (high priority, bypasses DND)
+            // Detection alerts channel (high priority, bypasses DND). No channel vibration: the
+            // service vibrates itself according to the vibrate setting and chosen pattern
+            // (DetectionProcessor.alertUser). A channel's vibration is fixed once created, so
+            // with it on, vibration could not be turned off and the phone vibrated twice.
             val detectionAlertsChannel = NotificationChannel(
                 NotificationChannelIds.DETECTION_ALERTS,
                 "Detection Alerts",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Alerts when surveillance devices are detected"
-                enableVibration(true)
+                enableVibration(false)
+                vibrationPattern = null
                 setShowBadge(true)
                 setBypassDnd(true)
             }
@@ -243,7 +247,9 @@ class FlockYouApplication : Application(), Configuration.Provider {
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Critical security alerts requiring immediate attention"
-                enableVibration(true)
+                // See detectionAlertsChannel: vibration is done by the app
+                enableVibration(false)
+                vibrationPattern = null
                 setShowBadge(true)
                 setBypassDnd(true)
             }
@@ -258,15 +264,35 @@ class FlockYouApplication : Application(), Configuration.Provider {
                 setShowBadge(false)
             }
 
+            // Scanning stopped and could not be restarted from the background
+            val serviceStatusChannel = NotificationChannel(
+                NotificationChannelIds.SERVICE_STATUS,
+                "Scanning Status",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Tells you when background scanning stopped and needs the app opened"
+                setShowBadge(false)
+            }
+
             notificationManager.createNotificationChannels(
                 listOf(
                     scanningChannel,
                     detectionAlertsChannel,
                     deadManSwitchChannel,
                     criticalAlertsChannel,
-                    updatesChannel
+                    updatesChannel,
+                    serviceStatusChannel
                 )
             )
+
+            // The pre-v2 alert channels had vibration fixed on; remove them
+            for (legacyId in NotificationChannelIds.LEGACY_ALERT_CHANNELS) {
+                try {
+                    notificationManager.deleteNotificationChannel(legacyId)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not delete legacy channel $legacyId: ${e.message}")
+                }
+            }
         }
     }
 
