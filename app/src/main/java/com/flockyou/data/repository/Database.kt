@@ -219,13 +219,13 @@ interface DetectionDao {
      * boundary as the incoming detection (test rows carry "[TEST_MODE" in matchedPatterns),
      * so test data and real sightings never merge into each other's rows.
      */
-    @Query("SELECT * FROM detections WHERE macAddress = :macAddress AND (COALESCE(matchedPatterns, '') LIKE '%[TEST_MODE%') = :testMode ORDER BY lastSeenTimestamp DESC LIMIT 1")
+    @Query("SELECT * FROM detections WHERE macAddress = :macAddress AND (COALESCE(matchedPatterns, '') LIKE '[TEST_MODE%' OR COALESCE(matchedPatterns, '') LIKE '[\"[TEST_MODE%') = :testMode ORDER BY lastSeenTimestamp DESC LIMIT 1")
     suspend fun getUpsertMatchByMac(macAddress: String, testMode: Boolean): Detection?
 
-    @Query("SELECT * FROM detections WHERE ssid = :ssid AND (COALESCE(matchedPatterns, '') LIKE '%[TEST_MODE%') = :testMode ORDER BY lastSeenTimestamp DESC LIMIT 1")
+    @Query("SELECT * FROM detections WHERE ssid = :ssid AND (COALESCE(matchedPatterns, '') LIKE '[TEST_MODE%' OR COALESCE(matchedPatterns, '') LIKE '[\"[TEST_MODE%') = :testMode ORDER BY lastSeenTimestamp DESC LIMIT 1")
     suspend fun getUpsertMatchBySsid(ssid: String, testMode: Boolean): Detection?
 
-    @Query("SELECT * FROM detections WHERE serviceUuids LIKE '%' || :serviceUuid || '%' AND (COALESCE(matchedPatterns, '') LIKE '%[TEST_MODE%') = :testMode ORDER BY lastSeenTimestamp DESC LIMIT 1")
+    @Query("SELECT * FROM detections WHERE serviceUuids LIKE '%' || :serviceUuid || '%' AND (COALESCE(matchedPatterns, '') LIKE '[TEST_MODE%' OR COALESCE(matchedPatterns, '') LIKE '[\"[TEST_MODE%') = :testMode ORDER BY lastSeenTimestamp DESC LIMIT 1")
     suspend fun getUpsertMatchByServiceUuid(serviceUuid: String, testMode: Boolean): Detection?
 
     @Query("SELECT COUNT(*) FROM detections")

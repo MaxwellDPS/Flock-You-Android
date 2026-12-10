@@ -160,7 +160,7 @@ class TestModeOrchestrator @Inject constructor(
     suspend fun purgeTestDetections(): Int {
         return try {
             val testDetections = detectionRepository.getAllDetectionsSnapshot()
-                .filter { it.matchedPatterns?.contains(TEST_MODE_MARKER) == true }
+                .filter { com.flockyou.data.repository.DetectionUpsertPolicy.isTestMode(it) }
             testDetections.forEach { detectionRepository.deleteDetection(it) }
             if (testDetections.isNotEmpty()) {
                 Log.i(TAG, "Purged ${testDetections.size} test mode detections")

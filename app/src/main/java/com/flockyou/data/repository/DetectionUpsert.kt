@@ -36,8 +36,19 @@ object DetectionUpsertPolicy {
     /** Prefix written into Detection.matchedPatterns by test mode ("[TEST_MODE]" or "[TEST_MODE,...]"). */
     const val TEST_MODE_MARKER = "[TEST_MODE"
 
-    fun isTestMode(detection: Detection): Boolean =
-        detection.matchedPatterns?.contains(TEST_MODE_MARKER) == true
+    /**
+     * True only when the marker is where the app itself writes it: at the very start of
+     * matchedPatterns ("[TEST_MODE]...", "[TEST_MODE,...]") or as the first element of the JSON
+     * list (replay: ["[TEST_MODE,REPLAY]", ...]). Test data never alerts, so the marker must not
+     * be matched anywhere else in the field: text taken from a device (a name, an SSID, a rule
+     * or pack label) that happened to contain it would otherwise silence a real detection.
+     */
+    fun isTestMode(detection: Detection): Boolean = isTestModePatterns(detection.matchedPatterns)
+
+    fun isTestModePatterns(matchedPatterns: String?): Boolean =
+        matchedPatterns != null &&
+            (matchedPatterns.startsWith(TEST_MODE_MARKER) ||
+                matchedPatterns.startsWith("[\"" + TEST_MODE_MARKER))
 
     /**
      * Test-mode rows and real rows must never be merged: a real tracker sighting merged into a

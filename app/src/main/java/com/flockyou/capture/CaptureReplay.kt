@@ -104,8 +104,8 @@ class CaptureRateTracker(private val windowMs: Long = WINDOW_MS) {
 
 /**
  * Marks detections produced by a replay as test data, the same way test mode marks its rows:
- * the repositories treat any row whose `matchedPatterns` contains
- * [DetectionUpsertPolicy.TEST_MODE_MARKER] as test data (never merged with a real row,
+ * the repositories treat any row whose `matchedPatterns` starts with
+ * [DetectionUpsertPolicy.TEST_MODE_MARKER] (bare, or as the first JSON element) as test data (never merged with a real row,
  * removed by "purge test detections").
  */
 object ReplayMarker {
@@ -115,7 +115,7 @@ object ReplayMarker {
     fun isMarked(detection: Detection): Boolean = DetectionUpsertPolicy.isTestMode(detection)
 
     fun mark(detection: Detection): Detection {
-        if (detection.matchedPatterns?.contains(TAG) == true) return detection
+        if (DetectionUpsertPolicy.isTestMode(detection)) return detection
         return detection.copy(matchedPatterns = markPatterns(detection.matchedPatterns))
     }
 
