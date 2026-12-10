@@ -182,14 +182,7 @@ internal fun CellularMonitor.updateCellStatus(snapshot: CellSnapshot) {
     }
     
     val trusted = trustedCells[cellIdStr]
-    val trustScore = when {
-        trusted == null -> 0
-        trusted.seenCount >= 20 -> 100
-        trusted.seenCount >= 10 -> 80
-        trusted.seenCount >= 5 -> 60
-        trusted.seenCount >= 2 -> 30
-        else -> 10
-    }
+    val trustScore = CellTrust.score(trusted?.seenCount)
     
     _cellStatus.value = CellStatus(
         cellId = cellIdStr,
@@ -202,7 +195,7 @@ internal fun CellularMonitor.updateCellStatus(snapshot: CellSnapshot) {
         networkGeneration = genName,
         signalStrength = snapshot.signalStrength,
         signalBars = signalBars,
-        isTrustedCell = trustScore >= 60,
+        isTrustedCell = trustScore >= CellTrust.TRUSTED_SCORE,
         trustScore = trustScore,
         isRoaming = telephonyManager.isNetworkRoaming,
         latitude = snapshot.latitude,

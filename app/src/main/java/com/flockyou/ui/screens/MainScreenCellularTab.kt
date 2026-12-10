@@ -258,7 +258,7 @@ internal fun CellularTabContent(
             }
 
             items(
-                items = cellularAnomalies.take(10),
+                items = cellularAnomalies.sortedByDescending { it.timestamp }.take(10),
                 key = { it.id }
             ) { anomaly ->
                 CellularAnomalyCard(anomaly = anomaly, dateFormat = dateFormat)

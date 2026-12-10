@@ -282,19 +282,32 @@ class OemTelephonyMonitor(
         val plmn = chosenPlmn.orEmpty()
         val key = "$causeCode|$plmn"
         val repeats = rejectRepeats.record(key)
+        // Same registration context as the identifier disclosures: a reject to a phone that
+        // had no cellular registration anyway is the carrier refusing the SIM.
+        val registration = registrationState.context(
+            corroboratedBesidesReject = corroboration.isCorroborated(
+                setOf(AnomalyType.IDENTIFIER_DISCLOSURE, AnomalyType.REGISTRATION_REJECT)
+            )
+        )
         val assessment = TelephonyRejectCauses.classify(
             causeCode = causeCode,
             isHomePlmn = isHomePlmn(plmn),
             corroborated = corroboration.isCorroborated(AnomalyType.REGISTRATION_REJECT),
-            repeatCount = repeats
+            repeatCount = repeats,
+            registration = registration
         )
         val severity = assessment.severity ?: return // ordinary cause: nothing to say
-        if (!rejectLimiter.tryAcquire(key)) return
+        // The severity is part of the key so the first reject at a higher level (the phone
+        // had service, or something else now agrees) is not swallowed by an earlier LOW one.
+        if (!rejectLimiter.tryAcquire("$key|$severity")) return
 
         val factors = mutableListOf(
             "Reject cause #$causeCode: ${assessment.causeName}",
             "From network ${plmn.ifEmpty { "unknown" }} (${if (isHomePlmn(plmn)) "home" else "not home"})"
         )
+        if (TelephonyRejectCauses.explainedByNoRegistration(causeCode, registration)) {
+            factors += "Phone had no cellular registration before the reject (emergency calls only / no service)"
+        }
         if (repeats >= 2) factors += "Seen $repeats times in 15 minutes"
         corroboration.describe(AnomalyType.REGISTRATION_REJECT)?.let { factors += "Shortly after: $it" }
 
@@ -342,10 +355,20 @@ class OemTelephonyMonitor(
      * only, out of service and data carried over WiFi calling (IWLAN) all answer false.
      */
     @SuppressLint("NewApi") // only called on API 31+
+    @Suppress("DEPRECATION") // isRegistered is the public getter; the raw state is not in the SDK
     private fun hasNormalCellularService(state: ServiceState): Boolean = try {
-        state.networkRegistrationInfoList.any {
-            it.transportType == AccessNetworkConstants.TRANSPORT_TYPE_WWAN && it.isRegistered
-        }
+        RegistrationClassifier.hasNormalCellularService(
+            state.networkRegistrationInfoList.map { info ->
+                // isRegistered() is true for HOME and ROAMING only: EMERGENCY, DENIED and the
+                // searching states all answer false.
+                CellRegistration(
+                    info.transportType,
+                    if (info.isRegistered) RegistrationClassifier.STATE_HOME
+                    else RegistrationClassifier.STATE_NOT_REGISTERED_OR_SEARCHING
+                )
+            },
+            state.state
+        )
     } catch (t: Throwable) {
         state.state == ServiceState.STATE_IN_SERVICE
     }
