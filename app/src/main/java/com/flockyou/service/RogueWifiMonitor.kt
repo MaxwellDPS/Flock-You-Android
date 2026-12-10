@@ -244,32 +244,10 @@ class RogueWifiMonitor(
         // These patterns catch legitimate indicators:
         // - Fleet vehicle router defaults (Sierra Wireless, Cradlepoint)
         // - Mobile hotspot naming conventions used by field operations
-        internal val SURVEILLANCE_VAN_PATTERNS = listOf(
-            // === Fleet vehicle patterns (Sierra Wireless, Cradlepoint defaults) ===
-            // These are the ACTUAL indicators - equipment used in real surveillance
-            Regex("(?i)^mp70[-_]?[0-9a-f]+$"),              // Sierra Wireless MP70 fleet router
-            Regex("(?i)^ibr[-_]?[0-9]+.*"),                  // Cradlepoint IBR series
-            Regex("(?i)^airlink[-_]?[0-9a-f]+$"),           // Sierra Wireless AirLink
-            Regex("(?i)^cradlepoint[-_]?[0-9a-f]+$"),       // Cradlepoint default SSID
-            Regex("(?i)^rv50[-_]?[0-9a-f]+$"),              // Sierra Wireless RV50 LTE gateway
-            Regex("(?i)^es450[-_]?[0-9a-f]+$"),             // Cradlepoint ES450
-
-            // === Generic numbered vehicle patterns (bland names = suspicious) ===
-            // Format: "unit123", "vehicle-42", "van001" - boring names used in real ops
-            Regex("(?i)^(van|unit|car|truck)[-_]?[0-9]{2,4}$"),
-            Regex("(?i)^(vehicle|veh)[-_]?[0-9]{2,4}$"),
-            Regex("(?i)^fleet[-_]?[0-9]{1,4}$"),
-
-            // === Mobile command center patterns ===
-            // These would be at events, not randomly in suburbs
-            Regex("(?i)^mobile[-_]?(command|unit)[-_]?[0-9]+$"),
-            Regex("(?i)^field[-_]?unit[-_]?[0-9]+$"),
-
-            // === Contractor/utility cover patterns (real surveillance disguises) ===
-            // Vans disguised as utilities - bland numbering schemes
-            Regex("(?i)^(service|utility|maint)[-_]?[0-9]{3,5}$"),
-            Regex("(?i)^tech[-_]?[0-9]{3,5}$")
-        )
+        // Strong (vendor default) and weak (generic numbered) patterns, and what corroborates
+        // a weak one, live in VehicleWifiRules.
+        internal val SURVEILLANCE_VAN_PATTERNS =
+            VehicleWifiRules.FLEET_ROUTER_DEFAULT_SSID_PATTERNS + VehicleWifiRules.GENERIC_VEHICLE_SSID_PATTERNS
 
         // Common legitimate networks to reduce false positives
         // These are known public WiFi networks that should NOT trigger alerts
@@ -744,11 +722,8 @@ class RogueWifiMonitor(
         val channelCongestion = mutableMapOf<Int, Int>()
         val suspiciousFound = mutableListOf<SuspiciousNetwork>()
 
-        // Filter out invalid results (RSSI of 0 is invalid, valid range is typically -100 to -20 dBm)
-        val validResults = results.filter { result ->
-            val rssi = result.level
-            rssi != 0 && rssi in -120..-10
-        }
+        // Filter out invalid results (RSSI of 0 is "no measurement", see WifiRssi)
+        val validResults = results.filter { result -> WifiRssi.isMeasured(result.level) }
 
         if (validResults.size < results.size) {
             Log.d(TAG, "Filtered ${results.size - validResults.size} WiFi results with invalid RSSI values")
@@ -856,7 +831,8 @@ class RogueWifiMonitor(
             hiddenNetworks = hiddenCount,
             potentialEvilTwins = countPotentialEvilTwins(),
             suspiciousNetworks = suspiciousFound.size,
-            strongestSignal = results.maxOfOrNull { it.level },
+            // Only real measurements: a result with level 0 is not the strongest network
+            strongestSignal = validResults.maxOfOrNull { it.level },
             channelCongestion = channelCongestion,
             lastScanTime = now
         )
@@ -892,8 +868,10 @@ class RogueWifiMonitor(
 
     internal data class ApDetails(
         val bssid: String,
-        val rssi: Int,
-        val frequency: Int
+        /** Measured RSSI; null when the scan result carried no valid reading ([WifiRssi]). */
+        val rssi: Int?,
+        val frequency: Int,
+        val capabilities: String = ""
     )
 
     internal enum class FrequencyBand {
@@ -1261,8 +1239,10 @@ class RogueWifiMonitor(
             deviceName = "${anomaly.type.emoji} ${anomaly.type.displayName}",
             macAddress = anomaly.bssid,
             ssid = anomaly.ssid,
-            rssi = anomaly.rssi ?: -100,
-            signalStrength = rssiToSignalStrength(anomaly.rssi ?: -100),
+            // No reading is stored as unknown (0 / SignalStrength.UNKNOWN), never as a value:
+            // -100 used to read as "very weak" and a raw 0 as "0 dBm (Excellent)"
+            rssi = WifiRssi.storedValue(anomaly.rssi),
+            signalStrength = WifiRssi.signalStrength(anomaly.rssi),
             latitude = anomaly.latitude,
             longitude = anomaly.longitude,
             threatLevel = anomaly.severity,

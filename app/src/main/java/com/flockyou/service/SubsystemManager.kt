@@ -455,6 +455,10 @@ internal fun ScanningService.startRogueWifiMonitoring() {
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving WiFi detection: ${e.message}", e)
                         }
+                    } else {
+                        // A repeat report of a stored anomaly is a re-sighting: refresh last
+                        // seen / seen count (RogueWifiResighting.kt) instead of dropping it
+                        recordWifiAnomalyResighting(existing, det)
                     }
                 }
             }

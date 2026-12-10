@@ -9,7 +9,6 @@ import com.flockyou.service.RogueWifiMonitor.Companion.COMMON_LEGITIMATE_SSIDS
 import com.flockyou.service.RogueWifiMonitor.Companion.HIDDEN_CAMERA_OUIS
 import com.flockyou.service.RogueWifiMonitor.Companion.HIDDEN_CAMERA_SSID_PATTERNS
 import com.flockyou.service.RogueWifiMonitor.Companion.JOKE_SURVEILLANCE_SSID_PATTERNS
-import com.flockyou.service.RogueWifiMonitor.Companion.SURVEILLANCE_VAN_PATTERNS
 import com.flockyou.service.RogueWifiMonitor.FollowingNetworkAnalysis
 import com.flockyou.service.RogueWifiMonitor.NetworkHistory
 import com.flockyou.service.RogueWifiMonitor.NetworkSighting
@@ -55,28 +54,35 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
         val isJokeSsid = JOKE_SURVEILLANCE_SSID_PATTERNS.any { it.matches(ssid) }
 
         if (!isJokeSsid) {
-            for (pattern in SURVEILLANCE_VAN_PATTERNS) {
-                if (pattern.matches(ssid)) {
-                    suspicionReason = "Possible surveillance van: $ssid"
-                    threatLevel = ThreatLevel.HIGH
+            // A vendor default SSID is enough on its own; a generic numbered name ("Car-1234")
+            // needs a fleet-router OUI or movement to keep the old level, otherwise it is
+            // recorded at LOW. Reasoning: VehicleWifiRules.
+            val verdict = VehicleWifiRules.surveillanceVanVerdict(ssid, bssid, observedSpreadMeters(bssid, history))
+            if (verdict != null) {
+                suspicionReason = "Possible surveillance van: $ssid"
+                threatLevel = if (verdict.corroborated) ThreatLevel.HIGH else ThreatLevel.LOW
 
-                    reportAnomaly(
-                        type = WifiAnomalyType.SURVEILLANCE_VAN,
-                        description = "Network matches surveillance vehicle pattern",
-                        technicalDetails = "SSID '$ssid' matches known fleet/surveillance router naming patterns. " +
-                            "Real surveillance uses bland names like this - not obvious 'FBI Van' jokes.",
-                        ssid = ssid,
-                        bssid = bssid,
-                        rssi = result.level,
-                        confidence = AnomalyConfidence.MEDIUM,
-                        contributingFactors = listOf(
-                            "SSID matches fleet router pattern",
-                            "Manufacturer: ${getManufacturerFromOui(oui)}",
-                            "Note: Joke SSIDs like 'FBI Van' are filtered out"
-                        )
-                    )
-                    break
-                }
+                reportAnomaly(
+                    type = WifiAnomalyType.SURVEILLANCE_VAN,
+                    description = if (verdict.corroborated) {
+                        "Network matches surveillance vehicle pattern"
+                    } else {
+                        "Network name resembles a vehicle router (name only)"
+                    },
+                    technicalDetails = "SSID '$ssid' matches known fleet/surveillance router naming patterns. " +
+                        "Real surveillance uses bland names like this - not obvious 'FBI Van' jokes." +
+                        if (verdict.corroborated) "" else " Nothing else supports it yet (no fleet router " +
+                            "MAC, not seen moving), so it is recorded at low priority.",
+                    ssid = ssid,
+                    bssid = bssid,
+                    rssi = WifiRssi.measuredOrNull(result.level),
+                    confidence = if (verdict.corroborated) AnomalyConfidence.MEDIUM else AnomalyConfidence.LOW,
+                    contributingFactors = verdict.factors + listOf(
+                        "Manufacturer: ${getManufacturerFromOui(oui)}",
+                        "Note: Joke SSIDs like 'FBI Van' are filtered out"
+                    ),
+                    threatScore = verdict.threatScore
+                )
             }
         } else {
             // Log that we skipped a joke SSID (useful for debugging)
@@ -128,6 +134,24 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
     }
 
     return null
+}
+
+/**
+ * How far apart (metres) this network has been seen: the phone's positions at its sightings,
+ * from the network history and the following-detection sightings.
+ */
+internal fun RogueWifiMonitor.observedSpreadMeters(bssid: String, history: NetworkHistory): Double {
+    val points = ArrayList<Pair<Double, Double>>(history.locationHistory)
+    followingNetworks[bssid]?.let { sightings ->
+        synchronized(sightings) {
+            sightings.mapNotNullTo(points) { s ->
+                val lat = s.userLatitude ?: s.latitude
+                val lon = s.userLongitude ?: s.longitude
+                lat to lon
+            }
+        }
+    }
+    return VehicleWifiRules.spreadMeters(points)
 }
 
 internal fun RogueWifiMonitor.checkForFollowingNetworks() {
