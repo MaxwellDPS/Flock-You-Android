@@ -8,6 +8,14 @@ import org.junit.Assert.*
  * Comprehensive E2E unit tests for UltrasonicDetector.
  * Tests validate ultrasonic beacon detection including tracking beacons,
  * advertising beacons, retail beacons, and cross-device tracking.
+ *
+ * NOTE (audit 102): only the three UltrasonicAnomalyType tests at the top use production code
+ * (UltrasonicDetector.UltrasonicAnomalyType). Everything else - isUltrasonicFrequency,
+ * classifyBeaconFrequency, isBeaconPersistent, isAboveNoiseFloor, isConsistentDetection,
+ * goertzelMagnitude, calculateUltrasonicThreatLevel, classifyAnomalyType,
+ * ultrasonicAnomalyToDetection and the local UltrasonicAnomaly / BeaconDetection types -
+ * exercises LOCAL COPIES defined in this file. Production keeps that logic private
+ * (UltrasonicDetector, UltrasonicSpectrum.goertzelMagnitude) or classifies via TrackerDatabase.
  */
 class UltrasonicDetectorTest {
 
@@ -15,7 +23,7 @@ class UltrasonicDetectorTest {
 
     @Test
     fun `UltrasonicAnomalyType TRACKING_BEACON has high base score`() {
-        val tracking = UltrasonicAnomalyType.TRACKING_BEACON
+        val tracking = UltrasonicDetector.UltrasonicAnomalyType.TRACKING_BEACON
         assertTrue(
             "Tracking beacon should have base score >= 75",
             tracking.baseScore >= 75
@@ -24,7 +32,7 @@ class UltrasonicDetectorTest {
 
     @Test
     fun `UltrasonicAnomalyType CROSS_DEVICE_TRACKING has highest base score`() {
-        val crossDevice = UltrasonicAnomalyType.CROSS_DEVICE_TRACKING
+        val crossDevice = UltrasonicDetector.UltrasonicAnomalyType.CROSS_DEVICE_TRACKING
         assertTrue(
             "Cross-device tracking should have base score >= 80",
             crossDevice.baseScore >= 80
@@ -33,7 +41,7 @@ class UltrasonicDetectorTest {
 
     @Test
     fun `UltrasonicAnomalyType has valid display names and emojis`() {
-        UltrasonicAnomalyType.entries.forEach { type ->
+        UltrasonicDetector.UltrasonicAnomalyType.entries.forEach { type ->
             assertTrue(
                 "UltrasonicAnomalyType ${type.name} should have display name",
                 type.displayName.isNotEmpty()
