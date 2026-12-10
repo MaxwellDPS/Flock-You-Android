@@ -2,6 +2,7 @@ package com.flockyou.service
 
 import com.flockyou.capture.CaptureContexts
 import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionAddress
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
@@ -31,14 +32,16 @@ internal object WifiRawFrameReports {
     const val RAW_FRAME_SOURCE_LINE = "Seen directly in raw WiFi frames"
 
     /**
-     * Row identity of a channel flood ("rts-cts-flood:2437") and of a probed network name
-     * ("probe-for:<name>"). Neither has a device address of its own: the flood's addresses are
-     * forged, and the asking device's address is deliberately not stored. A stable key lets a
-     * re-sighting refresh the row instead of adding one. The probed name is not put in the
-     * SSID column, where it would merge with the row of a real network of that name.
+     * Row identity of a channel flood ("rts-cts-flood:2437") and of probe requests for one
+     * kind of equipment ("probe-for:CELLEBRITE_FORENSICS"). Neither has a device address of
+     * its own: the flood's addresses are forged, and the asking device's address is
+     * deliberately not stored. A stable key lets a re-sighting refresh the row instead of
+     * adding one, and keying on the kind (not the name) means forged names cannot add rows.
+     * The probed name is not put in the SSID column, where it would merge with the row of a
+     * real network of that name. Not addresses: see [DetectionAddress].
      */
-    const val FLOOD_ROW_PREFIX = "rts-cts-flood:"
-    const val PROBE_ROW_PREFIX = "probe-for:"
+    const val FLOOD_ROW_PREFIX = DetectionAddress.FLOOD_ROW_PREFIX
+    const val PROBE_ROW_PREFIX = DetectionAddress.PROBE_ROW_PREFIX
 
     /** Names listed in a karma report; the rest are counted. */
     private const val MAX_LISTED_SSIDS = 5
@@ -149,19 +152,27 @@ internal object WifiRawFrameReports {
         val silence = if (flood.reservedMs >= 1000) {
             "about ${CopyText.count(flood.reservedMs / 1000, "second")}"
         } else "${flood.reservedMs} ms"
-        val lines = listOf(
-            "${CopyText.count(flood.frames, "RTS/CTS frame")} each reserving the channel for $longMs ms or more within $windowSeconds seconds",
-            "Together they told every device in range to stay silent for $silence",
-            "Nothing else can transmit on $where while this continues: WiFi stops working without any radio noise",
-            RAW_FRAME_SOURCE_LINE
-        )
+        // The floor says what was measured. How much of the channel's time it covers is not
+        // known (a batch does not say how long capture sat there), so only the high tier,
+        // which is heavy even for a source parked on the channel, is called jamming.
+        val lines = buildList {
+            add("${CopyText.count(flood.frames, "RTS/CTS frame")} each reserving the channel for $longMs ms or more within $windowSeconds seconds")
+            add("Together they asked every device in range to stay silent for $silence")
+            if (flood.high) {
+                add("Effect: at this rate other devices on $where are kept from transmitting and WiFi stops working without any radio noise")
+            } else {
+                add("Effect: not measured. An ordinary exchange reserves a few milliseconds but how much of the time on $where these cover is not known")
+            }
+            add(RAW_FRAME_SOURCE_LINE)
+        }
         val level = if (flood.high) ThreatLevel.HIGH else ThreatLevel.MEDIUM
+        val title = if (flood.high) "WiFi channel jamming" else "Long channel reservations"
         return Detection(
             timestamp = now,
             protocol = DetectionProtocol.WIFI,
             detectionMethod = DetectionMethod.WIFI_CHANNEL_RESERVATION_FLOOD,
             deviceType = DeviceType.RF_JAMMER,
-            deviceName = "WiFi channel jamming" + if (channel != null) " (channel $channel)" else "",
+            deviceName = title + if (channel != null) " (channel $channel)" else "",
             macAddress = FLOOD_ROW_PREFIX + flood.frequencyMhz,
             ssid = null,
             rssi = WifiRssi.storedValue(flood.signalDbm),
@@ -176,13 +187,17 @@ internal object WifiRawFrameReports {
     }
 
     fun probeDetection(match: ProbeRequestMatch, latitude: Double?, longitude: Double?, now: Long): Detection {
-        val lines = listOf(
-            "A nearby device asked for this network by name. It is a client that has joined such a network before - not the network itself",
-            "Network name matches: ${match.pattern.description}",
-            "${CopyText.count(match.devices, "device")} asked for it in the last capture window",
-            "The address of the asking device is not stored",
-            RAW_FRAME_SOURCE_LINE
-        )
+        val kind = match.deviceType.displayName
+        val names = match.ssids.joinToString(" / ") { "\"$it\"" }
+        val lines = buildList {
+            add("A nearby device asked by name for a network that matches a $kind signature. It is a client that has joined such a network before - not the network itself")
+            // Same label whatever the count, so a newer line replaces the stored one
+            if (names.isNotEmpty()) add("Network names asked for: $names")
+            add("Signature: ${match.pattern.description}")
+            add("Devices asking in the last capture window: ${match.devices}")
+            add("The address of the asking device is not stored")
+            add(RAW_FRAME_SOURCE_LINE)
+        }
         val low = match.pattern.threatScore >= PROBE_LOW_PATTERN_SCORE
         return Detection(
             timestamp = now,
@@ -190,8 +205,8 @@ internal object WifiRawFrameReports {
             detectionMethod = DetectionMethod.WIFI_PROBE_REQUEST_MATCH,
             // Not the matched signature's type: this row is a client, not that equipment
             deviceType = DeviceType.UNKNOWN_SURVEILLANCE,
-            deviceName = "Device looking for \"${match.ssid}\"",
-            macAddress = PROBE_ROW_PREFIX + match.ssid,
+            deviceName = "Device looking for ${CopyText.withIndefiniteArticle("$kind network")}",
+            macAddress = PROBE_ROW_PREFIX + match.deviceType.name,
             ssid = null,
             rssi = WifiRssi.storedValue(match.signalDbm),
             signalStrength = WifiRssi.signalStrength(match.signalDbm),

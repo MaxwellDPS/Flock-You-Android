@@ -3,6 +3,7 @@ package com.flockyou.service
 import com.flockyou.data.DetectionSettings
 import com.flockyou.data.ProtectionPreset
 import com.flockyou.data.WifiPattern
+import com.flockyou.data.model.DetectionAddress
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.DetectionProtocol
@@ -84,26 +85,32 @@ class WifiRawFrameReportsTest {
     // ==================== Channel flood ====================
 
     @Test
-    fun `flood detection is a WiFi jammer row keyed on the channel`() {
+    fun `flood at the floor is worded as what was measured, not as jamming`() {
         val flood = ChannelReservationFlood(2437, frames = 40, reservedMs = 1310, rtsFrames = 0, ctsFrames = 40, signalDbm = -45, high = false)
         val d = WifiRawFrameReports.floodDetection(flood, 1.0, 2.0, 5_000)
         assertEquals(DetectionProtocol.WIFI, d.protocol)
         assertEquals(DetectionMethod.WIFI_CHANNEL_RESERVATION_FLOOD, d.detectionMethod)
         assertEquals(DeviceType.RF_JAMMER, d.deviceType)
         assertEquals("rts-cts-flood:2437", d.macAddress)
-        assertEquals("WiFi channel jamming (channel 6)", d.deviceName)
+        assertEquals("Long channel reservations (channel 6)", d.deviceName)
         assertEquals(ThreatLevel.MEDIUM, d.threatLevel)
         assertEquals(d, ThreatScoring.reconcile(d))
         assertEquals(-45, d.rssi)
         val lines = MatchedPatterns.parse(d.matchedPatterns)
         assertTrue(lines[0].startsWith("40 RTS/CTS frames each reserving the channel for 30 ms or more within 10 seconds"))
         assertTrue(lines[1].endsWith("about 1 second"))
+        assertTrue(lines[2].startsWith("Effect: not measured"))
+        // The share of airtime is not known, so nothing claims the channel is blocked
+        val text = (lines + d.deviceName).joinToString(" ").lowercase()
+        assertFalse(text.contains("jamming"))
+        assertFalse(text.contains("nothing else can transmit"))
+        assertFalse(text.contains("stops working"))
         // Same channel again is the same row
         assertEquals(d.macAddress, WifiRawFrameReports.floodDetection(flood.copy(frames = 300, high = true), null, null, 9_000).macAddress)
     }
 
     @Test
-    fun `high flood is high and a missing signal or channel is unknown, not a value`() {
+    fun `high flood is called jamming and a missing signal or channel is unknown, not a value`() {
         val flood = ChannelReservationFlood(0, frames = 300, reservedMs = 900, rtsFrames = 300, ctsFrames = 0, signalDbm = null, high = true)
         val d = WifiRawFrameReports.floodDetection(flood, null, null, 5_000)
         assertEquals(ThreatLevel.HIGH, d.threatLevel)
@@ -111,7 +118,18 @@ class WifiRawFrameReportsTest {
         assertEquals(0, d.rssi)
         assertEquals(SignalStrength.UNKNOWN, d.signalStrength)
         assertEquals("WiFi channel jamming", d.deviceName)
-        assertTrue(MatchedPatterns.parse(d.matchedPatterns)[1].endsWith("900 ms"))
+        val lines = MatchedPatterns.parse(d.matchedPatterns)
+        assertTrue(lines[1].endsWith("900 ms"))
+        assertTrue(lines[2].startsWith("Effect: at this rate"))
+    }
+
+    @Test
+    fun `a flood that grows replaces the not-measured line on the stored row`() {
+        val flood = ChannelReservationFlood(2437, 40, 1310, 0, 40, -45, false)
+        val medium = WifiRawFrameReports.floodDetection(flood, null, null, 5_000)
+        val high = WifiRawFrameReports.floodDetection(flood.copy(frames = 300, reservedMs = 9800, high = true), null, null, 9_000)
+        val merged = MatchedPatterns.parse(MatchedPatterns.merge(medium.matchedPatterns, high.matchedPatterns))
+        assertEquals(MatchedPatterns.parse(high.matchedPatterns), merged)
     }
 
     @Test
@@ -119,6 +137,7 @@ class WifiRawFrameReportsTest {
         val flood = ChannelReservationFlood(2437, 40, 1310, 0, 40, -45, false)
         val d = WifiRawFrameReports.floodDetection(flood, null, null, 5_000)
         assertTrue(OwnDeviceMatcher.isBehavioural(d))
+        assertTrue(OwnDeviceMatcher.keysFor(d).isEmpty())
         assertEquals(WifiPattern.CHANNEL_RESERVATION_FLOOD, DetectionSettingsGate.patternFor(d))
         val off = DetectionSettings(enabledWifiPatterns = WifiPattern.values().toSet() - WifiPattern.CHANNEL_RESERVATION_FLOOD)
         assertFalse(DetectionSettingsGate.allows(d, off))
@@ -127,25 +146,38 @@ class WifiRawFrameReportsTest {
 
     // ==================== Probe request match ====================
 
-    private fun probeMatch(ssid: String = "Cellebrite_UFED", devices: Int = 2) =
-        ProbeRequestMatch(ssid, DetectionPatterns.matchSsidPattern(ssid)!!, devices, -55, 2437)
+    private fun probeMatch(vararg ssids: String = arrayOf("Cellebrite_UFED"), devices: Int = 2) = ProbeRequestMatch(
+        DeviceType.CELLEBRITE_FORENSICS, DetectionPatterns.matchSsidPattern("Cellebrite_UFED")!!, ssids.toList(), devices, -55, 2437
+    )
 
     @Test
-    fun `probe match says it is a client and stores no device address`() {
+    fun `probe match is one row per kind of equipment, says it is a client and stores no device address`() {
         val d = WifiRawFrameReports.probeDetection(probeMatch(), 1.0, 2.0, 5_000)
         assertEquals(DetectionMethod.WIFI_PROBE_REQUEST_MATCH, d.detectionMethod)
         assertEquals(DetectionProtocol.WIFI, d.protocol)
         // A client, not the forensics tool itself
         assertEquals(DeviceType.UNKNOWN_SURVEILLANCE, d.deviceType)
-        assertEquals("Device looking for \"Cellebrite_UFED\"", d.deviceName)
-        assertEquals("probe-for:Cellebrite_UFED", d.macAddress)
+        assertEquals("Device looking for a Cellebrite Forensics network", d.deviceName)
+        assertEquals("probe-for:CELLEBRITE_FORENSICS", d.macAddress)
         // Not in the SSID column: it must not merge with the row of a real network of that name
         assertNull(d.ssid)
         assertNull(d.manufacturer)
         val lines = MatchedPatterns.parse(d.matchedPatterns)
         assertTrue(lines[0].contains("not the network itself"))
-        assertTrue(lines.any { it.startsWith("Network name matches: Cellebrite") })
-        assertTrue(lines.any { it.startsWith("2 devices asked for it") })
+        assertTrue(lines.contains("Network names asked for: \"Cellebrite_UFED\""))
+        assertTrue(lines.any { it.startsWith("Signature: Cellebrite") })
+        assertTrue(lines.contains("Devices asking in the last capture window: 2"))
+    }
+
+    @Test
+    fun `other names of the same kind are the same row and replace the stored names`() {
+        val first = WifiRawFrameReports.probeDetection(probeMatch("cellebrite-1", "cellebrite-2"), null, null, 5_000)
+        val later = WifiRawFrameReports.probeDetection(probeMatch("cellebrite-3", devices = 1), null, null, 70_000)
+        assertEquals(first.macAddress, later.macAddress)
+        assertEquals(first.deviceName, later.deviceName)
+        val merged = MatchedPatterns.parse(MatchedPatterns.merge(first.matchedPatterns, later.matchedPatterns))
+        assertEquals(MatchedPatterns.parse(later.matchedPatterns), merged)
+        assertFalse(merged.any { it.contains("cellebrite-1") })
     }
 
     @Test
@@ -153,8 +185,9 @@ class WifiRawFrameReportsTest {
         val strong = WifiRawFrameReports.probeDetection(probeMatch(), null, null, 5_000)
         assertEquals(ThreatLevel.LOW, strong.threatLevel)
         assertEquals(strong, ThreatScoring.reconcile(strong))
-        val weakPattern = DetectionPatterns.matchSsidPattern("Cellebrite_UFED")!!.copy(threatScore = 60)
-        val weak = WifiRawFrameReports.probeDetection(ProbeRequestMatch("X", weakPattern, 1, null, null), null, null, 5_000)
+        val weak = WifiRawFrameReports.probeDetection(
+            probeMatch().let { it.copy(pattern = it.pattern.copy(threatScore = 60)) }, null, null, 5_000
+        )
         assertEquals(ThreatLevel.INFO, weak.threatLevel)
         assertEquals(weak, ThreatScoring.reconcile(weak))
     }
@@ -163,12 +196,34 @@ class WifiRawFrameReportsTest {
     fun `probe match has its own toggle, on in balanced and paranoid, off in essential`() {
         val d = WifiRawFrameReports.probeDetection(probeMatch(), null, null, 5_000)
         assertEquals(WifiPattern.PROBE_REQUEST_MATCH, DetectionSettingsGate.patternFor(d))
-        assertTrue(WifiPattern.PROBE_REQUEST_MATCH in ProtectionPreset.BALANCED.getEnabledWifiPatterns())
-        assertTrue(WifiPattern.PROBE_REQUEST_MATCH in ProtectionPreset.PARANOID.getEnabledWifiPatterns())
-        assertFalse(WifiPattern.PROBE_REQUEST_MATCH in ProtectionPreset.ESSENTIAL.getEnabledWifiPatterns())
-        for (preset in listOf(ProtectionPreset.ESSENTIAL, ProtectionPreset.BALANCED, ProtectionPreset.PARANOID)) {
-            assertTrue(preset.name, WifiPattern.CHANNEL_RESERVATION_FLOOD in preset.getEnabledWifiPatterns())
+        for (pattern in listOf(WifiPattern.PROBE_REQUEST_MATCH, WifiPattern.CHANNEL_RESERVATION_FLOOD)) {
+            assertTrue(pattern in ProtectionPreset.BALANCED.getEnabledWifiPatterns())
+            assertTrue(pattern in ProtectionPreset.PARANOID.getEnabledWifiPatterns())
+            assertFalse(pattern in ProtectionPreset.ESSENTIAL.getEnabledWifiPatterns())
         }
+    }
+
+    // ==================== Row keys are not addresses ====================
+
+    @Test
+    fun `row keys of raw-frame findings are not device addresses`() {
+        val flood = WifiRawFrameReports.floodDetection(ChannelReservationFlood(2437, 40, 1310, 0, 40, -45, false), null, null, 1)
+        val probe = WifiRawFrameReports.probeDetection(probeMatch(), null, null, 1)
+        for (d in listOf(flood, probe)) {
+            assertFalse(DetectionAddress.isDeviceAddress(d.macAddress))
+            assertNull(DetectionAddress.deviceAddressOrNull(d.macAddress))
+            assertTrue(DetectionAddress.isSyntheticKey(d.macAddress))
+            assertTrue(DetectionAddress.isSyntheticKey(d.macAddress!!.uppercase()))
+            assertTrue(OwnDeviceMatcher.keysFor(d).isEmpty())
+            assertFalse(OwnDeviceMatcher.isTrackingDetection(d))
+        }
+        assertTrue(DetectionAddress.isDeviceAddress("AA:BB:CC:00:00:01"))
+        assertTrue(DetectionAddress.isDeviceAddress("aa-bb-cc-00-00-01"))
+        assertEquals("AA:BB:CC:00:00:01", DetectionAddress.deviceAddressOrNull(" AA:BB:CC:00:00:01 "))
+        assertFalse(DetectionAddress.isSyntheticKey("AA:BB:CC:00:00:01"))
+        // Other keys producers store in the column: a cellular anomaly id, nothing at all
+        assertFalse(DetectionAddress.isDeviceAddress("3f2b8c1e-7a44-4d0b-9a57-0c1d2e3f4a5b"))
+        assertFalse(DetectionAddress.isDeviceAddress(null))
     }
 
     // ==================== Frames to findings ====================

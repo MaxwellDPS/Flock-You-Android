@@ -126,20 +126,30 @@ object DetectionConstants {
          * ask for 30 ms or more are counted, nothing else: busy networks legitimately send
          * hundreds of RTS/CTS frames a second, so the rate alone says nothing.
          *
-         * Twenty such frames on one channel inside ten seconds is the floor: a flood has to
-         * repeat faster than its own reservation (33 frames a second at the maximum) to hold
-         * the channel, while a device protecting an occasional long transmission produces a
-         * handful. Because of channel hopping the floor is only reached by a flood of about 80
-         * frames a second or more; a slower one is caught when capture stays on its channel.
-         * One hundred frames is high confidence.
+         * Twenty such frames on one channel inside ten seconds is the floor: a device
+         * protecting an occasional long transmission produces a handful. A batch does not say
+         * how long capture sat on the channel, so the count cannot be turned into a share of
+         * airtime: under hopping (a quarter of a second per channel) twenty frames means a
+         * flood of about 80 a second, but a source parked on one channel reaches twenty at
+         * 6 % of the airtime. The floor is therefore reported as what was measured ("long
+         * channel reservations", MEDIUM); only one hundred frames or more, at least 3 seconds
+         * of every 10 reserved even for a parked source, is called jamming (HIGH).
          */
         const val RESERVATION_LONG_DURATION_MICROS = 30_000
         const val RESERVATION_WINDOW_MS = 10_000L
         const val RESERVATION_MIN_FRAMES = 20
         const val RESERVATION_HIGH_FRAMES = 100
 
-        /** A probed network name that matches a signature is reported at most this often. */
+        /**
+         * Probe-request matches (`ProbeRequestMatcher`). Probe requests are trivially forged,
+         * so what they can create is bounded at the source: one row per kind of equipment
+         * (not per network name), an existing row refreshed at most once per
+         * [PROBE_MATCH_REPEAT_MS], and at most [PROBE_MATCH_NEW_ROWS_MAX] kinds reported for
+         * the first time within [PROBE_MATCH_NEW_ROWS_WINDOW_MS].
+         */
         const val PROBE_MATCH_REPEAT_MS = 60_000L
+        const val PROBE_MATCH_NEW_ROWS_MAX = 4
+        const val PROBE_MATCH_NEW_ROWS_WINDOW_MS = 600_000L
     }
 
     // ==================== CELLULAR PROTOCOL ====================

@@ -38,7 +38,8 @@ object GpxWriter {
                 append("; threat ").append(d.threatLevel.displayName).append(' ').append(d.threatScore)
                 append("; ").append(d.rssi).append(" dBm; seen ").append(d.seenCount).append("x; ")
                 append(e.novelty.displayName)
-                d.macAddress?.let { append("; MAC ").append(it) }
+                // A row key that is not a hardware address is not called a MAC
+                com.flockyou.data.model.DetectionAddress.deviceAddressOrNull(d.macAddress)?.let { append("; MAC ").append(it) }
                 d.ssid?.let { append("; SSID ").append(it) }
             })).append("</desc>\n")
             append("    <sym>").append(xml(d.threatLevel.displayName)).append("</sym>\n")

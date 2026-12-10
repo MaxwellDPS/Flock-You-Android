@@ -22,6 +22,8 @@ class OuiLookupService @Inject constructor(
      */
     suspend fun getManufacturer(oui: String): String? {
         // Normalize input
+        // A row key of the raw-frame findings has no manufacturer
+        if (com.flockyou.data.model.DetectionAddress.isSyntheticKey(oui)) return null
         val normalizedOui = oui.uppercase().replace("-", ":").take(8)
 
         // Try database first
