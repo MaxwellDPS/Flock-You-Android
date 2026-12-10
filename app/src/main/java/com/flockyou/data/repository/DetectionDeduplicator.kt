@@ -95,6 +95,12 @@ class DetectionDeduplicator @Inject constructor() {
      * @return The matching detection if found, null otherwise
      */
     fun findMatch(detection: Detection, candidates: List<Detection>): Detection? {
+        // A BLE sighting with an address only joins a row with that same address: type, name,
+        // manufacturer and UUIDs are shared by every unit of a model (BleIdentityPolicy).
+        @Suppress("NAME_SHADOWING")
+        val candidates = candidates.filter {
+            com.flockyou.detection.framework.BleIdentityPolicy.mayMergeWithoutAddressMatch(detection, it)
+        }
         if (candidates.isEmpty()) return null
 
         var bestMatch: Detection? = null

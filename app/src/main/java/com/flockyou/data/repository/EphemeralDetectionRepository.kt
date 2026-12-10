@@ -226,7 +226,9 @@ class EphemeralDetectionRepository @Inject constructor(
             } else null
 
             // 3. Try service UUID match for BLE devices
-            val existingByServiceUuid = if (existingByMac == null && existingBySsid == null) {
+            // Not for BLE sightings with an address: a shared UUID (e.g. every Tile's) is no identity
+        val existingByServiceUuid = if (existingByMac == null && existingBySsid == null &&
+            !com.flockyou.detection.framework.BleIdentityPolicy.requiresExactAddressMatch(detection)) {
                 detection.serviceUuids?.split(",")?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { uuid ->
                     candidatesList.find { it.serviceUuids?.contains(uuid) == true }
                 }

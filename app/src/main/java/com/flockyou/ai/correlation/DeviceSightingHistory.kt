@@ -21,8 +21,9 @@ internal fun stableCorrelationId(prefix: String, memberIds: Collection<String>):
 /**
  * Per-device sighting history (place + time) used for following detection.
  *
- * Stored detections are deduplicated to one row per device, so several rows per device at
- * different places never exist; the history is recorded on every sighting instead. Each
+ * Keyed by stored row. BLE rows are one per address (a rotating tracker has one row per
+ * address; CrossDomainAnalyzer joins them through the TrackerFollowingLedger), and the history
+ * is recorded on every sighting. Each
  * device keeps a list of "stops": consecutive sightings within [mergeRadiusMeters] of the
  * last stop only extend that stop's time span, a sighting further away starts a new stop.
  *
@@ -43,9 +44,19 @@ internal class DeviceSightingHistory(
         val lastSeen: Long
     )
 
-    data class DeviceHistory(val deviceKey: String, val latest: Detection, val stops: List<Stop>)
+    /**
+     * [ownDevice]: the latest sighting was of a device the user marked as theirs (exact
+     * address); it is kept in the history but raises no following pattern.
+     */
+    data class DeviceHistory(
+        val deviceKey: String,
+        val latest: Detection,
+        val stops: List<Stop>,
+        val ownDevice: Boolean = false
+    )
 
     private class Entry(@Volatile var latest: Detection) {
+        @Volatile var ownDevice: Boolean = false
         val stops = ArrayDeque<Stop>()
     }
 
@@ -58,9 +69,17 @@ internal class DeviceSightingHistory(
      * (used to report it); [latitude]/[longitude] and [timestamp] describe this sighting.
      * Sightings without a location still refresh [latest] but add no stop.
      */
-    fun record(deviceKey: String, latest: Detection, latitude: Double?, longitude: Double?, timestamp: Long) {
+    fun record(
+        deviceKey: String,
+        latest: Detection,
+        latitude: Double?,
+        longitude: Double?,
+        timestamp: Long,
+        ownDevice: Boolean = false
+    ) {
         val entry = devices.computeIfAbsent(deviceKey) { Entry(latest) }
         entry.latest = latest
+        entry.ownDevice = ownDevice
         if (latitude != null && longitude != null) {
             synchronized(entry) {
                 val last = entry.stops.lastOrNull()
@@ -80,7 +99,7 @@ internal class DeviceSightingHistory(
         val cutoff = now - maxAgeMs
         return devices.entries.mapNotNull { (key, entry) ->
             val stops = synchronized(entry) { entry.stops.filter { it.lastSeen >= cutoff } }
-            if (stops.isEmpty()) null else DeviceHistory(key, entry.latest, stops)
+            if (stops.isEmpty()) null else DeviceHistory(key, entry.latest, stops, entry.ownDevice)
         }
     }
 

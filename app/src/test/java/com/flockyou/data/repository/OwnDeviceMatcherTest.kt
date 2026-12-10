@@ -75,9 +75,12 @@ class OwnDeviceMatcherTest {
 
     @Test
     fun `randomized mac with name still matches after address rotation`() {
-        val marked = ble(mac = "4A:00:00:00:00:01", name = "Max's Keys", uuids = "feed, FEEC")
+        // Not a tracker type: trackers never get a name-based key (OwnDeviceTrackingTest)
+        val marked = ble(mac = "4A:00:00:00:00:01", name = "Max's Glasses", uuids = "feed, FEEC",
+            type = DeviceType.SMART_GLASSES, manufacturer = "Acme")
         val own = keysOf(marked)
-        val rotated = ble(mac = "7E:12:34:56:78:9A", name = "max's keys", uuids = "FEEC,FEED")
+        val rotated = ble(mac = "7E:12:34:56:78:9A", name = "max's glasses", uuids = "FEEC,FEED",
+            type = DeviceType.SMART_GLASSES, manufacturer = "Acme")
         assertTrue(OwnDeviceMatcher.shouldLowerAlert(rotated, own))
         // a different name, or a different device type, is somebody else's device
         assertFalse(OwnDeviceMatcher.shouldLowerAlert(rotated.copy(deviceName = "Other"), own))
@@ -96,11 +99,11 @@ class OwnDeviceMatcherTest {
 
     @Test
     fun `behavioural detections are never lowered or markable`() {
-        val own = keysOf(ble())
+        // Following of one addressed device is the exception (OwnDeviceTrackingTest); a
+        // following detection on an address the user did not mark is never lowered.
         val following = ble(method = DetectionMethod.TRACKER_FOLLOWING)
         assertTrue(OwnDeviceMatcher.isBehavioural(following))
-        assertFalse(OwnDeviceMatcher.canMark(following))
-        assertFalse(OwnDeviceMatcher.shouldLowerAlert(following, own))
+        assertFalse(OwnDeviceMatcher.shouldLowerAlert(following, keysOf(ble(mac = "A4:C1:38:99:99:99"))))
 
         val spam = ble(method = DetectionMethod.FLIPPER_BLE_SPAM, type = DeviceType.FLIPPER_ZERO_SPAM)
         assertFalse(OwnDeviceMatcher.shouldLowerAlert(spam, keysOf(ble())))
@@ -109,7 +112,6 @@ class OwnDeviceMatcherTest {
         for (method in listOf(
             DetectionMethod.WIFI_EVIL_TWIN,
             DetectionMethod.WIFI_DEAUTH_ATTACK,
-            DetectionMethod.WIFI_FOLLOWING,
             DetectionMethod.WIFI_KARMA_ATTACK
         )) {
             assertFalse(method.name, OwnDeviceMatcher.shouldLowerAlert(wifi(method = method), wifiOwn))
@@ -150,7 +152,9 @@ class OwnDeviceMatcherTest {
 
     @Test
     fun `entries from one mark share a group`() {
-        val entries = OwnDeviceMatcher.entriesFor(ble(mac = "4A:00:00:00:00:01", name = "Keys"))
+        val entries = OwnDeviceMatcher.entriesFor(
+            ble(mac = "4A:00:00:00:00:01", name = "Keys", type = DeviceType.SMART_GLASSES)
+        )
         assertEquals(2, entries.size)
         assertEquals(1, entries.map { it.groupId }.distinct().size)
         assertEquals("Keys", entries.first().label)

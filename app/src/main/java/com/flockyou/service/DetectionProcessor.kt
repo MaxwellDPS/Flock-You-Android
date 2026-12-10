@@ -139,9 +139,12 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         // detections but must not alert, trigger automations or feed the following/correlation
         // history, which would mix recorded devices into the live picture.
         val isTestData = com.flockyou.data.repository.DetectionUpsertPolicy.isTestMode(detection)
+        // Tracker / following detection of a device the user marked as theirs (exact address,
+        // OwnDeviceTrackingGate.kt): stored and shown, but no alert and no following card.
+        val ownTracked = isOwnTrackedDevice(stored)
         // Every real sighting feeds the per-device history used for following detection
         if (upsert.outcome != UpsertResult.Outcome.THROTTLED && !isTestData) {
-            crossDomainAnalyzer.recordSighting(stored, detectionWithFp)
+            crossDomainAnalyzer.recordSighting(stored, detectionWithFp, isOwnDevice = ownTracked)
         }
         // Assess before learning from this sighting, so a device's first appearance at a
         // mature place is still "new" for its own alert.
@@ -193,6 +196,8 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
             val fpScore = detectionWithFp.fpScore
             if (isTestData) {
                 Log.d(TAG, "Test/replay detection stored without alert: ${detectionWithFp.deviceType}")
+            } else if (ownTracked) {
+                Log.i(TAG, "Own device, tracking alert not raised: ${stored.deviceType} ${stored.macAddress}")
             } else if (fpScore == null || fpScore < com.flockyou.ai.FalsePositiveAnalyzer.HIGH_CONFIDENCE_FP_THRESHOLD) {
                 // Widget / tiles: counted whether or not a notification is allowed
                 com.flockyou.surface.SurfaceUpdater.onDetection(this, stored)

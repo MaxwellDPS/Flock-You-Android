@@ -16,6 +16,7 @@ import android.os.WorkSource
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.flockyou.scanner.BleScanConfig
+import com.flockyou.scanner.BleScanFilterPolicy
 import com.flockyou.scanner.IBluetoothScanner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -127,6 +128,7 @@ class SystemBluetoothScanner(
                 else -> "Unknown error: $errorCode"
             }
             Log.e(TAG, "BLE scan failed: $errorMsg")
+            if (fallBackFromFilteredScan(errorCode)) return
             _lastError.value = errorMsg
             when (errorCode) {
                 // The scan is in fact running under this callback - nothing to restart
@@ -288,6 +290,30 @@ class SystemBluetoothScanner(
         }
     }
 
+    // Screen-off scan filters (BleScanFilterPolicy): unfiltered with the screen on, a filter
+    // list that keeps the scan alive and passes every advert with the screen off, and back to
+    // unfiltered for a while after a filtered start fails.
+    private val filterFallback = BleScanFilterPolicy.FilteredScanFallback()
+    @Volatile private var lastStartFiltered = false
+
+    private fun currentScanFilters(): List<android.bluetooth.le.ScanFilter>? {
+        val interactive = try {
+            (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive ?: true
+        } catch (e: Exception) { true }
+        return BleScanFilterPolicy.scanFiltersFor(interactive, filterFallback.filtersUsable())
+            .also { lastStartFiltered = it != null }
+    }
+
+    /** True when the failure was a filtered start; the filters are disabled for a while. */
+    private fun fallBackFromFilteredScan(errorCode: Int): Boolean {
+        if (!filterFallback.shouldFallBack(errorCode, lastStartFiltered)) return false
+        Log.w(TAG, "Filtered BLE scan failed ($errorCode), using unfiltered scans")
+        filterFallback.recordFilteredFailure()
+        isScanningActive = false
+        startScan()
+        return true
+    }
+
     @SuppressLint("MissingPermission")
     private fun startScan() {
         if (isScanningActive) {
@@ -320,7 +346,7 @@ class SystemBluetoothScanner(
 
             val settings = settingsBuilder.build()
 
-            scanner.startScan(null, settings, scanCallbackImpl)
+            scanner.startScan(currentScanFilters(), settings, scanCallbackImpl)
             isScanningActive = true
             Log.d(TAG, "BLE scan started (mode=${currentConfig.scanMode}, privileged=${supportsContinuousScanning()})")
         } catch (e: SecurityException) {

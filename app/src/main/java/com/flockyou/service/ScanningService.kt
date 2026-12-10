@@ -290,6 +290,12 @@ class ScanningService : Service() {
     @Volatile internal var lastBleScanStartTime: Long = 0L
     // Serialises BLE scan start/stop between the scan loop, stopScanning() and the watchdog
     private val bleScanLock = Any()
+    // Screen-off scan filters (BleScanFilterPolicy): whether the running scan was started
+    // with filters, the fallback to unfiltered scans after a filtered start failed, and the
+    // screen on/off receiver that restarts the scan with the matching filter list.
+    @Volatile internal var bleScanFiltered = false
+    internal val bleFilterFallback = com.flockyou.scanner.BleScanFilterPolicy.FilteredScanFallback()
+    internal var bleScreenStateReceiver: BroadcastReceiver? = null
 
     // WiFi
     internal lateinit var wifiManager: WifiManager
@@ -873,6 +879,9 @@ class ScanningService : Service() {
             Log.e(TAG, "Failed to register screen lock receiver", e)
         }
 
+        // Restart the BLE scan with the right filter list when the screen turns on/off
+        registerBleScreenStateReceiver()
+
         // Register nuke receiver for graceful database shutdown
         registerNukeReceiver()
 
@@ -1018,6 +1027,8 @@ class ScanningService : Service() {
         // Unregister battery receiver
         unregisterBatteryReceiver()
 
+        unregisterBleScreenStateReceiver()
+
         // Reset subsystem statuses
         bleStatus.value = SubsystemStatus.Idle
         wifiStatus.value = SubsystemStatus.Idle
@@ -1082,7 +1093,15 @@ class ScanningService : Service() {
             .build()
 
         try {
-            bleScanner?.startScan(null, scanSettings, bleScanCallback)
+            // Unfiltered while the screen is on (unchanged); with the screen off a filter list
+            // that keeps the scan running and still passes every advertisement
+            // (BleScanFilterPolicy explains the AOSP rules this relies on).
+            val filters = com.flockyou.scanner.BleScanFilterPolicy.scanFiltersFor(
+                screenInteractive = isScreenInteractive(),
+                filtersUsable = bleFilterFallback.filtersUsable()
+            )
+            bleScanFiltered = filters != null
+            bleScanner?.startScan(filters, scanSettings, bleScanCallback)
             isBleScanningActive = true
             bleStatus.value = SubsystemStatus.Active
             // Scan heartbeat for the watchdog
@@ -1092,7 +1111,7 @@ class ScanningService : Service() {
             broadcastScanStats()
             // Update detector health status
             detectorCallbackImpl.onDetectorStarted(DetectorHealthStatus.DETECTOR_BLE)
-            Log.d(TAG, "BLE scan started (aggressive=$aggressiveMode)")
+            Log.d(TAG, "BLE scan started (aggressive=$aggressiveMode, filtered=$bleScanFiltered)")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start BLE scan", e)
             bleStatus.value = SubsystemStatus.Error(-1, e.message ?: "Unknown error")
@@ -1114,6 +1133,9 @@ class ScanningService : Service() {
             Log.e(TAG, "Failed to stop BLE scan", e)
         }
     }
+
+    /** Whether a BLE scan is currently running (for the screen-state restart). */
+    internal val bleScanRunning: Boolean get() = isBleScanningActive
 
     /** BLE scan callback - handles scan results for surveillance device detection */
     private val bleScanCallback = object : ScanCallback() {
@@ -1146,6 +1168,16 @@ class ScanningService : Service() {
             if (errorCode == SCAN_FAILED_ALREADY_STARTED) {
                 isBleScanningActive = true
                 bleStatus.value = SubsystemStatus.Active
+                return
+            }
+
+            // A filtered (screen-off) start that the stack refused: fall back to today's
+            // unfiltered scan instead of having no scan at all.
+            if (bleFilterFallback.shouldFallBack(errorCode, bleScanFiltered)) {
+                Log.w(TAG, "[BLE] Filtered scan failed ($errorMessage), restarting unfiltered")
+                bleFilterFallback.recordFilteredFailure()
+                isBleScanningActive = false
+                serviceScope.launch { startBleScan(currentSettings.value.aggressiveBleMode) }
                 return
             }
 

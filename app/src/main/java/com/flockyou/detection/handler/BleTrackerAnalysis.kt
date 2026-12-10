@@ -12,7 +12,6 @@ import com.flockyou.detection.handler.BleDetectionHandler.Companion.MANUFACTURER
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.MANUFACTURER_ID_SAMSUNG
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.MANUFACTURER_ID_TILE
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.UUID_SAMSUNG_SMARTTAG
-import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Consumer tracker (AirTag, Tile, SmartTag, ...) stalking analysis of [BleDetectionHandler]:
@@ -215,88 +214,33 @@ and personalized recommendations based on the user's situation.
 }
 
 /**
- * Record a tracker sighting and update tracking history.
- * Called every time a consumer tracker is detected.
+ * Record a tracker sighting in the shared [com.flockyou.detection.framework.TrackerFollowingLedger].
+ * Called every time a consumer tracker is detected. The ledger keeps the history per device:
+ * one address, or several addresses only where a rotation hand-over is proven (see the ledger).
  */
 internal fun BleDetectionHandler.recordTrackerSighting(context: BleDetectionContext, deviceType: DeviceType) {
-    val now = System.currentTimeMillis()
-
-    // Record RSSI history
-    val rssiReadings = rssiHistory.computeIfAbsent(context.macAddress) { CopyOnWriteArrayList() }
-
-    // "First seen" tracks continuous presence, not first-ever sighting: restart the clock
-    // after a long gap so a tracker seen once yesterday and once today is not reported as
-    // "present for 1440 minutes".
-    val previousReading = rssiReadings.lastOrNull()
-    if (previousReading == null || now - previousReading.timestamp > TRACKER_PRESENCE_GAP_MS) {
-        trackerFirstSeen[context.macAddress] = now
-    } else {
-        trackerFirstSeen.putIfAbsent(context.macAddress, now)
-    }
-
-    rssiReadings.add(RssiReading(now, context.rssi))
-
-    // Prune old RSSI readings (keep last 24 hours)
-    val cutoff = now - (TRACKER_ANALYSIS_WINDOW_HOURS * 60 * 60 * 1000L)
-    rssiReadings.removeIf { it.timestamp < cutoff }
-
-    // Record location sighting if location is available
-    if (context.latitude != null && context.longitude != null) {
-        val sightings = trackerSightings.computeIfAbsent(context.macAddress) { CopyOnWriteArrayList() }
-
-        // Check if this is a new location
-        val isNewLocation = isDistinctLocation(
-            sightings,
-            context.latitude,
-            context.longitude,
-            now
-        )
-
-        sightings.add(TrackerSighting(
-            timestamp = now,
-            latitude = context.latitude,
-            longitude = context.longitude,
-            rssi = context.rssi,
-            isNewLocation = isNewLocation
-        ))
-
-        // Prune old sightings, but keep the most recent location anchor: otherwise the
-        // same place revisited a day later would count as a new distinct location.
-        val latestAnchor = sightings.lastOrNull { it.isNewLocation }
-        sightings.removeIf { it.timestamp < cutoff && it !== latestAnchor }
-    }
+    trackerLedger.record(
+        mac = context.macAddress,
+        type = deviceType.name,
+        family = trackerAdvertFamily(context, deviceType),
+        rssi = context.rssi,
+        latitude = context.latitude,
+        longitude = context.longitude,
+        now = trackerClock()
+    )
 }
 
 /**
- * Check if a location is distinct from recent sightings.
+ * Advert format family of a tracker: manufacturer company IDs, service UUIDs and, for Apple,
+ * the Find My message type and length octets (the two octets [BleDetectionHandler.isLikelyAirTag]
+ * reads). This describes the advert format, not the individual device: a new address is only
+ * linked to a device of the same family, never across formats (e.g. near-owner vs separated).
  */
-internal fun BleDetectionHandler.isDistinctLocation(
-    sightings: List<TrackerSighting>,
-    latitude: Double,
-    longitude: Double,
-    currentTime: Long
-): Boolean {
-    // Compare against the location anchors (sightings already flagged as a distinct
-    // location), not the latest sighting: sightings are recorded every ~30s while a tracker
-    // stays in range, so the latest one is always "too recent" and a tracker travelling
-    // with the user would never register a second location.
-    val anchors = sightings.filter {
-        it.isNewLocation && it.latitude != null && it.longitude != null
-    }
-    if (anchors.isEmpty()) return true
-
-    // Must be at least MIN_TIME_BETWEEN_LOCATIONS_MINUTES after the last distinct location
-    val lastAnchor = anchors.maxByOrNull { it.timestamp } ?: return true
-    val timeDiffMinutes = (currentTime - lastAnchor.timestamp) / (60 * 1000)
-    if (timeDiffMinutes < MIN_TIME_BETWEEN_LOCATIONS_MINUTES) return false
-
-    // Distinct only if outside the radius of every location already counted
-    return anchors.none { anchor ->
-        calculateDistance(
-            latitude, longitude,
-            anchor.latitude!!, anchor.longitude!!
-        ) <= SAME_LOCATION_RADIUS_METERS
-    }
+internal fun trackerAdvertFamily(context: BleDetectionContext, deviceType: DeviceType): String {
+    val companies = context.manufacturerData.keys.sorted().joinToString(",")
+    val uuids = context.serviceUuids.map { it.toString().lowercase() }.sorted().joinToString(",")
+    val appleHead = context.manufacturerData[MANUFACTURER_ID_APPLE]?.take(4)?.uppercase().orEmpty()
+    return "${deviceType.name}|$companies|$uuids|$appleHead"
 }
 
 /**
@@ -317,15 +261,21 @@ internal fun BleDetectionHandler.calculateDistance(lat1: Double, lon1: Double, l
  * Perform comprehensive analysis of a tracker to determine stalking likelihood.
  */
 internal fun BleDetectionHandler.analyzeTracker(context: BleDetectionContext, deviceType: DeviceType): TrackerAnalysis {
-    val now = System.currentTimeMillis()
+    val now = trackerClock()
 
-    // Get sighting history
-    val sightings = trackerSightings[context.macAddress] ?: emptyList()
-    val rssiReadings = rssiHistory[context.macAddress] ?: emptyList()
-    val firstSeen = trackerFirstSeen[context.macAddress] ?: now
+    // Sighting history of the device (all of its linked addresses) from the shared ledger.
+    // The distinct-location count is the ledger's, the same number the Following Pattern
+    // card shows (CrossDomainAnalyzer reads the ledger too).
+    val summary = trackerLedger.summary(context.macAddress)
+    val placeSet = summary?.places?.toHashSet() ?: emptySet()
+    val sightings = summary?.sightings.orEmpty().map {
+        TrackerSighting(it.timestamp, it.latitude, it.longitude, it.rssi, isNewLocation = it in placeSet)
+    }
+    val rssiReadings = summary?.sightings.orEmpty().map { RssiReading(it.timestamp, it.rssi) }
+    val firstSeen = summary?.presenceStart ?: now
 
     // Calculate distinct locations
-    val distinctLocations = sightings.count { it.isNewLocation }
+    val distinctLocations = summary?.distinctPlaces ?: 0
 
     // Calculate duration
     val durationMinutes = (now - firstSeen) / (60 * 1000)
@@ -355,13 +305,15 @@ internal fun BleDetectionHandler.analyzeTracker(context: BleDetectionContext, de
     val suspicionReasons = mutableListOf<String>()
     var suspicionScore = 0
 
-    // Location-based scoring
+    // Location-based scoring. Pattern lines of one kind share one wording with the number in
+    // it ("Detected at N distinct locations", "Present for N minutes") and carry no commas
+    // (stored pattern lists are split on commas), so a newer line can replace an older one.
     if (distinctLocations >= MIN_LOCATIONS_FOR_FOLLOWING) {
         suspicionScore += 40
         suspicionReasons.add("Detected at $distinctLocations distinct locations")
     } else if (distinctLocations >= 2) {
         suspicionScore += 20
-        suspicionReasons.add("Seen at multiple locations")
+        suspicionReasons.add("Detected at $distinctLocations distinct locations")
     }
 
     // Duration-based scoring
@@ -370,13 +322,13 @@ internal fun BleDetectionHandler.analyzeTracker(context: BleDetectionContext, de
         suspicionReasons.add("Present for ${durationMinutes} minutes")
     } else if (durationMinutes >= 15) {
         suspicionScore += 10
-        suspicionReasons.add("Present for extended period")
+        suspicionReasons.add("Present for ${durationMinutes} minutes")
     }
 
     // Proximity-based scoring
     if (isPossessionSignal) {
         suspicionScore += 30
-        suspicionReasons.add("Strong consistent signal (-${-avgRssi}dBm, low variance) - likely in your possession")
+        suspicionReasons.add("Strong consistent signal (-${-avgRssi} dBm with low variance) - likely in your possession")
     } else if (avgRssi > -60) {
         suspicionScore += 15
         suspicionReasons.add("Strong signal indicating close proximity")
