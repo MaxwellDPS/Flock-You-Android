@@ -203,10 +203,73 @@ object ModemSecurityEvents {
      * @param repeatCount disclosures of this identifier inside the caller's window, including this one
      * @param corroborated another cellular anomaly was seen in the last few minutes
      */
+    /**
+     * Registration state around an identifier disclosure. See [explainsUnsolicitedImsi].
+     *
+     * @param registeredRecently the phone had normal (non-emergency) cellular registration
+     *   within the disclosure window before this event; null when not known (no service-state
+     *   information yet), which keeps the assessment exactly as without this context
+     * @param lastRejectCause NAS cause of the most recent registration reject in that window
+     * @param corroboratedBesidesReject another anomaly (not a registration reject and not a
+     *   disclosure) of MEDIUM or above was seen in the last few minutes
+     */
+    data class RegistrationContext(
+        val registeredRecently: Boolean?,
+        val lastRejectCause: Int?,
+        val corroboratedBesidesReject: Boolean
+    ) {
+        companion object {
+            val UNKNOWN = RegistrationContext(registeredRecently = null, lastRejectCause = null, corroboratedBesidesReject = false)
+        }
+    }
+
+    /** NAS messages in which the phone itself, unasked, puts an identity (first attach / registration). */
+    private val UNSOLICITED_ATTACH_MESSAGES = setOf(
+        "ATTACH_REQUEST", "REGISTRATION_REQUEST", "TRACKING_AREA_UPDATE_REQUEST", "LOCATION_UPDATE_REQUEST"
+    )
+
+    /**
+     * Reject causes that refuse the SUBSCRIPTION or the AREA (3GPP TS 24.301 §5.5.1.2.5 /
+     * TS 24.501): #2 IMSI unknown, #3 illegal UE, #6 illegal ME, #7 EPS services not allowed,
+     * #8 EPS and non-EPS services not allowed, #11 PLMN not allowed, #12 TA not allowed,
+     * #13 roaming not allowed in TA, #14 EPS services not allowed in PLMN, #15 no suitable
+     * cells in TA. After these the phone has no valid registration (and for most of them
+     * deletes its GUTI), so every further attach attempt carries the IMSI. A SIM without
+     * service, as in the v0.0.5 test drive (#8 and #15, emergency calls only), produces
+     * exactly this.
+     *
+     * Deliberately NOT here: #9 "UE identity cannot be derived" and #10 "implicitly detached".
+     * They tell a registered phone to drop its temporary identity and re-attach, which makes it
+     * send its IMSI: the standard way a fake base station provokes identification.
+     */
+    val SUBSCRIPTION_OR_AREA_REJECT_CAUSES: Set<Int> = setOf(2, 3, 6, 7, 8, 11, 12, 13, 14, 15)
+
+    /**
+     * True when an IMSI sent unasked in an attach / registration request is explained by the
+     * phone's own registration state, not by the network:
+     *  - the phone had NO normal registration in the window (emergency-only / no service), and
+     *  - either no reject was seen (the SIM simply has not registered) or the last reject is a
+     *    subscription / area refusal ([SUBSCRIPTION_OR_AREA_REJECT_CAUSES]).
+     *
+     * Not explained, assessed as before (what an IMSI catcher produces):
+     *  - the phone had normal service moments before (a registered phone has a GUTI/TMSI and
+     *    should not keep attaching with its IMSI), whatever the reject cause
+     *  - the last reject is #9 / #10 or any other cause that forces re-identification
+     *  - unknown registration state
+     * Identity RESPONSES (the network asked for the IMSI) are never explained by this.
+     */
+    fun explainsUnsolicitedImsi(nasMessage: String, registration: RegistrationContext): Boolean {
+        if (normalise(nasMessage) !in UNSOLICITED_ATTACH_MESSAGES) return false
+        if (registration.registeredRecently != false) return false
+        val cause = registration.lastRejectCause ?: return true
+        return cause in SUBSCRIPTION_OR_AREA_REJECT_CAUSES
+    }
+
     fun assess(
         disclosure: IdentifierDisclosure,
         repeatCount: Int,
-        corroborated: Boolean
+        corroborated: Boolean,
+        registration: RegistrationContext = RegistrationContext.UNKNOWN
     ): DisclosureAssessment {
         val id = normalise(disclosure.identifier)
         val msg = normalise(disclosure.nasMessage)
@@ -236,6 +299,32 @@ object ModemSecurityEvents {
 
             "IMSI" -> {
                 val solicited = msg == "IDENTITY_RESPONSE"
+                if (!solicited && explainsUnsolicitedImsi(msg, registration)) {
+                    // Precision rule (v0.0.5 test drive: HIGH "3 IMSI disclosures" on a SIM
+                    // that was emergency-only throughout). A phone with no valid registration
+                    // attaches by IMSI on every retry, so repeats and the reject that caused
+                    // them are expected and are not counted as evidence. Real corroboration
+                    // (cipher, downgrade, unknown cell, ...) still raises it to HIGH, and the
+                    // catcher patterns (identity request, #9/#10, registered phone pushed to
+                    // re-attach) never take this branch.
+                    factors += if (registration.lastRejectCause != null) {
+                        "Followed network reject #${registration.lastRejectCause} " +
+                            "(${TelephonyRejectCauses.causeName(registration.lastRejectCause)}) with no registration"
+                    } else {
+                        "Phone had no network registration (emergency calls only / no service)"
+                    }
+                    if (repeatCount >= 2) factors += "$repeatCount IMSI disclosures in a short period"
+                    val severity = when {
+                        registration.corroboratedBesidesReject -> ThreatLevel.HIGH
+                        repeatCount >= 3 -> ThreatLevel.LOW
+                        else -> null
+                    }
+                    return DisclosureAssessment(severity,
+                        "Your SIM's permanent identity (IMSI) was sent while the phone had no valid " +
+                            "registration. Expected: a phone without service identifies with its IMSI on " +
+                            "every attach attempt.",
+                        factors)
+                }
                 val severity = when {
                     corroborated -> ThreatLevel.HIGH
                     repeatCount >= 3 -> ThreatLevel.HIGH

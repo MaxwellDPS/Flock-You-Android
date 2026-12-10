@@ -5,7 +5,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.telephony.AccessNetworkConstants
 import android.telephony.BarringInfo
+import android.telephony.ServiceState
 import android.telephony.CellIdentity
 import android.telephony.PhysicalChannelConfig
 import android.telephony.SubscriptionManager
@@ -58,6 +60,7 @@ class OemTelephonyMonitor(
     private val context = context.applicationContext
     private val settingsRepository = OemCellularSettingsRepository(this.context)
     private val corroboration = CorroborationTracker()
+    private val registrationState = RegistrationStateTracker()
 
     private val _anomalies = MutableSharedFlow<CellularAnomaly>(
         extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST
@@ -133,6 +136,10 @@ class OemTelephonyMonitor(
                 runGuarded("2G lockout recovery") { lockout?.recover(newScope) }
 
                 val status = mutableListOf<String>()
+                // Registration state is context for both the reject and the disclosure checks
+                if (settings.registrationEventsEnabled || settings.modemSecurityEventsEnabled) {
+                    status += registerServiceStateListener(guarded)
+                }
                 if (settings.registrationEventsEnabled) status += registerRegistrationListeners(guarded)
                 if (settings.modemSecurityEventsEnabled) status += registerSecurityListeners(guarded)
                 if (settings.emergencyAlertChecksEnabled) {
@@ -269,6 +276,8 @@ class OemTelephonyMonitor(
     }
 
     private fun handleRegistrationFailed(chosenPlmn: String?, domain: Int, causeCode: Int, additionalCauseCode: Int) {
+        // Recorded before any filtering: an ordinary reject is still context for disclosures
+        registrationState.onReject(causeCode)
         if (!settings.registrationEventsEnabled) return
         val plmn = chosenPlmn.orEmpty()
         val key = "$causeCode|$plmn"
@@ -302,6 +311,43 @@ class OemTelephonyMonitor(
                 factors = factors
             )
         )
+    }
+
+    /**
+     * `TelephonyCallback.ServiceStateListener` (API 31, READ_PHONE_STATE): feeds
+     * [registrationState]. Seeded with the current ServiceState so a disclosure right after
+     * start is judged with the state the phone is already in.
+     */
+    @SuppressLint("MissingPermission")
+    private fun registerServiceStateListener(executor: Executor): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return "service state: needs Android 12"
+        if (!granted(Manifest.permission.READ_PHONE_STATE)) return "service state: no permission"
+        try {
+            telephony().serviceState?.let { registrationState.onServiceState(hasNormalCellularService(it)) }
+        } catch (t: Throwable) {
+            Log.d(TAG, "Initial service state unavailable: ${t.message}")
+        }
+        return "service state: " + if (register(executor) { ServiceStateCallback() }) "on" else "unavailable"
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private inner class ServiceStateCallback : TelephonyCallback(), TelephonyCallback.ServiceStateListener {
+        override fun onServiceStateChanged(serviceState: ServiceState) {
+            registrationState.onServiceState(hasNormalCellularService(serviceState))
+        }
+    }
+
+    /**
+     * Normal service on the cellular radio: a WWAN registration (home or roaming). Emergency
+     * only, out of service and data carried over WiFi calling (IWLAN) all answer false.
+     */
+    @SuppressLint("NewApi") // only called on API 31+
+    private fun hasNormalCellularService(state: ServiceState): Boolean = try {
+        state.networkRegistrationInfoList.any {
+            it.transportType == AccessNetworkConstants.TRANSPORT_TYPE_WWAN && it.isRegistered
+        }
+    } catch (t: Throwable) {
+        state.state == ServiceState.STATE_IN_SERVICE
     }
 
     @SuppressLint("NewApi") // BarringInfo is API 30; only reached from an API 31 callback
@@ -485,7 +531,12 @@ class OemTelephonyMonitor(
         val id = ModemSecurityEvents.normalise(disclosure.identifier)
         val repeats = disclosureRepeats.record(id)
         val assessment = ModemSecurityEvents.assess(
-            disclosure, repeats, corroboration.isCorroborated(AnomalyType.IDENTIFIER_DISCLOSURE)
+            disclosure, repeats, corroboration.isCorroborated(AnomalyType.IDENTIFIER_DISCLOSURE),
+            registrationState.context(
+                corroboratedBesidesReject = corroboration.isCorroborated(
+                    setOf(AnomalyType.IDENTIFIER_DISCLOSURE, AnomalyType.REGISTRATION_REJECT)
+                )
+            )
         )
         val severity = assessment.severity ?: return
         // Key includes the repeat count bucket so an escalation is not swallowed by the cooldown.

@@ -43,6 +43,17 @@ object SatelliteClassification {
     private val NTN_BOOLEAN_PATTERN =
         Regex("NON[_-]?TERRESTRIAL(?:[_-]?NETWORK)?\\s*[=:]\\s*TRUE\\b")
 
+    /**
+     * Whether the operator-name heuristics may run at all. With no serving network (blank
+     * operator name and PLMN: out of service / emergency only) the only name left is the
+     * SIM's own brand (simOperatorName), which says nothing about the radio link; a brand that
+     * happens to contain a satellite token, or a satellite provider name, must not turn
+     * "no service" into "switched to satellite". Only the platform's explicit NTN flag counts
+     * then. (The SatelliteManager modem link is handled separately, before this.)
+     */
+    fun hasServingNetworkEvidence(operatorName: String, plmn: String?, ntnFlag: Boolean?): Boolean =
+        ntnFlag == true || operatorName.isNotBlank() || !plmn.isNullOrBlank()
+
     /** True when a NetworkRegistrationInfo string representation reports an NTN registration. */
     fun regInfoStringIndicatesNtn(regInfoString: String): Boolean {
         val s = regInfoString.uppercase()

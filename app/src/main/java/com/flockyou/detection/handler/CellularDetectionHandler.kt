@@ -900,7 +900,8 @@ class CellularDetectionHandler @Inject constructor(
             macAddress = null,
             ssid = null,
             rssi = context.signalStrength,
-            signalStrength = rssiToSignalStrength(context.signalStrength),
+            // Cellular dBm scale (-50 excellent .. -110 very weak), not the WiFi/BLE one
+            signalStrength = com.flockyou.data.model.cellularDbmToSignalStrength(context.signalStrength),
             latitude = context.latitude,
             longitude = context.longitude,
             threatLevel = threatLevel,
@@ -912,7 +913,8 @@ class CellularDetectionHandler @Inject constructor(
             rawData = buildRawDataString(context),
             isActive = true,
             seenCount = 1,
-            lastSeenTimestamp = context.timestamp
+            lastSeenTimestamp = context.timestamp,
+            detectionSource = com.flockyou.data.model.DetectionSource.CELLULAR
         )
     }
 
