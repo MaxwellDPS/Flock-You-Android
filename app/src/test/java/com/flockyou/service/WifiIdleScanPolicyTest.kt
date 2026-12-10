@@ -282,4 +282,52 @@ class WifiIdleScanPolicyTest {
         assertEquals("1 min", WifiIdleStatusText.elapsedLabel(60_000L))
         assertEquals("2 h 5 min", WifiIdleStatusText.elapsedLabel(125 * 60_000L))
     }
+
+    @Test
+    fun `the WifiScanner request uses the only scan type allowed without NETWORK_STACK`() {
+        // Any other type is answered with REASON_INVALID_REQUEST (-3) by the WiFi scanning service
+        assertEquals(
+            "SCAN_TYPE_LOW_LATENCY",
+            com.flockyou.scanner.system.WifiScannerIdleBridge.SCAN_TYPE_CONSTANT
+        )
+    }
+
+    @Test
+    fun `an unanswered WifiScanner request is given time before it counts as failed`() {
+        val policy = WifiIdleScanPolicy(WifiIdleScanPath.WIFI_SCANNER)
+        policy.onIdleState(true, 1_000L)
+        // Device measurement: results about 6.4 s after the request
+        val (early, remaining) = policy.pendingPrivilegedVerdict(requestedAt = 10_000L, now = 16_400L)
+        assertEquals(WifiIdleScanPolicy.PendingVerdict.WAIT, early)
+        assertEquals(WifiIdleScanPolicy.PRIVILEGED_RESULT_TIMEOUT_MS - 6_400L, remaining)
+        val (late, _) = policy.pendingPrivilegedVerdict(
+            requestedAt = 10_000L, now = 10_000L + WifiIdleScanPolicy.PRIVILEGED_RESULT_TIMEOUT_MS
+        )
+        assertEquals(WifiIdleScanPolicy.PendingVerdict.FAILED, late)
+    }
+
+    @Test
+    fun `an unanswered WifiScanner request is not a failure when idle has ended`() {
+        val policy = WifiIdleScanPolicy(WifiIdleScanPath.WIFI_SCANNER)
+        policy.onIdleState(true, 1_000L)
+        policy.onIdleState(false, 12_000L)
+        val (verdict, _) = policy.pendingPrivilegedVerdict(requestedAt = 10_000L, now = 12_460L)
+        assertEquals(WifiIdleScanPolicy.PendingVerdict.ABANDON, verdict)
+    }
+
+    @Test
+    fun `a dropped privileged path is tried again within the same idle period`() {
+        val policy = WifiIdleScanPolicy(WifiIdleScanPath.WIFI_SCANNER)
+        policy.onIdleState(true, 0L)
+        repeat(WifiIdleScanPolicy.MAX_PRIVILEGED_FAILURES) { policy.onPrivilegedFailure(now = 1_000L) }
+        assertEquals(WifiIdleScanPolicy.Action.PAUSED, policy.action(now = 2_000L))
+        assertEquals(
+            WifiIdleScanPolicy.Action.PAUSED,
+            policy.action(now = 1_000L + WifiIdleScanPolicy.PRIVILEGED_RETRY_AFTER_MS - 1)
+        )
+        assertEquals(
+            WifiIdleScanPolicy.Action.SCAN_PRIVILEGED,
+            policy.action(now = 1_000L + WifiIdleScanPolicy.PRIVILEGED_RETRY_AFTER_MS)
+        )
+    }
 }

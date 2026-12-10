@@ -35,7 +35,8 @@ package com.flockyou.service
  *
  * - Builds that may call WifiScanner ([WifiIdleScanPathSelector]) keep scanning through it
  *   while idle, no faster than [IDLE_MIN_INTERVAL_MS]. If that path fails
- *   [MAX_PRIVILEGED_FAILURES] times in a row it is dropped until the idle period ends.
+ *   [MAX_PRIVILEGED_FAILURES] times in a row it is dropped and tried again after
+ *   [PRIVILEGED_RETRY_AFTER_MS] (or when the idle period ends).
  * - Everyone else is paused: no request is made (it cannot succeed), nothing is counted as a
  *   scan error, results broadcast by other scans are still consumed, and a scan is requested
  *   as soon as idle ends.
@@ -52,6 +53,16 @@ internal class WifiIdleScanPolicy(private val idlePath: WifiIdleScanPath) {
 
         /** Consecutive privileged-path failures after which it is dropped for this idle period. */
         const val MAX_PRIVILEGED_FAILURES = 2
+
+        /**
+         * How long a WifiScanner request may stay unanswered before it counts as failed.
+         * Measured on a Pixel 9 Pro XL in forced deep idle: results arrive about 6.4 s after
+         * the request (v0.0.8 test), so the next request falling due is not a sign of failure.
+         */
+        const val PRIVILEGED_RESULT_TIMEOUT_MS = 20_000L
+
+        /** A dropped privileged path is tried again after this long within the same idle period. */
+        const val PRIVILEGED_RETRY_AFTER_MS = 5 * 60_000L
 
         /**
          * After idle ends, WifiService clears its own idle flag only when it has handled the
@@ -92,6 +103,7 @@ internal class WifiIdleScanPolicy(private val idlePath: WifiIdleScanPath) {
     private var idleSince = 0L
     private var idleExitedAt = 0L
     private var privilegedFailures = 0
+    private var privilegedDroppedAt = 0L
     private var privilegedDroppedThisIdle = false
     private var lastIdle: IdlePeriod? = null
 
@@ -134,11 +146,37 @@ internal class WifiIdleScanPolicy(private val idlePath: WifiIdleScanPath) {
     }
 
     @Synchronized
-    fun action(): Action = when {
-        !idle -> Action.SCAN_NORMAL
-        privilegedUsable() -> Action.SCAN_PRIVILEGED
-        else -> Action.PAUSED
+    fun action(now: Long = System.currentTimeMillis()): Action {
+        if (privilegedDroppedThisIdle && now - privilegedDroppedAt >= PRIVILEGED_RETRY_AFTER_MS) {
+            // Never give up for a whole idle period (it can last hours): try the path again
+            privilegedDroppedThisIdle = false
+            privilegedFailures = 0
+        }
+        return when {
+            !idle -> Action.SCAN_NORMAL
+            privilegedUsable() -> Action.SCAN_PRIVILEGED
+            else -> Action.PAUSED
+        }
     }
+
+    /**
+     * What to do about a WifiScanner request made at [requestedAt] that has not been answered:
+     * keep waiting ([PendingVerdict.WAIT], with the remaining time), give up on it without
+     * blame because idle ended ([PendingVerdict.ABANDON]; the results still arrive through the
+     * broadcast), or count it as failed ([PendingVerdict.FAILED]).
+     */
+    @Synchronized
+    fun pendingPrivilegedVerdict(requestedAt: Long, now: Long): Pair<PendingVerdict, Long> {
+        val age = now - requestedAt
+        return when {
+            !idle -> PendingVerdict.ABANDON to 0L
+            age < 0L -> PendingVerdict.FAILED to 0L // wall clock moved backwards
+            age < PRIVILEGED_RESULT_TIMEOUT_MS -> PendingVerdict.WAIT to (PRIVILEGED_RESULT_TIMEOUT_MS - age)
+            else -> PendingVerdict.FAILED to 0L
+        }
+    }
+
+    enum class PendingVerdict { WAIT, ABANDON, FAILED }
 
     /** Scan interval on the privileged path while idle. */
     fun idleIntervalMs(configuredIntervalMs: Long): Long =
@@ -158,11 +196,12 @@ internal class WifiIdleScanPolicy(private val idlePath: WifiIdleScanPath) {
 
     /** A privileged-path scan failed. Returns true when the path was dropped as a result. */
     @Synchronized
-    fun onPrivilegedFailure(): Boolean {
+    fun onPrivilegedFailure(now: Long = System.currentTimeMillis()): Boolean {
         if (privilegedDroppedThisIdle) return false
         privilegedFailures++
         if (privilegedFailures >= MAX_PRIVILEGED_FAILURES) {
             privilegedDroppedThisIdle = true
+            privilegedDroppedAt = now
             return true
         }
         return false

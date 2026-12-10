@@ -95,7 +95,9 @@ internal class DetectionDetailActions(
     val onToggleOwnDevice: (() -> Unit)? = null,
     val onLocate: (() -> Unit)? = null,
     val onAnalyze: (() -> Unit)? = null,
-    val onPrioritize: (() -> Unit)? = null
+    val onPrioritize: (() -> Unit)? = null,
+    /** Opens the map's live drone layer; non-null only for Remote ID drones when the map is built in. */
+    val onOpenDroneMap: (() -> Unit)? = null
 )
 
 /**
@@ -237,6 +239,8 @@ private class DetailBodyModel(
     val recommendations: List<String>,
     val evidence: List<com.flockyou.ui.components.DetectionField>,
     val remoteId: RemoteIdSnapshot?,
+    /** Any Remote ID row (plain broadcast or a flight-pattern method); see DroneFlightPattern.isRemoteIdMethod. */
+    val isRemoteIdDrone: Boolean,
     val hasUwb: Boolean,
     val reliabilityNote: String?,
     val description: String,
@@ -257,6 +261,7 @@ private fun buildDetailBodyModel(
         recommendations = detectionRecommendations(detection),
         evidence = detectionEvidenceFacts(detection, state.enrichedData),
         remoteId = RemoteIdSnapshot.fromRawData(detection.rawData),
+        isRemoteIdDrone = com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(detection.detectionMethod),
         hasUwb = com.flockyou.detection.uwb.UwbCapability.trackerUwb(detection.deviceType) != null,
         reliabilityNote = detectionReliabilityNote(detection, privilegeMode),
         description = info.fullDescription,
@@ -336,7 +341,15 @@ private fun DetectionDetailBody(
         }
         detailItem("insight") { DetectionInsightSection(detection) }
 
-        model.remoteId?.let { remoteId -> detailItem("remote_id") { DetectionRemoteIdSection(remoteId) } }
+        model.remoteId?.let { remoteId ->
+            // Flight track and pattern (approach / circling / following) with the way to the live map
+            if (model.isRemoteIdDrone || remoteId.track != null || remoteId.flightStatus != null) {
+                detailItem("drone_track") {
+                    com.flockyou.ui.components.DroneTrackEntry(detection = detection, onOpenMap = actions.onOpenDroneMap)
+                }
+            }
+            detailItem("remote_id") { DetectionRemoteIdSection(remoteId) }
+        }
         if (model.hasUwb) detailItem("uwb") { DetectionUwbNote(detection.deviceType) }
         if (model.reliabilityNote != null) detailItem("reliability") { DetectionReliabilityNote(model.reliabilityNote) }
         actions.onLocate?.let { locate -> detailItem("locate") { DetectionLocateButton(onLocate = locate) } }

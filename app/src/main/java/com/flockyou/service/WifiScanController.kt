@@ -176,6 +176,10 @@ internal class WifiScanController(
     @Volatile
     private var pendingIsPrivileged = false
 
+    /** When the pending [idleScanStarter] request was made. */
+    @Volatile
+    private var pendingPrivilegedSince = 0L
+
     /** Earliest time for the retry of a request that lost the idle-exit race; 0 = none. */
     @Volatile
     private var idleExitRetryAt = 0L
@@ -257,7 +261,7 @@ internal class WifiScanController(
                 wifiScannerReachable = privileged && idleScanStarter.isAvailable
             )
         )
-        Log.i(TAG, "WiFi scan path in device idle: $path")
+        Log.w(TAG, "WiFi scan path in device idle: $path")
         path
     } catch (e: Exception) {
         Log.w(TAG, "Idle scan path check failed: ${e.message}")
@@ -274,11 +278,17 @@ internal class WifiScanController(
     /** One loop iteration; returns how long to sleep before the next one. */
     @SuppressLint("MissingPermission")
     private fun tick(): Long {
+        // Periodic recovery point of monitor-mode capture: follows the WiFi switch and the
+        // scan state without its own loop. No-op outside OEM builds.
+        service.updateWifiMonitorCapture(service.currentDetectionSettings)
         if (!isEnabled()) {
             unregisterReceiver()
             return IDLE_POLL_MS
         }
         registerReceiver()
+        // Monitor-mode capture has the chip: the daemon may have switched WiFi off, which
+        // must not be reported as "disabled" while access points keep arriving from it.
+        val monitorOwnsRadio = WifiMonitorGate.ownsRadio
 
         if (!service.hasLocationPermissions()) {
             ScanningServiceState.wifiStatus.value = SubsystemStatus.PermissionDenied("ACCESS_FINE_LOCATION")
@@ -289,7 +299,7 @@ internal class WifiScanController(
         @Suppress("DEPRECATION")
         val canScan = wifiManager.isWifiEnabled ||
             runCatching { wifiManager.isScanAlwaysAvailable }.getOrDefault(false)
-        if (!canScan) {
+        if (!canScan && !monitorOwnsRadio) {
             ScanningServiceState.wifiStatus.value = SubsystemStatus.Disabled
             return IDLE_POLL_MS * 2
         }
@@ -302,18 +312,30 @@ internal class WifiScanController(
         when (idlePolicy.onIdleState(isDeviceIdle(), now)) {
             WifiIdleScanPolicy.Transition.ENTERED_IDLE -> {
                 WifiIdleStallGuard.onIdleEntered()
-                Log.i(TAG, "Device idle: WiFi scan path ${idlePolicy.action()}")
+                // Warning level: release builds strip info/debug logs, and these are rare
+                Log.w(TAG, "Device idle: WiFi scan path ${idlePolicy.action()}")
             }
             WifiIdleScanPolicy.Transition.EXITED_IDLE -> {
                 WifiIdleStallGuard.onIdleExited(now)
                 // Idle ended or a maintenance window opened: scan now
-                Log.i(TAG, "Device idle ended: requesting a WiFi scan now")
+                Log.w(TAG, "Device idle ended: requesting a WiFi scan now")
                 pacer.allowImmediateRequest()
             }
             WifiIdleScanPolicy.Transition.NONE -> {}
         }
         val action = idlePolicy.action()
         publishIdleState()
+
+        if (monitorOwnsRadio) {
+            // A platform scan cannot succeed in monitor mode, and the capture delivers the
+            // access points instead (each batch sets the WiFi status and the scan stats).
+            // Below the idle bookkeeping on purpose: WifiIdleStallGuard and the idle period
+            // on the health screen must keep following device idle while capture runs. Not
+            // a failure and not a pause: nothing is counted and no status is written.
+            requestPending.set(false)
+            pendingIsPrivileged = false
+            return IDLE_POLL_MS
+        }
 
         if (action == WifiIdleScanPolicy.Action.PAUSED) {
             // WifiManager.startScan() cannot succeed in device idle (WifiIdleScanPolicy): make
@@ -342,14 +364,28 @@ internal class WifiScanController(
         val wait = pacer.waitMs(now, interval, throttled)
         if (wait > 0L) return wait
 
-        // A privileged request that produced neither results nor a failure counts as failed
+        // A WifiScanner request that is still unanswered: results take several seconds, so it
+        // gets its own time limit; when idle ended meanwhile it is nobody's failure
         if (pendingIsPrivileged) {
-            onPrivilegedScanFailed("no result")
-            // That may have dropped the privileged path: decide again
-            if (idlePolicy.action() != action) return MIN_SLEEP_MS
+            val (verdict, remaining) = idlePolicy.pendingPrivilegedVerdict(pendingPrivilegedSince, now)
+            when (verdict) {
+                WifiIdleScanPolicy.PendingVerdict.WAIT -> return remaining.coerceAtLeast(MIN_SLEEP_MS)
+                WifiIdleScanPolicy.PendingVerdict.ABANDON -> {
+                    requestPending.set(false)
+                    pendingIsPrivileged = false
+                }
+                WifiIdleScanPolicy.PendingVerdict.FAILED -> {
+                    onPrivilegedScanFailed(
+                        "no result after ${WifiIdleScanPolicy.PRIVILEGED_RESULT_TIMEOUT_MS / 1000}s"
+                    )
+                    // That may have dropped the privileged path: decide again
+                    if (idlePolicy.action() != action) return MIN_SLEEP_MS
+                }
+            }
         }
 
         pacer.recordRequest(now)
+        pendingPrivilegedSince = now
         pendingIsPrivileged = privileged
         requestPending.set(true)
         ScanningServiceState.scanStats.update { it.copy(totalWifiScans = it.totalWifiScans + 1) }
@@ -361,7 +397,7 @@ internal class WifiScanController(
             }
             if (started) {
                 ScanningServiceState.wifiStatus.value = SubsystemStatus.Active
-                Log.d(TAG, "WiFi scan requested through WifiScanner (device idle, interval ${interval}ms)")
+                Log.w(TAG, "WiFi scan requested through WifiScanner (device idle, interval ${interval}ms)")
             } else {
                 onPrivilegedScanFailed("request failed")
             }
@@ -413,7 +449,7 @@ internal class WifiScanController(
                 countIdleSkippedScan()
                 ScanningServiceState.wifiStatus.value = SubsystemStatus.Paused(IDLE_PAUSE_REASON)
                 publishIdleState()
-                Log.d(TAG, "WiFi scan refused: device idle ($source)")
+                Log.w(TAG, "WiFi scan refused: device idle ($source)")
                 wake.trySend(Unit)
                 return
             }
@@ -422,7 +458,7 @@ internal class WifiScanController(
                 pacer.forgetLastRequest()
                 countIdleSkippedScan()
                 idleExitRetryAt = now + WifiIdleScanPolicy.IDLE_EXIT_RETRY_MS
-                Log.d(TAG, "WiFi scan refused just after idle ended ($source), retrying")
+                Log.w(TAG, "WiFi scan refused just after idle ended ($source), retrying")
                 wake.trySend(Unit)
                 return
             }
@@ -480,7 +516,8 @@ internal class WifiScanController(
         pendingIsPrivileged = false
         countIdleSkippedScan()
         val dropped = idlePolicy.onPrivilegedFailure()
-        Log.w(TAG, "WifiScanner scan failed in device idle ($source)" + if (dropped) "; path dropped until idle ends" else "")
+        Log.w(TAG, "WifiScanner scan failed in device idle ($source)" +
+            if (dropped) "; path dropped, next try in ${WifiIdleScanPolicy.PRIVILEGED_RETRY_AFTER_MS / 60_000} min or when idle ends" else "")
         if (dropped) {
             ScanningServiceState.wifiStatus.value = SubsystemStatus.Paused(IDLE_PAUSE_REASON)
             publishIdleState()
@@ -527,6 +564,11 @@ internal class WifiScanController(
         requestPending.set(false)
         pendingIsPrivileged = false
         idleExitRetryAt = 0L
+        if (idlePolicy.deviceIdle) {
+            // Warning level so a release build shows that scans made in device idle return results
+            val count = runCatching { wifiManager.scanResults.size }.getOrDefault(-1)
+            Log.w(TAG, "WiFi scan results in device idle: $count networks")
+        }
         idlePolicy.onScanSuccess()
         pacer.recordSuccess()
         val now = System.currentTimeMillis()

@@ -230,6 +230,28 @@ internal fun DetectionRemoteIdSection(snapshot: RemoteIdSnapshot, modifier: Modi
             KeyValueRow(label = "Protocol version", value = snapshot.protocolVersion?.toString())
             KeyValueRow(label = "First seen (Unix)", value = snapshot.firstSeenAt.toString())
             KeyValueRow(label = "Updated (Unix)", value = snapshot.updatedAt.toString())
+            KeyValueRow(label = "Flight status", value = snapshot.flightStatus?.let { name ->
+                snapshot.flightStatusEnum?.let { "$name (${it.displayText})" } ?: name
+            })
+            KeyValueRow(label = "Flight pattern", value = snapshot.flightPattern?.let { name ->
+                snapshot.flightPatternEnum?.let { "$name (${it.headline})" } ?: name
+            })
+            KeyValueRow(label = "Flight detail", value = snapshot.flightDetail)
+            val track = remember(snapshot.track) { snapshot.trackPoints() }
+            KeyValueRow(label = "Track points", value = track.size.toString())
+            if (track.isNotEmpty()) {
+                KeyValueRow(
+                    label = "Track (time, lat, lon, alt, height, speed, dir)",
+                    value = remember(track) {
+                        track.joinToString("\n") { p ->
+                            listOf(p.timeMs, p.latitude, p.longitude, p.altitudeM, p.heightM, p.speedMps, p.directionDeg)
+                                .joinToString(", ") { it?.toString() ?: "-" }
+                        }
+                    }
+                )
+                RawFieldsSection(obj = track.last(), title = "Latest track point (all fields)")
+            }
+            KeyValueRow(label = "Track (encoded)", value = snapshot.track)
             RawFieldsSection(obj = snapshot, title = "All Remote ID fields")
         }
     }

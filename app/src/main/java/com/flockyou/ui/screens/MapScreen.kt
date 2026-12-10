@@ -61,6 +61,7 @@ fun MapScreen(
     // Imported camera dataset layer (MapKnownCameraLayer.kt)
     val knownCameraLayer: KnownCameraMapViewModel = hiltViewModel()
     val knownCamerasVisible by knownCameraLayer.layerVisible.collectAsStateWithLifecycle()
+    val liveDrones = rememberLiveDroneMapState() // drone-map wiring (MapLiveDroneLayer.kt)
 
     // Location permission launcher for requesting location permissions
     // Background location must be requested on its own, after foreground location is granted:
@@ -148,6 +149,7 @@ fun MapScreen(
     LaunchedEffect(currentMap, remoteIdDetections) {
         val map = currentMap ?: return@LaunchedEffect
         remoteIdPoints = RemoteIdMapOverlays.update(map, remoteIdDetections)
+        raiseLiveDroneLayer(map) // drone-map wiring: live drones stay above stored markers
         map.invalidate()
     }
 
@@ -156,6 +158,7 @@ fun MapScreen(
         val layer = markerLayer ?: return@LaunchedEffect
         val map = currentMap ?: return@LaunchedEffect
         layer.submit(clusters)
+        raiseLiveDroneLayer(map) // drone-map wiring: new markers must not cover live drone labels
         // Auto-zoom to fit all markers on first load (the map still has its initial zoom)
         if (clusters.isNotEmpty() && map.zoomLevelDouble == MAP_INITIAL_ZOOM) {
             val points = ArrayList<GeoPoint>(clusters.size + remoteIdPoints.size)
@@ -185,6 +188,7 @@ fun MapScreen(
         viewModel = knownCameraLayer,
         onCameraClick = { camera -> sheet = MapSheetContent.Camera(camera) }
     )
+    LiveDroneMapSection(mapView = mapView, state = liveDrones) // drone-map wiring
 
     Scaffold(
         topBar = {
@@ -200,6 +204,7 @@ fun MapScreen(
 
                     // Known cameras layer on/off (only once a dataset is imported)
                     KnownCameraLayerToggle(knownCameraLayer)
+                    LiveDroneMapToggle(liveDrones) // drone-map wiring
                     // Route sweep report and exports for a trip / time window
                     IconButton(onClick = onNavigateToRouteSweep) {
                         Icon(Icons.Default.Route, contentDescription = "Route sweep report")
@@ -210,7 +215,9 @@ fun MapScreen(
                         mapView?.let { map ->
                             val points = viewModel.detectionsWithLocation.value
                                 .filter { it.latitude != null && it.longitude != null }
-                                .map { GeoPoint(it.latitude!!, it.longitude!!) }
+                                .map { GeoPoint(it.latitude!!, it.longitude!!) } +
+                                // drone-map wiring: drones in the air are part of "everything"
+                                (if (liveDrones.layerVisible) liveDroneMapPoints(liveDrones.drones) else emptyList())
 
                             if (points.isNotEmpty()) {
                                 zoomToFitPoints(map, points)
@@ -255,8 +262,10 @@ fun MapScreen(
             val filtersHideEverything = filteredEmpty && summary.unfilteredCount > 0
 
             // The known-camera layer needs the map even when there is no detection to show
-            val noLocationState = !hasLocationData && !filteredEmpty && !knownCamerasVisible
-            val noDetectionsState = filteredEmpty && !filtersHideEverything && !knownCamerasVisible
+            val noLocationState = !hasLocationData && !filteredEmpty && !knownCamerasVisible &&
+                !liveDrones.layerVisible // drone-map wiring
+            val noDetectionsState = filteredEmpty && !filtersHideEverything && !knownCamerasVisible &&
+                !liveDrones.layerVisible // drone-map wiring
             val showEmptyState = noLocationState || noDetectionsState
 
             // The map is composed the first time there is something to show and then stays in
@@ -355,6 +364,9 @@ fun MapScreen(
                     )
                 }
             }
+
+            // Live drone list under the corner cards (drone-map wiring)
+            LiveDronePanel(liveDrones, Modifier.align(Alignment.TopCenter))
 
             // Legend chip (bottom-start corner); tapping it shows the legend card
             if (hasLocationData || knownCamerasVisible) {

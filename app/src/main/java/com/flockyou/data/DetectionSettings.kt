@@ -82,6 +82,9 @@ enum class BlePattern(val displayName: String, val description: String, val defa
     GRAYKEY("GrayKey Devices", "GrayKey iPhone unlocking devices", true),
     SMART_GLASSES("Camera Smart Glasses", "Ray-Ban/Oakley Meta, Snap Spectacles and other camera glasses", true),
     DRONE_REMOTE_ID("Drone Remote ID (Bluetooth)", "Drones broadcasting ASTM F3411 Remote ID over Bluetooth 4 / 5 long range: shows drone and operator position", true),
+    DRONE_APPROACH("Drone Approaching (Bluetooth Remote ID)", "Alert when a Remote ID drone flies a closing course towards your position. Needs this phone's location", true),
+    DRONE_CIRCLING("Drone Circling (Bluetooth Remote ID)", "Alert when a Remote ID drone orbits your position. Needs this phone's location", true),
+    DRONE_FOLLOWING("Drone Following (Bluetooth Remote ID)", "Alert when a Remote ID drone stays with you while you move. Needs this phone's location", true),
     GENERIC_SURVEILLANCE("Generic Surveillance", "Other surveillance device patterns", true)
 }
 
@@ -96,6 +99,9 @@ enum class WifiPattern(val displayName: String, val description: String, val def
     DRONE_WIFI("Drone WiFi", "Police/surveillance drone WiFi patterns", true),
     JOINED_NETWORK_MITM("Joined Network Interception", "Gateway, DNS, captive-portal, proxy and security changes on the WiFi network you are connected to", true),
     DRONE_REMOTE_ID("Drone Remote ID (WiFi beacon)", "Drones broadcasting ASTM F3411 Remote ID in WiFi beacons (Android 11+): shows drone and operator position", true),
+    DRONE_APPROACH("Drone Approaching (WiFi Remote ID)", "Alert when a Remote ID drone flies a closing course towards your position. Needs this phone's location; WiFi positions arrive too rarely for this on builds without system privileges", true),
+    DRONE_CIRCLING("Drone Circling (WiFi Remote ID)", "Alert when a Remote ID drone orbits your position. Needs this phone's location; WiFi positions arrive too rarely for this on builds without system privileges", true),
+    DRONE_FOLLOWING("Drone Following (WiFi Remote ID)", "Alert when a Remote ID drone stays with you while you move. Needs this phone's location", true),
     DRONE_REMOTE_ID_NAN("Drone Remote ID (WiFi Aware)", "Remote ID over WiFi Aware (NAN). Off by default: listening requires this phone to join the local WiFi Aware cluster, which makes it transmit discovery frames", false),
     GENERIC_SUSPECT("Generic Suspicious", "Other suspicious WiFi patterns", false)
 }
@@ -264,7 +270,11 @@ data class DetectionSettings(
     val showAdvancedSettings: Boolean = false,
 
     // Protection preset
-    val currentPreset: ProtectionPreset = ProtectionPreset.BALANCED
+    val currentPreset: ProtectionPreset = ProtectionPreset.BALANCED,
+
+    // Raw WiFi frame capture (monitor mode). OEM images with the sniffer daemon only, in no
+    // preset, off by default: WiFi connectivity stops while it is on.
+    val enableWifiMonitorMode: Boolean = false
 ) {
     /**
      * Returns a new DetectionSettings instance with the specified preset applied.
@@ -327,6 +337,7 @@ class DetectionSettingsRepository @Inject constructor(
         val ENABLE_BLE = booleanPreferencesKey("detection_ble_enabled")
         val ENABLE_WIFI = booleanPreferencesKey("detection_wifi_enabled")
         val ENABLE_HIDDEN_NETWORK_RF_ANOMALY = booleanPreferencesKey("detection_hidden_network_rf_anomaly_enabled")
+        val ENABLE_WIFI_MONITOR_MODE = booleanPreferencesKey("detection_wifi_monitor_mode_enabled")
 
         // UI settings
         val ADVANCED_MODE = booleanPreferencesKey("ui_advanced_mode")
@@ -816,6 +827,13 @@ class DetectionSettingsRepository @Inject constructor(
         }
     }
     
+    /** Raw WiFi frame capture (monitor mode); WiFi connectivity stops while it is on. */
+    suspend fun setWifiMonitorModeEnabled(enabled: Boolean) {
+        context.detectionDataStore.edit { prefs ->
+            prefs[Keys.ENABLE_WIFI_MONITOR_MODE] = enabled
+        }
+    }
+
     // Reset all to defaults
     suspend fun resetToDefaults() {
         context.detectionDataStore.edit { prefs ->
@@ -917,6 +935,7 @@ class DetectionSettingsRepository @Inject constructor(
                 enableRfDetection = prefs[Keys.ENABLE_RF] ?: false,
                 enableUltrasonicDetection = prefs[Keys.ENABLE_ULTRASONIC] ?: false,
                 enableHiddenNetworkRfAnomaly = prefs[Keys.ENABLE_HIDDEN_NETWORK_RF_ANOMALY] ?: false,
+                enableWifiMonitorMode = prefs[Keys.ENABLE_WIFI_MONITOR_MODE] ?: false,
                 advancedMode = advancedModeOf(prefs),
                 showAdvancedSettings = advancedModeOf(prefs),
 
@@ -1003,7 +1022,7 @@ class DetectionSettingsRepository @Inject constructor(
                     Keys.BLE_MIN_RSSI, Keys.BLE_PROXIMITY_RSSI, Keys.BLE_TRACKING_DURATION, Keys.BLE_TRACKING_COUNT)
                 ProtocolReset.WIFI -> wifiSpec to listOf<Preferences.Key<*>>(
                     Keys.WIFI_MIN_SIGNAL, Keys.WIFI_STRONG_SIGNAL, Keys.WIFI_TRACKING_DURATION, Keys.WIFI_TRACKING_COUNT,
-                    Keys.WIFI_MIN_TRACKING_DISTANCE)
+                    Keys.WIFI_MIN_TRACKING_DISTANCE, Keys.ENABLE_WIFI_MONITOR_MODE)
                 ProtocolReset.GNSS -> gnssSpec to listOf<Preferences.Key<*>>(
                     Keys.GNSS_CN0_DEVIATION, Keys.GNSS_CLOCK_DRIFT, Keys.GNSS_MIN_SATELLITES, Keys.GNSS_POSITION_JUMP)
                 ProtocolReset.RF -> rfSpec to listOf<Preferences.Key<*>>(

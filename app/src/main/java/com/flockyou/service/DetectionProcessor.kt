@@ -375,7 +375,10 @@ internal fun ScanningService.alertUser(
     baseline: com.flockyou.baseline.BaselineAssessment? = null,
     // The app's own false-positive estimate at alert time (quick rule-based check); null when
     // none was made. Used by AlertPrecisionPolicy only.
-    fpScore: Float? = alerted.fpScore
+    fpScore: Float? = alerted.fpScore,
+    // Wording of the notification when the generic "<device type> / <level> threat" would not say
+    // what happened (drone flight patterns); never shown on a redacted alert
+    alertText: AlertTextOverride? = null
 ) {
     // Same level/score rule as storage, so a broadcast never carries a contradicting score
     val detection = com.flockyou.detection.ThreatScoring.reconcile(alerted)
@@ -435,7 +438,8 @@ internal fun ScanningService.alertUser(
             silent = launched,
             alertLevel = decision.alertLevel,
             fullScreenIntent = emergencyPopupPendingIntent(detection),
-            placeTag = placeBaseline.tag
+            placeTag = placeBaseline.tag,
+            alertText = alertText
         )
         return
     }
@@ -450,19 +454,15 @@ internal fun ScanningService.alertUser(
     sendDetectionNotification(
         detection,
         silent = decision.silent, alertLevel = decision.alertLevel,
-        placeTag = placeBaseline.tag
+        placeTag = placeBaseline.tag,
+        alertText = alertText
     )
 }
 
 /** Vibrate once with [pattern]; never throws. */
 internal fun ScanningService.vibrateForAlert(pattern: LongArray) {
     try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator.vibrate(pattern, -1)
-        }
+        vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
     } catch (e: Exception) {
         Log.w(TAG, "Vibration failed: ${e.message}")
     }
@@ -577,10 +577,11 @@ internal fun ScanningService.sendDetectionNotification(
     // Shown full screen only if USE_FULL_SCREEN_INTENT is granted; otherwise a heads-up
     fullScreenIntent: PendingIntent? = null,
     // "new at Home" / "baseline at Home" (place profiles), appended to the text
-    placeTag: String? = null
+    placeTag: String? = null,
+    alertText: AlertTextOverride? = null
 ) {
     // Text, channel, grouping, buttons and watch behaviour: DetectionAlertNotifications.kt
-    postDetectionAlert(detection, silent, alertLevel, fullScreenIntent, placeTag)
+    postDetectionAlert(detection, silent, alertLevel, fullScreenIntent, placeTag, alertText)
 }
 
 // ==================== Automation Broadcasts ====================
@@ -961,22 +962,20 @@ internal fun ScanningService.alertUserOfCorrelation(correlation: com.flockyou.ai
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
 
         // Create high-priority alert channel if needed
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            // The original channel was created with a fixed vibration pattern, which Android
-            // does not let an app change afterwards. Replace it.
-            notificationManager.deleteNotificationChannel("flockyou_correlation_alert")
-            val alertChannel = NotificationChannel(
-                "flockyou_correlation_alert_v2",
-                "Correlation Alerts",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Critical cross-domain surveillance correlation alerts"
-                // Vibration is done directly (below) so the user's vibrate switch and pattern
-                // are honoured; a channel-level pattern cannot be changed after creation.
-                enableVibration(false)
-            }
-            notificationManager.createNotificationChannel(alertChannel)
+        // The original channel was created with a fixed vibration pattern, which Android
+        // does not let an app change afterwards. Replace it.
+        notificationManager.deleteNotificationChannel("flockyou_correlation_alert")
+        val alertChannel = NotificationChannel(
+            "flockyou_correlation_alert_v2",
+            "Correlation Alerts",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Critical cross-domain surveillance correlation alerts"
+            // Vibration is done directly (below) so the user's vibrate switch and pattern
+            // are honoured; a channel-level pattern cannot be changed after creation.
+            enableVibration(false)
         }
+        notificationManager.createNotificationChannel(alertChannel)
 
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

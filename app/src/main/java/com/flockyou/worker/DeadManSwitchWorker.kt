@@ -6,7 +6,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
@@ -273,18 +272,16 @@ class DeadManSwitchWorker @AssistedInject constructor(
         val notificationManager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         // Create notification channel (required for Android 8.0+)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                NOTIFICATION_CHANNEL_ID,
-                "Dead Man's Switch Warning",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Warning before automatic data wipe"
-                enableVibration(true)
-                setShowBadge(true)
-            }
-            notificationManager.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            NOTIFICATION_CHANNEL_ID,
+            "Dead Man's Switch Warning",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Warning before automatic data wipe"
+            enableVibration(true)
+            setShowBadge(true)
         }
+        notificationManager.createNotificationChannel(channel)
 
         // Create intent to open the app
         val intent = Intent(applicationContext, MainActivity::class.java).apply {

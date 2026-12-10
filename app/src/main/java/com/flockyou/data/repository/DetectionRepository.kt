@@ -262,6 +262,28 @@ class DetectionRepository @Inject constructor(
     suspend fun updateRemoteIdSnapshot(macAddress: String, deviceName: String, rawData: String) =
         detectionDao.updateRemoteIdSnapshot(macAddress, deviceName, rawData)
 
+    /** Remote ID drone rows heard since [sinceMillis], newest first (the live drone map). */
+    suspend fun getRemoteIdDetectionsSince(sinceMillis: Long): List<Detection> =
+        detectionDao.getRemoteIdDetectionsSince(sinceMillis)
+
+    /**
+     * Put a flight pattern (approaching / circling / following) on the stored row of the Remote ID
+     * drone at [macAddress]. The row is raised, never lowered (DetectionUpsertPolicy.raiseForFlightPattern).
+     * @return the row as stored now, or null when the drone has no row
+     */
+    suspend fun raiseRemoteIdFlightPattern(macAddress: String, incoming: Detection): Detection? {
+        val existing = detectionDao.getUpsertMatchByMac(macAddress, false) ?: return null
+        val raised = DetectionUpsertPolicy.raiseForFlightPattern(existing, incoming) ?: return null
+        detectionDao.updateRemoteIdFlightPattern(
+            id = raised.id,
+            threatLevel = raised.threatLevel,
+            threatScore = raised.threatScore,
+            detectionMethod = raised.detectionMethod,
+            matchedPatterns = raised.matchedPatterns
+        )
+        return raised
+    }
+
     /**
      * Update false positive analysis results for a detection
      */

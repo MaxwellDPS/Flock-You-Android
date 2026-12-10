@@ -73,11 +73,7 @@ internal object BackgroundRestartSupport {
     fun startScanningService(context: Context, action: String): StartResult {
         return try {
             val intent = Intent(context, ScanningService::class.java).apply { this.action = action }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ContextCompat.startForegroundService(context, intent)
-            } else {
-                context.startService(intent)
-            }
+            ContextCompat.startForegroundService(context, intent)
             StartResult.STARTED
         } catch (e: Exception) {
             if (isFgsStartNotAllowed(e)) {
@@ -105,17 +101,10 @@ internal object BackgroundRestartSupport {
             val resumeIntent = Intent(context, ScanningService::class.java).apply {
                 action = "com.flockyou.START_SCANNING"
             }
-            val resume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                PendingIntent.getForegroundService(
-                    context, NotificationIds.SCANNING_STOPPED, resumeIntent,
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                )
-            } else {
-                PendingIntent.getService(
-                    context, NotificationIds.SCANNING_STOPPED, resumeIntent,
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                )
-            }
+            val resume = PendingIntent.getForegroundService(
+                context, NotificationIds.SCANNING_STOPPED, resumeIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
             val notification = NotificationCompat.Builder(context, NotificationChannelIds.SERVICE_STATUS)
                 .setSmallIcon(R.drawable.ic_warning)
                 .setContentTitle("Surveillance scanning stopped")

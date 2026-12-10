@@ -1,0 +1,183 @@
+package com.flockyou.scanner.monitor
+
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
+import android.util.Log
+import com.flockyou.config.OemFeatureFlags
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.File
+import java.io.IOException
+
+/** State of the monitor-mode capture, as shown to the user. */
+sealed class WifiMonitorState {
+    object Idle : WifiMonitorState()
+    object Connecting : WifiMonitorState()
+    data class Capturing(val info: MonitorDaemonInfo, val framesRead: Long) : WifiMonitorState()
+    /** Not capturing; [reason] is plain language. [permanent] = only another image changes it. */
+    data class Unavailable(val health: MonitorHealth, val reason: String, val permanent: Boolean) :
+        WifiMonitorState()
+}
+
+/**
+ * Whether this build and image can do monitor-mode capture at all. Cheap: a compile-time
+ * flag and one file check. The daemon and its socket are described in
+ * `docs/WIFI_MONITOR_DAEMON.md`; sideload and stock system installs never have them.
+ */
+object WifiMonitorCapability {
+    /** Name under `/dev/socket/`, the reserved namespace of init-created sockets. */
+    const val SOCKET_NAME = "chaos_wifi_monitor"
+    private const val SOCKET_PATH = "/dev/socket/$SOCKET_NAME"
+
+    enum class Status(val displayName: String) {
+        FEATURE_DISABLED("Not in this build"),
+        NO_DAEMON("Not available on this system image"),
+        AVAILABLE("Available")
+    }
+
+    fun detect(): Status = when {
+        !OemFeatureFlags.WIFI_MONITOR_ENABLED -> Status.FEATURE_DISABLED
+        !File(SOCKET_PATH).exists() -> Status.NO_DAEMON
+        else -> Status.AVAILABLE
+    }
+}
+
+/**
+ * Receives raw 802.11 frames from the OS-side sniffer daemon and turns them into batches of
+ * observations ([MonitorBatch]). Receive-only: this class never asks for a transmission.
+ *
+ * The frame source is a local unix socket and nothing else; no frame, address or name
+ * leaves the device. While capture runs the WiFi chip is in monitor mode, so the phone has
+ * no WiFi connectivity and platform WiFi scans return nothing: the service pauses them.
+ *
+ * Long-running detectors never give up: a lost connection is retried with bounded backoff,
+ * and a state only a different image can change is reported once ([MonitorReconnectTracker]).
+ */
+class WifiMonitorModeScanner(
+    private val request: MonitorCaptureRequest = MonitorCaptureRequest(),
+    private val batchIntervalMs: Long = BATCH_INTERVAL_MS
+) {
+    companion object {
+        private const val TAG = "WifiMonitorScanner"
+        /** One batch about as often as a privileged platform scan delivers results. */
+        const val BATCH_INTERVAL_MS = 10_000L
+        /** A read that waits longer than this means the daemon is stuck. */
+        private const val READ_TIMEOUT_MS = 30_000
+    }
+
+    private val _state = MutableStateFlow<WifiMonitorState>(WifiMonitorState.Idle)
+    val state: StateFlow<WifiMonitorState> = _state
+
+    private val _batches = MutableSharedFlow<MonitorBatch>(
+        extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val batches: SharedFlow<MonitorBatch> = _batches
+
+    private var scope: CoroutineScope? = null
+    private var job: Job? = null
+    @Volatile private var socket: LocalSocket? = null
+
+    val isRunning: Boolean get() = job?.isActive == true
+
+    @Synchronized
+    fun start() {
+        if (isRunning) return
+        val newScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scope = newScope
+        job = newScope.launch { runLoop() }
+    }
+
+    /** Stops capture. Closing the socket makes the daemon hand the chip back to WiFi. */
+    @Synchronized
+    fun stop() {
+        job?.cancel()
+        job = null
+        closeSocket()
+        scope?.cancel()
+        scope = null
+        _state.value = WifiMonitorState.Idle
+    }
+
+    private suspend fun runLoop() {
+        val tracker = MonitorReconnectTracker()
+        while (scope?.isActive == true) {
+            _state.value = WifiMonitorState.Connecting
+            val end = runSession(tracker)
+            if (scope?.isActive != true) break
+            val decision = tracker.onSessionEnd(end)
+            if (decision.announce) Log.w(TAG, decision.reason)
+            _state.value = WifiMonitorState.Unavailable(
+                decision.health, decision.reason,
+                permanent = decision.health != MonitorHealth.RECONNECTING && decision.health != MonitorHealth.BUSY
+            )
+            delay(decision.delayMs)
+        }
+    }
+
+    /** One connect, handshake and capture; returns how it ended. Blocking I/O on Dispatchers.IO. */
+    private fun runSession(tracker: MonitorReconnectTracker): MonitorSessionEnd {
+        if (WifiMonitorCapability.detect() != WifiMonitorCapability.Status.AVAILABLE) {
+            return MonitorSessionEnd.NoDaemon
+        }
+        val local = LocalSocket()
+        socket = local
+        var frames = 0L
+        try {
+            try {
+                local.connect(
+                    LocalSocketAddress(WifiMonitorCapability.SOCKET_NAME, LocalSocketAddress.Namespace.RESERVED)
+                )
+            } catch (e: IOException) {
+                return MonitorSessionEnd.AccessDenied(e.message)
+            }
+            local.soTimeout = READ_TIMEOUT_MS
+            val protocol = MonitorDaemonProtocol(local.inputStream, local.outputStream)
+            val info = protocol.hello()
+            val reader = protocol.start(request)
+            Log.i(TAG, "Monitor capture started on ${info.interfaceName ?: "?"} bands=${info.bands}")
+
+            val aggregator = MonitorFrameAggregator(System.currentTimeMillis())
+            var lastDrain = System.currentTimeMillis()
+            _state.value = WifiMonitorState.Capturing(info, 0)
+            while (scope?.isActive == true) {
+                val record = reader.next() ?: break
+                frames++
+                if (frames == 1L) tracker.onFramesReceived()
+                aggregator.onRecord(record)
+                val now = System.currentTimeMillis()
+                if (now - lastDrain >= batchIntervalMs) {
+                    lastDrain = now
+                    _batches.tryEmit(aggregator.drain(now))
+                    _state.value = WifiMonitorState.Capturing(info, frames)
+                }
+            }
+            return MonitorSessionEnd.Ended(frames, null)
+        } catch (e: MonitorDaemonException) {
+            return MonitorSessionEnd.Refused(e.code, e.detail)
+        } catch (e: IOException) {
+            return MonitorSessionEnd.Ended(frames, e.message ?: e.javaClass.simpleName)
+        } finally {
+            closeSocket()
+        }
+    }
+
+    private fun closeSocket() {
+        val s = socket ?: return
+        socket = null
+        // Shut the streams down first: close() alone does not wake a blocked read
+        try { s.shutdownInput() } catch (_: IOException) {}
+        try { s.shutdownOutput() } catch (_: IOException) {}
+        try { s.close() } catch (_: IOException) {}
+    }
+}

@@ -93,6 +93,9 @@ object ScanningServiceState {
     val shannonDiagStatus = MutableStateFlow<SubsystemStatus>(SubsystemStatus.Idle)
     val shannonAnomalies = MutableStateFlow<List<com.flockyou.shannon.ShannonAnomaly>>(emptyList())
 
+    // WiFi monitor-mode capture (OEM only): Idle = off, Active = capturing, Error = why not
+    val wifiMonitorStatus = MutableStateFlow<SubsystemStatus>(SubsystemStatus.Idle)
+
     // GNSS satellite monitoring data
     val gnssStatus = MutableStateFlow<com.flockyou.monitoring.GnssSatelliteMonitor.GnssEnvironmentStatus?>(null)
     val gnssSatellites = MutableStateFlow<List<com.flockyou.monitoring.GnssSatelliteMonitor.SatelliteInfo>>(emptyList())

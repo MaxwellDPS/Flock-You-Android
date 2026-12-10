@@ -30,6 +30,7 @@ val oemFeatureAiEnabled = getOemFeatureFlag("OEM_FEATURE_AI_ENABLED")
 val oemFeatureTorEnabled = getOemFeatureFlag("OEM_FEATURE_TOR_ENABLED")
 val oemFeatureMapEnabled = getOemFeatureFlag("OEM_FEATURE_MAP_ENABLED")
 val oemFeatureShannonDiagEnabled = getOemFeatureFlag("OEM_FEATURE_SHANNON_DIAG_ENABLED")
+val oemFeatureWifiMonitorEnabled = getOemFeatureFlag("OEM_FEATURE_WIFI_MONITOR_ENABLED")
 // Pre-unlock capture skeleton: default OFF. Do not enable before FlockYouApplication is safe
 // to create before first unlock (see app/src/oem/.../directboot/DirectBootReceiver.kt).
 val oemFeatureDirectBootScanEnabled = getOemFeatureFlag("OEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED", false)
@@ -216,6 +217,7 @@ android {
             buildConfigField("boolean", "FEATURE_TOR_ENABLED", "true")
             buildConfigField("boolean", "FEATURE_MAP_ENABLED", "true")
             buildConfigField("boolean", "FEATURE_SHANNON_DIAG_ENABLED", "false")
+            buildConfigField("boolean", "FEATURE_WIFI_MONITOR_ENABLED", "false")
 
             // Standard manifest - no special OEM configurations
             manifestPlaceholders["appLabel"] = "@string/app_name"
@@ -244,6 +246,7 @@ android {
             buildConfigField("boolean", "FEATURE_TOR_ENABLED", "true")
             buildConfigField("boolean", "FEATURE_MAP_ENABLED", "true")
             buildConfigField("boolean", "FEATURE_SHANNON_DIAG_ENABLED", "false")
+            buildConfigField("boolean", "FEATURE_WIFI_MONITOR_ENABLED", "false")
 
             // System app label suffix for identification
             manifestPlaceholders["appLabel"] = "@string/app_name_system"
@@ -277,6 +280,7 @@ android {
             buildConfigField("boolean", "FEATURE_TOR_ENABLED", "$oemFeatureTorEnabled")
             buildConfigField("boolean", "FEATURE_MAP_ENABLED", "$oemFeatureMapEnabled")
             buildConfigField("boolean", "FEATURE_SHANNON_DIAG_ENABLED", "$oemFeatureShannonDiagEnabled")
+            buildConfigField("boolean", "FEATURE_WIFI_MONITOR_ENABLED", "$oemFeatureWifiMonitorEnabled")
             buildConfigField("boolean", "FEATURE_DIRECT_BOOT_SCAN_ENABLED", "$oemFeatureDirectBootScanEnabled")
 
             // OEM app label suffix

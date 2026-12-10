@@ -4,7 +4,6 @@ import android.location.GnssMeasurement
 import android.location.GnssMeasurementsEvent
 import android.os.Build
 import android.util.Log
-import androidx.annotation.RequiresApi
 import com.flockyou.monitoring.GnssSatelliteMonitor.AnomalyConfidence
 import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.EXCELLENT_FIX_SATELLITES
 import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.GOOD_FIX_SATELLITES
@@ -22,7 +21,6 @@ import kotlinx.coroutines.flow.*
 
 // Raw GNSS measurement processing of GnssSatelliteMonitor.
 
-@RequiresApi(Build.VERSION_CODES.N)
 internal fun GnssSatelliteMonitor.processGnssMeasurements(event: GnssMeasurementsEvent) {
     val clock = event.clock
     val measurements = event.measurements
@@ -36,10 +34,8 @@ internal fun GnssSatelliteMonitor.processGnssMeasurements(event: GnssMeasurement
         val state = m.state
         if (state and GnssMeasurement.STATE_CODE_LOCK != 0) hasPseudorange = true
         if (state and GnssMeasurement.STATE_TOW_DECODED != 0) hasDoppler = true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (m.accumulatedDeltaRangeState and GnssMeasurement.ADR_STATE_VALID != 0) {
-                hasCarrierPhase = true
-            }
+        if (m.accumulatedDeltaRangeState and GnssMeasurement.ADR_STATE_VALID != 0) {
+            hasCarrierPhase = true
         }
         multipathIndicators.add(m.multipathIndicator)
     }
@@ -221,18 +217,16 @@ internal fun GnssSatelliteMonitor.processGnssMeasurements(event: GnssMeasurement
  * Read the receiver AGC level from a measurements event: the per-band list on API 33+
  * (reported even when no satellite is tracked), else the per-measurement value (API 26+).
  */
-@RequiresApi(Build.VERSION_CODES.N)
 @Suppress("DEPRECATION")
+@android.annotation.SuppressLint("VisibleForTests") // split file of the same class
 private fun GnssSatelliteMonitor.recordAgcFromEvent(event: GnssMeasurementsEvent) {
     val levels: List<Double> = try {
         val perBand = if (Build.VERSION.SDK_INT >= 33) {
             event.gnssAutomaticGainControls.map { it.levelDb }
         } else emptyList()
         perBand.ifEmpty {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                event.measurements.filter { it.hasAutomaticGainControlLevelDb() }
-                    .map { it.automaticGainControlLevelDb }
-            } else emptyList()
+            event.measurements.filter { it.hasAutomaticGainControlLevelDb() }
+                .map { it.automaticGainControlLevelDb }
         }
     } catch (e: Exception) {
         Log.d(TAG, "AGC unavailable: ${e.message}")

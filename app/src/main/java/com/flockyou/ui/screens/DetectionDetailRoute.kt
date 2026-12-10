@@ -212,6 +212,9 @@ private fun DetectionDetailFound(
         onToggleOwnDevice = ownDeviceAction?.onToggle,
         onLocate = locateTarget?.let { target -> { onNavigate(Route.trackerLocate(target)) } },
         onAnalyze = if (state.aiAvailable) ({ aiResult.request(detection) }) else null,
+        onOpenDroneMap = if (com.flockyou.config.OemFeatureFlags.MAP_ENABLED &&
+            com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(detection.detectionMethod)
+        ) ({ onNavigate(Route.Map) }) else null,
         onPrioritize = {
             viewModel.prioritizeEnrichment(detection)
             showMessage("Queued for enrichment")

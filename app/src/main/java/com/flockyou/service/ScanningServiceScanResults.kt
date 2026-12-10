@@ -310,7 +310,15 @@ internal suspend fun ScanningService.processWifiScanResults() {
     // WiFi switched off: ignore a scan that was already in flight
     if (!ScanningServiceState.currentSettings.value.enableWifi) return
 
-    val results = wifiManager.scanResults
+    processWifiResults(wifiManager.scanResults)
+}
+
+/**
+ * One batch of access points through every WiFi consumer. Platform scans arrive from
+ * [processWifiScanResults]; monitor-mode capture (WifiMonitorSubsystem.kt) calls this directly.
+ */
+@SuppressLint("MissingPermission")
+internal suspend fun ScanningService.processWifiResults(results: List<android.net.wifi.ScanResult>) {
     Log.d(TAG, "Processing ${results.size} WiFi scan results")
     // Scan capture: record the scan when recording; ignore live scans during a replay
     com.flockyou.capture.CaptureTaps.recorder?.let { recorder -> captureWifiScan(recorder, results) }
