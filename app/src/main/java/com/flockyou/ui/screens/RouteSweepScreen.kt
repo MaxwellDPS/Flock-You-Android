@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.model.Detection
 import com.flockyou.export.LocationPrecision
 import com.flockyou.export.sweep.FollowerFinding
@@ -59,7 +60,7 @@ fun RouteSweepScreen(
     onNavigateToEvidenceBundle: () -> Unit
 ) {
     val context = LocalContext.current
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showDatePicker by remember { mutableStateOf(false) }
     // Survives the trip to the system file picker (the activity may be recreated meanwhile).
@@ -211,7 +212,7 @@ fun RouteSweepScreen(
                     item {
                         SectionHeader(title = "Top threats")
                     }
-                    items(report.topThreats, key = { it.id }) { ThreatRow(it) }
+                    items(report.topThreats, key = { it.id }, contentType = { "threat" }) { ThreatRow(it) }
                 }
             }
 

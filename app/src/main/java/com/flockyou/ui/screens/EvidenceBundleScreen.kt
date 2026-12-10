@@ -26,6 +26,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.export.LocationPrecision
@@ -58,7 +59,7 @@ fun EvidenceBundleScreen(
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var tab by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -329,7 +330,7 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
                 )
             }
         }
-        items(uiState.candidates, key = { it.id }) { detection ->
+        items(uiState.candidates, key = { it.id }, contentType = { "candidate" }) { detection ->
             SelectableDetectionRow(detection, detection.id in uiState.selectedIds) { viewModel.toggle(detection.id) }
         }
     }

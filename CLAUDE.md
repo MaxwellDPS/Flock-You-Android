@@ -216,6 +216,11 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `ui/screens/RuleSettingsScreen.kt` | 724 | Automation rule settings |
 | `ui/screens/NotificationSettingsScreen.kt` | 722 | Notification settings per threat level and protocol |
 | `ui/screens/DetectionPatternsScreen.kt` | ~500 | Detection pattern browser and search |
+| `ui/screens/MainScreenHomeTab.kt` | ~160 | Home tab: status hero, sensor tiles / modules grid; collects only its feature slices |
+| `ui/screens/MainScreenHistoryTab.kt` | ~710 | History tab: detection list (stable keys + contentType), one shared OUI lookup ViewModel |
+| `ui/screens/MainScreenTabRoutes.kt` | ~300 | Small tab routes (cellular, Flipper, ...) that each collect only their slice, so the scaffold never collects `MainUiState` |
+| `ui/screens/MapMarkerClustering.kt` | ~140 | Pure-Kotlin grid clustering of map markers; runs on `Dispatchers.Default` and in unit tests |
+| `ui/screens/MapMarkerLayer.kt` | ~710 | MapView side of the map: marker layer diffed in place, GPS accuracy circle, view fitting, tile source, marker sheet |
 
 ### UI ViewModels
 
@@ -223,9 +228,13 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 |------|------:|-------------|
 | `ui/screens/MainViewModel.kt` | 933 | Core ViewModel: state management, service connection, detection flow observation |
 | `ui/screens/MainViewModelFilters.kt` | ~400 | Filter/sort extension functions on MainViewModel |
-| `ui/screens/MainViewModelSettings.kt` | ~350 | Settings mutation extension functions on MainViewModel |
+| `ui/screens/MainViewModelSettings.kt` | ~30 | Pointer only: settings state and mutations moved to `SettingsViewModel.kt` |
 | `ui/screens/MainViewModelFlipper.kt` | ~400 | Flipper Zero connection extension functions on MainViewModel |
 | `ui/screens/MainViewModelDebug.kt` | 731 | AI analysis and debug extension functions on MainViewModel |
+| `ui/screens/MainFeatureState.kt` | ~270 | Feature-slice state classes of `MainUiState` (scan status, home counts, detection list, cellular, GNSS, Flipper, service health, ...) |
+| `ui/screens/MainFeatureFlows.kt` | ~480 | Builds the feature slices off the main thread; history filter/sort/grouping happens here, never in composition |
+| `ui/screens/DetectionListArrangement.kt` | ~50 | Pure grouping of the history list into sticky-header time groups |
+| `ui/screens/SettingsViewModel.kt` | ~420 | Settings screen state and mutations: presets, patterns, OUI updates, Tor/Orbot, broadcasts, privacy, advanced mode |
 
 ### UI Components
 
@@ -236,6 +245,9 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `ui/components/StatusComponents.kt` | ~400 | Scanning status indicators: radar animation, scan progress, connection status |
 | `ui/components/CommonComponents.kt` | ~350 | Shared composables: empty state, settings rows, section headers, info chips |
 | `ui/components/ThemeExtensions.kt` | ~300 | Theme extension functions: ThreatLevel.toColor(), DeviceType.toIcon(), protocol colors |
+| `ui/components/AdvancedMode.kt` | ~40 | `LocalAdvancedMode` CompositionLocal and its provider, fed by `DetectionSettingsRepository.advancedMode` |
+| `ui/components/Motion.kt` | ~115 | `rememberPulse` / `rememberSweepDegrees`: gated, reduced-motion-aware loop animations read only in draw/layer lambdas |
+| `ui/components/UiTimeFormat.kt` | ~30 | Cached thread-safe date/time formatters for UI text (no `SimpleDateFormat` in composition) |
 
 ### Other
 
@@ -587,7 +599,7 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 **Changing ViewModel logic?**
 - Core state/lifecycle: `ui/screens/MainViewModel.kt`
 - Filter/sort logic: `ui/screens/MainViewModelFilters.kt`
-- Settings mutations: `ui/screens/MainViewModelSettings.kt`
+- Settings mutations: `ui/screens/SettingsViewModel.kt`
 - Flipper connection: `ui/screens/MainViewModelFlipper.kt`
 - AI analysis/debug: `ui/screens/MainViewModelDebug.kt`
 
@@ -622,6 +634,7 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 - **Database migrations**: Room DB is SQLCipher-encrypted. Schema changes require proper migration handling.
 - **ThreatLevel comparisons**: the enum is declared `CRITICAL, HIGH, MEDIUM, LOW, INFO`, so `ordinal` and `compareTo` run backwards. Always compare and sort with `ThreatLevel.severity` (INFO = 0 … CRITICAL = 4), e.g. `a.severity >= ThreatLevel.HIGH.severity`, `sortedByDescending { it.threatLevel.severity }`.
 - **DataStore is multi-process**: the UI and the `:scanning` service are separate processes. Declare every preferences store with `by multiProcessPreferencesDataStore(name = "...")` (`data/MultiProcessDataStore.kt`), never the stock `preferencesDataStore`; a single-process store caches per process and the other process never sees the change.
+- **UI performance rules**: use `collectAsStateWithLifecycle` only (never `collectAsState`). Screens collect only their feature slice (`MainViewModel.scanStatusState`, `detectionListState`, `cellularState`, ...), not the whole `uiState`. No filtering or sorting in composition: do it in the ViewModel on `Dispatchers.Default` (`MainFeatureFlows.kt`). Every lazy list item gets a stable `key` and a `contentType`; no `hiltViewModel()` inside a lazy item. Infinite animations run only while active (`rememberPulse` / `rememberSweepDegrees` in `ui/components/Motion.kt`) and are read only in `graphicsLayer {}` / `drawBehind {}`. Sliders keep local state and persist in `onValueChangeFinished`. There is a single Advanced mode setting: read it with `LocalAdvancedMode.current` in composables, stored as `DetectionSettingsRepository.advancedMode`.
 - **Registry values**: take OUIs from the bundled IEEE list (`assets/oui.csv`) and Bluetooth company IDs / member UUIDs from the Bluetooth SIG assigned numbers, and cite the source in a comment. Do not write them from memory.
 - **Android scan throttling**: BLE (duty cycling on Android 8+) and WiFi (4 scans per 2 minutes on Android 9+) are throttled on sideload; system/OEM modes bypass these limits.
 - **A missing signal reading is unknown, never a value**: rssi 0 or outside -120..-10 is stored as 0 with `SignalStrength.UNKNOWN`. Check `isMeasuredRssi` (`data/model/MeasuredRssi.kt`; WiFi path: `WifiRssi` in `service/RogueWifiSignal.kt`) before any signal maths or "close by" rule. In the UI use `Detection.signalReading()` / `measuredDbm()` (`ui/components/SignalReading.kt`); never print the stored `signalStrength` next to a live rssi.

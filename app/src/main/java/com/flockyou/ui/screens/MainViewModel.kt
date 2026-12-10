@@ -5,24 +5,13 @@ import android.content.Intent
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.work.WorkManager
-import com.flockyou.data.BroadcastSettings
-import com.flockyou.data.BroadcastSettingsRepository
 import com.flockyou.data.DetectionSettingsRepository
 import com.flockyou.data.FlipperUiSettings
 import com.flockyou.data.FlipperUiSettingsRepository
-import com.flockyou.data.NetworkSettings
-import com.flockyou.data.NetworkSettingsRepository
-import com.flockyou.data.OuiSettings
-import com.flockyou.data.OuiSettingsRepository
-import com.flockyou.data.PrivacySettings
 import com.flockyou.data.PrivacySettingsRepository
 import com.flockyou.data.model.*
 import com.flockyou.data.repository.EphemeralDetectionRepository
 import com.flockyou.data.repository.DetectionRepository
-import com.flockyou.network.OrbotHelper
-import com.flockyou.network.TorAwareHttpClient
-import com.flockyou.network.TorConnectionStatus
 import com.flockyou.scanner.flipper.FlipperClient
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.flipper.FlipperOnboardingRepository
@@ -190,13 +179,8 @@ class MainViewModel @Inject constructor(
     internal val repository: DetectionRepository,
     internal val ephemeralRepository: EphemeralDetectionRepository,
     internal val settingsRepository: DetectionSettingsRepository,
-    internal val ouiSettingsRepository: OuiSettingsRepository,
-    internal val networkSettingsRepository: NetworkSettingsRepository,
-    internal val broadcastSettingsRepository: BroadcastSettingsRepository,
+    // Ephemeral mode decides which store the list and edits use
     internal val privacySettingsRepository: PrivacySettingsRepository,
-    internal val orbotHelper: OrbotHelper,
-    internal val torAwareHttpClient: TorAwareHttpClient,
-    internal val workManager: WorkManager,
     internal val detectionAnalyzer: com.flockyou.ai.DetectionAnalyzer,
     internal val crossDomainAnalyzer: com.flockyou.ai.correlation.CrossDomainAnalyzer,
     internal val serviceConnection: ScanningServiceConnection,  // Injected singleton
@@ -226,6 +210,42 @@ class MainViewModel @Inject constructor(
     internal val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
+    // Feature slices of uiState (MainFeatureFlows.kt / MainFeatureState.kt): screens collect only
+    // the slice they show; filtering, sorting and grouping run on Dispatchers.Default.
+    internal val featureFlows = MainFeatureFlows(viewModelScope, _uiState, ownDeviceKeys, { d, keys -> isOwnDevice(d, keys) })
+    val scanStatusState: StateFlow<ScanStatusUiState> get() = featureFlows.scanStatus
+    val homeModuleCounts: StateFlow<HomeModuleCounts> get() = featureFlows.homeModuleCounts
+    val topBarState: StateFlow<TopBarUiState> get() = featureFlows.topBar
+    val detectionFilterState: StateFlow<DetectionFilterUiState> get() = featureFlows.detectionFilter
+    val detectionListState: StateFlow<DetectionListUiState> get() = featureFlows.detectionList
+    val selectionState: StateFlow<DetectionSelectionUiState> get() = featureFlows.selection
+    val aiAnalysisState: StateFlow<AiAnalysisUiState> get() = featureFlows.aiAnalysis
+    val cellularState: StateFlow<CellularUiState> get() = featureFlows.cellular
+    val satelliteState: StateFlow<SatelliteUiState> get() = featureFlows.satellite
+    val gnssState: StateFlow<GnssUiState> get() = featureFlows.gnss
+    val wifiSecurityState: StateFlow<WifiSecurityUiState> get() = featureFlows.wifiSecurity
+    val rfState: StateFlow<RfUiState> get() = featureFlows.rf
+    val ultrasonicState: StateFlow<UltrasonicUiState> get() = featureFlows.ultrasonic
+    val nearbyState: StateFlow<NearbyUiState> get() = featureFlows.nearby
+    val serviceHealthState: StateFlow<ServiceHealthUiState> get() = featureFlows.serviceHealth
+    val flipperState: StateFlow<FlipperUiState> get() = featureFlows.flipper
+
+    /** The app-wide advanced mode switch, for composables that only need the mode. */
+    val advancedMode: StateFlow<Boolean> = settingsRepository.settings
+        .map { it.advancedMode }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    /** Put the history list back in sorted order (see StableListOrder.kt). */
+    fun requestListReorder() = featureFlows.requestReorder()
+
+    /** The live version of one detection, for the detail sheet. */
+    fun observeDetection(id: String): Flow<Detection?> = featureFlows.observeDetection(id)
+
+    // True while a pull-to-refresh is running (see requestRefresh)
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
     // Privilege mode for feasibility-aware UI
     val privilegeMode: com.flockyou.privilege.PrivilegeMode =
         com.flockyou.privilege.PrivilegeModeDetector.detect(application)
@@ -233,48 +253,8 @@ class MainViewModel @Inject constructor(
     // Expose the service connection bound state for debugging
     val serviceConnectionBound: StateFlow<Boolean> = serviceConnection.isBound
 
-    // OUI Settings
-    val ouiSettings: StateFlow<OuiSettings> = ouiSettingsRepository.settings
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = OuiSettings()
-        )
-
-    internal val _isOuiUpdating = MutableStateFlow(false)
-    val isOuiUpdating: StateFlow<Boolean> = _isOuiUpdating.asStateFlow()
-
-    // Network Settings
-    val networkSettings: StateFlow<NetworkSettings> = networkSettingsRepository.settings
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = NetworkSettings()
-        )
-
-    // Broadcast Settings
-    val broadcastSettings: StateFlow<BroadcastSettings> = broadcastSettingsRepository.settings
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = BroadcastSettings()
-        )
-
-    // Privacy Settings
-    val privacySettings: StateFlow<PrivacySettings> = privacySettingsRepository.settings
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = PrivacySettings()
-        )
-
-    // Detection Settings (patterns, thresholds, presets)
-    val detectionSettings: StateFlow<com.flockyou.data.DetectionSettings> = settingsRepository.settings
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = com.flockyou.data.DetectionSettings()
-        )
+    // OUI, network (Tor), broadcast, privacy and detection-settings state lives in
+    // SettingsViewModel; this ViewModel only reads advancedMode and the ephemeral flag.
 
     // Flipper UI Settings
     val flipperUiSettings: StateFlow<FlipperUiSettings> = flipperUiSettingsRepository.settings
@@ -315,18 +295,6 @@ class MainViewModel @Inject constructor(
     // Flipper Setup Wizard state
     internal val _showFlipperSetupWizard = MutableStateFlow(false)
     val showFlipperSetupWizard: StateFlow<Boolean> = _showFlipperSetupWizard.asStateFlow()
-
-    private val _isOrbotInstalled = MutableStateFlow(false)
-    val isOrbotInstalled: StateFlow<Boolean> = _isOrbotInstalled.asStateFlow()
-
-    private val _isOrbotRunning = MutableStateFlow(false)
-    val isOrbotRunning: StateFlow<Boolean> = _isOrbotRunning.asStateFlow()
-
-    internal val _torConnectionStatus = MutableStateFlow<TorConnectionStatus?>(null)
-    val torConnectionStatus: StateFlow<TorConnectionStatus?> = _torConnectionStatus.asStateFlow()
-
-    internal val _isTorTesting = MutableStateFlow(false)
-    val isTorTesting: StateFlow<Boolean> = _isTorTesting.asStateFlow()
 
     // Related detections for the currently selected detection
     private val _relatedDetections = MutableStateFlow<List<Detection>>(emptyList())
@@ -629,9 +597,10 @@ class MainViewModel @Inject constructor(
                 .flatMapLatest { ephemeral ->
                     ephemeralModeActive = ephemeral
                     if (ephemeral) {
+                        // O(n) count: run it on Default, not in the Main collector
                         serviceConnection.ephemeralDetections.map { detections ->
                             Triple(detections, detections.size, countHighThreat(detections))
-                        }
+                        }.flowOn(Dispatchers.Default)
                     } else {
                         combine(
                             repository.allDetections,
@@ -682,41 +651,22 @@ class MainViewModel @Inject constructor(
                 }
         }
 
-        // Check Orbot status periodically
+        // Observe advanced mode setting (only re-copy the state when the flag itself changes)
         viewModelScope.launch {
-            while (true) {
-                try {
-                    _isOrbotInstalled.value = orbotHelper.isOrbotInstalled()
-                    if (_isOrbotInstalled.value) {
-                        // Read from the repository: networkSettings is a WhileSubscribed StateFlow
-                        // and only holds defaults unless a settings screen is collecting it.
-                        val settings = networkSettingsRepository.settings.first()
-                        _isOrbotRunning.value = orbotHelper.isOrbotRunning(
-                            settings.torProxyHost,
-                            settings.torProxyPort
-                        )
-                    } else {
-                        _isOrbotRunning.value = false
-                    }
-                } catch (e: Exception) {
-                    Log.e("MainViewModel", "Error checking Orbot status", e)
+            settingsRepository.settings
+                .map { it.advancedMode }
+                .distinctUntilChanged()
+                .collect { advanced ->
+                    _uiState.update { it.copy(advancedMode = advanced) }
                 }
-                delay(5000) // Check every 5 seconds
-            }
-        }
-
-        // Observe advanced mode setting
-        viewModelScope.launch {
-            settingsRepository.settings.collect { settings ->
-                _uiState.update { it.copy(advancedMode = settings.advancedMode) }
-            }
         }
 
         // Sync ephemeral mode to FlipperScannerManager when privacy settings change
         viewModelScope.launch {
-            privacySettingsRepository.settings.collect { settings ->
-                flipperScannerManager.setEphemeralMode(settings.ephemeralModeEnabled)
-            }
+            privacySettingsRepository.settings
+                .map { it.ephemeralModeEnabled }
+                .distinctUntilChanged()
+                .collect { ephemeral -> flipperScannerManager.setEphemeralMode(ephemeral) }
         }
 
         // Observe error log from service via IPC
@@ -943,7 +893,7 @@ class MainViewModel @Inject constructor(
     // --- Related detection count computation ---
 
     private fun countHighThreat(detections: List<Detection>): Int =
-        detections.count { it.threatLevel == ThreatLevel.CRITICAL || it.threatLevel == ThreatLevel.HIGH }
+        detections.count { it.threatLevel.severity >= ThreatLevel.HIGH.severity }
 
     /**
      * For each detection, the number of other detections that share its MAC address or share its
@@ -1255,9 +1205,18 @@ class MainViewModel @Inject constructor(
      * This triggers the service to send all current state to the UI.
      */
     fun requestRefresh() {
+        // One refresh at a time: a pull made while one is running is ignored
+        if (!_isRefreshing.compareAndSet(expect = false, update = true)) return
+        val countBefore = _uiState.value.totalCount
         serviceConnection.requestState()
         viewModelScope.launch {
-            refreshDetections()
+            try {
+                refreshDetections()
+                requestListReorder()
+            } finally {
+                _isRefreshing.value = false
+            }
+            _userMessages.tryEmit(refreshResultMessage(_uiState.value.totalCount - countBefore))
         }
     }
 
@@ -1272,12 +1231,13 @@ class MainViewModel @Inject constructor(
         try {
             val detections = repository.getAllDetectionsSnapshot()
             val totalCount = repository.getTotalDetectionCount()
+            val highThreatCount = withContext(Dispatchers.Default) { countHighThreat(detections) }
             if (ephemeralModeActive) return
             _uiState.update {
                 it.copy(
                     detections = detections,
                     totalCount = totalCount,
-                    highThreatCount = countHighThreat(detections)
+                    highThreatCount = highThreatCount
                 )
             }
         } catch (e: Exception) {

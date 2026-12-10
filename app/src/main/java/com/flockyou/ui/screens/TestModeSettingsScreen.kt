@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.testmode.TestModeConfig
 import com.flockyou.testmode.TestModeStatus
@@ -30,8 +31,8 @@ fun TestModeSettingsScreen(
     viewModel: TestModeSettingsViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit
 ) {
-    val config by viewModel.config.collectAsState()
-    val status by viewModel.status.collectAsState()
+    val config by viewModel.config.collectAsStateWithLifecycle()
+    val status by viewModel.status.collectAsStateWithLifecycle()
     val scenarios = viewModel.scenarios
 
     Scaffold(
@@ -107,7 +108,11 @@ fun TestModeSettingsScreen(
             }
 
             // All scenarios
-            items(scenarios) { scenario ->
+            items(
+                items = scenarios,
+                key = { scenario -> "scenario_${scenario.id}" },
+                contentType = { "scenario" }
+            ) { scenario ->
                 ScenarioCard(
                     scenario = scenario,
                     isActive = status.activeScenarioId == scenario.id,
@@ -285,21 +290,26 @@ private fun TestModeAdvancedSettings(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Emission interval slider
+            // Emission interval slider. Local thumb state; the config is written once
+            // when the drag ends. Keyed by the persisted value so outside changes resync it.
+            var localEmissionIntervalMs by remember(config.dataEmissionIntervalMs) {
+                mutableFloatStateOf(config.dataEmissionIntervalMs.toFloat())
+            }
             Column {
                 Text(
                     "Data Emission Interval",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(
-                    "${config.dataEmissionIntervalMs / 1000} seconds",
+                    "${localEmissionIntervalMs.toLong() / 1000} seconds",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Slider(
-                    value = config.dataEmissionIntervalMs.toFloat(),
-                    onValueChange = {
-                        onConfigChange(config.copy(dataEmissionIntervalMs = it.toLong()))
+                    value = localEmissionIntervalMs,
+                    onValueChange = { localEmissionIntervalMs = it },
+                    onValueChangeFinished = {
+                        onConfigChange(config.copy(dataEmissionIntervalMs = localEmissionIntervalMs.toLong()))
                     },
                     valueRange = 1000f..10000f,
                     steps = 8

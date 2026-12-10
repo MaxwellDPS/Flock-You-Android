@@ -34,6 +34,7 @@ import com.flockyou.monitoring.SatelliteDetectionHeuristics
 import com.flockyou.monitoring.SatelliteMonitor
 import com.flockyou.monitoring.SatelliteMonitor.*
 import kotlinx.coroutines.launch
+import com.flockyou.ui.components.UiTimeFormat
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -389,8 +390,7 @@ internal fun GnssSatelliteCard(satellite: SatelliteInfo) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun GnssAnomalyCard(
-    anomaly: GnssAnomaly,
-    dateFormat: SimpleDateFormat
+    anomaly: GnssAnomaly
 ) {
     val severityColor = com.flockyou.ui.theme.FlockTheme.colors.threat(anomaly.severity).accent
 
@@ -425,7 +425,7 @@ internal fun GnssAnomalyCard(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = dateFormat.format(Date(anomaly.timestamp)),
+                            text = UiTimeFormat.format(anomaly.timestamp, "HH:mm:ss"),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -602,8 +602,7 @@ internal fun GnssMeasurementsCard(measurements: GnssMeasurementData) {
 
 @Composable
 internal fun GnssEventCard(
-    event: GnssEvent,
-    dateFormat: SimpleDateFormat
+    event: GnssEvent
 ) {
     val eventColor = if (event.isAnomaly) {
         FlockTheme.colors.threat(event.threatLevel).accent
@@ -639,7 +638,7 @@ internal fun GnssEventCard(
             )
         }
         Text(
-            text = dateFormat.format(Date(event.timestamp)),
+            text = UiTimeFormat.format(event.timestamp, "HH:mm:ss"),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

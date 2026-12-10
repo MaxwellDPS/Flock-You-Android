@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -32,8 +31,45 @@ import com.flockyou.service.CellularMonitor
 import com.flockyou.service.UltrasonicDetector
 import com.flockyou.service.UltrasonicDetector.*
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
+import com.flockyou.ui.components.UiTimeFormat
 import java.util.*
+
+/** One lazy-list row with a key that is unique within its list. */
+@Immutable
+internal data class KeyedRow<T>(val key: String, val item: T)
+
+/**
+ * Pairs every item with a unique LazyColumn key. Items whose [baseKey] repeats get a `#n`
+ * suffix (in list order) instead of being dropped, so nothing is filtered and no duplicate
+ * key can crash the list. Call inside `remember(list)`, not on every recomposition.
+ */
+internal fun <T> withUniqueKeys(items: List<T>, baseKey: (T) -> String): List<KeyedRow<T>> {
+    val seen = HashMap<String, Int>(items.size)
+    return items.map { item ->
+        val base = baseKey(item)
+        val n = seen[base] ?: 0
+        seen[base] = n + 1
+        KeyedRow(if (n == 0) base else "$base#$n", item)
+    }
+}
+
+/**
+ * Seen BLE / WiFi devices newest-first by first sighting (then address), uniquely keyed.
+ * A device that just came into range lands at the top, while rows do not reshuffle on
+ * RSSI or last-seen ticks (firstSeen never changes for a given device).
+ */
+internal fun stableDeviceRows(
+    devices: List<com.flockyou.service.SeenDevice>
+): List<KeyedRow<com.flockyou.service.SeenDevice>> =
+    withUniqueKeys(
+        devices.sortedWith(
+            compareByDescending<com.flockyou.service.SeenDevice> { it.firstSeen }
+                .thenBy { it.id }
+        )
+    ) { it.id }
+
+/** HH:mm:ss for the Nearby screen, via the cached thread-safe [UiTimeFormat]. */
+internal fun nearbyTime(epochMillis: Long): String = UiTimeFormat.format(epochMillis, "HH:mm:ss")
 
 @Composable
 fun StatBox(
@@ -61,15 +97,17 @@ fun StatBox(
 fun SeenDeviceCard(
     device: com.flockyou.service.SeenDevice,
     isBle: Boolean,
+    // Expanded state is hoisted to the list (a map keyed by the stable row key)
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
     // Open "Locate tracker" for this device; null when it does not advertise like a tracker
     onLocate: (() -> Unit)? = null
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-    var expanded by remember { mutableStateOf(false) }
-    
+    val signalColor = rssiToColor(device.rssi)
+
     Card(
         modifier = Modifier.fillMaxWidth(),
-        onClick = { expanded = !expanded }
+        onClick = onToggleExpanded
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(
@@ -85,7 +123,7 @@ fun SeenDeviceCard(
                     Icon(
                         imageVector = if (isBle) Icons.Default.Bluetooth else Icons.Default.Wifi,
                         contentDescription = null,
-                        tint = rssiToColor(device.rssi),
+                        tint = signalColor,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -124,10 +162,10 @@ fun SeenDeviceCard(
                         text = "${device.rssi} dBm",
                         style = MaterialTheme.typography.labelMedium,
                         fontFamily = FontFamily.Monospace,
-                        color = rssiToColor(device.rssi)
+                        color = signalColor
                     )
                     Text(
-                        text = dateFormat.format(Date(device.lastSeen)),
+                        text = nearbyTime(device.lastSeen),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -160,8 +198,8 @@ fun SeenDeviceCard(
                     Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
                     Spacer(modifier = Modifier.height(12.dp))
                     
-                    DetailRow("First Seen", dateFormat.format(Date(device.firstSeen)))
-                    DetailRow("Last Seen", dateFormat.format(Date(device.lastSeen)))
+                    DetailRow("First Seen", nearbyTime(device.firstSeen))
+                    DetailRow("Last Seen", nearbyTime(device.lastSeen))
                     DetailRow("Times Seen", device.seenCount.toString())
                     DetailRow("Signal", "${device.rssi} dBm (${rssiToDescription(device.rssi)})")
                     device.manufacturer?.let { DetailRow("Manufacturer", it) }
@@ -219,13 +257,16 @@ private fun DetailRow(label: String, value: String) {
     }
 }
 
+@Composable
+@ReadOnlyComposable
 private fun rssiToColor(rssi: Int): Color {
+    val colors = FlockTheme.colors
     return when {
-        rssi >= -50 -> Color(0xFF4CAF50)  // Excellent - Green
-        rssi >= -60 -> Color(0xFF8BC34A)  // Good - Light Green
-        rssi >= -70 -> Color(0xFFFFC107)  // Medium - Yellow
-        rssi >= -80 -> Color(0xFFFF9800)  // Weak - Orange
-        else -> Color(0xFFF44336)          // Very Weak - Red
+        rssi >= -50 -> colors.signalExcellent
+        rssi >= -60 -> colors.signalGood
+        rssi >= -70 -> colors.signalMedium
+        rssi >= -80 -> colors.signalWeak
+        else -> colors.signalVeryWeak
     }
 }
 

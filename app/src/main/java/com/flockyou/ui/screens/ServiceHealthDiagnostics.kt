@@ -21,9 +21,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.flockyou.monitoring.ScannerThreadingMonitor
 import com.flockyou.service.DetectorHealthStatus
-import java.text.SimpleDateFormat
-import java.util.*
+import com.flockyou.service.ScanError
+import com.flockyou.ui.components.UiTimeFormat
 
 // ============================================================================
 // DIAGNOSTICS TAB (merged Threading + Errors)
@@ -32,13 +33,22 @@ import java.util.*
 @Composable
 internal fun DiagnosticsContent(
     detectorHealth: Map<String, DetectorHealthStatus>,
-    recentErrors: List<com.flockyou.service.ScanError>,
-    uiState: MainUiState,
+    recentErrors: List<ScanError>,
+    threadingSystemState: ScannerThreadingMonitor.SystemThreadingState?,
+    threadingScannerStates: Map<String, ScannerThreadingMonitor.ScannerThreadState>,
+    threadingAlerts: List<ScannerThreadingMonitor.ThreadingAlert>,
     onNavigateToDetector: (String) -> Unit
 ) {
-    val detectorErrors = detectorHealth.values
-        .filter { it.lastError != null }
-        .sortedByDescending { it.lastErrorTime }
+    // Detector id -> health for detectors with an error, newest first. Filtered/sorted only when
+    // the health map changes, not on every recomposition.
+    val detectorErrors = remember(detectorHealth) {
+        detectorHealth.entries
+            .filter { it.value.lastError != null }
+            .sortedByDescending { it.value.lastErrorTime }
+            .map { it.key to it.value }
+    }
+    // Stable, unique keys for service errors (identical entries get an occurrence suffix).
+    val keyedErrors = remember(recentErrors) { keyServiceErrors(recentErrors) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -46,7 +56,7 @@ internal fun DiagnosticsContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // ERRORS SECTION (prioritized first)
-        item {
+        item(key = "errors_header", contentType = "section_header") {
             Text(
                 text = "Errors",
                 style = MaterialTheme.typography.titleMedium,
@@ -56,7 +66,7 @@ internal fun DiagnosticsContent(
 
         // Detector errors
         if (detectorErrors.isNotEmpty()) {
-            item {
+            item(key = "detector_errors_header", contentType = "sub_header") {
                 Text(
                     text = "Detector Errors",
                     style = MaterialTheme.typography.labelLarge,
@@ -65,24 +75,24 @@ internal fun DiagnosticsContent(
                 )
             }
 
-            items(detectorErrors) { health ->
+            items(
+                items = detectorErrors,
+                key = { (detectorId, _) -> "detector_error:$detectorId" },
+                contentType = { "error_card" }
+            ) { (detectorId, health) ->
                 ErrorCard(
                     source = health.name,
                     message = health.lastError ?: "",
                     timestamp = health.lastErrorTime,
                     isRecoverable = health.consecutiveFailures < 5,
-                    onNavigateToSource = {
-                        // Find detector ID from name
-                        val detectorId = detectorHealth.entries.find { it.value.name == health.name }?.key
-                        detectorId?.let { onNavigateToDetector(it) }
-                    }
+                    onNavigateToSource = { onNavigateToDetector(detectorId) }
                 )
             }
         }
 
         // Recent service errors
         if (recentErrors.isNotEmpty()) {
-            item {
+            item(key = "service_errors_header", contentType = "sub_header") {
                 Text(
                     text = "Service Errors",
                     style = MaterialTheme.typography.labelLarge,
@@ -91,7 +101,11 @@ internal fun DiagnosticsContent(
                 )
             }
 
-            items(recentErrors) { error ->
+            items(
+                items = keyedErrors,
+                key = { it.first },
+                contentType = { "error_card" }
+            ) { (_, error) ->
                 ErrorCard(
                     source = error.subsystem,
                     message = error.message,
@@ -104,7 +118,7 @@ internal fun DiagnosticsContent(
 
         // Empty state for errors
         if (detectorErrors.isEmpty() && recentErrors.isEmpty()) {
-            item {
+            item(key = "no_errors", contentType = "empty") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(
@@ -141,19 +155,34 @@ internal fun DiagnosticsContent(
         }
 
         // THREADING SECTION (collapsible)
-        item {
+        item(key = "threading_spacer", contentType = "spacer") {
             Spacer(modifier = Modifier.height(8.dp))
         }
 
-        item {
+        item(key = "threading_monitor", contentType = "collapsible") {
             CollapsibleSection(
                 title = "Threading Monitor",
                 icon = Icons.Default.Memory,
                 initiallyExpanded = false
             ) {
-                ThreadingContent(uiState = uiState)
+                ThreadingContent(
+                    systemState = threadingSystemState,
+                    scannerStates = threadingScannerStates,
+                    alerts = threadingAlerts
+                )
             }
         }
+    }
+}
+
+/** Pairs each service error with a unique, content-derived lazy-list key. */
+private fun keyServiceErrors(errors: List<ScanError>): List<Pair<String, ScanError>> {
+    val seen = HashMap<String, Int>()
+    return errors.map { error ->
+        val base = "service_error:${error.timestamp}:${error.subsystem}:${error.code}:${error.message.hashCode()}"
+        val n = seen.getOrDefault(base, 0)
+        seen[base] = n + 1
+        (if (n == 0) base else "$base#$n") to error
     }
 }
 
@@ -161,10 +190,12 @@ internal fun DiagnosticsContent(
  * Threading Content - For collapsible section in diagnostics
  */
 @Composable
-private fun ThreadingContent(uiState: MainUiState) {
-    val systemState = uiState.threadingSystemState
-    val scannerStates = uiState.threadingScannerStates
-    val alerts = uiState.threadingAlerts
+private fun ThreadingContent(
+    systemState: ScannerThreadingMonitor.SystemThreadingState?,
+    scannerStates: Map<String, ScannerThreadingMonitor.ScannerThreadState>,
+    alerts: List<ScannerThreadingMonitor.ThreadingAlert>
+) {
+    val sortedScannerStates = remember(scannerStates) { scannerStates.entries.sortedBy { it.key } }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // System overview
@@ -192,7 +223,7 @@ private fun ThreadingContent(uiState: MainUiState) {
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            scannerStates.entries.sortedBy { it.key }.forEach { (scannerId, state) ->
+            sortedScannerStates.forEach { (scannerId, state) ->
                 ScannerThreadCard(scannerId = scannerId, state = state)
             }
         }
@@ -216,7 +247,6 @@ private fun ErrorCard(
     isRecoverable: Boolean,
     onNavigateToSource: (() -> Unit)?
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
 
     Card(
         modifier = Modifier
@@ -249,7 +279,7 @@ private fun ErrorCard(
                     )
                     timestamp?.let {
                         Text(
-                            text = dateFormat.format(Date(it)),
+                            text = UiTimeFormat.format(it, "HH:mm:ss"),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -403,7 +433,6 @@ private fun HealthScoreCard(healthScore: Float) {
 
 @Composable
 private fun ThreadingAlertCard(alert: com.flockyou.monitoring.ScannerThreadingMonitor.ThreadingAlert) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     val alertColor = when (alert.severity) {
         com.flockyou.monitoring.ScannerThreadingMonitor.AlertSeverity.ERROR -> MaterialTheme.colorScheme.error
         com.flockyou.monitoring.ScannerThreadingMonitor.AlertSeverity.WARNING -> FlockTheme.colors.statusDisabled
@@ -442,7 +471,7 @@ private fun ThreadingAlertCard(alert: com.flockyou.monitoring.ScannerThreadingMo
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = dateFormat.format(Date(alert.timestamp)),
+                        text = UiTimeFormat.format(alert.timestamp, "HH:mm:ss"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -462,7 +491,6 @@ private fun ScannerThreadCard(
     scannerId: String,
     state: com.flockyou.monitoring.ScannerThreadingMonitor.ScannerThreadState
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     val displayName = scannerId.replace("_", " ")
         .split(" ")
         .joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }

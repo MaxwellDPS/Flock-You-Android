@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.probes.*
 import com.flockyou.ui.components.SectionHeader
@@ -37,10 +38,10 @@ fun ActiveProbesScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val settings by viewModel.settings.collectAsState()
-    val flipperState by viewModel.flipperConnectionState.collectAsState()
-    val executionState by viewModel.probeExecutionState.collectAsState()
-    val showAuthDialog by viewModel.showAuthorizationDialog.collectAsState()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val flipperState by viewModel.flipperConnectionState.collectAsStateWithLifecycle()
+    val executionState by viewModel.probeExecutionState.collectAsStateWithLifecycle()
+    val showAuthDialog by viewModel.showAuthorizationDialog.collectAsStateWithLifecycle()
 
     // Toast messages
     LaunchedEffect(Unit) {
@@ -308,14 +309,16 @@ private fun MasterToggleCard(
                     )
                 }
                 if (authorizationTimestamp > 0) {
+                    val authDateFormat = remember {
+                        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                    }
                     Text(
-                        text = "Recorded: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(authorizationTimestamp))}",
+                        text = "Recorded: ${authDateFormat.format(java.util.Date(authorizationTimestamp))}",
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    val expiresText = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
-                        .format(java.util.Date(authorizationExpiresAt))
+                    val expiresText = authDateFormat.format(java.util.Date(authorizationExpiresAt))
                     Text(
                         text = if (authorizationExpired) "Expired: $expiresText" else "Expires: $expiresText",
                         style = MaterialTheme.typography.labelSmall,
@@ -671,38 +674,53 @@ private fun SafetyLimitsCard(
                 Column {
                     Spacer(modifier = Modifier.height(16.dp))
 
+                    // Local thumb state per slider; each limit is written once when its
+                    // drag ends. Keyed by the persisted value so outside changes resync it.
+                    var localLfMs by remember(settings.maxLfDurationMs) {
+                        mutableFloatStateOf(settings.maxLfDurationMs.toFloat())
+                    }
+                    var localIrMs by remember(settings.maxIrStrobeDurationMs) {
+                        mutableFloatStateOf(settings.maxIrStrobeDurationMs.toFloat())
+                    }
+                    var localReplayCount by remember(settings.maxReplayCount) {
+                        mutableFloatStateOf(settings.maxReplayCount.toFloat())
+                    }
+
                     // LF Duration
                     Text(
-                        text = "Max LF Duration: ${settings.maxLfDurationMs}ms",
+                        text = "Max LF Duration: ${localLfMs.toInt()}ms",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Slider(
-                        value = settings.maxLfDurationMs.toFloat(),
-                        onValueChange = { onUpdateLimits(it.toInt(), null, null) },
+                        value = localLfMs,
+                        onValueChange = { localLfMs = it },
+                        onValueChangeFinished = { onUpdateLimits(localLfMs.toInt(), null, null) },
                         valueRange = 100f..5000f,
                         steps = 48
                     )
 
                     // IR Duration
                     Text(
-                        text = "Max IR Strobe Duration: ${settings.maxIrStrobeDurationMs}ms",
+                        text = "Max IR Strobe Duration: ${localIrMs.toInt()}ms",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Slider(
-                        value = settings.maxIrStrobeDurationMs.toFloat(),
-                        onValueChange = { onUpdateLimits(null, it.toInt(), null) },
+                        value = localIrMs,
+                        onValueChange = { localIrMs = it },
+                        onValueChangeFinished = { onUpdateLimits(null, localIrMs.toInt(), null) },
                         valueRange = 100f..10000f,
                         steps = 98
                     )
 
                     // Replay Count
                     Text(
-                        text = "Max Replay Count: ${settings.maxReplayCount}",
+                        text = "Max Replay Count: ${localReplayCount.toInt()}",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Slider(
-                        value = settings.maxReplayCount.toFloat(),
-                        onValueChange = { onUpdateLimits(null, null, it.toInt()) },
+                        value = localReplayCount,
+                        onValueChange = { localReplayCount = it },
+                        onValueChangeFinished = { onUpdateLimits(null, null, localReplayCount.toInt()) },
                         valueRange = 1f..100f,
                         steps = 98
                     )

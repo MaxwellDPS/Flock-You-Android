@@ -18,10 +18,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.model.*
 import com.flockyou.ui.theme.*
-import java.text.SimpleDateFormat
 import java.util.*
 
 /**
@@ -52,12 +51,9 @@ fun SwipeableDetectionCard(
     isSelected: Boolean = false,
     selectionMode: Boolean = false,
     onToggleSelection: (() -> Unit)? = null,
-    onLongPress: (() -> Unit)? = null,
-    ouiLookupViewModel: OuiLookupViewModel = hiltViewModel()
+    onLongPress: (() -> Unit)? = null
 ) {
     val threatColor = detection.threatLevel.toColor()
-    val dateFormat = remember { SimpleDateFormat("MMM dd", Locale.getDefault()) }
-    val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
     // When the device was last seen: the same time the list is sorted and grouped by.
     // Not memoized, so it updates on recomposition.
@@ -89,18 +85,15 @@ fun SwipeableDetectionCard(
         }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                // Severity stripe
-                Box(
-                    modifier = Modifier
-                        .width(FlockTheme.sizes.severityStripe)
-                        .fillMaxHeight()
-                        .background(threatColor)
-                )
-
+            // Severity stripe: drawn behind the content in one measure pass (no intrinsic measurement).
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .severityStripe(threatColor, FlockTheme.sizes.severityStripe)
+            ) {
                 Column(
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .padding(12.dp)
                 ) {
                     // Compact header row
@@ -235,9 +228,7 @@ fun SwipeableDetectionCard(
                             ExpandedTechnicalDetails(
                                 detection = detection,
                                 signal = signal,
-                                now = now,
-                                timeFormat = timeFormat,
-                                dateFormat = dateFormat
+                                now = now
                             )
 
                             // Threat score breakdown
@@ -441,9 +432,7 @@ fun SwipeableDetectionCard(
 private fun ExpandedTechnicalDetails(
     detection: Detection,
     signal: SignalReading,
-    now: Long,
-    timeFormat: SimpleDateFormat,
-    dateFormat: SimpleDateFormat
+    now: Long
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -491,11 +480,11 @@ private fun ExpandedTechnicalDetails(
             }
 
             // Timestamps
-            val fullTimestamp = "${dateFormat.format(Date(detection.timestamp))} ${timeFormat.format(Date(detection.timestamp))}"
+            val fullTimestamp = UiTimeFormat.format(detection.timestamp, "MMM dd HH:mm")
             DetailRow(label = "First Seen", value = fullTimestamp)
 
             if (detection.lastSeenTimestamp > detection.timestamp) {
-                val lastSeenFull = "${dateFormat.format(Date(detection.lastSeenTimestamp))} ${timeFormat.format(Date(detection.lastSeenTimestamp))}"
+                val lastSeenFull = UiTimeFormat.format(detection.lastSeenTimestamp, "MMM dd HH:mm")
                 DetailRow(label = "Last Seen", value = lastSeenFull)
             }
 
@@ -572,7 +561,7 @@ fun EnrichmentStatusRowPublic(
     val isLlmEnriched = detection.llmAnalyzed
     // Pending only while nothing has analysed the detection; see EnrichmentStatus.
     val enrichmentState = com.flockyou.ai.EnrichmentStatus.stateOf(detection.analyzedAt, detection.llmAnalyzed)
-    val llmEngineActive by com.flockyou.ai.EnrichmentStatus.llmEngineActive.collectAsState()
+    val llmEngineActive by com.flockyou.ai.EnrichmentStatus.llmEngineActive.collectAsStateWithLifecycle()
     val canPrioritize = onPrioritizeEnrichment != null && com.flockyou.ai.EnrichmentStatus.canPrioritize(
         enrichmentState,
         llmEngineActive,

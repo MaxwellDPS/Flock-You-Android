@@ -33,7 +33,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +46,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.cameras.KnownCameraDatasetInfo
 import com.flockyou.data.cameras.KnownCameraFileStore
 import com.flockyou.data.cameras.KnownCameraSettings
@@ -69,9 +69,9 @@ fun KnownCamerasSettingsScreen(
     viewModel: KnownCamerasViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit
 ) {
-    val settings by viewModel.settings.collectAsState()
-    val info by viewModel.info.collectAsState()
-    val importState by viewModel.importState.collectAsState()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val info by viewModel.info.collectAsStateWithLifecycle()
+    val importState by viewModel.importState.collectAsStateWithLifecycle()
 
     // Saveable: the activity can be recreated while the system file picker is open
     var pendingMode by rememberSaveable { mutableStateOf(KnownCameraFileStore.ImportMode.REPLACE) }

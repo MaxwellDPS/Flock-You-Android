@@ -1,9 +1,6 @@
 package com.flockyou.ui.screens
 
 import androidx.compose.animation.*
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -37,6 +34,8 @@ import com.flockyou.scanner.flipper.FlipperConnectionPreference
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.flipper.FlipperOnboardingSettings
 import com.flockyou.scanner.flipper.FlipperSettings
+import com.flockyou.ui.components.rememberPulse
+import com.flockyou.ui.components.rememberReducedMotion
 import kotlinx.coroutines.delay
 
 @Composable
@@ -470,21 +469,13 @@ internal fun FlipperConnectionCardEnhanced(
     onDisconnect: () -> Unit,
     onCancelAutoReconnect: () -> Unit
 ) {
-    // Pulsing animation for reconnecting state
-    val pulseAlpha = if (autoReconnectState.isReconnecting) {
-        val infiniteTransition = rememberInfiniteTransition(label = "reconnect_pulse")
-        infiniteTransition.animateFloat(
-            initialValue = 0.3f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(800, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "pulse_alpha"
-        ).value
-    } else {
-        1f
-    }
+    // Pulsing animation for reconnecting state: runs only while reconnecting, read only in
+    // the icon's graphicsLayer so the card does not recompose per frame.
+    val reconnectPulse = rememberPulse(
+        active = autoReconnectState.isReconnecting,
+        periodMillis = 1600
+    )
+    val reducedMotion = rememberReducedMotion()
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -526,7 +517,7 @@ internal fun FlipperConnectionCardEnhanced(
                         },
                         contentDescription = null,
                         tint = when {
-                            autoReconnectState.isReconnecting -> MaterialTheme.colorScheme.tertiary.copy(alpha = pulseAlpha)
+                            autoReconnectState.isReconnecting -> MaterialTheme.colorScheme.tertiary
                             connectionState == FlipperConnectionState.READY -> MaterialTheme.colorScheme.primary
                             connectionState == FlipperConnectionState.ERROR -> MaterialTheme.colorScheme.error
                             connectionState in listOf(
@@ -536,7 +527,13 @@ internal fun FlipperConnectionCardEnhanced(
                             ) -> MaterialTheme.colorScheme.secondary
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier
+                            .size(32.dp)
+                            .graphicsLayer {
+                                if (autoReconnectState.isReconnecting && !reducedMotion) {
+                                    alpha = 0.3f + 0.7f * reconnectPulse.value
+                                }
+                            }
                     )
                 }
                 Spacer(modifier = Modifier.width(12.dp))
@@ -759,7 +756,7 @@ internal fun FlipperDevicePickerBottomSheet(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(16.dp)
         ) {
-          item(key = "header") { Column(Modifier.fillMaxWidth()) {
+          item(key = "header", contentType = "header") { Column(Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -783,7 +780,7 @@ internal fun FlipperDevicePickerBottomSheet(
 
             // Recent Devices Section
             if (distinctRecentDevices.isNotEmpty()) {
-              item(key = "recent_header") { Column(Modifier.fillMaxWidth()) {
+              item(key = "recent_header", contentType = "recent_header") { Column(Modifier.fillMaxWidth()) {
                 Text(
                     text = "RECENT DEVICES",
                     style = MaterialTheme.typography.labelMedium,
@@ -792,7 +789,7 @@ internal fun FlipperDevicePickerBottomSheet(
                 Spacer(modifier = Modifier.height(8.dp))
               } }
 
-                items(distinctRecentDevices, key = { "recent_${it.address}" }) { device ->
+                items(distinctRecentDevices, key = { "recent_${it.address}" }, contentType = { "recent_device" }) { device ->
                     RecentDeviceItem(
                         device = device,
                         onSelect = { onSelectRecent(device) },
@@ -800,7 +797,7 @@ internal fun FlipperDevicePickerBottomSheet(
                     )
                 }
 
-              item(key = "recent_divider") { Column(Modifier.fillMaxWidth()) {
+              item(key = "recent_divider", contentType = "recent_divider") { Column(Modifier.fillMaxWidth()) {
                 Spacer(modifier = Modifier.height(16.dp))
                 Divider()
                 Spacer(modifier = Modifier.height(16.dp))
@@ -808,7 +805,7 @@ internal fun FlipperDevicePickerBottomSheet(
             }
 
             // Bluetooth Scan Section
-          item(key = "nearby_header") { Column(Modifier.fillMaxWidth()) {
+          item(key = "nearby_header", contentType = "nearby_header") { Column(Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -848,7 +845,7 @@ internal fun FlipperDevicePickerBottomSheet(
 
             // Discovered devices list
             if (orderedDevices.isEmpty()) {
-              item(key = "nearby_empty") {
+              item(key = "nearby_empty", contentType = "nearby_empty") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -879,7 +876,7 @@ internal fun FlipperDevicePickerBottomSheet(
                 }
               }
             } else {
-                items(orderedDevices, key = { "found_${it.address}" }) { device ->
+                items(orderedDevices, key = { "found_${it.address}" }, contentType = { "found_device" }) { device ->
                     DiscoveredDeviceItem(
                         device = device,
                         onSelect = { onSelectDiscovered(device) }
@@ -887,7 +884,7 @@ internal fun FlipperDevicePickerBottomSheet(
                 }
             }
 
-          item(key = "other_options") { Column(Modifier.fillMaxWidth()) {
+          item(key = "other_options", contentType = "other_options") { Column(Modifier.fillMaxWidth()) {
             Spacer(modifier = Modifier.height(16.dp))
 
             // USB connection option

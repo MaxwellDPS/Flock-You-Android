@@ -28,7 +28,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +42,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.cameras.KnownCamera
@@ -195,8 +195,9 @@ class KnownCameraMapViewModel @Inject constructor(
 
 /**
  * Draws camera markers and cluster bubbles straight onto the map canvas. A plain [Overlay]
- * (not one Marker per camera) so it is cheap with many points and is left alone when
- * MapScreen clears and rebuilds its detection Markers.
+ * (not one Marker per camera) so it is cheap with many points and is untouched by the
+ * detection marker diffing in MapMarkerLayer. New data replaces [items] in place (no overlay
+ * is removed or re-added), followed by a single invalidate.
  */
 private class KnownCameraOverlay(
     private val density: Float,
@@ -318,8 +319,8 @@ private class KnownCameraOverlay(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KnownCameraMapLayer(mapView: MapView?, viewModel: KnownCameraMapViewModel) {
-    val visible by viewModel.layerVisible.collectAsState()
-    val items by viewModel.items.collectAsState()
+    val visible by viewModel.layerVisible.collectAsStateWithLifecycle()
+    val items by viewModel.items.collectAsStateWithLifecycle()
     val density = LocalDensity.current.density
     val alprColor = FlockTheme.colors.mapKnownAlpr.toArgb()
     val genericColor = FlockTheme.colors.mapKnownCamera.toArgb()
@@ -462,8 +463,8 @@ private fun KnownCameraDetailRow(label: String, value: String, isData: Boolean =
 /** Top bar toggle for the layer; nothing is shown until a dataset has been imported. */
 @Composable
 fun KnownCameraLayerToggle(viewModel: KnownCameraMapViewModel) {
-    val hasData by viewModel.hasData.collectAsState()
-    val show by viewModel.showOnMap.collectAsState()
+    val hasData by viewModel.hasData.collectAsStateWithLifecycle()
+    val show by viewModel.showOnMap.collectAsStateWithLifecycle()
     if (!hasData || !OemFeatureFlags.MAP_ENABLED) return
     IconButton(onClick = { viewModel.toggleShowOnMap() }) {
         Icon(

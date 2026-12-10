@@ -43,7 +43,7 @@ internal fun SatelliteCoverageContent() {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "coverage-current", contentType = "coverage-current") {
             Card(
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -96,7 +96,7 @@ internal fun SatelliteCoverageContent() {
             }
         }
 
-        item {
+        item(key = "coverage-upcoming", contentType = "coverage-upcoming") {
             Card(
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -142,7 +142,7 @@ internal fun SatelliteCoverageContent() {
             }
         }
 
-        item {
+        item(key = "coverage-info", contentType = "coverage-info") {
             Card(
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -166,7 +166,7 @@ internal fun SatelliteCoverageContent() {
             }
         }
 
-        item {
+        item(key = "coverage-bottom-spacer", contentType = "coverage-bottom-spacer") {
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
@@ -220,7 +220,7 @@ internal fun SatelliteRulesContent() {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "rules-header", contentType = "rules-header") {
             Card(
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -254,11 +254,15 @@ internal fun SatelliteRulesContent() {
             }
         }
 
-        items(SatelliteDetectionHeuristics.DetectionRules.RULES) { rule ->
+        items(
+            items = SatelliteDetectionHeuristics.DetectionRules.RULES,
+            key = { "rule-" + it.id },
+            contentType = { "rule" }
+        ) { rule ->
             SatelliteRuleCard(rule = rule)
         }
 
-        item {
+        item(key = "rules-bottom-spacer", contentType = "rules-bottom-spacer") {
             Spacer(modifier = Modifier.height(16.dp))
         }
     }

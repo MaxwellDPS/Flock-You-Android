@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.*
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.DeviceType
@@ -150,7 +151,14 @@ internal fun AllPatternsTab(
             ))
         }
 
-        patterns
+        // Built-in tables may repeat a pattern string within a section; suffix repeats so
+        // every row is kept and the lazy list keys (id) stay unique.
+        val seen = HashMap<String, Int>(patterns.size)
+        patterns.map { p ->
+            val n = seen[p.id] ?: 0
+            seen[p.id] = n + 1
+            if (n == 0) p else p.copy(id = "${p.id}#$n")
+        }
     }
 
     // Filter by search query and scanner type. The category chips are built from this list,
@@ -175,13 +183,18 @@ internal fun AllPatternsTab(
 
     // Category filter chips
     val categories = listOf("Flock Safety", "Police Tech", "Acoustic Sensors", "MAC Prefixes", "Generic", "Custom")
+    val categoryChips = remember(chipSourcePatterns, selectedCategory) {
+        categories.filter { cat ->
+            chipSourcePatterns.any { it.category == cat } || cat == selectedCategory
+        }.map { category -> category to chipSourcePatterns.count { it.category == category } }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Category filter row
-        item {
+        item(key = "category_chips", contentType = "category_chips") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -189,10 +202,7 @@ internal fun AllPatternsTab(
                     .padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                categories.filter { cat ->
-                    chipSourcePatterns.any { it.category == cat } || cat == selectedCategory
-                }.forEach { category ->
-                    val count = chipSourcePatterns.count { it.category == category }
+                categoryChips.forEach { (category, count) ->
                     FilterChip(
                         selected = selectedCategory == category,
                         onClick = { onCategorySelected(category) },
@@ -205,7 +215,7 @@ internal fun AllPatternsTab(
         }
 
         if (allPatterns.isEmpty()) {
-            item {
+            item(key = "empty_patterns", contentType = "empty_state") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -229,7 +239,7 @@ internal fun AllPatternsTab(
                 }
             }
         } else {
-            items(allPatterns, key = { it.id }) { pattern ->
+            items(allPatterns, key = { it.id }, contentType = { "pattern" }) { pattern ->
                 // Wrap in a composable to properly handle OUI lookups
                 UnifiedPatternCardWithOuiLookup(
                     pattern = pattern,
@@ -246,7 +256,7 @@ private fun UnifiedPatternCardWithOuiLookup(
     ouiLookupViewModel: OuiLookupViewModel
 ) {
     // Observe OUI lookup results for reactivity
-    val lookupResults by ouiLookupViewModel.lookupResults.collectAsState()
+    val lookupResults by ouiLookupViewModel.lookupResults.collectAsStateWithLifecycle()
 
     // For MAC type patterns, lookup manufacturer from OUI database if not already set
     val resolvedManufacturer = if (pattern.type == "MAC" && pattern.manufacturer == null) {

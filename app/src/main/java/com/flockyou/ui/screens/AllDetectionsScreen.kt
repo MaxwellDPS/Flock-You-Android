@@ -29,31 +29,43 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.*
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.PatternType
 import com.flockyou.ui.components.OuiLookupViewModel
 import com.flockyou.ui.theme.*
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
 
 /**
  * All Detections Screen - Shows all detection patterns (built-in + custom + heuristic)
  * in a unified, browsable view with the ability to manage custom rules
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
 fun AllDetectionsScreen(
     viewModel: RuleSettingsViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit,
     onNavigateToSignaturePacks: () -> Unit = {}
 ) {
-    val settings by viewModel.settings.collectAsState()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     var selectedTab by remember { mutableStateOf(0) }
     var showAddRuleSheet by remember { mutableStateOf(false) }
     var showAddHeuristicSheet by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<CustomRule?>(null) }
     var editingHeuristicRule by remember { mutableStateOf<HeuristicRule?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    // The tabs filter on a debounced copy of the query so typing does not re-filter the
+    // whole pattern database on every keystroke. Clearing applies immediately.
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        snapshotFlow { searchQuery }
+            .debounce { if (it.isEmpty()) 0L else 150L }
+            .collectLatest { debouncedQuery = it }
+    }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
     var selectedScannerType by remember { mutableStateOf<ScannerType?>(null) }
 
@@ -168,7 +180,7 @@ fun AllDetectionsScreen(
             // Content
             when (selectedTab) {
                 0 -> AllPatternsTab(
-                    searchQuery = searchQuery,
+                    searchQuery = debouncedQuery,
                     customRules = settings.customRules,
                     selectedCategory = selectedCategory,
                     selectedScannerType = selectedScannerType,
@@ -176,7 +188,7 @@ fun AllDetectionsScreen(
                 )
                 1 -> CustomRulesTabEnhanced(
                     customRules = settings.customRules,
-                    searchQuery = searchQuery,
+                    searchQuery = debouncedQuery,
                     selectedScannerType = selectedScannerType,
                     onToggleRule = viewModel::toggleCustomRule,
                     onEditRule = { editingRule = it },
@@ -354,7 +366,7 @@ private fun CategoriesTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        item {
+        item(key = "categories_intro", contentType = "intro") {
             Text(
                 text = "Enable or disable entire categories of detection patterns.",
                 style = MaterialTheme.typography.bodySmall,
@@ -363,7 +375,7 @@ private fun CategoriesTab(
             )
         }
 
-        item {
+        item(key = "category_flock_safety", contentType = "category_toggle") {
             CategoryToggleCard(
                 category = BuiltInRuleCategory.FLOCK_SAFETY,
                 enabled = settings.flockSafetyEnabled,
@@ -377,7 +389,7 @@ private fun CategoriesTab(
             )
         }
 
-        item {
+        item(key = "category_police_tech", contentType = "category_toggle") {
             CategoryToggleCard(
                 category = BuiltInRuleCategory.POLICE_TECH,
                 enabled = settings.policeTechEnabled,
@@ -397,7 +409,7 @@ private fun CategoriesTab(
             )
         }
 
-        item {
+        item(key = "category_acoustic_sensors", contentType = "category_toggle") {
             CategoryToggleCard(
                 category = BuiltInRuleCategory.ACOUSTIC_SENSORS,
                 enabled = settings.acousticSensorsEnabled,
@@ -409,7 +421,7 @@ private fun CategoriesTab(
             )
         }
 
-        item {
+        item(key = "category_generic_surveillance", contentType = "category_toggle") {
             CategoryToggleCard(
                 category = BuiltInRuleCategory.GENERIC_SURVEILLANCE,
                 enabled = settings.genericSurveillanceEnabled,

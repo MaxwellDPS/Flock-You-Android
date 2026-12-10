@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -27,14 +26,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.monitoring.GnssSatelliteMonitor
 import com.flockyou.monitoring.GnssSatelliteMonitor.*
 import com.flockyou.monitoring.SatelliteDetectionHeuristics
 import com.flockyou.monitoring.SatelliteMonitor
 import com.flockyou.monitoring.SatelliteMonitor.*
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.*
+import kotlin.math.roundToLong
 
 /**
  * Standalone Satellite Detection Screen
@@ -52,21 +51,23 @@ fun SatelliteDetectionScreen(
     viewModel: MainViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    // Only the two slices this screen shows; anomalies arrive already FP-filtered.
+    val satelliteUi by viewModel.satelliteState.collectAsStateWithLifecycle()
+    val gnssUi by viewModel.gnssState.collectAsStateWithLifecycle()
 
-    val satelliteState = uiState.satelliteState
-    val satelliteAnomalies = viewModel.getFilteredSatelliteAnomalies()
-    val satelliteStatus = uiState.satelliteStatus
-    val isScanning = uiState.isScanning
+    val satelliteState = satelliteUi.satelliteState
+    val satelliteAnomalies = satelliteUi.anomalies
+    val satelliteStatus = satelliteUi.satelliteStatus
+    val isScanning = satelliteUi.isScanning
 
-    // GNSS satellite monitoring data
-    val gnssStatus = uiState.gnssStatus
-    val gnssSatellites = uiState.gnssSatellites
-    val gnssAnomalies = viewModel.getFilteredGnssAnomalies()
-    val gnssEvents = uiState.gnssEvents
-    val gnssMeasurements = uiState.gnssMeasurements
+    // GNSS satellite monitoring data (satellites in stable VM order: constellation, then svid)
+    val gnssStatus = gnssUi.gnssStatus
+    val gnssSatellites = gnssUi.satellites
+    val gnssAnomalies = gnssUi.anomalies
+    val gnssEvents = gnssUi.events
+    val gnssMeasurements = gnssUi.measurements
 
-    val tabs = listOf("Status", "GNSS", "Anomalies", "Coverage", "Rules")
+    val tabs = SATELLITE_SCREEN_TABS
 
     // Pager state for swipe navigation between tabs
     val pagerState = rememberPagerState(
@@ -224,7 +225,7 @@ private fun SatelliteStatusContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Main connection status card
-        item {
+        item(key = "sat-main", contentType = "sat-main") {
             SatelliteMainConnectionCard(
                 state = satelliteState,
                 status = satelliteStatus,
@@ -234,22 +235,22 @@ private fun SatelliteStatusContent(
 
         // Technical details when connected
         if (satelliteState?.isConnected == true) {
-            item {
+            item(key = "sat-technical", contentType = "sat-technical") {
                 SatelliteFullTechnicalCard(state = satelliteState)
             }
 
-            item {
+            item(key = "sat-capabilities", contentType = "sat-capabilities") {
                 SatelliteCapabilitiesCard(capabilities = satelliteState.capabilities)
             }
 
             // Comprehensive API data card
-            item {
+            item(key = "sat-api-data", contentType = "sat-api-data") {
                 SatelliteApiDataCard(state = satelliteState)
             }
         }
 
         // Always show API support status
-        item {
+        item(key = "sat-api-support", contentType = "sat-api-support") {
             SatelliteApiSupportCard(
                 state = satelliteState,
                 isScanning = isScanning
@@ -257,16 +258,16 @@ private fun SatelliteStatusContent(
         }
 
         // Device support card
-        item {
+        item(key = "sat-device-support", contentType = "sat-device-support") {
             SatelliteDeviceSupportCard()
         }
 
         // Info card
-        item {
+        item(key = "sat-info", contentType = "sat-info") {
             SatelliteDetectionInfoCard()
         }
 
-        item {
+        item(key = "sat-bottom-spacer", contentType = "sat-bottom-spacer") {
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
@@ -281,14 +282,23 @@ private fun GnssStatusContent(
     gnssMeasurements: GnssMeasurementData?,
     isScanning: Boolean
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    // Keys and orders computed once per list change, never per item / per frame.
+    val keyedSatellites = remember(gnssSatellites) {
+        uniqueSatelliteScreenKeys(gnssSatellites) { gnssSatelliteKey(it) }
+    }
+    val keyedAnomalies = remember(gnssAnomalies) {
+        uniqueSatelliteScreenKeys(gnssAnomalies.sortedByDescending { it.timestamp }) { it.id }
+    }
+    val keyedEvents = remember(gnssEvents) {
+        uniqueSatelliteScreenKeys(gnssEvents.take(10)) { it.id }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Main GNSS status card
-        item {
+        item(key = "gnss-main", contentType = "gnss-main") {
             GnssMainStatusCard(
                 gnssStatus = gnssStatus,
                 isScanning = isScanning
@@ -297,14 +307,14 @@ private fun GnssStatusContent(
 
         // Satellite constellation breakdown
         if (gnssStatus != null && gnssStatus.constellationCounts.isNotEmpty()) {
-            item {
+            item(key = "gnss-constellations", contentType = "gnss-constellations") {
                 GnssConstellationCard(gnssStatus = gnssStatus)
             }
         }
 
         // Individual satellites
         if (gnssSatellites.isNotEmpty()) {
-            item {
+            item(key = "gnss-sats-header", contentType = "section-header") {
                 Text(
                     text = "VISIBLE SATELLITES (${gnssSatellites.size})",
                     style = MaterialTheme.typography.titleSmall,
@@ -313,17 +323,18 @@ private fun GnssStatusContent(
                 )
             }
 
-            itemsIndexed(
-                items = gnssSatellites.sortedByDescending { it.cn0DbHz },
-                key = { index, satellite -> "${satellite.constellation.code}${satellite.svid}_$index" }
-            ) { _, satellite ->
+            items(
+                items = keyedSatellites,
+                key = { "gnss-sat-" + it.first },
+                contentType = { "gnss-satellite" }
+            ) { (_, satellite) ->
                 GnssSatelliteCard(satellite = satellite)
             }
         }
 
         // GNSS Anomalies
         if (gnssAnomalies.isNotEmpty()) {
-            item {
+            item(key = "gnss-anomalies-header", contentType = "section-header") {
                 Text(
                     text = "GNSS ANOMALIES (${gnssAnomalies.size})",
                     style = MaterialTheme.typography.titleSmall,
@@ -333,23 +344,24 @@ private fun GnssStatusContent(
             }
 
             items(
-                items = gnssAnomalies.sortedByDescending { it.timestamp },
-                key = { it.id }
-            ) { anomaly ->
-                GnssAnomalyCard(anomaly = anomaly, dateFormat = dateFormat)
+                items = keyedAnomalies,
+                key = { "gnss-anomaly-" + it.first },
+                contentType = { "gnss-anomaly" }
+            ) { (_, anomaly) ->
+                GnssAnomalyCard(anomaly = anomaly)
             }
         }
 
         // Raw measurements
         if (gnssMeasurements != null) {
-            item {
+            item(key = "gnss-measurements", contentType = "gnss-measurements") {
                 GnssMeasurementsCard(measurements = gnssMeasurements)
             }
         }
 
         // Recent events
         if (gnssEvents.isNotEmpty()) {
-            item {
+            item(key = "gnss-events-header", contentType = "section-header") {
                 Text(
                     text = "RECENT EVENTS",
                     style = MaterialTheme.typography.titleSmall,
@@ -359,14 +371,15 @@ private fun GnssStatusContent(
             }
 
             items(
-                items = gnssEvents.take(10),
-                key = { it.id }
-            ) { event ->
-                GnssEventCard(event = event, dateFormat = dateFormat)
+                items = keyedEvents,
+                key = { "gnss-event-" + it.first },
+                contentType = { "gnss-event" }
+            ) { (_, event) ->
+                GnssEventCard(event = event)
             }
         }
 
-        item {
+        item(key = "gnss-bottom-spacer", contentType = "spacer") {
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
@@ -388,5 +401,31 @@ private fun ExperimentalBadge() {
             color = MaterialTheme.colorScheme.onTertiaryContainer,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
+    }
+}
+
+private val SATELLITE_SCREEN_TABS = listOf("Status", "GNSS", "Anomalies", "Coverage", "Rules")
+
+/**
+ * GNSS row key: constellation + svid + carrier band. One svid can be reported on L1 and L5,
+ * so the carrier frequency (rounded to 1 kHz) is part of the key.
+ */
+internal fun gnssSatelliteKey(satellite: SatelliteInfo): String {
+    val band = satellite.carrierFrequencyHz?.let { (it / 1000f).toDouble().roundToLong() } ?: 0L
+    return "${satellite.constellation.name}-${satellite.svid}-$band"
+}
+
+/**
+ * Pairs each item with a LazyColumn key that is unique within the list. Items whose base key
+ * collides keep every occurrence (nothing is dropped): repeats get an occurrence suffix that
+ * depends on the base key only, not on the list position.
+ */
+internal fun <T> uniqueSatelliteScreenKeys(items: List<T>, baseKey: (T) -> String): List<Pair<String, T>> {
+    val seen = HashMap<String, Int>(items.size)
+    return items.map { item ->
+        val base = baseKey(item)
+        val n = seen.getOrElse(base) { 0 } + 1
+        seen[base] = n
+        (if (n == 1) base else "$base#$n") to item
     }
 }

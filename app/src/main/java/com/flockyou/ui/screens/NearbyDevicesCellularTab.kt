@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -32,7 +31,6 @@ import com.flockyou.service.CellularMonitor
 import com.flockyou.service.UltrasonicDetector
 import com.flockyou.service.UltrasonicDetector.*
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
 import java.util.*
 
 @Composable
@@ -44,8 +42,14 @@ internal fun CellularStatusContent(
     isScanning: Boolean,
     onClearCellularHistory: () -> Unit
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    // Newest ten anomalies (timestamps never change, so the order is stable), uniquely keyed.
+    val anomalyRows = remember(cellularAnomalies) {
+        withUniqueKeys(cellularAnomalies.sortedByDescending { it.timestamp }.take(10)) { it.id }
+    }
+    // Towers keep the order the monitor reports; a repeated cell id gets a suffixed key.
+    val towerRows = remember(seenCellTowers) { withUniqueKeys(seenCellTowers) { "cell-${it.cellId}" } }
+    val expandedTowers = remember { mutableStateMapOf<String, Boolean>() }
 
     if (showClearConfirm) {
         AlertDialog(
@@ -361,10 +365,11 @@ internal fun CellularStatusContent(
             }
             
             items(
-                items = cellularAnomalies.sortedByDescending { it.timestamp }.take(10),
-                key = { it.id }
-            ) { anomaly ->
-                AnomalyCard(anomaly = anomaly, dateFormat = dateFormat)
+                items = anomalyRows,
+                key = { it.key },
+                contentType = { "cellular_anomaly" }
+            ) { row ->
+                AnomalyCard(anomaly = row.item)
             }
             
             if (cellularAnomalies.size > 10) {
@@ -401,10 +406,15 @@ internal fun CellularStatusContent(
             }
             
             items(
-                items = seenCellTowers,
-                key = { it.cellId }
-            ) { tower ->
-                SeenCellTowerCard(tower = tower, dateFormat = dateFormat)
+                items = towerRows,
+                key = { it.key },
+                contentType = { "cell_tower" }
+            ) { row ->
+                SeenCellTowerCard(
+                    tower = row.item,
+                    expanded = expandedTowers[row.key] == true,
+                    onToggleExpanded = { expandedTowers[row.key] = expandedTowers[row.key] != true }
+                )
             }
         }
     }
@@ -433,8 +443,7 @@ private fun CellInfoItem(
 
 @Composable
 private fun AnomalyCard(
-    anomaly: CellularMonitor.CellularAnomaly,
-    dateFormat: SimpleDateFormat
+    anomaly: CellularMonitor.CellularAnomaly
 ) {
     val severityColor = FlockTheme.colors.threat(anomaly.severity).accent
     
@@ -493,7 +502,7 @@ private fun AnomalyCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = dateFormat.format(Date(anomaly.timestamp)),
+                    text = nearbyTime(anomaly.timestamp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -512,13 +521,12 @@ private fun AnomalyCard(
 @Composable
 private fun SeenCellTowerCard(
     tower: CellularMonitor.SeenCellTower,
-    dateFormat: SimpleDateFormat
-) {
-    var expanded by remember { mutableStateOf(false) }
-    
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit
+) {    
     Card(
         modifier = Modifier.fillMaxWidth(),
-        onClick = { expanded = !expanded }
+        onClick = onToggleExpanded
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(
@@ -622,12 +630,12 @@ private fun SeenCellTowerCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "First: ${dateFormat.format(Date(tower.firstSeen))}",
+                            text = "First: ${nearbyTime(tower.firstSeen)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "Last: ${dateFormat.format(Date(tower.lastSeen))}",
+                            text = "Last: ${nearbyTime(tower.lastSeen)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

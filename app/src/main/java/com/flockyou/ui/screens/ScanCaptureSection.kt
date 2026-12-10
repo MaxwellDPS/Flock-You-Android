@@ -38,8 +38,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,10 +75,10 @@ import kotlinx.coroutines.delay
 @Composable
 fun ScanCaptureSection(viewModel: ScanCaptureViewModel = hiltViewModel()) {
     val context = LocalContext.current
-    val request by viewModel.request.collectAsState()
-    val status by viewModel.status.collectAsState()
-    val captures by viewModel.captures.collectAsState()
-    val notice by viewModel.notice.collectAsState()
+    val request by viewModel.request.collectAsStateWithLifecycle()
+    val status by viewModel.status.collectAsStateWithLifecycle()
+    val captures by viewModel.captures.collectAsStateWithLifecycle()
+    val notice by viewModel.notice.collectAsStateWithLifecycle()
 
     var replaySpeed by rememberSaveable { mutableStateOf(1f) }
     var pendingSaveName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -141,6 +142,8 @@ fun ScanCaptureSection(viewModel: ScanCaptureViewModel = hiltViewModel()) {
         }
 
         captures.forEach { capture ->
+            // Stable identity per capture file so row state follows the file, not its position
+            key(capture.name) {
             CaptureRow(
                 capture = capture,
                 isBeingRecorded = status.recording && status.recordingFile == capture.name,
@@ -153,6 +156,7 @@ fun ScanCaptureSection(viewModel: ScanCaptureViewModel = hiltViewModel()) {
                 },
                 onDelete = { viewModel.delete(capture.name) }
             )
+            }
         }
 
         notice?.let { text ->

@@ -1,9 +1,6 @@
 package com.flockyou.ui.screens
 
 import androidx.compose.animation.*
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -37,6 +34,8 @@ import com.flockyou.scanner.flipper.FlipperConnectionPreference
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.flipper.FlipperOnboardingSettings
 import com.flockyou.scanner.flipper.FlipperSettings
+import com.flockyou.ui.components.rememberPulse
+import com.flockyou.ui.components.rememberReducedMotion
 import kotlinx.coroutines.delay
 
 /**
@@ -393,50 +392,25 @@ private fun PulsingDot(
     isScanning: Boolean = false,
     color: Color = MaterialTheme.colorScheme.primary
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-
-    // Pulsing animation for actively scanning state
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
-
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.3f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseScale"
-    )
-
-    // Breathing animation for idle active state
-    val breatheAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.6f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "breatheAlpha"
-    )
+    // Pulse (scanning) and breathe (idle active) run only while their state is active and
+    // animations are on; both are read only inside graphicsLayer, so only the layer redraws.
+    val pulse = rememberPulse(active = isScanning, periodMillis = 1200)
+    val breathe = rememberPulse(active = isActive && !isScanning, periodMillis = 4000)
+    // With animations off the dot is drawn solid instead of frozen at the dim end of the pulse.
+    val reducedMotion = rememberReducedMotion()
 
     Box(
         modifier = Modifier
             .size(10.dp)
             .graphicsLayer {
-                if (isScanning) {
+                if (!reducedMotion && isScanning) {
+                    val p = pulse.value
+                    val pulseScale = 1f + 0.3f * p
                     scaleX = pulseScale
                     scaleY = pulseScale
-                    alpha = pulseAlpha
-                } else if (isActive) {
-                    alpha = breatheAlpha
+                    alpha = 0.4f + 0.6f * p
+                } else if (!reducedMotion && isActive) {
+                    alpha = 0.6f + 0.4f * breathe.value
                 }
             }
             .background(

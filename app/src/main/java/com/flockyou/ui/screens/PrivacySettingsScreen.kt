@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.BuildConfig
 import com.flockyou.data.PrivacySettings
 import com.flockyou.data.PrivacySettingsRepository
@@ -33,11 +34,11 @@ fun PrivacySettingsScreen(
     detectionRepository: DetectionRepository,
     ephemeralRepository: EphemeralDetectionRepository,
     onNavigateBack: () -> Unit,
-    viewModel: MainViewModel = hiltViewModel()
+    viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val settings by privacySettingsRepository.settings.collectAsState(initial = PrivacySettings())
+    val settings by privacySettingsRepository.settings.collectAsStateWithLifecycle(initialValue = PrivacySettings())
 
     var showQuickWipeDialog by remember { mutableStateOf(false) }
     var showUltrasonicConsentDialog by remember { mutableStateOf(false) }
@@ -155,7 +156,7 @@ fun PrivacySettingsScreen(
                                             // is held by the :scanning process, so this process's
                                             // repository alone clears nothing the service holds.
                                             ephemeralRepository.clearAll()
-                                            viewModel.serviceConnection.clearEphemeralDetections()
+                                            viewModel.clearEphemeralDetections()
                                         }
                                     }
                                 }

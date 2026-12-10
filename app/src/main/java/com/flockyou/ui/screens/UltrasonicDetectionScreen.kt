@@ -27,10 +27,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.service.UltrasonicDetector
 import com.flockyou.service.UltrasonicDetector.*
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
 import java.util.*
 
 /**
@@ -48,12 +49,14 @@ fun UltrasonicDetectionScreen(
     viewModel: MainViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    // Only the ultrasonic slice: other sensors' IPC ticks do not recompose this screen.
+    val ultrasonicState by viewModel.ultrasonicState.collectAsStateWithLifecycle()
 
-    val ultrasonicStatus = uiState.ultrasonicStatus
-    val ultrasonicAnomalies = viewModel.getFilteredUltrasonicAnomalies()
-    val ultrasonicBeacons = uiState.ultrasonicBeacons
-    val isScanning = uiState.isScanning
+    val ultrasonicStatus = ultrasonicState.status
+    // Filtered off the main thread in MainFeatureFlows.
+    val ultrasonicAnomalies = ultrasonicState.anomalies
+    val ultrasonicBeacons = ultrasonicState.beacons
+    val isScanning = ultrasonicState.isScanning
 
     val tabs = listOf("Status", "Beacons", "Anomalies")
 
@@ -364,9 +367,8 @@ private fun UltrasonicMainStatusCard(
                 // Last scan time
                 if (status.lastScanTime > 0) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    val dateFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
                     Text(
-                        text = "Last scan: ${dateFormat.format(Date(status.lastScanTime))}",
+                        text = "Last scan: ${UiTimeFormat.format(status.lastScanTime, TIME_PATTERN)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.fillMaxWidth(),
@@ -604,7 +606,11 @@ private fun BeaconsContent(
     beacons: List<BeaconDetection>,
     isScanning: Boolean
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    // One row per beacon frequency, in a stable order (first seen), so rows do not jump
+    // around as amplitudes change on every tick.
+    val stableBeacons = remember(beacons) {
+        beacons.distinctBy { it.frequency }.sortedWith(compareBy({ it.firstDetected }, { it.frequency }))
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -650,10 +656,11 @@ private fun BeaconsContent(
             }
 
             items(
-                items = beacons.sortedByDescending { it.peakAmplitudeDb },
-                key = { it.frequency }
+                items = stableBeacons,
+                key = { "us-beacon-${it.frequency}" },
+                contentType = { "ultrasonic_beacon" }
             ) { beacon ->
-                BeaconCard(beacon = beacon, dateFormat = dateFormat)
+                BeaconCard(beacon = beacon)
             }
         }
 
@@ -671,8 +678,7 @@ private fun BeaconsContent(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BeaconCard(
-    beacon: BeaconDetection,
-    dateFormat: SimpleDateFormat
+    beacon: BeaconDetection
 ) {
     var expanded by remember { mutableStateOf(false) }
 
@@ -749,8 +755,8 @@ private fun BeaconCard(
 
                     BeaconDetailRow("Frequency", "${beacon.frequency}Hz")
                     BeaconDetailRow("Peak Amplitude", "${String.format("%.1f", beacon.peakAmplitudeDb)}dB")
-                    BeaconDetailRow("First Detected", dateFormat.format(Date(beacon.firstDetected)))
-                    BeaconDetailRow("Last Detected", dateFormat.format(Date(beacon.lastDetected)))
+                    BeaconDetailRow("First Detected", UiTimeFormat.format(beacon.firstDetected, TIME_PATTERN))
+                    BeaconDetailRow("Last Detected", UiTimeFormat.format(beacon.lastDetected, TIME_PATTERN))
                     BeaconDetailRow("Detection Count", beacon.detectionCount.toString())
                     BeaconDetailRow("Source", beacon.possibleSource)
 
@@ -870,7 +876,10 @@ private fun UltrasonicAnomaliesContent(
     anomalies: List<UltrasonicAnomaly>,
     onClear: (() -> Unit)? = null
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    // Sorted once per new list, not on every recomposition.
+    val sortedAnomalies = remember(anomalies) {
+        anomalies.distinctBy { it.id }.sortedByDescending { it.timestamp }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -926,10 +935,11 @@ private fun UltrasonicAnomaliesContent(
             }
 
             items(
-                items = anomalies.sortedByDescending { it.timestamp },
-                key = { it.id }
+                items = sortedAnomalies,
+                key = { "us-anomaly-${it.type.name}-${it.timestamp}-${it.id}" },
+                contentType = { "ultrasonic_anomaly" }
             ) { anomaly ->
-                UltrasonicAnomalyCard(anomaly = anomaly, dateFormat = dateFormat)
+                UltrasonicAnomalyCard(anomaly = anomaly)
             }
         }
 
@@ -942,8 +952,7 @@ private fun UltrasonicAnomaliesContent(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun UltrasonicAnomalyCard(
-    anomaly: UltrasonicAnomaly,
-    dateFormat: SimpleDateFormat
+    anomaly: UltrasonicAnomaly
 ) {
     val severityColor = FlockTheme.colors.threat(anomaly.severity).accent
 
@@ -981,7 +990,7 @@ private fun UltrasonicAnomalyCard(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = dateFormat.format(Date(anomaly.timestamp)),
+                            text = UiTimeFormat.format(anomaly.timestamp, TIME_PATTERN),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1069,3 +1078,4 @@ private fun UltrasonicAnomalyCard(
     }
 }
 
+private const val TIME_PATTERN = "HH:mm:ss"

@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -32,7 +31,6 @@ import com.flockyou.service.CellularMonitor
 import com.flockyou.service.UltrasonicDetector
 import com.flockyou.service.UltrasonicDetector.*
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
 import java.util.*
 
 @Composable
@@ -145,8 +143,7 @@ internal fun GnssSatelliteListCard(satellite: SatelliteInfo) {
 
 @Composable
 internal fun GnssAnomalyListCard(
-    anomaly: GnssAnomaly,
-    dateFormat: SimpleDateFormat
+    anomaly: GnssAnomaly
 ) {
     val severityColor = com.flockyou.ui.theme.FlockTheme.colors.threat(anomaly.severity).accent
 
@@ -175,7 +172,7 @@ internal fun GnssAnomalyListCard(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = dateFormat.format(Date(anomaly.timestamp)),
+                            text = nearbyTime(anomaly.timestamp),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -229,7 +226,9 @@ internal fun SatelliteInfoItem(
 @Composable
 internal fun SatelliteAnomalyListCard(
     anomaly: com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly,
-    dateFormat: SimpleDateFormat
+    // Hoisted to the list (map keyed by the stable row key)
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit
 ) {
     val severityColor = when (anomaly.severity) {
         com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.CRITICAL -> FlockTheme.colors.statusError
@@ -239,14 +238,12 @@ internal fun SatelliteAnomalyListCard(
         com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.INFO -> FlockTheme.colors.threatInfo.accent
     }
     
-    var expanded by remember { mutableStateOf(false) }
-    
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = severityColor.copy(alpha = 0.1f)
         ),
-        onClick = { expanded = !expanded }
+        onClick = onToggleExpanded
     ) {
         Column(
             modifier = Modifier.padding(12.dp)
@@ -271,7 +268,7 @@ internal fun SatelliteAnomalyListCard(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = dateFormat.format(Date(anomaly.timestamp)),
+                            text = nearbyTime(anomaly.timestamp),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

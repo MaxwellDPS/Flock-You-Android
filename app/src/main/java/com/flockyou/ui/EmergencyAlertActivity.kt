@@ -32,6 +32,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
+import com.flockyou.ui.components.rememberPulse
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -337,40 +340,15 @@ private fun EmergencyAlertScreen(
     onDismiss: () -> Unit,
     onViewDetails: () -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "alerts")
-
-    // Smooth breathing pulse for background
-    val breathePulse by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "breathe"
-    )
-
-    // Subtle glow ring animation
-    val ringScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ring"
-    )
-
-    // Icon pulse - gentler than before
-    val iconPulse by infiniteTransition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "icon"
-    )
+    // All three pulses run only while this screen is composed and stop under reduced motion
+    // (rememberPulse snaps to 0). Values are read only in drawBehind / graphicsLayer lambdas, so
+    // a frame is a redraw, never a recomposition or relayout.
+    // Smooth breathing pulse for background (2000 ms out + 2000 ms back)
+    val breathePulse = rememberPulse(active = true, periodMillis = 4000)
+    // Subtle glow ring (1500 ms out + 1500 ms back): radius 1.0 -> 1.15
+    val ringPulse = rememberPulse(active = true, periodMillis = 3000)
+    // Icon pulse (600 ms out + 600 ms back): alpha 1.0 -> 0.85
+    val iconPulse = rememberPulse(active = true, periodMillis = 1200)
 
     // Modern color palette based on threat level
     val accentColor = when (threatLevel) {
@@ -396,15 +374,17 @@ private fun EmergencyAlertScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            accentColor.copy(alpha = 0.15f + (breathePulse * 0.1f)),
-                            Color.Transparent
-                        ),
-                        radius = 800f
+                .drawBehind {
+                    drawRect(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                accentColor.copy(alpha = 0.15f + (breathePulse.value * 0.1f)),
+                                Color.Transparent
+                            ),
+                            radius = 800f
+                        )
                     )
-                )
+                }
         )
 
         // Top accent line
@@ -468,9 +448,14 @@ private fun EmergencyAlertScreen(
                 // Outer glow ring
                 Box(
                     modifier = Modifier
-                        .size(140.dp * ringScale)
-                        .clip(CircleShape)
-                        .background(accentGlow.copy(alpha = 0.08f * (2f - ringScale)))
+                        .size(140.dp)
+                        .drawBehind {
+                            val ringScale = 1f + 0.15f * ringPulse.value
+                            drawCircle(
+                                color = accentGlow.copy(alpha = 0.08f * (2f - ringScale)),
+                                radius = size.minDimension / 2f * ringScale
+                            )
+                        }
                 )
                 // Middle ring
                 Box(
@@ -497,8 +482,10 @@ private fun EmergencyAlertScreen(
                     Icon(
                         imageVector = Icons.Default.Warning,
                         contentDescription = null,
-                        modifier = Modifier.size(40.dp),
-                        tint = Color.White.copy(alpha = iconPulse)
+                        modifier = Modifier
+                            .size(40.dp)
+                            .graphicsLayer { alpha = 1f - 0.15f * iconPulse.value },
+                        tint = Color.White
                     )
                 }
             }

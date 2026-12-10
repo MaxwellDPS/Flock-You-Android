@@ -13,7 +13,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -30,35 +32,45 @@ fun CellularStatusCard(
     modifier: Modifier = Modifier
 ) {
     val hasAnomalies = anomalies.isNotEmpty()
-    val criticalAnomalies = anomalies.filter { 
-        it.severity == com.flockyou.data.model.ThreatLevel.CRITICAL 
+    val hasCritical = remember(anomalies) {
+        anomalies.any {
+            it.severity.severity >= com.flockyou.data.model.ThreatLevel.CRITICAL.severity
+        }
     }
-    val hasCritical = criticalAnomalies.isNotEmpty()
-    
-    // Pulsing animation for critical alerts
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
-    
-    val cardColor by animateColorAsState(
+
+    // Pulse for critical alerts: runs only while a critical anomaly is shown (and not with
+    // reduced motion); read only in the draw phase so a frame is a redraw, not a recomposition.
+    // 500 ms out + 500 ms back, as before.
+    val pulse = rememberPulse(active = hasCritical, periodMillis = 1000)
+
+    // Base colour still cross-fades between states; its targets are static (no per-frame input).
+    val baseColor by animateColorAsState(
         targetValue = when {
-            hasCritical -> MaterialTheme.colorScheme.errorContainer.copy(alpha = pulseAlpha)
+            hasCritical -> MaterialTheme.colorScheme.errorContainer
             hasAnomalies -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f)
             else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
         },
         label = "cardColor"
     )
-    
+    val cardShape = CardDefaults.shape
+
     Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = cardColor)
+        modifier = modifier
+            .fillMaxWidth()
+            .drawBehind {
+                // Pulse 0..1 -> alpha 1..0.3 for critical (full opacity at rest / reduced motion).
+                val color = if (hasCritical) {
+                    baseColor.copy(alpha = baseColor.alpha * (1f - 0.7f * pulse.value))
+                } else {
+                    baseColor
+                }
+                drawOutline(cardShape.createOutline(size, layoutDirection, this), color)
+            },
+        shape = cardShape,
+        colors = CardDefaults.cardColors(
+            containerColor = Color.Transparent,
+            contentColor = LocalContentColor.current
+        )
     ) {
         Column(
             modifier = Modifier.padding(16.dp)

@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -27,8 +28,9 @@ import androidx.compose.ui.Alignment
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -36,10 +38,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.flockyou.service.CellularMonitor
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.service.DetectorHealthStatus
-import java.text.SimpleDateFormat
-import java.util.*
+import com.flockyou.ui.components.UiTimeFormat
+import com.flockyou.ui.components.rememberPulse
+import com.flockyou.ui.components.rememberReducedMotion
 
 /**
  * Service Health Status Screen - Displays the health status of all background detectors
@@ -53,45 +56,30 @@ fun ServiceHealthStatusScreen(
     viewModel: MainViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val detectorHealth = uiState.detectorHealth
-    val isScanning = uiState.isScanning
-    val scanStatus = uiState.scanStatus
-    val isBound by viewModel.serviceConnectionBound.collectAsState()
+    // Collect only the service-health slice (sampled at 1 Hz) and the binding flag; this screen
+    // shows nothing else from MainUiState.
+    val health by viewModel.serviceHealthState.collectAsStateWithLifecycle()
+    val detectorHealth = health.detectorHealth
+    val isScanning = health.isScanning
+    val scanStatus = health.scanStatus
+    val recentErrors = health.recentErrors
+    val scanStats = health.scanStats
+    val isBound by viewModel.serviceConnectionBound.collectAsStateWithLifecycle()
 
-    // Track refreshing state
-    var isRefreshing by remember { mutableStateOf(false) }
+    // Refreshing state is owned by the ViewModel (cleared when the refresh completes)
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val pullRefreshState = rememberPullRefreshState(
         refreshing = isRefreshing,
-        onRefresh = {
-            isRefreshing = true
-            viewModel.requestRefresh()
-        }
+        onRefresh = { viewModel.requestRefresh() }
     )
 
-    // Reset refreshing state after data updates
-    LaunchedEffect(detectorHealth, uiState.scanStats) {
-        if (isRefreshing) {
-            isRefreshing = false
-        }
-    }
-
-    // The flows above do not re-emit when the refreshed data equals the old data (service
-    // stopped or idle), so also clear the spinner after a short timeout.
-    LaunchedEffect(isRefreshing) {
-        if (isRefreshing) {
-            kotlinx.coroutines.delay(3000)
-            isRefreshing = false
-        }
-    }
-
     // Calculate error counts for badges
-    val detectorErrorCount = detectorHealth.values.count { !it.isHealthy && it.isRunning }
-    val totalErrorCount = detectorErrorCount + uiState.recentErrors.size
+    val detectorErrorCount = remember(detectorHealth) { unhealthyRunningCount(detectorHealth) }
+    val totalErrorCount = detectorErrorCount + recentErrors.size
 
     // Last updated timestamp
     var lastUpdated by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(detectorHealth, uiState.scanStats) {
+    LaunchedEffect(detectorHealth, scanStats) {
         lastUpdated = System.currentTimeMillis()
     }
 
@@ -101,7 +89,7 @@ fun ServiceHealthStatusScreen(
     }
 
     // Consolidated tabs: Dashboard | Detectors | Diagnostics
-    val tabs = listOf("Dashboard", "Detectors", "Diagnostics")
+    val tabs = HEALTH_TABS
     val pagerState = rememberPagerState(pageCount = { tabs.size })
     val coroutineScope = rememberCoroutineScope()
 
@@ -121,10 +109,7 @@ fun ServiceHealthStatusScreen(
                 },
                 actions = {
                     // Manual refresh button
-                    IconButton(onClick = {
-                        isRefreshing = true
-                        viewModel.requestRefresh()
-                    }) {
+                    IconButton(onClick = { viewModel.requestRefresh() }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh")
                     }
                     // Refresh indicator when scanning
@@ -147,8 +132,8 @@ fun ServiceHealthStatusScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 // Alert Banner - shows when there are errors or unhealthy detectors
                 AlertBanner(
-                    detectorHealth = detectorHealth,
-                    recentErrors = uiState.recentErrors,
+                    unhealthyCount = detectorErrorCount,
+                    errorCount = recentErrors.size,
                     onNavigateToDetectors = {
                         coroutineScope.launch {
                             pagerState.animateScrollToPage(1)
@@ -205,7 +190,16 @@ fun ServiceHealthStatusScreen(
                             scanStatus = scanStatus,
                             isScanning = isScanning,
                             isBound = isBound,
-                            uiState = uiState,
+                            recentErrorCount = recentErrors.size,
+                            bleStatus = health.bleStatus,
+                            wifiStatus = health.wifiStatus,
+                            locationStatus = health.locationStatus,
+                            cellularStatus = health.cellularStatus,
+                            satelliteStatus = health.satelliteStatus,
+                            scanStats = scanStats,
+                            seenBleDevices = health.seenBleDevices,
+                            seenWifiNetworks = health.seenWifiNetworks,
+                            seenCellTowers = health.seenCellTowers,
                             onNavigateToErrors = {
                                 coroutineScope.launch {
                                     pagerState.animateScrollToPage(2)
@@ -227,8 +221,10 @@ fun ServiceHealthStatusScreen(
                         )
                         2 -> DiagnosticsContent(
                             detectorHealth = detectorHealth,
-                            recentErrors = uiState.recentErrors,
-                            uiState = uiState,
+                            recentErrors = recentErrors,
+                            threadingSystemState = health.threadingSystemState,
+                            threadingScannerStates = health.threadingScannerStates,
+                            threadingAlerts = health.threadingAlerts,
                             onNavigateToDetector = { detectorId ->
                                 coroutineScope.launch {
                                     pagerState.animateScrollToPage(1)
@@ -251,6 +247,12 @@ fun ServiceHealthStatusScreen(
     }
 }
 
+private val HEALTH_TABS = listOf("Dashboard", "Detectors", "Diagnostics")
+
+/** Detectors that are running but reporting unhealthy. */
+internal fun unhealthyRunningCount(detectorHealth: Map<String, DetectorHealthStatus>): Int =
+    detectorHealth.values.count { !it.isHealthy && it.isRunning }
+
 // ============================================================================
 // NEW COMPOSABLES
 // ============================================================================
@@ -260,50 +262,44 @@ fun ServiceHealthStatusScreen(
  */
 @Composable
 private fun LastUpdatedText(timestamp: Long) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-
     Text(
-        text = "Updated ${dateFormat.format(Date(timestamp))}",
+        text = "Updated ${UiTimeFormat.format(timestamp, "HH:mm:ss")}",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
 
 /**
- * Pulsing Status Indicator - Animated dot for active states
+ * Pulsing Status Indicator - Animated dot for active states.
+ *
+ * The pulse runs only while [active] (and animations are not turned off) and is applied in the
+ * layer phase via graphicsLayer, so it never recomposes. When still, the dot is drawn at full
+ * size and opacity.
  */
 @Composable
 fun PulsingStatusIndicator(
     color: Color,
     modifier: Modifier = Modifier,
-    size: Int = 12
+    size: Int = 12,
+    active: Boolean = true
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val scale by infiniteTransition.animateFloat(
-        initialValue = 0.8f,
-        targetValue = 1.2f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_scale"
-    )
-    val alpha by infiniteTransition.animateFloat(
-        initialValue = 0.6f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_alpha"
-    )
+    val reduced = rememberReducedMotion()
+    val still = !active || reduced
+    // 800 ms each way, as before (0.8x..1.2x scale, 0.6..1 alpha).
+    val pulse = rememberPulse(active = !still, periodMillis = 1600)
 
     Box(
         modifier = modifier
             .size(size.dp)
-            .scale(scale)
+            .graphicsLayer {
+                val p = if (still) 1f else pulse.value
+                val scale = if (still) 1f else 0.8f + 0.4f * p
+                scaleX = scale
+                scaleY = scale
+                alpha = 0.6f + 0.4f * p
+            }
             .clip(CircleShape)
-            .background(color.copy(alpha = alpha))
+            .background(color)
     )
 }
 
@@ -389,35 +385,30 @@ private fun TabIconWithBadge(
  */
 @Composable
 private fun AlertBanner(
-    detectorHealth: Map<String, DetectorHealthStatus>,
-    recentErrors: List<com.flockyou.service.ScanError>,
+    unhealthyCount: Int,
+    errorCount: Int,
     onNavigateToDetectors: () -> Unit,
     onNavigateToDiagnostics: () -> Unit
 ) {
-    val unhealthyCount = detectorHealth.values.count { !it.isHealthy && it.isRunning }
-    val errorCount = recentErrors.size
-
     if (unhealthyCount == 0 && errorCount == 0) return
 
-    val infiniteTransition = rememberInfiniteTransition(label = "alert_pulse")
-    val alpha by infiniteTransition.animateFloat(
-        initialValue = 0.8f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1000),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "alert_alpha"
-    )
+    // Background alpha pulses 0.8..1 (1 s each way) only while the banner is shown; drawn in
+    // drawBehind so the pulse does not recompose the banner.
+    val pulse = rememberPulse(active = true, periodMillis = 2000)
+    val containerColor = MaterialTheme.colorScheme.errorContainer
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .drawBehind {
+                drawRect(containerColor.copy(alpha = 0.8f + 0.2f * pulse.value))
+            }
             .clickable {
                 if (unhealthyCount > 0) onNavigateToDetectors()
                 else onNavigateToDiagnostics()
             },
-        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = alpha)
+        color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer
     ) {
         Row(
             modifier = Modifier
@@ -519,52 +510,53 @@ fun CollapsibleSection(
 }
 
 /**
- * Skeleton Loading Card - Shimmer placeholder during initial load
+ * Skeleton Loading Card - Shimmer placeholder during initial load.
+ *
+ * [shimmer] is a 0..1 pulse (see rememberPulse); pass one shared state for several skeletons.
+ * The shimmer alpha (0.3..0.7) is read only in drawBehind, so it never recomposes.
  */
 @Composable
 fun SkeletonLoadingCard(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    shimmer: State<Float> = rememberPulse(active = true, periodMillis = 2000)
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "shimmer")
-    val shimmerAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 0.7f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1000),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "shimmer_alpha"
-    )
+    val container = MaterialTheme.colorScheme.surfaceVariant
+    val bar = MaterialTheme.colorScheme.outline
+    val cardShape: CornerBasedShape = MaterialTheme.shapes.medium
+    val barShape = RoundedCornerShape(4.dp)
+    fun shimmerAlpha() = 0.3f + 0.4f * shimmer.value
 
     Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = shimmerAlpha)
-        )
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .drawBehind { drawRect(container.copy(alpha = shimmerAlpha())) },
+        shape = cardShape,
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.6f)
                     .height(20.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(MaterialTheme.colorScheme.outline.copy(alpha = shimmerAlpha))
+                    .clip(barShape)
+                    .drawBehind { drawRect(bar.copy(alpha = shimmerAlpha())) }
             )
             Spacer(modifier = Modifier.height(12.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(16.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(MaterialTheme.colorScheme.outline.copy(alpha = shimmerAlpha * 0.7f))
+                    .clip(barShape)
+                    .drawBehind { drawRect(bar.copy(alpha = shimmerAlpha() * 0.7f)) }
             )
             Spacer(modifier = Modifier.height(8.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.8f)
                     .height(16.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(MaterialTheme.colorScheme.outline.copy(alpha = shimmerAlpha * 0.7f))
+                    .clip(barShape)
+                    .drawBehind { drawRect(bar.copy(alpha = shimmerAlpha() * 0.7f)) }
             )
         }
     }
@@ -582,27 +574,18 @@ private fun DetectorHealthContent(
 ) {
     // Filter state
     var selectedFilter by remember { mutableStateOf("All") }
-    val filters = listOf("All", "Running", "Unhealthy", "Errors")
+    val filters = DETECTOR_FILTERS
 
-    val detectors = listOf(
-        DetectorHealthStatus.DETECTOR_BLE to ("BLE Scanner" to Icons.Default.Bluetooth),
-        DetectorHealthStatus.DETECTOR_WIFI to ("WiFi Scanner" to Icons.Default.Wifi),
-        DetectorHealthStatus.DETECTOR_ULTRASONIC to ("Ultrasonic" to Icons.Default.Hearing),
-        DetectorHealthStatus.DETECTOR_ROGUE_WIFI to ("Rogue WiFi" to Icons.Default.WifiFind),
-        DetectorHealthStatus.DETECTOR_RF_SIGNAL to ("RF Signal" to Icons.Default.SignalCellularAlt),
-        DetectorHealthStatus.DETECTOR_CELLULAR to ("Cellular" to Icons.Default.CellTower),
-        DetectorHealthStatus.DETECTOR_GNSS to ("GNSS" to Icons.Default.GpsFixed),
-        DetectorHealthStatus.DETECTOR_SATELLITE to ("Satellite" to Icons.Default.SatelliteAlt)
-    )
-
-    // Filter detectors based on selection
-    val filteredDetectors = detectors.filter { (detectorId, _) ->
-        val health = detectorHealth[detectorId]
-        when (selectedFilter) {
-            "Running" -> health?.isRunning == true
-            "Unhealthy" -> health?.isRunning == true && health.isHealthy == false
-            "Errors" -> health?.lastError != null
-            else -> true
+    // Filter detectors based on selection (outside composition's hot path)
+    val filteredDetectors = remember(detectorHealth, selectedFilter) {
+        detectorEntries().filter { (detectorId, _) ->
+            val health = detectorHealth[detectorId]
+            when (selectedFilter) {
+                "Running" -> health?.isRunning == true
+                "Unhealthy" -> health?.isRunning == true && health.isHealthy == false
+                "Errors" -> health?.lastError != null
+                else -> true
+            }
         }
     }
 
@@ -612,7 +595,7 @@ private fun DetectorHealthContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Filter chips
-        item {
+        item(key = "detector_filters", contentType = "filters") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -631,7 +614,11 @@ private fun DetectorHealthContent(
         }
 
         // Detector cards
-        items(filteredDetectors) { (detectorId, info) ->
+        items(
+            items = filteredDetectors,
+            key = { (detectorId, _) -> "detector:$detectorId" },
+            contentType = { "detector" }
+        ) { (detectorId, info) ->
             val (displayName, icon) = info
             val health = detectorHealth[detectorId]
             DetectorHealthCard(
@@ -644,7 +631,7 @@ private fun DetectorHealthContent(
 
         // Empty state for filters
         if (filteredDetectors.isEmpty()) {
-            item {
+            item(key = "detector_empty", contentType = "empty") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -671,6 +658,20 @@ private fun DetectorHealthContent(
     }
 }
 
+private val DETECTOR_FILTERS = listOf("All", "Running", "Unhealthy", "Errors")
+
+/** Detector id -> (display name, icon), in display order. */
+private fun detectorEntries(): List<Pair<String, Pair<String, ImageVector>>> = listOf(
+    DetectorHealthStatus.DETECTOR_BLE to ("BLE Scanner" to Icons.Default.Bluetooth),
+    DetectorHealthStatus.DETECTOR_WIFI to ("WiFi Scanner" to Icons.Default.Wifi),
+    DetectorHealthStatus.DETECTOR_ULTRASONIC to ("Ultrasonic" to Icons.Default.Hearing),
+    DetectorHealthStatus.DETECTOR_ROGUE_WIFI to ("Rogue WiFi" to Icons.Default.WifiFind),
+    DetectorHealthStatus.DETECTOR_RF_SIGNAL to ("RF Signal" to Icons.Default.SignalCellularAlt),
+    DetectorHealthStatus.DETECTOR_CELLULAR to ("Cellular" to Icons.Default.CellTower),
+    DetectorHealthStatus.DETECTOR_GNSS to ("GNSS" to Icons.Default.GpsFixed),
+    DetectorHealthStatus.DETECTOR_SATELLITE to ("Satellite" to Icons.Default.SatelliteAlt)
+)
+
 @Composable
 private fun DetectorHealthCard(
     name: String,
@@ -680,7 +681,6 @@ private fun DetectorHealthCard(
 ) {
     val isRunning = health?.isRunning == true
     val isHealthy = health?.isHealthy == true
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -762,7 +762,7 @@ private fun DetectorHealthCard(
                 ) {
                     DetailColumn(
                         label = "Last Success",
-                        value = health.lastSuccessfulScan?.let { dateFormat.format(Date(it)) } ?: "--"
+                        value = health.lastSuccessfulScan?.let { UiTimeFormat.format(it, "HH:mm:ss") } ?: "--"
                     )
                     DetailColumn(
                         label = "Failures",
@@ -810,7 +810,7 @@ private fun DetectorHealthCard(
                                 )
                                 health.lastErrorTime?.let { time ->
                                     Text(
-                                        text = dateFormat.format(Date(time)),
+                                        text = UiTimeFormat.format(time, "HH:mm:ss"),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

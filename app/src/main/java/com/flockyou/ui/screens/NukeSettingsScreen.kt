@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.DangerZone
 import com.flockyou.data.NukeSettings
 import com.flockyou.data.NukeSettingsRepository
@@ -33,7 +34,7 @@ fun NukeSettingsScreen(
     onNavigateBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val settings by nukeSettingsRepository.settings.collectAsState(initial = NukeSettings())
+    val settings by nukeSettingsRepository.settings.collectAsStateWithLifecycle(initialValue = NukeSettings())
 
     var showDuressPinDialog by remember { mutableStateOf(false) }
     var showAddDangerZoneDialog by remember { mutableStateOf(false) }
@@ -107,9 +108,9 @@ fun NukeSettingsScreen(
                         SliderSetting(
                             label = "Delay before wipe",
                             value = settings.usbTriggerDelaySeconds.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setUsbTriggerDelaySeconds(it.toInt()) } },
+                            onValueChangeFinished = { scope.launch { nukeSettingsRepository.setUsbTriggerDelaySeconds(it.toInt()) } },
                             valueRange = 0f..60f,
-                            valueLabel = "${settings.usbTriggerDelaySeconds}s",
+                            valueLabel = { "${it.toInt()}s" },
                             steps = 59,
                             minLabel = "Instant",
                             maxLabel = "1 minute"
@@ -133,9 +134,9 @@ fun NukeSettingsScreen(
                         SliderSetting(
                             label = "Failed attempts threshold",
                             value = settings.failedAuthThreshold.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setFailedAuthThreshold(it.toInt()) } },
+                            onValueChangeFinished = { scope.launch { nukeSettingsRepository.setFailedAuthThreshold(it.toInt()) } },
                             valueRange = 3f..50f,
-                            valueLabel = "${settings.failedAuthThreshold} attempts",
+                            valueLabel = { "${it.toInt()} attempts" },
                             steps = 46,
                             minLabel = "3 attempts",
                             maxLabel = "50 attempts"
@@ -145,9 +146,9 @@ fun NukeSettingsScreen(
                             value = settings.failedAuthResetHours.toFloat(),
                             // Same 1..168 h bound as NukeSettingsRepository.setFailedAuthResetHours,
                             // snapping to whole hours.
-                            onValueChange = { scope.launch { nukeSettingsRepository.setFailedAuthResetHours(it.roundToInt()) } },
+                            onValueChangeFinished = { scope.launch { nukeSettingsRepository.setFailedAuthResetHours(it.roundToInt()) } },
                             valueRange = 1f..168f,
-                            valueLabel = "${settings.failedAuthResetHours} hours",
+                            valueLabel = { "${it.roundToInt()} hours" },
                             steps = 166,
                             minLabel = "1 hour",
                             maxLabel = "7 days"
@@ -171,9 +172,9 @@ fun NukeSettingsScreen(
                         SliderSetting(
                             label = "Time until wipe",
                             value = settings.deadManSwitchHours.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setDeadManSwitchHours(it.toInt()) } },
+                            onValueChangeFinished = { scope.launch { nukeSettingsRepository.setDeadManSwitchHours(it.toInt()) } },
                             valueRange = 1f..168f,
-                            valueLabel = formatHours(settings.deadManSwitchHours),
+                            valueLabel = { formatHours(it.toInt()) },
                             minLabel = "1 hour",
                             maxLabel = "7 days"
                         )
@@ -189,9 +190,9 @@ fun NukeSettingsScreen(
                             SliderSetting(
                                 label = "Warning before wipe",
                                 value = settings.deadManSwitchWarningHours.coerceIn(1, maxWarningHours).toFloat(),
-                                onValueChange = { scope.launch { nukeSettingsRepository.setDeadManSwitchWarningHours(it.toInt()) } },
+                                onValueChangeFinished = { scope.launch { nukeSettingsRepository.setDeadManSwitchWarningHours(it.toInt()) } },
                                 valueRange = 1f..maxWarningHours.toFloat(),
-                                valueLabel = "${settings.deadManSwitchWarningHours.coerceIn(1, maxWarningHours)} hours",
+                                valueLabel = { "${it.toInt().coerceIn(1, maxWarningHours)} hours" },
                                 steps = (maxWarningHours - 2).coerceAtLeast(0),
                                 minLabel = "1 hour",
                                 maxLabel = formatHours(maxWarningHours)
@@ -216,9 +217,9 @@ fun NukeSettingsScreen(
                         SliderSetting(
                             label = "Hours offline before wipe",
                             value = settings.networkIsolationHours.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setNetworkIsolationHours(it.toInt()) } },
+                            onValueChangeFinished = { scope.launch { nukeSettingsRepository.setNetworkIsolationHours(it.toInt()) } },
                             valueRange = 1f..48f,
-                            valueLabel = "${settings.networkIsolationHours} hours",
+                            valueLabel = { "${it.toInt()} hours" },
                             steps = 46,
                             minLabel = "1 hour",
                             maxLabel = "2 days"
@@ -247,9 +248,9 @@ fun NukeSettingsScreen(
                         SliderSetting(
                             label = "Delay after SIM removal",
                             value = settings.simRemovalDelaySeconds.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setSimRemovalDelaySeconds(it.toInt()) } },
+                            onValueChangeFinished = { scope.launch { nukeSettingsRepository.setSimRemovalDelaySeconds(it.toInt()) } },
                             valueRange = 0f..600f,
-                            valueLabel = formatSeconds(settings.simRemovalDelaySeconds)
+                            valueLabel = { formatSeconds(it.toInt()) }
                         )
                         SwitchSetting(
                             label = "Only if SIM was previously present",
@@ -275,16 +276,16 @@ fun NukeSettingsScreen(
                         SliderSetting(
                             label = "Reboot count threshold",
                             value = settings.rapidRebootCount.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setRapidRebootCount(it.toInt()) } },
+                            onValueChangeFinished = { scope.launch { nukeSettingsRepository.setRapidRebootCount(it.toInt()) } },
                             valueRange = 2f..10f,
-                            valueLabel = "${settings.rapidRebootCount} reboots"
+                            valueLabel = { "${it.toInt()} reboots" }
                         )
                         SliderSetting(
                             label = "Time window",
                             value = settings.rapidRebootWindowMinutes.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setRapidRebootWindowMinutes(it.toInt()) } },
+                            onValueChangeFinished = { scope.launch { nukeSettingsRepository.setRapidRebootWindowMinutes(it.toInt()) } },
                             valueRange = 1f..30f,
-                            valueLabel = "${settings.rapidRebootWindowMinutes} minutes"
+                            valueLabel = { "${it.toInt()} minutes" }
                         )
                     }
                 }
@@ -308,9 +309,9 @@ fun NukeSettingsScreen(
                         SliderSetting(
                             label = "Delay when entering zone",
                             value = settings.geofenceTriggerDelaySeconds.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setGeofenceTriggerDelaySeconds(it.toInt()) } },
+                            onValueChangeFinished = { scope.launch { nukeSettingsRepository.setGeofenceTriggerDelaySeconds(it.toInt()) } },
                             valueRange = 0f..300f,
-                            valueLabel = formatSeconds(settings.geofenceTriggerDelaySeconds)
+                            valueLabel = { formatSeconds(it.toInt()) }
                         )
 
                         Spacer(modifier = Modifier.height(8.dp))
@@ -438,9 +439,9 @@ fun NukeSettingsScreen(
                                 SliderSetting(
                                     label = "Overwrite passes",
                                     value = settings.secureWipePasses.toFloat(),
-                                    onValueChange = { scope.launch { nukeSettingsRepository.setSecureWipePasses(it.toInt()) } },
+                                    onValueChangeFinished = { scope.launch { nukeSettingsRepository.setSecureWipePasses(it.toInt()) } },
                                     valueRange = 1f..7f,
-                                    valueLabel = "${settings.secureWipePasses} passes",
+                                    valueLabel = { "${it.toInt()} passes" },
                                     steps = 5,
                                     minLabel = "1 pass",
                                     maxLabel = "7 passes (DoD)"
@@ -779,13 +780,16 @@ private fun SwitchSetting(
 private fun SliderSetting(
     label: String,
     value: Float,
-    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: (Float) -> Unit,
     valueRange: ClosedFloatingPointRange<Float>,
-    valueLabel: String,
+    valueLabel: (Float) -> String,
     steps: Int = 0,
     minLabel: String? = null,
     maxLabel: String? = null
 ) {
+    // Local thumb state; the store is written once when the drag ends.
+    // Keyed by the persisted value so a change made elsewhere resyncs it.
+    var localValue by remember(value) { mutableFloatStateOf(value) }
     Column(modifier = Modifier.padding(vertical = 4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -796,14 +800,15 @@ private fun SliderSetting(
                 style = MaterialTheme.typography.bodyMedium
             )
             Text(
-                text = valueLabel,
+                text = valueLabel(localValue),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary
             )
         }
         Slider(
-            value = value,
-            onValueChange = onValueChange,
+            value = localValue,
+            onValueChange = { localValue = it },
+            onValueChangeFinished = { onValueChangeFinished(localValue) },
             valueRange = valueRange,
             steps = steps
         )

@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.flockyou.data.SecuritySettingsRepository
 import com.flockyou.data.SurfaceSettings
@@ -70,8 +71,8 @@ fun SurfaceSettingsScreen(
     viewModel: SurfaceSettingsViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit
 ) {
-    val settings by viewModel.settings.collectAsState()
-    val appLockEnabled by viewModel.appLockEnabled.collectAsState()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val appLockEnabled by viewModel.appLockEnabled.collectAsStateWithLifecycle()
     var showLevelDialog by remember { mutableStateOf(false) }
 
     if (showLevelDialog) {
@@ -238,8 +239,9 @@ private fun WearMinLevelDialog(
         title = { Text("Lowest level sent to the watch") },
         text = {
             Column(modifier = Modifier.selectableGroup()) {
+                val levelsBySeverity = remember { ThreatLevel.entries.sortedBy { it.severity } }
                 // Least severe first; severity, not ordinal (the enum is most-severe-first)
-                ThreatLevel.entries.sortedBy { it.severity }.forEach { level ->
+                levelsBySeverity.forEach { level ->
                     // The row is the one radio control: 48dp high, announced with its label
                     Row(
                         modifier = Modifier

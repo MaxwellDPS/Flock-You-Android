@@ -168,14 +168,18 @@ internal fun AddPlaceDialog(
 
 @Composable
 private fun RadiusSlider(radius: Float, onChange: (Float) -> Unit) {
+    // Local thumb state: the dialog only hears about the value when the drag ends,
+    // so the whole dialog does not recompose on every drag frame.
+    var localRadius by remember(radius) { mutableFloatStateOf(radius) }
     Column {
         Text(
-            text = "Radius: ${radius.roundToInt()} m",
+            text = "Radius: ${localRadius.roundToInt()} m",
             style = MaterialTheme.typography.bodyMedium
         )
         Slider(
-            value = radius,
-            onValueChange = { onChange((it / 10f).roundToInt() * 10f) },
+            value = localRadius,
+            onValueChange = { localRadius = (it / 10f).roundToInt() * 10f },
+            onValueChangeFinished = { onChange(localRadius) },
             valueRange = PlaceBaselinePolicy.MIN_RADIUS_M.toFloat()..PlaceBaselinePolicy.MAX_RADIUS_M.toFloat()
         )
         Text(

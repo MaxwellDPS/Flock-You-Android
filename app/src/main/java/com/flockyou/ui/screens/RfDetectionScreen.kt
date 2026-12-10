@@ -28,11 +28,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.R
 import com.flockyou.service.RfSignalAnalyzer
 import com.flockyou.service.RfSignalAnalyzer.*
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
+import com.flockyou.ui.components.UiTimeFormat
 import java.util.*
 
 /**
@@ -51,7 +52,8 @@ fun RfDetectionScreen(
     viewModel: MainViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    // Only the RF slice: other sensors' IPC ticks do not recompose this screen.
+    val rfState by viewModel.rfState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     // Request fresh data when screen opens
@@ -59,11 +61,13 @@ fun RfDetectionScreen(
         viewModel.requestRefresh()
     }
 
-    val rfStatus = uiState.rfStatus
-    val rfAnomalies = viewModel.getFilteredRfAnomaliesWithFp()
-    val detectedDrones = uiState.detectedDrones
-    val isScanning = uiState.isScanning
-    val advancedMode = uiState.advancedMode
+    val rfStatus = rfState.rfStatus
+    // Mode-aware filtering (incl. FP) is done off the main thread in MainFeatureFlows.
+    val rfAnomalies = rfState.anomalies
+    val detectedDrones = rfState.detectedDrones
+    val isScanning = rfState.isScanning
+    // The mode the anomalies were filtered with.
+    val advancedMode = rfState.advancedMode
 
     val tabs = listOf("Status", "Anomalies", "Drones")
 
@@ -525,10 +529,9 @@ private fun RfSignalAnalysisCard(rfStatus: RfEnvironmentStatus) {
                     RfDetailRow("Surveillance Cameras", rfStatus.surveillanceCameras.toString())
                     RfDetailRow("Drones Detected", rfStatus.dronesDetected.toString())
 
-                    val dateFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
                     RfDetailRow(
                         "Last Scan",
-                        dateFormat.format(Date(rfStatus.lastScanTime))
+                        UiTimeFormat.format(rfStatus.lastScanTime, TIME_PATTERN)
                     )
                 }
             }
@@ -775,7 +778,10 @@ private fun RfAnomaliesContent(
     anomalies: List<RfAnomaly>,
     onClear: (() -> Unit)? = null
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    // Sorted once per new list, not on every recomposition.
+    val sortedAnomalies = remember(anomalies) {
+        anomalies.distinctBy { it.id }.sortedByDescending { it.timestamp }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -831,10 +837,11 @@ private fun RfAnomaliesContent(
             }
 
             items(
-                items = anomalies.sortedByDescending { it.timestamp },
-                key = { it.id }
+                items = sortedAnomalies,
+                key = { "rf-anomaly-${it.type.name}-${it.timestamp}-${it.id}" },
+                contentType = { "rf_anomaly" }
             ) { anomaly ->
-                RfAnomalyCard(anomaly = anomaly, dateFormat = dateFormat)
+                RfAnomalyCard(anomaly = anomaly)
             }
         }
 
@@ -847,8 +854,7 @@ private fun RfAnomaliesContent(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RfAnomalyCard(
-    anomaly: RfAnomaly,
-    dateFormat: SimpleDateFormat
+    anomaly: RfAnomaly
 ) {
     val severityColor = com.flockyou.ui.theme.FlockTheme.colors.threat(anomaly.severity).accent
 
@@ -886,7 +892,7 @@ private fun RfAnomalyCard(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = dateFormat.format(Date(anomaly.timestamp)),
+                            text = UiTimeFormat.format(anomaly.timestamp, TIME_PATTERN),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -971,7 +977,10 @@ private fun DronesContent(
     drones: List<DroneInfo>,
     isScanning: Boolean
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    // Sorted once per new list, not on every recomposition.
+    val sortedDrones = remember(drones) {
+        drones.distinctBy { it.bssid }.sortedByDescending { it.lastSeen }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -1016,10 +1025,11 @@ private fun DronesContent(
             }
 
             items(
-                items = drones.sortedByDescending { it.lastSeen },
-                key = { it.bssid }
+                items = sortedDrones,
+                key = { "rf-drone-${it.bssid}" },
+                contentType = { "rf_drone" }
             ) { drone ->
-                DroneCard(drone = drone, dateFormat = dateFormat)
+                DroneCard(drone = drone)
             }
         }
 
@@ -1062,8 +1072,7 @@ private fun DronesContent(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DroneCard(
-    drone: DroneInfo,
-    dateFormat: SimpleDateFormat
+    drone: DroneInfo
 ) {
     var expanded by remember { mutableStateOf(false) }
 
@@ -1132,8 +1141,8 @@ private fun DroneCard(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     RfDetailRow("BSSID", drone.bssid)
-                    RfDetailRow("First Seen", dateFormat.format(Date(drone.firstSeen)))
-                    RfDetailRow("Last Seen", dateFormat.format(Date(drone.lastSeen)))
+                    RfDetailRow("First Seen", UiTimeFormat.format(drone.firstSeen, TIME_PATTERN))
+                    RfDetailRow("Last Seen", UiTimeFormat.format(drone.lastSeen, TIME_PATTERN))
                     RfDetailRow("Times Seen", drone.seenCount.toString())
                     RfDetailRow("Signal Strength", "${drone.rssi}dBm")
 
@@ -1168,3 +1177,4 @@ private fun ExperimentalBadge() {
     }
 }
 
+private const val TIME_PATTERN = "HH:mm:ss"

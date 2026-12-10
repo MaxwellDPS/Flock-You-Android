@@ -15,14 +15,15 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.detection.tpms.TpmsMonitor
 import com.flockyou.detection.tpms.TpmsOwnership
@@ -33,15 +34,18 @@ import com.flockyou.ui.components.SectionHeader
 import com.flockyou.ui.components.ThreatBadge
 import com.flockyou.ui.components.toTextColor
 import com.flockyou.ui.theme.FlockTheme
-import java.text.DateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 
 private const val COLLAPSED_ROWS = 6
 
 /** Tyre sensor (TPMS) card of the Flipper tab, bound to the [TpmsMonitor]. */
 @Composable
 fun TpmsSensorsSection(monitor: TpmsMonitor) {
-    val state by monitor.state.collectAsState()
+    val state by monitor.state.collectAsStateWithLifecycle()
     TpmsSensorsCard(
         state = state,
         onMarkMine = monitor::markMine,
@@ -122,15 +126,21 @@ fun TpmsSensorsCard(
             }
 
             if (state.sensors.isNotEmpty()) {
-                val rows = if (showAll) state.sensors else state.sensors.take(COLLAPSED_ROWS)
+                // Order comes from the monitor's snapshot; only the collapsed slice is taken here.
+                val rows = remember(state.sensors, showAll) {
+                    if (showAll) state.sensors else state.sensors.take(COLLAPSED_ROWS)
+                }
                 Text(
                     text = "Mark your own vehicle's sensors as \"Mine\" so they are never reported as a tail.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 rows.forEach { sensor ->
-                    Divider(color = MaterialTheme.colorScheme.outlineVariant)
-                    TpmsSensorRow(sensor, onMarkMine, onMarkNotMine)
+                    // Stable identity per sensor so rows keep their state when the list reorders.
+                    key(sensor.record.sensorId) {
+                        Divider(color = MaterialTheme.colorScheme.outlineVariant)
+                        TpmsSensorRow(sensor, onMarkMine, onMarkNotMine)
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -179,6 +189,21 @@ private fun TpmsSensorRow(
         else -> "Passing" to MaterialTheme.colorScheme.onSurfaceVariant
     }
 
+    // Text built once per record change, not on every recomposition.
+    val sightingsText = remember(record) {
+        "Seen ${record.sightingCount}x at ${record.places.size} " +
+            (if (record.places.size == 1) "place" else "places") +
+            ", last ${formatTime(record.lastSeen)}"
+    }
+    val radioText = remember(record) {
+        listOfNotNull(
+            record.protocol,
+            "%.2f MHz".format(record.frequencyHz / 1_000_000.0),
+            record.lastPressureKpa?.let { "%.0f kPa".format(it) },
+            record.lastTemperatureC?.let { "%.0f °C".format(it) }
+        ).joinToString(" · ")
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -209,19 +234,12 @@ private fun TpmsSensorRow(
                 )
             }
             Text(
-                text = "Seen ${record.sightingCount}x at ${record.places.size} " +
-                    (if (record.places.size == 1) "place" else "places") +
-                    ", last ${formatTime(record.lastSeen)}",
+                text = sightingsText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                text = listOfNotNull(
-                    record.protocol,
-                    "%.2f MHz".format(record.frequencyHz / 1_000_000.0),
-                    record.lastPressureKpa?.let { "%.0f kPa".format(it) },
-                    record.lastTemperatureC?.let { "%.0f °C".format(it) }
-                ).joinToString(" · "),
+                text = radioText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -234,5 +252,9 @@ private fun TpmsSensorRow(
     }
 }
 
+/** Locale short date + time, same style as the former DateFormat.SHORT; immutable and thread-safe. */
+private val SHORT_DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
+
 private fun formatTime(timestamp: Long): String =
-    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(timestamp))
+    SHORT_DATE_TIME.withLocale(Locale.getDefault())
+        .format(Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()))

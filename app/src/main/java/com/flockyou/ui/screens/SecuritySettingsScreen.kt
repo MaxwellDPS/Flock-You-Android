@@ -16,6 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.LockMethod
 import com.flockyou.data.SecuritySettings
 import com.flockyou.security.AppLockManager
@@ -29,7 +30,7 @@ fun SecuritySettingsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val settings by appLockManager.settings.collectAsState(initial = SecuritySettings())
+    val settings by appLockManager.settings.collectAsStateWithLifecycle(initialValue = SecuritySettings())
 
     var showSetPinDialog by remember { mutableStateOf(false) }
     var showChangePinDialog by remember { mutableStateOf(false) }
@@ -442,6 +443,12 @@ fun SecuritySettingsScreen(
 
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
+                    // Local thumb state; the store is written once when the drag ends.
+                    // Keyed by the persisted value so a change made elsewhere resyncs it.
+                    var localLockTimeout by remember(settings.lockTimeoutSeconds) {
+                        mutableFloatStateOf(settings.lockTimeoutSeconds.toFloat())
+                    }
+                    val localLockTimeoutSeconds = localLockTimeout.toInt()
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -456,10 +463,10 @@ fun SecuritySettingsScreen(
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = when (settings.lockTimeoutSeconds) {
+                                    text = when (localLockTimeoutSeconds) {
                                         0 -> "Lock immediately"
                                         -1 -> "Only on app restart"
-                                        else -> "Lock after ${settings.lockTimeoutSeconds} seconds"
+                                        else -> "Lock after $localLockTimeoutSeconds seconds"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -468,10 +475,12 @@ fun SecuritySettingsScreen(
                         }
                         Spacer(modifier = Modifier.height(16.dp))
                         Slider(
-                            value = settings.lockTimeoutSeconds.toFloat(),
-                            onValueChange = { value ->
+                            value = localLockTimeout,
+                            onValueChange = { localLockTimeout = it },
+                            onValueChangeFinished = {
+                                val seconds = localLockTimeout.toInt()
                                 scope.launch {
-                                    appLockManager.setLockTimeoutSeconds(value.toInt())
+                                    appLockManager.setLockTimeoutSeconds(seconds)
                                 }
                             },
                             valueRange = 0f..120f,

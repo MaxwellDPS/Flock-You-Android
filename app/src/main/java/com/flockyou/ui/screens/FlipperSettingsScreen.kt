@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.scanner.flipper.FlipperConnectionPreference
 import com.flockyou.scanner.flipper.FlipperSettings
 import com.flockyou.scanner.flipper.FlipperSubGhzScanStatus
@@ -35,14 +36,14 @@ fun FlipperSettingsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val settings by viewModel.settings.collectAsState()
-    val connectionState by viewModel.connectionState.collectAsState()
-    val isInstalling by viewModel.isInstalling.collectAsState()
-    val installProgress by viewModel.installProgress.collectAsState()
-    val showDevicePicker by viewModel.showDevicePicker.collectAsState()
-    val discoveredDevices by viewModel.discoveredDevices.collectAsState()
-    val isScanning by viewModel.isScanning.collectAsState()
-    val subGhzScanStatus by viewModel.subGhzScanStatus.collectAsState()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
+    val isInstalling by viewModel.isInstalling.collectAsStateWithLifecycle()
+    val installProgress by viewModel.installProgress.collectAsStateWithLifecycle()
+    val showDevicePicker by viewModel.showDevicePicker.collectAsStateWithLifecycle()
+    val discoveredDevices by viewModel.discoveredDevices.collectAsStateWithLifecycle()
+    val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
+    val subGhzScanStatus by viewModel.subGhzScanStatus.collectAsStateWithLifecycle()
 
     // Bluetooth device picker dialog
     if (showDevicePicker) {
@@ -1030,6 +1031,8 @@ private fun BluetoothDevicePickerDialog(
     onDismiss: () -> Unit,
     onRescan: () -> Unit
 ) {
+    // Sort once per device-list change, not on every recomposition
+    val sortedDevices = remember(devices) { devices.sortedByDescending { it.rssi } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -1071,7 +1074,8 @@ private fun BluetoothDevicePickerDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    devices.sortedByDescending { it.rssi }.forEach { device ->
+                    sortedDevices.forEach { device ->
+                        key(device.address) {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1119,6 +1123,7 @@ private fun BluetoothDevicePickerDialog(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                        }
                         }
                     }
                 }

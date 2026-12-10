@@ -11,7 +11,10 @@ import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.data.PrivacySettingsRepository
 import com.flockyou.service.ScanningServiceConnection
 import dagger.hilt.android.lifecycle.HiltViewModel
+import com.flockyou.detection.remoteid.RemoteIdSnapshot
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -31,7 +34,36 @@ data class MapUiState(
     val filterActiveOnly: Boolean = false
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
+/** GPS status chip on the map. */
+enum class MapGpsStatus {
+    ACTIVE, SEARCHING, DISABLED
+}
+
+/**
+ * Everything the map chrome (status chip, count, empty states, accuracy circle) needs, computed
+ * off the main thread so the screen does no list work in composition.
+ */
+data class MapLocationSummary(
+    /** Filtered detections (with or without a position). */
+    val filteredCount: Int = 0,
+    /** Filtered detections that have a position ("N locations"). */
+    val locationCount: Int = 0,
+    /** Detections before filtering; non-zero with [filteredCount] 0 means filters hide all. */
+    val unfilteredCount: Int = 0,
+    val gpsStatus: MapGpsStatus = MapGpsStatus.SEARCHING,
+    /** Position of the most recent filtered detection. */
+    val latestLatitude: Double? = null,
+    val latestLongitude: Double? = null,
+    /** Rough accuracy estimated from the latest detection's signal strength (as before). */
+    val accuracyMeters: Float? = null
+) {
+    val hasLocationData: Boolean get() = locationCount > 0
+}
+
+/** Initial map zoom (the whole USA); also the "not yet fitted" marker for the first auto-fit. */
+internal const val MAP_INITIAL_ZOOM = 4.0
+
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
 class MapViewModel @Inject constructor(
     private val repository: DetectionRepository,
@@ -47,11 +79,83 @@ class MapViewModel @Inject constructor(
      */
     val detectionsWithLocation: StateFlow<List<Detection>> = _uiState
         .map { state -> getFilteredDetections(state) }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = emptyList()
         )
+
+    /** Map zoom quantised to whole levels; written by the map listener, never Compose state. */
+    private val zoomLevel = MutableStateFlow(MAP_INITIAL_ZOOM.toInt())
+
+    /** Called by the MapView zoom listener (any thread, any frequency). */
+    fun onZoomChanged(zoom: Double) {
+        zoomLevel.value = kotlin.math.floor(zoom).toInt()
+    }
+
+    /**
+     * Detection markers, clustered for the current zoom on [Dispatchers.Default]. Zoom changes
+     * are debounced (a pinch emits many) and collapsed to the side of the clustering threshold,
+     * because the grid does not change size with zoom.
+     */
+    val clusters: StateFlow<List<MapCluster>> = combine(
+        detectionsWithLocation,
+        zoomLevel
+            .debounce(ZOOM_DEBOUNCE_MS)
+            .map { effectiveClusterZoom(it) }
+            .distinctUntilChanged()
+    ) { detections, zoom ->
+        clusterMarkers(detections.mapNotNull { it.toMapPoint() }, zoom)
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    /** Status chip, count, empty states and accuracy circle inputs. */
+    val locationSummary: StateFlow<MapLocationSummary> = combine(
+        detectionsWithLocation,
+        _uiState.map { it.allDetectionsWithLocation.size }.distinctUntilChanged()
+    ) { filtered, unfilteredCount ->
+        summarise(filtered, unfilteredCount)
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = MapLocationSummary()
+        )
+
+    /**
+     * Filtered detections that carry a Remote ID snapshot (drone / operator overlays). Parsed on
+     * [Dispatchers.Default] so the map only touches its Remote ID overlays when these change.
+     */
+    val remoteIdDetections: StateFlow<List<Detection>> = detectionsWithLocation
+        .map { list -> list.filter { RemoteIdSnapshot.fromRawData(it.rawData) != null } }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    /** Number of active filters (top bar badge). */
+    val activeFilterCount: StateFlow<Int> = _uiState
+        .map { countActiveFilters(it) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    /** The detection behind a tapped marker (searched on tap only). */
+    fun findDetection(id: String): Detection? =
+        detectionsWithLocation.value.firstOrNull { it.id == id }
+            ?: _uiState.value.allDetectionsWithLocation.firstOrNull { it.id == id }
 
     init {
         viewModelScope.launch {
@@ -234,8 +338,9 @@ class MapViewModel @Inject constructor(
         }
     }
 
-    fun getActiveFilterCount(): Int {
-        val state = _uiState.value
+    fun getActiveFilterCount(): Int = countActiveFilters(_uiState.value)
+
+    private fun countActiveFilters(state: MapUiState): Int {
         var count = 0
         if (state.filterThreatLevel != null) count++
         if (state.filterDeviceTypes.isNotEmpty()) count += state.filterDeviceTypes.size
@@ -244,5 +349,44 @@ class MapViewModel @Inject constructor(
         if (state.filterSignalStrength.isNotEmpty()) count += state.filterSignalStrength.size
         if (state.filterActiveOnly) count++
         return count
+    }
+
+    private fun summarise(filtered: List<Detection>, unfilteredCount: Int): MapLocationSummary {
+        var locationCount = 0
+        var latest: Detection? = null
+        for (d in filtered) {
+            if (d.latitude != null && d.longitude != null) {
+                locationCount++
+                if (latest == null || d.timestamp > latest.timestamp) latest = d
+            }
+        }
+        val status = when {
+            locationCount > 0 -> MapGpsStatus.ACTIVE
+            filtered.isEmpty() -> MapGpsStatus.SEARCHING
+            else -> MapGpsStatus.DISABLED
+        }
+        // Estimate accuracy based on signal strength (rough approximation, unchanged)
+        val accuracy = latest?.let {
+            when (it.signalStrength) {
+                SignalStrength.EXCELLENT -> 10f
+                SignalStrength.GOOD -> 25f
+                SignalStrength.MEDIUM -> 50f
+                SignalStrength.WEAK -> 100f
+                else -> 150f
+            }
+        }
+        return MapLocationSummary(
+            filteredCount = filtered.size,
+            locationCount = locationCount,
+            unfilteredCount = unfilteredCount,
+            gpsStatus = status,
+            latestLatitude = latest?.latitude,
+            latestLongitude = latest?.longitude,
+            accuracyMeters = accuracy
+        )
+    }
+
+    private companion object {
+        const val ZOOM_DEBOUNCE_MS = 100L
     }
 }

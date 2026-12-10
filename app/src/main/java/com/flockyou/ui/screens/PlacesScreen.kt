@@ -36,7 +36,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.baseline.BaselineAlertMode
 import com.flockyou.baseline.DwellCandidate
 import com.flockyou.baseline.PlaceBaselinePolicy
@@ -68,11 +68,11 @@ fun PlacesScreen(
     onNavigateBack: () -> Unit,
     viewModel: PlacesViewModel = hiltViewModel()
 ) {
-    val snapshot by viewModel.snapshot.collectAsState()
-    val suggestions by viewModel.suggestions.collectAsState()
-    val autoPurge by viewModel.autoPurgeOnScreenLock.collectAsState()
-    val locationState by viewModel.location.collectAsState()
-    val message by viewModel.message.collectAsState()
+    val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
+    val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
+    val autoPurge by viewModel.autoPurgeOnScreenLock.collectAsStateWithLifecycle()
+    val locationState by viewModel.location.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(message) {
@@ -201,7 +201,7 @@ fun PlacesScreen(
                 }
             }
 
-            items(snapshot.places, key = { it.id }) { place ->
+            items(snapshot.places, key = { it.id }, contentType = { "place" }) { place ->
                 PlaceCard(
                     place = place,
                     baseline = snapshot.baselineOf(place.id),
@@ -230,7 +230,7 @@ fun PlacesScreen(
                 }
             }
 
-            items(suggestions, key = { "suggestion_${it.id}" }) { candidate ->
+            items(suggestions, key = { "suggestion_${it.id}" }, contentType = { "suggestion" }) { candidate ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = FlockTheme.shapes.md,

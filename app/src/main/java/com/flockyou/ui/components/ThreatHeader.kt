@@ -10,6 +10,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -126,45 +128,33 @@ fun ThreatHeader(
     val (primaryColor, secondaryColor) = threatLevel.toGradientColors()
     val textColor = threatLevel.toTextColor()
     val pulseMillis = FlockTheme.motion.pulse
-    val isCritical = threatLevel == ThreatLevel.CRITICAL
+    // Same condition as before (active CRITICAL), compared by severity rather than identity/ordinal.
+    val isCritical = threatLevel.severity >= ThreatLevel.CRITICAL.severity
     val shouldPulse = isActive && isCritical
 
-    // Pulsing animation for active critical detections
-    val infiniteTransition = rememberInfiniteTransition(label = "threatPulse")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.7f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(pulseMillis, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.05f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(pulseMillis, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseScale"
-    )
+    // Pulse (0..1) only while an active critical threat is shown; idle otherwise (no frames).
+    // One full cycle = out and back, each half lasting pulseMillis, as before.
+    // Read only in graphicsLayer / drawBehind lambdas.
+    val pulse = rememberPulse(active = shouldPulse, periodMillis = pulseMillis * 2)
+    val surfaceColor = MaterialTheme.colorScheme.surface
 
-    val effectiveAlpha = if (shouldPulse) pulseAlpha else 1f
     val contextText = getThreatContextText(threatLevel, deviceType)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        primaryColor.copy(alpha = 0.4f * effectiveAlpha),
-                        secondaryColor.copy(alpha = 0.2f * effectiveAlpha),
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+            .drawBehind {
+                val effectiveAlpha = if (shouldPulse) pulseAlphaOf(pulse.value) else 1f
+                drawRect(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            primaryColor.copy(alpha = 0.4f * effectiveAlpha),
+                            secondaryColor.copy(alpha = 0.2f * effectiveAlpha),
+                            surfaceColor.copy(alpha = 0.95f)
+                        )
                     )
                 )
-            )
+            }
             .semantics {
                 contentDescription = "Threat header showing ${threatLevel.displayName} threat level with score $threatScore out of 100 for ${deviceType.displayName}"
             }
@@ -201,7 +191,7 @@ fun ThreatHeader(
                 deviceType = deviceType,
                 isActive = isActive,
                 shouldPulse = shouldPulse,
-                pulseScale = pulseScale,
+                pulse = pulse,
                 primaryColor = primaryColor
             )
 
@@ -212,7 +202,7 @@ fun ThreatHeader(
                 threatScore = threatScore,
                 primaryColor = textColor,
                 shouldPulse = shouldPulse,
-                pulseAlpha = pulseAlpha
+                pulse = pulse
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -231,7 +221,7 @@ fun ThreatHeader(
             if (isActive && isCritical) {
                 Spacer(modifier = Modifier.height(8.dp))
                 ActiveThreatIndicator(
-                    pulseAlpha = pulseAlpha,
+                    pulse = pulse,
                     primaryColor = textColor
                 )
             }
@@ -248,15 +238,20 @@ private fun ThreatBadgeLarge(
     deviceType: DeviceType,
     isActive: Boolean,
     shouldPulse: Boolean,
-    pulseScale: Float,
+    pulse: State<Float>,
     primaryColor: Color
 ) {
     val icon = deviceType.toIcon()
-    val effectiveScale = if (shouldPulse) pulseScale else 1f
 
     Surface(
         modifier = Modifier
-            .size((80 * effectiveScale).dp),
+            .size(80.dp)
+            // Scale in the layer phase: no relayout per frame.
+            .graphicsLayer {
+                val scale = if (shouldPulse) pulseScaleOf(pulse.value) else 1f
+                scaleX = scale
+                scaleY = scale
+            },
         shape = CircleShape,
         color = primaryColor.copy(alpha = 0.2f),
         shadowElevation = if (isActive) 8.dp else 4.dp
@@ -267,7 +262,7 @@ private fun ThreatBadgeLarge(
         ) {
             // Inner circle with icon
             Surface(
-                modifier = Modifier.size((60 * effectiveScale).dp),
+                modifier = Modifier.size(60.dp),
                 shape = CircleShape,
                 color = primaryColor.copy(alpha = 0.3f)
             ) {
@@ -300,9 +295,8 @@ private fun ThreatScoreDisplay(
     threatScore: Int,
     primaryColor: Color,
     shouldPulse: Boolean,
-    pulseAlpha: Float
+    pulse: State<Float>
 ) {
-    val scoreAlpha = if (shouldPulse) pulseAlpha else 1f
 
     Row(
         verticalAlignment = Alignment.Bottom,
@@ -312,7 +306,10 @@ private fun ThreatScoreDisplay(
             text = "$threatScore",
             style = MaterialTheme.typography.displayMedium,
             fontWeight = FontWeight.Bold,
-            color = primaryColor.copy(alpha = scoreAlpha)
+            color = primaryColor,
+            modifier = Modifier.graphicsLayer {
+                alpha = if (shouldPulse) pulseAlphaOf(pulse.value) else 1f
+            }
         )
         Text(
             text = "/100",
@@ -335,7 +332,7 @@ private fun ThreatScoreDisplay(
  */
 @Composable
 private fun ActiveThreatIndicator(
-    pulseAlpha: Float,
+    pulse: State<Float>,
     primaryColor: Color
 ) {
     Row(
@@ -346,8 +343,9 @@ private fun ActiveThreatIndicator(
         Box(
             modifier = Modifier
                 .size(8.dp)
-                .clip(CircleShape)
-                .background(primaryColor.copy(alpha = pulseAlpha))
+                .drawBehind {
+                    drawCircle(primaryColor.copy(alpha = pulseAlphaOf(pulse.value)))
+                }
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
@@ -360,6 +358,12 @@ private fun ActiveThreatIndicator(
         )
     }
 }
+
+/** Pulse 0..1 -> alpha 1..0.7 (rest state, incl. reduced motion, is full opacity). */
+private fun pulseAlphaOf(pulse: Float): Float = 1f - 0.3f * pulse
+
+/** Pulse 0..1 -> scale 1..1.05. */
+private fun pulseScaleOf(pulse: Float): Float = 1f + 0.05f * pulse
 
 // ==================== PREVIEWS ====================
 

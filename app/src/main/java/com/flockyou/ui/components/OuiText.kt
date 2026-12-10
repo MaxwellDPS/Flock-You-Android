@@ -13,6 +13,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.flockyou.data.oui.OuiLookupService
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -113,7 +114,7 @@ fun OuiText(
     viewModel: OuiLookupViewModel = hiltViewModel()
 ) {
     // Trigger lookup and observe results reactively
-    val lookupResults by viewModel.lookupResults.collectAsState()
+    val lookupResults by viewModel.lookupResults.collectAsStateWithLifecycle()
 
     // Trigger the lookup on composition
     LaunchedEffect(macAddress) {
@@ -178,7 +179,7 @@ fun ManufacturerText(
     }
 
     // Trigger lookup and observe results reactively
-    val lookupResults by viewModel.lookupResults.collectAsState()
+    val lookupResults by viewModel.lookupResults.collectAsStateWithLifecycle()
 
     // Trigger the lookup on composition
     LaunchedEffect(macAddress) {
@@ -224,7 +225,7 @@ fun MacAddressWithManufacturer(
     viewModel: OuiLookupViewModel = hiltViewModel()
 ) {
     // Trigger lookup and observe results
-    val lookupResults by viewModel.lookupResults.collectAsState()
+    val lookupResults by viewModel.lookupResults.collectAsStateWithLifecycle()
 
     // Trigger the lookup on composition
     LaunchedEffect(macAddress) {

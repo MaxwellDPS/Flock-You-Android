@@ -1,55 +1,39 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.flockyou.ui.screens
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
-import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.SatelliteAlt
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.Badge
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import com.flockyou.data.model.*
-import com.flockyou.scanner.flipper.FlipperConnectionState
-import com.flockyou.service.CellularMonitor
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.res.stringResource
-import com.flockyou.R
-import java.text.SimpleDateFormat
-import java.util.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import com.flockyou.ui.components.*
-import com.flockyou.ui.theme.*
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.collectLatest
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.material.ExperimentalMaterialApi
-import androidx.compose.material.pullrefresh.PullRefreshIndicator
-import androidx.compose.material.pullrefresh.pullRefresh
-import androidx.compose.material.pullrefresh.rememberPullRefreshState
-import kotlinx.coroutines.delay
-import androidx.compose.material3.OutlinedTextFieldDefaults
 
 /**
  * Detection modules grid with quick access to specialized detection screens
@@ -62,10 +46,8 @@ internal fun DetectionModulesGrid(
     onNavigateToSatelliteDetection: () -> Unit,
     onNavigateToWifiSecurity: () -> Unit,
     onNavigateToBugSweep: () -> Unit = {},
-    wifiAnomalyCount: Int,
-    rfAnomalyCount: Int,
-    ultrasonicBeaconCount: Int,
-    satelliteAnomalyCount: Int
+    /** Badge counts, precomputed off the main thread ([MainViewModel.homeModuleCounts]). */
+    counts: HomeModuleCounts
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -81,7 +63,7 @@ internal fun DetectionModulesGrid(
                 title = "WiFi Security",
                 description = "Evil twin & rogue AP detection",
                 icon = Icons.Default.Wifi,
-                badgeCount = wifiAnomalyCount,
+                badgeCount = counts.rogueWifiAnomalyCount,
                 iconTint = Color(0xFF2196F3),
                 onClick = onNavigateToWifiSecurity
             )
@@ -90,7 +72,7 @@ internal fun DetectionModulesGrid(
                 title = "RF Analysis",
                 description = "Jammers, drones & spectrum",
                 icon = Icons.Default.Radio,
-                badgeCount = rfAnomalyCount,
+                badgeCount = counts.rfAnomalyCount,
                 iconTint = Color(0xFF9C27B0),
                 onClick = onNavigateToRfDetection
             )
@@ -106,7 +88,7 @@ internal fun DetectionModulesGrid(
                 title = "Ultrasonic",
                 description = "Audio tracking beacons",
                 icon = Icons.Default.GraphicEq,
-                badgeCount = ultrasonicBeaconCount,
+                badgeCount = counts.ultrasonicBeaconCount,
                 iconTint = Color(0xFFFF9800),
                 onClick = onNavigateToUltrasonicDetection
             )
@@ -115,7 +97,7 @@ internal fun DetectionModulesGrid(
                 title = "Satellite",
                 description = "NTN & Direct-to-Cell",
                 icon = Icons.Default.SatelliteAlt,
-                badgeCount = satelliteAnomalyCount,
+                badgeCount = counts.satelliteAnomalyCount,
                 iconTint = Color(0xFF4CAF50),
                 onClick = onNavigateToSatelliteDetection
             )
@@ -226,8 +208,3 @@ private fun DetectionModuleCard(
         }
     }
 }
-
-/**
- * Permission recovery button that opens app settings
- * Used when a permission is denied and needs to be granted manually
- */

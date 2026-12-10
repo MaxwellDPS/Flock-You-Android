@@ -24,12 +24,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.ai.EnrichmentState
 import com.flockyou.ai.EnrichmentStatus
 import com.flockyou.data.model.*
 import com.flockyou.ui.theme.*
-import java.text.SimpleDateFormat
 import java.util.*
 
 /**
@@ -49,7 +48,7 @@ private fun EnrichmentStatusRow(
     // analysis is a result, not a pending LLM run: most devices have no LLM at all, and
     // keying this on llmAnalyzed showed "Pending AI analysis" forever.
     val enrichmentState = EnrichmentStatus.stateOf(detection.analyzedAt, detection.llmAnalyzed)
-    val llmEngineActive by EnrichmentStatus.llmEngineActive.collectAsState()
+    val llmEngineActive by EnrichmentStatus.llmEngineActive.collectAsStateWithLifecycle()
     val canPrioritize = onPrioritizeEnrichment != null && EnrichmentStatus.canPrioritize(
         enrichmentState,
         llmEngineActive,
@@ -257,11 +256,10 @@ fun DetectionCard(
     isAnalyzing: Boolean = false,
     onPrioritizeEnrichment: ((Detection) -> Unit)? = null,
     isEnrichmentPending: Boolean = false,
-    ouiLookupViewModel: OuiLookupViewModel = hiltViewModel()
+    ouiVendor: String? = null
 ) {
     val threatColor = detection.threatLevel.toColor()
     val threatTextColor = detection.threatLevel.toTextColor()
-    val dateFormat = remember { SimpleDateFormat("MMM dd", Locale.getDefault()) }
 
     // When the device was last seen (not memoized so it updates on recomposition)
     val relativeTime = lastSeenRowLabel(detection, System.currentTimeMillis())
@@ -276,18 +274,15 @@ fun DetectionCard(
         ),
         onClick = onClick
     ) {
-        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            // Severity stripe
-            Box(
-                modifier = Modifier
-                    .width(FlockTheme.sizes.severityStripe)
-                    .fillMaxHeight()
-                    .background(threatColor)
-            )
-
+        // Severity stripe: drawn behind the content in one measure pass (no intrinsic measurement).
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .severityStripe(threatColor, FlockTheme.sizes.severityStripe)
+        ) {
             Column(
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .padding(FlockTheme.spacing.md)
             ) {
                 Row(
@@ -338,17 +333,7 @@ fun DetectionCard(
                     // Standardized display: "Device Type / Category - Primary Identifier"
                     // Format: Cellular: "Network Type - Cell ID"
                     //         WiFi/BLE: "Manufacturer - MAC"
-                    // Collect OUI lookup results once, before the when block
-                    val lookupResults by ouiLookupViewModel.lookupResults.collectAsState()
-
-                    // Trigger OUI lookup for WIFI and BLUETOOTH_LE protocols if manufacturer is unknown
-                    val macAddress = detection.macAddress
-                    LaunchedEffect(macAddress, detection.protocol) {
-                        if ((detection.protocol == DetectionProtocol.WIFI || detection.protocol == DetectionProtocol.BLUETOOTH_LE)
-                            && detection.manufacturer == null && macAddress != null) {
-                            ouiLookupViewModel.lookupManufacturer(macAddress)
-                        }
-                    }
+                    // The OUI vendor is resolved by the caller (no per-row ViewModel) and passed as [ouiVendor].
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically
@@ -370,7 +355,7 @@ fun DetectionCard(
                             DetectionProtocol.WIFI -> {
                                 // WiFi: "Manufacturer - MAC" or "SSID - MAC"
                                 val resolvedManufacturer = detection.manufacturer
-                                    ?: macAddress?.let { ouiLookupViewModel.getCachedManufacturer(it) }
+                                    ?: ouiVendor
                                 val identifier = detectionIdentifierLine(detection)
                                 if (resolvedManufacturer != null) {
                                     "$resolvedManufacturer \u2022 $identifier"
@@ -382,7 +367,7 @@ fun DetectionCard(
                             DetectionProtocol.BLUETOOTH_LE -> {
                                 // BLE: "Manufacturer - MAC"
                                 val resolvedManufacturer = detection.manufacturer
-                                    ?: macAddress?.let { ouiLookupViewModel.getCachedManufacturer(it) }
+                                    ?: ouiVendor
                                 val identifier = detectionIdentifierLine(detection)
                                 if (resolvedManufacturer != null) {
                                     "$resolvedManufacturer \u2022 $identifier"

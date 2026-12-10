@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.PrivacySettings
 import com.flockyou.network.OrbotHelper
@@ -25,14 +26,14 @@ import kotlinx.coroutines.launch
 import java.util.*
 
 @Composable
-fun NetworkPrivacySection(viewModel: MainViewModel) {
+fun NetworkPrivacySection(viewModel: SettingsViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val networkSettings by viewModel.networkSettings.collectAsState()
-    val isOrbotInstalled by viewModel.isOrbotInstalled.collectAsState()
-    val isOrbotRunning by viewModel.isOrbotRunning.collectAsState()
-    val torConnectionStatus by viewModel.torConnectionStatus.collectAsState()
-    val isTorTesting by viewModel.isTorTesting.collectAsState()
+    val networkSettings by viewModel.networkSettings.collectAsStateWithLifecycle()
+    val isOrbotInstalled by viewModel.isOrbotInstalled.collectAsStateWithLifecycle()
+    val isOrbotRunning by viewModel.isOrbotRunning.collectAsStateWithLifecycle()
+    val torConnectionStatus by viewModel.torConnectionStatus.collectAsStateWithLifecycle()
+    val isTorTesting by viewModel.isTorTesting.collectAsStateWithLifecycle()
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -275,8 +276,8 @@ private fun TorExitBadge(status: TorConnectionStatus) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AutomationBroadcastSection(viewModel: MainViewModel) {
-    val broadcastSettings by viewModel.broadcastSettings.collectAsState()
+fun AutomationBroadcastSection(viewModel: SettingsViewModel) {
+    val broadcastSettings by viewModel.broadcastSettings.collectAsStateWithLifecycle()
     var showDetails by remember { mutableStateOf(false) }
 
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -420,7 +421,7 @@ fun AutomationBroadcastSection(viewModel: MainViewModel) {
                     com.flockyou.ui.components.settings.BroadcastTargetPackageField(
                         currentTarget = broadcastSettings.targetPackage,
                         includeLocation = broadcastSettings.includeLocation,
-                        onSave = { viewModel.broadcastSettingsRepository.setTargetPackage(it) }
+                        onSave = { viewModel.setBroadcastTargetPackage(it) }
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))

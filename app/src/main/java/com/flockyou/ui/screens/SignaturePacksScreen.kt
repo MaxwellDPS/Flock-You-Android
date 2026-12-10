@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.sigpack.InstalledPack
 import com.flockyou.data.sigpack.PackVerification
 import com.flockyou.data.sigpack.SignaturePackVerifier
@@ -35,10 +36,10 @@ fun SignaturePacksScreen(
     viewModel: SignaturePacksViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit
 ) {
-    val state by viewModel.state.collectAsState()
-    val pendingImport by viewModel.pendingImport.collectAsState()
-    val pendingKeyText by viewModel.pendingKeyText.collectAsState()
-    val message by viewModel.message.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
+    val pendingKeyText by viewModel.pendingKeyText.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var viewingPack by remember { mutableStateOf<InstalledPack?>(null) }
@@ -118,7 +119,7 @@ fun SignaturePacksScreen(
                     )
                 }
             }
-            items(state.packs, key = { "pack:" + it.pack.id }) { installed ->
+            items(state.packs, key = { "pack:" + it.pack.id }, contentType = { "pack" }) { installed ->
                 PackCard(
                     installed = installed,
                     onToggle = { enabled ->
@@ -132,7 +133,7 @@ fun SignaturePacksScreen(
                     onDelete = { deletingPack = installed }
                 )
             }
-            items(state.brokenFiles, key = { "broken:$it" }) { broken ->
+            items(state.brokenFiles, key = { "broken:$it" }, contentType = { "broken" }) { broken ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = FlockTheme.shapes.md,
@@ -199,7 +200,7 @@ fun SignaturePacksScreen(
                     )
                 }
             }
-            items(state.trustedKeys, key = { "key:" + it.fingerprint }) { key ->
+            items(state.trustedKeys, key = { "key:" + it.fingerprint }, contentType = { "key" }) { key ->
                 Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
                     Row(
                         modifier = Modifier.padding(
@@ -423,6 +424,9 @@ private fun PackImportDialog(
     val replaces = pending.preview.replaces
     var accepted by remember { mutableStateOf(false) }
     val invalid = verification is PackVerification.Invalid
+    val keyedWarnings = remember(pending.preview.parsed.warnings) {
+        occurrenceKeyed(pending.preview.parsed.warnings) { "warning:$it" }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (invalid) "Pack rejected" else "Import signature pack?") },
@@ -451,8 +455,8 @@ private fun PackImportDialog(
                         )
                     }
                 }
-                items(pending.preview.parsed.warnings) {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                items(keyedWarnings, key = { it.first }, contentType = { "warning" }) { (_, warning) ->
+                    Text(warning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
                 }
                 if (verification.isUnverified) {
                     item {
@@ -495,12 +499,15 @@ private fun PackImportDialog(
 
 @Composable
 private fun PackEntriesDialog(installed: InstalledPack, onDismiss: () -> Unit) {
+    val keyedEntries = remember(installed.pack.entries) {
+        occurrenceKeyed(installed.pack.entries) { "entry:${it.type.wireName}|${it.pattern}|${it.name}|${it.deviceType.name}" }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("${installed.pack.name} v${installed.pack.version}") },
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
-                items(installed.pack.entries) { entry ->
+                items(keyedEntries, key = { it.first }, contentType = { "entry" }) { (_, entry) ->
                     Column {
                         Text(entry.name, style = MaterialTheme.typography.titleSmall)
                         Text(
@@ -575,4 +582,19 @@ private fun AddTrustedKeyDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+/**
+ * Pairs each value with a unique lazy-list key built from its domain key; a repeated domain key gets
+ * an occurrence suffix ("#2", "#3") so duplicates stay visible and keys stay unique without using
+ * the list index.
+ */
+private inline fun <T> occurrenceKeyed(values: List<T>, baseKey: (T) -> String): List<Pair<String, T>> {
+    val seen = HashMap<String, Int>()
+    return values.map { value ->
+        val base = baseKey(value)
+        val n = (seen[base] ?: 0) + 1
+        seen[base] = n
+        (if (n == 1) base else "$base\u0001$n") to value
+    }
 }

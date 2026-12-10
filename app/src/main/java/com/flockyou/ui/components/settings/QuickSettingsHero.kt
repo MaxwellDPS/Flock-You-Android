@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -83,17 +84,10 @@ fun QuickSettingsHero(
         label = "secondaryColor"
     )
 
-    // Pulsing animation for active scanning
-    val infiniteTransition = rememberInfiniteTransition(label = "scanPulse")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.6f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
+    // Pulsing gradient only while scanning (1000 ms out + 1000 ms back, as before). Stops when
+    // idle; with reduced motion the gradient is static. Read only in the draw lambda below.
+    val pulse = com.flockyou.ui.components.rememberPulse(active = isScanning, periodMillis = 2000)
+    val surfaceColor = MaterialTheme.colorScheme.surface
 
     Card(
         modifier = modifier
@@ -105,15 +99,19 @@ fun QuickSettingsHero(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            animatedPrimaryColor.copy(alpha = if (isScanning) pulseAlpha * 0.3f else 0.2f),
-                            animatedSecondaryColor.copy(alpha = if (isScanning) pulseAlpha * 0.15f else 0.1f),
-                            MaterialTheme.colorScheme.surface
+                .drawBehind {
+                    // Pulse 0..1 -> factor 1..0.6 (full strength at rest / reduced motion).
+                    val pulseAlpha = 1f - 0.4f * pulse.value
+                    drawRect(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                animatedPrimaryColor.copy(alpha = if (isScanning) pulseAlpha * 0.3f else 0.2f),
+                                animatedSecondaryColor.copy(alpha = if (isScanning) pulseAlpha * 0.15f else 0.1f),
+                                surfaceColor
+                            )
                         )
                     )
-                )
+                }
         ) {
             Column(
                 modifier = Modifier.padding(20.dp)
@@ -224,16 +222,9 @@ private fun ScanningStatusBadge(
     isScanning: Boolean,
     primaryColor: Color
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "statusPulse")
-    val dotAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "dotAlpha"
-    )
+    // Status dot pulses only while scanning (800 ms out + 800 ms back, as before).
+    val pulse = com.flockyou.ui.components.rememberPulse(active = isScanning, periodMillis = 1600)
+    val inactiveColor = FlockTheme.colors.statusInactive
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -250,13 +241,15 @@ private fun ScanningStatusBadge(
             Box(
                 modifier = Modifier
                     .size(8.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (isScanning)
-                            primaryColor.copy(alpha = dotAlpha)
-                        else
-                            FlockTheme.colors.statusInactive
-                    )
+                    .drawBehind {
+                        // Pulse 0..1 -> alpha 1..0.4 (full opacity at rest / reduced motion).
+                        drawCircle(
+                            if (isScanning)
+                                primaryColor.copy(alpha = 1f - 0.6f * pulse.value)
+                            else
+                                inactiveColor
+                        )
+                    }
             )
             Text(
                 text = if (isScanning) "Active" else "Paused",

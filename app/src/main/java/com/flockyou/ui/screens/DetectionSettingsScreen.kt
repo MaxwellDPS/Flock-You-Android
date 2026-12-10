@@ -9,6 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -38,7 +39,7 @@ fun DetectionSettingsScreen(
     viewModel: DetectionSettingsViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit
 ) {
-    val settings by viewModel.settings.collectAsState()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val privilegeMode = viewModel.privilegeMode
 
     var selectedTab by remember { mutableStateOf(0) }
@@ -222,7 +223,7 @@ fun DetectionSettingsScreen(
         }
     }
     
-    val ultrasonicConsentNeeded by viewModel.ultrasonicConsentNeeded.collectAsState()
+    val ultrasonicConsentNeeded by viewModel.ultrasonicConsentNeeded.collectAsStateWithLifecycle()
     if (ultrasonicConsentNeeded) {
         AlertDialog(
             onDismissRequest = { viewModel.ultrasonicConsentNeeded.value = false },

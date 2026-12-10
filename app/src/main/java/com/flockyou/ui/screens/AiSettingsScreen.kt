@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -37,20 +38,20 @@ fun AiSettingsScreen(
     onNavigateBack: () -> Unit,
     viewModel: AiSettingsViewModel = hiltViewModel()
 ) {
-    val settings by viewModel.aiSettings.collectAsState()
-    val modelStatus by viewModel.modelStatus.collectAsState()
-    val downloadProgress by viewModel.downloadProgress.collectAsState()
-    val isAnalyzing by viewModel.isAnalyzing.collectAsState()
-    val testResult by viewModel.testResult.collectAsState()
-    val availableModels by viewModel.availableModels.collectAsState()
-    val deviceCapabilities by viewModel.deviceCapabilities.collectAsState()
-    val selectedModelForDownload by viewModel.selectedModelForDownload.collectAsState()
-    val downloadError by viewModel.downloadError.collectAsState()
-    val downloadedModels by viewModel.downloadedModels.collectAsState()
-    val activeEngine by viewModel.activeEngine.collectAsState()
-    val engineNote by viewModel.engineNote.collectAsState()
-    val isRetryingEngine by viewModel.isRetryingEngine.collectAsState()
-    val geminiNanoStatus by viewModel.geminiNanoStatus.collectAsState()
+    val settings by viewModel.aiSettings.collectAsStateWithLifecycle()
+    val modelStatus by viewModel.modelStatus.collectAsStateWithLifecycle()
+    val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
+    val isAnalyzing by viewModel.isAnalyzing.collectAsStateWithLifecycle()
+    val testResult by viewModel.testResult.collectAsStateWithLifecycle()
+    val availableModels by viewModel.availableModels.collectAsStateWithLifecycle()
+    val deviceCapabilities by viewModel.deviceCapabilities.collectAsStateWithLifecycle()
+    val selectedModelForDownload by viewModel.selectedModelForDownload.collectAsStateWithLifecycle()
+    val downloadError by viewModel.downloadError.collectAsStateWithLifecycle()
+    val downloadedModels by viewModel.downloadedModels.collectAsStateWithLifecycle()
+    val activeEngine by viewModel.activeEngine.collectAsStateWithLifecycle()
+    val engineNote by viewModel.engineNote.collectAsStateWithLifecycle()
+    val isRetryingEngine by viewModel.isRetryingEngine.collectAsStateWithLifecycle()
+    val geminiNanoStatus by viewModel.geminiNanoStatus.collectAsStateWithLifecycle()
 
     // Model selection dialog
     var showModelSelector by remember { mutableStateOf(false) }
@@ -255,7 +256,7 @@ fun AiSettingsScreen(
     }
 
     // Download confirmation dialog - only show when not already downloading
-    val isDownloading by viewModel.isDownloading.collectAsState()
+    val isDownloading by viewModel.isDownloading.collectAsStateWithLifecycle()
     if (!isDownloading) {
         selectedModelForDownload?.let { model ->
             if (model != AiModel.RULE_BASED) {
@@ -298,10 +299,13 @@ fun AiSettingsScreen(
 
     // Import Model Dialog
     if (showImportDialog) {
-        ImportModelDialog(
-            availableModels = availableModels.filter {
+        val importableModels = remember(availableModels) {
+            availableModels.filter {
                 it != AiModel.RULE_BASED && it != AiModel.GEMINI_NANO
-            },
+            }
+        }
+        ImportModelDialog(
+            availableModels = importableModels,
             onSelectModel = { model ->
                 modelForImport = model
                 showImportDialog = false

@@ -42,6 +42,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flockyou.data.DetectionSettingsRepository
+import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.screens.MainViewModel
 import com.flockyou.locate.TrackerLocate
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.SecuritySettings
@@ -117,6 +122,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var duressAuthenticator: DuressAuthenticator
+
+    @Inject
+    lateinit var detectionSettingsRepository: DetectionSettingsRepository
 
     private var permissionsGranted by mutableStateOf(false)
     private var batteryOptimizationChecked by mutableStateOf(false)
@@ -265,7 +273,7 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             FlockYouTheme {
-                val securitySettings by appLockManager.settings.collectAsState(initial = SecuritySettings())
+                val securitySettings by appLockManager.settings.collectAsStateWithLifecycle(initialValue = SecuritySettings())
                 val scope = rememberCoroutineScope()
                 val lifecycleOwner = LocalLifecycleOwner.current
                 val currentSecuritySettings by rememberUpdatedState(securitySettings)
@@ -366,52 +374,56 @@ class MainActivity : FragmentActivity() {
                             // Waiting for the initial lock check; draw only the background.
                         }
                         else -> {
-                            // The lock screen is drawn on top of the navigation host instead of
-                            // replacing it, so locking does not throw away the back stack,
-                            // ViewModels or pending activity results (file picker, share sheet).
-                            AppNavigation(
-                                appLockManager = appLockManager,
-                                privacySettingsRepository = privacySettingsRepository,
-                                detectionRepository = detectionRepository,
-                                ephemeralRepository = ephemeralRepository,
-                                nukeSettingsRepository = nukeSettingsRepository,
-                                duressAuthenticator = duressAuthenticator,
-                                deepLink = deliveredDeepLink,
-                                onDeepLinkHandled = { deliveredDeepLink = null }
-                            )
-
-                            // Getting Started dialog
-                            if (showGettingStartedDialog) {
-                                GettingStartedDialog(
-                                    onDismiss = { dontShowAgain ->
-                                        showGettingStartedDialog = false
-                                        if (dontShowAgain) {
-                                            prefs.edit().putBoolean(PREF_GETTING_STARTED_SHOWN, true).apply()
-                                        }
-                                    }
+                            // The single app-wide Advanced mode switch, readable anywhere below
+                            // via LocalAdvancedMode (the lock screen dialog included).
+                            ProvideAdvancedMode(detectionSettingsRepository) {
+                                // The lock screen is drawn on top of the navigation host instead of
+                                // replacing it, so locking does not throw away the back stack,
+                                // ViewModels or pending activity results (file picker, share sheet).
+                                AppNavigation(
+                                    appLockManager = appLockManager,
+                                    privacySettingsRepository = privacySettingsRepository,
+                                    detectionRepository = detectionRepository,
+                                    ephemeralRepository = ephemeralRepository,
+                                    nukeSettingsRepository = nukeSettingsRepository,
+                                    duressAuthenticator = duressAuthenticator,
+                                    deepLink = deliveredDeepLink,
+                                    onDeepLinkHandled = { deliveredDeepLink = null }
                                 )
-                            }
 
-                            if (showLockScreen) {
-                                // A full-screen dialog window sits above any sheets or dialogs
-                                // the underlying screens have open.
-                                Dialog(
-                                    onDismissRequest = { moveTaskToBack(true) },
-                                    properties = DialogProperties(
-                                        dismissOnBackPress = true,
-                                        dismissOnClickOutside = false,
-                                        usePlatformDefaultWidth = false
+                                // Getting Started dialog
+                                if (showGettingStartedDialog) {
+                                    GettingStartedDialog(
+                                        onDismiss = { dontShowAgain ->
+                                            showGettingStartedDialog = false
+                                            if (dontShowAgain) {
+                                                prefs.edit().putBoolean(PREF_GETTING_STARTED_SHOWN, true).apply()
+                                            }
+                                        }
                                     )
-                                ) {
-                                    Surface(
-                                        modifier = Modifier.fillMaxSize(),
-                                        color = MaterialTheme.colorScheme.background
-                                    ) {
-                                        LockScreen(
-                                            appLockManager = appLockManager,
-                                            settings = securitySettings,
-                                            onUnlocked = { showLockScreen = false }
+                                }
+
+                                if (showLockScreen) {
+                                    // A full-screen dialog window sits above any sheets or dialogs
+                                    // the underlying screens have open.
+                                    Dialog(
+                                        onDismissRequest = { moveTaskToBack(true) },
+                                        properties = DialogProperties(
+                                            dismissOnBackPress = true,
+                                            dismissOnClickOutside = false,
+                                            usePlatformDefaultWidth = false
                                         )
+                                    ) {
+                                        Surface(
+                                            modifier = Modifier.fillMaxSize(),
+                                            color = MaterialTheme.colorScheme.background
+                                        ) {
+                                            LockScreen(
+                                                appLockManager = appLockManager,
+                                                settings = securitySettings,
+                                                onUnlocked = { showLockScreen = false }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -557,6 +569,7 @@ fun AppNavigation(
     ) {
         composable("main") {
             MainScreen(
+                viewModel = hiltViewModel(it),
                 onNavigateToMap = { navController.navigateSingleTop("map") },
                 onNavigateToSettings = { navController.navigateSingleTop("settings") },
                 onNavigateToNearby = { navController.navigateSingleTop("nearby") },
@@ -616,7 +629,12 @@ fun AppNavigation(
             )
         }
         composable("nearby") {
+            // Share the MainViewModel of the "main" entry (start destination, always on the
+            // back stack) instead of building a second instance per detail screen.
+            val mainEntry = remember(it) { navController.getBackStackEntry("main") }
+            val mainViewModel: MainViewModel = hiltViewModel(mainEntry)
             NearbyDevicesScreen(
+                viewModel = mainViewModel,
                 onNavigateBack = { navController.popBackGuarded() },
                 onLocateTracker = { target -> navController.navigateSingleTop(TrackerLocate.route(target)) }
             )
@@ -692,22 +710,42 @@ fun AppNavigation(
             )
         }
         composable("rf_detection") {
+            // Share the MainViewModel of the "main" entry (start destination, always on the
+            // back stack) instead of building a second instance per detail screen.
+            val mainEntry = remember(it) { navController.getBackStackEntry("main") }
+            val mainViewModel: MainViewModel = hiltViewModel(mainEntry)
             RfDetectionScreen(
+                viewModel = mainViewModel,
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
         if (OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) composable("ultrasonic_detection") {
+            // Share the MainViewModel of the "main" entry (start destination, always on the
+            // back stack) instead of building a second instance per detail screen.
+            val mainEntry = remember(it) { navController.getBackStackEntry("main") }
+            val mainViewModel: MainViewModel = hiltViewModel(mainEntry)
             UltrasonicDetectionScreen(
+                viewModel = mainViewModel,
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("satellite_detection") {
+            // Share the MainViewModel of the "main" entry (start destination, always on the
+            // back stack) instead of building a second instance per detail screen.
+            val mainEntry = remember(it) { navController.getBackStackEntry("main") }
+            val mainViewModel: MainViewModel = hiltViewModel(mainEntry)
             SatelliteDetectionScreen(
+                viewModel = mainViewModel,
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("wifi_security") {
+            // Share the MainViewModel of the "main" entry (start destination, always on the
+            // back stack) instead of building a second instance per detail screen.
+            val mainEntry = remember(it) { navController.getBackStackEntry("main") }
+            val mainViewModel: MainViewModel = hiltViewModel(mainEntry)
             WifiSecurityScreen(
+                viewModel = mainViewModel,
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
@@ -717,7 +755,12 @@ fun AppNavigation(
             )
         }
         composable("service_health") {
+            // Share the MainViewModel of the "main" entry (start destination, always on the
+            // back stack) instead of building a second instance per detail screen.
+            val mainEntry = remember(it) { navController.getBackStackEntry("main") }
+            val mainViewModel: MainViewModel = hiltViewModel(mainEntry)
             ServiceHealthStatusScreen(
+                viewModel = mainViewModel,
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }

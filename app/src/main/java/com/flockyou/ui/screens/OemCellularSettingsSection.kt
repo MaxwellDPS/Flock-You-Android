@@ -17,7 +17,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,8 +58,8 @@ fun OemCellularSettingsSection(modifier: Modifier = Modifier) {
     if (!privileged) return
 
     val repository = remember { OemCellularSettingsRepository(context) }
-    val settings by repository.settings.collectAsState(initial = OemCellularSettings())
-    val lockout by repository.activeLockout.collectAsState(initial = null)
+    val settings by repository.settings.collectAsStateWithLifecycle(initialValue = OemCellularSettings())
+    val lockout by repository.activeLockout.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
     val lockoutSupported = remember { TwoGLockout.isSupported(context) }
     var revertMessage by remember { mutableStateOf<String?>(null) }

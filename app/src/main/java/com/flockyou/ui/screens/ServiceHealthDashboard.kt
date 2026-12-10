@@ -23,7 +23,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flockyou.service.CellularMonitor
 import com.flockyou.service.DetectorHealthStatus
-import java.util.*
+import com.flockyou.service.ScanStatistics
+import com.flockyou.service.SeenDevice
+import com.flockyou.service.SubsystemStatus
+import com.flockyou.ui.components.rememberPulse
 
 // ============================================================================
 // DASHBOARD TAB (merged Overview + Live Activity)
@@ -35,7 +38,16 @@ internal fun DashboardContent(
     scanStatus: com.flockyou.service.ScanStatus,
     isScanning: Boolean,
     isBound: Boolean,
-    uiState: MainUiState,
+    recentErrorCount: Int,
+    bleStatus: SubsystemStatus,
+    wifiStatus: SubsystemStatus,
+    locationStatus: SubsystemStatus,
+    cellularStatus: SubsystemStatus,
+    satelliteStatus: SubsystemStatus,
+    scanStats: ScanStatistics,
+    seenBleDevices: List<SeenDevice>,
+    seenWifiNetworks: List<SeenDevice>,
+    seenCellTowers: List<CellularMonitor.SeenCellTower>,
     onNavigateToErrors: () -> Unit,
     onNavigateToUnhealthy: () -> Unit
 ) {
@@ -44,20 +56,26 @@ internal fun DashboardContent(
     // With no health data yet (service just bound) there is nothing to score: show a neutral
     // waiting state instead of assuming a detector count and reporting it as unhealthy.
     val hasHealthData = detectorHealth.isNotEmpty()
-    val totalDetectors = detectorHealth.values.count { it.isRunning }
-    val healthyCount = detectorHealth.values.count { it.isHealthy && it.isRunning }
-    val unhealthyCount = detectorHealth.values.count { !it.isHealthy && it.isRunning }
-    val errorCount = uiState.recentErrors.size
+    val totalDetectors = remember(detectorHealth) { detectorHealth.values.count { it.isRunning } }
+    val healthyCount = remember(detectorHealth) { detectorHealth.values.count { it.isHealthy && it.isRunning } }
+    val unhealthyCount = remember(detectorHealth) { unhealthyRunningCount(detectorHealth) }
+    val errorCount = recentErrorCount
 
     // Show skeleton loading if no data yet
     if (detectorHealth.isEmpty() && !isBound) {
+        // One shimmer shared by every skeleton; runs only while this loading state is shown.
+        val shimmer = rememberPulse(active = true, periodMillis = 2000)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(4) {
-                SkeletonLoadingCard()
+            items(
+                count = SKELETON_KEYS.size,
+                key = { SKELETON_KEYS[it] },
+                contentType = { "skeleton" }
+            ) {
+                SkeletonLoadingCard(shimmer = shimmer)
             }
         }
         return
@@ -69,7 +87,7 @@ internal fun DashboardContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. System Health Score - Large circular indicator
-        item {
+        item(key = "health_score", contentType = "health_score") {
             SystemHealthScoreCard(
                 healthyCount = healthyCount,
                 totalDetectors = totalDetectors,
@@ -79,7 +97,7 @@ internal fun DashboardContent(
         }
 
         // 2. Quick Actions Row
-        item {
+        item(key = "quick_actions", contentType = "quick_actions") {
             QuickActionsRow(
                 errorCount = errorCount,
                 unhealthyCount = unhealthyCount,
@@ -90,7 +108,7 @@ internal fun DashboardContent(
         }
 
         // 3. Subsystem Status Card
-        item {
+        item(key = "subsystem_header", contentType = "section_header") {
             Text(
                 text = "Subsystem Status",
                 style = MaterialTheme.typography.titleMedium,
@@ -99,12 +117,18 @@ internal fun DashboardContent(
             )
         }
 
-        item {
-            SubsystemStatusCard(uiState = uiState)
+        item(key = "subsystem_status", contentType = "subsystem_status") {
+            SubsystemStatusCard(
+                bleStatus = bleStatus,
+                wifiStatus = wifiStatus,
+                locationStatus = locationStatus,
+                cellularStatus = cellularStatus,
+                satelliteStatus = satelliteStatus
+            )
         }
 
         // 4. Live Scan Activity
-        item {
+        item(key = "live_scan_header", contentType = "section_header") {
             Text(
                 text = "Live Scan Activity",
                 style = MaterialTheme.typography.titleMedium,
@@ -113,27 +137,27 @@ internal fun DashboardContent(
             )
         }
 
-        item {
-            LiveScanActivityCard(scanStats = uiState.scanStats, isScanning = isScanning)
+        item(key = "live_scan_activity", contentType = "live_scan_activity") {
+            LiveScanActivityCard(scanStats = scanStats, isScanning = isScanning)
         }
 
         // 5. Collapsible Seen Devices
-        item {
+        item(key = "seen_devices", contentType = "collapsible") {
             CollapsibleSection(
                 title = "Seen Devices",
                 icon = Icons.Default.DevicesOther,
                 initiallyExpanded = false
             ) {
                 SeenDevicesSummaryContent(
-                    bleDevices = uiState.seenBleDevices,
-                    wifiNetworks = uiState.seenWifiNetworks,
-                    cellTowers = uiState.seenCellTowers
+                    bleDevices = seenBleDevices,
+                    wifiNetworks = seenWifiNetworks,
+                    cellTowers = seenCellTowers
                 )
             }
         }
 
         // 6. Collapsible IPC Debug Info (demoted)
-        item {
+        item(key = "debug_info", contentType = "collapsible") {
             CollapsibleSection(
                 title = "Debug Info",
                 icon = Icons.Default.BugReport,
@@ -144,6 +168,8 @@ internal fun DashboardContent(
         }
     }
 }
+
+private val SKELETON_KEYS = listOf("skeleton_0", "skeleton_1", "skeleton_2", "skeleton_3")
 
 /**
  * System Health Score Card - Large circular health indicator
@@ -358,33 +384,41 @@ private fun LiveScanActivityCard(
  */
 @Composable
 private fun SeenDevicesSummaryContent(
-    bleDevices: List<com.flockyou.service.SeenDevice>,
-    wifiNetworks: List<com.flockyou.service.SeenDevice>,
+    bleDevices: List<SeenDevice>,
+    wifiNetworks: List<SeenDevice>,
     cellTowers: List<CellularMonitor.SeenCellTower>
 ) {
-    val currentTime = System.currentTimeMillis()
     val activeThreshold = 60000L
+    // Counted when the lists change (the slice is sampled at 1 Hz), not on every recomposition.
+    val activeCounts = remember(bleDevices, wifiNetworks, cellTowers) {
+        val currentTime = System.currentTimeMillis()
+        Triple(
+            bleDevices.count { currentTime - it.lastSeen < activeThreshold },
+            wifiNetworks.count { currentTime - it.lastSeen < activeThreshold },
+            cellTowers.count { currentTime - it.lastSeen < activeThreshold }
+        )
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         DeviceCountRow(
             icon = Icons.Default.Bluetooth,
             label = "BLE Devices",
             count = bleDevices.size,
-            activeCount = bleDevices.count { currentTime - it.lastSeen < activeThreshold }
+            activeCount = activeCounts.first
         )
         Divider(color = MaterialTheme.colorScheme.outlineVariant)
         DeviceCountRow(
             icon = Icons.Default.Wifi,
             label = "WiFi Networks",
             count = wifiNetworks.size,
-            activeCount = wifiNetworks.count { currentTime - it.lastSeen < activeThreshold }
+            activeCount = activeCounts.second
         )
         Divider(color = MaterialTheme.colorScheme.outlineVariant)
         DeviceCountRow(
             icon = Icons.Default.CellTower,
             label = "Cell Towers",
             count = cellTowers.size,
-            activeCount = cellTowers.count { currentTime - it.lastSeen < activeThreshold }
+            activeCount = activeCounts.third
         )
     }
 }
@@ -451,7 +485,13 @@ private fun IpcDebugContent(
 // ============================================================================
 
 @Composable
-private fun SubsystemStatusCard(uiState: MainUiState) {
+private fun SubsystemStatusCard(
+    bleStatus: SubsystemStatus,
+    wifiStatus: SubsystemStatus,
+    locationStatus: SubsystemStatus,
+    cellularStatus: SubsystemStatus,
+    satelliteStatus: SubsystemStatus
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -462,11 +502,11 @@ private fun SubsystemStatusCard(uiState: MainUiState) {
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SubsystemRow("BLE Scanner", uiState.bleStatus)
-            SubsystemRow("WiFi Scanner", uiState.wifiStatus)
-            SubsystemRow("Location", uiState.locationStatus)
-            SubsystemRow("Cellular", uiState.cellularStatus)
-            SubsystemRow("Satellite", uiState.satelliteStatus)
+            SubsystemRow("BLE Scanner", bleStatus)
+            SubsystemRow("WiFi Scanner", wifiStatus)
+            SubsystemRow("Location", locationStatus)
+            SubsystemRow("Cellular", cellularStatus)
+            SubsystemRow("Satellite", satelliteStatus)
         }
     }
 }

@@ -24,8 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.CellularMonitor
 import com.flockyou.ui.theme.*
-import java.text.SimpleDateFormat
-import java.util.*
+import com.flockyou.ui.components.UiTimeFormat
 
 /**
  * Cellular & Satellite monitoring tab content.
@@ -47,7 +46,6 @@ internal fun CellularTabContent(
     onClearCellularHistory: () -> Unit,
     onClearSatelliteHistory: () -> Unit
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     var showTimelineSheet by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -65,6 +63,20 @@ internal fun CellularTabContent(
                 onClearHistory = onClearCellularHistory
             )
         }
+    }
+
+    // Derived lists computed once per input change, never per recomposition.
+    val recentAnomalies = remember(cellularAnomalies) {
+        // Duplicate ids get a #n key suffix instead of being dropped (never silently filter).
+        withUniqueKeys(cellularAnomalies.sortedByDescending { it.timestamp }.take(10)) {
+            "cell-anomaly-${it.id}"
+        }
+    }
+    val visibleTowers = remember(seenCellTowers) {
+        withUniqueKeys(seenCellTowers.take(5)) { "tower-${cellTowerKey(it)}" }
+    }
+    val visibleSatelliteAnomalies = remember(satelliteAnomalies) {
+        keyedSatelliteAnomalies(satelliteAnomalies.take(10))
     }
 
     LazyColumn(
@@ -248,7 +260,7 @@ internal fun CellularTabContent(
 
         // Anomalies section
         if (cellularAnomalies.isNotEmpty()) {
-            item {
+            item(key = "header-cell-anomalies", contentType = "header") {
                 Text(
                     text = "\u26A0\uFE0F Detected Anomalies (${cellularAnomalies.size})",
                     style = MaterialTheme.typography.titleSmall,
@@ -258,16 +270,17 @@ internal fun CellularTabContent(
             }
 
             items(
-                items = cellularAnomalies.sortedByDescending { it.timestamp }.take(10),
-                key = { it.id }
-            ) { anomaly ->
-                CellularAnomalyCard(anomaly = anomaly, dateFormat = dateFormat)
+                items = recentAnomalies,
+                key = { it.key },
+                contentType = { "cell-anomaly" }
+            ) { row ->
+                CellularAnomalyCard(anomaly = row.item)
             }
         }
 
         // Cell tower history
         if (seenCellTowers.isNotEmpty()) {
-            item {
+            item(key = "header-towers", contentType = "header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -296,15 +309,16 @@ internal fun CellularTabContent(
             }
 
             items(
-                items = seenCellTowers.take(5),
-                key = { "${it.mcc}-${it.mnc}-${it.lac}-${it.cellId}" }
-            ) { tower ->
-                CellTowerHistoryCard(tower = tower, dateFormat = dateFormat)
+                items = visibleTowers,
+                key = { it.key },
+                contentType = { "tower" }
+            ) { row ->
+                CellTowerHistoryCard(tower = row.item)
             }
 
             // Show "View All" if there are more towers
             if (seenCellTowers.size > 5) {
-                item {
+                item(key = "towers-view-all", contentType = "view-all") {
                     TextButton(
                         onClick = { showTimelineSheet = true },
                         modifier = Modifier.fillMaxWidth()
@@ -316,7 +330,7 @@ internal fun CellularTabContent(
         }
 
         // Satellite status card
-        item {
+        item(key = "satellite-status", contentType = "satellite-status") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
@@ -394,7 +408,7 @@ internal fun CellularTabContent(
 
         // Satellite anomalies
         if (satelliteAnomalies.isNotEmpty()) {
-            item {
+            item(key = "header-sat-anomalies", contentType = "header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -413,15 +427,16 @@ internal fun CellularTabContent(
             }
 
             items(
-                items = satelliteAnomalies.take(10),
-                key = { "${it.type}-${it.timestamp}-${it.hashCode()}" }
-            ) { anomaly ->
-                SatelliteAnomalyHistoryCard(anomaly = anomaly, dateFormat = dateFormat)
+                items = visibleSatelliteAnomalies,
+                key = { it.first },
+                contentType = { "sat-anomaly" }
+            ) { (_, anomaly) ->
+                SatelliteAnomalyHistoryCard(anomaly = anomaly)
             }
         }
 
         // Info card
-        item {
+        item(key = "imsi-info", contentType = "info") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
@@ -452,8 +467,7 @@ internal fun CellularTabContent(
 
 @Composable
 private fun CellularAnomalyCard(
-    anomaly: CellularMonitor.CellularAnomaly,
-    dateFormat: SimpleDateFormat
+    anomaly: CellularMonitor.CellularAnomaly
 ) {
     val severityColor = when (anomaly.severity) {
         ThreatLevel.CRITICAL -> ThreatCritical
@@ -512,7 +526,7 @@ private fun CellularAnomalyCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = dateFormat.format(Date(anomaly.timestamp)),
+                    text = UiTimeFormat.format(anomaly.timestamp, TIME_PATTERN),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -531,7 +545,6 @@ private fun CellularAnomalyCard(
 @Composable
 private fun CellTowerHistoryCard(
     tower: CellularMonitor.SeenCellTower,
-    dateFormat: SimpleDateFormat
 ) {
     var expanded by remember { mutableStateOf(false) }
 
@@ -633,12 +646,12 @@ private fun CellTowerHistoryCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "First: ${dateFormat.format(Date(tower.firstSeen))}",
+                            text = "First: ${UiTimeFormat.format(tower.firstSeen, TIME_PATTERN)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "Last: ${dateFormat.format(Date(tower.lastSeen))}",
+                            text = "Last: ${UiTimeFormat.format(tower.lastSeen, TIME_PATTERN)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -652,7 +665,6 @@ private fun CellTowerHistoryCard(
 @Composable
 private fun SatelliteAnomalyHistoryCard(
     anomaly: com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly,
-    dateFormat: SimpleDateFormat
 ) {
     val severityColor = when (anomaly.severity) {
         com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.CRITICAL -> ThreatCritical
@@ -687,7 +699,7 @@ private fun SatelliteAnomalyHistoryCard(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = dateFormat.format(Date(anomaly.timestamp)),
+                            text = UiTimeFormat.format(anomaly.timestamp, TIME_PATTERN),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -745,5 +757,28 @@ fun PermissionRecoveryButton(
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(text)
+    }
+}
+
+private const val TIME_PATTERN = "HH:mm:ss"
+
+/** Stable identity of a tower row: does not change when its signal or counters update. */
+private fun cellTowerKey(tower: CellularMonitor.SeenCellTower): String =
+    "${tower.mcc}-${tower.mnc}-${tower.lac}-${tower.tac}-${tower.cellId}-${tower.networkType}"
+
+/**
+ * Pairs each satellite anomaly with a unique lazy-list key. Anomalies have no id, so the key is
+ * built from type + timestamp + description, with an occurrence suffix for exact duplicates so
+ * LazyColumn never sees the same key twice.
+ */
+private fun keyedSatelliteAnomalies(
+    anomalies: List<com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly>
+): List<Pair<String, com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly>> {
+    val seen = HashMap<String, Int>()
+    return anomalies.map { anomaly ->
+        val base = "sat-anomaly-${anomaly.type}-${anomaly.timestamp}-${anomaly.description.hashCode()}"
+        val n = seen.getOrPut(base) { 0 }
+        seen[base] = n + 1
+        (if (n == 0) base else "$base-$n") to anomaly
     }
 }

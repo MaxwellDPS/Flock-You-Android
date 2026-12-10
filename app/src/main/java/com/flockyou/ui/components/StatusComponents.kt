@@ -15,6 +15,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
@@ -27,7 +29,11 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 /**
- * Animated scanning radar effect
+ * Animated scanning radar effect.
+ *
+ * Three expanding rings, drawn in a single draw lambda: the sweep value is read only in the draw
+ * phase, so a frame is a redraw, never a relayout or recomposition. The animation runs only while
+ * [isScanning] and stops entirely (no coroutine, no frames) when idle or with reduced motion.
  */
 @Composable
 fun ScanningRadar(
@@ -35,41 +41,31 @@ fun ScanningRadar(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "radar")
+    // One 1500 ms linear cycle; the three rings are phase-shifted by a third of it.
+    val sweep = rememberSweepDegrees(active = isScanning, periodMillis = RADAR_RING_PERIOD_MS)
 
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        if (isScanning) {
-            // Animated rings
-            repeat(3) { index ->
-                val delay = index * 500
-                val ringScale by infiniteTransition.animateFloat(
-                    initialValue = 0.3f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(1500, easing = LinearEasing, delayMillis = delay),
-                        repeatMode = RepeatMode.Restart
-                    ),
-                    label = "ringScale$index"
-                )
-                val ringAlpha by infiniteTransition.animateFloat(
-                    initialValue = 0.5f,
-                    targetValue = 0f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(1500, easing = LinearEasing, delayMillis = delay),
-                        repeatMode = RepeatMode.Restart
-                    ),
-                    label = "ringAlpha$index"
-                )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize(ringScale)
-                        .clip(CircleShape)
-                        .border(2.dp, color.copy(alpha = ringAlpha), CircleShape)
+    Box(
+        modifier = modifier.drawBehind {
+            if (!isScanning) return@drawBehind
+            val strokePx = 2.dp.toPx()
+            val maxRadius = size.minDimension / 2f
+            val phase = sweep.value / 360f
+            repeat(RADAR_RING_COUNT) { index ->
+                val p = (phase + index.toFloat() / RADAR_RING_COUNT) % 1f
+                val ringScale = 0.3f + 0.7f * p
+                val ringAlpha = 0.5f * (1f - p)
+                // Stroke is inset like Modifier.border so the outermost ring stays in bounds.
+                val radius = (maxRadius * ringScale - strokePx / 2f).coerceAtLeast(0f)
+                drawCircle(
+                    color = color.copy(alpha = ringAlpha),
+                    radius = radius,
+                    center = center,
+                    style = Stroke(width = strokePx)
                 )
             }
-        }
-
+        },
+        contentAlignment = Alignment.Center
+    ) {
         // Center dot
         Box(
             modifier = Modifier
@@ -79,6 +75,9 @@ fun ScanningRadar(
         )
     }
 }
+
+private const val RADAR_RING_COUNT = 3
+private const val RADAR_RING_PERIOD_MS = 1500
 
 /**
  * Status card showing scanning status

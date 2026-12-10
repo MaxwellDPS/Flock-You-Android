@@ -26,10 +26,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.service.RogueWifiMonitor
 import com.flockyou.service.RogueWifiMonitor.*
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
 import java.util.*
 
 /**
@@ -49,12 +50,14 @@ fun WifiSecurityScreen(
     viewModel: MainViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    // Only the Wi-Fi security slice: other sensors' IPC ticks do not recompose this screen.
+    val wifiSecurityState by viewModel.wifiSecurityState.collectAsStateWithLifecycle()
 
-    val wifiStatus = uiState.rogueWifiStatus
-    val wifiAnomalies = viewModel.getFilteredRogueWifiAnomalies()
-    val suspiciousNetworks = uiState.suspiciousNetworks
-    val isScanning = uiState.isScanning
+    val wifiStatus = wifiSecurityState.rogueWifiStatus
+    // Filtered off the main thread in MainFeatureFlows.
+    val wifiAnomalies = wifiSecurityState.anomalies
+    val suspiciousNetworks = wifiSecurityState.suspiciousNetworks
+    val isScanning = wifiSecurityState.isScanning
 
     val tabs = listOf("Status", "Threats", "Networks")
 
@@ -497,10 +500,12 @@ private fun ChannelAnalysisCard(wifiStatus: WifiEnvironmentStatus) {
                     Spacer(modifier = Modifier.height(12.dp))
 
                     // Show top 5 congested channels
-                    val topChannels = wifiStatus.channelCongestion
-                        .toList()
-                        .sortedByDescending { it.second }
-                        .take(5)
+                    val topChannels = remember(wifiStatus.channelCongestion) {
+                        wifiStatus.channelCongestion
+                            .toList()
+                            .sortedByDescending { it.second }
+                            .take(5)
+                    }
 
                     topChannels.forEach { (channel, count) ->
                         ChannelBar(
@@ -590,8 +595,7 @@ private fun NetworkStatsCard(wifiStatus: WifiEnvironmentStatus) {
                 WifiDetailRow("Strongest Signal", "${signal}dBm")
             }
 
-            val dateFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-            WifiDetailRow("Last Scan", dateFormat.format(Date(wifiStatus.lastScanTime)))
+            WifiDetailRow("Last Scan", UiTimeFormat.format(wifiStatus.lastScanTime, TIME_PATTERN))
         }
     }
 }
@@ -682,7 +686,10 @@ private fun WifiThreatsContent(
     anomalies: List<WifiAnomaly>,
     onClear: (() -> Unit)? = null
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    // Sorted once per new list, not on every recomposition.
+    val sortedAnomalies = remember(anomalies) {
+        anomalies.distinctBy { it.id }.sortedByDescending { it.timestamp }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -738,10 +745,11 @@ private fun WifiThreatsContent(
             }
 
             items(
-                items = anomalies.sortedByDescending { it.timestamp },
-                key = { it.id }
+                items = sortedAnomalies,
+                key = { "wifi-anomaly-${it.type.name}-${it.timestamp}-${it.id}" },
+                contentType = { "wifi_anomaly" }
             ) { anomaly ->
-                WifiAnomalyCard(anomaly = anomaly, dateFormat = dateFormat)
+                WifiAnomalyCard(anomaly = anomaly)
             }
         }
 
@@ -754,8 +762,7 @@ private fun WifiThreatsContent(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WifiAnomalyCard(
-    anomaly: WifiAnomaly,
-    dateFormat: SimpleDateFormat
+    anomaly: WifiAnomaly
 ) {
     val severityColor = com.flockyou.ui.theme.FlockTheme.colors.threat(anomaly.severity).accent
 
@@ -802,7 +809,7 @@ private fun WifiAnomalyCard(
                             )
                         }
                         Text(
-                            text = dateFormat.format(Date(anomaly.timestamp)),
+                            text = UiTimeFormat.format(anomaly.timestamp, TIME_PATTERN),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -909,7 +916,11 @@ private fun WifiAnomalyCard(
 
 @Composable
 private fun SuspiciousNetworksContent(networks: List<SuspiciousNetwork>) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    // The monitor can report the same BSSID more than once in a scan; duplicate
+    // LazyColumn keys throw, so keep the most recent entry per BSSID. Computed once per list.
+    val uniqueNetworks = remember(networks) {
+        networks.sortedByDescending { it.lastSeen }.distinctBy { it.bssid }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -953,13 +964,12 @@ private fun SuspiciousNetworksContent(networks: List<SuspiciousNetwork>) {
                 )
             }
 
-            // The monitor can report the same BSSID more than once in a scan; duplicate
-            // LazyColumn keys throw, so keep the most recent entry per BSSID.
             items(
-                items = networks.sortedByDescending { it.lastSeen }.distinctBy { it.bssid },
-                key = { it.bssid }
+                items = uniqueNetworks,
+                key = { "wifi-network-${it.bssid}" },
+                contentType = { "wifi_suspicious_network" }
             ) { network ->
-                SuspiciousNetworkCard(network = network, dateFormat = dateFormat)
+                SuspiciousNetworkCard(network = network)
             }
         }
 
@@ -972,8 +982,7 @@ private fun SuspiciousNetworksContent(networks: List<SuspiciousNetwork>) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SuspiciousNetworkCard(
-    network: SuspiciousNetwork,
-    dateFormat: SimpleDateFormat
+    network: SuspiciousNetwork
 ) {
     val threatColor = com.flockyou.ui.theme.FlockTheme.colors.threat(network.threatLevel).accent
 
@@ -1048,8 +1057,8 @@ private fun SuspiciousNetworkCard(
                     WifiDetailRow("BSSID", network.bssid)
                     WifiDetailRow("Frequency", "${network.frequency} MHz")
                     WifiDetailRow("Security", if (network.isOpen) "Open (No encryption)" else "Encrypted")
-                    WifiDetailRow("First Seen", dateFormat.format(Date(network.firstSeen)))
-                    WifiDetailRow("Last Seen", dateFormat.format(Date(network.lastSeen)))
+                    WifiDetailRow("First Seen", UiTimeFormat.format(network.firstSeen, TIME_PATTERN))
+                    WifiDetailRow("Last Seen", UiTimeFormat.format(network.lastSeen, TIME_PATTERN))
                     WifiDetailRow("Times Seen", network.seenCount.toString())
 
                     if (network.latitude != null && network.longitude != null) {
@@ -1064,3 +1073,4 @@ private fun SuspiciousNetworkCard(
     }
 }
 
+private const val TIME_PATTERN = "HH:mm:ss"

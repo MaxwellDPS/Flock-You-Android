@@ -23,7 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,7 +82,7 @@ private fun ut(value: Float): String = String.format(Locale.US, "%.1f µT", valu
 
 @Composable
 internal fun BugSweepMagnetTab(viewModel: BugSweepViewModel) {
-    val state by viewModel.magnet.collectAsState()
+    val state by viewModel.magnet.collectAsStateWithLifecycle()
     var showSave by remember { mutableStateOf(false) }
 
     WhileResumed(key = "magnet", onStart = viewModel::startMagnet, onStop = viewModel::stopMagnet)
@@ -325,9 +325,11 @@ private fun SweepReadout(sweep: MagneticSweepState) {
 @Composable
 private fun Sparkline(history: List<Float>, thresholdUt: Float, color: Color) {
     val axis = MaterialTheme.colorScheme.outlineVariant
-    val scaleTop = max(thresholdUt * 2.5f, (history.maxOrNull() ?: 0f) * 1.15f).coerceAtLeast(1f)
+    // O(n) scan of the history only when the history or threshold changes
+    val highest = remember(history) { history.maxOrNull() ?: 0f }
+    val scaleTop = max(thresholdUt * 2.5f, highest * 1.15f).coerceAtLeast(1f)
     val description = "Chart of the deviation over the last 15 seconds, highest " +
-        "${ut(history.maxOrNull() ?: 0f)}, anomaly threshold ${ut(thresholdUt)}"
+        "${ut(highest)}, anomaly threshold ${ut(thresholdUt)}"
     Canvas(
         modifier = Modifier
             .fillMaxWidth()

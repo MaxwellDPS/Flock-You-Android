@@ -101,7 +101,7 @@ internal fun CustomRulesTabEnhanced(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(filteredRules, key = { it.id }) { rule ->
+            items(filteredRules, key = { it.id }, contentType = { "rule" }) { rule ->
                 EnhancedCustomRuleCard(
                     rule = rule,
                     onToggle = { onToggleRule(rule.id, it) },
@@ -373,7 +373,7 @@ private fun HeuristicRulesTab(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(filteredRules, key = { it.id }) { rule ->
+            items(filteredRules, key = { it.id }, contentType = { "rule" }) { rule ->
                 HeuristicRuleCard(
                     rule = rule,
                     onToggle = { onToggleRule(rule.id, it) },

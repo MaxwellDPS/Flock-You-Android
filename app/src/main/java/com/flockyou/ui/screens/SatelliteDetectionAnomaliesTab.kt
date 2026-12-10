@@ -34,6 +34,7 @@ import com.flockyou.monitoring.SatelliteDetectionHeuristics
 import com.flockyou.monitoring.SatelliteMonitor
 import com.flockyou.monitoring.SatelliteMonitor.*
 import kotlinx.coroutines.launch
+import com.flockyou.ui.components.UiTimeFormat
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -43,11 +44,18 @@ internal fun SatelliteAnomaliesContent(
     anomalies: List<SatelliteAnomaly>,
     onClear: (() -> Unit)? = null
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-
     // Group anomalies by category
     val anomaliesByCategory = remember(anomalies) {
         anomalies.groupBy { getAnomalyCategory(it.type) }
+    }
+
+    // Newest first, sorted once per list change. type-timestamp alone collides (two checks can
+    // fire the same type in the same millisecond), so the description hash is part of the key;
+    // exact repeats keep every occurrence with a suffix (see uniqueSatelliteScreenKeys).
+    val keyedAnomalies = remember(anomalies) {
+        uniqueSatelliteScreenKeys(anomalies.sortedByDescending { it.timestamp }) {
+            "${it.type}-${it.timestamp}-${it.description.hashCode()}"
+        }
     }
 
     LazyColumn(
@@ -55,7 +63,7 @@ internal fun SatelliteAnomaliesContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (anomalies.isEmpty()) {
-            item {
+            item(key = "sat-anomalies-empty", contentType = "sat-anomalies-empty") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -91,12 +99,12 @@ internal fun SatelliteAnomaliesContent(
             }
 
             // Show detection capabilities even when no anomalies
-            item {
+            item(key = "sat-capabilities", contentType = "sat-capabilities") {
                 DetectionCapabilitiesCard()
             }
         } else {
             // Header with count
-            item {
+            item(key = "sat-anomalies-header", contentType = "sat-anomalies-header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -127,20 +135,21 @@ internal fun SatelliteAnomaliesContent(
             }
 
             // Category summary card
-            item {
+            item(key = "sat-category-summary", contentType = "sat-category-summary") {
                 AnomalyCategorySummaryCard(anomaliesByCategory = anomaliesByCategory)
             }
 
             // Individual anomaly cards
             items(
-                items = anomalies.sortedByDescending { it.timestamp },
-                key = { "${it.type}-${it.timestamp}" }
-            ) { anomaly ->
-                SatelliteAnomalyFullCard(anomaly = anomaly, dateFormat = dateFormat)
+                items = keyedAnomalies,
+                key = { "sat-anomaly-" + it.first },
+                contentType = { "sat-anomaly" }
+            ) { (_, anomaly) ->
+                SatelliteAnomalyFullCard(anomaly = anomaly)
             }
         }
 
-        item {
+        item(key = "sat-anomalies-bottom-spacer", contentType = "sat-anomalies-bottom-spacer") {
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
@@ -216,6 +225,9 @@ private fun DetectionCapabilitiesCard() {
 private fun AnomalyCategorySummaryCard(
     anomaliesByCategory: Map<AnomalyCategory, List<SatelliteAnomaly>>
 ) {
+    val sortedCategories = remember(anomaliesByCategory) {
+        anomaliesByCategory.entries.sortedByDescending { it.value.size }
+    }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -240,10 +252,7 @@ private fun AnomalyCategorySummaryCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                anomaliesByCategory
-                    .entries
-                    .sortedByDescending { it.value.size }
-                    .forEach { (category, categoryAnomalies) ->
+                sortedCategories.forEach { (category, categoryAnomalies) ->
                         val highSeverityCount = categoryAnomalies.count {
                             it.severity == AnomalySeverity.CRITICAL || it.severity == AnomalySeverity.HIGH
                         }
@@ -288,8 +297,7 @@ private fun AnomalyCategorySummaryCard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SatelliteAnomalyFullCard(
-    anomaly: SatelliteAnomaly,
-    dateFormat: SimpleDateFormat
+    anomaly: SatelliteAnomaly
 ) {
     val severityColor = when (anomaly.severity) {
         AnomalySeverity.CRITICAL -> FlockTheme.colors.statusError
@@ -360,7 +368,7 @@ private fun SatelliteAnomalyFullCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = dateFormat.format(Date(anomaly.timestamp)),
+                                text = UiTimeFormat.format(anomaly.timestamp, "HH:mm:ss"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

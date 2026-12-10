@@ -5,14 +5,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material3.Card
@@ -26,6 +22,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -33,6 +31,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.ui.theme.FlockTheme
@@ -120,6 +119,16 @@ private fun SemanticChip(
 }
 
 /**
+ * Draws the severity stripe along the start edge and insets the content by its width.
+ *
+ * Replaces a stripe-Box + content Row sized by an intrinsic min height, which measured every row
+ * twice. The stripe is drawn behind the full height of the element in a single measure pass.
+ */
+fun Modifier.severityStripe(color: Color, width: Dp): Modifier = this
+    .drawBehind { drawRect(color = color, size = Size(width.toPx(), size.height)) }
+    .padding(start = width)
+
+/**
  * The standard "finding" container: severity stripe, severity-tinted icon tile, title, optional subtitle,
  * [ThreatBadge], and an optional body slot. Use it for anything that reports a result with a severity
  * (anomalies, audit findings, analysis results) so severity looks the same everywhere.
@@ -143,14 +152,12 @@ fun FindingCard(
 ) {
     val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     val body: @Composable ColumnScope.() -> Unit = {
-        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            Box(
-                modifier = Modifier
-                    .width(FlockTheme.sizes.severityStripe)
-                    .fillMaxHeight()
-                    .background(threatLevel.toColor())
-            )
-            Column(modifier = Modifier.weight(1f).padding(FlockTheme.spacing.md)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .severityStripe(threatLevel.toColor(), FlockTheme.sizes.severityStripe)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(FlockTheme.spacing.md)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier

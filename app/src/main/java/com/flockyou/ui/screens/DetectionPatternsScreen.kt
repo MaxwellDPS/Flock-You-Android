@@ -16,6 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.PatternType
@@ -131,11 +132,18 @@ fun PatternCountBox(count: Int, label: String) {
 
 @Composable
 fun SsidPatternsList() {
+    val keyedSsidPatterns = remember {
+        withUniqueKeys(DetectionPatterns.ssidPatterns, "ssid") { it.pattern }
+    }
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(DetectionPatterns.ssidPatterns) { pattern ->
+        items(
+            items = keyedSsidPatterns,
+            key = { it.first },
+            contentType = { "ssid_pattern" }
+        ) { (_, pattern) ->
             PatternCard(
                 title = pattern.pattern.removePrefix("(?i)^").removeSuffix(".*").removeSuffix("[_-]?"),
                 subtitle = pattern.description,
@@ -150,11 +158,18 @@ fun SsidPatternsList() {
 
 @Composable
 fun BlePatternsList() {
+    val keyedBlePatterns = remember {
+        withUniqueKeys(DetectionPatterns.bleNamePatterns, "ble") { it.pattern }
+    }
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(DetectionPatterns.bleNamePatterns) { pattern ->
+        items(
+            items = keyedBlePatterns,
+            key = { it.first },
+            contentType = { "ble_pattern" }
+        ) { (_, pattern) ->
             PatternCard(
                 title = pattern.pattern.removePrefix("(?i)^").removeSuffix(".*").removeSuffix("[_-]?"),
                 subtitle = pattern.description,
@@ -172,13 +187,20 @@ fun MacPrefixesList(
     ouiLookupViewModel: OuiLookupViewModel = hiltViewModel()
 ) {
     // Observe OUI lookup results for reactivity
-    val lookupResults by ouiLookupViewModel.lookupResults.collectAsState()
+    val lookupResults by ouiLookupViewModel.lookupResults.collectAsStateWithLifecycle()
+    val keyedMacPrefixes = remember {
+        withUniqueKeys(DetectionPatterns.macPrefixes, "mac") { it.prefix }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(DetectionPatterns.macPrefixes) { prefix ->
+        items(
+            items = keyedMacPrefixes,
+            key = { it.first },
+            contentType = { "mac_prefix" }
+        ) { (_, prefix) ->
             // Trigger OUI lookup for this prefix
             LaunchedEffect(prefix.prefix) {
                 ouiLookupViewModel.lookupManufacturer(prefix.prefix)
@@ -202,11 +224,14 @@ fun MacPrefixesList(
 
 @Composable
 fun RavenUuidsList() {
+    val keyedRavenUuids = remember {
+        withUniqueKeys(DetectionPatterns.ravenServiceUuids, "raven") { it.uuid.toString() }
+    }
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        item {
+        item(key = "raven_header", contentType = "raven_header") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
@@ -239,7 +264,11 @@ fun RavenUuidsList() {
             }
         }
         
-        items(DetectionPatterns.ravenServiceUuids) { service ->
+        items(
+            items = keyedRavenUuids,
+            key = { it.first },
+            contentType = { "raven_uuid" }
+        ) { (_, service) ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text(
@@ -365,5 +394,24 @@ fun PatternCard(
                 color = MaterialTheme.colorScheme.primary
             )
         }
+    }
+}
+
+/**
+ * Pairs each entry with a stable lazy-list key of the form "<section>_<key>". Built-in
+ * pattern tables may repeat a pattern string; a repeat gets a "#n" suffix so every row
+ * is kept (no row is dropped) and LazyColumn never sees a duplicate key.
+ */
+private fun <T> withUniqueKeys(
+    entries: List<T>,
+    section: String,
+    keyOf: (T) -> String
+): List<Pair<String, T>> {
+    val seen = HashMap<String, Int>(entries.size)
+    return entries.map { entry ->
+        val base = "${section}_${keyOf(entry)}"
+        val n = seen[base] ?: 0
+        seen[base] = n + 1
+        (if (n == 0) base else "$base#$n") to entry
     }
 }

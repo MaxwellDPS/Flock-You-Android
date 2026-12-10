@@ -17,6 +17,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.flockyou.data.BuiltInRuleCategory
 import com.flockyou.data.CustomRule
@@ -106,7 +107,7 @@ fun RuleSettingsScreen(
     onNavigateBack: () -> Unit,
     onNavigateToSignaturePacks: () -> Unit = {}
 ) {
-    val settings by viewModel.settings.collectAsState()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     var showAddRuleDialog by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<CustomRule?>(null) }
     var selectedTab by remember { mutableStateOf(0) }
@@ -203,7 +204,7 @@ private fun BuiltInRulesTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        item {
+        item(key = "builtin_intro", contentType = "intro") {
             Text(
                 text = "Toggle entire categories of built-in WiFi/BLE signatures. A disabled category's matches are not recorded, alerted or broadcast. Behavioural detections (cellular, GNSS, trackers) are not affected.",
                 style = MaterialTheme.typography.bodySmall,
@@ -212,7 +213,7 @@ private fun BuiltInRulesTab(
             )
         }
         
-        item {
+        item(key = "category_flock_safety", contentType = "category_card") {
             CategoryCard(
                 category = BuiltInRuleCategory.FLOCK_SAFETY,
                 enabled = settings.flockSafetyEnabled,
@@ -226,7 +227,7 @@ private fun BuiltInRulesTab(
             )
         }
         
-        item {
+        item(key = "category_police_tech", contentType = "category_card") {
             CategoryCard(
                 category = BuiltInRuleCategory.POLICE_TECH,
                 enabled = settings.policeTechEnabled,
@@ -246,7 +247,7 @@ private fun BuiltInRulesTab(
             )
         }
         
-        item {
+        item(key = "category_acoustic_sensors", contentType = "category_card") {
             CategoryCard(
                 category = BuiltInRuleCategory.ACOUSTIC_SENSORS,
                 enabled = settings.acousticSensorsEnabled,
@@ -258,7 +259,7 @@ private fun BuiltInRulesTab(
             )
         }
         
-        item {
+        item(key = "category_generic_surveillance", contentType = "category_card") {
             CategoryCard(
                 category = BuiltInRuleCategory.GENERIC_SURVEILLANCE,
                 enabled = settings.genericSurveillanceEnabled,
@@ -271,7 +272,7 @@ private fun BuiltInRulesTab(
         }
         
         // Pattern breakdown
-        item {
+        item(key = "pattern_counts_header", contentType = "section_header") {
             Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = "PATTERN COUNTS",
@@ -281,7 +282,7 @@ private fun BuiltInRulesTab(
             )
         }
         
-        item {
+        item(key = "pattern_counts", contentType = "pattern_counts") {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     PatternCountRow("WiFi SSID Patterns", DetectionPatterns.ssidPatterns.size)
@@ -434,7 +435,7 @@ private fun CustomRulesTab(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(customRules, key = { it.id }) { rule ->
+            items(customRules, key = { it.id }, contentType = { "custom_rule" }) { rule ->
                 CustomRuleCard(
                     rule = rule,
                     onToggle = { onToggleRule(rule.id, it) },

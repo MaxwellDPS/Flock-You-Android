@@ -31,7 +31,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +47,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.flockyou.integrity.IntegrityCategory
@@ -80,7 +80,7 @@ fun DeviceIntegrityScreen(
     onNavigateBack: () -> Unit,
     viewModel: DeviceIntegrityViewModel = hiltViewModel()
 ) {
-    val state by viewModel.uiState.collectAsState()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     // Scan when the screen appears and again on return from a system settings page
@@ -95,6 +95,8 @@ fun DeviceIntegrityScreen(
 
     var showDismissed by rememberSaveable { mutableStateOf(false) }
     var showPreinstalled by rememberSaveable { mutableStateOf(false) }
+    // Grouped once per findings change, not per recomposition
+    val findingsByCategory = remember(state.findings) { state.findings.groupBy { it.category } }
 
     val openSettings: (SettingsTarget, String?) -> Unit = { target, pkg ->
         IntegritySettingsLauncher.open(context, target, pkg)
@@ -144,7 +146,7 @@ fun DeviceIntegrityScreen(
             }
 
             for (category in IntegrityCategory.values()) {
-                val inCategory = state.findings.filter { it.category == category }
+                val inCategory = findingsByCategory[category].orEmpty()
                 item(key = "header_${category.name}") { SectionHeader(title = category.displayName) }
                 if (category == IntegrityCategory.MIC_CAMERA) {
                     item(key = "mic_camera") {
@@ -171,7 +173,7 @@ fun DeviceIntegrityScreen(
                 if (inCategory.isEmpty()) {
                     item(key = "empty_${category.name}") { NoteCard(emptyText(category, state)) }
                 } else {
-                    items(inCategory, key = { it.id }) { finding ->
+                    items(inCategory, key = { it.id }, contentType = { "finding" }) { finding ->
                         IntegrityFindingCard(
                             finding = finding,
                             onOpenSettings = { openSettings(finding.settingsTarget, finding.packageName) },
@@ -201,7 +203,7 @@ fun DeviceIntegrityScreen(
                     )
                 }
                 if (showPreinstalled) {
-                    items(state.preinstalled, key = { "pre_" + it.id }) { finding ->
+                    items(state.preinstalled, key = { "pre_" + it.id }, contentType = { "finding" }) { finding ->
                         IntegrityFindingCard(
                             finding = finding,
                             onOpenSettings = { openSettings(finding.settingsTarget, finding.packageName) },
@@ -221,7 +223,7 @@ fun DeviceIntegrityScreen(
                     )
                 }
                 if (showDismissed) {
-                    items(state.dismissed, key = { "dis_" + it.id }) { finding ->
+                    items(state.dismissed, key = { "dis_" + it.id }, contentType = { "finding" }) { finding ->
                         IntegrityFindingCard(
                             finding = finding,
                             onOpenSettings = { openSettings(finding.settingsTarget, finding.packageName) },
@@ -293,8 +295,9 @@ private fun SummaryCard(state: DeviceIntegrityUiState) {
                 }
             }
             state.lastScanMs?.let {
+                val timeFormat = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
                 Text(
-                    text = "Last checked ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it))}",
+                    text = "Last checked ${timeFormat.format(Date(it))}",
                     style = MaterialTheme.typography.bodySmall,
                     color = content
                 )
@@ -494,6 +497,7 @@ private const val MAX_EVENTS_SHOWN = 15
 
 @Composable
 private fun EventRow(event: IntegrityEvent) {
+    val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -501,7 +505,7 @@ private fun EventRow(event: IntegrityEvent) {
         ) {
             ThreatBadge(threatLevel = event.severity, compact = true)
             Text(
-                text = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(event.timestampMs)),
+                text = dateFormat.format(Date(event.timestampMs)),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f)

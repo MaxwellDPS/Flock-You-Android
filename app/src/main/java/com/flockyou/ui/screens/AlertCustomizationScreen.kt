@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -102,8 +103,8 @@ fun AlertCustomizationDialog(
     onDismiss: () -> Unit,
     viewModel: AlertCustomizationViewModel = hiltViewModel()
 ) {
-    val settings by viewModel.settings.collectAsState()
-    val ownDevices by viewModel.ownDevices.collectAsState()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val ownDevices by viewModel.ownDevices.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
     var pendingRemoval by remember { mutableStateOf<OwnDevice?>(null) }
 
@@ -155,7 +156,7 @@ fun AlertCustomizationDialog(
                             )
                         }
                     } else {
-                        items(ownDevices, key = { "own_${it.id}" }) { device ->
+                        items(ownDevices, key = { "own_${it.id}" }, contentType = { "own_device" }) { device ->
                             OwnDeviceRow(device = device, onRemove = { pendingRemoval = device })
                         }
                     }
@@ -190,7 +191,7 @@ fun AlertCustomizationDialog(
                             placeholder = { Text("Search device types") }
                         )
                     }
-                    items(deviceTypes, key = { "type_${it.name}" }) { type ->
+                    items(deviceTypes, key = { "type_${it.name}" }, contentType = { "device_type" }) { type ->
                         DeviceTypeAlertRow(
                             deviceType = type,
                             mode = settings.deviceTypeAlertModes[type.name] ?: DeviceAlertMode.DEFAULT,

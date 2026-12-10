@@ -29,7 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +55,7 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun BugSweepIrTab(viewModel: BugSweepViewModel) {
-    val state by viewModel.ir.collectAsState()
+    val state by viewModel.ir.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val resumeTick by rememberResumeTick()
     var permissionTick by remember { mutableStateOf(0) }

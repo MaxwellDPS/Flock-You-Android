@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.Divider
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,7 +57,14 @@ fun DetectionDetailSheet(
     onLocate: (() -> Unit)? = null
 ) {
     val threatColor = detection.threatLevel.toColor()
-    val deviceInfo = DetectionPatterns.getDeviceTypeInfo(detection.deviceType)
+    val deviceInfo = remember(detection.deviceType) { DetectionPatterns.getDeviceTypeInfo(detection.deviceType) }
+    // Parsed once per rawData change instead of on every recomposition (Gson parse)
+    val remoteIdSnapshot = remember(detection.rawData) {
+        com.flockyou.detection.remoteid.RemoteIdSnapshot.fromRawData(detection.rawData)
+    }
+    val reliabilityNote = remember(detection, privilegeMode) {
+        privilegeMode?.let { FeasibilityData.getDetectionReliabilityNote(detection, it) }
+    }
     // "Baseline at Home" / "New at Home" (place profiles), provided by the owning screen
     val placeBaseline = com.flockyou.ui.components.LocalPlaceBaseline.current
     val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy HH:mm:ss", Locale.getDefault()) }
@@ -195,7 +203,7 @@ fun DetectionDetailSheet(
             }
 
             // Drone Remote ID: identity, drone position/altitude/speed, operator position
-            com.flockyou.detection.remoteid.RemoteIdSnapshot.fromRawData(detection.rawData)?.let { remoteId ->
+            remoteIdSnapshot?.let { remoteId ->
                 item {
                     RemoteIdDetailSection(remoteId)
                     Spacer(modifier = Modifier.height(12.dp))
@@ -212,7 +220,6 @@ fun DetectionDetailSheet(
 
             // Detection Reliability Note (feasibility-aware)
             if (privilegeMode != null) {
-                val reliabilityNote = FeasibilityData.getDetectionReliabilityNote(detection, privilegeMode)
                 if (reliabilityNote != null) {
                     item {
                         Card(
@@ -282,7 +289,7 @@ fun DetectionDetailSheet(
                                     }
                                     // A rule-based result is final unless an LLM engine is
                                     // active; only then is an LLM pass still outstanding.
-                                    val llmEngineActive by com.flockyou.ai.EnrichmentStatus.llmEngineActive.collectAsState()
+                                    val llmEngineActive by com.flockyou.ai.EnrichmentStatus.llmEngineActive.collectAsStateWithLifecycle()
                                     val llmStillPossible = com.flockyou.ai.EnrichmentStatus.canPrioritize(
                                         com.flockyou.ai.EnrichmentStatus.stateOf(detection.analyzedAt, detection.llmAnalyzed),
                                         llmEngineActive,
@@ -555,7 +562,7 @@ fun DetectionDetailSheet(
                                             }
                                             overlays.add(marker)
                                             // Drone / operator position from Remote ID, if any
-                                            com.flockyou.detection.remoteid.RemoteIdSnapshot.fromRawData(detection.rawData)
+                                            remoteIdSnapshot
                                                 ?.let { RemoteIdMapOverlays.add(this, it) }
                                         }
                                     },

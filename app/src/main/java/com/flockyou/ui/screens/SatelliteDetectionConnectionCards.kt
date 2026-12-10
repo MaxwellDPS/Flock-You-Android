@@ -34,6 +34,7 @@ import com.flockyou.monitoring.SatelliteDetectionHeuristics
 import com.flockyou.monitoring.SatelliteMonitor
 import com.flockyou.monitoring.SatelliteMonitor.*
 import kotlinx.coroutines.launch
+import com.flockyou.ui.components.UiTimeFormat
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -697,8 +698,7 @@ internal fun SatelliteApiDataCard(state: SatelliteConnectionState) {
                     ApiDataRow("signalStrength", state.signalStrength?.toString() ?: "null")
                     ApiDataRow("frequency", state.frequency?.let { "${it} MHz" } ?: "null")
                     ApiDataRow("isNTNBand", state.isNTNBand.toString())
-                    ApiDataRow("lastUpdate", SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault())
-                        .format(Date(state.lastUpdate)))
+                    ApiDataRow("lastUpdate", UiTimeFormat.format(state.lastUpdate, "HH:mm:ss.SSS"))
                     ApiDataRow("provider", state.provider.name)
 
                     Spacer(modifier = Modifier.height(12.dp))

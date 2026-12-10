@@ -1,9 +1,6 @@
 package com.flockyou.ui.screens
 
 import androidx.compose.animation.*
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -155,7 +152,7 @@ fun FlipperTabContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Connection Status Card with controls
-        item(key = "flipper_connection") {
+        item(key = "flipper_connection", contentType = "flipper_connection") {
             FlipperConnectionCardEnhanced(
                 connectionState = connectionState,
                 connectionType = connectionType,
@@ -172,7 +169,7 @@ fun FlipperTabContent(
         when (connectionState) {
             FlipperConnectionState.READY -> {
                 // Flipper Status Card
-                item(key = "flipper_status") {
+                item(key = "flipper_status", contentType = "flipper_status") {
                     FlipperStatusCard(
                         flipperStatus = flipperStatus,
                         isScanning = isScanning
@@ -180,7 +177,7 @@ fun FlipperTabContent(
                 }
 
                 // Scan Scheduler Status Card
-                item(key = "flipper_scheduler") {
+                item(key = "flipper_scheduler", contentType = "flipper_scheduler") {
                     FlipperScanSchedulerCard(
                         scanSchedulerStatus = scanSchedulerStatus,
                         onTogglePause = onTogglePause,
@@ -189,7 +186,7 @@ fun FlipperTabContent(
                 }
 
                 // Scan Statistics Card
-                item(key = "flipper_stats") {
+                item(key = "flipper_stats", contentType = "flipper_stats") {
                     FlipperScanStatsCard(
                         detectionCount = detectionCount,
                         wipsAlertCount = wipsAlertCount,
@@ -199,18 +196,18 @@ fun FlipperTabContent(
 
                 // Tyre sensors seen by the Sub-GHz scanner, with "mark as mine"
                 if (tpmsContent != null) {
-                    item(key = "flipper_tpms") { tpmsContent() }
+                    item(key = "flipper_tpms", contentType = "flipper_tpms") { tpmsContent() }
                 }
 
                 // Capabilities Card
-                item(key = "flipper_capabilities") {
+                item(key = "flipper_capabilities", contentType = "flipper_capabilities") {
                     FlipperCapabilitiesCard(
                         flipperStatus = flipperStatus
                     )
                 }
 
                 // Flock Bridge FAP Install Card (when connected)
-                item(key = "flipper_fap_install") {
+                item(key = "flipper_fap_install", contentType = "flipper_fap_install") {
                     FlipperFapInstallCard(
                         isInstalling = isInstalling,
                         installProgress = installProgress,
@@ -219,7 +216,7 @@ fun FlipperTabContent(
                 }
 
                 // Configuration Section Header
-                item(key = "flipper_config_header") {
+                item(key = "flipper_config_header", contentType = "flipper_config_header") {
                     Text(
                         text = "CONFIGURATION",
                         style = MaterialTheme.typography.labelMedium,
@@ -229,7 +226,7 @@ fun FlipperTabContent(
                 }
 
                 // Connection Preferences Card
-                item(key = "flipper_connection_prefs") {
+                item(key = "flipper_connection_prefs", contentType = "flipper_connection_prefs") {
                     FlipperConnectionPreferencesCard(
                         preferredConnection = flipperSettings.preferredConnection,
                         autoConnectUsb = flipperSettings.autoConnectUsb,
@@ -241,7 +238,7 @@ fun FlipperTabContent(
                 }
 
                 // Scan Modules Card
-                item(key = "flipper_scan_modules") {
+                item(key = "flipper_scan_modules", contentType = "flipper_scan_modules") {
                     FlipperScanModulesCard(
                         enableWifi = flipperSettings.enableWifiScanning,
                         enableSubGhz = flipperSettings.enableSubGhzScanning,
@@ -257,7 +254,7 @@ fun FlipperTabContent(
                 }
 
                 // WIPS Settings Card
-                item(key = "flipper_wips_settings") {
+                item(key = "flipper_wips_settings", contentType = "flipper_wips_settings") {
                     FlipperWipsSettingsCard(
                         wipsEnabled = flipperSettings.wipsEnabled,
                         evilTwinDetection = flipperSettings.wipsEvilTwinDetection,
@@ -273,7 +270,7 @@ fun FlipperTabContent(
                 }
 
                 // Active Probes Card (navigation entry)
-                item(key = "flipper_active_probes") {
+                item(key = "flipper_active_probes", contentType = "flipper_active_probes") {
                     FlipperActiveProbesCard(
                         onNavigate = onNavigateToActiveProbes
                     )
@@ -281,7 +278,7 @@ fun FlipperTabContent(
 
                 // Advanced Mode: Detection Scheduler & Raw Data
                 if (advancedMode) {
-                    item(key = "flipper_advanced") {
+                    item(key = "flipper_advanced", contentType = "flipper_advanced") {
                         FlipperAdvancedInfoCard(
                             flipperStatus = flipperStatus
                         )
@@ -290,7 +287,7 @@ fun FlipperTabContent(
             }
             FlipperConnectionState.DISCONNECTED -> {
                 // Show enhanced disconnected card with helpful empty state
-                item(key = "flipper_disconnected") {
+                item(key = "flipper_disconnected", contentType = "flipper_disconnected") {
                     FlipperDisconnectedCardEnhanced(
                         hasEverConnected = onboardingSettings.hasEverConnected,
                         onConnect = onConnect,
@@ -304,7 +301,7 @@ fun FlipperTabContent(
                 }
                 // The sensor list and own-vehicle marks stay reachable without a connection
                 if (tpmsContent != null) {
-                    item(key = "flipper_tpms") { tpmsContent() }
+                    item(key = "flipper_tpms", contentType = "flipper_tpms") { tpmsContent() }
                 }
             }
             FlipperConnectionState.CONNECTING,
@@ -312,13 +309,13 @@ fun FlipperTabContent(
             FlipperConnectionState.DISCOVERING_SERVICES,
             FlipperConnectionState.LAUNCHING_FAP -> {
                 // Show connecting state
-                item(key = "flipper_connecting") {
+                item(key = "flipper_connecting", contentType = "flipper_connecting") {
                     FlipperConnectingCard()
                 }
             }
             FlipperConnectionState.ERROR -> {
                 // Show error state with retry option
-                item(key = "flipper_error") {
+                item(key = "flipper_error", contentType = "flipper_error") {
                     FlipperErrorCard(lastError = lastError, onRetry = onConnect)
                 }
             }

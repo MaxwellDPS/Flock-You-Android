@@ -24,8 +24,8 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.CellularMonitor
 import com.flockyou.service.ScanningService
 import com.flockyou.ui.components.toColor
-import java.text.SimpleDateFormat
-import java.util.*
+import com.flockyou.ui.components.UiTimeFormat
+import java.util.Calendar
 
 /**
  * Timeline view of cellular network events for better visibility into
@@ -40,9 +40,6 @@ fun CellularTimelineScreen(
     onClearHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-    val fullDateFormat = remember { SimpleDateFormat("MMM dd, HH:mm:ss", Locale.getDefault()) }
-
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("Timeline", "Seen Towers")
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -134,18 +131,18 @@ fun CellularTimelineScreen(
 
         // Content based on selected tab
         when (selectedTab) {
-            0 -> TimelineContent(events, dateFormat, fullDateFormat)
-            1 -> SeenTowersContent(seenTowers, dateFormat, fullDateFormat)
+            0 -> TimelineContent(events)
+            1 -> SeenTowersContent(seenTowers)
         }
     }
 }
 
 @Composable
 private fun TimelineContent(
-    events: List<CellularMonitor.CellularEvent>,
-    dateFormat: SimpleDateFormat,
-    fullDateFormat: SimpleDateFormat
+    events: List<CellularMonitor.CellularEvent>
 ) {
+    // Duplicate ids would crash LazyColumn; dedupe once per list change, keeping order.
+    val uniqueEvents = remember(events) { events.distinctBy { it.id } }
     if (events.isEmpty()) {
         // Empty state
         Box(
@@ -183,14 +180,11 @@ private fun TimelineContent(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             items(
-                items = events,
-                key = { it.id }
+                items = uniqueEvents,
+                key = { "event-${it.id}" },
+                contentType = { "event" }
             ) { event ->
-                TimelineEventItem(
-                    event = event,
-                    dateFormat = dateFormat,
-                    fullDateFormat = fullDateFormat
-                )
+                TimelineEventItem(event = event)
             }
         }
     }
@@ -198,10 +192,10 @@ private fun TimelineContent(
 
 @Composable
 private fun SeenTowersContent(
-    seenTowers: List<CellularMonitor.SeenCellTower>,
-    dateFormat: SimpleDateFormat,
-    fullDateFormat: SimpleDateFormat
+    seenTowers: List<CellularMonitor.SeenCellTower>
 ) {
+    // cellId alone is not unique across networks; key on the full tower identity, keeping order.
+    val uniqueTowers = remember(seenTowers) { seenTowers.distinctBy { timelineTowerKey(it) } }
     if (seenTowers.isEmpty()) {
         Box(
             modifier = Modifier
@@ -238,14 +232,11 @@ private fun SeenTowersContent(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(
-                items = seenTowers,
-                key = { it.cellId }
+                items = uniqueTowers,
+                key = { "tower-${timelineTowerKey(it)}" },
+                contentType = { "tower" }
             ) { tower ->
-                SeenTowerItem(
-                    tower = tower,
-                    dateFormat = dateFormat,
-                    fullDateFormat = fullDateFormat
-                )
+                SeenTowerItem(tower = tower)
             }
         }
     }
@@ -253,28 +244,12 @@ private fun SeenTowersContent(
 
 @Composable
 private fun SeenTowerItem(
-    tower: CellularMonitor.SeenCellTower,
-    dateFormat: SimpleDateFormat,
-    fullDateFormat: SimpleDateFormat
+    tower: CellularMonitor.SeenCellTower
 ) {
-    val isToday = remember(tower.lastSeen) {
-        val today = Calendar.getInstance()
-        val towerCal = Calendar.getInstance().apply { timeInMillis = tower.lastSeen }
-        today.get(Calendar.DAY_OF_YEAR) == towerCal.get(Calendar.DAY_OF_YEAR) &&
-            today.get(Calendar.YEAR) == towerCal.get(Calendar.YEAR)
-    }
-
-    val lastSeenString = if (isToday) {
-        dateFormat.format(Date(tower.lastSeen))
-    } else {
-        fullDateFormat.format(Date(tower.lastSeen))
-    }
-
-    val firstSeenString = if (isToday) {
-        dateFormat.format(Date(tower.firstSeen))
-    } else {
-        fullDateFormat.format(Date(tower.firstSeen))
-    }
+    val isToday = remember(tower.lastSeen) { isSameDayAsToday(tower.lastSeen) }
+    val pattern = if (isToday) TIME_PATTERN else FULL_DATE_PATTERN
+    val lastSeenString = remember(tower.lastSeen, pattern) { UiTimeFormat.format(tower.lastSeen, pattern) }
+    val firstSeenString = remember(tower.firstSeen, pattern) { UiTimeFormat.format(tower.firstSeen, pattern) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -595,7 +570,7 @@ private fun SignalBarsIcon(bars: Int) {
         modifier = Modifier.size(24.dp),
         tint = when (bars) {
             4 -> FlockTheme.colors.statusActive
-            3 -> Color(0xFF8BC34A)
+            3 -> FlockTheme.colors.signalGood
             2 -> FlockTheme.colors.statusDisabled
             1 -> FlockTheme.colors.statusWarning
             else -> FlockTheme.colors.statusError
@@ -605,21 +580,11 @@ private fun SignalBarsIcon(bars: Int) {
 
 @Composable
 private fun TimelineEventItem(
-    event: CellularMonitor.CellularEvent,
-    dateFormat: SimpleDateFormat,
-    fullDateFormat: SimpleDateFormat
+    event: CellularMonitor.CellularEvent
 ) {
-    val isToday = remember(event.timestamp) {
-        val today = Calendar.getInstance()
-        val eventCal = Calendar.getInstance().apply { timeInMillis = event.timestamp }
-        today.get(Calendar.DAY_OF_YEAR) == eventCal.get(Calendar.DAY_OF_YEAR) &&
-            today.get(Calendar.YEAR) == eventCal.get(Calendar.YEAR)
-    }
-    
-    val timeString = if (isToday) {
-        dateFormat.format(Date(event.timestamp))
-    } else {
-        fullDateFormat.format(Date(event.timestamp))
+    val timeString = remember(event.timestamp) {
+        val pattern = if (isSameDayAsToday(event.timestamp)) TIME_PATTERN else FULL_DATE_PATTERN
+        UiTimeFormat.format(event.timestamp, pattern)
     }
     
     Row(
@@ -789,3 +754,17 @@ private fun DetailChip(
         }
     }
 }
+
+private const val TIME_PATTERN = "HH:mm:ss"
+private const val FULL_DATE_PATTERN = "MMM dd, HH:mm:ss"
+
+private fun isSameDayAsToday(epochMillis: Long): Boolean {
+    val today = Calendar.getInstance()
+    val other = Calendar.getInstance().apply { timeInMillis = epochMillis }
+    return today.get(Calendar.DAY_OF_YEAR) == other.get(Calendar.DAY_OF_YEAR) &&
+        today.get(Calendar.YEAR) == other.get(Calendar.YEAR)
+}
+
+/** Stable identity of a tower row: does not change when its signal or counters update. */
+private fun timelineTowerKey(tower: CellularMonitor.SeenCellTower): String =
+    "${tower.mcc}-${tower.mnc}-${tower.lac}-${tower.tac}-${tower.cellId}-${tower.networkType}"

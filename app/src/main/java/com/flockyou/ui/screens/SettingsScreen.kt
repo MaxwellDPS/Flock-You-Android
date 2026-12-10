@@ -28,6 +28,7 @@ import com.flockyou.R
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.config.NetworkConfig
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.NetworkSettings
@@ -70,14 +71,12 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val viewModel: MainViewModel = hiltViewModel()
-    val uiState by viewModel.uiState.collectAsState()
-    // Use IPC-based data from uiState instead of direct companion object access
-    val scanStats = uiState.scanStats
-    val ouiSettings by viewModel.ouiSettings.collectAsState()
-    val isOuiUpdating by viewModel.isOuiUpdating.collectAsState()
+    val viewModel: SettingsViewModel = hiltViewModel()
+    val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     // Detection settings - persisted via DataStore
-    val detectionSettings by viewModel.detectionSettings.collectAsState()
+    val detectionSettings by viewModel.detectionSettings.collectAsStateWithLifecycle()
+    // The one app-wide Advanced mode switch (also reveals the developer options below)
+    val advancedMode by viewModel.advancedMode.collectAsStateWithLifecycle()
     var showScanSettings by remember { mutableStateOf(false) }
     var batteryOptimizationIgnored by remember {
         mutableStateOf(isBatteryOptimizationIgnored(context))
@@ -103,7 +102,7 @@ fun SettingsScreen(
     // Scan timing settings - seeded from (and written back to) the persisted scan settings,
     // so the sliders show the stored values and toggles do not push stale defaults to the service.
     val scanTiming: ScanTimingSettingsHolder = hiltViewModel()
-    val persistedScanSettings by scanTiming.settings.collectAsState()
+    val persistedScanSettings by scanTiming.settings.collectAsStateWithLifecycle()
     var wifiInterval by remember(persistedScanSettings.wifiScanIntervalSeconds) {
         mutableStateOf(persistedScanSettings.wifiScanIntervalSeconds)
     }
@@ -112,23 +111,20 @@ fun SettingsScreen(
     }
     val trackSeenDevices = persistedScanSettings.trackSeenDevices
 
-    // Detection toggles are now derived from persisted detectionSettings
-    // Use derivedStateOf to avoid recomposition issues
-    val enableBle by remember(detectionSettings) { mutableStateOf(detectionSettings.enableBleDetection) }
-    val enableWifi by remember(detectionSettings) { mutableStateOf(detectionSettings.enableWifiDetection) }
-    val enableCellular by remember(detectionSettings) { mutableStateOf(detectionSettings.enableCellularDetection) }
-    val enableSatellite by remember(detectionSettings) { mutableStateOf(detectionSettings.enableSatelliteDetection) }
-    val enableGnss by remember(detectionSettings) { mutableStateOf(detectionSettings.enableGnssDetection) }
-    val enableRf by remember(detectionSettings) { mutableStateOf(detectionSettings.enableRfDetection) }
-    val enableUltrasonic by remember(detectionSettings) { mutableStateOf(detectionSettings.enableUltrasonicDetection) }
+    // Detection toggles are read straight from the persisted detectionSettings
+    val enableBle = detectionSettings.enableBleDetection
+    val enableWifi = detectionSettings.enableWifiDetection
+    val enableCellular = detectionSettings.enableCellularDetection
+    val enableSatellite = detectionSettings.enableSatelliteDetection
+    val enableGnss = detectionSettings.enableGnssDetection
+    val enableRf = detectionSettings.enableRfDetection
+    val enableUltrasonic = detectionSettings.enableUltrasonicDetection
 
     // Section expansion states
     var detectionExpanded by remember { mutableStateOf(true) }
     var notificationsExpanded by remember { mutableStateOf(false) }
     var privacyExpanded by remember { mutableStateOf(false) }
     var securityExpanded by remember { mutableStateOf(false) }
-    // advancedVisible is now persisted via detectionSettings
-    val advancedVisible by remember(detectionSettings) { mutableStateOf(detectionSettings.showAdvancedSettings) }
 
     // Category expansion states within detection section
     var cellularExpanded by remember { mutableStateOf(false) }
@@ -140,7 +136,7 @@ fun SettingsScreen(
     var ultrasonicExpanded by remember { mutableStateOf(false) }
 
     // Protection preset state - derived from persisted detectionSettings
-    val currentPreset by remember(detectionSettings) { mutableStateOf(detectionSettings.currentPreset) }
+    val currentPreset = detectionSettings.currentPreset
     var showPresetBottomSheet by remember { mutableStateOf(false) }
     val settingsScope = rememberCoroutineScope()
     // Ultrasonic uses the microphone: switching it on needs the Privacy-screen consent (and the
@@ -216,7 +212,7 @@ fun SettingsScreen(
                             detectionSettings.enabledGnssPatterns.size +
                             detectionSettings.enabledRfPatterns.size +
                             detectionSettings.enabledUltrasonicPatterns.size,
-                    isScanning = uiState.isScanning
+                    isScanning = isScanning
                 )
             }
 
@@ -674,7 +670,7 @@ fun SettingsScreen(
 
                 item {
                     DangerZoneSection(
-                        privacySettings = viewModel.privacySettings.collectAsState().value,
+                        privacySettings = viewModel.privacySettings.collectAsStateWithLifecycle().value,
                         onNavigateToPrivacy = onNavigateToPrivacy,
                         onNavigateToNuke = onNavigateToNuke
                     )
@@ -823,13 +819,13 @@ fun SettingsScreen(
                 }
             }
 
-            // 7. Advanced Toggle + Advanced Section
+            // 7. Advanced mode (one app-wide switch) + developer options it reveals
             item {
                 Spacer(modifier = Modifier.height(8.dp))
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { viewModel.setShowAdvancedSettings(!advancedVisible) }
+                        .clickable { viewModel.setAdvancedMode(!advancedMode) }
                 ) {
                     Row(
                         modifier = Modifier
@@ -840,7 +836,7 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Default.Code,
                             contentDescription = null,
-                            tint = if (advancedVisible)
+                            tint = if (advancedMode)
                                 MaterialTheme.colorScheme.primary
                             else
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -848,76 +844,33 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Show Advanced",
+                                text = "Advanced mode",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = if (advancedVisible)
-                                    "Showing technical settings"
-                                else
-                                    "Tap to show technical settings",
+                                text = "Show technical details everywhere and developer options",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Switch(
-                            checked = advancedVisible,
-                            onCheckedChange = { viewModel.setShowAdvancedSettings(it) }
+                            checked = advancedMode,
+                            onCheckedChange = { viewModel.setAdvancedMode(it) }
                         )
                     }
                 }
             }
 
-            // Advanced Section (hidden by default)
-            if (advancedVisible) {
-                // Advanced Mode toggle
-                item {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DeveloperMode,
-                                contentDescription = null,
-                                tint = if (uiState.advancedMode)
-                                    MaterialTheme.colorScheme.primary
-                                else
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Advanced Mode",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    text = if (uiState.advancedMode)
-                                        "Showing all technical details and raw data"
-                                    else
-                                        "Show additional technical information",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = uiState.advancedMode,
-                                onCheckedChange = { enabled ->
-                                    viewModel.setAdvancedMode(enabled)
-                                }
-                            )
-                        }
-                    }
-                }
-
+            // Developer options (shown in advanced mode)
+            if (advancedMode) {
                 // Scan Statistics Section
                 item {
                     SectionHeader(title = "Scan Statistics")
                 }
 
                 item {
+                    // Collected here so the stats only recompose this card
+                    val scanStats by viewModel.scanStats.collectAsStateWithLifecycle()
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             StatRow("BLE Devices Seen", scanStats.bleDevicesSeen.toString())
@@ -1003,6 +956,8 @@ fun SettingsScreen(
 
                 // OUI Database Section
                 item {
+                    val ouiSettings by viewModel.ouiSettings.collectAsStateWithLifecycle()
+                    val isOuiUpdating by viewModel.isOuiUpdating.collectAsStateWithLifecycle()
                     OuiDatabaseSection(
                         ouiSettings = ouiSettings,
                         isUpdating = isOuiUpdating,
@@ -1080,7 +1035,7 @@ fun SettingsScreen(
                                         // Tell the :scanning process to stop itself and cancel its
                                         // watchdog; forceStop() alone only touches this process and
                                         // the service stays alive through the app's binding.
-                                        viewModel.serviceConnection.stopServiceCompletely()
+                                        viewModel.stopServiceCompletely()
                                         ScanningService.forceStop(context)
                                     },
                                     colors = ButtonDefaults.buttonColors(
@@ -1135,7 +1090,7 @@ fun SettingsScreen(
 }
 
 private fun updateScanSettings(
-    viewModel: MainViewModel,
+    viewModel: SettingsViewModel,
     wifiIntervalSeconds: Int,
     bleDurationSeconds: Int,
     enableBle: Boolean,

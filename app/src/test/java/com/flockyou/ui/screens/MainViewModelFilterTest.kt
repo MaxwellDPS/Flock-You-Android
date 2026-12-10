@@ -873,6 +873,42 @@ class MainViewModelFilterTest {
     }
 
     // ============================================================================
+    // 13b. Sort order (first seen) and the pure helpers shared with MainFeatureFlows
+    // ============================================================================
+
+    @Test
+    fun `newest first sorts by first seen even when a row was seen again later`() {
+        // The oldest fixture is seen again now: it must not jump to the top
+        val reSeen = allDetections.map {
+            if (it.id == "medium-cellular-1") it.copy(lastSeenTimestamp = now) else it
+        }
+        uiState.value = uiState.value.copy(detections = reSeen, hideFalsePositives = false)
+        val ids = viewModel.getFilteredDetections().map { it.id }
+        assertEquals(allDetections.sortedByDescending { it.timestamp }.map { it.id }, ids)
+    }
+
+    @Test
+    fun `oldest first sorts by first seen ascending`() {
+        uiState.value = uiState.value.copy(hideFalsePositives = false, sortOrder = SortOrder.OLDEST_FIRST)
+        val ids = viewModel.getFilteredDetections().map { it.id }
+        assertEquals(allDetections.sortedBy { it.timestamp }.map { it.id }, ids)
+    }
+
+    @Test
+    fun `pure helpers match the extension functions`() {
+        uiState.value = uiState.value.copy(
+            filterThreatLevel = ThreatLevel.HIGH,
+            filterProtocols = setOf(DetectionProtocol.RF, DetectionProtocol.WIFI)
+        )
+        assertEquals(viewModel.getActiveFilterCount(), activeFilterCount(uiState.value))
+        assertEquals(3, activeFilterCount(uiState.value))
+        assertEquals(
+            viewModel.getFalsePositiveCount(),
+            countFalsePositives(uiState.value.detections, uiState.value.fpFilterThreshold)
+        )
+    }
+
+    // ============================================================================
     // 14. TimeRange Enum Properties
     // ============================================================================
 

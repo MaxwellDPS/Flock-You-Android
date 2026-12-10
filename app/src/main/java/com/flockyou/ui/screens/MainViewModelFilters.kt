@@ -130,8 +130,10 @@ fun MainViewModel.setActiveOnly(activeOnly: Boolean) {
 /**
  * Returns the count of active filters for displaying on filter badges.
  */
-fun MainViewModel.getActiveFilterCount(): Int {
-    val state = _uiState.value
+fun MainViewModel.getActiveFilterCount(): Int = activeFilterCount(_uiState.value)
+
+/** Count of active filters (badges): each device type, protocol and signal strength counts once. Pure. */
+internal fun activeFilterCount(state: MainUiState): Int {
     var count = 0
     if (state.filterThreatLevel != null) count++
     if (state.filterDeviceTypes.isNotEmpty()) count += state.filterDeviceTypes.size
@@ -162,11 +164,12 @@ fun MainViewModel.setFpFilterThreshold(threshold: Float) {
  */
 fun MainViewModel.getFalsePositiveCount(): Int {
     val state = _uiState.value
-    return state.detections.count { detection ->
-        val fpScore = detection.fpScore ?: 0f
-        fpScore >= state.fpFilterThreshold
-    }
+    return countFalsePositives(state.detections, state.fpFilterThreshold)
 }
+
+/** Detections whose FP score (null = 0) is at or above [threshold]. Pure. */
+internal fun countFalsePositives(detections: List<Detection>, threshold: Float): Int =
+    detections.count { (it.fpScore ?: 0f) >= threshold }
 
 fun MainViewModel.getFilteredDetections(): List<Detection> =
     filterAndSortDetections(_uiState.value)
@@ -287,49 +290,57 @@ internal fun filterAndSortDetections(
         fpPass && baselinePass && threatTypePass && protocolPass && timePass && signalPass && activePass && searchPass
     }
 
-    // Apply sorting
+    // Apply sorting. The time orders use the first-seen time ([Detection.timestamp]), which never
+    // changes, so a device seen again keeps its place and its time-group header (plan: history
+    // orders by first seen; see DetectionListArrangement.kt). The row shows its last-seen time
+    // (lastSeenRowLabel) as the cue that a device is still around.
+    // Ties are broken by id so the order is total and stable.
     return when (state.sortOrder) {
-        SortOrder.NEWEST_FIRST -> filtered.sortedByDescending { it.lastSeenAt() }
-        SortOrder.OLDEST_FIRST -> filtered.sortedBy { it.lastSeenAt() }
+        SortOrder.NEWEST_FIRST -> filtered.sortedWith(
+            compareByDescending<Detection> { it.timestamp }.thenBy { it.id }
+        )
+        SortOrder.OLDEST_FIRST -> filtered.sortedWith(
+            compareBy<Detection> { it.timestamp }.thenBy { it.id }
+        )
         SortOrder.THREAT_SCORE_DESC -> filtered.sortedByDescending { it.threatScore }
         SortOrder.SIGNAL_STRENGTH_DESC -> filtered.sortedByDescending { it.rssi }
         SortOrder.SEEN_COUNT_DESC -> filtered.sortedByDescending { it.seenCount }
     }
 }
 
+// ---- Sensor anomaly filters ----
+// One pure implementation per sensor, taking MainUiState, shared by the feature slices
+// (MainFeatureFlows.kt) and the extension functions below that screens still call.
+
 /**
  * Returns RF anomalies filtered based on advanced mode.
  * Low-confidence anomalies (interference, spectrum anomalies, unusual activity)
  * are hidden from non-advanced users to reduce noise.
  */
-fun MainViewModel.getFilteredRfAnomalies(): List<RfSignalAnalyzer.RfAnomaly> {
-    val state = _uiState.value
-    return if (state.advancedMode) {
-        state.rfAnomalies
-    } else {
-        state.rfAnomalies.filter { !it.isAdvancedOnly }
+fun MainViewModel.getFilteredRfAnomalies(): List<RfSignalAnalyzer.RfAnomaly> =
+    modeFilteredRfAnomalies(_uiState.value)
+
+/** RF anomalies visible in the current mode: advanced-only ones need advanced mode. Pure. */
+internal fun modeFilteredRfAnomalies(state: MainUiState): List<RfSignalAnalyzer.RfAnomaly> =
+    if (state.advancedMode) state.rfAnomalies else state.rfAnomalies.filter { !it.isAdvancedOnly }
+
+/** Detections of [protocol] at or above the FP threshold. */
+private fun fpDetections(state: MainUiState, protocol: DetectionProtocol): List<Detection> =
+    state.detections.filter { detection ->
+        detection.protocol == protocol && (detection.fpScore ?: 0f) >= state.fpFilterThreshold
     }
-}
 
 /**
  * Returns cellular anomalies filtered to exclude those marked as false positives.
  * Matches anomalies to detections by timestamp proximity and type.
  */
-fun MainViewModel.getFilteredCellularAnomalies(): List<CellularMonitor.CellularAnomaly> {
-    val state = _uiState.value
-    if (!state.hideFalsePositives) {
-        return state.cellularAnomalies
-    }
+fun MainViewModel.getFilteredCellularAnomalies(): List<CellularMonitor.CellularAnomaly> =
+    filteredCellularAnomalies(_uiState.value)
 
-    // Get cellular detections that are marked as FP
-    val fpCellularDetections = state.detections.filter { detection ->
-        detection.protocol == com.flockyou.data.model.DetectionProtocol.CELLULAR &&
-        (detection.fpScore ?: 0f) >= state.fpFilterThreshold
-    }
-
-    if (fpCellularDetections.isEmpty()) {
-        return state.cellularAnomalies
-    }
+internal fun filteredCellularAnomalies(state: MainUiState): List<CellularMonitor.CellularAnomaly> {
+    if (!state.hideFalsePositives) return state.cellularAnomalies
+    val fpCellularDetections = fpDetections(state, DetectionProtocol.CELLULAR)
+    if (fpCellularDetections.isEmpty()) return state.cellularAnomalies
 
     // Filter out anomalies that match FP detections (by timestamp within 5 seconds and similar characteristics)
     return state.cellularAnomalies.filter { anomaly ->
@@ -347,20 +358,13 @@ fun MainViewModel.getFilteredCellularAnomalies(): List<CellularMonitor.CellularA
 /**
  * Returns GNSS anomalies filtered to exclude those marked as false positives.
  */
-fun MainViewModel.getFilteredGnssAnomalies(): List<com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomaly> {
-    val state = _uiState.value
-    if (!state.hideFalsePositives) {
-        return state.gnssAnomalies
-    }
+fun MainViewModel.getFilteredGnssAnomalies(): List<com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomaly> =
+    filteredGnssAnomalies(_uiState.value)
 
-    val fpGnssDetections = state.detections.filter { detection ->
-        detection.protocol == com.flockyou.data.model.DetectionProtocol.GNSS &&
-        (detection.fpScore ?: 0f) >= state.fpFilterThreshold
-    }
-
-    if (fpGnssDetections.isEmpty()) {
-        return state.gnssAnomalies
-    }
+internal fun filteredGnssAnomalies(state: MainUiState): List<com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomaly> {
+    if (!state.hideFalsePositives) return state.gnssAnomalies
+    val fpGnssDetections = fpDetections(state, DetectionProtocol.GNSS)
+    if (fpGnssDetections.isEmpty()) return state.gnssAnomalies
 
     return state.gnssAnomalies.filter { anomaly ->
         val matchesFpDetection = fpGnssDetections.any { detection ->
@@ -377,20 +381,13 @@ fun MainViewModel.getFilteredGnssAnomalies(): List<com.flockyou.monitoring.GnssS
 /**
  * Returns satellite anomalies filtered to exclude those marked as false positives.
  */
-fun MainViewModel.getFilteredSatelliteAnomalies(): List<com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly> {
-    val state = _uiState.value
-    if (!state.hideFalsePositives) {
-        return state.satelliteAnomalies
-    }
+fun MainViewModel.getFilteredSatelliteAnomalies(): List<com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly> =
+    filteredSatelliteAnomalies(_uiState.value)
 
-    val fpSatelliteDetections = state.detections.filter { detection ->
-        detection.protocol == com.flockyou.data.model.DetectionProtocol.SATELLITE &&
-        (detection.fpScore ?: 0f) >= state.fpFilterThreshold
-    }
-
-    if (fpSatelliteDetections.isEmpty()) {
-        return state.satelliteAnomalies
-    }
+internal fun filteredSatelliteAnomalies(state: MainUiState): List<com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly> {
+    if (!state.hideFalsePositives) return state.satelliteAnomalies
+    val fpSatelliteDetections = fpDetections(state, DetectionProtocol.SATELLITE)
+    if (fpSatelliteDetections.isEmpty()) return state.satelliteAnomalies
 
     return state.satelliteAnomalies.filter { anomaly ->
         val matchesFpDetection = fpSatelliteDetections.any { detection ->
@@ -406,20 +403,13 @@ fun MainViewModel.getFilteredSatelliteAnomalies(): List<com.flockyou.monitoring.
 /**
  * Returns ultrasonic anomalies filtered to exclude those marked as false positives.
  */
-fun MainViewModel.getFilteredUltrasonicAnomalies(): List<UltrasonicDetector.UltrasonicAnomaly> {
-    val state = _uiState.value
-    if (!state.hideFalsePositives) {
-        return state.ultrasonicAnomalies
-    }
+fun MainViewModel.getFilteredUltrasonicAnomalies(): List<UltrasonicDetector.UltrasonicAnomaly> =
+    filteredUltrasonicAnomalies(_uiState.value)
 
-    val fpUltrasonicDetections = state.detections.filter { detection ->
-        detection.protocol == com.flockyou.data.model.DetectionProtocol.AUDIO &&
-        (detection.fpScore ?: 0f) >= state.fpFilterThreshold
-    }
-
-    if (fpUltrasonicDetections.isEmpty()) {
-        return state.ultrasonicAnomalies
-    }
+internal fun filteredUltrasonicAnomalies(state: MainUiState): List<UltrasonicDetector.UltrasonicAnomaly> {
+    if (!state.hideFalsePositives) return state.ultrasonicAnomalies
+    val fpUltrasonicDetections = fpDetections(state, DetectionProtocol.AUDIO)
+    if (fpUltrasonicDetections.isEmpty()) return state.ultrasonicAnomalies
 
     return state.ultrasonicAnomalies.filter { anomaly ->
         val matchesFpDetection = fpUltrasonicDetections.any { detection ->
@@ -435,20 +425,13 @@ fun MainViewModel.getFilteredUltrasonicAnomalies(): List<UltrasonicDetector.Ultr
 /**
  * Returns rogue WiFi anomalies filtered to exclude those marked as false positives.
  */
-fun MainViewModel.getFilteredRogueWifiAnomalies(): List<RogueWifiMonitor.WifiAnomaly> {
-    val state = _uiState.value
-    if (!state.hideFalsePositives) {
-        return state.rogueWifiAnomalies
-    }
+fun MainViewModel.getFilteredRogueWifiAnomalies(): List<RogueWifiMonitor.WifiAnomaly> =
+    filteredRogueWifiAnomalies(_uiState.value)
 
-    val fpWifiDetections = state.detections.filter { detection ->
-        detection.protocol == com.flockyou.data.model.DetectionProtocol.WIFI &&
-        (detection.fpScore ?: 0f) >= state.fpFilterThreshold
-    }
-
-    if (fpWifiDetections.isEmpty()) {
-        return state.rogueWifiAnomalies
-    }
+internal fun filteredRogueWifiAnomalies(state: MainUiState): List<RogueWifiMonitor.WifiAnomaly> {
+    if (!state.hideFalsePositives) return state.rogueWifiAnomalies
+    val fpWifiDetections = fpDetections(state, DetectionProtocol.WIFI)
+    if (fpWifiDetections.isEmpty()) return state.rogueWifiAnomalies
 
     return state.rogueWifiAnomalies.filter { anomaly ->
         val matchesFpDetection = fpWifiDetections.any { detection ->
@@ -465,28 +448,15 @@ fun MainViewModel.getFilteredRogueWifiAnomalies(): List<RogueWifiMonitor.WifiAno
 /**
  * Returns RF anomalies filtered based on advanced mode AND false positive status.
  */
-fun MainViewModel.getFilteredRfAnomaliesWithFp(): List<RfSignalAnalyzer.RfAnomaly> {
-    val state = _uiState.value
+fun MainViewModel.getFilteredRfAnomaliesWithFp(): List<RfSignalAnalyzer.RfAnomaly> =
+    filteredRfAnomaliesWithFp(_uiState.value)
 
+internal fun filteredRfAnomaliesWithFp(state: MainUiState): List<RfSignalAnalyzer.RfAnomaly> {
     // First apply advanced mode filter
-    val advancedFiltered = if (state.advancedMode) {
-        state.rfAnomalies
-    } else {
-        state.rfAnomalies.filter { !it.isAdvancedOnly }
-    }
-
-    if (!state.hideFalsePositives) {
-        return advancedFiltered
-    }
-
-    val fpRfDetections = state.detections.filter { detection ->
-        detection.protocol == com.flockyou.data.model.DetectionProtocol.RF &&
-        (detection.fpScore ?: 0f) >= state.fpFilterThreshold
-    }
-
-    if (fpRfDetections.isEmpty()) {
-        return advancedFiltered
-    }
+    val advancedFiltered = modeFilteredRfAnomalies(state)
+    if (!state.hideFalsePositives) return advancedFiltered
+    val fpRfDetections = fpDetections(state, DetectionProtocol.RF)
+    if (fpRfDetections.isEmpty()) return advancedFiltered
 
     return advancedFiltered.filter { anomaly ->
         val matchesFpDetection = fpRfDetections.any { detection ->
