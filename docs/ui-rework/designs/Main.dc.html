@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flock You home</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0d1117}
+a{color:#00e676;text-decoration:none}a:hover{color:#6aff94}
+svg{flex-shrink:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: Roboto, system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+
+<header style="height: 64px; padding: 0 4px 0 16px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0">
+<h1 style="margin: 0; font-size: 22px; font-weight: 500">Flock You</h1>
+<a href="Settings.dc.html" aria-label="Settings" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #c0c8c4">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>
+</a>
+</header>
+
+<main style="flex: 1; overflow-y: auto; padding: 0 16px 16px; display: flex; flex-direction: column; gap: 24px">
+
+<section style="background: #161b22; border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; gap: 8px">
+<span style="width: 8px; height: 8px; border-radius: 999px; background: #00e676"></span>
+<span style="font-size: 14px; font-weight: 500; color: #00e676">Scanning</span>
+<span style="font-size: 12px; color: #c0c8c4">· 6 of 7 sensors on · last pass 3 s ago</span>
+</div>
+<sc-if value="{{ alert }}" hint-placeholder-val="{{ true }}">
+<h2 style="margin: 0; font-size: 24px; line-height: 32px; font-weight: 400">2 things need your attention</h2>
+<div style="display: flex; gap: 8px; flex-wrap: wrap">
+<span style="background: #4e2922; color: #ffab91; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 600; letter-spacing: .5px">▲ 1 HIGH</span>
+<span style="background: #4e3f1a; color: #ffd166; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 600; letter-spacing: .5px">● 1 MEDIUM</span>
+<span style="background: #32432c; color: #b5db8a; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 600; letter-spacing: .5px">i 14 LOW today</span>
+</div>
+</sc-if>
+<sc-if value="{{ calm }}" hint-placeholder-val="{{ false }}">
+<h2 style="margin: 0; font-size: 24px; line-height: 32px; font-weight: 400">Nothing needs your attention</h2>
+<p style="margin: 0; font-size: 14px; line-height: 20px; color: #c0c8c4">14 low-risk devices seen today, mostly smart-home gear and phones.</p>
+</sc-if>
+<div style="display: flex; gap: 8px; padding-top: 4px">
+<a href="Detections.dc.html" style="flex: 1; height: 48px; border-radius: 999px; background: #00e676; color: #003915; font-size: 14px; font-weight: 500; display: flex; align-items: center; justify-content: center">Review detections</a>
+<button type="button" style="height: 48px; padding: 0 20px; border-radius: 999px; background: transparent; border: 1px solid #8a938e; color: #e1e3e1; font: 500 14px Roboto, sans-serif; cursor: pointer">Pause</button>
+</div>
+</section>
+
+<sc-if value="{{ alert }}" hint-placeholder-val="{{ true }}">
+<section style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; align-items: center">
+<h3 style="margin: 0; font-size: 14px; font-weight: 500">Needs attention</h3>
+<a href="Detections.dc.html" style="font-size: 14px; font-weight: 500; padding: 12px 0">See all</a>
+</div>
+<div style="background: #161b22; border-radius: 12px; overflow: hidden">
+<a href="Detail.dc.html" style="display: flex; align-items: center; gap: 12px; padding: 12px 16px; color: #e1e3e1; border-left: 4px solid #ff5722; min-height: 56px">
+<span style="width: 40px; height: 40px; border-radius: 8px; background: #4e2922; color: #ffab91; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 10v12M8 22h8M6 4a9 9 0 0 0 0 12M18 4a9 9 0 0 1 0 12M9 7a4.5 4.5 0 0 0 0 6M15 7a4.5 4.5 0 0 1 0 6"></path></svg></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 16px; font-weight: 500">Possible cell-site simulator</span>
+<span style="font-size: 12px; color: #c0c8c4">Cellular · 5G → 2G while still · 4 min ago</span>
+</span>
+<span style="background: #4e2922; color: #ffab91; border-radius: 4px; padding: 2px 6px; font-size: 11px; font-weight: 600">▲ HIGH</span>
+</a>
+<div style="height: 1px; background: #30363d; margin-left: 72px"></div>
+<a href="Detail.dc.html" style="display: flex; align-items: center; gap: 12px; padding: 12px 16px; color: #e1e3e1; border-left: 4px solid #ffb300; min-height: 56px">
+<span style="width: 40px; height: 40px; border-radius: 8px; background: #4e3f1a; color: #ffd166; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10-5 5V2l5 5L7 17"></path></svg></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 16px; font-weight: 500">Unknown tracker moving with you</span>
+<span style="font-size: 12px; color: #c0c8c4">Bluetooth LE · 3 places · 12 min ago</span>
+</span>
+<span style="background: #4e3f1a; color: #ffd166; border-radius: 4px; padding: 2px 6px; font-size: 11px; font-weight: 600">● MEDIUM</span>
+</a>
+</div>
+</section>
+</sc-if>
+
+<section style="display: flex; flex-direction: column; gap: 8px">
+<h3 style="margin: 0; font-size: 14px; font-weight: 500">Sensors</h3>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{ sensors }}" as="s" hint-placeholder-count="8">
+<a href="Sensor.dc.html" style="background: #161b22; border-radius: 12px; padding: 10px 12px; min-height: 56px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; color: #e1e3e1">
+<span style="width: 10px; height: 10px; border-radius: 3px; background: {{ s.hue }}; flex-shrink: 0"></span>
+<span style="display: flex; flex-direction: column; min-width: 0">
+<span style="font-size: 14px; font-weight: 500">{{ s.name }}</span>
+<span style="font-size: 12px; color: {{ s.stateColor }}">{{ s.state }}</span>
+</span>
+</a>
+</sc-for>
+</div>
+</section>
+</main>
+
+<nav aria-label="Main" style="height: 80px; flex-shrink: 0; background: #161b22; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center">
+<a href="Main.dc.html" aria-current="page" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #e1e3e1; font-size: 12px; font-weight: 600">
+<span style="width: 64px; height: 32px; border-radius: 999px; background: #005222; color: #6aff94; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9H15v-6H9v6H3z"></path></svg></span>Home</a>
+<a href="Detections.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500">
+<span style="position: relative; width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg><span style="position: absolute; top: 0; left: 36px; min-width: 16px; height: 16px; border-radius: 999px; background: #ff5722; color: #0d1117; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; padding: 0 4px; box-sizing: border-box">2</span></span>Detections</a>
+<a href="Nearby.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500">
+<span style="width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4.5"></circle><path d="M12 12l6-6"></path></svg></span>Nearby</a>
+<a href="Main.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500">
+<span style="width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14"></path></svg></span>Map</a>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"state":{"editor":"enum","options":["alert","calm"],"default":"alert"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const st = this.props.state ?? 'alert';
+    const on = '#c0c8c4';
+    const sensors = [
+      { name: 'Cellular', hue: '#ffb74d', state: '1 HIGH', stateColor: '#ff8a65' },
+      { name: 'Bluetooth LE', hue: '#82b1ff', state: '1 MEDIUM', stateColor: '#ffc233' },
+      { name: 'Wi-Fi', hue: '#4dd0e1', state: 'Clear · 41 networks', stateColor: on },
+      { name: 'Satellite', hue: '#b39ddb', state: 'Clear', stateColor: on },
+      { name: 'GNSS', hue: '#4db6ac', state: 'Off', stateColor: '#8a938e' },
+      { name: 'Ultrasonic', hue: '#f48fb1', state: 'Clear', stateColor: on },
+      { name: 'RF (Flipper)', hue: '#ff8a65', state: 'Not connected', stateColor: '#8a938e' },
+      { name: 'Service health', hue: '#4caf50', state: 'All running', stateColor: on }
+    ];
+    if (st === 'calm') { sensors[0].state = 'Clear'; sensors[0].stateColor = on; sensors[1].state = 'Clear · 23 devices'; sensors[1].stateColor = on; }
+    return { alert: st === 'alert', calm: st === 'calm', sensors };
+  }
+}
+</script>
+</body>
+</html>

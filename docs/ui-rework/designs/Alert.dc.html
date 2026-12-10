@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Critical alert</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0d1117}
+a{color:#ff8fa0;text-decoration:none}
+svg{flex-shrink:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: Roboto, system-ui, sans-serif; display: flex; flex-direction: column; padding: 24px; gap: 24px">
+
+<div style="display: flex; align-items: center; justify-content: space-between">
+<span style="font-size: 14px; color: #c0c8c4">Flock You · 14:02</span>
+<button type="button" style="height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid #8a938e; background: transparent; color: #e1e3e1; font: 500 14px Roboto, sans-serif">Silence</button>
+</div>
+
+<section style="flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 20px">
+<div style="width: 96px; height: 96px; border-radius: 28px; background: #4e1a2a; color: #ff8fa0; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 8px rgba(255,23,68,.16)">
+<svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2h8l6 6v8l-6 6H8l-6-6V8zM12 7v6M12 16.5h.01"></path></svg>
+</div>
+<span style="font-size: 14px; font-weight: 700; letter-spacing: 1px; color: #ff6e82">CRITICAL</span>
+<h1 style="margin: 0; font-size: 32px; line-height: 40px; font-weight: 400">Phone-extraction kit nearby</h1>
+<p style="margin: 0; font-size: 16px; line-height: 24px; color: #c0c8c4">A Wi-Fi network that matches a Cellebrite forensic device is very close to you. These kits copy the contents of a phone that is plugged into them.</p>
+<div style="background: #161b22; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; font-size: 14px"><span style="color: #c0c8c4">Network</span><span style="font-family: 'Roboto Mono', monospace; font-size: 13px">UFED-4PC-0192</span></div>
+<div style="display: flex; justify-content: space-between; font-size: 14px"><span style="color: #c0c8c4">Signal</span><span style="font-family: 'Roboto Mono', monospace; font-size: 13px">-42 dBm · very close</span></div>
+<div style="display: flex; justify-content: space-between; font-size: 14px"><span style="color: #c0c8c4">Threat score</span><span style="color: #ff6e82; font-weight: 500">96 / 100</span></div>
+</div>
+</section>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<a href="Detail.dc.html" style="height: 56px; border-radius: 999px; background: #00e676; color: #003915; font-size: 16px; font-weight: 500; display: flex; align-items: center; justify-content: center">Open detection</a>
+<button type="button" style="height: 48px; border-radius: 999px; border: 0; background: transparent; color: #e1e3e1; font: 500 14px Roboto, sans-serif">Dismiss</button>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

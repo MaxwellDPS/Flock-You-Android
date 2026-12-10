@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cellular sensor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0d1117}
+a{color:#00e676;text-decoration:none}a:hover{color:#6aff94}
+svg{flex-shrink:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: Roboto, system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+
+<header style="height: 64px; padding: 0 16px 0 4px; display: flex; align-items: center; gap: 4px; flex-shrink: 0">
+<a href="Main.dc.html" aria-label="Back" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #e1e3e1"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg></a>
+<span style="width: 10px; height: 10px; border-radius: 3px; background: #ffb74d"></span>
+<h1 style="flex: 1; margin: 0 0 0 6px; font-size: 22px; font-weight: 500">Cellular</h1>
+<label style="display: flex; align-items: center; gap: 8px; font-size: 14px; color: #c0c8c4; min-height: 48px">On
+<span role="switch" aria-checked="true" style="width: 52px; height: 32px; border-radius: 999px; background: #00e676; position: relative; display: inline-block"><span style="position: absolute; right: 4px; top: 4px; width: 24px; height: 24px; border-radius: 999px; background: #003915"></span></span>
+</label>
+</header>
+
+<main style="flex: 1; overflow-y: auto; padding: 0 16px 24px; display: flex; flex-direction: column; gap: 24px">
+
+<section style="background: #4e2922; color: #ffab91; border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 12px; font-weight: 600; letter-spacing: .5px">▲ HIGH · 1 OPEN</span>
+<span style="font-size: 16px; line-height: 22px; color: #ffdad6">Possible cell-site simulator 4 min ago. Your phone is still on 2G.</span>
+<a href="Detail.dc.html" style="color: #ffab91; font-size: 14px; font-weight: 500; padding-top: 4px">Open detection →</a>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 14px; font-weight: 500">Connected now</h2>
+<div style="background: #161b22; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: baseline; gap: 12px">
+<span style="font-size: 32px; font-weight: 400; color: #f8635a">2G</span>
+<span style="font-size: 14px; color: #c0c8c4">GSM · T-Mobile · was 5G 4 min ago</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #c0c8c4">Signal</span><span style="font-family: 'Roboto Mono', monospace; font-size: 14px">-61 dBm</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #c0c8c4">Tower</span><span style="font-family: 'Roboto Mono', monospace; font-size: 14px">48211 · new</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #c0c8c4">MCC-MNC</span><span style="font-family: 'Roboto Mono', monospace; font-size: 14px">310-260</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #c0c8c4">Encryption</span><span style="font-size: 14px">Weak (A5/1)</span></div>
+</div>
+</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 14px; font-weight: 500">Last 24 hours</h2>
+<div style="background: #161b22; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; gap: 3px; height: 40px; align-items: flex-end" aria-label="Network generation per hour, mostly 5G with 2G in the last hour" role="img">
+<sc-for list="{{ hours }}" as="h" hint-placeholder-count="24"><span style="flex: 1; border-radius: 2px; height: {{ h.ht }}; background: {{ h.c }}"></span></sc-for>
+</div>
+<div style="display: flex; gap: 16px; font-size: 12px; color: #c0c8c4; flex-wrap: wrap">
+<span><span style="display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: #42a5f5"></span> 5G</span>
+<span><span style="display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: #4caf50"></span> 4G</span>
+<span><span style="display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: #f8635a"></span> 2G</span>
+<span style="margin-left: auto">12 towers · 1 new</span>
+</div>
+</div>
+<a href="Sensor.dc.html" style="height: 48px; display: flex; align-items: center; font-size: 14px; font-weight: 500">See all towers</a>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 14px; font-weight: 500">What this sensor watches</h2>
+<p style="margin: 0; font-size: 14px; line-height: 20px; color: #c0c8c4">Fake cell towers (cell-site simulators) often push phones down to 2G, where calls and texts are easier to intercept. Flock You flags downgrades, unknown towers and sudden signal jumps while you are not moving.</p>
+</section>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const hours = Array.from({ length: 24 }, (_, i) => {
+      if (i === 23) return { ht: '30%', c: '#f8635a' };
+      if (i % 7 === 3) return { ht: '70%', c: '#4caf50' };
+      return { ht: '100%', c: '#42a5f5' };
+    });
+    return { hours };
+  }
+}
+</script>
+</body>
+</html>

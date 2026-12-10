@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Onboarding permission step</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0d1117}
+a{color:#00e676;text-decoration:none}a:hover{color:#6aff94}
+svg{flex-shrink:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: Roboto, system-ui, sans-serif; display: flex; flex-direction: column; padding: 16px 24px 24px; gap: 24px">
+
+<div style="display: flex; align-items: center; gap: 16px; min-height: 48px">
+<div role="progressbar" aria-valuenow="2" aria-valuemin="1" aria-valuemax="5" aria-label="Step 2 of 5" style="flex: 1; height: 4px; border-radius: 999px; background: #1f2937"><div style="width: 40%; height: 4px; border-radius: 999px; background: #00e676"></div></div>
+<span style="font-size: 12px; color: #c0c8c4">2 of 5</span>
+<a href="Main.dc.html" style="font-size: 14px; font-weight: 500; padding: 12px 0">Skip</a>
+</div>
+
+<section style="flex: 1; display: flex; flex-direction: column; gap: 20px; padding-top: 24px">
+<div style="width: 72px; height: 72px; border-radius: 20px; background: #1f2937; color: #82b1ff; display: flex; align-items: center; justify-content: center">
+<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l10 10-5 5V2l5 5L7 17"></path></svg>
+</div>
+<h1 style="margin: 0; font-size: 28px; line-height: 36px; font-weight: 400">Let Flock You see nearby Bluetooth devices</h1>
+<p style="margin: 0; font-size: 16px; line-height: 24px; color: #c0c8c4">This is how it spots AirTags and other trackers that move with you, police body cameras, and tools like the Flipper Zero.</p>
+<ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; font-size: 14px; line-height: 20px">
+<li style="display: flex; gap: 12px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#00e676" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg>Scans stay on this phone. Nothing is uploaded.</li>
+<li style="display: flex; gap: 12px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#00e676" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg>Flock You never connects to the devices it sees.</li>
+<li style="display: flex; gap: 12px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#00e676" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg>You can turn this sensor off later in Settings.</li>
+</ul>
+</section>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<button type="button" style="height: 56px; border-radius: 999px; border: 0; background: #00e676; color: #003915; font: 500 16px Roboto, sans-serif">Allow Bluetooth</button>
+<button type="button" style="height: 48px; border-radius: 999px; border: 0; background: transparent; color: #e1e3e1; font: 500 14px Roboto, sans-serif">Not now</button>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

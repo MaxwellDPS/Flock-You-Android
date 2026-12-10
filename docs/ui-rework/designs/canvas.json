@@ -1,0 +1,20 @@
+{"v":3,"createdOnFiles":{"v":1,"at":"2026-12-10T17:06:26Z"},"title":"Flock-You UI rework","launch":{"view":"canvas"},"pages":[],
+"boards":{
+"Main.dc.html":{"x":0,"y":0,"w":390,"h":844,"title":"Home","is_interactive":true},
+"Detections.dc.html":{"x":470,"y":0,"w":390,"h":844,"title":"Detections"},
+"Detail.dc.html":{"x":940,"y":0,"w":390,"h":844,"title":"Detection detail"},
+"Nearby.dc.html":{"x":1410,"y":0,"w":390,"h":844,"title":"Nearby (live)"},
+"Sensor.dc.html":{"x":1880,"y":0,"w":390,"h":844,"title":"Sensor screen (Cellular)"},
+"Settings.dc.html":{"x":0,"y":1264,"w":390,"h":844,"title":"Settings"},
+"Protection.dc.html":{"x":470,"y":1264,"w":390,"h":844,"title":"Settings › Protection"},
+"Alert.dc.html":{"x":940,"y":1264,"w":390,"h":844,"title":"Full-screen alert"},
+"Onboarding.dc.html":{"x":1410,"y":1264,"w":390,"h":844,"title":"Onboarding: one permission"}
+},
+"order":["Main.dc.html","Detections.dc.html","Detail.dc.html","Nearby.dc.html","Sensor.dc.html","Settings.dc.html","Protection.dc.html","Alert.dc.html","Onboarding.dc.html"],
+"notes":{
+"t1":{"x":0,"y":-300,"text":"Core flow: Home · Detections · Nearby · Map (bottom bar), sensor screens one template","kind":"title1","maxW":2270},
+"t2":{"x":0,"y":964,"text":"Settings, alerts, onboarding","kind":"title1","maxW":1800},
+"s1":{"x":2350,"y":0,"w":320,"fill":"green","text":"Built on the Flock You design system (dark theme). Every colour is a fy-* token; severity always = colour + glyph + word. Icons here are stand-ins for Material Icons (filled)."},
+"s2":{"x":2350,"y":300,"w":320,"fill":"orange","text":"Map tab keeps OSMDroid; redesign = one bottom sheet + one floating legend chip instead of four corner cards. Not drawn here."}
+},
+"designSystems":[{"title":"Flock You","namespace":"flock-you","artifact":"https://claude.ai/artifact/5npNyjnLbiBAPUu6pk8VbG","version":"1796917557-e521","copiedAt":"2026-12-10T17:06:26Z"}]}
