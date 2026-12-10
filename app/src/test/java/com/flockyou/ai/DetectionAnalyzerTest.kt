@@ -257,7 +257,38 @@ class DetectionAnalyzerTest {
             protocol = DetectionProtocol.BLUETOOTH_LE
         )
         val key = getFastCacheKey(detection)
-        assertEquals("BODY_CAMERA:BLE_DEVICE_NAME:BLUETOOTH_LE", key)
+        assertEquals("BODY_CAMERA:BLE_DEVICE_NAME:BLUETOOTH_LE:MEDIUM::plain", key)
+    }
+
+    @Test
+    fun `fast cache key changes when threat level escalates`() {
+        val medium = createDetection(threatLevel = ThreatLevel.MEDIUM)
+        val critical = createDetection(threatLevel = ThreatLevel.CRITICAL)
+        assertTrue(getFastCacheKey(medium) != getFastCacheKey(critical))
+    }
+
+    @Test
+    fun `fast cache key changes with model and enriched data`() {
+        val detection = createDetection()
+        val ruleBased = getFastCacheKey(detection, "rule-based", false)
+        assertTrue(ruleBased != getFastCacheKey(detection, "gemma3-1b", false))
+        assertTrue(ruleBased != getFastCacheKey(detection, "rule-based", true))
+    }
+
+    @Test
+    fun `escalated detection does not hit entry cached at lower level`() {
+        val cache = ConcurrentHashMap<String, CachedAnalysis>()
+        val stats = CacheStats()
+        val low = createDetection(threatLevel = ThreatLevel.LOW)
+        cache[getFastCacheKey(low, "m", false)] = CachedAnalysis(
+            result = AiAnalysisResult(success = true, analysis = "benign"),
+            timestamp = System.currentTimeMillis(),
+            expiryMs = 60_000L
+        )
+        val high = low.copy(threatLevel = ThreatLevel.HIGH)
+        assertNull(tryFastPathCache(high, cache, stats, "m", false))
+        assertNull(tryFastPathCache(low, cache, stats, "other-model", false))
+        assertNotNull(tryFastPathCache(low, cache, stats, "m", false))
     }
 
     @Test
@@ -383,7 +414,7 @@ class DetectionAnalyzerTest {
 
         addToFastPathCache(detection, result, cache)
 
-        val key = "AIRTAG:AIRTAG_DETECTED:BLUETOOTH_LE"
+        val key = "AIRTAG:AIRTAG_DETECTED:BLUETOOTH_LE:MEDIUM::plain"
         assertTrue("Cache should contain the key", cache.containsKey(key))
         assertEquals("AirTag detected", cache[key]!!.result.analysis)
     }
@@ -1299,7 +1330,10 @@ class DetectionAnalyzerTest {
         assertTrue("Cache should not be empty after pre-population", cache.isNotEmpty())
 
         // Check that Ring doorbell is in the cache
-        val ringKey = "${DeviceType.RING_DOORBELL.name}:${DetectionMethod.SSID_PATTERN.name}:${DetectionProtocol.WIFI.name}"
+        val ringKey = fastCacheKey(
+            DeviceType.RING_DOORBELL, DetectionMethod.SSID_PATTERN, DetectionProtocol.WIFI,
+            ThreatLevel.LOW, "", false
+        )
         assertTrue(
             "Ring doorbell should be in cache: keys=${cache.keys.take(5)}",
             cache.containsKey(ringKey)

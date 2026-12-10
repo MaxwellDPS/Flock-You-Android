@@ -66,7 +66,8 @@ fun MainViewModel.analyzeDetection(detection: Detection) {
         _uiState.update { it.copy(analyzingDetectionId = detection.id, analysisResult = null) }
 
         try {
-            val result = detectionAnalyzer.analyzeDetection(detection)
+            // Detector heuristics fetched from the scanning service, when the user opened them
+            val result = detectionAnalyzer.analyzeDetection(detection, getEnrichedData(detection.id))
             Log.d("MainViewModel", "AI analysis complete: success=${result.success}, model=${result.modelUsed}, " +
                 "error=${result.error}, analysisLength=${result.analysis?.length ?: 0}")
             _uiState.update { it.copy(analyzingDetectionId = null, analysisResult = result) }

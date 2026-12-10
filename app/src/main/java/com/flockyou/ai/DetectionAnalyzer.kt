@@ -290,6 +290,12 @@ class DetectionAnalyzer @Inject constructor(
 
                 if (!settings.enabled) {
                     Log.w(TAG, "AI analysis is disabled in settings - returning false")
+                    // AI off means no LLM keeps running: release anything still loaded
+                    if (llmEngineManager.isEngineReady(LlmEngine.GEMINI_NANO) ||
+                        llmEngineManager.isEngineReady(LlmEngine.MEDIAPIPE)
+                    ) {
+                        llmEngineManager.unloadLlmEngines()
+                    }
                     return@withContext false
                 }
 
@@ -490,11 +496,24 @@ class DetectionAnalyzer @Inject constructor(
      * Analyze a single detection with full context.
      * Supports cancellation - call cancelAnalysis() to abort.
      * Uses mutex to prevent concurrent analysis operations which could overload the model.
+     *
+     * @param enrichedData The detector's enriched heuristics for this detection, if the
+     *   caller has them. [EnrichedDataCache] is per process and is filled in the `:scanning`
+     *   process, so in this (UI / WorkManager) process it is normally empty: callers that
+     *   fetched the data over IPC pass it here. It is also stored in this process's cache
+     *   so a later analysis of the same detection (e.g. by the background worker) uses it.
      */
-    suspend fun analyzeDetection(detection: Detection): AiAnalysisResult = withContext(Dispatchers.IO) {
+    suspend fun analyzeDetection(
+        detection: Detection,
+        enrichedData: EnrichedDetectorData? = null
+    ): AiAnalysisResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
         Log.i(TAG, "=== analyzeDetection START ===")
         Log.d(TAG, "Detection: ${detection.id} (${detection.deviceType})")
+
+        if (enrichedData != null) enrichedDataCache.put(detection.id, enrichedData)
+        val enriched = enrichedData ?: enrichedDataCache.get(detection.id)
+        val hasEnriched = enriched != null
 
         // Lazy initialization: ensure model is loaded before analysis
         // This handles cases where model was downloaded but not yet initialized
@@ -526,7 +545,7 @@ class DetectionAnalyzer @Inject constructor(
         // Only when analysis is enabled: a cached result must not be served after the
         // user has turned AI analysis off.
         if (settings.enabled && settings.analyzeDetections) {
-            val fastPathResult = tryFastPathCache(detection, fastPathCache, cacheStats)
+            val fastPathResult = tryFastPathCache(detection, fastPathCache, cacheStats, currentModel.id, hasEnriched)
             if (fastPathResult != null) {
                 return@withContext fastPathResult.copy(
                     processingTimeMs = System.currentTimeMillis() - startTime
@@ -538,7 +557,8 @@ class DetectionAnalyzer @Inject constructor(
         if (_isAnalyzing.value) {
             Log.d(TAG, "Analysis already in progress, checking cache for: ${detection.id}")
             // Try to serve from cache even if analysis is in progress (reuse settings from above)
-            val cacheKey = "${detection.id}_${detection.deviceType}_${detection.threatLevel}_ctx${settings.enableContextualAnalysis}"
+            // Same key as the one results are stored under (it includes the model id)
+            val cacheKey = analysisCacheKey(detection, settings, hasEnriched)
             val cached = analysisCache[cacheKey]
             val expiryMs = getCacheExpiryForDevice(detection.deviceType)
             if (cached != null && System.currentTimeMillis() - cached.timestamp < expiryMs) {
@@ -579,8 +599,7 @@ class DetectionAnalyzer @Inject constructor(
             coroutineContext.ensureActive()
 
             // Check cache first before setting analyzing state (include contextual flag and model to avoid serving stale results)
-            val cacheKey = "${detection.id}_${detection.deviceType}_${detection.threatLevel}_ctx${settings.enableContextualAnalysis}_${currentModel.id}"
-            val cacheExpiryMs = getCacheExpiryForDevice(detection.deviceType)
+            val cacheKey = analysisCacheKey(detection, settings, hasEnriched)
             val cached = cacheMutex.withLock {
                 val entry = analysisCache[cacheKey]
                 if (entry != null && System.currentTimeMillis() - entry.timestamp < entry.expiryMs) {
@@ -620,7 +639,7 @@ class DetectionAnalyzer @Inject constructor(
             coroutineContext.ensureActive()
 
             // Generate analysis
-            val result = generateAnalysis(detection, contextualInsights, settings)
+            val result = generateAnalysis(detection, contextualInsights, settings, enriched)
 
             // Check for cancellation before FP analysis
             coroutineContext.ensureActive()
@@ -676,19 +695,16 @@ class DetectionAnalyzer @Inject constructor(
                 }
                 // Also add to fast-path cache for quick lookups
                 if (!degradedFallback) {
-                    addToFastPathCache(detection, finalResult, fastPathCache)
+                    addToFastPathCache(detection, finalResult, fastPathCache, currentModel.id, hasEnriched)
                 }
             }
 
             finalResult
         } catch (e: CancellationException) {
+            // Structured concurrency: a cancelled caller must see the cancellation, not a
+            // result (cancelAnalysis() callers already treat the job as gone).
             Log.d(TAG, "Analysis cancelled for detection: ${detection.id}")
-            AiAnalysisResult(
-                success = false,
-                error = "Analysis cancelled",
-                processingTimeMs = System.currentTimeMillis() - startTime,
-                wasCancelled = true
-            )
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error analyzing detection", e)
             AiAnalysisResult(
@@ -734,9 +750,13 @@ class DetectionAnalyzer @Inject constructor(
      * 4. Emit LLM result when complete (replaces rule-based result in UI)
      *
      * @param detection The detection to analyze
+     * @param enrichedData The detector's enriched data, if the caller fetched it (see [analyzeDetection])
      * @return Flow of progressive analysis results
      */
-    fun analyzeProgressively(detection: Detection): Flow<ProgressiveAnalysisResult> = flow {
+    fun analyzeProgressively(
+        detection: Detection,
+        enrichedData: EnrichedDetectorData? = null
+    ): Flow<ProgressiveAnalysisResult> = flow {
         val startTime = System.currentTimeMillis()
         Log.i(TAG, "=== analyzeProgressively START for ${detection.id} (${detection.deviceType}) ===")
 
@@ -745,8 +765,9 @@ class DetectionAnalyzer @Inject constructor(
 
         // Step 1: Check cache first (instant return if hit)
         // (skipped when AI analysis is disabled, so a stale LLM result is not shown)
+        if (enrichedData != null) enrichedDataCache.put(detection.id, enrichedData)
         val cachedResult = if (settings.enabled && settings.analyzeDetections) {
-            tryGetCachedResult(detection, settings)
+            tryGetCachedResult(detection, settings, enrichedDataCache.get(detection.id) != null)
         } else null
         if (cachedResult != null) {
             Log.d(TAG, "Cache hit for progressive analysis - returning cached LLM result")
@@ -806,7 +827,7 @@ class DetectionAnalyzer @Inject constructor(
         Log.d(TAG, "Starting LLM analysis in background...")
         try {
             val llmResult = withContext(Dispatchers.IO) {
-                analyzeDetection(detection)
+                analyzeDetection(detection, enrichedData)
             }
 
             if (llmResult.success) {
@@ -851,16 +872,20 @@ class DetectionAnalyzer @Inject constructor(
      * Try to get a cached result for the detection.
      * Returns null if no valid cache entry exists.
      */
-    private suspend fun tryGetCachedResult(detection: Detection, settings: AiSettings): AiAnalysisResult? {
+    private suspend fun tryGetCachedResult(
+        detection: Detection,
+        settings: AiSettings,
+        hasEnriched: Boolean
+    ): AiAnalysisResult? {
         // Try fast-path cache first
-        val fastPathResult = tryFastPathCache(detection, fastPathCache, cacheStats)
+        val fastPathResult = tryFastPathCache(detection, fastPathCache, cacheStats, currentModel.id, hasEnriched)
         if (fastPathResult != null) {
             // Hit statistics are already recorded inside tryFastPathCache
             return fastPathResult
         }
 
-        // Try semantic cache
-        val cacheKey = "${detection.id}_${detection.deviceType}_${detection.threatLevel}_ctx${settings.enableContextualAnalysis}_${currentModel.id}"
+        // Try exact cache
+        val cacheKey = analysisCacheKey(detection, settings, hasEnriched)
         val cached = cacheMutex.withLock {
             val entry = analysisCache[cacheKey]
             if (entry != null && System.currentTimeMillis() - entry.timestamp < entry.expiryMs) {
@@ -902,6 +927,8 @@ class DetectionAnalyzer @Inject constructor(
         try {
             feedbackTracker.recordFeedback(detection, action, analysis)
             Log.d(TAG, "Recorded user feedback: $action for ${detection.deviceType}")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error recording user feedback", e)
         }
@@ -981,11 +1008,20 @@ class DetectionAnalyzer @Inject constructor(
 
     // ==================== ANALYSIS GENERATION ====================
 
-    @Suppress("UNUSED_PARAMETER")
+    /**
+     * Key of [analysisCache]: everything that changes the result (detection, threat level,
+     * contextual flag, model, and whether enriched data was part of the input).
+     * Used for both lookups and stores so they always agree.
+     */
+    private fun analysisCacheKey(detection: Detection, settings: AiSettings, hasEnriched: Boolean): String =
+        "${detection.id}_${detection.deviceType}_${detection.threatLevel}_ctx${settings.enableContextualAnalysis}" +
+            "_${currentModel.id}_enr$hasEnriched"
+
     private suspend fun generateAnalysis(
         detection: Detection,
         contextualInsights: ContextualInsights?,
-        settings: AiSettings // Reserved for future use with inference configuration
+        settings: AiSettings,
+        enrichedData: EnrichedDetectorData?
     ): AiAnalysisResult {
         Log.i(TAG, "=== generateAnalysis START ===")
         Log.d(TAG, "State at generateAnalysis:")
@@ -1010,12 +1046,13 @@ class DetectionAnalyzer @Inject constructor(
         Log.d(TAG, "  geminiReady=$geminiReady, mediaPipeReady=$mediaPipeReady, anyLlmReady=$anyLlmReady")
 
         // Try LLM if active engine is LLM OR if any LLM engine is ready
-        // The LlmEngineManager will handle the fallback chain internally
-        val shouldTryLlm = (activeEngine != LlmEngine.RULE_BASED) || anyLlmReady
+        // The LlmEngineManager will handle the fallback chain internally.
+        // An explicit Rule-Based choice (engine or model) means no LLM runs at all.
+        val ruleBasedChosen = llmEngineManager.isRuleBasedOnly() ||
+            settings.selectedModel == AiModel.RULE_BASED.id
+        val shouldTryLlm = !ruleBasedChosen && ((activeEngine != LlmEngine.RULE_BASED) || anyLlmReady)
 
         if (shouldTryLlm) {
-            // Retrieve enriched heuristics data for this detection if available
-            val enrichedData = enrichedDataCache.get(detection.id)
             Log.d(TAG, "Attempting LLM analysis (activeEngine=$activeEngine, anyLlmReady=$anyLlmReady, hasEnrichedData=${enrichedData != null})")
             val llmResult = llmEngineManager.analyzeDetection(detection, enrichedData, privilegeMode)
 
@@ -1047,7 +1084,7 @@ class DetectionAnalyzer @Inject constructor(
         }
 
         // Use comprehensive rule-based analysis as fallback
-        return generateRuleBasedAnalysis(detection, contextualInsights, detectionRegistry)
+        return generateRuleBasedAnalysis(detection, contextualInsights, detectionRegistry, enrichedData)
     }
 
     // ==================== CROSS-DETECTION PATTERN RECOGNITION ====================
@@ -1149,9 +1186,10 @@ class DetectionAnalyzer @Inject constructor(
     suspend fun selectModel(modelId: String): Boolean = modelStateMutex.withLock {
         val model = AiModel.fromId(modelId)
 
-        // Clear cache when switching models to prevent serving stale results
+        // Clear both caches when switching models to prevent serving stale results
         analysisCache.clear()
-        Log.d(TAG, "Cleared analysis cache for model switch to: ${model.displayName}")
+        fastPathCache.clear()
+        Log.d(TAG, "Cleared analysis caches for model switch to: ${model.displayName}")
 
         if (model == AiModel.RULE_BASED) {
             currentModel = model
@@ -1262,6 +1300,8 @@ What is an IMSI catcher? Reply in one sentence.
                 Log.w(TAG, "Model warm-up returned null response")
                 return@withContext false
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Model warm-up failed: ${e.message}")
             return@withContext false
@@ -1281,13 +1321,15 @@ What is an IMSI catcher? Reply in one sentence.
 
         try {
             // Pre-populate common patterns
-            prepopulateCommonPatterns(fastPathCache)
+            prepopulateCommonPatterns(fastPathCache, currentModel.id)
 
             // Also warm up the model if needed
             warmUpModel()
 
             val duration = System.currentTimeMillis() - startTime
             Log.i(TAG, "Cache warm-up completed in ${duration}ms. Fast-path cache size: ${fastPathCache.size}")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Cache warm-up failed: ${e.message}")
         }
@@ -1351,6 +1393,7 @@ What is an IMSI catcher? Reply in one sentence.
         cancelAnalysis()
         falsePositiveAnalyzer.clearLazyInitCallback()
         analysisCache.clear()
+        fastPathCache.clear()
         feedbackHistory.clear()
         llmEngineManager.cleanupSync()
         isModelLoaded = false

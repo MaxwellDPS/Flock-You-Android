@@ -6,9 +6,9 @@ import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.flockyou.ai.DetectionAnalyzer
-import com.flockyou.ai.cancelDownload
+import com.flockyou.ai.ModelDownloadManager
+import com.flockyou.ai.onAiDisabled
 import com.flockyou.ai.deleteModel
-import com.flockyou.ai.downloadModel
 import com.flockyou.ai.forceRetryGeminiNano
 import com.flockyou.ai.getDownloadedModelIds
 import com.flockyou.ai.getGeminiNanoDiagnostics
@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -46,7 +47,8 @@ import javax.inject.Inject
 class AiSettingsViewModel @Inject constructor(
     private val application: Application,
     private val aiSettingsRepository: AiSettingsRepository,
-    private val detectionAnalyzer: DetectionAnalyzer
+    private val detectionAnalyzer: DetectionAnalyzer,
+    private val modelDownloadManager: ModelDownloadManager
 ) : AndroidViewModel(application) {
 
     companion object {
@@ -64,8 +66,16 @@ class AiSettingsViewModel @Inject constructor(
 
     val isAnalyzing: StateFlow<Boolean> = detectionAnalyzer.isAnalyzing
 
+    // Import and Gemini Nano retry run here; model downloads run in the application-scoped
+    // ModelDownloadManager so leaving this screen does not cancel them.
     private val _downloadProgress = MutableStateFlow(0)
-    val downloadProgress: StateFlow<Int> = _downloadProgress.asStateFlow()
+    private val _isDownloading = MutableStateFlow(false)
+
+    val downloadProgress: StateFlow<Int> = combine(
+        _isDownloading, _downloadProgress, modelDownloadManager.progress
+    ) { localBusy, localProgress, managerProgress ->
+        if (localBusy) localProgress else managerProgress
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     private val _testResult = MutableStateFlow<String?>(null)
     val testResult: StateFlow<String?> = _testResult.asStateFlow()
@@ -79,11 +89,16 @@ class AiSettingsViewModel @Inject constructor(
     private val _selectedModelForDownload = MutableStateFlow<AiModel?>(null)
     val selectedModelForDownload: StateFlow<AiModel?> = _selectedModelForDownload.asStateFlow()
 
-    private val _isDownloading = MutableStateFlow(false)
-    val isDownloading: StateFlow<Boolean> = _isDownloading.asStateFlow()
+    val isDownloading: StateFlow<Boolean> = combine(
+        _isDownloading, modelDownloadManager.isDownloading
+    ) { localBusy, managerBusy -> localBusy || managerBusy }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private val _downloadError = MutableStateFlow<String?>(null)
-    val downloadError: StateFlow<String?> = _downloadError.asStateFlow()
+    val downloadError: StateFlow<String?> = combine(
+        _downloadError, modelDownloadManager.error
+    ) { local, manager -> local ?: manager }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     // Track downloaded models
     private val _downloadedModels = MutableStateFlow<Set<String>>(emptySet())
@@ -98,13 +113,16 @@ class AiSettingsViewModel @Inject constructor(
     private val _isRetryingEngine = MutableStateFlow(false)
     val isRetryingEngine: StateFlow<Boolean> = _isRetryingEngine.asStateFlow()
 
-    // Set by cancelDownload() so the finishing download is not reported as a failure
-    @Volatile
-    private var downloadCancelRequested = false
-
     init {
         loadDeviceCapabilities()
         loadDownloadedModels()
+        // Refresh the "downloaded" markers whenever a download (started here or before
+        // this screen was opened) finishes
+        viewModelScope.launch {
+            modelDownloadManager.isDownloading.collect { busy ->
+                if (!busy) loadDownloadedModels()
+            }
+        }
     }
 
     private fun loadDownloadedModels() {
@@ -161,7 +179,9 @@ class AiSettingsViewModel @Inject constructor(
             } else {
                 // Cancel background analysis when AI is disabled
                 BackgroundAnalysisWorker.cancel(application)
-                Log.d(TAG, "Cancelled background analysis worker (AI disabled)")
+                // ...and release any loaded LLM so nothing keeps using it
+                detectionAnalyzer.onAiDisabled()
+                Log.d(TAG, "Cancelled background analysis worker and released LLM engines (AI disabled)")
             }
         }
     }
@@ -212,7 +232,14 @@ class AiSettingsViewModel @Inject constructor(
 
     fun setHuggingFaceToken(token: String) {
         viewModelScope.launch {
-            aiSettingsRepository.setHuggingFaceToken(token)
+            // Stored only encrypted; tell the user when that is not possible on this device
+            if (!aiSettingsRepository.setHuggingFaceToken(token)) {
+                Toast.makeText(
+                    application,
+                    "Could not store the token securely on this device; it was not saved",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
@@ -284,8 +311,8 @@ class AiSettingsViewModel @Inject constructor(
 
     fun downloadModel(model: AiModel = _selectedModelForDownload.value ?: AiModel.RULE_BASED) {
         viewModelScope.launch {
-            // Guard against concurrent downloads
-            if (_isDownloading.value) {
+            // Guard against concurrent downloads / imports
+            if (isDownloading.value) {
                 Toast.makeText(
                     application,
                     "Download already in progress",
@@ -294,8 +321,8 @@ class AiSettingsViewModel @Inject constructor(
                 return@launch
             }
 
-            _downloadProgress.value = 0
             _downloadError.value = null
+            modelDownloadManager.clearError()
 
             if (model == AiModel.RULE_BASED) {
                 // No download needed for rule-based
@@ -310,75 +337,31 @@ class AiSettingsViewModel @Inject constructor(
                 return@launch
             }
 
-            _isDownloading.value = true
-            downloadCancelRequested = false
-            var downloaded = false
-            try {
-                downloaded = detectionAnalyzer.downloadModel(model.id) { progress ->
-                    _downloadProgress.value = progress
-                }
-
-                if (downloaded) {
-                    Log.i(TAG, "Download succeeded for ${model.displayName}, enabling AI and initializing...")
-                    // Set engine preference to match the downloaded model
-                    val engineId = when (model.modelFormat) {
-                        ModelFormat.TASK -> "mediapipe"
-                        ModelFormat.MLKIT_GENAI, ModelFormat.AICORE -> "gemini-nano"
-                        ModelFormat.NONE -> "rule-based"
-                    }
-                    aiSettingsRepository.setPreferredEngine(engineId)
-                    // Enable AI analysis after successful download
-                    aiSettingsRepository.setEnabled(true)
-                } else if (!downloadCancelRequested) {
-                    // Show the real reason (gated model / bad token / Tor unavailable / HTTP
-                    // error), not a generic "failed".
-                    val reason = (detectionAnalyzer.modelStatus.value as? AiModelStatus.Error)?.message
-                    val errorMsg = reason ?: "Failed to download ${model.displayName}"
-                    _downloadError.value = errorMsg
-                    Toast.makeText(
-                        application,
-                        "Failed to download ${model.displayName}",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            } finally {
-                // Always leave the "downloading" state here, before the model is loaded:
-                // loading is a separate (blocking, native) step and must not keep the
-                // download spinner and the concurrent-download guard stuck if it stalls.
-                _isDownloading.value = false
-                _selectedModelForDownload.value = null
-                // Keep the "downloaded" markers in sync with what is on disk
-                loadDownloadedModels()
-            }
-
-            if (downloaded) {
-                // Now initialize the model (AI is enabled so this will work)
-                val initResult = detectionAnalyzer.initializeModel()
-                Log.i(TAG, "initializeModel() returned: $initResult")
-                val engine = detectionAnalyzer.activeEngineName.value
-                val note = detectionAnalyzer.engineNote.value
+            // Runs in the application-scoped manager: survives leaving this screen
+            if (!modelDownloadManager.start(model)) {
                 Toast.makeText(
                     application,
-                    if (note == null) "${model.displayName} ready ($engine)" else "${model.displayName} downloaded. $note",
-                    Toast.LENGTH_LONG
+                    "Download already in progress",
+                    Toast.LENGTH_SHORT
                 ).show()
+                return@launch
             }
+            _selectedModelForDownload.value = null
         }
     }
 
     fun clearDownloadError() {
         _downloadError.value = null
+        modelDownloadManager.clearError()
     }
 
     /**
-     * Cancel an ongoing model download.
+     * Cancel an ongoing model download. Waits for the download to stop writing before the
+     * UI leaves the "downloading" state, so a new download cannot overlap it.
      */
     fun cancelDownload() {
         viewModelScope.launch {
-            downloadCancelRequested = true
-            detectionAnalyzer.cancelDownload()
-            _isDownloading.value = false
-            _downloadProgress.value = 0
+            modelDownloadManager.cancelAndJoin()
             loadDownloadedModels()
             Toast.makeText(
                 application,
@@ -542,7 +525,7 @@ class AiSettingsViewModel @Inject constructor(
      */
     fun importModel(uri: android.net.Uri, model: AiModel) {
         viewModelScope.launch {
-            if (_isDownloading.value) {
+            if (isDownloading.value) {
                 Toast.makeText(
                     application,
                     "Import already in progress",
@@ -634,7 +617,7 @@ class AiSettingsViewModel @Inject constructor(
      */
     fun forceRetryGeminiNano() {
         viewModelScope.launch {
-            if (_isDownloading.value) {
+            if (isDownloading.value) {
                 Toast.makeText(
                     application,
                     "Download already in progress",

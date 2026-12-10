@@ -157,6 +157,8 @@ internal suspend fun adjustAnalysisWithFeedback(
             "confidence ${analysis.confidence} -> ${adjustedResult.confidence}")
 
         adjustedResult
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
     } catch (e: Exception) {
         Log.e(TAG, "Error applying feedback adjustment", e)
         // Return original analysis if adjustment fails
@@ -258,7 +260,7 @@ $profileTemplate
 Device Type: ${detection.deviceType.displayName}
 Protocol: ${detection.protocol.displayName}
 Detection Method: ${detection.detectionMethod.displayName}
-Signal: ${detection.signalStrength.displayName} (${detection.rssi} dBm)
+Signal: ${SignalLabels.describe(detection)}
 Threat Level: ${detection.threatLevel.displayName}
 Threat Score: ${detection.threatScore}/100
 ${sanitize(detection.manufacturer).takeIf { it.isNotEmpty() }?.let { "Manufacturer: $it" } ?: ""}
@@ -426,12 +428,30 @@ internal val infrastructureDeviceTypes = setOf(
 )
 
 /**
- * Generate a fast-path cache key using device type + detection method + protocol.
- * This allows quick lookups for identical device classification patterns.
+ * Generate a fast-path cache key from everything that changes the verdict: the device
+ * classification (type, method, protocol), the threat level (an escalation from LOW to
+ * CRITICAL must not be answered with the LOW verdict), the model that produced it, and
+ * whether the handler's enriched data was part of the input.
  */
-internal fun getFastCacheKey(detection: Detection): String {
-    return "${detection.deviceType.name}:${detection.detectionMethod.name}:${detection.protocol.name}"
-}
+internal fun getFastCacheKey(
+    detection: Detection,
+    modelId: String = "",
+    hasEnrichedData: Boolean = false
+): String = fastCacheKey(
+    detection.deviceType, detection.detectionMethod, detection.protocol,
+    detection.threatLevel, modelId, hasEnrichedData
+)
+
+internal fun fastCacheKey(
+    deviceType: DeviceType,
+    detectionMethod: DetectionMethod,
+    protocol: DetectionProtocol,
+    threatLevel: ThreatLevel,
+    modelId: String,
+    hasEnrichedData: Boolean
+): String =
+    "${deviceType.name}:${detectionMethod.name}:${protocol.name}:${threatLevel.name}:$modelId:" +
+        if (hasEnrichedData) "enriched" else "plain"
 
 /**
  * Get appropriate cache expiry time based on device type classification.
@@ -464,9 +484,11 @@ internal fun getCacheExpiryForDevice(deviceType: DeviceType): Long {
 internal fun tryFastPathCache(
     detection: Detection,
     fastPathCache: ConcurrentHashMap<String, CachedAnalysis>,
-    cacheStats: CacheStats
+    cacheStats: CacheStats,
+    modelId: String = "",
+    hasEnrichedData: Boolean = false
 ): AiAnalysisResult? {
-    val key = getFastCacheKey(detection)
+    val key = getFastCacheKey(detection, modelId, hasEnrichedData)
     val cached = fastPathCache[key] ?: return null
     val now = System.currentTimeMillis()
 
@@ -493,9 +515,11 @@ internal fun tryFastPathCache(
 internal fun addToFastPathCache(
     detection: Detection,
     result: AiAnalysisResult,
-    fastPathCache: ConcurrentHashMap<String, CachedAnalysis>
+    fastPathCache: ConcurrentHashMap<String, CachedAnalysis>,
+    modelId: String = "",
+    hasEnrichedData: Boolean = false
 ) {
-    val key = getFastCacheKey(detection)
+    val key = getFastCacheKey(detection, modelId, hasEnrichedData)
     val expiryMs = getCacheExpiryForDevice(detection.deviceType)
     fastPathCache[key] = CachedAnalysis(
         result = result,
@@ -514,19 +538,22 @@ internal fun pruneCache(
     fastPathCache: ConcurrentHashMap<String, CachedAnalysis>
 ) {
     if (analysisCache.size >= MAX_CACHE_SIZE) {
-        val now = System.currentTimeMillis()
-        // Remove expired entries using each entry's own expiry time
-        val expired = analysisCache.entries
-            .filter { now - it.value.timestamp > it.value.expiryMs }
-            .map { it.key }
-        expired.forEach { analysisCache.remove(it) }
-
-        if (analysisCache.size >= MAX_CACHE_SIZE) {
-            val oldest = analysisCache.entries
-                .sortedBy { it.value.timestamp }
-                .take(MAX_CACHE_SIZE / 4)
+        // Iterating a synchronizedMap needs its lock (clear() can run concurrently)
+        synchronized(analysisCache) {
+            val now = System.currentTimeMillis()
+            // Remove expired entries using each entry's own expiry time
+            val expired = analysisCache.entries
+                .filter { now - it.value.timestamp > it.value.expiryMs }
                 .map { it.key }
-            oldest.forEach { analysisCache.remove(it) }
+            expired.forEach { analysisCache.remove(it) }
+
+            if (analysisCache.size >= MAX_CACHE_SIZE) {
+                val oldest = analysisCache.entries
+                    .sortedBy { it.value.timestamp }
+                    .take(MAX_CACHE_SIZE / 4)
+                    .map { it.key }
+                oldest.forEach { analysisCache.remove(it) }
+            }
         }
     }
 
@@ -558,9 +585,15 @@ internal fun findSimilarCachedResult(
 
     val now = System.currentTimeMillis()
 
-    for ((_, entry) in analysisCache) {
+    // analysisCache is a Collections.synchronizedMap that other coroutines insert into,
+    // prune and clear: iterate a copy taken under its lock, never the live map.
+    val entries = synchronized(analysisCache) { analysisCache.values.toList() }
+
+    for (entry in entries) {
         // Skip expired entries (use variable expiry from entry)
         if (now - entry.timestamp > entry.expiryMs) continue
+        // A verdict for another threat level is not reusable (e.g. after an escalation)
+        if (entry.detection.threatLevel != detection.threatLevel) continue
 
         val similarity = computeDetectionSimilarity(detection, entry.detection)
         if (similarity >= SEMANTIC_SIMILARITY_THRESHOLD) {
@@ -649,7 +682,8 @@ internal fun computeDetectionSimilarity(a: Detection, b: Detection): Float {
  * This improves hit rates by caching analysis for devices that are frequently encountered.
  */
 internal fun prepopulateCommonPatterns(
-    fastPathCache: ConcurrentHashMap<String, CachedAnalysis>
+    fastPathCache: ConcurrentHashMap<String, CachedAnalysis>,
+    modelId: String = ""
 ) {
     Log.d(TAG, "Pre-populating common device patterns...")
 
@@ -759,13 +793,17 @@ internal fun prepopulateCommonPatterns(
 
         // Add to fast-path cache with consumer device expiry (2 hours)
         val protocols = listOf(DetectionProtocol.WIFI, DetectionProtocol.BLUETOOTH_LE)
+        // Generic text for benign consumer devices: only for the low threat levels, so a
+        // device raised to MEDIUM or above is analysed properly.
         for (protocol in protocols) {
-            val key = "${deviceType.name}:${detectionMethod.name}:${protocol.name}"
-            fastPathCache[key] = CachedAnalysis(
-                result = result,
-                timestamp = now,
-                expiryMs = CACHE_EXPIRY_CONSUMER_DEVICE_MS
-            )
+            for (threatLevel in listOf(ThreatLevel.INFO, ThreatLevel.LOW)) {
+                val key = fastCacheKey(deviceType, detectionMethod, protocol, threatLevel, modelId, false)
+                fastPathCache[key] = CachedAnalysis(
+                    result = result,
+                    timestamp = now,
+                    expiryMs = CACHE_EXPIRY_CONSUMER_DEVICE_MS
+                )
+            }
         }
     }
 

@@ -13,6 +13,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -36,7 +38,8 @@ class MediaPipeLlmClient @Inject constructor(
     companion object {
         private const val TAG = "MediaPipeLlmClient"
         private const val MAX_TOKENS = 256 // Reduced from 512 to minimize detokenizer crash window
-        private const val INFERENCE_TIMEOUT_MS = 60_000L // 60 second timeout for inference
+        // Per request; LlmEngineManager's overall budget leaves room for a fallback engine
+        private const val INFERENCE_TIMEOUT_MS = 40_000L
         private const val INIT_TIMEOUT_MS = 30_000L // 30 second timeout for initialization
         private const val PREFS_NAME = "mediapipe_llm_prefs"
         private const val KEY_GPU_FAILED = "gpu_backend_failed"
@@ -454,6 +457,9 @@ class MediaPipeLlmClient @Inject constructor(
             // a slow-but-working device is counted as crashed on next start and
             // MediaPipe ends up permanently disabled.
             markInferenceCompleted()
+            // A caller's timeout (not ours) is a cancellation of the caller, not an error
+            // of this engine: rethrow it.
+            currentCoroutineContext().ensureActive()
             handleInferenceError("Timeout")
             null
         } catch (e: CancellationException) {
