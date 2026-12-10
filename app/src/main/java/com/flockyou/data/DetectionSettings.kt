@@ -243,7 +243,11 @@ data class DetectionSettings(
     val showAdvancedSettings: Boolean = false,
 
     // Protection preset
-    val currentPreset: ProtectionPreset = ProtectionPreset.BALANCED
+    val currentPreset: ProtectionPreset = ProtectionPreset.BALANCED,
+
+    // Raw WiFi frame capture (monitor mode). OEM images with the sniffer daemon only, in no
+    // preset, off by default: WiFi connectivity stops while it is on.
+    val enableWifiMonitorMode: Boolean = false
 ) {
     /**
      * Returns a new DetectionSettings instance with the specified preset applied.
@@ -306,6 +310,7 @@ class DetectionSettingsRepository @Inject constructor(
         val ENABLE_BLE = booleanPreferencesKey("detection_ble_enabled")
         val ENABLE_WIFI = booleanPreferencesKey("detection_wifi_enabled")
         val ENABLE_HIDDEN_NETWORK_RF_ANOMALY = booleanPreferencesKey("detection_hidden_network_rf_anomaly_enabled")
+        val ENABLE_WIFI_MONITOR_MODE = booleanPreferencesKey("detection_wifi_monitor_mode_enabled")
 
         // UI settings
         val ADVANCED_MODE = booleanPreferencesKey("ui_advanced_mode")
@@ -782,6 +787,13 @@ class DetectionSettingsRepository @Inject constructor(
         }
     }
     
+    /** Raw WiFi frame capture (monitor mode); WiFi connectivity stops while it is on. */
+    suspend fun setWifiMonitorModeEnabled(enabled: Boolean) {
+        context.detectionDataStore.edit { prefs ->
+            prefs[Keys.ENABLE_WIFI_MONITOR_MODE] = enabled
+        }
+    }
+
     // Reset all to defaults
     suspend fun resetToDefaults() {
         context.detectionDataStore.edit { prefs ->
@@ -877,6 +889,7 @@ class DetectionSettingsRepository @Inject constructor(
                 enableRfDetection = prefs[Keys.ENABLE_RF] ?: false,
                 enableUltrasonicDetection = prefs[Keys.ENABLE_ULTRASONIC] ?: false,
                 enableHiddenNetworkRfAnomaly = prefs[Keys.ENABLE_HIDDEN_NETWORK_RF_ANOMALY] ?: false,
+                enableWifiMonitorMode = prefs[Keys.ENABLE_WIFI_MONITOR_MODE] ?: false,
                 advancedMode = prefs[Keys.ADVANCED_MODE] ?: false,
                 showAdvancedSettings = prefs[Keys.SHOW_ADVANCED_SETTINGS] ?: false,
 
@@ -963,7 +976,7 @@ class DetectionSettingsRepository @Inject constructor(
                     Keys.BLE_MIN_RSSI, Keys.BLE_PROXIMITY_RSSI, Keys.BLE_TRACKING_DURATION, Keys.BLE_TRACKING_COUNT)
                 ProtocolReset.WIFI -> wifiSpec to listOf<Preferences.Key<*>>(
                     Keys.WIFI_MIN_SIGNAL, Keys.WIFI_STRONG_SIGNAL, Keys.WIFI_TRACKING_DURATION, Keys.WIFI_TRACKING_COUNT,
-                    Keys.WIFI_MIN_TRACKING_DISTANCE)
+                    Keys.WIFI_MIN_TRACKING_DISTANCE, Keys.ENABLE_WIFI_MONITOR_MODE)
                 ProtocolReset.GNSS -> gnssSpec to listOf<Preferences.Key<*>>(
                     Keys.GNSS_CN0_DEVIATION, Keys.GNSS_CLOCK_DRIFT, Keys.GNSS_MIN_SATELLITES, Keys.GNSS_POSITION_JUMP)
                 ProtocolReset.RF -> rfSpec to listOf<Preferences.Key<*>>(

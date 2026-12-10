@@ -184,6 +184,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             isFirstEmission = false
             // Opt-in WiFi Aware receiver for drone Remote ID follows its toggle at once
             updateRemoteIdNanScanner(settings)
+            // Monitor-mode capture (OEM images with the sniffer daemon) follows its switch
+            updateWifiMonitorCapture(settings)
             // Update RF signal analyzer with hidden network anomaly setting
             rfSignalAnalyzer?.enableHiddenNetworkRfAnomaly = settings.enableHiddenNetworkRfAnomaly
             // Update rogue WiFi monitor with tracking distance threshold

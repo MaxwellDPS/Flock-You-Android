@@ -278,11 +278,17 @@ internal class WifiScanController(
     /** One loop iteration; returns how long to sleep before the next one. */
     @SuppressLint("MissingPermission")
     private fun tick(): Long {
+        // Periodic recovery point of monitor-mode capture: follows the WiFi switch and the
+        // scan state without its own loop. No-op outside OEM builds.
+        service.updateWifiMonitorCapture(service.currentDetectionSettings)
         if (!isEnabled()) {
             unregisterReceiver()
             return IDLE_POLL_MS
         }
         registerReceiver()
+        // Monitor-mode capture has the chip: the daemon may have switched WiFi off, which
+        // must not be reported as "disabled" while access points keep arriving from it.
+        val monitorOwnsRadio = WifiMonitorGate.ownsRadio
 
         if (!service.hasLocationPermissions()) {
             ScanningServiceState.wifiStatus.value = SubsystemStatus.PermissionDenied("ACCESS_FINE_LOCATION")
@@ -293,7 +299,7 @@ internal class WifiScanController(
         @Suppress("DEPRECATION")
         val canScan = wifiManager.isWifiEnabled ||
             runCatching { wifiManager.isScanAlwaysAvailable }.getOrDefault(false)
-        if (!canScan) {
+        if (!canScan && !monitorOwnsRadio) {
             ScanningServiceState.wifiStatus.value = SubsystemStatus.Disabled
             return IDLE_POLL_MS * 2
         }
@@ -319,6 +325,17 @@ internal class WifiScanController(
         }
         val action = idlePolicy.action()
         publishIdleState()
+
+        if (monitorOwnsRadio) {
+            // A platform scan cannot succeed in monitor mode, and the capture delivers the
+            // access points instead (each batch sets the WiFi status and the scan stats).
+            // Below the idle bookkeeping on purpose: WifiIdleStallGuard and the idle period
+            // on the health screen must keep following device idle while capture runs. Not
+            // a failure and not a pause: nothing is counted and no status is written.
+            requestPending.set(false)
+            pendingIsPrivileged = false
+            return IDLE_POLL_MS
+        }
 
         if (action == WifiIdleScanPolicy.Action.PAUSED) {
             // WifiManager.startScan() cannot succeed in device idle (WifiIdleScanPolicy): make
