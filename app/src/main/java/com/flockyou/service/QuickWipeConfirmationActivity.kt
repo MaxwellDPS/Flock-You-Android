@@ -40,6 +40,9 @@ class QuickWipeConfirmationActivity : ComponentActivity() {
     @Inject
     lateinit var ephemeralRepository: EphemeralDetectionRepository
 
+    @Inject
+    lateinit var ownDeviceRepository: com.flockyou.data.repository.OwnDeviceRepository
+
     // IPC connection to the scanning service
     private lateinit var serviceConnection: ScanningServiceConnection
 
@@ -76,6 +79,8 @@ class QuickWipeConfirmationActivity : ComponentActivity() {
             try {
                 // Clear persistent database
                 detectionRepository.deleteAllDetections()
+                // The own-device list holds the user's own MACs/SSIDs: wipe it too
+                ownDeviceRepository.clear()
 
                 // Clear ephemeral storage
                 ephemeralRepository.clearAll()
@@ -90,6 +95,8 @@ class QuickWipeConfirmationActivity : ComponentActivity() {
                     serviceConnection.resetDetectionCount()
                     // Ephemeral-mode detections live in the :scanning process as well
                     serviceConnection.clearEphemeralDetections()
+                    // WiFi / RF anomaly lists hold SSIDs, BSSIDs and locations
+                    serviceConnection.clearWifiRfAnomalies()
                 }
 
                 Log.i(TAG, "Quick Wipe completed successfully")

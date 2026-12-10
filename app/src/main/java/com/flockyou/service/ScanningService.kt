@@ -1137,6 +1137,8 @@ class ScanningService : Service() {
                             repository.markOldInactive(inactiveThreshold)
                         }
                         ephemeralRepository.markOldInactive(inactiveThreshold)
+                        // Retention period also applies to in-memory detections (ServiceDataPurge.kt)
+                        enforceEphemeralRetention()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -1741,6 +1743,8 @@ class ScanningService : Service() {
      */
     private fun handleNukeInitiated() {
         isDatabaseAvailable.value = false
+        // In-memory WiFi/RF anomaly lists are not in the database (ServiceDataPurge.kt)
+        try { clearWifiRfAnomalies() } catch (e: Exception) { Log.e(TAG, "Failed to clear anomaly lists", e) }
 
         serviceScope.launch {
             try {

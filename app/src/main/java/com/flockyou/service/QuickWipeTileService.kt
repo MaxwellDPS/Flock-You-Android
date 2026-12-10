@@ -147,6 +147,8 @@ class QuickWipeTileService : TileService() {
                 serviceConnection.resetDetectionCount()
                 // Ephemeral-mode detections live in the :scanning process as well
                 serviceConnection.clearEphemeralDetections()
+                // WiFi / RF anomaly lists hold SSIDs, BSSIDs and locations
+                serviceConnection.clearWifiRfAnomalies()
             }
 
             Log.i(TAG, "Quick Wipe completed successfully")

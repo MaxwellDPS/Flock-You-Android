@@ -338,9 +338,8 @@ fun PrivacySettingsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        scope.launch {
-                                            privacySettingsRepository.setRetentionPeriod(period)
-                                        }
+                                        // Stores the period and reschedules the cleanup job
+                                        viewModel.setRetentionPeriod(period)
                                     }
                                     .padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically

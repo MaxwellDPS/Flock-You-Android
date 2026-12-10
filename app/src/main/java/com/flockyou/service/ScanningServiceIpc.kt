@@ -154,6 +154,8 @@ object ScanningServiceIpc {
     const val MSG_DELETE_EPHEMERAL_DETECTION = 19
     // Client -> service: learn the signature of a stored detection (KEY_DETECTION_ID)
     const val MSG_LEARN_DEVICE_SIGNATURE = 20
+    // Client -> service: wipe the in-memory WiFi / RF anomaly and event lists (quick wipe)
+    const val MSG_CLEAR_WIFI_RF_ANOMALIES = 40
     const val KEY_DETECTION_JSON = "detection_json"
     // Service -> client: in-memory detections (ephemeral mode / database unavailable)
     const val MSG_EPHEMERAL_DETECTIONS = 136
@@ -1029,6 +1031,19 @@ class ScanningServiceConnection(private val context: Context) {
         }
         // Also clear local state immediately for responsive UI
         _ephemeralDetections.update { emptyList() }
+    }
+
+    /** Wipe the service-side WiFi / RF anomaly and event lists (SSIDs, BSSIDs, locations). */
+    fun clearWifiRfAnomalies() {
+        try {
+            serviceMessenger?.send(Message.obtain(null, ScanningServiceIpc.MSG_CLEAR_WIFI_RF_ANOMALIES))
+        } catch (e: RemoteException) {
+            Log.e(tag, "Failed to send clear WiFi/RF anomalies command", e)
+        }
+        _rogueWifiAnomalies.update { emptyList() }
+        _suspiciousNetworks.update { emptyList() }
+        _rfAnomalies.update { emptyList() }
+        _detectedDrones.update { emptyList() }
     }
 
     /** Replace one service-side in-memory detection (review / false-positive / note edits). */
