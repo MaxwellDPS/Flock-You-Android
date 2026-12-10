@@ -84,7 +84,9 @@ enum class ProtectionPreset(
             WifiPattern.JOINED_NETWORK_MITM // Critical: interception of the network you are connected to
         )
         BALANCED -> WifiPattern.values().filter { it.defaultEnabled }.toSet()
-        PARANOID -> WifiPattern.values().toSet()
+        // Every passive pattern. WiFi Aware Remote ID is left out: listening joins a NAN cluster,
+        // which makes the phone transmit. It stays an explicit opt-in.
+        PARANOID -> WifiPattern.values().toSet() - WifiPattern.DRONE_REMOTE_ID_NAN
         CUSTOM -> WifiPattern.values().filter { it.defaultEnabled }.toSet()
     }
 
