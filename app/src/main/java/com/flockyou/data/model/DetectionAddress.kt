@@ -7,6 +7,8 @@ package com.flockyou.data.model
  *
  *  - raw-frame findings (service/WifiRawFrameReports.kt): [FLOOD_ROW_PREFIX] + frequency,
  *    [PROBE_ROW_PREFIX] + signature;
+ *  - RF interference measured by a USB sniffer board (service/EspSnifferSubsystem.kt):
+ *    [BOARD_RF_ROW_PREFIX] + frequency;
  *  - cellular anomalies: the anomaly's internal UUID;
  *  - WiFi Aware Remote ID: a per-session peer token.
  *
@@ -22,6 +24,9 @@ object DetectionAddress {
     /** Devices asking for networks of one surveillance signature: the asking device's address is not stored. */
     const val PROBE_ROW_PREFIX = "probe-for:"
 
+    /** Held carrier or band-wide interference measured by a sniffer board: there is no device address. */
+    const val BOARD_RF_ROW_PREFIX = "esp-rf-"
+
     private val MAC_SHAPE = Regex("^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$")
 
     /** True when [value] has the form of a hardware address (six octets, ":" or "-" separated). */
@@ -30,8 +35,9 @@ object DetectionAddress {
     /** [value] when it is a hardware address, else null. */
     fun deviceAddressOrNull(value: String?): String? = value?.trim()?.takeIf { MAC_SHAPE.matches(it) }
 
-    /** True for the row keys of the raw-frame findings, in any letter case. */
+    /** True for the row keys of the raw-frame and sniffer-board findings, in any letter case. */
     fun isSyntheticKey(value: String?): Boolean =
         value != null && (value.startsWith(FLOOD_ROW_PREFIX, ignoreCase = true) ||
-            value.startsWith(PROBE_ROW_PREFIX, ignoreCase = true))
+            value.startsWith(PROBE_ROW_PREFIX, ignoreCase = true) ||
+            value.startsWith(BOARD_RF_ROW_PREFIX, ignoreCase = true))
 }

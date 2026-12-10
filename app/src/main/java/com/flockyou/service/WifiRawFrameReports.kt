@@ -188,7 +188,10 @@ internal object WifiRawFrameReports {
 
     fun probeDetection(match: ProbeRequestMatch, latitude: Double?, longitude: Double?, now: Long): Detection {
         val kind = match.deviceType.displayName
-        val names = match.ssids.joinToString(" / ") { "\"$it\"" }
+        // The names are whatever a transmitter chose to send: stripped of prompt markers here,
+        // at the source, on top of the control-character cleaning of the matcher
+        val names = match.ssids.map { com.flockyou.ai.PromptSanitizer.clean(it, com.flockyou.scanner.monitor.ProbeRequestMatcher.MAX_NAME_CHARS) }
+            .filter { it.isNotEmpty() }.joinToString(" / ") { "\"$it\"" }
         val lines = buildList {
             add("A nearby device asked by name for a network that matches a $kind signature. It is a client that has joined such a network before - not the network itself")
             // Same label whatever the count, so a newer line replaces the stored one

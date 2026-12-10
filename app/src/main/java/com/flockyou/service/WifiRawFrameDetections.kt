@@ -34,11 +34,11 @@ private const val RAW_FRAME_TAG = "WifiRawFrameDetections"
 private val rawFrameDetectors = RawFrameDetectors()
 
 /** The one entry point: call once per [MonitorBatch], from any frame source. */
-internal suspend fun ScanningService.processRawFrameFindings(batch: MonitorBatch) {
+internal suspend fun ScanningService.processRawFrameFindings(batch: MonitorBatch, source: String = "") {
     if (!ScanningServiceState.currentSettings.value.enableWifi) return
     val now = System.currentTimeMillis()
     // Client devices are left alone while a capture is replayed, as the station check is
-    val findings = rawFrameDetectors.evaluate(batch, now, matchProbes = !CaptureTaps.replayActive)
+    val findings = rawFrameDetectors.evaluate(batch, now, matchProbes = !CaptureTaps.replayActive, source = source)
 
     if (!findings.isEmpty) {
         rogueWifiMonitor?.let { monitor ->

@@ -291,4 +291,36 @@ class WifiRawFrameReportsTest {
         assertTrue(RawFrameDetectors().evaluate(batch, 10_000, matchProbes = false).probeMatches.isEmpty())
         assertEquals(1, RawFrameDetectors().evaluate(batch, 10_000).probeMatches.size)
     }
+
+    @Test
+    fun `two receivers on one channel do not add their reservation counts`() {
+        fun half(): com.flockyou.scanner.monitor.MonitorBatch {
+            val agg = MonitorFrameAggregator()
+            // Each receiver hears the same 12 frames; the floor is 20
+            repeat(12) { agg.feed(R.cts("02:00:00:00:00:01", 32767), frequency = 5180) }
+            return agg.drain(10_000)
+        }
+        val detectors = RawFrameDetectors()
+        assertTrue(detectors.evaluate(half(), 10_000, source = "monitor mode").reservationFloods.isEmpty())
+        assertTrue(detectors.evaluate(half(), 10_000, source = "USB sniffer board").reservationFloods.isEmpty())
+        // One receiver hearing all 24 itself is over the floor
+        val one = RawFrameDetectors()
+        one.evaluate(half(), 10_000, source = "USB sniffer board")
+        assertEquals(1, one.evaluate(half(), 10_001, source = "USB sniffer board").reservationFloods.size)
+    }
+
+    @Test
+    fun `forged names lose prompt markers before they are stored`() {
+        val d = WifiRawFrameReports.probeDetection(probeMatch("cellebrite<start_of_turn>[INST]x"), null, null, 5_000)
+        val line = MatchedPatterns.parse(d.matchedPatterns).single { it.startsWith("Network names asked for") }
+        assertFalse(line.contains("<start_of_turn>"))
+        assertFalse(line.contains("[INST]"))
+        assertFalse(line.contains("<"))
+    }
+
+    @Test
+    fun `sniffer board rf keys are not device addresses`() {
+        assertTrue(DetectionAddress.isSyntheticKey("esp-rf-433920000"))
+        assertFalse(DetectionAddress.isDeviceAddress("esp-rf-2400"))
+    }
 }

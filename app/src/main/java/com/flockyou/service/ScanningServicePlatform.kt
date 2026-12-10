@@ -121,6 +121,7 @@ internal fun ScanningService.buildStatusText(): String = ScanningStatusText.buil
     monitorCapturing = ScanningStatusText.monitorCapturing(
         ScanningServiceState.wifiMonitorStatus.value, WifiMonitorGate.ownsRadio
     ),
+    snifferBoards = ScanningServiceState.espSnifferStatus.value.boards.count { it.capturing },
     activeConfirmOn = ActiveConfirmState.gateOpen
 )
 

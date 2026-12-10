@@ -7,6 +7,14 @@ import org.junit.Test
 
 class ScanningStatusTextTest {
 
+    @Test
+    fun `sniffer boards are named only while one is capturing`() {
+        val on = SubsystemStatus.Active
+        assertEquals("Detections: 0", ScanningStatusText.build(0, on, on, monitorCapturing = false, snifferBoards = 0))
+        assertEquals("Detections: 0 | USB sniffer board on", ScanningStatusText.build(0, on, on, false, snifferBoards = 1))
+        assertEquals("Detections: 0 | 2 USB sniffer boards on", ScanningStatusText.build(0, on, on, false, snifferBoards = 2))
+    }
+
     private val idle = SubsystemStatus.Idle
     private val active = SubsystemStatus.Active
 

@@ -37,7 +37,14 @@ One board shares its single 2.4 GHz radio between WiFi and BLE. Two boards may b
 ## Transport
 
 USB CDC serial: the chip's built-in USB Serial/JTAG port, or a UART bridge (CP210x, CH34x,
-FTDI) at 921600 baud 8N1. The app identifies a sniffer by a successful HELLO, not by USB ID.
+FTDI) at 921600 baud 8N1. The app identifies a sniffer by a successful HELLO.
+
+Asking a device is not harmless (opening the port can reset a board, and bytes written to a
+modem, GPS receiver or instrument are commands to it), so the app sends HELLO without being
+told to only to a device with Espressif's USB vendor id `0x303A` (the chip's own USB port).
+A board behind a generic UART bridge is asked only after the user has picked that device in
+the sniffer settings; it is remembered by vendor and product id. (The serial number is not
+used: Android does not let an app read it before the user has allowed the device.)
 
 ### Packets
 
@@ -63,7 +70,7 @@ they know, and unknown `key=value` tokens in text payloads.
 | 0x82 | STOP | none |
 | 0x83 | PING | none |
 
-Every host packet is answered with ACK. The device stops capturing by itself when it has
+Every host packet of a known type is answered with ACK; an unknown type is dropped silently. The device stops capturing by itself when it has
 received no packet for 15 seconds (the host sends PING every 5 seconds), and on USB
 disconnect. START while capturing replaces the configuration.
 
@@ -73,7 +80,7 @@ START payload, space-separated `key=value`, all optional:
 |-----|---------|---------|
 | `wifi` | `0` | `1`: capture 802.11 frames |
 | `channels` | empty | Comma-separated centre frequencies in MHz to hop over; empty = all channels the chip supports |
-| `dwell_ms` | `250` | Time on each WiFi channel (50..5000) |
+| `dwell_ms` | `250` | Time on each WiFi channel (50..5000); also the time on each 802.15.4 channel |
 | `snaplen` | `256` | Bytes kept of management frames (64..512) |
 | `beacon_thin_ms` | `1000` | Forward at most one beacon per BSSID per interval; `0` = all |
 | `data_thin_ms` | `1000` | Forward at most one data frame header per (transmitter, receiver) pair per interval; `0` = all |
@@ -85,8 +92,13 @@ START payload, space-separated `key=value`, all optional:
 | `subghz` | empty | Comma-separated frequencies in Hz for the CC1101 to measure in turn |
 | `nrf24` | `0` | `1`: nRF24 carrier-detect sweep of channels 0..125 |
 
-An option the board cannot do makes the ACK status `unsupported` and capture does not
-start; the app only asks for what HELLO reported.
+An option the board cannot do makes the ACK status `unsupported`, and a value out of range
+makes it `bad argument` with the key name as detail (values are refused, not clamped); in
+both cases a capture that is already running continues unchanged. The app only asks for what
+HELLO reported. START with `ble=1` in the first moments after boot can return `busy` while
+the Bluetooth stack starts; the host retries. `channels` holds at most 64 entries, `subghz`
+at most 32. The sub-GHz dwell (50 ms per frequency) and the nRF24 series (16 sweeps per
+record) are fixed.
 
 ### Device to host
 
@@ -107,7 +119,15 @@ start; the app only asks for what HELLO reported.
 ACK status: `0` ok, `1` bad argument, `2` unsupported, `3` busy, `4` internal error.
 
 A device answers HELLO with HELLO_RSP followed by ACK. A protocol version it does not speak
-gets ACK status `2`.
+gets ACK status `2` and no HELLO_RSP.
+
+The device sends one extra `0x00` before its first packet after boot and after a failed
+write, so boot text ahead of it does not swallow the packet. Receivers skip empty packets.
+
+A long extended BLE advertisement arrives from the Bluetooth stack in fragments of up to
+about 229 bytes; each fragment is sent as its own BLE_ADV record and version 1 has no marker
+for it. STATS "received" counts frames before filtering and thinning; "dropped" counts only
+queue and USB losses.
 
 `ts_ms` in every record is milliseconds since the board booted, wrapping at 2^32.
 
@@ -119,9 +139,9 @@ gets ACK status `2`.
 | 4 | u16 | channel centre frequency, MHz |
 | 6 | i8 | RSSI, dBm |
 | 7 | i8 | noise floor, dBm (0 = unknown) |
-| 8 | u8 | flags: bit 0 frame bytes end with the FCS, bit 1 FCS was bad, bit 2 frame truncated |
+| 8 | u8 | flags: bit 0 frame bytes end with the FCS, bit 1 FCS was bad, bit 2 frame truncated. The ESP32 firmware strips the FCS and never receives bad-FCS frames, so it sends bits 0 and 1 as 0 |
 | 9 | u8 | frames like this one that thinning held back since the last one forwarded (same BSSID for beacons, same transmitter and receiver for data), stopping at 255 |
-| 10 | u16 | length of the frame on air |
+| 10 | u16 | length of the frame on air, FCS included |
 | 12 | bytes | 802.11 frame from the frame control field |
 
 Forwarded: all management frames (beacons thinned), RTS and CTS control frames, and data
@@ -200,7 +220,12 @@ anything else can be): deauthentication, disassociation, ACK, HELLO_RSP, STATS.
 ## App behaviour
 
 - Off by default; a setting switches it on. With the setting on, the app opens a board when
-  it is plugged in (Android asks the user to allow the USB device the first time).
+  it is plugged in (Android asks the user to allow the USB device the first time). Only
+  Espressif USB devices and devices the user picked are opened; see Transport.
+- Receive-only rests on the firmware's own report (`tx=0`) and on the firmware's build
+  checks. The app cannot verify what a board does with its radio.
+- A board is an untrusted input, like the air: whatever answers HELLO can make the app show
+  detections. Rows that come from a board alone say so ("Heard by the USB sniffer board").
 - One board: WiFi and BLE share it. Two boards: the one with the most WiFi bands does WiFi,
   the other does BLE and 802.15.4.
 - A board that stops answering is retried with bounded backoff; the app never gives up while

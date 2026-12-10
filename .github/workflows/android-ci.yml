@@ -1333,6 +1333,11 @@ jobs:
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           tag_name: ${{ steps.version.outputs.tag }}
+          # Tag the commit this run built. Without it the tag is created at the head of the
+          # default branch at the moment the release is published, which is a later commit
+          # whenever something merged while the run was queued (v0.0.12: APKs from 9709b66,
+          # tag at 8ccf006).
+          target_commitish: ${{ github.sha }}
           name: "Flock You ${{ steps.version.outputs.tag }}"
           body_path: release_notes.md
           draft: false

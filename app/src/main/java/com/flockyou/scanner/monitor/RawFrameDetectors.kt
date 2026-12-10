@@ -17,22 +17,32 @@ data class RawFrameFindings(
  * scanning service; [evaluate] is synchronized because a second frame source delivers its
  * batches from another coroutine.
  *
- * Two sources that hear the same channel both count its RTS / CTS frames, so with two
- * sources the flood floor is reached sooner. Names and channels are sets and are not
- * affected.
+ * Karma, beacon inconsistency and probe matching keep one history for all sources: they
+ * work on sets of names and channels, which a second source cannot inflate, and the pace
+ * of probe rows has to be one for the whole app. The RTS / CTS flood counts frames, so it
+ * keeps one history per source: two receivers on one channel hear the same frames, and
+ * adding their counts would reach the floor with half the traffic.
  */
 class RawFrameDetectors(
     private val karma: KarmaResponderDetector = KarmaResponderDetector(),
     private val beacons: BeaconInconsistencyDetector = BeaconInconsistencyDetector(),
-    private val reservations: ChannelReservationFloodDetector = ChannelReservationFloodDetector(),
+    private val newReservations: () -> ChannelReservationFloodDetector = { ChannelReservationFloodDetector() },
     private val probes: ProbeRequestMatcher = ProbeRequestMatcher()
 ) {
     /**
      * @param matchProbes false leaves the stations of [batch] alone (the caller does not want
      *   client devices looked at, e.g. while a capture is being replayed)
      */
+    private val reservationsBySource = HashMap<String, ChannelReservationFloodDetector>()
+
+    /** @param source which receiver the batch came from; only the flood count is kept apart by it */
     @Synchronized
-    fun evaluate(batch: MonitorBatch, nowMs: Long, matchProbes: Boolean = true): RawFrameFindings {
+    fun evaluate(
+        batch: MonitorBatch, nowMs: Long, matchProbes: Boolean = true, source: String = ""
+    ): RawFrameFindings {
+        val reservations = reservationsBySource[source]
+            ?: if (reservationsBySource.size < MAX_SOURCES) newReservations().also { reservationsBySource[source] = it }
+            else reservationsBySource.getValue(reservationsBySource.keys.first())
         val window = batch.rawFrames
         val karmaResponders = karma.onWindow(window.apClaims, nowMs)
         return RawFrameFindings(
@@ -49,7 +59,12 @@ class RawFrameDetectors(
     fun clear() {
         karma.clear()
         beacons.clear()
-        reservations.clear()
+        reservationsBySource.clear()
         probes.clear()
+    }
+
+    companion object {
+        /** Receivers told apart for the flood count: monitor mode and a few boards. */
+        const val MAX_SOURCES = 4
     }
 }

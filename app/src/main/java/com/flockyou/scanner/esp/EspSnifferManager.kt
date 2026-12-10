@@ -1,0 +1,307 @@
+package com.flockyou.scanner.esp
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
+import android.os.Build
+import android.util.Log
+import androidx.core.content.ContextCompat
+import com.flockyou.scanner.monitor.MonitorBatch
+import com.flockyou.scanner.monitor.MonitorFrameAggregator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+
+/** One plugged-in board as shown to the user. */
+data class EspBoardStatus(
+    val port: String,
+    val chip: String,
+    val firmware: String,
+    /** Plain words: what it is capturing, or why it is not. */
+    val doing: String,
+    val capturing: Boolean,
+    val recordsReceived: Long = 0,
+    val recordsDropped: Long = 0
+)
+
+data class EspSnifferStatus(
+    val running: Boolean = false,
+    val boards: List<EspBoardStatus> = emptyList(),
+    /** Set while a USB device is waiting for the user to allow it. */
+    val waitingForPermission: Boolean = false,
+    /** Zigbee/Thread devices heard so far (counted only). */
+    val zigbeeThreadDevices: Int = 0
+) {
+    val capturing: Boolean get() = boards.any { it.capturing }
+}
+
+/** Where captured data goes. Called on I/O threads; implementations must not block for long. */
+interface EspSnifferSink {
+    fun onWifiBatch(batch: MonitorBatch)
+    fun onBleAdvert(advert: EspBleAdvert)
+    fun onIeee154Frame(frame: EspIeee154Frame) {}
+    fun onSubGhzLevel(level: EspSubGhzLevel) {}
+    fun onNrf24Energy(energy: EspNrf24Energy) {}
+}
+
+/**
+ * Finds sniffer boards on USB, keeps a session with each and hands out roles
+ * ([EspBoardRoles]). Receive-only: see [EspSnifferSession]. Nothing a board sends leaves the
+ * phone; a board has no network connection of its own.
+ *
+ * It never gives up while running: a board that fails is retried with bounded backoff, and a
+ * USB serial device that is not a sniffer is left alone until it is plugged in again.
+ */
+class EspSnifferManager(
+    context: Context,
+    private val sink: EspSnifferSink,
+    private val batchIntervalMs: Long = 10_000L
+) {
+    companion object {
+        private const val TAG = "EspSniffer"
+        private const val ACTION_USB_PERMISSION = "com.flockyou.ESP_USB_PERMISSION"
+        private const val POLL_INTERVAL_MS = 3_000L
+        private const val RETRY_BASE_MS = 2_000L
+        private const val RETRY_MAX_MS = 5 * 60_000L
+    }
+
+    private val appContext = context.applicationContext
+    private val usbManager = appContext.getSystemService(Context.USB_SERVICE) as? UsbManager
+
+    private val _status = MutableStateFlow(EspSnifferStatus())
+    val status: StateFlow<EspSnifferStatus> = _status
+
+    @Volatile private var wants = EspSnifferWants()
+    /** "vid:pid" of UART-bridge devices the user said are sniffer boards. */
+    @Volatile private var chosenDevices: Set<String> = emptySet()
+    private var scope: CoroutineScope? = null
+    private var receiverRegistered = false
+
+    private class Board(val device: UsbDevice) {
+        @Volatile var job: Job? = null
+        @Volatile var transport: EspTransport? = null
+        @Volatile var session: EspSnifferSession? = null
+        @Volatile var info: EspBoardInfo? = null
+        @Volatile var config: EspCaptureConfig = EspCaptureConfig()
+        @Volatile var problem: String? = null
+        /** Not a sniffer (or one the app refuses): ignored until unplugged. */
+        @Volatile var ignored = false
+        @Volatile var permissionAsked = false
+        var failures = 0
+    }
+
+    private val boards = ConcurrentHashMap<String, Board>()
+    private val aggregatorLock = Any()
+    private var aggregator = MonitorFrameAggregator(System.currentTimeMillis())
+    private var wifiFramesSinceDrain = 0
+
+    private val permissionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) { /* the poll loop picks the grant up */ }
+    }
+
+    val isRunning: Boolean get() = scope?.isActive == true
+
+    @Synchronized
+    fun start(wants: EspSnifferWants, chosenDevices: Set<String> = emptySet()) {
+        this.wants = wants
+        this.chosenDevices = chosenDevices
+        if (isRunning) { reassignRoles(); return }
+        if (usbManager == null) return
+        if (!receiverRegistered) {
+            ContextCompat.registerReceiver(
+                appContext, permissionReceiver, IntentFilter(ACTION_USB_PERMISSION), ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            receiverRegistered = true
+        }
+        val newScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scope = newScope
+        newScope.launch { pollLoop() }
+        newScope.launch { batchLoop() }
+        publish()
+    }
+
+    @Synchronized
+    fun stop() {
+        scope?.cancel()
+        scope = null
+        for (board in boards.values) board.transport?.close()
+        boards.clear()
+        if (receiverRegistered) {
+            try { appContext.unregisterReceiver(permissionReceiver) } catch (_: Exception) {}
+            receiverRegistered = false
+        }
+        _status.value = EspSnifferStatus()
+    }
+
+    private suspend fun pollLoop() {
+        val manager = usbManager ?: return
+        while (scope?.isActive == true) {
+            try {
+                val present = manager.deviceList.orEmpty()
+                // Unplugged boards: their sessions end by themselves on the read error
+                for (name in boards.keys.toList()) {
+                    // Gone, or the user took back their choice of this device
+                    if (name !in present || !EspUsbTransport.mayProbe(present.getValue(name), chosenDevices)) {
+                        boards.remove(name)?.let { it.job?.cancel(); it.transport?.close() }
+                        reassignRoles()
+                    }
+                }
+                for ((name, device) in present) {
+                    val board = boards[name] ?: run {
+                        if (!EspUsbTransport.mayProbe(device, chosenDevices)) return@run null
+                        Board(device).also { boards[name] = it }
+                    } ?: continue
+                    if (board.ignored || board.job?.isActive == true) continue
+                    if (!manager.hasPermission(device)) {
+                        if (!board.permissionAsked) {
+                            board.permissionAsked = true
+                            requestPermission(manager, device)
+                        }
+                        continue
+                    }
+                    board.job = scope?.launch { runBoard(manager, name, board) }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "USB scan failed: ${e.message}")
+            }
+            publish()
+            delay(POLL_INTERVAL_MS)
+        }
+    }
+
+    private fun requestPermission(manager: UsbManager, device: UsbDevice) {
+        val intent = Intent(ACTION_USB_PERMISSION).setPackage(appContext.packageName)
+        // Mutable: the system adds the device and the user's answer to the intent
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        manager.requestPermission(device, PendingIntent.getBroadcast(appContext, 0, intent, flags))
+    }
+
+    private suspend fun runBoard(manager: UsbManager, name: String, board: Board) {
+        val active = { scope?.isActive == true && boards[name] === board }
+        while (active()) {
+            val end = runSession(manager, board, active)
+            board.session = null
+            board.info = null
+            reassignRoles()
+            if (!active()) return
+            when (end) {
+                EspSessionEnd.NotASniffer -> { board.ignored = true; board.problem = null; publish(); return }
+                is EspSessionEnd.Rejected -> {
+                    board.ignored = true
+                    board.problem = end.reason
+                    Log.w(TAG, "Board on $name not used: ${end.reason}")
+                    publish()
+                    return
+                }
+                is EspSessionEnd.Refused -> board.problem =
+                    "The board refused the capture settings (${EspProtocol.ackStatusName(end.status)})"
+                EspSessionEnd.Stalled -> board.problem = "The board stopped answering"
+                is EspSessionEnd.Disconnected -> board.problem = "Connection to the board was lost"
+                EspSessionEnd.Stopped -> return
+            }
+            board.failures++
+            if (board.failures == 1) Log.w(TAG, "Board on $name: ${board.problem}; retrying")
+            publish()
+            delay(minOf(RETRY_BASE_MS shl minOf(board.failures - 1, 8), RETRY_MAX_MS))
+        }
+    }
+
+    private fun runSession(manager: UsbManager, board: Board, active: () -> Boolean): EspSessionEnd {
+        val transport = try {
+            EspUsbTransport.open(manager, board.device)
+        } catch (e: IOException) {
+            return EspSessionEnd.Disconnected(e.message)
+        }
+        board.transport = transport
+        try {
+            val session = EspSnifferSession(transport, BoardListener(board))
+            session.handshake(active)?.let { return it }
+            board.session = session
+            board.info = session.info
+            board.problem = null
+            Log.i(TAG, "Sniffer board: ${session.info?.chip} fw ${session.info?.firmware} caps=${session.info?.capabilities}")
+            reassignRoles()
+            return session.run(active) { board.config }
+        } catch (e: IOException) {
+            return EspSessionEnd.Disconnected(e.message)
+        } catch (e: Exception) {
+            // usb-serial throws unchecked exceptions when a device vanishes mid-call
+            return EspSessionEnd.Disconnected(e.message ?: e.javaClass.simpleName)
+        } finally {
+            board.transport = null
+            transport.close()
+        }
+    }
+
+    @Synchronized
+    private fun reassignRoles() {
+        val ready = boards.filterValues { it.info != null }
+        val configs = EspBoardRoles.assign(ready.mapValues { it.value.info!! }, wants)
+        for ((name, board) in ready) board.config = configs[name] ?: EspCaptureConfig()
+        publish()
+    }
+
+    private suspend fun batchLoop() {
+        while (scope?.isActive == true) {
+            delay(batchIntervalMs)
+            val batch = synchronized(aggregatorLock) {
+                if (wifiFramesSinceDrain == 0) null
+                else { wifiFramesSinceDrain = 0; aggregator.drain(System.currentTimeMillis()) }
+            }
+            if (batch != null) sink.onWifiBatch(batch)
+            publish()
+        }
+    }
+
+    private fun publish() {
+        val list = boards.entries.sortedBy { it.key }.mapNotNull { (name, board) ->
+            val info = board.info
+            val stats = board.session?.lastStats
+            when {
+                info != null -> EspBoardStatus(
+                    port = name, chip = info.chip, firmware = info.firmware,
+                    doing = EspBoardRoles.describe(board.config, info),
+                    capturing = board.config.capturesAnything,
+                    recordsReceived = board.session?.recordsReceived ?: 0,
+                    recordsDropped = stats?.let { it.wifiDropped + it.bleDropped + it.otherDropped } ?: 0
+                )
+                board.problem != null -> EspBoardStatus(name, "", "", board.problem!!, capturing = false)
+                else -> null
+            }
+        }
+        val waiting = usbManager?.let { m ->
+            boards.values.any { !it.ignored && it.permissionAsked && !m.hasPermission(it.device) }
+        } ?: false
+        _status.value = EspSnifferStatus(running = isRunning, boards = list, waitingForPermission = waiting)
+    }
+
+    private inner class BoardListener(private val board: Board) : EspRecordListener {
+        override fun onWifiFrame(frame: EspWifiFrame) {
+            if (frame.badFcs) return
+            board.failures = 0
+            val end = if (frame.hasFcs && !frame.truncated) frame.frame.size - 4 else frame.frame.size
+            synchronized(aggregatorLock) {
+                aggregator.onRawFrame(frame.frame, 0, end, frame.frequencyMhz.takeIf { it > 0 }, frame.rssiDbm)
+                wifiFramesSinceDrain++
+            }
+        }
+        override fun onBleAdvert(advert: EspBleAdvert) { board.failures = 0; sink.onBleAdvert(advert) }
+        override fun onIeee154Frame(frame: EspIeee154Frame) = sink.onIeee154Frame(frame)
+        override fun onSubGhzLevel(level: EspSubGhzLevel) = sink.onSubGhzLevel(level)
+        override fun onNrf24Energy(energy: EspNrf24Energy) = sink.onNrf24Energy(energy)
+        override fun onLog(text: String) { Log.d(TAG, "board: $text") }
+    }
+}

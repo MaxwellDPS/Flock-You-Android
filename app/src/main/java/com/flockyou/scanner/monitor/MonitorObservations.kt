@@ -120,6 +120,18 @@ class MonitorFrameAggregator(private val startMs: Long = 0L) {
         onFrame(frame, radiotap.frequencyMhz, radiotap.signalDbm)
     }
 
+    /**
+     * Feeds one 802.11 frame that arrives without a radiotap header (ESP32 USB sniffer):
+     * [data] from [offset] up to [end], which excludes the FCS.
+     */
+    fun onRawFrame(data: ByteArray, offset: Int, end: Int, frequencyMhz: Int?, signalDbm: Int?) {
+        val frame = Dot11Frame.parse(data, offset, end)
+        if (frame == null) { dropped++; return }
+        parsed++
+        frequencyMhz?.let { frequencies.add(it) }
+        onFrame(frame, frequencyMhz, signalDbm?.takeIf { it in -120..-10 })
+    }
+
     internal fun onFrame(frame: Dot11Frame, frequencyMhz: Int?, signalDbm: Int?) {
         rawFrames.onFrame(frame, frequencyMhz, signalDbm)
         when (frame.kind) {
