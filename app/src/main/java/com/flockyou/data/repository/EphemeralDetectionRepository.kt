@@ -108,6 +108,21 @@ class EphemeralDetectionRepository @Inject constructor(
         return _detections.value.toList()
     }
 
+    /** Same contract as [DetectionRepository.getRemoteIdDetectionByName]. */
+    suspend fun getRemoteIdDetectionByName(deviceName: String): Detection? =
+        _detections.value.find {
+            it.detectionMethod == com.flockyou.data.model.DetectionMethod.DRONE_REMOTE_ID && it.deviceName == deviceName
+        }
+
+    /** Same contract as [DetectionRepository.updateRemoteIdSnapshot]. */
+    suspend fun updateRemoteIdSnapshot(macAddress: String, deviceName: String, rawData: String) = mutex.withLock {
+        _detections.value = _detections.value.map {
+            if (it.macAddress == macAddress && it.detectionMethod == com.flockyou.data.model.DetectionMethod.DRONE_REMOTE_ID) {
+                it.copy(rawData = rawData, deviceName = deviceName)
+            } else it
+        }
+    }
+
     suspend fun insertDetection(detection: Detection) = mutex.withLock {
         val current = _detections.value.toMutableList()
         current.add(0, detection)
@@ -222,7 +237,7 @@ class EphemeralDetectionRepository @Inject constructor(
                 val candidates = getRecentDetectionsByType(
                     detection.deviceType,
                     System.currentTimeMillis() - COMPOSITE_KEY_WINDOW_MS
-                ).filter { DetectionUpsertPolicy.canMerge(detection, it) }
+                ).filter { DetectionUpsertPolicy.canFuzzyMerge(detection, it) }
                 deduplicator.findMatch(detection, candidates)
             } else null
 

@@ -67,6 +67,7 @@ ${sanitize(detection.manufacturer)?.takeIf { it.isNotEmpty() }?.let { "Manufactu
 ${sanitize(detection.deviceName)?.takeIf { it.isNotEmpty() }?.let { "Device Name: $it" } ?: ""}
 ${sanitize(detection.ssid)?.takeIf { it.isNotEmpty() }?.let { "Network SSID: $it" } ?: ""}
 ${sanitize(detection.matchedPatterns)?.takeIf { it.isNotEmpty() }?.let { "Matched Patterns: $it" } ?: ""}
+${DetectionContextLines.forPrompt(detection)}
 $enrichedSection
 $privilegeSection
 Provide your analysis following these steps."""

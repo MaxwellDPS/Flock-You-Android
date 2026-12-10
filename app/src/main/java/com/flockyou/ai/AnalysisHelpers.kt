@@ -267,6 +267,7 @@ ${sanitize(detection.manufacturer).takeIf { it.isNotEmpty() }?.let { "Manufactur
 ${sanitize(detection.deviceName).takeIf { it.isNotEmpty() }?.let { "Device Name: $it" } ?: ""}
 ${sanitize(detection.ssid).takeIf { it.isNotEmpty() }?.let { "Network SSID: $it" } ?: ""}
 ${sanitize(detection.matchedPatterns).takeIf { it.isNotEmpty() }?.let { "Matched Patterns: $it" } ?: ""}
+${DetectionContextLines.forPrompt(detection)}
 $contextSection
 
 Provide your analysis with specific recommendations for this detection.

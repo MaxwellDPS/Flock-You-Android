@@ -43,7 +43,7 @@ internal val detectionPatternsTrackerSpecifications = mapOf(
         models = listOf(
             TrackerModel("SmartTag", "390ft", "89dB", false, "CR2032", "~300 days", "39x39x9.9mm", "13g"),
             TrackerModel("SmartTag+", "390ft + UWB", "89dB", true, "CR2032", "~165 days", "39x39x9.9mm", "13g"),
-            TrackerModel("SmartTag2", "390ft", "Medium", false, "CR2032", "~500 days", "45x45x9mm", "14.5g")
+            TrackerModel("SmartTag2", "390ft + UWB", "Medium", true, "CR2032", "~500 days", "45x45x9mm", "14.5g")
         ),
         antiStalkingFeatures = AntiStalkingFeatures(true, "Samsung Galaxy with SmartThings", true, 8..24, true, false, "Samsung provides to law enforcement with warrant"),
         confirmationMethods = listOf("Galaxy: 'Unknown Tag Detected' auto-alerts", "Use SmartThings app to scan", "Non-Galaxy: 'SmartThings Find' app", "Press button to ring", "SmartTag+ AR finder on Galaxy"),

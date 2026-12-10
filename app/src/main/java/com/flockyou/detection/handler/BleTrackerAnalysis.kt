@@ -569,9 +569,10 @@ internal fun BleDetectionHandler.buildTrackerLlmContext(
         spec.models.firstOrNull()?.let { model ->
             capabilities.add("Range: ${model.range}")
             capabilities.add("Sound: ${model.soundLevel}")
-            if (model.hasUwb) capabilities.add("UWB precision finding capable")
             capabilities.add("Battery: ${model.batteryType} (~${model.batteryLife})")
         }
+        // UWB across all models of the type, plus what Android cannot do with it (UwbCapability)
+        capabilities.addAll(com.flockyou.detection.uwb.UwbCapability.contextLines(deviceType))
         capabilities.add("Network: ${spec.networkType.name.replace("_", " ")}")
         capabilities.add("Stalking risk: ${spec.stalkingRisk.description}")
     }
@@ -651,7 +652,7 @@ internal fun BleDetectionHandler.buildEnhancedLegalContext(
                 - SmartTags are legal for personal property tracking
                 - Unauthorized tracking of individuals is illegal
                 - Samsung Galaxy phones can detect unknown SmartTags
-                - SmartTag+ has UWB for precision finding
+                - SmartTag+ and SmartTag2 have UWB for precision finding by their owner
                 - Samsung can provide owner info to law enforcement with warrant
 
                 Anti-stalking features (Galaxy phones only):

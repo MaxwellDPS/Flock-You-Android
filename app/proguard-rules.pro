@@ -51,6 +51,9 @@
 -keep class * extends com.flockyou.service.ScanningService$ScanStatus { *; }
 -keep class * extends com.flockyou.service.ScanningService$SubsystemStatus { *; }
 
+# Drone Remote ID snapshot: serialized with Gson into Detection.rawData
+-keep class com.flockyou.detection.remoteid.RemoteIdSnapshot { *; }
+
 # ============================================================
 # KOTLIN INTRINSICS
 # ============================================================
