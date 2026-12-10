@@ -585,7 +585,10 @@ private fun DashboardContent(
 ) {
     // Score against detectors that are actually running. Detectors the user has switched off
     // (GNSS, RF and ultrasonic are off by default) are not unhealthy.
-    val totalDetectors = if (detectorHealth.isEmpty()) 8 else detectorHealth.values.count { it.isRunning }
+    // With no health data yet (service just bound) there is nothing to score: show a neutral
+    // waiting state instead of assuming a detector count and reporting it as unhealthy.
+    val hasHealthData = detectorHealth.isNotEmpty()
+    val totalDetectors = detectorHealth.values.count { it.isRunning }
     val healthyCount = detectorHealth.values.count { it.isHealthy && it.isRunning }
     val unhealthyCount = detectorHealth.values.count { !it.isHealthy && it.isRunning }
     val errorCount = uiState.recentErrors.size
@@ -614,7 +617,8 @@ private fun DashboardContent(
             SystemHealthScoreCard(
                 healthyCount = healthyCount,
                 totalDetectors = totalDetectors,
-                isScanning = isScanning
+                isScanning = isScanning,
+                hasHealthData = hasHealthData
             )
         }
 
@@ -623,6 +627,7 @@ private fun DashboardContent(
             QuickActionsRow(
                 errorCount = errorCount,
                 unhealthyCount = unhealthyCount,
+                hasHealthData = hasHealthData,
                 onViewErrors = onNavigateToErrors,
                 onViewUnhealthy = onNavigateToUnhealthy
             )
@@ -691,11 +696,14 @@ private fun DashboardContent(
 private fun SystemHealthScoreCard(
     healthyCount: Int,
     totalDetectors: Int,
-    isScanning: Boolean
+    isScanning: Boolean,
+    hasHealthData: Boolean
 ) {
     val healthPercentage = if (totalDetectors > 0) healthyCount.toFloat() / totalDetectors else 0f
+    // Nothing to score yet (no health reports, or every detector switched off): stay neutral.
+    val scoreable = isScanning && hasHealthData && totalDetectors > 0
     val scoreColor = when {
-        !isScanning -> MaterialTheme.colorScheme.outline
+        !scoreable -> MaterialTheme.colorScheme.outline
         healthPercentage >= 0.8f -> Color(0xFF4CAF50)
         healthPercentage >= 0.5f -> Color(0xFFFFC107)
         else -> MaterialTheme.colorScheme.error
@@ -725,13 +733,13 @@ private fun SystemHealthScoreCard(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "$healthyCount",
+                        text = if (hasHealthData) "$healthyCount" else "\u2013",
                         style = MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.Bold,
                         color = scoreColor
                     )
                     Text(
-                        text = "of $totalDetectors",
+                        text = if (hasHealthData) "of $totalDetectors" else "waiting",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -743,6 +751,8 @@ private fun SystemHealthScoreCard(
                 Text(
                     text = when {
                         !isScanning -> "Service Idle"
+                        !hasHealthData -> "Checking Detectors"
+                        totalDetectors == 0 -> "No Detectors Running"
                         healthPercentage >= 1f -> "All Healthy"
                         healthPercentage >= 0.8f -> "Mostly Healthy"
                         healthPercentage >= 0.5f -> "Some Issues"
@@ -754,7 +764,11 @@ private fun SystemHealthScoreCard(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = if (isScanning) "Detectors running" else "Start scan to monitor",
+                    text = when {
+                        !isScanning -> "Start scan to monitor"
+                        !hasHealthData -> "Waiting for detector status"
+                        else -> "Detectors running"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -770,6 +784,7 @@ private fun SystemHealthScoreCard(
 private fun QuickActionsRow(
     errorCount: Int,
     unhealthyCount: Int,
+    hasHealthData: Boolean,
     onViewErrors: () -> Unit,
     onViewUnhealthy: () -> Unit
 ) {
@@ -813,7 +828,7 @@ private fun QuickActionsRow(
             )
         }
 
-        if (errorCount == 0 && unhealthyCount == 0) {
+        if (errorCount == 0 && unhealthyCount == 0 && hasHealthData) {
             AssistChip(
                 onClick = { },
                 label = { Text("All Systems OK") },
@@ -877,6 +892,7 @@ private fun LiveScanActivityCard(
                     color = MaterialTheme.colorScheme.secondary
                 )
             }
+            WifiThrottleStatusSection(scanStats = scanStats)
         }
     }
 }

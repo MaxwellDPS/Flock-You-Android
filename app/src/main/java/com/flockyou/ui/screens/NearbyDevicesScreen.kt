@@ -788,7 +788,30 @@ private fun CellularStatusContent(
     onClearCellularHistory: () -> Unit
 ) {
     val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-    
+    var showClearConfirm by remember { mutableStateOf(false) }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("Clear cellular history?") },
+            text = {
+                Text(
+                    "This removes the seen cell tower list, recorded cellular anomalies and the " +
+                        "cellular timeline. This cannot be undone."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearConfirm = false
+                    onClearCellularHistory()
+                }) { Text("Clear", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -989,97 +1012,6 @@ private fun CellularStatusContent(
                     }
                 }
             }
-            
-            // Info card about what this monitors
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-                    )
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "ℹ️ About Cellular Monitoring",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "This monitors your cellular connection for signs of IMSI catchers " +
-                                "(StingRay, Hailstorm, etc.) which are fake cell towers used for surveillance.\n\n" +
-                                "Anomalies detected:\n" +
-                                "• Encryption downgrade (4G/5G → 2G)\n" +
-                                "• Suspicious network identifiers\n" +
-                                "• Unexpected cell tower changes\n" +
-                                "• Rapid cell switching\n" +
-                                "• Signal strength anomalies",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-            
-            // Anomalies section
-            if (cellularAnomalies.isNotEmpty()) {
-                item {
-                    Text(
-                        text = "⚠️ Detected Anomalies (${cellularAnomalies.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
-                
-                items(
-                    items = cellularAnomalies.take(10),
-                    key = { it.id }
-                ) { anomaly ->
-                    AnomalyCard(anomaly = anomaly, dateFormat = dateFormat)
-                }
-                
-                if (cellularAnomalies.size > 10) {
-                    item {
-                        Text(
-                            text = "+${cellularAnomalies.size - 10} more anomalies",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 8.dp)
-                        )
-                    }
-                }
-            }
-            
-            // Cell tower history section
-            if (seenCellTowers.isNotEmpty()) {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "🗼 Cell Tower History (${seenCellTowers.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        TextButton(onClick = onClearCellularHistory) {
-                            Text("Clear", style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-                
-                items(
-                    items = seenCellTowers,
-                    key = { it.cellId }
-                ) { tower ->
-                    SeenCellTowerCard(tower = tower, dateFormat = dateFormat)
-                }
-            }
         } else if (!isScanning) {
             item {
                 Box(
@@ -1122,6 +1054,100 @@ private fun CellularStatusContent(
                         )
                     }
                 }
+            }
+        }
+
+        // Anomalies and tower history are shown even without a current cell (no SIM,
+        // airplane mode, lost signal, right after restart) so recorded IMSI-catcher
+        // anomalies never become invisible while the tab badge counts them.
+        // Info card about what this monitors
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                )
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "ℹ️ About Cellular Monitoring",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "This monitors your cellular connection for signs of IMSI catchers " +
+                            "(StingRay, Hailstorm, etc.) which are fake cell towers used for surveillance.\n\n" +
+                            "Anomalies detected:\n" +
+                            "• Encryption downgrade (4G/5G → 2G)\n" +
+                            "• Suspicious network identifiers\n" +
+                            "• Unexpected cell tower changes\n" +
+                            "• Rapid cell switching\n" +
+                            "• Signal strength anomalies",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        
+        // Anomalies section
+        if (cellularAnomalies.isNotEmpty()) {
+            item {
+                Text(
+                    text = "⚠️ Detected Anomalies (${cellularAnomalies.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+            
+            items(
+                items = cellularAnomalies.take(10),
+                key = { it.id }
+            ) { anomaly ->
+                AnomalyCard(anomaly = anomaly, dateFormat = dateFormat)
+            }
+            
+            if (cellularAnomalies.size > 10) {
+                item {
+                    Text(
+                        text = "+${cellularAnomalies.size - 10} more anomalies",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+            }
+        }
+        
+        // Cell tower history section
+        if (seenCellTowers.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "🗼 Cell Tower History (${seenCellTowers.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(onClick = { showClearConfirm = true }) {
+                        Text("Clear", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            
+            items(
+                items = seenCellTowers,
+                key = { it.cellId }
+            ) { tower ->
+                SeenCellTowerCard(tower = tower, dateFormat = dateFormat)
             }
         }
     }

@@ -44,6 +44,35 @@ fun CellularTimelineScreen(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("Timeline", "Seen Towers")
+    var showClearConfirm by remember { mutableStateOf(false) }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            icon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
+            title = { Text("Clear cellular history?") },
+            text = {
+                Text(
+                    "This removes the cellular event timeline, recorded cellular anomalies and the " +
+                        "list of seen cell towers. " +
+                        "Towers will have to be learned again before they are trusted. This cannot be undone."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearConfirm = false
+                    onClearHistory()
+                }) {
+                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         // Header with current status
@@ -90,7 +119,7 @@ fun CellularTimelineScreen(
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onClearHistory) {
+                TextButton(onClick = { showClearConfirm = true }) {
                     Icon(
                         Icons.Default.DeleteSweep,
                         contentDescription = "Clear",
