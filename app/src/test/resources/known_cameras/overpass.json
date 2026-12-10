@@ -1,0 +1,38 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API",
+  "osm3s": { "timestamp_osm_base": "2026-01-01T00:00:00Z", "copyright": "ODbL" },
+  "elements": [
+    {
+      "type": "node",
+      "id": 2001,
+      "lat": 44.9778,
+      "lon": -93.2650,
+      "tags": {
+        "man_made": "surveillance",
+        "surveillance": "public",
+        "surveillance:type": "ALPR",
+        "brand": "Flock Safety",
+        "operator": "Minneapolis PD",
+        "direction": "180-270"
+      }
+    },
+    {
+      "type": "node",
+      "id": 2002,
+      "lat": 44.9800,
+      "lon": -93.2700,
+      "tags": { "man_made": "surveillance", "surveillance:type": "camera", "camera:type": "dome" }
+    },
+    {
+      "type": "way",
+      "id": 3001,
+      "center": { "lat": 44.9900, "lon": -93.2500 },
+      "nodes": [1, 2, 3],
+      "tags": { "man_made": "surveillance", "surveillance:type": "ALPR", "manufacturer": "Motorola Solutions" }
+    },
+    { "type": "node", "id": 2003, "lat": 44.9700, "lon": -93.2600 },
+    { "type": "way", "id": 3002, "nodes": [4, 5], "tags": { "surveillance:type": "ALPR" } },
+    { "type": "node", "id": 2004, "lat": 0, "lon": 0, "tags": { "surveillance:type": "ALPR" } }
+  ]
+}
