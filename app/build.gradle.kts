@@ -292,6 +292,7 @@ android {
             manifestPlaceholders["featureAndroidAutoEnabled"] = "$oemFeatureAndroidAutoEnabled"
             // Used only by app/src/oem/AndroidManifest.xml
             manifestPlaceholders["featureDirectBootScanEnabled"] = "$oemFeatureDirectBootScanEnabled"
+            manifestPlaceholders["featureWifiMonitorEnabled"] = "$oemFeatureWifiMonitorEnabled"
             manifestPlaceholders["oemPersistentProcess"] = "$oemPersistentProcess"
 
             // Optional: restrict bundled native ABIs for OEM images, e.g.
