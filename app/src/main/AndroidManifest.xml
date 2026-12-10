@@ -127,6 +127,13 @@
     <uses-permission android:name="android.permission.READ_CELL_BROADCASTS"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- WATCH APPOPS: Device Integrity names the app that is using the microphone or camera
+         (AppOpsManager.startWatchingActive). Without it (sideload) the monitor still reports
+         that a sensor is in use, just not by which app.
+         Protection level: signature|privileged -->
+    <uses-permission android:name="android.permission.WATCH_APPOPS"
+        tools:ignore="ProtectedPermissions" />
+
     <!-- INTERACT_ACROSS_USERS, MANAGE_USERS and PACKAGE_USAGE_STATS were requested here but
          never used by any code path; removed so the privapp allowlist is not wider than
          what the app exercises. -->
@@ -149,6 +156,13 @@
 
     <!-- Android Auto is optional - app works without it -->
     <uses-feature android:name="android.hardware.type.automotive" android:required="false" />
+
+    <!-- Device Integrity monitoring-app audit: scoring every installed app on who installed
+         it, whether it hides its launcher icon and which permissions it was granted needs
+         the full package list (Android 11+ filters it otherwise). Used on the device only;
+         the list is never stored or sent anywhere. See integrity/StalkerwareAuditor.kt. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
 
     <!-- Package visibility for Orbot detection (required Android 11+) -->
     <queries>

@@ -90,7 +90,8 @@ object SystemPermissionHelper {
         "android.permission.SATELLITE_COMMUNICATION",
         "android.permission.READ_PRECISE_PHONE_STATE",
         "android.permission.MODIFY_PHONE_STATE",
-        "android.permission.READ_CELL_BROADCASTS"
+        "android.permission.READ_CELL_BROADCASTS",
+        "android.permission.WATCH_APPOPS"
     )
 
     /**

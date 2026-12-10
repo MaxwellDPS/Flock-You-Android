@@ -793,6 +793,7 @@ class ScanningService : Service() {
         releaseWakeLock()
 
         stopScanning()
+        com.flockyou.integrity.MicCameraMonitor.stop()
         cellularMonitor?.destroy()
         cellularMonitor = null
         satelliteMonitor?.stopMonitoring()
@@ -873,6 +874,9 @@ class ScanningService : Service() {
         // collectors (ServiceSettingsCollectors.kt). They also start the subsystems that are
         // gated on settings: ultrasonic, RF and GNSS.
         startSettingsCollectors()
+
+        // Device Integrity: microphone / camera in-use monitor (follows its own settings toggle)
+        com.flockyou.integrity.MicCameraMonitor.start(this)
 
         // Register screen lock receiver for auto-purge feature (Priority 5)
         try {
@@ -1157,6 +1161,7 @@ class ScanningService : Service() {
         stopRogueWifiMonitoring()
         stopRfSignalAnalysis()
         stopUltrasonicDetection()
+        com.flockyou.integrity.MicCameraMonitor.stop()
         stopGnssMonitoring()
 
         // Stop health check job
