@@ -56,4 +56,18 @@ class ScanningStatusTextTest {
         assertFalse(ScanningStatusText.monitorCapturing(active, ownsRadio = false))
         assertFalse(ScanningStatusText.monitorCapturing(idle, ownsRadio = true))
     }
+
+    @Test
+    fun `active confirm notice leads for as long as the gate is open`() {
+        assertEquals(
+            "Active confirm on: this phone can send a WiFi frame | Detections: 3",
+            ScanningStatusText.build(3, active, active, monitorCapturing = false, activeConfirmOn = true)
+        )
+        assertEquals(
+            "Active confirm on: this phone can send a WiFi frame | Monitor mode on: WiFi connection paused | Detections: 3",
+            ScanningStatusText.build(3, active, active, monitorCapturing = true, activeConfirmOn = true)
+        )
+        // Off by default
+        assertEquals("Detections: 3", ScanningStatusText.build(3, active, active, monitorCapturing = false))
+    }
 }

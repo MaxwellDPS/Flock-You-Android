@@ -89,6 +89,8 @@ class QuickWipeConfirmationActivity : ComponentActivity() {
 
                 // Recorded scan captures (debug feature) hold raw scan data as well
                 com.flockyou.capture.CaptureControlRepository(applicationContext).wipeCaptures()
+                // WiFi presence check: pending request and pacing marks
+                com.flockyou.scanner.probes.ActiveConfirmControlRepository(applicationContext).wipe()
 
                 // Clear ephemeral storage
                 ephemeralRepository.clearAll()

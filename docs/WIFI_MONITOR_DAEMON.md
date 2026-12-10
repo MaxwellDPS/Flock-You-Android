@@ -4,8 +4,9 @@ Flock-You can read raw 802.11 frames when the OS image ships a small sniffer dae
 side lives in `app/src/main/java/com/flockyou/scanner/monitor/`; this file is the contract
 the OS side has to meet. Nothing here is available on sideload or stock system installs.
 
-The app only receives. The daemon also has one transmit command (`ACTION`, below); the app
-does not use it yet, and when it does it will sit behind the active-probe authorization gate.
+Capture only receives. The daemon also has one transmit command (`ACTION`, below). The app
+uses it for one thing, the WiFi presence check, and only behind the active-probe
+authorization gate described there.
 
 The daemon is `vendor/chaos/wifimon` in the ChaOS tree. First target is the Pixel 9 family
 (BCM4390, monitor mode through the stock firmware). Pixel 8 firmware appears to have no
@@ -116,26 +117,91 @@ The receiver (`WifiMonitorShellReceiver`, OEM flavor only) requires the sender t
 get. It writes the `enableWifiMonitorMode` setting and nothing else; scanning must be
 running for capture to start. `--ez enabled false` switches it off again.
 
-## ACTION (transmits; not used by the app yet)
-
-Only when not streaming, and only with WiFi on:
+## ACTION (transmits)
 
 ```
 C: ACTION freq=<MHz> dst=<unicast mac> body=<hex>
 S: OK acked=0|1
 ```
 
-One public action frame (`body[0]` must be `0x04`, at most 1024 bytes) sent off-channel
-through the normal firmware, from the phone's current WiFi address. `acked` says whether the
-addressed device acknowledged it, which any powered WiFi device in range does. No reply
-signal strength is available. Limits enforced by the daemon: one frame per second
-(`ERR ratelimit`), `ERR unavailable` when WiFi is off or capture is running, and
-`ERR internal no tx status` when the driver reports nothing within 1.5 s. Every frame is
-logged by the daemon with the destination cut to its first three octets.
+ACTION rules (enforced by the daemon): body is a public action frame (first byte 0x04, at
+most 1024 bytes) to a unicast address; one frame per second; only when no capture runs and
+Wi-Fi is on; never retried. The frame's source address is the Wi-Fi station interface's
+current address, the same randomized address Android uses on that interface (per network
+when connected). The daemon refuses (`ERR unavailable station address is not randomized`)
+rather than send the factory address. The daemon cannot set a fresh random address per frame
+without taking Wi-Fi down. No transmission on the DFS channels 5260-5720 MHz or on
+2467-2484 MHz (`ERR badarg`), whether or not an access point has been heard there.
+`OK acked=1` means the target ACKed the frame; `acked=0` means it did not, or the firmware
+did not send it.
 
-App rule: nothing may call this without a valid active-probe authorization
-(`ActiveProbeSettings.hasGlobalConsent`, inside the geofence when one is set), and a banner
-must be visible for as long as the feature is switched on.
+Other replies: `ERR ratelimit`, `ERR unavailable` (WiFi off or capture running),
+`ERR internal no tx status` when the driver reports nothing within 1.5 s. No reply signal
+strength is available. Every frame is logged by the daemon with the destination cut to its
+first three octets. Not yet verified on air that the driver keeps the station address as the
+frame's source.
+
+### How the app uses it: the WiFi presence check
+
+One use only: the user opens a stored WiFi detection and taps "Check if this device is
+present (sends one WiFi frame)". The app sends one frame to that device's address and shows
+"acknowledged", "not acknowledged" or "could not send" with the reason. Not device-tested yet.
+
+- **Frame body** (`scanner/monitor/PublicActionFrames.kt`, sources cited there): an
+  unsolicited GAS Initial Response, 13 bytes, always the same:
+  `04 0b 00 3b 00 00 00 6c 02 7f 00 00 00` (public action, GAS initial response, dialog
+  token 0, status 59 "advertisement protocol not supported", no comeback delay, ANQP
+  advertisement protocol element, empty response). It is the answer half of an exchange, so
+  a device with no matching query outstanding has nothing to do with it beyond the
+  MAC-layer acknowledgement. Some stacks return an action frame they do not implement with
+  the category's top bit set; that is the only other thing a receiver may send. No vendor
+  OUI is used.
+- **Who sends**: the scanning service (`service/ActiveConfirmController.kt`), because the
+  daemon serves one client and capture is that client in the same process. The UI process
+  only writes a request (a detection id) into a multi-process DataStore; the service takes
+  the address from its own detection store and the frequency from where it last heard that
+  address.
+- **Gate** (`scanner/probes/ActiveConfirmGate.kt`, evaluated in the service for every
+  request, with settings read fresh, and again after `HELLO` directly before `ACTION`): the
+  build has `OEM_FEATURE_WIFI_MONITOR_ENABLED`; scanning is running; active probes are
+  switched on; the Digital probe category is on; an authorization note with a timestamp
+  exists and has not expired; a per-probe consent list, if one is recorded, names
+  `wifi_presence_check`; with a geofence, a location fix at most 2 minutes old lies inside
+  it (no fix = refused); the daemon said `action=1`.
+- **One frame per tap**: no retry on `acked=0`, on `ERR` or on a lost connection. A request
+  id is taken once, recorded before sending, so a service restart cannot repeat it. Requests
+  older than 30 s are dropped.
+- **Pace**: at most one frame every 5 s, and one device at most once a minute. Both marks
+  are stored (address as a digest) before the frame is requested, so ending the scanning
+  process does not reset them. A clock set backwards keeps the limiter shut.
+- **Destination**: a unicast address of a stored WiFi detection. Group addresses and test
+  data are refused.
+- **Channel**: the one the device was last heard on, and only if that was within the last
+  2 minutes (monotonic clock); otherwise "The device has not been seen in the last 2
+  minutes; its channel is not known". The app refuses the daemon's no-transmit ranges up
+  front (allowed: 2412-2462, 5180-5240, 5745-5825 MHz).
+- **Source address**: as in the ACTION rules above. `ERR unavailable station address is not
+  randomized` is shown as "The phone's WiFi address is not randomized, so nothing was sent".
+- **"Not acknowledged"** is shown as: no acknowledgement was heard; the device may be out of
+  range, asleep or on another channel, or the phone's chip may not have sent the frame; it
+  does not show that the device is absent.
+- **With capture running**: the service stops capture (the daemon then restores WiFi), waits
+  up to 10 s for WiFi to be on, sends, and lets capture resume. The hold on capture has a
+  30 s deadline, so capture comes back even if something goes wrong in between. For the
+  daemon this means: a new client connects about 1 s after the capture client closed and
+  sends `HELLO` then `ACTION`; `ERR busy` or `ERR unavailable` at that point is shown to the
+  user as "could not send" and is not retried.
+- **Capability check**: when the user's settings would allow it and capture is not
+  connected, the service connects, sends `HELLO` only and closes, at most every 10 minutes,
+  to learn `action=`.
+- **Banner**: while the gate is open the scanning notification starts with "Active confirm
+  on: this phone can send a WiFi frame", and the screen with the action shows a banner. Both
+  follow the service's own gate state.
+- **Result**: noted on the detection as one pattern line ("Presence check: acknowledged,
+  ..."). Threat level and score are not changed.
+
+The adb receiver (`com.flockyou.SET_WIFI_MONITOR`) only writes the capture switch; it cannot
+cause a frame.
 
 ## Not available
 
