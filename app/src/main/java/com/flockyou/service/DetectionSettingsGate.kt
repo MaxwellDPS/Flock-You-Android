@@ -85,6 +85,7 @@ object DetectionSettingsGate {
 
     private fun wifiPattern(d: Detection): WifiPattern? {
         if (d.detectionMethod == DetectionMethod.WIFI_SURVEILLANCE_VAN) return WifiPattern.SURVEILLANCE_VAN
+        if (d.detectionMethod in JOINED_NETWORK_METHODS) return WifiPattern.JOINED_NETWORK_MITM
         return when (d.deviceType) {
             DeviceType.POLICE_RADIO, DeviceType.POLICE_VEHICLE, DeviceType.MOTOROLA_POLICE_TECH -> WifiPattern.POLICE_HOTSPOT
             DeviceType.SURVEILLANCE_VAN -> WifiPattern.SURVEILLANCE_VAN
@@ -158,8 +159,16 @@ object DetectionSettingsGate {
         else -> null
     }
 
+    /** Detection methods of the joined-network monitor (JoinedNetworkReport.detectionMethod). */
+    private val JOINED_NETWORK_METHODS = setOf(
+        DetectionMethod.WIFI_NETWORK_MITM, DetectionMethod.WIFI_GATEWAY_CHANGE, DetectionMethod.WIFI_DNS_TAMPERING,
+        DetectionMethod.WIFI_SECURITY_DOWNGRADE, DetectionMethod.WIFI_LINK_STATE_ANOMALY
+    )
+
     fun wifiAnomalyPattern(typeName: String): WifiPattern? = when (typeName) {
         "SURVEILLANCE_VAN" -> WifiPattern.SURVEILLANCE_VAN
+        "NETWORK_MITM", "GATEWAY_CHANGE", "DNS_TAMPERING", "SECURITY_DOWNGRADE", "LINK_STATE_ANOMALY" ->
+            WifiPattern.JOINED_NETWORK_MITM
         else -> null
     }
 

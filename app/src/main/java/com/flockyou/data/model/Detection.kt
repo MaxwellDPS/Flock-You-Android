@@ -126,6 +126,12 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     WIFI_FOLLOWING("Following Network", "Network appearing at multiple locations you visit"),
     WIFI_SURVEILLANCE_VAN("Surveillance Van", "Mobile hotspot matching surveillance patterns"),
     WIFI_KARMA_ATTACK("Karma Attack", "AP responding to all probe requests"),
+    // Joined-network (network-layer) methods, see service/JoinedNetworkMonitor.kt
+    WIFI_NETWORK_MITM("Network Interception", "Several independent changes on the joined network that match traffic interception"),
+    WIFI_GATEWAY_CHANGE("Gateway Change", "Default gateway address or hardware address changed on the joined network"),
+    WIFI_DNS_TAMPERING("DNS Change", "DNS servers or encrypted-DNS state changed on the joined network"),
+    WIFI_SECURITY_DOWNGRADE("WiFi Security Downgrade", "Joined network name reappeared with weaker or no encryption"),
+    WIFI_LINK_STATE_ANOMALY("Connectivity State Anomaly", "Captive portal, validation loss or proxy appeared on an established connection"),
     // RF signal analysis methods
     RF_JAMMER("RF Jammer", "Sudden drop in all wireless signals indicating jamming"),
     RF_DRONE("Drone Detected", "Drone WiFi signal detected nearby"),
