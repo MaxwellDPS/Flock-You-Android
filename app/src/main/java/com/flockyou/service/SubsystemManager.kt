@@ -17,6 +17,7 @@ import com.flockyou.detection.handler.SatelliteDetectionContext
 import com.flockyou.detection.handler.SatelliteDetectionHandler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -1019,14 +1020,18 @@ internal fun ScanningService.startShannonDiagMonitoring() {
 
     // Collect Shannon status updates
     shannonStatusJob = serviceScope.launch {
-        shannonDiagMonitor?.status?.collect { status ->
+        val monitor = shannonDiagMonitor ?: return@launch
+        monitor.status.combine(monitor.statusDetail) { status, detail -> status to detail }.collect { (status, detail) ->
             ScanningServiceState.shannonDiagStatus.value = when (status) {
                 com.flockyou.shannon.ShannonDiagStatus.ACTIVE -> SubsystemStatus.Active
+                com.flockyou.shannon.ShannonDiagStatus.READ_ONLY -> SubsystemStatus.Active
                 com.flockyou.shannon.ShannonDiagStatus.STARTING -> SubsystemStatus.Active
-                com.flockyou.shannon.ShannonDiagStatus.RECONNECTING -> SubsystemStatus.Active
                 com.flockyou.shannon.ShannonDiagStatus.IDLE -> SubsystemStatus.Idle
-                com.flockyou.shannon.ShannonDiagStatus.UNAVAILABLE -> SubsystemStatus.Error(-1, "Unavailable")
-                com.flockyou.shannon.ShannonDiagStatus.ERROR -> SubsystemStatus.Error(-2, "Error")
+                // The monitor keeps retrying in these states; the message says why it is not capturing
+                com.flockyou.shannon.ShannonDiagStatus.RECONNECTING -> SubsystemStatus.Error(-4, detail ?: "Reconnecting")
+                com.flockyou.shannon.ShannonDiagStatus.NO_WRITE_ACCESS -> SubsystemStatus.Error(-3, detail ?: "No write access")
+                com.flockyou.shannon.ShannonDiagStatus.UNAVAILABLE -> SubsystemStatus.Error(-1, detail ?: "Unavailable")
+                com.flockyou.shannon.ShannonDiagStatus.ERROR -> SubsystemStatus.Error(-2, detail ?: "Error")
             }
             broadcastSubsystemStatus()
         }
