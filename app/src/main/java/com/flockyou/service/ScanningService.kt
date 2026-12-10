@@ -53,6 +53,8 @@ internal const val WAKE_LOCK_TAG = "FlockYou:ScanningWakeLock"
  * - ScanningServiceState.kt: Shared state flows (companion object state)
  * - ScanningServiceModels.kt: Data classes (ScanConfig, SeenDevice, ScanStatus, etc.)
  * - ScanningServiceIpc.kt: IPC constants and client-side connection
+ * - ScanningServiceScanLoop.kt: The scan loop coroutine (launchScanLoop)
+ * - ScanningServiceFeatureHooks.kt: Detector creation/teardown and per-feature onCreate/onDestroy hooks
  */
 @AndroidEntryPoint
 class ScanningService : Service() {
@@ -271,7 +273,7 @@ class ScanningService : Service() {
     private var screenLockReceiver: ScreenLockReceiver? = null
 
     // Scan capture recorder / replayer control (debug feature, off unless the user starts it)
-    private var captureController: com.flockyou.capture.ServiceCaptureController? = null
+    internal var captureController: com.flockyou.capture.ServiceCaptureController? = null
 
     // Nuke receiver for graceful shutdown during data wipe
     internal var nukeReceiver: BroadcastReceiver? = null
@@ -295,7 +297,7 @@ class ScanningService : Service() {
     private lateinit var wifiScanController: WifiScanController
 
     // Location (update registration lives in LocationUpdatesController.kt)
-    private lateinit var locationUpdates: LocationUpdatesController
+    internal lateinit var locationUpdates: LocationUpdatesController
     internal var currentLocation: Location? = null
 
     // Vibration
@@ -708,33 +710,8 @@ class ScanningService : Service() {
             getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
         }
 
-        // Initialize Cellular Monitor
-        cellularMonitor = CellularMonitor(applicationContext, detectorCallbackImpl).also {
-            // Set ephemeral mode from current privacy settings (will be updated by settings collector)
-            it.setEphemeralMode(currentPrivacySettings.ephemeralModeEnabled)
-        }
-
-        // Initialize Satellite Monitor with error callback
-        satelliteMonitor = com.flockyou.monitoring.SatelliteMonitor(applicationContext, detectorCallbackImpl)
-
-        // Initialize Rogue WiFi Monitor with error callback
-        rogueWifiMonitor = RogueWifiMonitor(applicationContext, detectorCallbackImpl)
-
-        // Initialize RF Signal Analyzer with error callback
-        rfSignalAnalyzer = RfSignalAnalyzer(applicationContext, detectorCallbackImpl)
-
-        // Initialize Ultrasonic Detector with error callback
-        ultrasonicDetector = UltrasonicDetector(applicationContext, detectorCallbackImpl)
-
-        // Initialize GNSS Satellite Monitor with error callback
-        gnssSatelliteMonitor = com.flockyou.monitoring.GnssSatelliteMonitor(applicationContext, detectorCallbackImpl)
-
-        // Initialize Shannon SDM Diagnostic Monitor (OEM only)
-        if (com.flockyou.config.OemFeatureFlags.SHANNON_DIAG_ENABLED) {
-            shannonDiagMonitor = com.flockyou.shannon.ShannonDiagMonitor(applicationContext) { name, error ->
-                detectorCallbackImpl.onError(name, error, true)
-            }
-        }
+        // Detectors (cellular, satellite, rogue WiFi, RF, ultrasonic, GNSS, Shannon)
+        createDetectors()
 
         // Initialize detector health data so it's available immediately when clients connect
         // This ensures Service Health screen can display data even before scanning starts
@@ -742,13 +719,8 @@ class ScanningService : Service() {
 
         createNotificationChannel()
 
-        // Widget and Quick Settings tiles follow the scanning state from this process
-        com.flockyou.surface.SurfaceUpdater.ensureStarted(applicationContext)
-        com.flockyou.surface.SurfaceUpdater.onDetectionStoreChanged = {
-            broadcastEphemeralDetections(force = true)
-            broadcastDetectionRefresh()
-        }
-        captureController = com.flockyou.capture.ServiceCaptureController(this).also { it.start() }
+        // Surface updater (widget / tiles) and scan capture controller
+        startServiceFeatureHooks()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -814,30 +786,13 @@ class ScanningService : Service() {
 
     override fun onDestroy() {
         Log.d(TAG, "Service destroyed")
-        captureController?.shutdown()
-        captureController = null
+        stopCaptureFeatureHook()
 
         // Release wake lock
         releaseWakeLock()
 
         stopScanning()
-        com.flockyou.integrity.MicCameraMonitor.stop()
-        cellularMonitor?.destroy()
-        cellularMonitor = null
-        satelliteMonitor?.stopMonitoring()
-        satelliteMonitor = null
-        joinedNetworkMonitor?.stop()
-        joinedNetworkMonitor = null
-        rogueWifiMonitor?.destroy()
-        rogueWifiMonitor = null
-        rfSignalAnalyzer?.destroy()
-        rfSignalAnalyzer = null
-        ultrasonicDetector?.destroy()
-        ultrasonicDetector = null
-        gnssSatelliteMonitor?.stopMonitoring()
-        gnssSatelliteMonitor = null
-        shannonDiagMonitor?.destroy()
-        shannonDiagMonitor = null
+        destroyDetectors()
 
         // Cancel watchdog if service is intentionally stopped
         // Only schedule restart if service should still be running
@@ -851,9 +806,7 @@ class ScanningService : Service() {
 
         serviceScope.cancel()
 
-        // Widget / tiles must show "not scanning" even though the collectors are gone
-        com.flockyou.surface.SurfaceUpdater.onDetectionStoreChanged = null
-        com.flockyou.surface.SurfaceUpdater.requestUpdate(applicationContext)
+        releaseSurfaceFeatureHook()
 
         // Clean up IPC handler thread
         ipcHandlerThread.quitSafely()
@@ -1008,168 +961,7 @@ class ScanningService : Service() {
         ServiceRestartReceiver.recordHeartbeat(this)
 
         // Start continuous scanning with burst pattern (25s on, 5s cooldown)
-        scanJob = serviceScope.launch {
-            var scanCycleCount = 0
-            var consecutiveBleErrors = 0
-
-            while (isActive) {
-                val scanConfig = currentSettings.value // Re-read in case settings changed
-
-                // Get battery-adaptive multipliers
-                val (batteryIntervalMultiplier, batteryDurationMultiplier) = getBatteryMultipliers()
-                val batteryMode = currentBatteryMode.value
-
-                // Boost mode reduces intervals by ~40% for faster detection on Android Auto
-                // Battery mode adjusts based on battery level (higher multiplier = longer intervals)
-                // Boost takes priority over battery mode
-                val boostMultiplier = if (isBoostModeActive) 0.6f else 1.0f
-
-                // Combine boost and battery multipliers:
-                // - For duration: boost reduces, battery mode may also reduce (0.5x-1.2x)
-                // - For intervals: boost reduces, battery mode increases (0.7x-2.5x)
-                val effectiveDurationMultiplier = boostMultiplier * batteryDurationMultiplier
-                val effectiveIntervalMultiplier = if (isBoostModeActive) boostMultiplier else batteryIntervalMultiplier
-
-                // Privileged (system/OEM) builds are not subject to the BLE duty-cycle the
-                // burst pattern works around: scan longer with a minimal gap. Only ever
-                // lengthens the scan / shortens the gap, so detection coverage never drops.
-                val continuousBle = scannerModeHelper.privilegeMode.hasContinuousBleScan
-                val baseBleScanDuration = if (continuousBle) {
-                    maxOf(scanConfig.bleScanDuration, scannerModeHelper.getRecommendedBleScanDuration())
-                } else scanConfig.bleScanDuration
-                val baseBleCooldown = if (continuousBle) {
-                    minOf(scanConfig.bleCooldown, scannerModeHelper.getRecommendedBleCooldown())
-                } else scanConfig.bleCooldown
-
-                // Apply multipliers to BLE scan duration
-                val effectiveBleScanDuration = (baseBleScanDuration * effectiveDurationMultiplier).toLong()
-                    .coerceAtLeast(5_000L) // Minimum 5 seconds
-
-                // Apply multipliers to BLE cooldown
-                val effectiveBleCooldown = (baseBleCooldown * effectiveIntervalMultiplier).toLong()
-                    .coerceAtLeast(if (continuousBle) 1_000L else 2_000L)
-
-                if (isBoostModeActive) {
-                    Log.d(TAG, "Boost mode active - using ${effectiveBleScanDuration}ms scan, ${effectiveBleCooldown}ms cooldown")
-                } else if (batteryMode != com.flockyou.data.BatteryAdaptiveMode.BALANCED) {
-                    Log.d(TAG, "Battery mode: ${batteryMode.displayName} (${currentBatteryPercent}%) - " +
-                            "${effectiveBleScanDuration}ms scan, ${effectiveBleCooldown}ms cooldown")
-                }
-
-                // Refresh wake lock to prevent timeout
-                acquireWakeLock()
-
-                try {
-                    // === HEARTBEAT ===
-                    // Send heartbeat every cycle to prove we're alive
-                    ServiceRestartReceiver.recordHeartbeat(this@ScanningService)
-
-                    // === BLE BURST SCAN ===
-                    if (scanConfig.enableBle) {
-                        try {
-                            try {
-                                startBleScan(scanConfig.aggressiveBleMode)
-                                delay(effectiveBleScanDuration)
-                            } finally {
-                                // Also on cancellation/error: never leave a scan running
-                                stopBleScan()
-                            }
-                            consecutiveBleErrors = 0 // Reset on success
-
-                            // Thermal cooldown period
-                            Log.d(TAG, "BLE cooldown: ${effectiveBleCooldown}ms")
-                            delay(effectiveBleCooldown)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            consecutiveBleErrors++
-                            Log.e(TAG, "BLE scan error (consecutive: $consecutiveBleErrors)", e)
-                            logError("BLE", -1, "Scan error: ${e.message}", recoverable = true)
-
-                            if (consecutiveBleErrors >= 3) {
-                                Log.w(TAG, "Too many BLE errors, pausing BLE for this cycle")
-                                bleStatus.value = SubsystemStatus.Error(-1, "Paused due to errors")
-                                delay(effectiveBleCooldown * 2) // Extended cooldown
-                            } else {
-                                // Always pace the loop: an immediate failure must not spin
-                                delay(effectiveBleCooldown)
-                            }
-                        }
-                    } else {
-                        // BLE disabled: nothing above suspends, so pace the cycle on the
-                        // configured WiFi scan interval instead of spinning flat out.
-                        val wifiInterval = (scanConfig.wifiScanInterval * effectiveIntervalMultiplier).toLong()
-                            .coerceAtLeast(5_000L)
-                        delay(wifiInterval)
-                    }
-
-                    // WiFi scans are requested by wifiScanController on its own loop.
-
-                    // Keep the location update request registered (no-op when it already is)
-                    try {
-                        locationUpdates.ensureStarted()
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Location update error", e)
-                    }
-
-                    // Mark old detections as inactive
-                    try {
-                        val inactiveThreshold = System.currentTimeMillis() - scanConfig.inactiveTimeout
-                        if (isDatabaseAvailable.value) {
-                            repository.markOldInactive(inactiveThreshold)
-                        }
-                        ephemeralRepository.markOldInactive(inactiveThreshold)
-                        // Retention period also applies to in-memory detections (ServiceDataPurge.kt)
-                        enforceEphemeralRetention()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Error marking old detections inactive", e)
-                    }
-
-                    // Clean up old seen devices
-                    if (scanConfig.trackSeenDevices) {
-                        try {
-                            cleanupSeenDevices(scanConfig.seenDeviceTimeout)
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Error cleaning up seen devices", e)
-                        }
-                    }
-
-                    // Update notification with status
-                    try {
-                        val statusText = buildStatusText()
-                        updateNotification(statusText)
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Error updating notification", e)
-                    }
-
-                    // Broadcast all data to IPC clients every scan cycle
-                    try {
-                        broadcastAllDataToClients()
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Error broadcasting to IPC clients", e)
-                    }
-
-                    scanCycleCount++
-
-                    // Every 10 cycles, re-schedule the watchdog to ensure it stays active
-                    if (scanCycleCount % 10 == 0) {
-                        ServiceRestartReceiver.scheduleWatchdog(this@ScanningService)
-                        Log.d(TAG, "Completed $scanCycleCount scan cycles")
-                    }
-
-                } catch (e: CancellationException) {
-                    // Never swallow cancellation - stopScanning() relies on it to end the loop
-                    throw e
-                } catch (e: Exception) {
-                    Log.e(TAG, "Scanning error", e)
-                    logError("Scanner", -1, "Scan cycle error: ${e.message}", recoverable = true)
-                    // Don't let any error kill the loop - just continue to next cycle
-                    delay(1000) // Brief pause before retrying
-                }
-            }
-        }
+        scanJob = launchScanLoop() // ScanningServiceScanLoop.kt
     }
 
     @Synchronized
@@ -1253,7 +1045,7 @@ class ScanningService : Service() {
     // Per-result processing (processBleScanResult): ScanningServiceScanResults.kt
 
     @SuppressLint("MissingPermission")
-    private fun startBleScan(aggressiveMode: Boolean = true): Unit = synchronized(bleScanLock) {
+    internal fun startBleScan(aggressiveMode: Boolean = true): Unit = synchronized(bleScanLock) {
         // stopScanning() clears isScanning before stopping BLE under this lock, so a start
         // racing with it either runs first (and is stopped) or sees the flag and bails out.
         if (!isScanning.value) return
@@ -1309,7 +1101,7 @@ class ScanningService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun stopBleScan(): Unit = synchronized(bleScanLock) {
+    internal fun stopBleScan(): Unit = synchronized(bleScanLock) {
         if (!isBleScanningActive) return
 
         try {
