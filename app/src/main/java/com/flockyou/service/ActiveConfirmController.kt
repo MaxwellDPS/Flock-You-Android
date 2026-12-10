@@ -86,9 +86,15 @@ internal class ActiveConfirmController(private val service: ScanningService) {
     private var lastReport: Triple<Boolean, String?, Boolean>? = null
     private var lastReportAtMs = 0L
 
+    private val limiter = ActiveConfirmRateLimiter()
+    /** The stored limits have been read into [limiter]; until then nothing is sent. */
+    private var pacingLoaded = false
+
     private val engine = ActiveConfirmEngine(
         client = client,
-        limiter = ActiveConfirmRateLimiter(),
+        limiter = limiter,
+        // Called on the IO thread that is doing the daemon visit, just before ACTION
+        persistPacing = { pacing -> kotlinx.coroutines.runBlocking { control.savePacing(pacing) } },
         gate = { daemon -> decide(settings, daemon) },
         holdCapture = { service.holdWifiMonitorCaptureForAction() },
         releaseCapture = { service.releaseWifiMonitorCaptureAfterAction() },
@@ -222,14 +228,20 @@ internal class ActiveConfirmController(private val service: ScanningService) {
             if (age !in -REQUEST_MAX_AGE_MS..REQUEST_MAX_AGE_MS) {
                 ActiveConfirmResult(ActiveConfirmOutcome.COULD_NOT_SEND, "The request was too old; nothing was sent")
             } else {
+                // Limits from before a restart of this process; a failed read sends nothing
+                if (!pacingLoaded) {
+                    limiter.restore(control.loadPacing())
+                    pacingLoaded = true
+                }
                 // The settings as they are on disk now, not as last collected
                 settings = settingsRepository.settings.first()
                 // The notice is up to date before anything can be sent
                 evaluateGate()
                 val detection = request.detectionId?.let { findDetection(it) }
                 val outcome = engine.run(resolveTarget(detection))
-                if (outcome.frameRequested && detection != null) {
-                    logUse(detection, outcome)
+                if (outcome.frameRequested && detection != null) logUse(detection, outcome)
+                // Only an answer about the frame is noted on the row, not a refusal
+                if (outcome.outcome != ActiveConfirmOutcome.COULD_NOT_SEND && detection != null) {
                     recordOnDetection(detection.id, outcome)
                 }
                 outcome
@@ -258,9 +270,11 @@ internal class ActiveConfirmController(private val service: ScanningService) {
         if (DetectionUpsertPolicy.isTestMode(detection)) return none("Test data has no real device to check")
         val mac = UnicastMac.parse(detection.macAddress)
             ?: return none("This detection has no single-device WiFi address")
-        val frequency = WifiChannelMemory.frequencyOf(mac.text)
-            ?: return none("The device's channel is not known: it has not been seen since scanning started")
-        return ActiveConfirmTargetResolution.Found(ActiveConfirmTarget(mac, frequency))
+        val sighting = WifiChannelMemory.lastSighting(mac.text)
+            ?: return none(ActiveConfirmEngine.NOT_RECENTLY_SEEN)
+        val age = WifiChannelMemory.monotonicMs() - sighting.atMonotonicMs
+        // The engine refuses a sighting older than ActiveConfirmEngine.MAX_SIGHTING_AGE_MS
+        return ActiveConfirmTargetResolution.Found(ActiveConfirmTarget(mac, sighting.frequencyMhz, age))
     }
 
     /** The chip has to be back with the WiFi framework before the daemon will send. */
@@ -298,7 +312,7 @@ internal class ActiveConfirmController(private val service: ScanningService) {
     private suspend fun recordOnDetection(detectionId: String, result: ActiveConfirmResult) {
         val word = when (result.outcome) {
             ActiveConfirmOutcome.ACKNOWLEDGED -> "acknowledged"
-            ActiveConfirmOutcome.NOT_ACKNOWLEDGED -> "not acknowledged"
+            ActiveConfirmOutcome.NOT_ACKNOWLEDGED -> "no acknowledgement heard"
             ActiveConfirmOutcome.COULD_NOT_SEND -> "no result"
         }
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())

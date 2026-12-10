@@ -619,7 +619,7 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 ## Key Constraints
 
 - **File size invariant**: No file should exceed ~1,500 lines. Most should be under 800. When a file grows beyond this, split it along responsibility boundaries using extension functions to maintain access to parent class state. See the Architecture section for split file conventions.
-- **Privacy invariant**: Never add code that sends data off-device. No telemetry, no cloud APIs, no analytics.
+- **Privacy invariant**: Never add code that sends data off-device. No telemetry, no cloud APIs, no analytics. The WiFi presence check is the single deliberate exception in which the phone emits a frame: owner-approved, gated, one fixed frame with no detection data in it. It is not a precedent for any other transmission.
 - **Privilege awareness**: Code must handle all three privilege modes (sideload/system/OEM). Use `ScannerFactory` and `PrivilegeMode` for capability branching.
 - **ProGuard rules** (`app/proguard-rules.pro`): Uses conservative `keepnames` for entire app package. Add keep rules for any new classes involved in serialization, reflection, or IPC.
 - **Database migrations**: Room DB is SQLCipher-encrypted. Schema changes require proper migration handling.

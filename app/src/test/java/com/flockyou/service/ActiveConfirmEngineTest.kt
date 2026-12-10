@@ -9,6 +9,7 @@ import com.flockyou.scanner.probes.ActiveConfirmGate
 import com.flockyou.scanner.probes.ActiveConfirmGate.Decision
 import com.flockyou.scanner.probes.ActiveConfirmGate.Refusal
 import com.flockyou.scanner.probes.ActiveConfirmOutcome
+import com.flockyou.scanner.probes.ActiveConfirmPacing
 import com.flockyou.scanner.probes.ActiveConfirmRateLimiter
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -22,7 +23,7 @@ import org.junit.Test
 class ActiveConfirmEngineTest {
 
     private val mac = UnicastMac.parse("aa:bb:cc:00:00:01")!!
-    private val found = ActiveConfirmTargetResolution.Found(ActiveConfirmTarget(mac, 2437))
+    private val found = ActiveConfirmTargetResolution.Found(ActiveConfirmTarget(mac, 2437, lastHeardAgeMs = 5_000))
 
     /** Stands in for the daemon connection: counts what would have been transmitted. */
     private class FakeClient(
@@ -62,6 +63,8 @@ class ActiveConfirmEngineTest {
         var holds = 0
         var releases = 0
         var gateCalls = 0
+        var failPersist = false
+        var stored: ActiveConfirmPacing? = null
         val events = mutableListOf<String>()
 
         val engine = ActiveConfirmEngine(
@@ -79,6 +82,11 @@ class ActiveConfirmEngineTest {
             holdCapture = { holds++; events += "hold"; capturing },
             releaseCapture = { releases++; events += "release" },
             awaitWifi = { events += "wifi"; wifiOn },
+            persistPacing = { pacing ->
+                if (failPersist) throw java.io.IOException("disk full")
+                events += "persist"
+                stored = pacing
+            },
             now = { nowMs }
         )
 
@@ -156,10 +164,14 @@ class ActiveConfirmEngineTest {
     @Test
     fun `channels the daemon does not tune are refused`() {
         val h = Harness()
-        for (mhz in listOf(0, 2484, 5975, 900)) {
-            val result = h.run(ActiveConfirmTargetResolution.Found(ActiveConfirmTarget(mac, mhz)))
+        // Unknown, 2467-2484 MHz, the DFS channels 5260-5720 MHz, 6 GHz
+        for (mhz in listOf(0, 900, 2467, 2472, 2484, 5260, 5500, 5720, 5975)) {
+            val result = h.run(ActiveConfirmTargetResolution.Found(ActiveConfirmTarget(mac, mhz, lastHeardAgeMs = 5_000)))
             assertEquals(ActiveConfirmOutcome.COULD_NOT_SEND, result.outcome)
+            assertEquals("This device is on a channel where the phone does not transmit", result.detail)
+            assertFalse(result.frameRequested)
         }
+        assertEquals(0, h.holds)
         assertEquals(0, h.client.connections)
     }
 
@@ -168,6 +180,12 @@ class ActiveConfirmEngineTest {
         val h = Harness(client = FakeClient(reply = { MonitorActionResult.Sent(acked = false) }))
         val result = h.run(found)
         assertEquals(ActiveConfirmOutcome.NOT_ACKNOWLEDGED, result.outcome)
+        // Says what was (not) heard, and that it is not proof of absence
+        val detail = result.detail!!.lowercase()
+        assertTrue("no acknowledgement was heard" in detail)
+        assertTrue("out of range" in detail && "asleep" in detail && "another channel" in detail)
+        assertTrue("chip may not have sent" in detail)
+        assertTrue("does not show that the device is absent" in detail)
         assertEquals(1, h.client.framesRequested)
         assertEquals(1, h.client.connections)
     }
@@ -206,7 +224,7 @@ class ActiveConfirmEngineTest {
     fun `a second device has to wait for the overall interval`() {
         val h = Harness()
         h.run(found)
-        val other = ActiveConfirmTargetResolution.Found(ActiveConfirmTarget(UnicastMac.parse("aa:bb:cc:00:00:02")!!, 2412))
+        val other = ActiveConfirmTargetResolution.Found(ActiveConfirmTarget(UnicastMac.parse("aa:bb:cc:00:00:02")!!, 2412, lastHeardAgeMs = 5_000))
         h.nowMs += 1_000
         assertFalse(h.run(other).frameRequested)
         h.nowMs += 4_000
@@ -218,7 +236,7 @@ class ActiveConfirmEngineTest {
     fun `capture is stopped first and always released`() {
         val h = Harness(capturing = true)
         h.run(found)
-        assertEquals(listOf("hold", "wifi", "release"), h.events)
+        assertEquals(listOf("hold", "wifi", "persist", "release"), h.events)
     }
 
     @Test
@@ -261,22 +279,117 @@ class ActiveConfirmEngineTest {
     @Test
     fun `channel memory keeps the last frequency per address`() {
         WifiChannelMemory.clear()
-        WifiChannelMemory.note("AA:BB:CC:00:00:01", 2412)
-        WifiChannelMemory.note("aa:bb:cc:00:00:01", 5180)
+        WifiChannelMemory.note("AA:BB:CC:00:00:01", 2412, nowMonotonicMs = 1_000)
+        WifiChannelMemory.note("aa:bb:cc:00:00:01", 5180, nowMonotonicMs = 9_000)
         WifiChannelMemory.note(null, 2412)
         WifiChannelMemory.note("aa:bb:cc:00:00:02", 0)
-        assertEquals(5180, WifiChannelMemory.frequencyOf("AA:BB:CC:00:00:01"))
-        assertEquals(null, WifiChannelMemory.frequencyOf("aa:bb:cc:00:00:02"))
+        // The newest sighting, with its time
+        assertEquals(WifiSighting(5180, 9_000), WifiChannelMemory.lastSighting("AA:BB:CC:00:00:01"))
+        assertEquals(null, WifiChannelMemory.lastSighting("aa:bb:cc:00:00:02"))
         WifiChannelMemory.clear()
     }
 
     @Test
-    fun `supported channels are 2_4 GHz 1 to 13 and 5 GHz 36 to 165`() {
-        assertTrue(ActiveConfirmEngine.isSupportedFrequency(2412))
-        assertTrue(ActiveConfirmEngine.isSupportedFrequency(2472))
-        assertTrue(ActiveConfirmEngine.isSupportedFrequency(5180))
-        assertTrue(ActiveConfirmEngine.isSupportedFrequency(5825))
-        assertFalse(ActiveConfirmEngine.isSupportedFrequency(2484))
-        assertFalse(ActiveConfirmEngine.isSupportedFrequency(5955))
+    fun `the phone transmits only on 2412 to 2462, 5180 to 5240 and 5745 to 5825 MHz`() {
+        for (mhz in listOf(2412, 2437, 2462, 5180, 5240, 5745, 5825)) {
+            assertTrue("$mhz", ActiveConfirmEngine.isSupportedFrequency(mhz))
+        }
+        // 2467-2484 MHz and everything in 5250-5730 MHz, like the daemon; no 6 GHz
+        for (mhz in listOf(2407, 2467, 2472, 2484, 5250, 5260, 5320, 5500, 5720, 5730, 5845, 5955)) {
+            assertFalse("$mhz", ActiveConfirmEngine.isSupportedFrequency(mhz))
+        }
+    }
+
+    // ---- how recently the device was heard ----
+
+    private fun heard(ageMs: Long, mhz: Int = 2437) =
+        ActiveConfirmTargetResolution.Found(ActiveConfirmTarget(mac, mhz, lastHeardAgeMs = ageMs))
+
+    @Test
+    fun `a device heard within two minutes is checked on that channel`() {
+        val h = Harness()
+        assertTrue(h.run(heard(0)).frameRequested)
+        h.nowMs += 120_000
+        assertTrue(h.run(heard(ActiveConfirmEngine.MAX_SIGHTING_AGE_MS, mhz = 5180)).frameRequested)
+        assertEquals(5180, h.client.lastFrequency)
+    }
+
+    @Test
+    fun `a device not heard for two minutes is not transmitted to`() {
+        val h = Harness(capturing = true)
+        for (age in listOf(ActiveConfirmEngine.MAX_SIGHTING_AGE_MS + 1, 3_600_000L, -1L)) {
+            val result = h.run(heard(age))
+            assertEquals(ActiveConfirmOutcome.COULD_NOT_SEND, result.outcome)
+            assertEquals("The device has not been seen in the last 2 minutes; its channel is not known", result.detail)
+            assertFalse(result.frameRequested)
+        }
+        assertEquals(0, h.client.connections)
+        assertEquals(0, h.holds)
+    }
+
+    // ---- limits that survive the process ----
+
+    @Test
+    fun `the send time is stored before the frame is requested, without the address`() {
+        val h = Harness()
+        h.run(found)
+        val stored = h.stored!!
+        assertEquals(h.nowMs, stored.lastSentAtMs)
+        assertEquals(listOf(ActiveConfirmRateLimiter.targetKey(mac.text) to h.nowMs), stored.targets)
+        assertFalse(stored.targets.single().first.contains(":"))
+        assertFalse(mac.text.replace(":", "") in stored.targets.single().first)
+    }
+
+    @Test
+    fun `nothing is requested when the send time cannot be stored`() {
+        val h = Harness()
+        h.failPersist = true
+        val result = h.run(found)
+        assertEquals(ActiveConfirmOutcome.COULD_NOT_SEND, result.outcome)
+        assertFalse(result.frameRequested)
+        assertEquals(0, h.client.framesRequested)
+        assertEquals(1, h.releases)
+    }
+
+    @Test
+    fun `a new process starts with the stored limits`() {
+        val first = Harness()
+        first.run(found)
+        val stored = first.stored!!
+
+        // Same wall clock, fresh limiter as after a kill of the scanning process
+        fun freshEngine(client: FakeClient, now: Long): ActiveConfirmEngine {
+            val limiter = ActiveConfirmRateLimiter().also { it.restore(stored) }
+            return ActiveConfirmEngine(
+                client = client, limiter = limiter, gate = { Decision.Open },
+                holdCapture = { false }, releaseCapture = {}, awaitWifi = { true }, now = { now }
+            )
+        }
+        val other = ActiveConfirmTargetResolution.Found(
+            ActiveConfirmTarget(UnicastMac.parse("aa:bb:cc:00:00:02")!!, 2412, lastHeardAgeMs = 1_000)
+        )
+        val client = FakeClient()
+        // 2 s later: the overall 5 s still holds for another device
+        assertFalse(runBlocking { freshEngine(client, first.nowMs + 2_000).run(other) }.frameRequested)
+        // 10 s later: another device may be asked, the same one not for a minute
+        assertFalse(runBlocking { freshEngine(client, first.nowMs + 10_000).run(found) }.frameRequested)
+        assertTrue(runBlocking { freshEngine(client, first.nowMs + 10_000).run(other) }.frameRequested)
+        assertTrue(runBlocking { freshEngine(client, first.nowMs + 60_000).run(found) }.frameRequested)
+        // Clock set back to before the stored send: stays shut for every device
+        assertFalse(runBlocking { freshEngine(client, first.nowMs - 3_600_000).run(other) }.frameRequested)
+        assertFalse(runBlocking { freshEngine(client, first.nowMs - 3_600_000).run(found) }.frameRequested)
+        assertEquals(2, client.framesRequested)
+    }
+
+    @Test
+    fun `a factory address refusal from the daemon has its own message`() {
+        val reply = MonitorActionResult.Refused("unavailable", "station address is not randomized", requested = true)
+        val h = Harness(client = FakeClient(reply = { reply }))
+        val result = h.run(found)
+        assertEquals(ActiveConfirmOutcome.COULD_NOT_SEND, result.outcome)
+        assertEquals("The phone's WiFi address is not randomized, so nothing was sent", result.detail)
+        assertEquals(1, h.client.framesRequested)
+        // The plain "unavailable" keeps its own text
+        assertTrue("WiFi off or capture running" in ActiveConfirmEngine.refusalText("unavailable", ""))
     }
 }

@@ -44,7 +44,8 @@ class UnicastMac private constructor(val text: String) {
  * return it with the top bit of the category set, as the standard asks for unrecognised
  * action frames (Linux `net/mac80211/rx.c`, `ieee80211_rx_h_action_return`, citing
  * IEEE Std 802.11-2012 9.24.4). The frame is visible to anyone capturing on the channel and
- * carries the phone's current WiFi address.
+ * carries the station interface's current (randomized) address; the daemon refuses to send
+ * from the factory address (`docs/WIFI_MONITOR_DAEMON.md`, "ACTION rules").
  *
  * Sources for every number and for the layout (not written from memory):
  * - category and public action codes: Linux `include/linux/ieee80211.h`,

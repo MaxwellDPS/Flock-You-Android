@@ -32,6 +32,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionProtocol
+import com.flockyou.scanner.probes.ACTIVE_CONFIRM_NOT_ACKNOWLEDGED_MEANING
 import com.flockyou.scanner.probes.ActiveConfirmOutcome
 import com.flockyou.scanner.probes.ProbeCatalog
 import com.flockyou.ui.screens.ActiveConfirmUiState
@@ -181,10 +182,9 @@ fun ActiveConfirmSection(
                 Text(
                     text = when (state.outcome) {
                         ActiveConfirmOutcome.ACKNOWLEDGED ->
-                            "The device answered: it is powered and in range right now."
+                            "The device acknowledged the frame: it is powered and in range right now."
                         ActiveConfirmOutcome.NOT_ACKNOWLEDGED ->
-                            "No answer. The device is off, out of range, on another channel or asleep. " +
-                                "This is not proof that it is gone."
+                            state.detail ?: ACTIVE_CONFIRM_NOT_ACKNOWLEDGED_MEANING
                         ActiveConfirmOutcome.COULD_NOT_SEND -> state.detail ?: "The frame could not be sent."
                     },
                     style = MaterialTheme.typography.bodySmall,

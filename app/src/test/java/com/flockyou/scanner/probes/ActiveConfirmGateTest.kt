@@ -157,6 +157,10 @@ class ActiveConfirmGateTest {
         assertTrue(probe.requiresConsent)
         val warning = probe.consentWarning.orEmpty().lowercase()
         assertTrue("transmits" in warning && "not yours" in warning && "unlawful" in warning)
+        // What the daemon does, and what is not verified; no claim beyond that
+        assertTrue("current randomized wifi address" in warning && "not the factory address" in warning)
+        assertTrue("anyone listening on the channel can capture it" in warning)
+        assertTrue("has not been verified on a device" in warning)
         assertTrue(probe in ProbeCatalog.ACTIVE_PROBES && probe in ProbeCatalog.PROBES_REQUIRING_CONSENT)
         // Ids stay unique
         assertEquals(ProbeCatalog.ALL_PROBES.size, ProbeCatalog.ALL_PROBES.map { it.id }.toSet().size)
@@ -202,5 +206,54 @@ class ActiveConfirmGateTest {
         assertTrue(!status.isOpenNow(1_000_000 + ActiveConfirmStatus.STALE_AFTER_MS + 1))
         assertTrue(!status.couldOpenNow(1_000_000 + ActiveConfirmStatus.STALE_AFTER_MS + 1))
         assertTrue(!ActiveConfirmStatus().isOpenNow(1_000_000))
+    }
+
+    // ---- stored pacing ----
+
+    @Test
+    fun `restored limits hold and never loosen what is already known`() {
+        val limiter = ActiveConfirmRateLimiter()
+        limiter.record("aa", 100_000)
+        // An older stored state does not move the marks back
+        limiter.restore(ActiveConfirmPacing(lastSentAtMs = 50_000, targets = listOf("aa" to 50_000, "bb" to 90_000)))
+        assertEquals(60_000L, limiter.waitMs("aa", 100_000))
+        assertEquals(50_000L, limiter.waitMs("bb", 100_000))
+        assertEquals(5_000L, limiter.waitMs("cc", 100_000))
+        // A newer one does
+        limiter.restore(ActiveConfirmPacing(lastSentAtMs = 200_000, targets = listOf("aa" to 200_000)))
+        assertEquals(60_000L, limiter.waitMs("aa", 200_000))
+    }
+
+    @Test
+    fun `stored marks dated after the current time keep the limiter shut`() {
+        val limiter = ActiveConfirmRateLimiter()
+        limiter.restore(ActiveConfirmPacing(lastSentAtMs = 1_000_000, targets = listOf("aa" to 1_000_000)))
+        assertTrue(limiter.waitMs("aa", 10) > ActiveConfirmRateLimiter.PER_TARGET_COOLDOWN_MS)
+        assertTrue(limiter.waitMs("bb", 10) >= ActiveConfirmRateLimiter.MIN_INTERVAL_MS)
+        assertEquals(0L, limiter.waitMs("bb", 1_005_000))
+    }
+
+    @Test
+    fun `the snapshot is bounded and drops finished cooldowns`() {
+        val limiter = ActiveConfirmRateLimiter()
+        for (i in 0 until 40) limiter.record("%02x".format(i), 1_000_000L + i * 5_000L)
+        val snapshot = limiter.snapshot()
+        assertTrue(snapshot.targets.size <= ActiveConfirmRateLimiter.MAX_TARGETS)
+        assertEquals(1_000_000L + 39 * 5_000L, snapshot.lastSentAtMs)
+        // Only devices still inside their minute
+        assertTrue(snapshot.targets.all { snapshot.lastSentAtMs!! - it.second < ActiveConfirmRateLimiter.PER_TARGET_COOLDOWN_MS })
+    }
+
+    @Test
+    fun `stored targets round trip and garbage is skipped`() {
+        val key = ActiveConfirmRateLimiter.targetKey("AA:BB:CC:00:00:01")
+        assertEquals(key, ActiveConfirmRateLimiter.targetKey(" aa:bb:cc:00:00:01 "))
+        assertEquals(16, key.length)
+        val targets = listOf(key to 123L, "00ff" to 456L)
+        assertEquals(targets, decodeTargets(encodeTargets(targets)))
+        assertEquals(listOf("ab" to 5L), decodeTargets("ab=5;;zz=1;cd;ef=x;=7"))
+        assertEquals(emptyList<Pair<String, Long>>(), decodeTargets(null))
+        // An address is never written, even if handed in by mistake
+        assertEquals("", encodeTargets(listOf("aa:bb:cc:00:00:01" to 1L)))
     }
 }

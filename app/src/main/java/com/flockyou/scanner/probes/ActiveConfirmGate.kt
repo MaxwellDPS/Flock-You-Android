@@ -86,20 +86,45 @@ object ActiveConfirmGate {
 }
 
 /**
+ * What the limiter remembers, in the form it is stored: wall-clock ms of the last frame
+ * and of the last frame per target. Targets are named by [ActiveConfirmRateLimiter.targetKey]
+ * (a digest), never by their address.
+ */
+data class ActiveConfirmPacing(
+    val lastSentAtMs: Long? = null,
+    val targets: List<Pair<String, Long>> = emptyList()
+)
+
+/**
  * App-side limits on the presence check, stricter than the daemon's one frame per second:
  * at most one frame every [minIntervalMs] overall, and one device is not asked again for
  * [perTargetCooldownMs]. A slot is taken when a frame is requested, whatever the outcome,
- * so an error is never a reason for a quick second frame. Not thread safe: the controller
- * handles one request at a time.
+ * so an error is never a reason for a quick second frame.
+ *
+ * The state is stored ([snapshot] / [restore], `ActiveConfirmControlRepository`), so ending
+ * the scanning process does not reset the limits. Times are wall clock because they have to
+ * survive a restart; a clock set backwards fails closed: the limiter stays shut until the
+ * clock has passed the recorded time again (the request ids behave the same way).
+ *
+ * Not thread safe: the controller handles one request at a time.
  */
 class ActiveConfirmRateLimiter(
     private val minIntervalMs: Long = MIN_INTERVAL_MS,
     private val perTargetCooldownMs: Long = PER_TARGET_COOLDOWN_MS,
-    private val maxTargets: Int = 256
+    private val maxTargets: Int = MAX_TARGETS
 ) {
     companion object {
         const val MIN_INTERVAL_MS = 5_000L
         const val PER_TARGET_COOLDOWN_MS = 60_000L
+        /** More than can be inside their cooldown at once (60 s / 5 s = 12). */
+        const val MAX_TARGETS = 16
+
+        /** Stable name of a target for the stored state: a digest of the address, not the address. */
+        fun targetKey(address: String): String {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(address.trim().lowercase().toByteArray(Charsets.US_ASCII))
+            return digest.take(8).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        }
     }
 
     private var lastSentAt: Long? = null
@@ -118,6 +143,24 @@ class ActiveConfirmRateLimiter(
         lastSentAt = nowMs
         lastByTarget.remove(target)
         lastByTarget[target] = nowMs
+        prune(nowMs)
+    }
+
+    fun snapshot(): ActiveConfirmPacing = ActiveConfirmPacing(lastSentAt, lastByTarget.map { it.key to it.value })
+
+    /** Takes over stored state. Never loosens: a later time already held in memory is kept. */
+    fun restore(pacing: ActiveConfirmPacing) {
+        pacing.lastSentAtMs?.let { stored -> lastSentAt = maxOf(stored, lastSentAt ?: Long.MIN_VALUE) }
+        for ((target, at) in pacing.targets.sortedBy { it.second }) {
+            val held = lastByTarget.remove(target)
+            lastByTarget[target] = maxOf(at, held ?: Long.MIN_VALUE)
+        }
+        while (lastByTarget.size > maxTargets) lastByTarget.remove(lastByTarget.keys.first())
+    }
+
+    /** Entries whose cooldown is over are forgotten; ones dated in the future are kept (fail closed). */
+    private fun prune(nowMs: Long) {
+        lastByTarget.entries.removeAll { nowMs - it.value >= perTargetCooldownMs }
         while (lastByTarget.size > maxTargets) lastByTarget.remove(lastByTarget.keys.first())
     }
 }

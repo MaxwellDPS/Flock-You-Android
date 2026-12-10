@@ -119,20 +119,27 @@ running for capture to start. `--ez enabled false` switches it off again.
 
 ## ACTION (transmits)
 
-Only when not streaming, and only with WiFi on:
-
 ```
 C: ACTION freq=<MHz> dst=<unicast mac> body=<hex>
 S: OK acked=0|1
 ```
 
-One public action frame (`body[0]` must be `0x04`, at most 1024 bytes) sent off-channel
-through the normal firmware, from the phone's current WiFi address. `acked` says whether the
-addressed device acknowledged it, which any powered WiFi device in range does. No reply
-signal strength is available. Limits enforced by the daemon: one frame per second
-(`ERR ratelimit`), `ERR unavailable` when WiFi is off or capture is running, and
-`ERR internal no tx status` when the driver reports nothing within 1.5 s. Every frame is
-logged by the daemon with the destination cut to its first three octets.
+ACTION rules (enforced by the daemon): body is a public action frame (first byte 0x04, at
+most 1024 bytes) to a unicast address; one frame per second; only when no capture runs and
+Wi-Fi is on; never retried. The frame's source address is the Wi-Fi station interface's
+current address, the same randomized address Android uses on that interface (per network
+when connected). The daemon refuses (`ERR unavailable station address is not randomized`)
+rather than send the factory address. The daemon cannot set a fresh random address per frame
+without taking Wi-Fi down. No transmission on the DFS channels 5260-5720 MHz or on
+2467-2484 MHz (`ERR badarg`), whether or not an access point has been heard there.
+`OK acked=1` means the target ACKed the frame; `acked=0` means it did not, or the firmware
+did not send it.
+
+Other replies: `ERR ratelimit`, `ERR unavailable` (WiFi off or capture running),
+`ERR internal no tx status` when the driver reports nothing within 1.5 s. No reply signal
+strength is available. Every frame is logged by the daemon with the destination cut to its
+first three octets. Not yet verified on air that the driver keeps the station address as the
+frame's source.
 
 ### How the app uses it: the WiFi presence check
 
@@ -164,9 +171,20 @@ present (sends one WiFi frame)". The app sends one frame to that device's addres
 - **One frame per tap**: no retry on `acked=0`, on `ERR` or on a lost connection. A request
   id is taken once, recorded before sending, so a service restart cannot repeat it. Requests
   older than 30 s are dropped.
-- **Pace**: at most one frame every 5 s, and one device at most once a minute.
-- **Destination**: a unicast address of a stored WiFi detection. Group addresses, test data
-  and channels outside 2.4 GHz 1-13 / 5 GHz 36-165 are refused.
+- **Pace**: at most one frame every 5 s, and one device at most once a minute. Both marks
+  are stored (address as a digest) before the frame is requested, so ending the scanning
+  process does not reset them. A clock set backwards keeps the limiter shut.
+- **Destination**: a unicast address of a stored WiFi detection. Group addresses and test
+  data are refused.
+- **Channel**: the one the device was last heard on, and only if that was within the last
+  2 minutes (monotonic clock); otherwise "The device has not been seen in the last 2
+  minutes; its channel is not known". The app refuses the daemon's no-transmit ranges up
+  front (allowed: 2412-2462, 5180-5240, 5745-5825 MHz).
+- **Source address**: as in the ACTION rules above. `ERR unavailable station address is not
+  randomized` is shown as "The phone's WiFi address is not randomized, so nothing was sent".
+- **"Not acknowledged"** is shown as: no acknowledgement was heard; the device may be out of
+  range, asleep or on another channel, or the phone's chip may not have sent the frame; it
+  does not show that the device is absent.
 - **With capture running**: the service stops capture (the daemon then restores WiFi), waits
   up to 10 s for WiFi to be on, sends, and lets capture resume. The hold on capture has a
   30 s deadline, so capture comes back even if something goes wrong in between. For the

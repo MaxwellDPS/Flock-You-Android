@@ -424,8 +424,10 @@ object ProbeCatalog {
         mechanism = "Send one WiFi frame to the device's address and see whether it acknowledges it",
         requiresConsent = true,
         consentWarning = "WARNING: This transmits a WiFi frame from this phone to a device that is not yours. " +
-            "The frame carries this phone's WiFi address, can be seen by anyone monitoring the channel, " +
-            "and sending it without the owner's authorization may be unlawful. Use only for authorized testing."
+            "The frame carries this phone's current randomized WiFi address (the one it uses on the " +
+            "connected network), not the factory address, and anyone listening on the channel can capture it. " +
+            "Whether the chip really sends that address has not been verified on a device yet. " +
+            "Sending it without the owner's authorization may be unlawful. Use only for authorized testing."
     )
 
     // ========================================================================

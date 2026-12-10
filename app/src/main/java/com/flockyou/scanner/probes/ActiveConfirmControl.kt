@@ -9,6 +9,7 @@ import com.flockyou.data.multiProcessPreferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -24,6 +25,14 @@ data class ActiveConfirmRequest(
 )
 
 enum class ActiveConfirmOutcome { ACKNOWLEDGED, NOT_ACKNOWLEDGED, COULD_NOT_SEND }
+
+/**
+ * What "not acknowledged" means, shown with that result everywhere. It is a statement about
+ * what the phone heard, not about where the device is.
+ */
+const val ACTIVE_CONFIRM_NOT_ACKNOWLEDGED_MEANING =
+    "No acknowledgement was heard. The device may be out of range, asleep or on another channel, " +
+        "or this phone's WiFi chip may not have sent the frame. This does not show that the device is absent."
 
 /** What the scanning service reports (written only by the `:scanning` process). */
 data class ActiveConfirmStatus(
@@ -69,9 +78,11 @@ data class ActiveConfirmStatus(
  * Writing a request sends nothing by itself: the service evaluates `ActiveConfirmGate`
  * for every request and takes the destination from its own detection store.
  *
- * Nothing about a device stays here: the request (a detection id) is removed when the
- * service takes it, and the result carries only the request id. So the wipe paths have
- * nothing to clear in this file.
+ * What stays here about devices: the request (a detection id) is removed when the service
+ * takes it and the result carries only the request id. The pacing state keeps, for at most
+ * [ActiveConfirmRateLimiter.MAX_TARGETS] recently checked devices, a digest of the address
+ * and the time, so the limits survive a restart of the scanning process; entries are dropped
+ * when their minute is over. The wipe paths clear the whole file ([wipe]).
  */
 @Singleton
 class ActiveConfirmControlRepository @Inject constructor(
@@ -90,6 +101,10 @@ class ActiveConfirmControlRepository @Inject constructor(
         val ST_RESULT_ID = longPreferencesKey("st_result_id")
         val ST_RESULT_OUTCOME = stringPreferencesKey("st_result_outcome")
         val ST_RESULT_DETAIL = stringPreferencesKey("st_result_detail")
+
+        val PACE_LAST_SENT_AT = longPreferencesKey("pace_last_sent_at")
+        /** "key=ms;key=ms" */
+        val PACE_TARGETS = stringPreferencesKey("pace_targets")
     }
 
     val request: Flow<ActiveConfirmRequest> = context.activeConfirmDataStore.data.map { prefs ->
@@ -152,6 +167,26 @@ class ActiveConfirmControlRepository @Inject constructor(
         return claimed
     }
 
+    /** Stored limiter state. Unreadable entries are skipped; a failed read throws (the caller sends nothing). */
+    suspend fun loadPacing(): ActiveConfirmPacing {
+        val prefs = context.activeConfirmDataStore.data.first()
+        return ActiveConfirmPacing(prefs[Keys.PACE_LAST_SENT_AT], decodeTargets(prefs[Keys.PACE_TARGETS]))
+    }
+
+    /** Written before the frame is requested, so a process that dies right after still left the mark. */
+    suspend fun savePacing(pacing: ActiveConfirmPacing) {
+        context.activeConfirmDataStore.edit { prefs ->
+            if (pacing.lastSentAtMs == null) prefs.remove(Keys.PACE_LAST_SENT_AT)
+            else prefs[Keys.PACE_LAST_SENT_AT] = pacing.lastSentAtMs
+            prefs[Keys.PACE_TARGETS] = encodeTargets(pacing.targets)
+        }
+    }
+
+    /** Data wipe (nuke, quick wipe): nothing of this feature is left on disk. */
+    suspend fun wipe() {
+        context.activeConfirmDataStore.edit { it.clear() }
+    }
+
     suspend fun reportResult(id: Long, outcome: ActiveConfirmOutcome, detail: String?) {
         context.activeConfirmDataStore.edit { prefs ->
             prefs[Keys.ST_BUSY_ID] = 0L
@@ -188,3 +223,19 @@ class ActiveConfirmControlRepository @Inject constructor(
         }
     }
 }
+
+private val TARGET_KEY = Regex("^[0-9a-f]{1,64}$")
+
+internal fun encodeTargets(targets: List<Pair<String, Long>>): String =
+    targets.filter { TARGET_KEY.matches(it.first) }
+        .takeLast(ActiveConfirmRateLimiter.MAX_TARGETS)
+        .joinToString(";") { "${it.first}=${it.second}" }
+
+internal fun decodeTargets(raw: String?): List<Pair<String, Long>> =
+    raw.orEmpty().split(';').mapNotNull { entry ->
+        val eq = entry.indexOf('=')
+        if (eq <= 0) return@mapNotNull null
+        val key = entry.substring(0, eq)
+        val at = entry.substring(eq + 1).toLongOrNull() ?: return@mapNotNull null
+        if (TARGET_KEY.matches(key)) key to at else null
+    }.takeLast(ActiveConfirmRateLimiter.MAX_TARGETS)
