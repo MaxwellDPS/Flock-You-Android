@@ -36,12 +36,15 @@ fun SecuritySettingsScreen(
     var showRemovePinDialog by remember { mutableStateOf(false) }
 
     val biometricManager = remember { BiometricManager.from(context) }
-    val canUseBiometric = remember {
+    // Re-check on every resume: the user may enroll (or remove) a fingerprint in system
+    // settings and come back to this screen without it being recreated.
+    val resumeTick by rememberResumeTick()
+    val canUseBiometric = remember(resumeTick) {
         biometricManager.canAuthenticate(
             BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK
         ) == BiometricManager.BIOMETRIC_SUCCESS
     }
-    val biometricStatus = remember {
+    val biometricStatus = remember(resumeTick) {
         when (biometricManager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK)) {
             BiometricManager.BIOMETRIC_SUCCESS -> "Available"
             BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> "No hardware"

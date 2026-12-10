@@ -52,6 +52,8 @@ fun DetectionActionBar(
     isSafeEnabled: Boolean = true,
     isThreatEnabled: Boolean = true,
     modifier: Modifier = Modifier,
+    // Delete from history (the caller confirms first); null hides it
+    onDelete: (() -> Unit)? = null,
     // "This is mine" / "Not mine". Defaults to what the hosting screen provides; null hides it.
     ownDeviceAction: OwnDeviceAction? = LocalOwnDeviceAction.current
 ) {
@@ -240,6 +242,28 @@ fun DetectionActionBar(
                             onExport()
                         }
                     )
+
+                    if (onDelete != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Delete,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text("Delete detection", color = MaterialTheme.colorScheme.error)
+                                }
+                            },
+                            onClick = {
+                                performHaptic()
+                                showOverflowMenu = false
+                                onDelete()
+                            }
+                        )
+                    }
                 }
             }
         }

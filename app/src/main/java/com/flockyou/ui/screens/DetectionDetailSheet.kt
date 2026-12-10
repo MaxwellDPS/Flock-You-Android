@@ -26,7 +26,6 @@ import com.flockyou.data.model.*
 import com.flockyou.detection.ThreatScoring
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.ui.components.*
-import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.MapTileIndex
@@ -63,6 +62,31 @@ fun DetectionDetailSheet(
     // never leaves another detection's text in the editor.
     var showNoteDialog by remember(detection.id) { mutableStateOf(false) }
     var noteText by remember(detection.id, detection.userNote) { mutableStateOf(detection.userNote ?: "") }
+
+    var showDeleteDialog by remember(detection.id) { mutableStateOf(false) }
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            icon = { Icon(Icons.Default.Delete, contentDescription = null) },
+            title = { Text("Delete detection?") },
+            text = { Text("This removes the detection and its notes from your history. This cannot be undone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                        onDelete()
+                    }
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     // Note Dialog
     if (showNoteDialog) {
@@ -472,15 +496,6 @@ fun DetectionDetailSheet(
             // Location Section with Embedded Map
             if (detection.latitude != null && detection.longitude != null) {
                 item {
-                    val context = LocalContext.current
-
-                    // Initialize osmdroid config
-                    LaunchedEffect(Unit) {
-                        Configuration.getInstance().apply {
-                            userAgentValue = context.packageName
-                        }
-                    }
-
                     CollapsibleSection(
                         title = "Location",
                         icon = Icons.Default.LocationOn,
@@ -496,9 +511,11 @@ fun DetectionDetailSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
+                            // Embedded OSM Map: only in builds with the map feature. Tiles go
+                            // through PrivateMapGate (one-time notice, Tor setting, fail closed).
+                            if (com.flockyou.config.OemFeatureFlags.MAP_ENABLED) {
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            // Embedded OSM Map
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -510,12 +527,12 @@ fun DetectionDetailSheet(
 
                                 // Keyed on the detection so the map and marker are rebuilt when the
                                 // sheet switches to a related detection.
-                                key(detection.id, lat, lon) {
+                                PrivateMapGate(modifier = Modifier.fillMaxSize()) { client ->
+                                key(detection.id, lat, lon, client) {
                                 AndroidView(
                                     modifier = Modifier.fillMaxSize(),
                                     factory = { ctx ->
-                                        MapView(ctx).apply {
-                                            setTileSource(DETAIL_SHEET_TILE_SOURCE)
+                                        createPrivateMapView(ctx, client, DETAIL_SHEET_TILE_SOURCE).apply {
                                             setMultiTouchControls(true)
                                             controller.setZoom(16.0)
                                             controller.setCenter(GeoPoint(lat, lon))
@@ -533,6 +550,7 @@ fun DetectionDetailSheet(
                                     onRelease = { map -> map.onDetach() }
                                 )
                                 }
+                                }
 
                                 // OSM Attribution overlay
                                 Surface(
@@ -549,6 +567,7 @@ fun DetectionDetailSheet(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                            }
                             }
                         }
                     }
@@ -1190,6 +1209,7 @@ fun DetectionDetailSheet(
             onNavigate = onNavigate,
             onAddNote = { showNoteDialog = true },
             onExport = onExport,
+            onDelete = { showDeleteDialog = true },
             isSafeEnabled = detection.fpCategory != "USER_MARKED_FP",
             isThreatEnabled = !detection.confirmedThreat
         )

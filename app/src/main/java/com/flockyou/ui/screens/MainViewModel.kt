@@ -207,8 +207,15 @@ class MainViewModel @Inject constructor(
     /** Match keys of devices the user marked as their own (see MainViewModelOwnDevices.kt). */
     val ownDeviceKeys: StateFlow<Set<String>> = ownDeviceRepository.ownDevices
         .map { com.flockyou.data.repository.OwnDeviceMatcher.keySet(it) }
-        // Database locked / wiped: treat as "no own devices" rather than failing the screen
-        .catch { emit(emptySet()) }
+        // Database locked / wiped: show "no own devices" for now and keep retrying, so one
+        // transient error does not empty the list for the rest of the session
+        .retryWhen { cause, attempt ->
+            if (cause is kotlinx.coroutines.CancellationException) return@retryWhen false
+            Log.w("MainViewModel", "Own-device list failed (attempt $attempt): ${cause.message}")
+            emit(emptySet())
+            delay(minOf(30_000L, 1_000L shl attempt.coerceAtMost(5).toInt()))
+            true
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     internal val _uiState = MutableStateFlow(MainUiState())
@@ -294,6 +301,8 @@ class MainViewModel @Inject constructor(
 
     internal val _flipperInstallProgress = MutableStateFlow<String?>(null)
     val flipperInstallProgress: StateFlow<String?> = _flipperInstallProgress.asStateFlow()
+    // Tracked install job (incl. its progress-clear timer); see installFapToFlipper()
+    internal var flipperInstallJob: kotlinx.coroutines.Job? = null
 
     // Flipper Sub-GHz scan status from FlipperScannerManager
     val flipperSubGhzScanStatus = flipperScannerManager.subGhzScanStatus
@@ -331,6 +340,57 @@ class MainViewModel @Inject constructor(
     // memory and reach the UI over IPC, not through Room.
     @Volatile
     internal var ephemeralModeActive: Boolean = false
+
+    // One-off messages for the main screen's snackbar (e.g. an edit that could not be applied)
+    private val _userMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val userMessages: SharedFlow<String> = _userMessages.asSharedFlow()
+
+    // Where user edits go: Room normally, the scanning service's in-memory list in ephemeral mode
+    internal val detectionStore = DetectionStoreRouter(
+        isEphemeral = {
+            try {
+                privacySettingsRepository.settings.first().ephemeralModeEnabled
+            } catch (e: Exception) {
+                ephemeralModeActive
+            }
+        },
+        room = object : DetectionStore {
+            override suspend fun get(id: String) = repository.getDetectionById(id)
+            override suspend fun update(detection: Detection): Boolean {
+                repository.updateDetection(detection)
+                return true
+            }
+            override suspend fun delete(detection: Detection): Boolean {
+                repository.deleteDetection(detection)
+                return true
+            }
+        },
+        ephemeral = object : DetectionStore {
+            override suspend fun get(id: String) =
+                serviceConnection.ephemeralDetections.value.firstOrNull { it.id == id }
+            // The IPC calls update the local copy only when the message was actually sent
+            override suspend fun update(detection: Detection): Boolean {
+                serviceConnection.updateEphemeralDetection(detection)
+                return serviceConnection.ephemeralDetections.value.any { it == detection }
+            }
+            override suspend fun delete(detection: Detection): Boolean {
+                serviceConnection.deleteEphemeralDetection(detection.id)
+                return serviceConnection.ephemeralDetections.value.none { it.id == detection.id }
+            }
+        }
+    )
+
+    /** Apply an edit to the right store; tell the user if it did not stick. */
+    private suspend fun storeUpdate(detection: Detection): Boolean {
+        val ok = try {
+            detectionStore.update(detection)
+        } catch (e: Exception) {
+            Log.e("MainViewModel", "Failed to update detection ${detection.id}", e)
+            false
+        }
+        if (!ok) _userMessages.tryEmit("Could not save the change. Please try again.")
+        return ok
+    }
 
     // Track detection IDs that have been prioritized for enrichment
     internal val _prioritizedEnrichmentIds = MutableStateFlow<Set<String>>(emptySet())
@@ -739,6 +799,9 @@ class MainViewModel @Inject constructor(
             }
         }
 
+        // Flipper onboarding bookkeeping + one-time auto-connect (MainViewModelFlipper.kt)
+        initFlipperIntegration()
+
         // Request the current state after all collectors are set up
         // This ensures state updates will be properly received
         serviceConnection.requestState()
@@ -796,7 +859,7 @@ class MainViewModel @Inject constructor(
 
     fun getVisibleCorrelatedThreats(): List<com.flockyou.ai.correlation.CorrelatedThreat> {
         val state = _uiState.value
-        return state.correlatedThreats.filter { it.id !in state.dismissedCorrelationIds }
+        return state.correlatedThreats.filter { it.id !in state.dismissedCorrelationIds }.distinctBy { it.id }
     }
 
     // --- View mode ---
@@ -844,7 +907,7 @@ class MainViewModel @Inject constructor(
                     fpReason = "Manually reviewed and dismissed by user",
                     analyzedAt = System.currentTimeMillis()
                 )
-                repository.updateDetection(updated)
+                if (!storeUpdate(updated)) return@launch
             }
             _uiState.update { it.copy(selectionMode = false, selectedDetectionIds = emptySet()) }
         }
@@ -857,12 +920,13 @@ class MainViewModel @Inject constructor(
             }
             detections.forEach { detection ->
                 val updated = liveRow(detection).copy(
+                    confirmedThreat = false,
                     fpScore = 0.9f,
                     fpCategory = "USER_MARKED_FP",
                     fpReason = "Manually marked as false positive by user",
                     analyzedAt = System.currentTimeMillis()
                 )
-                repository.updateDetection(updated)
+                if (!storeUpdate(updated)) return@launch
             }
             _uiState.update { it.copy(selectionMode = false, selectedDetectionIds = emptySet()) }
         }
@@ -1030,7 +1094,13 @@ class MainViewModel @Inject constructor(
 
     fun deleteDetection(detection: Detection) {
         viewModelScope.launch {
-            repository.deleteDetection(detection)
+            val ok = try {
+                detectionStore.delete(detection)
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed to delete detection ${detection.id}", e)
+                false
+            }
+            if (!ok) _userMessages.tryEmit("Could not delete the detection. Please try again.")
         }
     }
 
@@ -1041,7 +1111,7 @@ class MainViewModel @Inject constructor(
      */
     private suspend fun liveRow(detection: Detection): Detection =
         try {
-            repository.getDetectionById(detection.id) ?: detection
+            detectionStore.get(detection.id) ?: detection
         } catch (e: Exception) {
             detection
         }
@@ -1059,7 +1129,7 @@ class MainViewModel @Inject constructor(
                 fpReason = "Manually reviewed and dismissed by user",
                 analyzedAt = System.currentTimeMillis()
             )
-            repository.updateDetection(updatedDetection)
+            storeUpdate(updatedDetection)
         }
     }
 
@@ -1070,12 +1140,13 @@ class MainViewModel @Inject constructor(
     fun markAsFalsePositive(detection: Detection) {
         viewModelScope.launch {
             val updatedDetection = liveRow(detection).copy(
+                confirmedThreat = false, // A false positive is not a confirmed threat
                 fpScore = 0.9f, // High FP score - user confirmed false positive
                 fpCategory = "USER_MARKED_FP",
                 fpReason = "Manually marked as false positive by user",
                 analyzedAt = System.currentTimeMillis()
             )
-            repository.updateDetection(updatedDetection)
+            storeUpdate(updatedDetection)
         }
     }
 
@@ -1103,7 +1174,7 @@ class MainViewModel @Inject constructor(
                         analyzedAt = detection.analyzedAt
                     )
                 }
-                repository.updateDetection(updatedDetection)
+                storeUpdate(updatedDetection)
             }
         }
     }
@@ -1121,7 +1192,7 @@ class MainViewModel @Inject constructor(
                 fpReason = "Manually confirmed as threat by user",
                 analyzedAt = System.currentTimeMillis()
             )
-            repository.updateDetection(updatedDetection)
+            storeUpdate(updatedDetection)
         }
     }
 
@@ -1135,7 +1206,7 @@ class MainViewModel @Inject constructor(
             val updatedDetection = liveRow(detection).copy(
                 userNote = note?.takeIf { it.isNotBlank() }
             )
-            repository.updateDetection(updatedDetection)
+            storeUpdate(updatedDetection)
         }
     }
 

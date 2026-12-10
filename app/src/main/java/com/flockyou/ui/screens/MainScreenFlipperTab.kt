@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -112,8 +113,10 @@ fun FlipperTabContent(
     onCapabilitiesCardExpandedChange: (Boolean) -> Unit = {},
     onAdvancedCardExpandedChange: (Boolean) -> Unit = {}
 ) {
-    // Show setup wizard for first-time users
-    if (showSetupWizard && !onboardingSettings.hasCompletedSetupWizard && connectionState == FlipperConnectionState.DISCONNECTED) {
+    // Setup wizard: opened automatically on a first-time user's first visit (the
+    // ViewModel checks hasCompletedSetupWizard / hasEverConnected), or explicitly
+    // via "Setup Guide" / "Learn more", which must work even after "Don't show again".
+    if (showSetupWizard && connectionState == FlipperConnectionState.DISCONNECTED) {
         FlipperSetupWizard(
             onComplete = onCompleteSetupWizard,
             onDismiss = onDismissSetupWizard,
@@ -121,6 +124,11 @@ fun FlipperTabContent(
             modifier = modifier
         )
         return
+    }
+
+    var showTroubleshooting by remember { mutableStateOf(false) }
+    if (showTroubleshooting) {
+        FlipperTroubleshootingDialog(onDismiss = { showTroubleshooting = false })
     }
 
     // Device picker bottom sheet
@@ -172,7 +180,9 @@ fun FlipperTabContent(
                 // Scan Scheduler Status Card
                 item(key = "flipper_scheduler") {
                     FlipperScanSchedulerCard(
-                        scanSchedulerStatus = scanSchedulerStatus
+                        scanSchedulerStatus = scanSchedulerStatus,
+                        onTogglePause = onTogglePause,
+                        onTriggerManualScan = onTriggerManualScan
                     )
                 }
 
@@ -279,7 +289,10 @@ fun FlipperTabContent(
                         onConnect = onConnect,
                         onShowSetupWizard = onShowSetupWizard,
                         onLearnMore = onLearnMore,
-                        onTroubleshooting = onTroubleshooting
+                        onTroubleshooting = {
+                            showTroubleshooting = true
+                            onTroubleshooting()
+                        }
                     )
                 }
             }
@@ -926,9 +939,11 @@ private fun ScanLoopChipWithControls(
     onScanNow: () -> Unit
 ) {
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    // A 1 s tick is enough for the "Xs ago" / cooldown labels; a faster tick
+    // recomposes every visible chip several times per second for no visible change.
     LaunchedEffect(Unit) {
         while (true) {
-            delay(100)
+            delay(1_000)
             now = System.currentTimeMillis()
         }
     }
@@ -2393,16 +2408,32 @@ private fun FlipperDevicePickerBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    // Keep rows in first-seen order (the scanner re-sorts by RSSI on every
+    // advertisement, which moved rows under the user's finger).
+    // Plain (non-snapshot) holder: only read/written inside the remember below.
+    val firstSeenOrder = remember { mutableListOf<String>() }
+    val orderedDevices = remember(discoveredDevices) {
+        val merged = com.flockyou.ui.components.mergeFirstSeenOrder(
+            firstSeenOrder.toList(),
+            discoveredDevices.map { it.address }
+        )
+        firstSeenOrder.clear()
+        firstSeenOrder.addAll(merged)
+        val byAddress = discoveredDevices.associateBy { it.address }
+        merged.mapNotNull { byAddress[it] }
+    }
+    val distinctRecentDevices = remember(recentDevices) { recentDevices.distinctBy { it.address } }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
+        // Lazy + scrollable so every row is reachable however many devices are found.
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(16.dp)
         ) {
-            // Header
+          item(key = "header") { Column(Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2422,17 +2453,20 @@ private fun FlipperDevicePickerBottomSheet(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+          } }
 
             // Recent Devices Section
-            if (recentDevices.isNotEmpty()) {
+            if (distinctRecentDevices.isNotEmpty()) {
+              item(key = "recent_header") { Column(Modifier.fillMaxWidth()) {
                 Text(
                     text = "RECENT DEVICES",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(8.dp))
+              } }
 
-                recentDevices.forEach { device ->
+                items(distinctRecentDevices, key = { "recent_${it.address}" }) { device ->
                     RecentDeviceItem(
                         device = device,
                         onSelect = { onSelectRecent(device) },
@@ -2440,12 +2474,15 @@ private fun FlipperDevicePickerBottomSheet(
                     )
                 }
 
+              item(key = "recent_divider") { Column(Modifier.fillMaxWidth()) {
                 Spacer(modifier = Modifier.height(16.dp))
                 Divider()
                 Spacer(modifier = Modifier.height(16.dp))
+              } }
             }
 
             // Bluetooth Scan Section
+          item(key = "nearby_header") { Column(Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2481,9 +2518,11 @@ private fun FlipperDevicePickerBottomSheet(
             }
 
             Spacer(modifier = Modifier.height(8.dp))
+          } }
 
             // Discovered devices list
-            if (discoveredDevices.isEmpty()) {
+            if (orderedDevices.isEmpty()) {
+              item(key = "nearby_empty") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2512,8 +2551,9 @@ private fun FlipperDevicePickerBottomSheet(
                         }
                     }
                 }
+              }
             } else {
-                discoveredDevices.forEach { device ->
+                items(orderedDevices, key = { "found_${it.address}" }) { device ->
                     DiscoveredDeviceItem(
                         device = device,
                         onSelect = { onSelectDiscovered(device) }
@@ -2521,6 +2561,7 @@ private fun FlipperDevicePickerBottomSheet(
                 }
             }
 
+          item(key = "other_options") { Column(Modifier.fillMaxWidth()) {
             Spacer(modifier = Modifier.height(16.dp))
 
             // USB connection option
@@ -2565,6 +2606,7 @@ private fun FlipperDevicePickerBottomSheet(
             }
 
             Spacer(modifier = Modifier.height(32.dp))
+          } }
         }
     }
 }

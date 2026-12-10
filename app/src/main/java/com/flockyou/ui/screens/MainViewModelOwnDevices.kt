@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.flockyou.data.model.Detection
 import com.flockyou.data.repository.OwnDeviceMatcher
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -34,9 +35,30 @@ fun MainViewModel.markAsOwnDevice(detection: Detection) {
     }
 }
 
+/**
+ * Groups of own-device rows that [detection] matches. One "This is mine" tap stores several
+ * rows (e.g. a BLE device's MAC and its stable id) under one groupId; when the MAC has rotated
+ * since, only the stable-id row matches the current detection, so the whole group is removed.
+ */
+internal fun ownDeviceGroupsMatching(
+    detection: Detection,
+    devices: List<com.flockyou.data.repository.OwnDevice>
+): Set<String> {
+    val keys = OwnDeviceMatcher.keysFor(detection)
+        .mapTo(HashSet()) { (type, value) -> OwnDeviceMatcher.key(type, value) }
+    return devices
+        .filter { OwnDeviceMatcher.key(it.matchType, it.matchValue) in keys }
+        .mapTo(LinkedHashSet()) { it.groupId }
+}
+
 fun MainViewModel.unmarkOwnDevice(detection: Detection) {
     viewModelScope.launch {
         try {
+            val all = ownDeviceRepository.ownDevices.first()
+            ownDeviceGroupsMatching(detection, all).forEach { groupId ->
+                all.firstOrNull { it.groupId == groupId }?.let { ownDeviceRepository.remove(it) }
+            }
+            // Rows the lookup above did not see (written meanwhile) are still removed by key
             ownDeviceRepository.unmark(detection)
         } catch (e: CancellationException) {
             throw e

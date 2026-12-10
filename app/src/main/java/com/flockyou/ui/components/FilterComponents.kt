@@ -275,7 +275,8 @@ fun SignalStrengthFilterSection(
         SignalStrength.EXCELLENT,
         SignalStrength.GOOD,
         SignalStrength.MEDIUM,
-        SignalStrength.WEAK
+        SignalStrength.WEAK,
+        SignalStrength.VERY_WEAK
     )
 
     FlowRow(

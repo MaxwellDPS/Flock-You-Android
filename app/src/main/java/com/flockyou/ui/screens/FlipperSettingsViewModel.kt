@@ -17,6 +17,7 @@ import com.flockyou.scanner.flipper.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,6 +60,22 @@ class FlipperSettingsViewModel @Inject constructor(
 
     private val _showDevicePicker = MutableStateFlow(false)
     val showDevicePicker: StateFlow<Boolean> = _showDevicePicker.asStateFlow()
+
+    // Auto-stop timer of the current BLE scan; cancelled when the scan stops or restarts
+    private var bleScanTimeoutJob: Job? = null
+
+    /** Runtime permissions a BLE scan (plus the bonded-device lookup) needs on this API level. */
+    private fun hasBleScanPermissions(): Boolean {
+        fun granted(permission: String) = androidx.core.content.ContextCompat.checkSelfPermission(
+            appContext, permission
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            granted(android.Manifest.permission.BLUETOOTH_SCAN) &&
+                granted(android.Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            granted(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
 
     data class DiscoveredFlipperDevice(
         val name: String,
@@ -156,6 +173,7 @@ class FlipperSettingsViewModel @Inject constructor(
 
     private val _installProgress = MutableStateFlow<String?>(null)
     val installProgress: StateFlow<String?> = _installProgress.asStateFlow()
+    private var clearInstallProgressJob: Job? = null
 
     // UI-friendly connection state for the screen
     sealed class ConnectionState {
@@ -226,6 +244,17 @@ class FlipperSettingsViewModel @Inject constructor(
             Log.w(TAG, "Bluetooth not available or not enabled")
             return
         }
+        if (!hasBleScanPermissions()) {
+            Log.w(TAG, "Missing Bluetooth scan permission")
+            Toast.makeText(
+                appContext,
+                "Grant the Nearby devices (Bluetooth) permission to scan for a Flipper.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        // Restarting: stop the previous scan and its timer first
+        stopBleScan()
 
         val scanner = adapter.bluetoothLeScanner
         if (scanner == null) {
@@ -237,7 +266,12 @@ class FlipperSettingsViewModel @Inject constructor(
         _isScanning.value = true
 
         // First, check for already bonded Flipper devices
-        val bondedDevices = adapter.bondedDevices ?: emptySet()
+        val bondedDevices = try {
+            adapter.bondedDevices ?: emptySet()
+        } catch (e: SecurityException) {
+            Log.w(TAG, "No permission to read bonded devices", e)
+            emptySet()
+        }
         Log.i(TAG, "Checking ${bondedDevices.size} bonded devices")
         for (device in bondedDevices) {
             val name = device.name
@@ -259,11 +293,17 @@ class FlipperSettingsViewModel @Inject constructor(
             .build()
 
         // Scan for all BLE devices, filter by name in callback
-        scanner.startScan(null, scanSettings, scanCallback)
+        try {
+            scanner.startScan(null, scanSettings, scanCallback)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "BLE scan refused: missing permission", e)
+            _isScanning.value = false
+            return
+        }
         Log.i(TAG, "Started BLE scan for Flipper devices (also checking for NUS service UUID)")
 
-        // Auto-stop after 30 seconds
-        viewModelScope.launch {
+        // Auto-stop after 30 seconds (tracked, so a restarted scan is not cut short)
+        bleScanTimeoutJob = viewModelScope.launch {
             kotlinx.coroutines.delay(30_000)
             if (_isScanning.value) {
                 stopBleScan()
@@ -273,6 +313,8 @@ class FlipperSettingsViewModel @Inject constructor(
 
     @SuppressLint("MissingPermission")
     fun stopBleScan() {
+        bleScanTimeoutJob?.cancel()
+        bleScanTimeoutJob = null
         if (!_isScanning.value) return
 
         try {
@@ -388,7 +430,9 @@ class FlipperSettingsViewModel @Inject constructor(
             return
         }
 
+        if (_isInstalling.value) return  // re-entry guard
         _isInstalling.value = true
+        clearInstallProgressJob?.cancel()  // a previous run's timer must not clear this run's text
         _installProgress.value = "Preparing FAP file..."
 
         try {
@@ -454,8 +498,8 @@ class FlipperSettingsViewModel @Inject constructor(
             }
         } finally {
             _isInstalling.value = false
-            // Clear progress after delay
-            viewModelScope.launch {
+            // Clear progress after delay (tracked so the next install can cancel it)
+            clearInstallProgressJob = viewModelScope.launch {
                 kotlinx.coroutines.delay(3000)
                 _installProgress.value = null
             }
