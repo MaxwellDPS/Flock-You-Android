@@ -709,6 +709,8 @@ internal fun ScanningService.startUltrasonicDetection() {
                         }
                     }
                 }
+                // Processed for good: the detector may now trim it from its bounded list
+                ultrasonicDetector?.markAnomalyHandled(anomaly.id)
             }
             processedUltrasonicAnomalyIds.retainAll(anomalies.map { it.id }.toSet())
         }
@@ -718,7 +720,7 @@ internal fun ScanningService.startUltrasonicDetection() {
     ultrasonicLocationJob = serviceScope.launch {
         while (ScanningServiceState.isScanning.value) {
             currentLocation?.let { loc ->
-                ultrasonicDetector?.updateLocation(loc.latitude, loc.longitude)
+                ultrasonicDetector?.updateLocation(loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs())
             }
             delay(5000)
         }

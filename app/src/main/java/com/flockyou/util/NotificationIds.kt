@@ -30,6 +30,9 @@ object NotificationIds {
     // Permission reminder notification
     const val PERMISSION_REMINDER = 5001
 
+    // "Scanning stopped - open the app" (background restart was not allowed)
+    const val SCANNING_STOPPED = 5002
+
     // Flipper detection notifications (base ID, actual ID = base + detection hash)
     const val FLIPPER_DETECTION_BASE = 6000
 
@@ -44,14 +47,21 @@ object NotificationChannelIds {
     // Main scanning service channel
     const val SCANNING = "flockyou_scanning"
 
-    // Detection alerts channel
-    const val DETECTION_ALERTS = "flockyou_detection_alerts"
+    // Detection alerts channel. v2: created without channel vibration (the app vibrates itself,
+    // honouring the vibrate setting and pattern); Android fixes vibration per channel at creation.
+    const val DETECTION_ALERTS = "flockyou_detection_alerts_v2"
 
     // Dead man's switch warning channel
     const val DEAD_MAN_SWITCH = "dead_man_switch_warning"
 
-    // Critical alerts channel (high priority)
-    const val CRITICAL_ALERTS = "flockyou_critical"
+    // Critical alerts channel (high priority). v2: see DETECTION_ALERTS
+    const val CRITICAL_ALERTS = "flockyou_critical_v2"
+
+    // Pre-v2 alert channels (created with vibration on); deleted at startup
+    val LEGACY_ALERT_CHANNELS = listOf("flockyou_detection_alerts", "flockyou_critical")
+
+    // Service status (scanning stopped and could not be restarted in the background)
+    const val SERVICE_STATUS = "flockyou_service_status"
 
     // Update notifications channel
     const val UPDATES = "flockyou_updates"

@@ -96,14 +96,18 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         // Apply privacy settings (strip location if disabled)
         val privacyAwareDetection = applyPrivacySettings(detection)
 
-        // Run quick false positive check before storage
+        // Run quick false positive check before storage. Its score gates alerting, but it is
+        // a pre-filter, not the stored analysis: analyzedAt means "an analysis result was
+        // stored at this time" and is left null so the pending-analysis worker (analyzedAt IS
+        // NULL) picks the detection up. In-memory detections never reach that worker, so for
+        // them the quick check is the only analysis and is stamped.
         val detectionWithFp = try {
             val quickFpResult = falsePositiveAnalyzer.quickCheckWithContext(privacyAwareDetection)
             privacyAwareDetection.copy(
                 fpScore = quickFpResult.confidence,
                 fpReason = quickFpResult.primaryReason,
                 fpCategory = quickFpResult.category?.name,
-                analyzedAt = System.currentTimeMillis(),
+                analyzedAt = if (storeInMemory) System.currentTimeMillis() else null,
                 llmAnalyzed = false
             )
         } catch (e: Exception) {
@@ -318,21 +322,34 @@ internal fun ScanningService.alertUser(detection: Detection, isOwnDevice: Boolea
     }
 
     if (decision.popup) {
-        try {
+        val launched = try {
             showEmergencyPopup(detection)
-            // Emergency popup handles its own sound and vibration, skip regular alert
-            return
         } catch (e: Exception) {
-            // e.g. background activity start blocked - fall through to a normal notification
             Log.e(TAG, "Emergency popup failed, falling back to notification", e)
+            false
         }
+        // Always post the notification too, carrying the popup as its full-screen intent: a
+        // background activity start can be refused without any exception, and then this
+        // notification is the alert. When the popup was launched it plays its own alarm and
+        // vibration, so the notification is posted silently.
+        if (!launched && decision.vibrate) {
+            vibrateForAlert(com.flockyou.data.AlertPolicy.vibrationPattern(notifSettings, decision.alertLevel))
+        }
+        sendDetectionNotification(
+            detection,
+            silent = launched,
+            alertLevel = decision.alertLevel,
+            fullScreenIntent = emergencyPopupPendingIntent(detection)
+        )
+        return
     }
 
     if (decision.vibrate) {
         vibrateForAlert(com.flockyou.data.AlertPolicy.vibrationPattern(notifSettings, decision.alertLevel))
     }
 
-    // Send notification
+    // Send notification. The alert channels have no vibration of their own (the app vibrates
+    // above, honouring the setting and pattern), so this never vibrates a second time.
     sendDetectionNotification(detection, silent = decision.silent, alertLevel = decision.alertLevel)
 }
 
@@ -392,13 +409,8 @@ internal fun isInQuietHours(
     hourOfDay: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
 ): Boolean = com.flockyou.data.AlertPolicy.isInQuietHours(settings, hourOfDay)
 
-/**
- * Shows a full-screen CMAS/WEA-style emergency alert popup for critical threats.
- * This displays above the lock screen and plays an alarm sound.
- */
-internal fun ScanningService.showEmergencyPopup(detection: Detection) {
-    Log.w(TAG, "Showing emergency popup for CRITICAL detection: ${detection.deviceType}")
-
+/** Intent for the full-screen CMAS/WEA-style emergency alert for [detection]. */
+private fun ScanningService.emergencyPopupIntent(detection: Detection): Intent {
     val notifSettings = currentNotificationSettings
 
     val title = "SURVEILLANCE ALERT"
@@ -415,7 +427,7 @@ internal fun ScanningService.showEmergencyPopup(detection: Detection) {
         append("\nTake appropriate security measures.")
     }
 
-    val intent = EmergencyAlertActivity.createIntent(
+    return EmergencyAlertActivity.createIntent(
         context = this,
         title = title,
         message = message,
@@ -425,14 +437,44 @@ internal fun ScanningService.showEmergencyPopup(detection: Detection) {
         playSound = notifSettings.sound,
         vibrate = notifSettings.vibrate
     )
+}
 
-    startActivity(intent)
+private fun ScanningService.emergencyPopupPendingIntent(detection: Detection): PendingIntent =
+    PendingIntent.getActivity(
+        this,
+        detection.id.hashCode(),
+        emergencyPopupIntent(detection),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+/**
+ * Shows the full-screen emergency alert popup for critical threats (above the lock screen,
+ * with an alarm sound).
+ *
+ * Android 10+ blocks activity starts from the background unless the app is exempt. The
+ * exemptions that apply here are the overlay permission (AlertPolicy only chooses the popup
+ * when it is granted) and START_ACTIVITIES_FROM_BACKGROUND on the platform-signed OEM build.
+ * A refused start throws nothing, so the caller always posts a notification as well.
+ *
+ * @return false if the activity was certainly not started
+ */
+internal fun ScanningService.showEmergencyPopup(detection: Detection): Boolean {
+    Log.d(TAG, "Showing emergency popup for CRITICAL detection: ${detection.deviceType}")
+    val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+        Settings.canDrawOverlays(this) ||
+        checkSelfPermission("android.permission.START_ACTIVITIES_FROM_BACKGROUND") ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    if (!allowed) return false
+    startActivity(emergencyPopupIntent(detection))
+    return true
 }
 
 internal fun ScanningService.sendDetectionNotification(
     detection: Detection,
     silent: Boolean = false,
-    alertLevel: ThreatLevel = detection.threatLevel
+    alertLevel: ThreatLevel = detection.threatLevel,
+    // Shown full screen only if USE_FULL_SCREEN_INTENT is granted; otherwise a heads-up
+    fullScreenIntent: PendingIntent? = null
 ) {
     val notifSettings = currentNotificationSettings
     val pendingIntent = PendingIntent.getActivity(
@@ -466,6 +508,7 @@ internal fun ScanningService.sendDetectionNotification(
         )
         .setSilent(silent || !notifSettings.sound)
         .setAutoCancel(true)
+        .apply { fullScreenIntent?.let { setFullScreenIntent(it, true) } }
         .build()
 
     val notificationManager = getSystemService(NotificationManager::class.java)
