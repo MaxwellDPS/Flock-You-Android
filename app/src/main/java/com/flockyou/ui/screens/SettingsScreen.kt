@@ -64,7 +64,8 @@ fun SettingsScreen(
     onNavigateToTestMode: () -> Unit = {},
     onNavigateToFlipperSettings: () -> Unit = {},
     onNavigateToBugSweep: () -> Unit = {},
-    onNavigateToDeviceIntegrity: () -> Unit = {}
+    onNavigateToDeviceIntegrity: () -> Unit = {},
+    onNavigateToKnownCameras: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -573,6 +574,16 @@ fun SettingsScreen(
                         title = "All Detection Patterns",
                         subtitle = "View all patterns, manage custom rules",
                         onClick = onNavigateToAllDetections
+                    )
+                }
+
+                // Imported camera dataset (map layer, proximity alerts)
+                if (OemFeatureFlags.MAP_ENABLED) item {
+                    SettingsItem(
+                        icon = Icons.Default.Videocam,
+                        title = "Known Cameras",
+                        subtitle = "Import a DeFlock / OpenStreetMap camera file for the map and alerts",
+                        onClick = onNavigateToKnownCameras
                     )
                 }
             }

@@ -1,0 +1,7 @@
+﻿id,Latitude,Longitude,type,brand,operator,direction,note
+c-1,40.7128,-74.0060,ALPR,"Flock Safety","NYPD, 1st Precinct",45,"says ""hello"""
+c-2,40.7130,-74.0100,camera,,,,
+
+c-3,not-a-number,-74.0,ALPR,,,,
+c-4,40.7200,-74.0200,anpr,Vigilant,,SW,
+c-5,95.0,-74.0,ALPR,,,,

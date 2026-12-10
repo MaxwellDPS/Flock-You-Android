@@ -52,6 +52,7 @@ import com.flockyou.security.AppLockManager
 import com.flockyou.ui.screens.DeviceIntegrityScreen
 import com.flockyou.ui.screens.LockScreen
 import com.flockyou.ui.screens.MainScreen
+import com.flockyou.ui.screens.KnownCamerasSettingsScreen
 import com.flockyou.ui.screens.MapScreen
 import com.flockyou.ui.screens.SettingsScreen
 import com.flockyou.ui.screens.NearbyDevicesScreen
@@ -590,7 +591,13 @@ fun AppNavigation(
                 onNavigateToTestMode = { navController.navigateSingleTop("test_mode") },
                 onNavigateToFlipperSettings = { navController.navigateSingleTop("flipper_settings") },
                 onNavigateToBugSweep = { navController.navigateSingleTop("bug_sweep") },
-                onNavigateToDeviceIntegrity = { navController.navigateSingleTop("device_integrity") }
+                onNavigateToDeviceIntegrity = { navController.navigateSingleTop("device_integrity") },
+                onNavigateToKnownCameras = { navController.navigateSingleTop("known_cameras") }
+            )
+        }
+        if (OemFeatureFlags.MAP_ENABLED) composable("known_cameras") {
+            KnownCamerasSettingsScreen(
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         composable("nearby") {

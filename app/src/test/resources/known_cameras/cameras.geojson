@@ -1,0 +1,49 @@
+{
+  "type": "FeatureCollection",
+  "generator": "overpass-turbo",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "node/1001",
+      "properties": {
+        "@id": "node/1001",
+        "man_made": "surveillance",
+        "surveillance:type": "ALPR",
+        "manufacturer": "Flock Safety",
+        "operator": "Springfield Police Department",
+        "camera:direction": "90"
+      },
+      "geometry": { "type": "Point", "coordinates": [-93.2923, 37.2090] }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "node/1002",
+        "type": "node",
+        "tags": {
+          "man_made": "surveillance",
+          "surveillance:type": "camera",
+          "brand": "Axis",
+          "direction": "NW"
+        }
+      },
+      "geometry": { "coordinates": [-93.2800, 37.2100, 410.0], "type": "Point" }
+    },
+    {
+      "type": "Feature",
+      "properties": { "man_made": "surveillance", "surveillance:type": "ALPR" },
+      "geometry": { "type": "Polygon", "coordinates": [[[-93.1, 37.1], [-93.1, 37.2], [-93.0, 37.2], [-93.1, 37.1]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "highway": "residential", "man_made": "tower" },
+      "geometry": { "type": "Point", "coordinates": [-93.25, 37.25] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "surveillance:type": "ALPR" },
+      "geometry": { "type": "Point", "coordinates": [-193.25, 97.25] }
+    },
+    { "type": "Feature", "properties": null, "geometry": null }
+  ]
+}
