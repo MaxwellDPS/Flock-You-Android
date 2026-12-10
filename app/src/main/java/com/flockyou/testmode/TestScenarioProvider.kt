@@ -1,6 +1,7 @@
 package com.flockyou.testmode
 
 import com.flockyou.data.model.DeviceType
+import com.flockyou.data.model.VendorBleSignatures
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.random.Random
@@ -54,6 +55,7 @@ class TestScenarioProvider @Inject constructor() {
             "high_threat_environment" -> createHighThreatEnvironmentData()
             "normal_environment" -> createNormalEnvironmentData()
             "drone_surveillance" -> createDroneSurveillanceData()
+            "camera_glasses_alpr" -> createCameraGlassesAlprData()
             else -> TestScenarioData()
         }
     }
@@ -143,7 +145,7 @@ class TestScenarioProvider @Inject constructor() {
                 // Flock Safety ALPR camera
                 MockWifiNetwork(
                     ssid = "Flock-${generateHexString(6).uppercase()}",
-                    bssid = generateRandomMac("B4:A3:82"),  // Quectel OUI (used in Flock)
+                    bssid = generateRandomMac("B4:1E:52"),  // Flock Safety IEEE OUI (B4:A3:82 is Hikvision)
                     rssi = varyRssi(-55),
                     frequency = 2437,
                     capabilities = "[WPA2-PSK-CCMP][ESS]",
@@ -165,7 +167,7 @@ class TestScenarioProvider @Inject constructor() {
                 // Camera BLE beacon
                 MockBleDevice(
                     name = "CAM-${generateHexString(4).uppercase()}",
-                    macAddress = generateRandomMac("B4:A3:82"),
+                    macAddress = generateRandomMac("B4:1E:52"),
                     rssi = varyRssi(-60),
                     serviceUuids = emptyList(),
                     manufacturerId = null,
@@ -217,7 +219,7 @@ class TestScenarioProvider @Inject constructor() {
                 // Flock camera
                 MockWifiNetwork(
                     ssid = "Flock-${generateHexString(6).uppercase()}",
-                    bssid = generateRandomMac("B4:A3:82"),
+                    bssid = generateRandomMac("B4:1E:52"),
                     rssi = varyRssi(-50),
                     frequency = 2437,
                     capabilities = "[WPA2-PSK-CCMP][ESS]",
@@ -356,6 +358,71 @@ class TestScenarioProvider @Inject constructor() {
                     manufacturerId = null,
                     manufacturerData = null,
                     deviceType = DeviceType.DRONE
+                )
+            )
+        )
+    }
+
+    /**
+     * Camera smart glasses, a non-Flock ALPR, an enterprise camera and a Sidewalk endpoint.
+     * Identifiers are the real Bluetooth SIG / IEEE values the detectors match on
+     * (VendorBleSignatures.kt, DetectionPatternsVendorOuis.kt).
+     */
+    private fun createCameraGlassesAlprData(): TestScenarioData {
+        val metaService = VendorBleSignatures.fromShort(VendorBleSignatures.UUID16_META_TECHNOLOGIES).toString()
+        val amaService = VendorBleSignatures.fromShort(VendorBleSignatures.UUID16_AMAZON_AMA).toString()
+        return TestScenarioData(
+            wifiNetworks = listOf(
+                // Genetec AutoVu ALPR hotspot
+                MockWifiNetwork(
+                    ssid = "AutoVu-SharpV-${generateHexString(4)}",
+                    bssid = generateRandomMac("0C:BF:15"),  // Genetec Inc. IEEE OUI
+                    rssi = varyRssi(-62),
+                    frequency = 2437,
+                    capabilities = "[WPA2-PSK-CCMP][ESS]",
+                    deviceType = DeviceType.LICENSE_PLATE_READER
+                ),
+                // Hikvision camera in AP / setup mode (matched by OUI)
+                MockWifiNetwork(
+                    ssid = "",
+                    bssid = generateRandomMac("BC:AD:28"),  // Hangzhou Hikvision IEEE OUI
+                    rssi = varyRssi(-70),
+                    frequency = 2412,
+                    capabilities = "[WPA2-PSK-CCMP][ESS]",
+                    isHidden = true,
+                    deviceType = DeviceType.CCTV_CAMERA
+                )
+            ),
+            bleDevices = listOf(
+                // Ray-Ban Meta: Luxottica company ID + Meta service UUID, no name
+                MockBleDevice(
+                    name = null,
+                    macAddress = generateRandomMac(),
+                    rssi = varyRssi(-58),
+                    serviceUuids = listOf(metaService),
+                    manufacturerId = VendorBleSignatures.COMPANY_LUXOTTICA,
+                    manufacturerData = byteArrayOf(0x01, 0x00, Random.nextInt(256).toByte()),
+                    deviceType = DeviceType.SMART_GLASSES
+                ),
+                // Snap Spectacles by name
+                MockBleDevice(
+                    name = "Spectacles ${generateHexString(4)}",
+                    macAddress = generateRandomMac(),
+                    rssi = varyRssi(-66),
+                    serviceUuids = emptyList(),
+                    manufacturerId = VendorBleSignatures.COMPANY_SNAPCHAT,
+                    manufacturerData = byteArrayOf(0x00),
+                    deviceType = DeviceType.SMART_GLASSES
+                ),
+                // Amazon Sidewalk endpoint (sdk-sidewalk advertising layout, app ID 0x21)
+                MockBleDevice(
+                    name = null,
+                    macAddress = generateRandomMac(),
+                    rssi = varyRssi(-75),
+                    serviceUuids = listOf(amaService),
+                    manufacturerId = VendorBleSignatures.COMPANY_AMAZON,
+                    manufacturerData = byteArrayOf(0x21, 0x13, 0x80.toByte(), 0xA0.toByte(), 0x01, 0x02, 0x03, 0x04),
+                    deviceType = DeviceType.AMAZON_SIDEWALK
                 )
             )
         )
