@@ -109,6 +109,7 @@ object OwnDeviceMatcher {
         DetectionMethod.WIFI_FOLLOWING,
         DetectionMethod.WIFI_SURVEILLANCE_VAN,
         DetectionMethod.WIFI_KARMA_ATTACK,
+        DetectionMethod.WIFI_CHANNEL_RESERVATION_FLOOD,
         // Joined-network findings are about what happens on a network, typically the user's own
         DetectionMethod.WIFI_NETWORK_MITM,
         DetectionMethod.WIFI_GATEWAY_CHANGE,
@@ -173,6 +174,10 @@ object OwnDeviceMatcher {
     fun normalizeMac(mac: String?): String? =
         mac?.trim()?.uppercase()?.replace('-', ':')?.takeIf { it.isNotEmpty() }
 
+    /** The address of [detection] for matching; null for a row key that is no device's address. */
+    private fun matchableMac(detection: Detection): String? =
+        normalizeMac(detection.macAddress?.takeUnless { com.flockyou.data.model.DetectionAddress.isSyntheticKey(it) })
+
     /** Locally administered bit set in the first octet = randomised / private address. */
     fun isRandomizedMac(mac: String?): Boolean {
         val first = normalizeMac(mac)?.substringBefore(':')?.take(2)?.toIntOrNull(16) ?: return false
@@ -200,7 +205,7 @@ object OwnDeviceMatcher {
      * Empty when the detection cannot be tied to a device.
      */
     fun keysFor(detection: Detection): List<Pair<String, String>> {
-        val mac = normalizeMac(detection.macAddress)
+        val mac = matchableMac(detection)
         return when (detection.protocol) {
             DetectionProtocol.WIFI -> when {
                 mac != null -> listOf(TYPE_BSSID to mac)
@@ -224,7 +229,7 @@ object OwnDeviceMatcher {
     fun isTrackingDetection(detection: Detection): Boolean {
         val protocolOk = detection.protocol == DetectionProtocol.BLUETOOTH_LE ||
             detection.protocol == DetectionProtocol.WIFI
-        if (!protocolOk || normalizeMac(detection.macAddress) == null) return false
+        if (!protocolOk || matchableMac(detection) == null) return false
         if (detection.deviceType in behaviouralDeviceTypes) return false
         val behaviouralNonTracking = detection.detectionMethod in behaviouralMethods &&
             detection.detectionMethod !in trackingMethods

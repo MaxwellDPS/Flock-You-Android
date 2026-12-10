@@ -246,7 +246,7 @@ private suspend fun ScanningService.reportEspRfInterference(event: EspRfInterfer
         val mhz = "%.2f".format(java.util.Locale.US, frequency / 1_000_000.0)
         Triple(
             "Continuous signal on $mhz MHz",
-            "esp-rf-$frequency",
+            "${com.flockyou.data.model.DetectionAddress.BOARD_RF_ROW_PREFIX}$frequency",
             listOf(
                 "Average level ${event.levelDbm} dBm for $seconds seconds without a gap",
                 event.baselineDbm?.let { "Normal level on this frequency here: $it dBm" }
@@ -258,7 +258,7 @@ private suspend fun ScanningService.reportEspRfInterference(event: EspRfInterfer
     } else {
         Triple(
             "Strong signal across the 2.4 GHz band",
-            "esp-rf-2400",
+            "${com.flockyou.data.model.DetectionAddress.BOARD_RF_ROW_PREFIX}2400",
             listOf(
                 "${event.occupiedPercent}% of the 2.4 GHz channels showed a strong carrier for $seconds seconds",
                 "WiFi and Bluetooth normally leave most channels free at any moment",

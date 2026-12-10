@@ -91,9 +91,65 @@ object DetectionConstants {
 
     /** WiFi-specific detection constants from WifiDetectionHandler. */
     object Wifi {
-        // WiFi currently uses only Common constants (DEFAULT_RSSI_THRESHOLD,
+        // The platform-scan WiFi handler uses only Common constants (DEFAULT_RSSI_THRESHOLD,
         // STRONG_SIGNAL_RSSI, IMMEDIATE_PROXIMITY_RSSI, DETECTION_RATE_LIMIT_MS).
-        // This object is reserved for future WiFi-specific thresholds.
+
+        // ---- Raw-frame detectors (scanner/monitor/, fed by monitor-mode capture) ----
+        // Capture hops over about 38 channels with a 250 ms dwell and hands over one batch
+        // every 10 s, so each channel is heard for roughly a quarter of a second per batch.
+        // Every number below is chosen with that duty cycle in mind.
+
+        /**
+         * Karma / rogue responder (`KarmaResponderDetector`). An access point answers probe
+         * requests for its own network name only, and each virtual network of a multi-SSID
+         * access point has its own BSSID, so one BSSID answering for one name is the rule and
+         * two is a rename. Three different names from one BSSID inside a minute has no
+         * ordinary explanation; eight is a responder working through a list of names.
+         */
+        const val KARMA_WINDOW_MS = 60_000L
+        const val KARMA_MIN_SSIDS = 3
+        const val KARMA_HIGH_SSIDS = 8
+
+        /**
+         * Beacon inconsistency (`BeaconInconsistencyDetector`). Two conflicting values for
+         * one BSSID only count when each was heard again after the other had first appeared
+         * (their sightings overlap in time across batches). A rename, a security change or a
+         * channel switch happens once and never overlaps. Sightings older than this are forgotten.
+         */
+        const val BEACON_CONFLICT_WINDOW_MS = 120_000L
+
+        /**
+         * RTS/CTS channel reservation flood (`ChannelReservationFloodDetector`). The Duration
+         * field of an RTS or CTS tells every station that hears it to stay silent for that
+         * long; it cannot exceed 32767 microseconds (802.11-2020 9.2.4.2). A real exchange
+         * reserves the few milliseconds its data frame and acknowledgement need. Frames that
+         * ask for 30 ms or more are counted, nothing else: busy networks legitimately send
+         * hundreds of RTS/CTS frames a second, so the rate alone says nothing.
+         *
+         * Twenty such frames on one channel inside ten seconds is the floor: a device
+         * protecting an occasional long transmission produces a handful. A batch does not say
+         * how long capture sat on the channel, so the count cannot be turned into a share of
+         * airtime: under hopping (a quarter of a second per channel) twenty frames means a
+         * flood of about 80 a second, but a source parked on one channel reaches twenty at
+         * 6 % of the airtime. The floor is therefore reported as what was measured ("long
+         * channel reservations", MEDIUM); only one hundred frames or more, at least 3 seconds
+         * of every 10 reserved even for a parked source, is called jamming (HIGH).
+         */
+        const val RESERVATION_LONG_DURATION_MICROS = 30_000
+        const val RESERVATION_WINDOW_MS = 10_000L
+        const val RESERVATION_MIN_FRAMES = 20
+        const val RESERVATION_HIGH_FRAMES = 100
+
+        /**
+         * Probe-request matches (`ProbeRequestMatcher`). Probe requests are trivially forged,
+         * so what they can create is bounded at the source: one row per kind of equipment
+         * (not per network name), an existing row refreshed at most once per
+         * [PROBE_MATCH_REPEAT_MS], and at most [PROBE_MATCH_NEW_ROWS_MAX] kinds reported for
+         * the first time within [PROBE_MATCH_NEW_ROWS_WINDOW_MS].
+         */
+        const val PROBE_MATCH_REPEAT_MS = 60_000L
+        const val PROBE_MATCH_NEW_ROWS_MAX = 4
+        const val PROBE_MATCH_NEW_ROWS_WINDOW_MS = 600_000L
     }
 
     // ==================== CELLULAR PROTOCOL ====================

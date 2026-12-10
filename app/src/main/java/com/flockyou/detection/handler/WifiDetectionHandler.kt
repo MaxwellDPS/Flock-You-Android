@@ -66,7 +66,11 @@ import javax.inject.Singleton
  * disconnects. The 5-disconnects-in-60-seconds threshold helps but is not reliable.
  * TRUE deauth detection requires: rooted device + monitor mode + raw frame capture.
  *
- * ### KARMA_ATTACK (Not Feasible on Stock Android)
+ * ### KARMA_ATTACK (Not Feasible on Stock Android; detected from raw frames)
+ * Where monitor-mode capture is available the probe responses are seen directly and
+ * `scanner/monitor/KarmaResponderDetector` reports this through
+ * [RogueWifiMonitor.reportAnomaly] (service/WifiRawFrameDetections.kt). The rest of this
+ * note describes the platform-scan path, which still cannot detect it.
  * Karma attacks work by having a rogue AP respond to ALL probe requests, pretending
  * to be whatever network the client is looking for. Detecting this requires observing
  * probe response frames, which is ONLY possible in monitor mode. Stock Android cannot

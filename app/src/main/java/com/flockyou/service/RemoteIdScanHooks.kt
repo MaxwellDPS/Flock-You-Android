@@ -67,11 +67,28 @@ internal fun ScanningService.configureRemoteIdBleScan(builder: ScanSettings.Buil
 @SuppressLint("MissingPermission")
 internal suspend fun ScanningService.processRemoteIdBle(result: ScanResult): Boolean {
     val serviceData = result.scanRecord?.getServiceData(REMOTE_ID_SERVICE_UUID) ?: return false
+    return processRemoteIdBleServiceData(serviceData, result.device?.address, result.rssi, result.isLegacy)
+}
+
+/**
+ * The byte-level half of Bluetooth Remote ID reception, shared by the platform scan above and
+ * by sources that deliver raw advertisements (`processRemoteIdBleAdvertisement` in
+ * WifiRawFrameDetections.kt).
+ *
+ * @param serviceData service data of UUID 0xFFFA, the bytes after the UUID
+ * @return true when it was a Remote ID broadcast and has been handled
+ */
+internal suspend fun ScanningService.processRemoteIdBleServiceData(
+    serviceData: ByteArray,
+    address: String?,
+    rssi: Int?,
+    isLegacy: Boolean
+): Boolean {
     if (BlePattern.DRONE_REMOTE_ID !in currentDetectionSettings.enabledBlePatterns) return false
     val frame = RemoteIdParser.parseBleServiceData(serviceData) ?: return false
-    val address = result.device?.address ?: return false
-    val transport = if (result.isLegacy) RemoteIdTransport.BLUETOOTH_LEGACY else RemoteIdTransport.BLUETOOTH_EXTENDED
-    handleRemoteIdFrame(transport, address, result.rssi, frame, ssid = null)
+    if (address == null) return false
+    val transport = if (isLegacy) RemoteIdTransport.BLUETOOTH_LEGACY else RemoteIdTransport.BLUETOOTH_EXTENDED
+    handleRemoteIdFrame(transport, address, rssi, frame, ssid = null)
     return true
 }
 
