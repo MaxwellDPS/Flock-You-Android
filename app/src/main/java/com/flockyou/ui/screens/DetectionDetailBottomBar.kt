@@ -1,0 +1,158 @@
+package com.flockyou.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.tooling.preview.Preview
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.FlockYouTheme
+
+/** fpCategory value written when the user marks a detection safe. */
+internal const val USER_MARKED_FP_CATEGORY = "USER_MARKED_FP"
+
+/** The user's own verdict on a detection, shown as text above the Safe / Threat buttons (manifest 3h). */
+internal enum class UserVerdict { NONE, SAFE, THREAT }
+
+/** The user's verdict from the detection columns; a confirmed threat wins over an older "safe". */
+internal fun userVerdictOf(confirmedThreat: Boolean, fpCategory: String?): UserVerdict = when {
+    confirmedThreat -> UserVerdict.THREAT
+    fpCategory == USER_MARKED_FP_CATEGORY -> UserVerdict.SAFE
+    else -> UserVerdict.NONE
+}
+
+/**
+ * Pinned bottom bar of the detection detail: the current verdict as text, then "Safe" (outlined) and
+ * "Threat" (filled primary). Safe is disabled once the user marked it safe, Threat once it is confirmed.
+ * Pads itself by the navigation bar inset so it is never drawn under (or pushed past) the system bar.
+ */
+@Composable
+internal fun DetectionDetailBottomBar(
+    confirmedThreat: Boolean,
+    fpCategory: String?,
+    onMarkSafe: () -> Unit,
+    onMarkThreat: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val verdict = userVerdictOf(confirmedThreat, fpCategory)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = FlockTheme.elevation.level2
+    ) {
+        Column(modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Column(
+                modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.md),
+                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+            ) {
+                VerdictLine(verdict)
+                Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
+                    OutlinedButton(
+                        onClick = onMarkSafe,
+                        enabled = verdict != UserVerdict.SAFE,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = FlockTheme.sizes.touchTarget)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                        )
+                        Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
+                        Text("Safe")
+                    }
+                    Button(
+                        onClick = onMarkThreat,
+                        enabled = verdict != UserVerdict.THREAT,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = FlockTheme.sizes.touchTarget)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                        )
+                        Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
+                        Text("Threat")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VerdictLine(verdict: UserVerdict) {
+    val (text, color) = when (verdict) {
+        UserVerdict.THREAT -> "Confirmed threat. You marked this as a real threat." to MaterialTheme.colorScheme.error
+        UserVerdict.SAFE -> "You marked this safe." to FlockTheme.colors.statusActive
+        UserVerdict.NONE -> "Is this a threat? Your answer tunes future alerts." to
+            MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    ) {
+        Text(text = text, style = MaterialTheme.typography.bodySmall, color = color)
+    }
+}
+
+// ==================== PREVIEWS ====================
+
+@Composable
+private fun BottomBarPreviewContent() {
+    Column(
+        modifier = Modifier.padding(vertical = FlockTheme.spacing.md),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+    ) {
+        DetectionDetailBottomBar(confirmedThreat = false, fpCategory = null, onMarkSafe = {}, onMarkThreat = {})
+        DetectionDetailBottomBar(
+            confirmedThreat = false,
+            fpCategory = USER_MARKED_FP_CATEGORY,
+            onMarkSafe = {},
+            onMarkThreat = {}
+        )
+        DetectionDetailBottomBar(confirmedThreat = true, fpCategory = null, onMarkSafe = {}, onMarkThreat = {})
+    }
+}
+
+@Preview(name = "Detail bottom bar - dark", widthDp = 390)
+@Composable
+private fun DetectionDetailBottomBarDarkPreview() {
+    FlockYouTheme { Surface(color = MaterialTheme.colorScheme.background) { BottomBarPreviewContent() } }
+}
+
+@Preview(name = "Detail bottom bar - light", widthDp = 390)
+@Composable
+private fun DetectionDetailBottomBarLightPreview() {
+    FlockYouTheme(darkTheme = false) {
+        Surface(color = MaterialTheme.colorScheme.background) { BottomBarPreviewContent() }
+    }
+}

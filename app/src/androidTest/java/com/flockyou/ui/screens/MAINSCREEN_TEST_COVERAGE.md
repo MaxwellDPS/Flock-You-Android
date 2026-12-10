@@ -1,366 +1,81 @@
-# MainScreen E2E Test Coverage
-
-This document describes the comprehensive end-to-end test suite for the MainScreen component.
-
-## Test File Location
-`/Users/maxwatermolen/source/Flock-You-Android/app/src/androidTest/java/com/flockyou/ui/screens/MainScreenTest.kt`
-
-## Overview
-
-The MainScreenTest suite provides 50+ comprehensive E2E tests covering all critical user journeys and edge cases for the main screen of the Flock You Android application. These tests are designed to ensure OEM-ready quality and validate that all features work correctly across different data states and user interactions.
-
-## Test Categories
-
-### 1. Navigation Tests (12 tests)
-Tests verify that users can navigate between all tabs and that the UI responds correctly to navigation actions.
-
-**Tests:**
-- `mainScreen_bottomNavigationIsVisible` - Verifies all 4 nav items exist
-- `mainScreen_defaultsToHomeTab` - Confirms Home is the default tab
-- `mainScreen_canNavigateToHistoryTab` - Tests History tab navigation
-- `mainScreen_canNavigateToCellularTab` - Tests Cellular tab navigation
-- `mainScreen_canNavigateToFlipperTab` - Tests Flipper tab navigation
-- `mainScreen_canNavigateBetweenTabs` - Tests sequential navigation
-- `mainScreen_rapidTabSwitchingDoesNotCrash` - Stress test for navigation
-- `mainScreen_topBarNavigationButtons` - Verifies Map/Settings/Nearby buttons
-- `mainScreen_serviceHealthButtonVisibleOnHomeTab` - Context-sensitive button
-- `mainScreen_filterButtonVisibleOnHistoryTab` - Context-sensitive button
-
-**Coverage:**
-- Bottom navigation bar with 4 tabs (Home, History, Cellular, Flipper)
-- Top app bar navigation buttons (Map, Settings, Nearby Devices)
-- Context-sensitive toolbar buttons (Service Health, Filter)
-- Rapid navigation stress testing
-- Tab state preservation
-
-### 2. Pull-to-Refresh Tests (3 tests)
-Tests verify the pull-to-refresh functionality works correctly and updates detection counts.
-
-**Tests:**
-- `mainScreen_pullToRefreshWorksOnHomeTab` - Basic refresh functionality
-- `mainScreen_refreshShowsNewDetectionCount` - Count updates after refresh
-- `mainScreen_refreshUpdatesDetectionList` - List updates after refresh
-
-**Coverage:**
-- Pull-to-refresh gesture handling
-- Detection count delta calculation
-- Snackbar notification with "X new detections" message
-- Data synchronization after refresh
-
-### 3. Detection Display Tests (8 tests)
-Tests verify that detections are displayed correctly in various formats and quantities.
-
-**Tests:**
-- `mainScreen_displaysSingleDetectionInHistory` - Single detection rendering
-- `mainScreen_displaysMultipleDetections` - Multiple detections rendering
-- `mainScreen_displaysDetectionCards` - Detection card UI components
-- `mainScreen_detectionCardShowsCorrectThreatLevel` - Threat level badges
-- `mainScreen_displaysMixedThreatLevels` - Multiple threat levels
-- `mainScreen_displaysDetectionCount` - Total count display
-- `mainScreen_displaysHighThreatCount` - High threat count badge
-
-**Coverage:**
-- Detection card rendering with all fields (SSID, MAC, signal strength, threat level)
-- Threat level color coding (CRITICAL, HIGH, MEDIUM, LOW)
-- Detection count badges on status card
-- Device type display
-- Signal strength indicators
-- Multiple protocol support (WiFi, BLE, Cellular, Audio, Satellite)
-
-### 4. Filtering Tests (6 tests)
-Tests verify that detection filtering works correctly for threat levels and device types.
-
-**Tests:**
-- `mainScreen_canOpenFilterSheet` - Opens filter bottom sheet
-- `mainScreen_filterByThreatLevelWorks` - Filter by threat level
-- `mainScreen_filterByDeviceTypeWorks` - Filter by device type
-- `mainScreen_clearFilterShowsAllDetections` - Clear all filters
-- `mainScreen_filterIndicatorShownWhenFiltering` - Filter badge indicator
-
-**Coverage:**
-- Filter bottom sheet UI
-- Threat level filtering (CRITICAL, HIGH, MEDIUM, LOW)
-- Device type filtering (multiple selection support)
-- Filter match mode (Match ALL vs Match ANY)
-- Active filter chips display
-- Clear filter functionality
-- Filter badge indicator on toolbar
-
-### 5. State Update Tests (4 tests)
-Tests verify that the UI updates correctly when data changes occur.
-
-**Tests:**
-- `mainScreen_updatesWhenNewDetectionAdded` - Real-time detection addition
-- `mainScreen_updatesWhenDetectionDeleted` - Real-time detection removal
-- `mainScreen_detectionCountUpdatesInRealTime` - Live count updates
-- `mainScreen_scanningStatusIndicatorUpdates` - Scanning status changes
-
-**Coverage:**
-- Room Flow reactive updates
-- Detection addition/removal propagation
-- Count badge updates
-- Scanning status indicator changes
-- State synchronization with ViewModel
-
-### 6. Detection Modules Tests (2 tests)
-Tests verify that detection module shortcuts are accessible.
-
-**Tests:**
-- `mainScreen_detectionModulesGridVisible` - Module grid display
-- `mainScreen_serviceHealthShortcutVisible` - Service health card
-
-**Coverage:**
-- RF Detection module card
-- Ultrasonic Detection module card
-- Satellite Detection module card
-- WiFi Security module card
-- Service Health shortcut card
-- Anomaly count badges on modules
-
-### 7. Edge Cases and Error Handling (7 tests)
-Tests verify robust handling of edge cases and error conditions.
-
-**Tests:**
-- `mainScreen_handlesEmptyDetectionList` - Empty state handling
-- `mainScreen_handlesLargeDetectionList` - 50+ detections
-- `mainScreen_handlesDetectionWithNullFields` - Null field handling
-- `mainScreen_handlesVeryLongSSID` - String truncation
-- `mainScreen_handlesRapidDataChanges` - Rapid add/remove cycles
-- `mainScreen_handlesConfigurationChange` - Screen rotation
-- `mainScreen_rapidTabSwitchingDoesNotCrash` - Navigation stress test
-
-**Coverage:**
-- Empty state UI
-- Large dataset handling (100+ items)
-- Null field graceful degradation
-- String truncation/ellipsis for long values
-- Rapid data change resilience
-- Configuration change handling
-- Memory leak prevention
-
-### 8. Cellular Tab Tests (2 tests)
-Tests verify cellular monitoring tab functionality.
-
-**Tests:**
-- `mainScreen_cellularTabShowsContent` - Cellular tab content
-- `mainScreen_cellularTabShowsAnomalyBadge` - Anomaly count badge
-
-**Coverage:**
-- Cellular status display
-- Cell tower information
-- Anomaly detection indicators
-- Badge states (checkmark when clean, count when anomalies)
-
-### 9. Flipper Tab Tests (2 tests)
-Tests verify Flipper Zero integration tab.
-
-**Tests:**
-- `mainScreen_flipperTabShowsContent` - Flipper tab content
-- `mainScreen_flipperTabShowsConnectionStatus` - Connection status
-
-**Coverage:**
-- Flipper Zero connection status
-- USB/Bluetooth connection indicators
-- Scanner status display
-- Detection count from Flipper
-
-### 10. Performance Tests (2 tests)
-Tests verify UI performance under load.
-
-**Tests:**
-- `mainScreen_tabSwitchingIsSmooth` - Navigation performance
-- `mainScreen_scrollingWithManyDetectionsIsSmooth` - Scroll performance
-
-**Coverage:**
-- Tab switching latency (< 5 seconds for 4 switches)
-- LazyColumn virtualization with 100+ items
-- Frame rate stability
-- Memory efficiency
-
-### 11. Integration Tests (2 tests)
-Full user journey end-to-end tests.
-
-**Tests:**
-- `mainScreen_fullUserJourney_viewDetections` - Complete view flow
-- `mainScreen_fullUserJourney_filterDetections` - Complete filter flow
-
-**Coverage:**
-- App launch → Add detection → View in history
-- Add mixed detections → Navigate to history → Apply filter → View results
-- Complete user workflows from start to finish
-
-## OEM Readiness Validation
-
-### White-Label Compatibility
-All tests use dynamic content discovery rather than hardcoded strings, making them compatible with OEM-customized branding:
-- Uses `substring = true` for text matching to accommodate brand variations
-- Tests UI structure and behavior, not specific text content
-- Validates functional requirements independent of branding
-
-### Multi-Tenant Support
-Tests verify proper data isolation:
-- Detection filtering by type ensures separate data streams
-- Tab-based navigation ensures clear module separation
-- State management tests verify no cross-contamination
-
-### Configuration Flexibility
-Tests validate externalized configuration:
-- Detection types can be enabled/disabled independently
-- Threat level filtering accommodates custom threat models
-- Module visibility can be toggled without breaking navigation
-
-### Deployment Readiness
-Tests ensure production-ready quality:
-- Edge case handling prevents crashes in the field
-- Performance tests ensure smooth UX on lower-end devices
-- Large dataset tests validate scalability
-
-## Test Infrastructure
-
-### Setup and Teardown
-Each test includes proper setup and cleanup:
-```kotlin
-@Before
-fun setup() {
-    hiltRule.inject()
-    TestHelpers.clearAppData(context)
-    runBlocking {
-        detectionRepository.deleteAllDetections()
-    }
-}
-
-@After
-fun cleanup() {
-    runBlocking {
-        detectionRepository.deleteAllDetections()
-    }
-}
-```
-
-### Dependencies
-- **Hilt**: Dependency injection for repository access
-- **Compose Test Rule**: UI testing framework for Compose
-- **TestDataFactory**: Consistent test data generation
-- **TestHelpers**: Common test utilities
-
-### Test Data
-Uses `TestDataFactory` to create consistent, realistic test data:
-- `createFlockSafetyCameraDetection()` - WiFi camera detection
-- `createStingrayDetection()` - Cellular IMSI catcher detection
-- `createDroneDetection()` - Drone RF detection
-- `createUltrasonicBeaconDetection()` - Ultrasonic beacon detection
-- `createMultipleDetections(count)` - Bulk detection creation
-
-## Running the Tests
-
-### Command Line
-```bash
-# Run all MainScreen tests
-./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest"
-
-# Run specific test
-./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest.mainScreen_canNavigateToHistoryTab"
-
-# Run with Gradle managed device (recommended)
-./gradlew pixel2api30DebugAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest"
-```
-
-### Android Studio
-1. Right-click on `MainScreenTest.kt`
-2. Select "Run 'MainScreenTest'"
-3. Or run individual tests by clicking the green arrow next to each test method
-
-### CI/CD Integration
-These tests are designed to run in CI/CD pipelines:
-- No UI interaction dependencies (clicks are simulated)
-- Deterministic test data creation
-- Proper cleanup prevents test pollution
-- Fast execution (< 5 minutes for full suite)
-
-## Known Limitations
-
-### Pull-to-Refresh Gesture
-Current implementation tests programmatic refresh rather than actual swipe gesture. To test the actual gesture, use:
-```kotlin
-composeTestRule.onRoot().performTouchInput {
-    swipeDown(startY = top + 100f, endY = bottom - 100f)
-}
-```
-
-### Service Integration
-Tests run with MainActivity but may not have full ScanningService integration. Real scanning behavior requires:
-- Proper Bluetooth/WiFi permissions
-- Background service running
-- Hardware access (which may not be available in emulator)
-
-### Timing Sensitivity
-Some tests use `delay()` to wait for Room Flow updates. In slower environments, these delays may need adjustment:
-```kotlin
-delay(500) // May need to increase to 1000ms on slower devices
-```
-
-## Future Enhancements
-
-1. **Visual Regression Testing**: Add screenshot tests for detection cards
-2. **Accessibility Testing**: Verify TalkBack compatibility
-3. **Gesture Testing**: Add swipe gesture tests for pull-to-refresh
-4. **Animation Testing**: Verify smooth transitions between tabs
-5. **Offline Testing**: Test behavior with no network connectivity
-6. **Permission Testing**: Verify graceful handling of denied permissions
-
-## Maintenance Guidelines
-
-### Adding New Tests
-When adding features to MainScreen:
-1. Add corresponding test in appropriate category
-2. Use TestDataFactory for test data
-3. Include proper assertions for success/failure
-4. Add delay after database operations for Flow updates
-5. Clean up test data in teardown
-
-### Updating Existing Tests
-When modifying MainScreen:
-1. Update affected tests immediately
-2. Run full test suite before committing
-3. Update this documentation if test coverage changes
-4. Maintain OEM readiness requirements
-
-### Test Naming Convention
-Follow the pattern: `mainScreen_<feature>_<scenario>`
-- Clear, descriptive names
-- Action-oriented (what is being tested)
-- Outcome-oriented (what should happen)
-
-## Success Criteria
-
-All tests should:
-- Pass consistently (no flaky tests)
-- Execute in reasonable time (< 10 seconds per test)
-- Provide clear failure messages
-- Clean up properly (no state pollution)
-- Work on both emulator and physical devices
-
-## Contact and Support
-
-For issues with these tests:
-1. Check logcat output for detailed error messages
-2. Verify test data is being created correctly
-3. Ensure Room database is accessible
-4. Check for timing issues with async operations
-
-## Summary
-
-This comprehensive test suite provides 50+ tests covering:
-- 12 navigation scenarios
-- 3 pull-to-refresh scenarios
-- 8 detection display scenarios
-- 6 filtering scenarios
-- 4 state update scenarios
-- 2 detection module scenarios
-- 7 edge case scenarios
-- 2 cellular tab scenarios
-- 2 Flipper tab scenarios
-- 2 performance scenarios
-- 2 integration scenarios
-
-Total: **50 test methods** providing full coverage of MainScreen functionality with OEM-ready quality validation.
+# Main navigation and core screens: instrumented test coverage
+
+Phase 2 of `docs/ui-rework-plan.md` replaced the old `MainScreen` pager (Home / History / Cellular /
+Flipper tabs, the expand-on-first-tap history card and the detection detail bottom sheet) with real
+bottom-bar destinations: Home, Detections, Nearby and Map, plus a full-screen detection detail.
+The tests below follow that structure.
+
+Two kinds of test are used:
+
+- **Stateless content tests** (`createComposeRule`, no Hilt graph): the content composables are fed fake
+  state and wrapped in `ProvideAdvancedMode(advancedMode = true/false)` from
+  `ui/components/AdvancedMode.kt`. These are the main coverage and need no permissions.
+- **App-level tests** (`createAndroidComposeRule<MainActivity>`, Hilt): drive the real shell. When
+  MainActivity shows the permission wizard or the lock screen instead of the shell, these tests are
+  skipped with a JUnit assumption instead of failing. Advanced mode is switched through the single
+  persisted switch, `DetectionSettingsRepository.setAdvancedMode(...)`.
+
+## Files
+
+| File | Kind | Subject |
+|------|------|---------|
+| `ui/MainScreenE2ETest.kt` | stateless | `FlockBottomBar` / `MainTab`: destinations, Map flag, selection, Detections badge |
+| `ui/screens/MainScreenTest.kt` | app-level | Shell navigation, Detections -> detail flow, search |
+| `ui/screens/DetectionsScreenTest.kt` | stateless | `DetectionsList` (body of `DetectionsScreen`) |
+| `ui/screens/DetectionDetailScreenTest.kt` | stateless | `DetectionDetailScreen` (content of `DetectionDetailRoute`) |
+| `ui/screens/NearbyDevicesScreenTest.kt` | app-level + stateless | `NearbyDevicesScreenTest` (segments, Hold list) and `NearbyDeviceRowTest` (raw fields) |
+| `ui/screens/MapScreenTest.kt` | app-level + stateless | `MapScreenTest` (chrome, empty states, Legend chip) and `MapSheetTest` (marker sheet) |
+
+## Required coverage and where it lives
+
+| Requirement | Tests |
+|-------------|-------|
+| Bottom bar shows Home / Detections / Nearby / Map | `MainScreenE2ETest.bottomBar_showsHomeDetectionsNearby`, `bottomBar_showsMapWhenMapEnabled`; `MainScreenTest.bottomBar_*` |
+| Map absent when MAP is disabled | `MainScreenE2ETest.bottomBar_mapAbsentWhenMapDisabled`, `enabledTabs_followMapFlag`; `MainScreenTest.bottomBar_mapAbsentWhenDisabled`. `OEM_FEATURE_MAP_ENABLED` is a BuildConfig constant, so the "absent" tests run only in a build with `-POEM_FEATURE_MAP_ENABLED=false` and are skipped by assumption otherwise. |
+| Detection row opens the detail on the FIRST tap, simple and advanced | `DetectionsScreenTest.simpleMode_firstTapOpensDetail`, `advancedMode_firstTapOpensDetail`, `longList_lastRowOpensOnFirstTap`; `MainScreenTest.detections_firstTapOpensDetail_simpleMode` / `_advancedMode` |
+| Advanced detail shows "Technical details" with the detection id and MAC | `DetectionDetailScreenTest.advancedMode_showsTechnicalDetailsExpanded`, `advancedMode_technicalDetailsRenderDetectionId`, `advancedMode_technicalDetailsRenderMacAddress` |
+| Simple detail keeps technical details collapsed | `DetectionDetailScreenTest.simpleMode_technicalDetailsStayCollapsed`, `simpleMode_locationTimelineSectionIsCollapsed`; and still reachable: `simpleMode_technicalDetailsStayReachable` |
+| Nearby advanced shows the extra segments | `NearbyDevicesScreenTest.advancedMode_showsExtraSegments`, `advancedMode_canOpenEveryExtraSegment` |
+| Nearby advanced shows raw fields (service UUIDs, manufacturer data) | `NearbyDeviceRowTest.advancedMode_showsServiceUuids`, `advancedMode_showsManufacturerData`, `advancedMode_showsRawAdvertisingFields` |
+| Nearby simple mode has no GNSS segment | `NearbyDevicesScreenTest.simpleMode_hidesGnssAudioSatSegments` |
+| Map marker tap opens one sheet with "Open details" | `MapSheetTest.markerTap_opensOneSheetWithOpenDetails`, `openDetails_passesIdAndDismisses`, `anotherMarker_replacesTheSheet` |
+| Map Legend chip toggles | `MapScreenTest.legendChip_togglesLegendCard`, `legendChip_shownWithLocationData`, `legendChip_absentWithoutLocationData` |
+
+### Other coverage
+
+- Detections list: advanced rows carry the identifier and RSSI (`advancedMode_rowShowsIdentifierAndRssi`),
+  the raw type name and a per-row "Technical details" section; simple rows do not. Day group headers,
+  loading, no-detections and filtered-empty states ("Clear Filters"), swipe actions through their
+  accessibility actions (`Mark reviewed`, `Mark false positive`).
+- Detection detail: top bar title / Back / Share, More actions (Delete, Export JSON, advanced-only
+  "Analyze with AI" and "Prioritize enrichment"), Safe / Threat bottom bar and its disabled state,
+  detections with null fields.
+- Nearby: Bluetooth default segment, segment switching, an advanced segment falls back to Bluetooth
+  when advanced mode is switched off, Hold list freeze, clear confirmation dialog, row expansion,
+  simple-mode technical details (address and UUIDs, no manufacturer data).
+- Map: top bar actions (Filters, Route sweep report, Reset View, My Location), filter sheet, attribution,
+  "No Detections Yet" / "No Location Data" states, location count and live updates, large and edge-case
+  datasets, the sheet's identifiers and location, advanced-only technical details in the sheet, GPS status
+  indicator, legend order (by `ThreatLevel.severity`).
+
+## Removed or replaced tests
+
+| Old test (file) | Why | Replacement |
+|-----------------|-----|-------------|
+| `mainScreen_canNavigateToHistoryTab`, `..._canNavigateToCellularTab`, `..._canNavigateToFlipperTab`, `..._cellularTabShowsContent`, `..._cellularTabShowsAnomalyBadge`, `..._flipper*` (MainScreenTest) | The pager and its History / Cellular / Flipper tabs were deleted. Cellular moved into Nearby (Cell segment) and the sensor screens; Flipper is reached from Home "More". | `MainScreenE2ETest.bottomBar_oldPagerTabsAreGone`, `MainScreenTest.canNavigateTo*`, `NearbyDevicesScreenTest.canSwitchSegments` |
+| `mainScreen_topBarNavigationButtons`, `..._serviceHealthButtonVisibleOnHomeTab`, `..._filterButtonVisibleOnHistoryTab`, `..._detectionModulesGridVisible`, `..._serviceHealthShortcutVisible` (MainScreenTest) | The shared pager top bar (Map / Settings / Nearby buttons, context buttons) and the modules grid no longer exist; each destination has its own top bar. | Detections search/sort/overflow in `MainScreenTest.detections_searchFieldAcceptsText`; Map actions in `MapScreenTest.topBar_showsActions` |
+| `mainScreen_pullToRefresh*`, `..._refresh*` (MainScreenTest) | Pull-to-refresh is now only on the Detections list (a real refresh); it is not driven by a swipe gesture in tests. | List updates: `MainScreenTest.detections_updateWhenDetectionAdded` |
+| `mainScreen_filterBy*`, `..._clearFilter*`, `..._filterIndicator*` (MainScreenTest) | The History filter sheet flow was replaced by the Detections filter bar; filtering runs in the ViewModel. | `DetectionsScreenTest.filtersHideEverything_showsClearFilters` (list side); ViewModel filter logic is unit tested |
+| `mainScreen_detectionCard*`, `..._displays*` (MainScreenTest, MainScreenE2ETest) | The expand-on-first-tap card was deleted; rows open the detail on the first tap. MainScreenE2ETest's old tests only inserted data and waited, asserting nothing. | `DetectionsScreenTest`, `DetectionDetailScreenTest` |
+| Detail bottom sheet tests (`mapScreen_clickingMarkerShowsDetails`, `..._detailSheetShowsCoordinates`) | The detection detail sheet was replaced by the full-screen detail; the map has one sheet with "Open details". | `MapSheetTest.*`, `DetectionDetailScreenTest.*` |
+| `nearbyDevicesScreen_displaysAllTabs`, `..._tabsShowCorrectIcons`, `..._*Tab_*` stats/badge tests (NearbyDevicesScreenTest) | Six pager tabs became segments (three in simple mode); the summary stats line and per-tab badges changed. Most old tests asserted nothing. | `NearbyDevicesScreenTest.*`, `NearbyDeviceRowTest.*` |
+| `mapScreen_*` tests calling `MapScreen(onNavigateBack = ...)` in `createComposeRule` (MapScreenTest) | `MapScreen` needs `hiltViewModel()`, which cannot resolve outside a Hilt activity; the title is now "Map", and marker colour / clustering live in osmdroid overlays with no Compose semantics. | App-level `MapScreenTest.*`; clustering is unit tested |
+| `mapScreen_backButton*` | Map is a bottom-bar tab; whether it shows a back arrow depends on how it is hosted. | (none) |
+
+## Notes
+
+- `MapScreen` markers are osmdroid overlays. `MapSheetTest` reproduces MapScreen's single nullable sheet
+  state with stand-in buttons for markers and checks that only one sheet (one "Open details") is ever shown.
+- KeyValueRow clears its children's semantics and exposes `"label: value"` as its content description,
+  so value assertions match text or content description.
+- No test talks to the network; map tiles are never requested by the stateless tests.

@@ -14,6 +14,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -22,6 +24,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,7 +40,8 @@ import com.flockyou.ui.theme.FlockYouTheme
 /**
  * The app's standard top bar: M3 [TopAppBar] with the default window insets (correct under
  * edge-to-edge), `background` container that turns `surface` when content scrolls under it,
- * optional back button, optional protocol [hue] square before the title, and trailing [actions].
+ * optional back button, optional protocol [hue] square before the title, optional one-line
+ * [subtitle] under the title (e.g. Nearby's live count), and trailing [actions].
  *
  * - Home style: `FlockTopBar("Flock You", actions = { IconButton(...) { Settings } })`
  * - Sensor style: `FlockTopBar("Cellular", onBack = ..., hue = CELLULAR.toColor(), actions = { Switch(...) })`
@@ -49,6 +53,7 @@ fun FlockTopBar(
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
     hue: Color? = null,
+    subtitle: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     scrollBehavior: TopAppBarScrollBehavior? = null
 ) {
@@ -66,12 +71,22 @@ fun FlockTopBar(
                             .background(hue)
                     )
                 }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Column {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (subtitle != null) {
+                        CompositionLocalProvider(
+                            LocalTextStyle provides MaterialTheme.typography.bodySmall,
+                            LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant
+                        ) {
+                            subtitle()
+                        }
+                    }
+                }
             }
         },
         modifier = modifier,

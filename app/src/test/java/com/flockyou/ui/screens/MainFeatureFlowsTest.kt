@@ -196,6 +196,9 @@ class MainFeatureFlowsTest {
         assertEquals(listOf("Just Now", "Last Hour"), list.groups.map { it.label })
         assertEquals(list.groups.size, list.groups.map { it.key }.toSet().size)
         assertEquals(list.items, list.uncorrelatedItems)
+        // Row models are aligned 1:1 with the detections they draw
+        list.groups.forEach { g -> assertEquals(g.items.map { it.id }, g.rows.map { it.id }) }
+        assertEquals(list.uncorrelatedItems.map { it.id }, list.uncorrelatedRows.map { it.id })
 
         // A first-seen time rewritten into another group: held in place, pill offered, reorder applies it
         state.value = state.value.copy(detections = listOf(old, fp, mine.copy(timestamp = now - 2 * 86_400_000L)))
@@ -206,6 +209,60 @@ class MainFeatureFlowsTest {
         runCurrent()
         assertEquals(listOf("old", "mine"), seen.last().items.map { it.id })
         assertFalse(seen.last().reorderPending)
+    }
+
+    @Test
+    fun `row models follow the items, carry related counts and the new filters apply`() = runTest {
+        val crit = detection("crit", now - 1_000).copy(threatLevel = ThreatLevel.CRITICAL, threatScore = 95)
+        val med = detection("med", now - 2_000)
+        val info = detection("info", now - 3_000).copy(threatLevel = ThreatLevel.INFO, threatScore = 5)
+        val reviewed = detection("reviewed", now - 4_000).copy(threatLevel = ThreatLevel.HIGH, fpCategory = "USER_REVIEWED")
+        val state = MutableStateFlow(
+            MainUiState(
+                isLoading = false,
+                detections = listOf(crit, med, info, reviewed),
+                relatedDetectionCounts = mapOf("med" to 3)
+            )
+        )
+        val flows = flows(state)
+        val seen = mutableListOf<DetectionListUiState>()
+        backgroundScope.launch { flows.detectionList.collect { seen += it } }
+        runCurrent()
+        val all = seen.last()
+        assertEquals(listOf("crit", "med", "info", "reviewed"), all.items.map { it.id })
+        val rows = all.groups.flatMap { it.rows }
+        assertEquals(all.items.map { it.id }, rows.map { it.id })
+        assertEquals(3, rows.single { it.id == "med" }.relatedCount)
+        assertEquals(ThreatLevel.CRITICAL, rows.first().threatLevel)
+
+        state.value = state.value.copy(filterMinThreatLevel = ThreatLevel.MEDIUM)
+        runCurrent()
+        assertEquals(listOf("crit", "med", "reviewed"), seen.last().items.map { it.id })
+
+        state.value = state.value.copy(filterNeedsReview = true)
+        runCurrent()
+        assertEquals(listOf("crit", "med"), seen.last().items.map { it.id })
+        assertEquals(listOf("crit", "med"), seen.last().uncorrelatedRows.map { it.id })
+    }
+
+    @Test
+    fun `advanced mode shows false positives unless the user chose to hide them`() = runTest {
+        val fp = detection("fp", now - 1_000).copy(fpScore = 0.9f)
+        val ok = detection("ok", now - 2_000)
+        val state = MutableStateFlow(MainUiState(isLoading = false, detections = listOf(fp, ok), advancedMode = true))
+        val flows = flows(state)
+        val seen = mutableListOf<DetectionListUiState>()
+        val filters = mutableListOf<DetectionFilterUiState>()
+        backgroundScope.launch { flows.detectionList.collect { seen += it } }
+        backgroundScope.launch { flows.detectionFilter.collect { filters += it } }
+        runCurrent()
+        assertEquals(listOf("fp", "ok"), seen.last().items.map { it.id })
+        assertFalse(filters.last().hideFalsePositives)
+
+        state.value = state.value.copy(hideFalsePositivesOverride = true)
+        runCurrent()
+        assertEquals(listOf("ok"), seen.last().items.map { it.id })
+        assertTrue(filters.last().hideFalsePositives)
     }
 
     @Test

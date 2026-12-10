@@ -1,21 +1,35 @@
 package com.flockyou.ui.screens
 
-import androidx.compose.ui.test.*
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.flockyou.MainActivity
-import com.flockyou.data.model.*
+import com.flockyou.config.OemFeatureFlags
+import com.flockyou.data.DetectionSettingsRepository
+import com.flockyou.data.model.Detection
 import com.flockyou.data.repository.DetectionRepository
-import com.flockyou.service.ScanningService
 import com.flockyou.utils.TestDataFactory
 import com.flockyou.utils.TestHelpers
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.runTest
 import org.junit.After
-import org.junit.Assert.*
+import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -23,23 +37,24 @@ import org.junit.runner.RunWith
 import javax.inject.Inject
 
 /**
- * Comprehensive E2E tests for MainScreen functionality.
+ * App-level E2E tests of the main shell: the bottom bar destinations (Home, Detections, Nearby,
+ * Map) that replaced the old MainScreen pager, and the Detections -> detail flow.
  *
- * Test Coverage:
- * - Navigation between tabs (Home, History, Cellular, Flipper)
- * - Pull-to-refresh functionality with detection count updates
- * - Detection display and filtering
- * - UI state updates when data changes
- * - Scanning status indicators
- * - Detection card interactions
- * - Empty state handling
- * - Error handling and edge cases
+ * These run in MainActivity with the real Hilt graph and database. When the device has not
+ * granted the onboarding permissions, MainActivity shows the permission wizard instead of the
+ * shell; the tests are then skipped (assumption) rather than failing.
  *
- * OEM Readiness Considerations:
- * - Tests verify all user journeys work with different data states
- * - Validates UI responsiveness and proper state management
- * - Ensures detection counting and filtering work correctly
- * - Tests data isolation between different detection types
+ * Covered:
+ * - The bar shows Home / Detections / Nearby / Map; Map is absent when MAP is disabled.
+ * - Home is the start destination; each tab opens its screen; rapid switching does not crash.
+ * - A detection inserted into the repository appears on the Detections tab, and one tap opens the
+ *   full-screen detail in simple and in advanced mode; Back returns to the list.
+ * - Detections search field.
+ *
+ * Removed with the old UI (see MAINSCREEN_TEST_COVERAGE.md): History / Cellular / Flipper pager
+ * tabs, the History filter-button-in-top-bar test, the expand-on-first-tap card and the detail
+ * bottom sheet. Their behaviour is covered by MainScreenE2ETest (bar), DetectionsScreenTest (list)
+ * and DetectionDetailScreenTest (detail).
  */
 @HiltAndroidTest
 @RunWith(AndroidJUnit4::class)
@@ -54,6 +69,9 @@ class MainScreenTest {
     @Inject
     lateinit var detectionRepository: DetectionRepository
 
+    @Inject
+    lateinit var detectionSettingsRepository: DetectionSettingsRepository
+
     private val context = TestHelpers.getContext()
 
     @Before
@@ -62,6 +80,7 @@ class MainScreenTest {
         TestHelpers.clearAppData(context)
         runBlocking {
             detectionRepository.deleteAllDetections()
+            detectionSettingsRepository.setAdvancedMode(false)
         }
     }
 
@@ -69,795 +88,251 @@ class MainScreenTest {
     fun cleanup() {
         runBlocking {
             detectionRepository.deleteAllDetections()
+            detectionSettingsRepository.setAdvancedMode(false)
         }
     }
 
-    // ==================== Navigation Tests ====================
+    // ==================== Helpers ====================
+
+    /** A bottom bar item: a selectable node whose description starts with the tab label. */
+    private fun tab(label: String): SemanticsMatcher = hasContentDescription(label, substring = true) and isSelectable()
+
+    /** Skips the test when MainActivity is not showing the main shell (permission wizard, lock). */
+    private fun assumeShellVisible() {
+        val shown = runCatching {
+            composeTestRule.waitUntil(SHELL_TIMEOUT_MS) {
+                composeTestRule.onAllNodes(tab("Home")).fetchSemanticsNodes().isNotEmpty()
+            }
+        }.isSuccess
+        assumeTrue("Main shell not shown (permissions not granted or app locked)", shown)
+    }
+
+    private fun openTab(label: String) {
+        composeTestRule.onNode(tab(label)).performClick()
+        composeTestRule.waitForIdle()
+    }
+
+    private fun waitForNode(matcher: SemanticsMatcher, timeoutMs: Long = DATA_TIMEOUT_MS) {
+        composeTestRule.waitUntil(timeoutMs) {
+            composeTestRule.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    /** The clickable Detections row of [detection] (its contentDescription carries the title). */
+    private fun row(detection: Detection): SemanticsMatcher =
+        hasContentDescription(detection.deviceType.displayName, substring = true) and hasClickAction()
+
+    private fun insert(detection: Detection) = runBlocking { detectionRepository.insertDetection(detection) }
+
+    // ==================== Bottom bar ====================
 
     @Test
-    fun mainScreen_bottomNavigationIsVisible() {
-        composeTestRule.waitForIdle()
+    fun bottomBar_showsHomeDetectionsNearby() {
+        assumeShellVisible()
 
-        // Verify all navigation items are present
-        composeTestRule.onNodeWithContentDescription("Home").assertExists()
-        composeTestRule.onNodeWithContentDescription("History").assertExists()
-        composeTestRule.onNodeWithContentDescription("Cellular").assertExists()
-        composeTestRule.onNodeWithContentDescription("Flipper").assertExists()
+        composeTestRule.onNode(tab("Home")).assertExists()
+        composeTestRule.onNode(tab("Detections")).assertExists()
+        composeTestRule.onNode(tab("Nearby")).assertExists()
     }
 
     @Test
-    fun mainScreen_defaultsToHomeTab() {
-        composeTestRule.waitForIdle()
+    fun bottomBar_showsMapWhenEnabled() {
+        assumeTrue(OemFeatureFlags.MAP_ENABLED)
+        assumeShellVisible()
 
-        // Home tab should be selected by default
-        composeTestRule.onNodeWithText("Home").assertExists()
-
-        // Status card elements should be visible on home tab
-        composeTestRule.onNodeWithText("DETECTION MODULES", substring = true).assertExists()
+        composeTestRule.onNode(tab("Map")).assertExists()
     }
 
     @Test
-    fun mainScreen_canNavigateToHistoryTab() {
-        composeTestRule.waitForIdle()
+    fun bottomBar_mapAbsentWhenDisabled() {
+        // BuildConfig flag: only a build with OEM_FEATURE_MAP_ENABLED=false runs this
+        assumeFalse(OemFeatureFlags.MAP_ENABLED)
+        assumeShellVisible()
 
-        // Click on History tab
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify History tab is selected
-        composeTestRule.onNodeWithText("History").assertExists()
+        composeTestRule.onNode(tab("Map")).assertDoesNotExist()
     }
 
     @Test
-    fun mainScreen_canNavigateToCellularTab() {
-        composeTestRule.waitForIdle()
+    fun bottomBar_oldPagerTabsAreGone() {
+        assumeShellVisible()
 
-        // Click on Cellular tab
-        composeTestRule.onNodeWithContentDescription("Cellular").performClick()
-        composeTestRule.waitForIdle()
-
-        // Cellular content should be visible
-        composeTestRule.onNodeWithText("CELLULAR", substring = true, ignoreCase = true).assertExists()
+        composeTestRule.onNode(tab("History")).assertDoesNotExist()
+        composeTestRule.onNode(tab("Cellular")).assertDoesNotExist()
+        composeTestRule.onNode(tab("Flipper")).assertDoesNotExist()
     }
 
     @Test
-    fun mainScreen_canNavigateToFlipperTab() {
-        composeTestRule.waitForIdle()
+    fun startsOnHome() {
+        assumeShellVisible()
 
-        // Click on Flipper tab
-        composeTestRule.onNodeWithContentDescription("Flipper").performClick()
-        composeTestRule.waitForIdle()
-
-        // Flipper content should be visible
-        composeTestRule.onNodeWithText("FLIPPER", substring = true, ignoreCase = true).assertExists()
+        composeTestRule.onNode(tab("Home")).assertIsSelected()
+        composeTestRule.onNode(tab("Detections")).assertIsNotSelected()
     }
 
     @Test
-    fun mainScreen_canNavigateBetweenTabs() {
-        composeTestRule.waitForIdle()
+    fun canNavigateToDetections() {
+        assumeShellVisible()
 
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("History").assertExists()
+        openTab("Detections")
 
-        // Navigate to Cellular
-        composeTestRule.onNodeWithContentDescription("Cellular").performClick()
-        composeTestRule.waitForIdle()
-
-        // Navigate back to Home
-        composeTestRule.onNodeWithContentDescription("Home").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("DETECTION MODULES", substring = true).assertExists()
+        composeTestRule.onNode(tab("Detections")).assertIsSelected()
+        composeTestRule.onNodeWithContentDescription("Search detections").assertExists()
     }
 
     @Test
-    fun mainScreen_rapidTabSwitchingDoesNotCrash() {
-        composeTestRule.waitForIdle()
+    fun canNavigateToNearby() {
+        assumeShellVisible()
 
-        // Rapidly switch between tabs
-        repeat(5) {
-            composeTestRule.onNodeWithContentDescription("History").performClick()
-            composeTestRule.onNodeWithContentDescription("Cellular").performClick()
-            composeTestRule.onNodeWithContentDescription("Flipper").performClick()
-            composeTestRule.onNodeWithContentDescription("Home").performClick()
+        openTab("Nearby")
+
+        composeTestRule.onNode(tab("Nearby")).assertIsSelected()
+        composeTestRule.onNodeWithText("Hold list").assertExists()
+    }
+
+    @Test
+    fun canNavigateToMap() {
+        assumeTrue(OemFeatureFlags.MAP_ENABLED)
+        assumeShellVisible()
+
+        openTab("Map")
+
+        composeTestRule.onNode(tab("Map")).assertIsSelected()
+        composeTestRule.onNodeWithContentDescription("Route sweep report").assertExists()
+    }
+
+    @Test
+    fun canNavigateBackToHome() {
+        assumeShellVisible()
+
+        openTab("Detections")
+        openTab("Nearby")
+        openTab("Home")
+
+        composeTestRule.onNode(tab("Home")).assertIsSelected()
+    }
+
+    @Test
+    fun rapidTabSwitchingDoesNotCrash() {
+        assumeShellVisible()
+
+        repeat(3) {
+            openTab("Detections")
+            openTab("Nearby")
+            if (OemFeatureFlags.MAP_ENABLED) openTab("Map")
+            openTab("Home")
         }
 
-        composeTestRule.waitForIdle()
-        // Should not crash and should still be functional
-        composeTestRule.onNodeWithContentDescription("Home").assertExists()
+        composeTestRule.onNode(tab("Home")).assertIsSelected()
     }
 
-    @Test
-    fun mainScreen_topBarNavigationButtons() {
-        composeTestRule.waitForIdle()
-
-        // Verify top bar navigation buttons exist
-        composeTestRule.onNodeWithContentDescription("Map").assertExists()
-        composeTestRule.onNodeWithContentDescription("Settings").assertExists()
-        composeTestRule.onNodeWithContentDescription("Nearby Devices").assertExists()
-    }
+    // ==================== Detections -> detail ====================
 
     @Test
-    fun mainScreen_serviceHealthButtonVisibleOnHomeTab() {
-        composeTestRule.waitForIdle()
-
-        // Service Health button should be visible on home tab
-        composeTestRule.onNodeWithContentDescription("Service Health").assertExists()
-
-        // Navigate to History - Service Health button should not be visible
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithContentDescription("Service Health").assertDoesNotExist()
-    }
-
-    @Test
-    fun mainScreen_filterButtonVisibleOnHistoryTab() {
-        composeTestRule.waitForIdle()
-
-        // Filter button should not be on home tab
-        composeTestRule.onNodeWithContentDescription("Filter").assertDoesNotExist()
-
-        // Navigate to History tab
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Filter button should be visible on history tab
-        composeTestRule.onNodeWithContentDescription("Filter").assertExists()
-    }
-
-    // ==================== Pull-to-Refresh Tests ====================
-
-    @Test
-    fun mainScreen_pullToRefreshWorksOnHomeTab() = runTest {
-        composeTestRule.waitForIdle()
-
-        // Perform pull-to-refresh gesture on the content area
-        // Note: Pull-to-refresh is implemented but UI testing of swipe gestures
-        // requires more complex touch event simulation
-        // This test verifies the refresh can be triggered programmatically
-
-        // Add a detection
+    fun detections_showInsertedDetection() {
+        assumeShellVisible()
         val detection = TestDataFactory.createFlockSafetyCameraDetection()
-        detectionRepository.insertDetection(detection)
+        insert(detection)
 
-        composeTestRule.waitForIdle()
-        delay(500) // Allow time for DB update to propagate
+        openTab("Detections")
 
-        // Verify detection count is updated
-        // The actual pull gesture would need performTouchInput with swipe
+        waitForNode(row(detection))
+        composeTestRule.onAllNodes(row(detection)).onFirst().assertExists()
     }
 
     @Test
-    fun mainScreen_refreshShowsNewDetectionCount() = runTest {
-        // Start with no detections
-        composeTestRule.waitForIdle()
+    fun detections_updateWhenDetectionAdded() {
+        assumeShellVisible()
+        openTab("Detections")
 
-        // Add detections
-        val detections = TestDataFactory.createMultipleDetections(3)
-        detections.forEach { detectionRepository.insertDetection(it) }
+        val detection = TestDataFactory.createDroneDetection()
+        insert(detection)
 
-        composeTestRule.waitForIdle()
-        delay(500) // Allow DB update to propagate
-
-        // Detection count should be visible in status card
-        // Look for indication of 3 detections
+        waitForNode(row(detection))
     }
 
     @Test
-    fun mainScreen_refreshUpdatesDetectionList() = runTest {
-        composeTestRule.waitForIdle()
-
-        // Navigate to History tab
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Initially no detections
-        // Add a detection
+    fun detections_firstTapOpensDetail_simpleMode() {
+        assumeShellVisible()
         val detection = TestDataFactory.createFlockSafetyCameraDetection()
-        detectionRepository.insertDetection(detection)
+        insert(detection)
+        openTab("Detections")
+        waitForNode(row(detection))
 
-        composeTestRule.waitForIdle()
-        delay(500)
+        composeTestRule.onAllNodes(row(detection)).onFirst().performClick()
 
-        // Detection should appear in history
+        waitForNode(hasText("${detection.protocol.displayName} detection"))
+        composeTestRule.onNodeWithContentDescription("Back").assertExists()
     }
 
-    // ==================== Detection Display Tests ====================
-
     @Test
-    fun mainScreen_displaysSingleDetectionInHistory() = runTest {
+    fun detections_firstTapOpensDetail_advancedMode() {
+        assumeShellVisible()
+        runBlocking { detectionSettingsRepository.setAdvancedMode(true) }
         val detection = TestDataFactory.createFlockSafetyCameraDetection()
-        detectionRepository.insertDetection(detection)
+        insert(detection)
+        openTab("Detections")
+        waitForNode(row(detection))
 
-        composeTestRule.waitForIdle()
+        composeTestRule.onAllNodes(row(detection)).onFirst().performClick()
 
-        // Navigate to History tab
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Detection should be visible
-        // Look for SSID or device type
-        composeTestRule.onNodeWithText("Flock", substring = true, ignoreCase = true).assertExists()
+        waitForNode(hasText("${detection.protocol.displayName} detection"))
+        // Advanced mode: the detail carries the expanded "Technical details" section
+        composeTestRule.onAllNodes(hasScrollToIndexAction()).onFirst()
+            .performScrollToNode(hasText("Technical details") and hasClickAction())
     }
 
     @Test
-    fun mainScreen_displaysMultipleDetections() = runTest {
-        val detections = TestDataFactory.createMultipleDetections(5)
-        detections.forEach { detectionRepository.insertDetection(it) }
-
-        composeTestRule.waitForIdle()
-
-        // Navigate to History tab
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Multiple detection cards should exist
-        // Verify at least some content is visible
-        composeTestRule.onNodeWithText("Network", substring = true, ignoreCase = true).assertExists()
-    }
-
-    @Test
-    fun mainScreen_displaysDetectionCards() = runTest {
+    fun detail_backReturnsToDetections() {
+        assumeShellVisible()
         val detection = TestDataFactory.createFlockSafetyCameraDetection()
-        detectionRepository.insertDetection(detection)
+        insert(detection)
+        openTab("Detections")
+        waitForNode(row(detection))
+        composeTestRule.onAllNodes(row(detection)).onFirst().performClick()
+        waitForNode(hasText("${detection.protocol.displayName} detection"))
 
-        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("Back").performClick()
 
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Detection card should show device information
-        composeTestRule.onNodeWithText("FLOCK", substring = true, ignoreCase = true).assertExists()
+        waitForNode(tab("Detections"))
+        composeTestRule.onNode(tab("Detections")).assertIsSelected()
     }
 
     @Test
-    fun mainScreen_detectionCardShowsCorrectThreatLevel() = runTest {
-        val criticalDetection = TestDataFactory.createStingrayDetection()
-        detectionRepository.insertDetection(criticalDetection)
+    fun detections_searchFieldAcceptsText() {
+        assumeShellVisible()
+        openTab("Detections")
 
+        composeTestRule.onNodeWithContentDescription("Search detections").performClick()
+        composeTestRule.onNode(hasSetTextAction()).performTextInput("Flock")
         composeTestRule.waitForIdle()
 
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Critical threat should be indicated
-        composeTestRule.onNodeWithText("CRITICAL", ignoreCase = true).assertExists()
+        composeTestRule.onNodeWithContentDescription("Close search").assertExists()
     }
 
     @Test
-    fun mainScreen_displaysMixedThreatLevels() = runTest {
-        val critical = TestDataFactory.createStingrayDetection()
-        val high = TestDataFactory.createFlockSafetyCameraDetection()
-        val medium = TestDataFactory.createDroneDetection()
+    fun detections_handleNullFieldsAndLongSsid() {
+        assumeShellVisible()
+        insert(TestDataFactory.createTestDetection(macAddress = null, ssid = null, latitude = null, longitude = null))
+        insert(TestDataFactory.createTestDetection(ssid = "A".repeat(256)))
 
-        detectionRepository.insertDetection(critical)
-        detectionRepository.insertDetection(high)
-        detectionRepository.insertDetection(medium)
+        openTab("Detections")
 
-        composeTestRule.waitForIdle()
-
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // All detections should be visible
-        composeTestRule.onAllNodesWithText("THREAT", substring = true, ignoreCase = true)
-            .assertCountEquals(3)
+        composeTestRule.onNode(tab("Detections")).assertIsSelected()
     }
 
     @Test
-    fun mainScreen_displaysDetectionCount() = runTest {
-        val detections = TestDataFactory.createMultipleDetections(10)
-        detections.forEach { detectionRepository.insertDetection(it) }
+    fun detections_handleLargeList() {
+        assumeShellVisible()
+        TestDataFactory.createMultipleDetections(100).forEach { insert(it) }
 
+        openTab("Detections")
         composeTestRule.waitForIdle()
-        delay(500)
 
-        // Detection count should be visible on home tab status card
-        // Look for count indicator (exact format depends on implementation)
-        composeTestRule.onNodeWithText("10", substring = true).assertExists()
+        composeTestRule.onNode(tab("Detections")).assertIsSelected()
     }
 
-    @Test
-    fun mainScreen_displaysHighThreatCount() = runTest {
-        // Add 3 high/critical threats
-        detectionRepository.insertDetection(TestDataFactory.createStingrayDetection())
-        detectionRepository.insertDetection(TestDataFactory.createFlockSafetyCameraDetection())
-        detectionRepository.insertDetection(TestDataFactory.createStingrayDetection().copy(id = java.util.UUID.randomUUID().toString()))
-
-        // Add 2 low/medium threats
-        detectionRepository.insertDetection(TestDataFactory.createDroneDetection())
-        detectionRepository.insertDetection(TestDataFactory.createTestDetection(threatLevel = ThreatLevel.LOW))
-
-        composeTestRule.waitForIdle()
-        delay(500)
-
-        // High threat count should be visible (2 critical + 1 high = 3)
-        // Look for high threat indicator
-    }
-
-    // ==================== Filtering Tests ====================
-
-    @Test
-    fun mainScreen_canOpenFilterSheet() {
-        composeTestRule.waitForIdle()
-
-        // Navigate to History tab
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Click filter button
-        composeTestRule.onNodeWithContentDescription("Filter").performClick()
-        composeTestRule.waitForIdle()
-
-        // Filter sheet should open with options
-        composeTestRule.onNodeWithText("Filter", substring = true, ignoreCase = true).assertExists()
-    }
-
-    @Test
-    fun mainScreen_filterByThreatLevelWorks() = runTest {
-        // Add detections of different threat levels
-        val critical = TestDataFactory.createStingrayDetection()
-        val medium = TestDataFactory.createDroneDetection()
-        val low = TestDataFactory.createTestDetection(threatLevel = ThreatLevel.LOW)
-
-        detectionRepository.insertDetection(critical)
-        detectionRepository.insertDetection(medium)
-        detectionRepository.insertDetection(low)
-
-        composeTestRule.waitForIdle()
-        delay(500)
-
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Open filter
-        composeTestRule.onNodeWithContentDescription("Filter").performClick()
-        composeTestRule.waitForIdle()
-
-        // Select CRITICAL filter
-        composeTestRule.onNodeWithText("CRITICAL", ignoreCase = true).performClick()
-        composeTestRule.waitForIdle()
-
-        // Apply filter (if there's an apply button)
-        // Otherwise filter applies immediately
-
-        // Should only show critical detections
-        // Verify drone (medium) detection is not visible
-    }
-
-    @Test
-    fun mainScreen_filterByDeviceTypeWorks() = runTest {
-        // Add different device types
-        val camera = TestDataFactory.createFlockSafetyCameraDetection()
-        val drone = TestDataFactory.createDroneDetection()
-        val stingray = TestDataFactory.createStingrayDetection()
-
-        detectionRepository.insertDetection(camera)
-        detectionRepository.insertDetection(drone)
-        detectionRepository.insertDetection(stingray)
-
-        composeTestRule.waitForIdle()
-        delay(500)
-
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Open filter
-        composeTestRule.onNodeWithContentDescription("Filter").performClick()
-        composeTestRule.waitForIdle()
-
-        // Select drone filter (if device type filtering is available)
-    }
-
-    @Test
-    fun mainScreen_clearFilterShowsAllDetections() = runTest {
-        val detections = TestDataFactory.createMultipleDetections(5)
-        detections.forEach { detectionRepository.insertDetection(it) }
-
-        composeTestRule.waitForIdle()
-        delay(500)
-
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Open and apply a filter
-        composeTestRule.onNodeWithContentDescription("Filter").performClick()
-        composeTestRule.waitForIdle()
-
-        // Look for clear filter option
-        composeTestRule.onNodeWithText("Clear", substring = true, ignoreCase = true)
-            .assertExists()
-    }
-
-    @Test
-    fun mainScreen_filterIndicatorShownWhenFiltering() = runTest {
-        val detections = TestDataFactory.createMultipleDetections(3)
-        detections.forEach { detectionRepository.insertDetection(it) }
-
-        composeTestRule.waitForIdle()
-
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Open filter
-        composeTestRule.onNodeWithContentDescription("Filter").performClick()
-        composeTestRule.waitForIdle()
-
-        // Apply a filter
-        // Filter indicator badge should be highlighted
-    }
-
-    // ==================== State Update Tests ====================
-
-    @Test
-    fun mainScreen_updatesWhenNewDetectionAdded() = runTest {
-        composeTestRule.waitForIdle()
-
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Initially no detections
-        // Add a detection
-        val detection = TestDataFactory.createFlockSafetyCameraDetection()
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.waitForIdle()
-        delay(1000) // Wait for Room Flow to emit
-
-        // New detection should appear
-        composeTestRule.onNodeWithText("FLOCK", substring = true, ignoreCase = true).assertExists()
-    }
-
-    @Test
-    fun mainScreen_updatesWhenDetectionDeleted() = runTest {
-        // Add a detection
-        val detection = TestDataFactory.createFlockSafetyCameraDetection()
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.waitForIdle()
-        delay(500)
-
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify detection is visible
-        composeTestRule.onNodeWithText("FLOCK", substring = true, ignoreCase = true).assertExists()
-
-        // Delete the detection
-        detectionRepository.deleteDetection(detection)
-
-        composeTestRule.waitForIdle()
-        delay(1000) // Wait for Room Flow to emit
-
-        // Detection should be removed
-        composeTestRule.onNodeWithText("FLOCK", substring = true, ignoreCase = true)
-            .assertDoesNotExist()
-    }
-
-    @Test
-    fun mainScreen_detectionCountUpdatesInRealTime() = runTest {
-        composeTestRule.waitForIdle()
-
-        // Initially 0 detections
-        // Add detections one by one
-        repeat(3) { index ->
-            val detection = TestDataFactory.createTestDetection(
-                macAddress = "AA:BB:CC:DD:EE:${String.format("%02X", index)}"
-            )
-            detectionRepository.insertDetection(detection)
-            delay(500)
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Total count should reflect 3 detections
-        composeTestRule.onNodeWithText("3", substring = true).assertExists()
-    }
-
-    @Test
-    fun mainScreen_scanningStatusIndicatorUpdates() {
-        composeTestRule.waitForIdle()
-
-        // Status card should show scanning status
-        // Look for scanning indicator or status text
-        // Note: Actual scanning requires service which may not be active in test
-    }
-
-    // ==================== Detection Modules Tests ====================
-
-    @Test
-    fun mainScreen_detectionModulesGridVisible() {
-        composeTestRule.waitForIdle()
-
-        // Detection modules should be visible on home tab
-        composeTestRule.onNodeWithText("DETECTION MODULES", substring = true).assertExists()
-    }
-
-    @Test
-    fun mainScreen_serviceHealthShortcutVisible() {
-        composeTestRule.waitForIdle()
-
-        // Service health shortcut should be visible on home tab
-        composeTestRule.onNodeWithText("Service Health", substring = true).assertExists()
-    }
-
-    // ==================== Edge Cases and Error Handling ====================
-
-    @Test
-    fun mainScreen_handlesEmptyDetectionList() {
-        composeTestRule.waitForIdle()
-
-        // Navigate to History with no detections
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Should handle empty state gracefully
-        // No crash, app remains functional
-        composeTestRule.onNodeWithContentDescription("Filter").assertExists()
-    }
-
-    @Test
-    fun mainScreen_handlesLargeDetectionList() = runTest {
-        // Add many detections
-        val detections = TestDataFactory.createMultipleDetections(50)
-        detections.forEach { detectionRepository.insertDetection(it) }
-
-        composeTestRule.waitForIdle()
-        delay(1000)
-
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Should handle large list without crashing
-        // Lazy loading should work
-        composeTestRule.onNodeWithContentDescription("History").assertExists()
-    }
-
-    @Test
-    fun mainScreen_handlesDetectionWithNullFields() = runTest {
-        val detection = TestDataFactory.createMinimalDetection()
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.waitForIdle()
-        delay(500)
-
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Should display detection without crashing
-        // Null fields should be handled gracefully
-    }
-
-    @Test
-    fun mainScreen_handlesVeryLongSSID() = runTest {
-        val longSsid = "A".repeat(200)
-        val detection = TestDataFactory.createTestDetection(ssid = longSsid)
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.waitForIdle()
-        delay(500)
-
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Should truncate or ellipsize long SSID
-        composeTestRule.onNodeWithText("A", substring = true).assertExists()
-    }
-
-    @Test
-    fun mainScreen_handlesRapidDataChanges() = runTest {
-        composeTestRule.waitForIdle()
-
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Rapidly add and remove detections
-        repeat(5) { index ->
-            val detection = TestDataFactory.createTestDetection(
-                macAddress = "AA:BB:CC:DD:EE:${String.format("%02X", index)}"
-            ).copy(id = (index + 1).toString())
-            detectionRepository.insertDetection(detection)
-            delay(100)
-            detectionRepository.deleteDetection(detection)
-            delay(100)
-        }
-
-        composeTestRule.waitForIdle()
-        // Should not crash
-    }
-
-    @Test
-    fun mainScreen_handlesConfigurationChange() {
-        composeTestRule.waitForIdle()
-
-        // Rotate device or trigger configuration change
-        // Note: This requires ActivityScenario recreation
-        // For now, verify app state is maintained
-
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // App should remain functional after configuration change
-        composeTestRule.onNodeWithContentDescription("Filter").assertExists()
-    }
-
-    // ==================== Cellular Tab Tests ====================
-
-    @Test
-    fun mainScreen_cellularTabShowsContent() {
-        composeTestRule.waitForIdle()
-
-        // Navigate to Cellular tab
-        composeTestRule.onNodeWithContentDescription("Cellular").performClick()
-        composeTestRule.waitForIdle()
-
-        // Should show cellular monitoring content
-        composeTestRule.onNodeWithText("CELLULAR", substring = true, ignoreCase = true).assertExists()
-    }
-
-    @Test
-    fun mainScreen_cellularTabShowsAnomalyBadge() = runTest {
-        composeTestRule.waitForIdle()
-
-        // Cellular tab badge shows checkmark when no anomalies
-        // Badge shows count when anomalies present
-        composeTestRule.onNodeWithContentDescription("Cellular").assertExists()
-    }
-
-    // ==================== Flipper Tab Tests ====================
-
-    @Test
-    fun mainScreen_flipperTabShowsContent() {
-        composeTestRule.waitForIdle()
-
-        // Navigate to Flipper tab
-        composeTestRule.onNodeWithContentDescription("Flipper").performClick()
-        composeTestRule.waitForIdle()
-
-        // Should show Flipper Zero integration content
-        composeTestRule.onNodeWithText("FLIPPER", substring = true, ignoreCase = true).assertExists()
-    }
-
-    @Test
-    fun mainScreen_flipperTabShowsConnectionStatus() {
-        composeTestRule.waitForIdle()
-
-        // Navigate to Flipper tab
-        composeTestRule.onNodeWithContentDescription("Flipper").performClick()
-        composeTestRule.waitForIdle()
-
-        // Should show connection status (likely disconnected in test)
-        composeTestRule.onNodeWithText("DISCONNECTED", substring = true, ignoreCase = true)
-            .assertExists()
-    }
-
-    // ==================== Performance Tests ====================
-
-    @Test
-    fun mainScreen_tabSwitchingIsSmooth() {
-        composeTestRule.waitForIdle()
-
-        val startTime = System.currentTimeMillis()
-
-        // Switch between tabs
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithContentDescription("Cellular").performClick()
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithContentDescription("Flipper").performClick()
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithContentDescription("Home").performClick()
-        composeTestRule.waitForIdle()
-
-        val duration = System.currentTimeMillis() - startTime
-
-        // Tab switching should be fast (under 5 seconds for 4 switches)
-        assertTrue("Tab switching took too long: ${duration}ms", duration < 5000)
-    }
-
-    @Test
-    fun mainScreen_scrollingWithManyDetectionsIsSmooth() = runTest {
-        // Add many detections
-        val detections = TestDataFactory.createMultipleDetections(100)
-        detections.forEach { detectionRepository.insertDetection(it) }
-
-        composeTestRule.waitForIdle()
-        delay(1000)
-
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Should be able to display without lag
-        // LazyColumn should handle virtualization
-    }
-
-    // ==================== App Title Tests ====================
-
-    @Test
-    fun mainScreen_showsAppTitle() {
-        composeTestRule.waitForIdle()
-
-        // App title "FLOCK YOU" should be visible in top bar
-        composeTestRule.onNodeWithText("FLOCK", substring = true).assertExists()
-        composeTestRule.onNodeWithText("YOU", substring = true).assertExists()
-    }
-
-    // ==================== Integration Tests ====================
-
-    @Test
-    fun mainScreen_fullUserJourney_viewDetections() = runTest {
-        // Simulate full user journey: Launch app, add detection, view in history
-
-        composeTestRule.waitForIdle()
-
-        // Start on Home tab
-        composeTestRule.onNodeWithText("DETECTION MODULES", substring = true).assertExists()
-
-        // Add a detection (simulating a scan finding something)
-        val detection = TestDataFactory.createFlockSafetyCameraDetection()
-        detectionRepository.insertDetection(detection)
-        delay(1000)
-
-        // Navigate to History to see detection
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify detection appears
-        composeTestRule.onNodeWithText("FLOCK", substring = true, ignoreCase = true).assertExists()
-
-        // Navigate back to Home
-        composeTestRule.onNodeWithContentDescription("Home").performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify we're back on home
-        composeTestRule.onNodeWithText("DETECTION MODULES", substring = true).assertExists()
-    }
-
-    @Test
-    fun mainScreen_fullUserJourney_filterDetections() = runTest {
-        // Add mixed detections
-        val detections = listOf(
-            TestDataFactory.createFlockSafetyCameraDetection(),
-            TestDataFactory.createStingrayDetection(),
-            TestDataFactory.createDroneDetection()
-        )
-        detections.forEach { detectionRepository.insertDetection(it) }
-        delay(1000)
-
-        composeTestRule.waitForIdle()
-
-        // Navigate to History
-        composeTestRule.onNodeWithContentDescription("History").performClick()
-        composeTestRule.waitForIdle()
-
-        // All 3 should be visible
-        composeTestRule.onAllNodesWithText("THREAT", substring = true, ignoreCase = true)
-            .assertCountEquals(3)
-
-        // Open filter
-        composeTestRule.onNodeWithContentDescription("Filter").performClick()
-        composeTestRule.waitForIdle()
-
-        // Apply filter to show only critical threats
-        // Verify filtered results
+    private companion object {
+        const val SHELL_TIMEOUT_MS = 5_000L
+        const val DATA_TIMEOUT_MS = 5_000L
     }
 }

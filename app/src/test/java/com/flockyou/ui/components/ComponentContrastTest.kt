@@ -50,6 +50,11 @@ class ComponentContrastTest(
         val surfaceVariant: Long,
         val onSurfaceVariant: Long,
         val primary: Long,
+        val primaryContainer: Long,
+        val onPrimaryContainer: Long,
+        val secondaryContainer: Long,
+        val onSecondaryContainer: Long,
+        val outline: Long,
         /** level name to (accent, text, container, onContainer). */
         val threat: Map<String, List<Long>>,
         /** protocol name to hue. */
@@ -73,6 +78,11 @@ class ComponentContrastTest(
                 surfaceVariant = surfaceVariant,
                 onSurfaceVariant = onSurfaceVariant,
                 primary = primary,
+                primaryContainer = primaryContainer,
+                onPrimaryContainer = onPrimaryContainer,
+                secondaryContainer = secondaryContainer,
+                onSecondaryContainer = onSecondaryContainer,
+                outline = outline,
                 threat = mapOf(
                     "CRITICAL" to listOf(threatCriticalAccent, threatCriticalText, threatCriticalContainer, threatCriticalOnContainer),
                     "HIGH" to listOf(threatHighAccent, threatHighText, threatHighContainer, threatHighOnContainer),
@@ -106,6 +116,11 @@ class ComponentContrastTest(
                 surfaceVariant = surfaceVariant,
                 onSurfaceVariant = onSurfaceVariant,
                 primary = primary,
+                primaryContainer = primaryContainer,
+                onPrimaryContainer = onPrimaryContainer,
+                secondaryContainer = secondaryContainer,
+                onSecondaryContainer = onSecondaryContainer,
+                outline = outline,
                 threat = mapOf(
                     "CRITICAL" to listOf(threatCriticalAccent, threatCriticalText, threatCriticalContainer, threatCriticalOnContainer),
                     "HIGH" to listOf(threatHighAccent, threatHighText, threatHighContainer, threatHighOnContainer),
@@ -242,6 +257,41 @@ class ComponentContrastTest(
             add("SettingsRow: subtitle onSurfaceVariant on surface", p.onSurfaceVariant, p.surface, TEXT)
             add("SettingsRow: leading icon primary on surface", p.primary, p.surface, NON_TEXT)
             add("SectionHeader: title primary on background", p.primary, p.background, TEXT)
+
+            // FlockBottomBar.kt (ui/navigation): container surface; selected icon onPrimaryContainer on the
+            // primaryContainer indicator; selected label onSurface; unselected icon and label onSurfaceVariant.
+            // The review badge is threat-high accent with background-coloured bold text, drawn over the bar.
+            add("FlockBottomBar: selected icon onPrimaryContainer on primaryContainer", p.onPrimaryContainer, p.primaryContainer, NON_TEXT)
+            add("FlockBottomBar: selected label onSurface on surface", p.onSurface, p.surface, TEXT)
+            add("FlockBottomBar: unselected label onSurfaceVariant on surface", p.onSurfaceVariant, p.surface, TEXT)
+            add("FlockBottomBar: unselected icon onSurfaceVariant on surface", p.onSurfaceVariant, p.surface, NON_TEXT)
+            add("FlockBottomBar: badge count background on HIGH accent", p.background, p.threat.getValue("HIGH")[0], TEXT)
+            add("FlockBottomBar: badge HIGH accent on surface", p.threat.getValue("HIGH")[0], p.surface, NON_TEXT)
+
+            // SwipeableDetectionRow.kt: icon + word on the revealed swipe backgrounds.
+            add("SwipeableDetectionRow: reviewed label onPrimaryContainer on primaryContainer", p.onPrimaryContainer, p.primaryContainer, TEXT)
+            add("SwipeableDetectionRow: reviewed icon onPrimaryContainer on primaryContainer", p.onPrimaryContainer, p.primaryContainer, NON_TEXT)
+            add("SwipeableDetectionRow: safe label onSurfaceVariant on surfaceVariant", p.onSurfaceVariant, p.surfaceVariant, TEXT)
+            add("SwipeableDetectionRow: safe icon onSurfaceVariant on surfaceVariant", p.onSurfaceVariant, p.surfaceVariant, NON_TEXT)
+
+            // FilterChipMenu.kt: chips sit on the screen background (and on surface in sheets).
+            for ((bgName, bg) in listOf("background" to p.background, "surface" to p.surface)) {
+                add("FilterChipMenu: unselected label onSurface on $bgName", p.onSurface, bg, TEXT)
+                add("FilterChipMenu: unselected icon onSurfaceVariant on $bgName", p.onSurfaceVariant, bg, NON_TEXT)
+                add("FilterChipMenu: unselected border outline on $bgName", p.outline, bg, NON_TEXT)
+            }
+            add("FilterChipMenu: selected label onSecondaryContainer on secondaryContainer", p.onSecondaryContainer, p.secondaryContainer, TEXT)
+            add("FilterChipMenu: selected icon onSecondaryContainer on secondaryContainer", p.onSecondaryContainer, p.secondaryContainer, NON_TEXT)
+            add("FilterChipMenu: menu item onSurface on surface", p.onSurface, p.surface, TEXT)
+            add("FilterChipMenu: menu check primary on surface", p.primary, p.surface, NON_TEXT)
+            add("FilterChipMenu: menu clear icon onSurfaceVariant on surface", p.onSurfaceVariant, p.surface, NON_TEXT)
+
+            // CountSegmentedRow.kt: on the screen background; label and mono count share the content colour.
+            add("CountSegmentedRow: selected label onSecondaryContainer on secondaryContainer", p.onSecondaryContainer, p.secondaryContainer, TEXT)
+            add("CountSegmentedRow: selected icon onSecondaryContainer on secondaryContainer", p.onSecondaryContainer, p.secondaryContainer, NON_TEXT)
+            add("CountSegmentedRow: unselected label onSurface on background", p.onSurface, p.background, TEXT)
+            add("CountSegmentedRow: unselected icon onSurface on background", p.onSurface, p.background, NON_TEXT)
+            add("CountSegmentedRow: border outline on background", p.outline, p.background, NON_TEXT)
         }
 
         @JvmStatic
@@ -265,7 +315,8 @@ class ComponentContrastMathTest {
         assertEquals("case names must be unique", names.size, names.toSet().size)
         for (component in listOf(
             "ThreatBadge", "DetectionRow", "KeyValueRow", "ExpandableSection", "StatusChip",
-            "SensorTile", "FlockTopBar", "SliderRow"
+            "SensorTile", "FlockTopBar", "SliderRow", "FlockBottomBar", "SwipeableDetectionRow",
+            "FilterChipMenu", "CountSegmentedRow"
         )) {
             for (mode in listOf("dark", "light")) {
                 assertTrue("no $component case in $mode", names.any { it.startsWith("$component:") && it.endsWith("($mode)") })

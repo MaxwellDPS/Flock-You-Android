@@ -56,6 +56,8 @@ fun MainViewModel.clearFilters() {
             filterSignalStrength = emptySet(),
             filterActiveOnly = false,
             hideBaseline = false,
+            filterNeedsReview = false,
+            filterMinThreatLevel = null,
             searchQuery = ""
         )
     }
@@ -72,7 +74,19 @@ fun MainViewModel.hasActiveFilters(): Boolean {
         state.filterTimeRange != TimeRange.ALL_TIME ||
         state.filterSignalStrength.isNotEmpty() ||
         state.filterActiveOnly ||
+        state.filterNeedsReview ||
+        state.filterMinThreatLevel != null ||
         state.searchQuery.isNotBlank()
+}
+
+/** "Needs review": only detections without a user verdict that are not hidden false positives. */
+fun MainViewModel.setNeedsReviewFilter(enabled: Boolean) {
+    _uiState.update { it.copy(filterNeedsReview = enabled) }
+}
+
+/** Minimum severity (compared by [ThreatLevel.severity]); null shows every level. */
+fun MainViewModel.setMinThreatLevel(level: ThreatLevel?) {
+    _uiState.update { it.copy(filterMinThreatLevel = level) }
 }
 
 // Protocol filter methods
@@ -141,14 +155,17 @@ internal fun activeFilterCount(state: MainUiState): Int {
     if (state.filterTimeRange != TimeRange.ALL_TIME) count++
     if (state.filterSignalStrength.isNotEmpty()) count += state.filterSignalStrength.size
     if (state.filterActiveOnly) count++
+    if (state.filterNeedsReview) count++
+    if (state.filterMinThreatLevel != null) count++
     return count
 }
 
 /**
- * Toggle whether to hide false positive detections.
+ * Toggle whether to hide false positive detections. Records the user's choice as the override,
+ * so it no longer follows the mode default (hidden in simple mode, shown in advanced mode).
  */
 fun MainViewModel.toggleHideFalsePositives() {
-    _uiState.update { it.copy(hideFalsePositives = !it.hideFalsePositives) }
+    _uiState.update { it.copy(hideFalsePositivesOverride = !it.effectiveHideFalsePositives) }
 }
 
 /**
@@ -179,7 +196,7 @@ fun MainViewModel.getFilteredDetections(): List<Detection> =
  * re-filtered when the detections or a filter change, not on every recomposition.
  */
 internal fun MainUiState.detectionFilterSignature(): List<Any?> = listOf(
-    hideFalsePositives,
+    effectiveHideFalsePositives,
     fpFilterThreshold,
     hideBaseline,
     placeTags,
@@ -192,6 +209,8 @@ internal fun MainUiState.detectionFilterSignature(): List<Any?> = listOf(
     filterCustomEndTime,
     filterSignalStrength,
     filterActiveOnly,
+    filterNeedsReview,
+    filterMinThreatLevel,
     sortOrder,
     searchQuery
 )
@@ -204,14 +223,19 @@ internal fun filterAndSortDetections(
     state: MainUiState,
     now: Long = System.currentTimeMillis()
 ): List<Detection> {
+    val hideFp = state.effectiveHideFalsePositives
+    val minSeverity = state.filterMinThreatLevel?.severity
     val filtered = state.detections.filter { detection ->
         // 1. FP filter - hide detections flagged as false positives
-        val fpPass = if (state.hideFalsePositives) {
-            val fpScore = detection.fpScore ?: 0f
-            fpScore < state.fpFilterThreshold
-        } else {
-            true
-        }
+        val isHiddenFp = hideFp && (detection.fpScore ?: 0f) >= state.fpFilterThreshold
+        val fpPass = !isHiddenFp
+
+        // 1a. Needs review: no user verdict yet, and not a hidden false positive
+        val reviewPass = !state.filterNeedsReview ||
+            (!com.flockyou.ai.EnrichmentStatus.hasUserVerdict(detection.fpCategory) && !isHiddenFp)
+
+        // 1c. Minimum severity
+        val minThreatPass = minSeverity == null || detection.threatLevel.severity >= minSeverity
 
         // 1b. "Hide baseline": detections that are part of the normal environment of a
         // saved place. Only those whose notification may be lowered are hidden, so a
@@ -287,7 +311,7 @@ internal fun filterAndSortDetections(
         }
 
         // All other filters are always AND-ed together
-        fpPass && baselinePass && threatTypePass && protocolPass && timePass && signalPass && activePass && searchPass
+        fpPass && reviewPass && minThreatPass && baselinePass && threatTypePass && protocolPass && timePass && signalPass && activePass && searchPass
     }
 
     // Apply sorting. The time orders use the first-seen time ([Detection.timestamp]), which never
@@ -338,7 +362,7 @@ fun MainViewModel.getFilteredCellularAnomalies(): List<CellularMonitor.CellularA
     filteredCellularAnomalies(_uiState.value)
 
 internal fun filteredCellularAnomalies(state: MainUiState): List<CellularMonitor.CellularAnomaly> {
-    if (!state.hideFalsePositives) return state.cellularAnomalies
+    if (!state.effectiveHideFalsePositives) return state.cellularAnomalies
     val fpCellularDetections = fpDetections(state, DetectionProtocol.CELLULAR)
     if (fpCellularDetections.isEmpty()) return state.cellularAnomalies
 
@@ -362,7 +386,7 @@ fun MainViewModel.getFilteredGnssAnomalies(): List<com.flockyou.monitoring.GnssS
     filteredGnssAnomalies(_uiState.value)
 
 internal fun filteredGnssAnomalies(state: MainUiState): List<com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomaly> {
-    if (!state.hideFalsePositives) return state.gnssAnomalies
+    if (!state.effectiveHideFalsePositives) return state.gnssAnomalies
     val fpGnssDetections = fpDetections(state, DetectionProtocol.GNSS)
     if (fpGnssDetections.isEmpty()) return state.gnssAnomalies
 
@@ -385,7 +409,7 @@ fun MainViewModel.getFilteredSatelliteAnomalies(): List<com.flockyou.monitoring.
     filteredSatelliteAnomalies(_uiState.value)
 
 internal fun filteredSatelliteAnomalies(state: MainUiState): List<com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly> {
-    if (!state.hideFalsePositives) return state.satelliteAnomalies
+    if (!state.effectiveHideFalsePositives) return state.satelliteAnomalies
     val fpSatelliteDetections = fpDetections(state, DetectionProtocol.SATELLITE)
     if (fpSatelliteDetections.isEmpty()) return state.satelliteAnomalies
 
@@ -407,7 +431,7 @@ fun MainViewModel.getFilteredUltrasonicAnomalies(): List<UltrasonicDetector.Ultr
     filteredUltrasonicAnomalies(_uiState.value)
 
 internal fun filteredUltrasonicAnomalies(state: MainUiState): List<UltrasonicDetector.UltrasonicAnomaly> {
-    if (!state.hideFalsePositives) return state.ultrasonicAnomalies
+    if (!state.effectiveHideFalsePositives) return state.ultrasonicAnomalies
     val fpUltrasonicDetections = fpDetections(state, DetectionProtocol.AUDIO)
     if (fpUltrasonicDetections.isEmpty()) return state.ultrasonicAnomalies
 
@@ -429,7 +453,7 @@ fun MainViewModel.getFilteredRogueWifiAnomalies(): List<RogueWifiMonitor.WifiAno
     filteredRogueWifiAnomalies(_uiState.value)
 
 internal fun filteredRogueWifiAnomalies(state: MainUiState): List<RogueWifiMonitor.WifiAnomaly> {
-    if (!state.hideFalsePositives) return state.rogueWifiAnomalies
+    if (!state.effectiveHideFalsePositives) return state.rogueWifiAnomalies
     val fpWifiDetections = fpDetections(state, DetectionProtocol.WIFI)
     if (fpWifiDetections.isEmpty()) return state.rogueWifiAnomalies
 
@@ -454,7 +478,7 @@ fun MainViewModel.getFilteredRfAnomaliesWithFp(): List<RfSignalAnalyzer.RfAnomal
 internal fun filteredRfAnomaliesWithFp(state: MainUiState): List<RfSignalAnalyzer.RfAnomaly> {
     // First apply advanced mode filter
     val advancedFiltered = modeFilteredRfAnomalies(state)
-    if (!state.hideFalsePositives) return advancedFiltered
+    if (!state.effectiveHideFalsePositives) return advancedFiltered
     val fpRfDetections = fpDetections(state, DetectionProtocol.RF)
     if (fpRfDetections.isEmpty()) return advancedFiltered
 

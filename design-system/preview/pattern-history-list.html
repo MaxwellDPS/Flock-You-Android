@@ -5,7 +5,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Screen pattern: history list - Flock-You design system</title>
+<title>Screen pattern: history list (superseded) - Flock-You design system</title>
 <style>
 /* GENERATED FILE - DO NOT EDIT. Source: design-system/tokens/tokens.json */
 /* Regenerate: python3 scripts/design_tokens.py */
@@ -611,12 +611,13 @@ h1, h2, h3, p { margin: 0; }
 <body>
 <header class="ds-head">
 <p class="ds-group">Patterns</p>
-<h1>Screen pattern: history list</h1>
-<p class="ds-desc">Main screen History tab (ui/screens/MainScreenHistoryTab.kt): status card, quick filters, date-grouped SwipeableDetectionCard list (DetectionRow in the correlated view).</p>
+<h1>Screen pattern: history list (superseded)</h1>
+<p class="ds-desc">Superseded in Phase 2 by the Detections tab (component-swipeable-detection-row.html, component-filter-chips.html) and Home (pattern-home.html). Kept for reference: Main screen History tab (ui/screens/MainScreenHistoryTab.kt): status card, quick filters, date-grouped SwipeableDetectionCard list (DetectionRow in the correlated view).</p>
 </header>
 <main class="ds-pair">
 <section class="ds-panel theme-dark" aria-label="Dark theme">
 <h2 class="ds-mode">Dark (shipping theme)</h2>
+<p class="ds-note"><b>Superseded.</b> The History tab of the old pager was replaced by the Detections tab (<code>DetectionsScreen</code>, <code>SwipeableDetectionRow</code>, <code>ToggleFilterChip</code> / <code>DropdownFilterChip</code>) and the Home tab; see <b>Swipeable detection row</b>, <b>Filter chips</b> and <b>Screen pattern: home</b>.</p>
 <div class="phone">
   <div class="appbar"><span class="grow">Flock-You</span><span class="icon-btn" role="img" aria-label="Filter"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z"/></svg></span><span class="icon-btn" role="img" aria-label="Settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg></span></div>
   <div class="tabs"><div class="tab selected"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 3a9 9 0 0 0-9 9H1l3.890 3.890.07.14L9 12H6c0-3.870 3.130-7 7-7s7 3.130 7 7-3.130 7-7 7c-1.930 0-3.680-.79-4.940-2.060l-1.420 1.420A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.280 2.540.72-1.210-3.500-2.080V8H12z"/></svg>History</div><div class="tab"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.500 3l-.16.03L15 5.100 9 3 3.360 4.900c-.21.07-.36.25-.36.48V20.500c0 .28.22.5.5.5l.16-.03L9 18.900l6 2.100 5.640-1.900c.21-.07.36-.25.36-.48V3.500c0-.28-.22-.5-.5-.5zM15 19l-6-2.110V5l6 2.110V19z"/></svg>Map</div><div class="tab"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2a10 10 0 1 0 10 10h-2a8 8 0 1 1-8-8z"/><path d="M12 6a6 6 0 1 0 6 6h-2a4 4 0 1 1-4-4z"/><path d="M12.7 12.7 20 5.4 18.6 4l-7.300 7.300z"/><circle cx="12" cy="12" r="1.600"/></svg>Nearby</div></div>
@@ -643,6 +644,7 @@ h1, h2, h3, p { margin: 0; }
 </section>
 <section class="ds-panel theme-light" aria-label="Light theme">
 <h2 class="ds-mode">Light</h2>
+<p class="ds-note"><b>Superseded.</b> The History tab of the old pager was replaced by the Detections tab (<code>DetectionsScreen</code>, <code>SwipeableDetectionRow</code>, <code>ToggleFilterChip</code> / <code>DropdownFilterChip</code>) and the Home tab; see <b>Swipeable detection row</b>, <b>Filter chips</b> and <b>Screen pattern: home</b>.</p>
 <div class="phone">
   <div class="appbar"><span class="grow">Flock-You</span><span class="icon-btn" role="img" aria-label="Filter"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z"/></svg></span><span class="icon-btn" role="img" aria-label="Settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg></span></div>
   <div class="tabs"><div class="tab selected"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 3a9 9 0 0 0-9 9H1l3.890 3.890.07.14L9 12H6c0-3.870 3.130-7 7-7s7 3.130 7 7-3.130 7-7 7c-1.930 0-3.680-.79-4.940-2.060l-1.420 1.420A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.280 2.540.72-1.210-3.500-2.080V8H12z"/></svg>History</div><div class="tab"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.500 3l-.16.03L15 5.100 9 3 3.360 4.900c-.21.07-.36.25-.36.48V20.500c0 .28.22.5.5.5l.16-.03L9 18.900l6 2.100 5.640-1.900c.21-.07.36-.25.36-.48V3.500c0-.28-.22-.5-.5-.5zM15 19l-6-2.110V5l6 2.110V19z"/></svg>Map</div><div class="tab"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2a10 10 0 1 0 10 10h-2a8 8 0 1 1-8-8z"/><path d="M12 6a6 6 0 1 0 6 6h-2a4 4 0 1 1-4-4z"/><path d="M12.7 12.7 20 5.4 18.6 4l-7.300 7.300z"/><circle cx="12" cy="12" r="1.600"/></svg>Nearby</div></div>

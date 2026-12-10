@@ -112,7 +112,7 @@ internal class StableListOrder {
  * for a different list, so the sorted order is applied at once.
  */
 internal fun MainUiState.listOrderSettings(): List<Any?> = listOf(
-    hideFalsePositives,
+    effectiveHideFalsePositives,
     fpFilterThreshold,
     hideBaseline,
     filterThreatLevel,
@@ -124,6 +124,8 @@ internal fun MainUiState.listOrderSettings(): List<Any?> = listOf(
     filterCustomEndTime,
     filterSignalStrength,
     filterActiveOnly,
+    filterNeedsReview,
+    filterMinThreatLevel,
     sortOrder,
     searchQuery
 )

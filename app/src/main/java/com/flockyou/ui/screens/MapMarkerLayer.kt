@@ -32,14 +32,13 @@ import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
-import java.text.SimpleDateFormat
-import java.util.*
 import kotlin.math.cos
 
 /**
  * The MapView side of the detection map: the detection marker layer (diffed against the one
  * MapView, never cleared and rebuilt), the GPS accuracy circle, view fitting, the tile source,
- * and the sheet a tapped detection marker opens. MapScreen.kt holds the screen scaffold.
+ * and the map chrome (GPS chip, empty state). MapScreen.kt holds the screen scaffold and
+ * MapSheets.kt the one bottom sheet.
  */
 
 /** A detection marker; [cluster] is the data it currently shows (updated in place). */
@@ -62,6 +61,8 @@ internal class MapMarkerLayer(
      */
     private val colors: FlockColors = LightFlockColors
 ) {
+    /** Advanced mode: marker titles add the raw device type name. Set with [setAdvanced]. */
+    private var advanced = false
     private val markers = HashMap<String, DetectionClusterMarker>()
     private val iconCache = HashMap<Int, Drawable>()
     private var accuracyCircle: Polygon? = null
@@ -116,7 +117,7 @@ internal class MapMarkerLayer(
         }
         if (cluster.isSingle) {
             val point = cluster.members.first()
-            marker.title = point.title
+            marker.title = mapMarkerTitleFor(point.title, advanced)
             marker.snippet = point.snippet
             marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
             marker.icon = icon(point.threatLevel, SINGLE_SIZE_PX)
@@ -125,6 +126,16 @@ internal class MapMarkerLayer(
             marker.snippet = "Tap to zoom in"
             marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
             marker.icon = icon(cluster.highestThreatLevel, clusterSizePx(cluster.count))
+        }
+    }
+
+    /** Switch marker titles between simple and advanced mode; re-titles the existing markers. */
+    fun setAdvanced(value: Boolean) {
+        if (value == advanced) return
+        advanced = value
+        markers.values.forEach { marker ->
+            val cluster = marker.cluster
+            if (cluster.isSingle) marker.title = mapMarkerTitleFor(cluster.members.first().title, value)
         }
     }
 
@@ -375,327 +386,6 @@ internal val HTTPS_MAPNIK: OnlineTileSourceBase by lazy {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun MapDetectionSheet(
-    detection: Detection,
-    onDismiss: () -> Unit,
-    onCopyCoordinates: ((Double, Double) -> Unit)? = null,
-    onViewFullDetails: ((String) -> Unit)? = null
-) {
-    val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy HH:mm:ss", Locale.getDefault()) }
-    val advancedMode = LocalAdvancedMode.current
-    var showCopiedToast by remember { mutableStateOf(false) }
-
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            // Header with device info
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = detection.deviceType.toIcon(),
-                    contentDescription = null,
-                    modifier = Modifier.size(32.dp)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = detection.deviceType.name.replace("_", " "),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    detection.manufacturer?.let {
-                        Text(
-                            text = it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                ThreatBadge(threatLevel = detection.threatLevel)
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Detection statistics
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                )
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp)
-                ) {
-                    // Seen count
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Visibility,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Seen ${detection.seenCount} time${if (detection.seenCount > 1) "s" else ""}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // First seen timestamp
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Schedule,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text(
-                                text = "First seen",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = dateFormat.format(Date(detection.timestamp)),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    // Last seen timestamp
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Update,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text(
-                                text = "Last seen",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = dateFormat.format(Date(detection.lastSeenTimestamp)),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Device identifiers
-            detection.macAddress?.let {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Bluetooth,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        "MAC: $it",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
-            }
-            detection.ssid?.let {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Wifi,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        "SSID: $it",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.SignalCellularAlt,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    "Signal: ${detection.signalReading().label}",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-
-            // Location with copy button
-            if (detection.latitude != null && detection.longitude != null) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.LocationOn,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Location",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "%.6f, %.6f".format(detection.latitude, detection.longitude),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                        if (onCopyCoordinates != null) {
-                            IconButton(
-                                onClick = {
-                                    onCopyCoordinates(detection.latitude, detection.longitude)
-                                    showCopiedToast = true
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = if (showCopiedToast) Icons.Default.Check else Icons.Default.ContentCopy,
-                                    contentDescription = "Copy coordinates",
-                                    tint = if (showCopiedToast) FlockTheme.colors.statusActive else MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Reset copied toast after delay
-                LaunchedEffect(showCopiedToast) {
-                    if (showCopiedToast) {
-                        kotlinx.coroutines.delay(2000)
-                        showCopiedToast = false
-                    }
-                }
-            }
-
-            // Advanced mode: the raw detection fields the simple sheet summarises
-            if (advancedMode) {
-                Spacer(modifier = Modifier.height(12.dp))
-                CollapsibleSection(
-                    title = "Technical details",
-                    icon = Icons.Default.Code,
-                    defaultExpanded = true
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        MapSheetKeyValueRow("Threat score", "${detection.threatScore} / 100")
-                        MapSheetKeyValueRow("Protocol", detection.protocol.name)
-                        MapSheetKeyValueRow("Detection method", detection.detectionMethod.name)
-                        MapSheetKeyValueRow("RSSI", "${detection.rssi} dBm")
-                        MapSheetKeyValueRow("Detection ID", detection.id)
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Action buttons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // View Full Details button
-                if (onViewFullDetails != null) {
-                    OutlinedButton(
-                        onClick = {
-                            onViewFullDetails(detection.id)
-                            onDismiss()
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.OpenInFull,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Full Details")
-                    }
-                }
-
-                // Close button
-                Button(
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Close")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(32.dp))
-        }
-    }
-}
-
-/** One label / monospace value line of the sheet's technical details. */
-@Composable
-private fun MapSheetKeyValueRow(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(0.4f)
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
-            modifier = Modifier.weight(0.6f)
-        )
-    }
-}
-
 /**
  * GPS Status Indicator component
  */
@@ -705,6 +395,7 @@ internal fun GpsStatusIndicator(
     accuracyMeters: Float?,
     modifier: Modifier = Modifier
 ) {
+    val advancedMode = LocalAdvancedMode.current
     val (statusColor, statusIcon, statusText) = when (status) {
         MapGpsStatus.ACTIVE -> Triple(
             FlockTheme.colors.statusActive,
@@ -754,9 +445,10 @@ internal fun GpsStatusIndicator(
                     fontWeight = FontWeight.Medium,
                     color = statusColor
                 )
-                if (status == MapGpsStatus.ACTIVE && accuracyMeters != null) {
+                // Estimated from signal strength, not the GPS fix: advanced mode only, labelled
+                if (advancedMode && status == MapGpsStatus.ACTIVE && accuracyMeters != null) {
                     Text(
-                        text = "+/- ${accuracyMeters.toInt()}m",
+                        text = mapAccuracyEstimateLabel(accuracyMeters),
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

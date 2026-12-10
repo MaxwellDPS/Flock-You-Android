@@ -11,58 +11,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.flockyou.data.model.*
-import com.flockyou.ui.components.*
-
-@Composable
-fun SatelliteConnectionBanner(
-    satelliteState: com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState
-) {
-    val providerName = when (satelliteState.provider) {
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.STARLINK -> "Starlink"
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.SKYLO -> "Skylo"
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.GLOBALSTAR -> "Globalstar"
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.AST_SPACEMOBILE -> "AST SpaceMobile"
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.LYNK -> "Lynk"
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.IRIDIUM -> "Iridium"
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.INMARSAT -> "Inmarsat"
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.UNKNOWN -> satelliteState.networkName ?: "Unknown"
-    }
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = com.flockyou.ui.theme.FlockTheme.colors.statusWarning,
-        contentColor = Color.Black
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.SatelliteAlt,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Connected to $providerName Satellite",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Not a terrestrial connection",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-        }
-    }
-}
+import com.flockyou.ui.components.MarkdownLiteText
 
 @Composable
 fun AiAnalysisResultDialog(
@@ -192,50 +143,4 @@ fun AiAnalysisResultDialog(
             }
         }
     )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun LastDetectionAlert(
-    detection: Detection,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val threatColor = detection.threatLevel.toColor()
-
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = threatColor.copy(alpha = 0.1f)
-        ),
-        onClick = onClick
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Default.NotificationsActive,
-                contentDescription = null,
-                tint = threatColor,
-                modifier = Modifier.size(24.dp)
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "LATEST DETECTION",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = threatColor
-                )
-                Text(
-                    text = detection.deviceType.name.replace("_", " "),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            ThreatBadge(threatLevel = detection.threatLevel)
-        }
-    }
 }

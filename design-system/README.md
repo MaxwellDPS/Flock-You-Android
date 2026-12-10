@@ -139,6 +139,40 @@ its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 te
 | `SectionHeader(title, icon, action)` | `CommonComponents.kt` | `component-section-header.html` |
 | `ConfirmDialog(...)` | `ConfirmDialog.kt` | `component-dialogs.html` |
 | `LocalAdvancedMode`, `ProvideAdvancedMode` | `AdvancedMode.kt` | - |
+| `FlockBottomBar(selected, onSelect, detectionsBadgeCount)`, `MainTab`, `enabledMainTabs()` | `ui/navigation/FlockBottomBar.kt` | `component-bottom-bar.html` |
+| `SwipeableDetectionRow(model, detection, onClick, onMarkReviewed, onMarkFalsePositive)` | `SwipeableDetectionRow.kt` | `component-swipeable-detection-row.html` |
+| `ToggleFilterChip(label, selected, onToggle)`, `DropdownFilterChip(label, selectedSummary, options, ...)` | `FilterChipMenu.kt` | `component-filter-chips.html` |
+| `CountSegmentedRow(segments, selectedKey, onSelect)`, `CountSegment(key, label, count, icon)` | `CountSegmentedRow.kt` | `component-segmented-row.html` |
+| `LocalAppSnackbarHostState`, `rememberAppSnackbarHostState()` | `AppSnackbar.kt` | - |
+
+- `FlockBottomBar`: M3 `NavigationBar` on `surface`; selected item `primaryContainer` indicator with `onPrimaryContainer`
+  icon, label always shown. Tabs whose OEM flag is off are removed, never disabled. Only Detections carries a badge (count of
+  detections that need review, "99+" above 99); there is no "all clear" badge. Spoken as "Detections, 2 need review".
+- `SwipeableDetectionRow`: a `DetectionRow` with swipe start-to-end = Mark reviewed, end-to-start = Mark false positive
+  ("Safe"). The row snaps back, the list updates from data, the screen shows an Undo snackbar. Swipes have matching
+  accessibility actions and are off once the user gave a verdict. A tap opens the detail.
+- `ToggleFilterChip` shows a check mark when on; `DropdownFilterChip` reads "label ▾" with no choice and the choice summary
+  (selected style) with one, single or multi select, optional "Clear". State is never colour alone.
+- `CountSegmentedRow`: M3 single-choice segmented buttons, label + count in `dataSmall`; up to 4 segments share the width,
+  more scroll on one line so no label is cut.
+- `LocalAppSnackbarHostState`: the one snackbar host, provided by the tab scaffold and drawn above the bottom bar. Screens post
+  to it instead of owning a `SnackbarHost`; a message survives a tab switch.
+
+### Screen patterns
+
+| Pattern | Kotlin | Card | Design |
+|---|---|---|---|
+| Home | `ui/screens/HomeScreen.kt` (+ `HomeStatusHero`, `HomeSensorGrid`, `HomeTechnicalDetails`) | `pattern-home.html` | `docs/ui-rework/designs/Main.dc.html` |
+| Detections | `DetectionsScreen.kt`, `DetectionsFilterBar.kt`, `DetectionsList.kt` | `component-swipeable-detection-row.html`, `component-filter-chips.html` | `Detections.dc.html` |
+| Detection detail (full screen) | `DetectionDetailRoute.kt`, `DetectionDetailScreen.kt` + section files | `pattern-detection-detail.html` | `Detail.dc.html` |
+| Nearby | `NearbyDevicesScreen.kt`, `NearbyDeviceRow.kt` | `pattern-nearby.html` | `Nearby.dc.html` |
+
+`pattern-detail-sheet.html` and `pattern-history-list.html` describe the retired bottom sheet and History tab and are kept
+only for reference (marked superseded).
+
+**The detail opens on the first tap**, in simple and advanced mode, from every list (Detections, Home "Needs attention",
+related detections, map sheet) and from notifications. No row expands in place first, and swipes are shortcuts, never the
+only path to an action (Safe / Threat are also on the detail's bottom bar).
 
 ### Advanced mode
 
@@ -164,6 +198,11 @@ Destinations are the sealed `Route` in `ui/navigation/Route.kt` (navigation-comp
 `navController.navigate(Route.Settings)`, never a string. Each route keeps its old string as `legacyName`, used
 only by the debug screenshot automation (`pending_route`), `OemFeatureFlags.isRouteEnabled` and logs. OEM feature
 flags remove whole destinations.
+
+- Tab graph `Route.Main`: `Home` (start), `Detections`, `Nearby`, `Map`, inside the tab scaffold with `FlockBottomBar`.
+- Pushed full screen (no bottom bar): `Route.DetectionDetail(id)`, `Route.Cellular`, `Route.Flipper` and every settings or
+  sensor screen. Notification deep links pass the detection id to `DetectionDetail`; details stack.
+- `MainViewModel` is scoped to the `Route.Main` entry and shared; never build one per destination or per list item.
 
 Dark and light:
 

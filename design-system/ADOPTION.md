@@ -53,6 +53,11 @@ Common literal to token map:
 | Settings row | `SettingsGroup(title) { SettingsRow(...) / SwitchRow(...) ; SettingsDivider() }` | a local `*ToggleRow` / `Row { Text; Switch }` |
 | Threshold slider | `SliderRow(title, value, onValueChangeFinished)`: local state while dragging, persist on release | a `Slider` that writes DataStore in `onValueChange` |
 | Detection in a list | `DetectionRow(model)` with `buildDetectionRowModel` off the main thread; key by `model.id`, `contentType = DETECTION_ROW_CONTENT_TYPE` | a per-screen card, a `hiltViewModel()` per item |
+| Detection in a list with swipe marks | `SwipeableDetectionRow(...)`; Undo through the app snackbar | `SwipeableDetectionCard` (retired), a row that dismisses itself |
+| Filter chip row | `ToggleFilterChip` (on/off) and `DropdownFilterChip` (menu) from `FilterChipMenu.kt` | a private `*Chip`, a raw `FilterChip` without the check mark |
+| Category switch with counts | `CountSegmentedRow(segments, selectedKey, onSelect)` | a `TabRow` or a row of buttons with counts in the label |
+| Top-level navigation | `FlockBottomBar` in the tab scaffold (OEM flags remove tabs) | a per-screen bottom bar, a pager |
+| Snackbar | `LocalAppSnackbarHostState.current` (or `rememberAppSnackbarHostState()`) | a screen-local `SnackbarHost` under the bottom bar |
 | Labelled value | `KeyValueRow(label, value)` (mono by default, copyable, em dash when missing) | `Row { Text(label); Text(value) }` |
 | Advanced-only data | `TechnicalDetailsSection { advanced -> ... }` ending in `RawFieldsSection(obj, excludeKeys = <keys with a bespoke row>)` | `if (showAdvanced)` blocks scattered through the screen; dropping keys that have no row |
 | Expand / collapse | `ExpandableSection(title, expanded, onExpandedChange)` | a local expand state + chevron |
@@ -76,6 +81,8 @@ design; advanced mode must show everything simple mode shows plus the technical 
 and `RawFieldsSection` never filter unknown keys.
 
 Navigation: navigate with the typed `Route` (`ui/navigation/Route.kt`), e.g. `navController.navigate(Route.Settings)`.
+A detection opens `Route.DetectionDetail(id)` on the **first tap**, in every mode and from every list; nothing expands in
+place first and a swipe is never the only path to an action.
 String routes (`Route.legacyName`) exist only for the debug screenshot automation and `OemFeatureFlags.isRouteEnabled`.
 
 Colours: `AppColors` and the deprecated aliases (`ThreatCritical`, `StatusActive`, ...) are gone; use the tokens.
@@ -104,7 +111,13 @@ Update its preview card in the same change, then run `python3 scripts/design_tok
 |---|---|
 | `ThreatBadge` | `src/cards/component-threat-badge.html` |
 | `DetectionRow` | `component-detection-row.html` |
-| `SwipeableDetectionCard` | `component-detection-card.html`, `pattern-history-list.html` |
+| `SwipeableDetectionRow` | `component-swipeable-detection-row.html` |
+| `FlockBottomBar` | `component-bottom-bar.html` |
+| `ToggleFilterChip`, `DropdownFilterChip` | `component-filter-chips.html` |
+| `CountSegmentedRow` | `component-segmented-row.html` |
+| `HomeScreen`, `HomeStatusHero`, `HomeSensorGrid` | `pattern-home.html` |
+| `DetectionDetailScreen`, `DetectionDetailHeader`, `DetectionDetailBottomBar` | `pattern-detection-detail.html` |
+| `NearbyDevicesScreen`, `NearbyDeviceRow` | `pattern-nearby.html` |
 | `FindingCard` | `component-finding-card.html` |
 | `StatusChip` / `StatusTone`, `SubsystemIndicator`, `StatusCard`, `SignalIndicator`, `SubsystemStatus.presentation()` | `component-status-indicators.html` |
 | `KeyValueRow` | `component-key-value-row.html` |
@@ -117,7 +130,7 @@ Update its preview card in the same change, then run `python3 scripts/design_tok
 | `SettingsRow`, `SwitchRow`, `SettingsGroup` | `component-settings-rows.html`, `pattern-settings-category.html` |
 | `EmptyStateView`, `ErrorState`, `LoadingState` | `component-feedback-states.html` |
 | `ConfirmDialog` | `component-dialogs.html` |
-| `ThreatHeader` | `component-threat-header.html`, `pattern-detail-sheet.html` |
+| `ThreatHeader` | `component-threat-header.html` |
 | `PatternAlertBanner`, `FalsePositiveBanner` | `component-banners.html` |
 | `SliderRow` | `component-sliders-toggles.html` |
 

@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -20,39 +21,56 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.flockyou.data.model.*
+import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 import java.text.SimpleDateFormat
 import java.util.*
 
 /**
- * Maximum number of related detections to display before showing "See All" button.
+ * Number of related detections shown before the "See all" control in simple mode.
  */
 private const val MAX_VISIBLE_DETECTIONS = 5
 
 /**
  * Section displaying related detections for a detection detail view.
  * Shows a horizontal scrollable row of compact detection cards with a header
- * showing the count and optional "See All" button.
+ * showing the count and a "See all" control when the list is capped.
  *
  * Related detections can include:
  * - Same MAC address seen at different times/locations
  * - Nearby detections (same approximate location)
  * - Same device type from same manufacturer
  *
+ * Simple mode shows the first [initialVisible] cards; "See all (N)" then either calls the external
+ * [onSeeAllClick] (when provided and [showSeeAll] is true) or expands the row in place (state kept across
+ * configuration changes). Advanced mode ([LocalAdvancedMode]) always shows every related detection, uncapped,
+ * and adds the raw RSSI to each card.
+ *
  * @param relatedDetections List of related detection objects
  * @param onDetectionClick Callback when a detection card is clicked
- * @param onSeeAllClick Callback when "See All" button is clicked
+ * @param onSeeAllClick Optional external "See all" destination; null expands the row in place
  * @param modifier Optional modifier for the section container
+ * @param showSeeAll Whether [onSeeAllClick] is wired to a real destination. When false, "See all" expands the
+ *   row in place instead of calling it (it is never hidden while detections are capped).
+ * @param initialVisible Cards shown before "See all" in simple mode
  */
 @Composable
 fun RelatedDetectionsSection(
     relatedDetections: List<Detection>,
     onDetectionClick: (Detection) -> Unit,
-    onSeeAllClick: () -> Unit,
+    onSeeAllClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    showSeeAll: Boolean = relatedDetections.size > MAX_VISIBLE_DETECTIONS
+    showSeeAll: Boolean = onSeeAllClick != null,
+    initialVisible: Int = MAX_VISIBLE_DETECTIONS
 ) {
-    val visibleDetections = relatedDetections.take(MAX_VISIBLE_DETECTIONS)
+    val advanced = LocalAdvancedMode.current
+    var expandedInPlace by rememberSaveable { mutableStateOf(false) }
+    val cap = initialVisible.coerceAtLeast(0)
+    val showAll = advanced || expandedInPlace || relatedDetections.size <= cap
+    val visibleDetections = if (showAll) relatedDetections else relatedDetections.take(cap)
+    val hiddenCount = relatedDetections.size - visibleDetections.size
+    val externalSeeAll = if (showSeeAll) onSeeAllClick else null
+    val onSeeAll: () -> Unit = externalSeeAll ?: { expandedInPlace = true }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -66,8 +84,8 @@ fun RelatedDetectionsSection(
             // Header with title and count badge
             RelatedDetectionsHeader(
                 count = relatedDetections.size,
-                showSeeAll = showSeeAll,
-                onSeeAllClick = onSeeAllClick
+                showSeeAll = hiddenCount > 0,
+                onSeeAllClick = onSeeAll
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -76,7 +94,7 @@ fun RelatedDetectionsSection(
                 // Empty state
                 RelatedDetectionsEmptyState()
             } else {
-                // Horizontal scrollable row of compact cards
+                // Horizontal scrollable row of compact cards (plain Row: not a lazy layout)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -84,17 +102,20 @@ fun RelatedDetectionsSection(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     visibleDetections.forEach { detection ->
-                        CompactDetectionCard(
-                            detection = detection,
-                            onClick = { onDetectionClick(detection) }
-                        )
+                        key(detection.id) {
+                            CompactDetectionCard(
+                                detection = detection,
+                                onClick = { onDetectionClick(detection) },
+                                showRssi = advanced
+                            )
+                        }
                     }
 
-                    // Show "See All" card at the end if there are more detections
-                    if (showSeeAll && relatedDetections.size > MAX_VISIBLE_DETECTIONS) {
+                    // "See all" card at the end while detections are capped
+                    if (hiddenCount > 0) {
                         SeeAllCard(
-                            remainingCount = relatedDetections.size - MAX_VISIBLE_DETECTIONS,
-                            onClick = onSeeAllClick
+                            remainingCount = hiddenCount,
+                            onClick = onSeeAll
                         )
                     }
                 }
@@ -157,7 +178,7 @@ private fun RelatedDetectionsHeader(
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = "See All",
+                    text = "See all ($count)",
                     style = MaterialTheme.typography.labelMedium
                 )
                 Icon(
@@ -209,7 +230,8 @@ private fun RelatedDetectionsEmptyState() {
 private fun CompactDetectionCard(
     detection: Detection,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showRssi: Boolean = false
 ) {
     val threatColor = detection.threatLevel.toColor()
     val timeAgo = lastSeenRowLabel(detection, System.currentTimeMillis())
@@ -277,6 +299,16 @@ private fun CompactDetectionCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Advanced mode: raw stored RSSI
+            if (showRssi) {
+                Text(
+                    text = "RSSI ${detection.rssi} dBm",
+                    style = FlockTheme.typography.dataSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
                 )
             }
 
@@ -359,7 +391,7 @@ private fun SeeAllCard(
             )
 
             Text(
-                text = "See All",
+                text = "See all",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -417,8 +449,7 @@ private fun RelatedDetectionsSectionPreview() {
     FlockYouTheme {
         RelatedDetectionsSection(
             relatedDetections = sampleDetections,
-            onDetectionClick = {},
-            onSeeAllClick = {}
+            onDetectionClick = {}
         )
     }
 }
@@ -429,8 +460,7 @@ private fun RelatedDetectionsSectionEmptyPreview() {
     FlockYouTheme {
         RelatedDetectionsSection(
             relatedDetections = emptyList(),
-            onDetectionClick = {},
-            onSeeAllClick = {}
+            onDetectionClick = {}
         )
     }
 }
@@ -466,8 +496,7 @@ private fun RelatedDetectionsSectionManyPreview() {
     FlockYouTheme {
         RelatedDetectionsSection(
             relatedDetections = sampleDetections,
-            onDetectionClick = {},
-            onSeeAllClick = {}
+            onDetectionClick = {}
         )
     }
 }

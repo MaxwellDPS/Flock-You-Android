@@ -1,9 +1,8 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.flockyou.ui.screens
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,8 +16,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -27,10 +29,6 @@ import com.flockyou.data.model.*
 import com.flockyou.service.ScanningService
 import com.flockyou.ui.components.*
 import com.flockyou.ui.theme.*
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 
@@ -43,22 +41,22 @@ import org.osmdroid.views.MapView
  * - Clustering runs in the view model on Dispatchers.Default; [MapMarkerLayer] diffs the
  *   result against the existing markers.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MapScreen(
     viewModel: MapViewModel = hiltViewModel(),
-    onNavigateBack: () -> Unit,
-    onNavigateToDetectionDetail: ((String) -> Unit)? = null,
-    onNavigateToRouteSweep: (() -> Unit)? = null
+    onNavigateBack: (() -> Unit)? = null,
+    onNavigateToRouteSweep: () -> Unit = {},
+    onOpenDetection: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val advancedMode = LocalAdvancedMode.current
     val clusters by viewModel.clusters.collectAsStateWithLifecycle()
     val summary by viewModel.locationSummary.collectAsStateWithLifecycle()
     val remoteIdDetections by viewModel.remoteIdDetections.collectAsStateWithLifecycle()
     val activeFilterCount by viewModel.activeFilterCount.collectAsStateWithLifecycle()
-    var selectedDetection by remember { mutableStateOf<Detection?>(null) }
     var mapView by remember { mutableStateOf<MapView?>(null) }
-    var showFilterSheet by remember { mutableStateOf(false) }
+    // The one bottom sheet: opening a content replaces the current one (never stacked)
+    var sheet by remember { mutableStateOf<MapSheetContent?>(null) }
 
     // Imported camera dataset layer (MapKnownCameraLayer.kt)
     val knownCameraLayer: KnownCameraMapViewModel = hiltViewModel()
@@ -129,7 +127,9 @@ fun MapScreen(
         currentMap?.let { map ->
             MapMarkerLayer(
                 map = map,
-                onPointClick = { point -> selectedDetection = viewModel.findDetection(point.id) },
+                onPointClick = { point ->
+                    viewModel.findDetection(point.id)?.let { sheet = MapSheetContent.Detection(it) }
+                },
                 onClusterClick = { cluster ->
                     // Zoom in to show individual markers
                     zoomToFitPoints(
@@ -165,6 +165,11 @@ fun MapScreen(
         }
     }
 
+    // Marker titles follow the advanced-mode switch
+    LaunchedEffect(markerLayer, advancedMode) {
+        markerLayer?.setAdvanced(advancedMode)
+    }
+
     // GPS accuracy circle (only while there are detections with coordinates, as before)
     LaunchedEffect(markerLayer, summary) {
         val layer = markerLayer ?: return@LaunchedEffect
@@ -175,31 +180,29 @@ fun MapScreen(
         }
     }
 
-    KnownCameraMapLayer(mapView = mapView, viewModel = knownCameraLayer)
+    KnownCameraMapLayer(
+        mapView = mapView,
+        viewModel = knownCameraLayer,
+        onCameraClick = { camera -> sheet = MapSheetContent.Camera(camera) }
+    )
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Detection Map") },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
+            FlockTopBar(
+                title = "Map",
+                onBack = onNavigateBack,
                 actions = {
                     // Filter button
                     FilterButton(
                         filterCount = activeFilterCount,
-                        onClick = { showFilterSheet = true }
+                        onClick = { sheet = MapSheetContent.Filters }
                     )
 
                     // Known cameras layer on/off (only once a dataset is imported)
                     KnownCameraLayerToggle(knownCameraLayer)
                     // Route sweep report and exports for a trip / time window
-                    if (onNavigateToRouteSweep != null) {
-                        IconButton(onClick = onNavigateToRouteSweep) {
-                            Icon(Icons.Default.Route, contentDescription = "Route sweep report")
-                        }
+                    IconButton(onClick = onNavigateToRouteSweep) {
+                        Icon(Icons.Default.Route, contentDescription = "Route sweep report")
                     }
 
                     // Reset View / Zoom to fit all markers - always works
@@ -280,10 +283,10 @@ fun MapScreen(
                     Card(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(32.dp)
+                            .padding(FlockTheme.spacing.xxl)
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(FlockTheme.spacing.lg),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
@@ -326,14 +329,14 @@ fun MapScreen(
                 accuracyMeters = summary.accuracyMeters,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(16.dp)
+                    .padding(FlockTheme.spacing.lg)
             )
 
             // Detection count (top-end corner)
             Card(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(16.dp)
+                    .padding(FlockTheme.spacing.lg)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -353,34 +356,21 @@ fun MapScreen(
                 }
             }
 
-            // Legend (bottom-start corner)
+            // Legend chip (bottom-start corner); tapping it shows the legend card
             if (hasLocationData || knownCamerasVisible) {
-                Card(
+                MapLegend(
+                    showKnownCameras = knownCamerasVisible,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(16.dp)
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "Threat Levels",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        LegendItem("Critical", ThreatLevel.CRITICAL.toColor())
-                        LegendItem("High", ThreatLevel.HIGH.toColor())
-                        LegendItem("Medium", ThreatLevel.MEDIUM.toColor())
-                        LegendItem("Low", ThreatLevel.LOW.toColor())
-                        LegendItem("Info", ThreatLevel.INFO.toColor())
-                        if (knownCamerasVisible) KnownCameraLegend()
-                    }
-                }
+                        .padding(FlockTheme.spacing.lg)
+                )
             }
 
             // Attribution (bottom-end corner)
             Card(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(16.dp),
+                    .padding(FlockTheme.spacing.lg),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
                 )
@@ -394,31 +384,13 @@ fun MapScreen(
         }
     }
 
-    // Detection detail sheet
-    selectedDetection?.let { detection ->
-        MapDetectionSheet(
-            detection = detection,
-            onDismiss = { selectedDetection = null },
-            onCopyCoordinates = { lat, lon ->
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val clip = ClipData.newPlainText("coordinates", "$lat, $lon")
-                clipboard.setPrimaryClip(clip)
-            },
-            onViewFullDetails = onNavigateToDetectionDetail?.let { { id -> it(id) } }
-        )
-    }
-
-    // Filter bottom sheet (the only place that needs the full filter state)
-    if (showFilterSheet) {
-        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-        MapFilterBottomSheet(
-            uiState = uiState,
-            viewModel = viewModel,
-            onDismiss = { showFilterSheet = false }
-        )
-    }
+    MapSheetHost(
+        content = sheet,
+        viewModel = viewModel,
+        onDismiss = { sheet = null },
+        onOpenDetection = onOpenDetection
+    )
 }
-
 /** Set once the map has been shown; it then stays composed under any empty state. */
 private class MapActivationLatch {
     var activated: Boolean = false
@@ -489,214 +461,57 @@ private fun DetectionMapView(
     )
 }
 
-@Composable
-private fun LegendItem(
-    label: String,
-    color: androidx.compose.ui.graphics.Color
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(vertical = 2.dp)
-    ) {
-        Box(modifier = Modifier.size(12.dp).padding(2.dp)) {
-            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(color = color)
-            }
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text = label, style = MaterialTheme.typography.labelSmall)
-    }
-}
-
 /**
- * Filter bottom sheet for the map screen
+ * One "Legend" chip; tapping it toggles a small card with the five threat levels (severity glyph + word + accent
+ * colour, never colour alone), most severe first, and the known-camera categories when that layer is shown.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun MapFilterBottomSheet(
-    uiState: MapUiState,
-    viewModel: MapViewModel,
-    onDismiss: () -> Unit
-) {
-    // Section expansion states
-    var timeRangeExpanded by remember { mutableStateOf(uiState.filterTimeRange != TimeRange.ALL_TIME) }
-    var protocolExpanded by remember { mutableStateOf(uiState.filterProtocols.isNotEmpty()) }
-    var threatExpanded by remember { mutableStateOf(uiState.filterThreatLevel != null) }
-    var signalExpanded by remember { mutableStateOf(uiState.filterSignalStrength.isNotEmpty()) }
-    var deviceTypeExpanded by remember { mutableStateOf(uiState.filterDeviceTypes.isNotEmpty()) }
-
-    // M3 1.3 pads sheet content with safeDrawing bottom (nav bar + IME): no manual inset here.
-    ModalBottomSheet(
-        onDismissRequest = onDismiss
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp)
-        ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Map Filters",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                TextButton(onClick = { viewModel.clearFilters() }) {
-                    Text("Clear")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Quick Filters Row
-            Text(
-                text = "Quick Filters",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            QuickFiltersRow(
-                activeOnly = uiState.filterActiveOnly,
-                timeRange = uiState.filterTimeRange,
-                onActiveOnlyChange = { viewModel.setActiveOnly(it) },
-                onTimeRangeChange = { viewModel.setTimeRange(it) }
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-            Divider()
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Time Range Section
-            CollapsibleFilterSection(
-                title = "Time Range",
-                selectedCount = if (uiState.filterTimeRange != TimeRange.ALL_TIME) 1 else 0,
-                expanded = timeRangeExpanded,
-                onExpandedChange = { timeRangeExpanded = it }
-            ) {
-                TimeRangeFilterSection(
-                    selected = uiState.filterTimeRange,
-                    customStart = uiState.filterCustomStartTime,
-                    customEnd = uiState.filterCustomEndTime,
-                    onSelectPreset = { viewModel.setTimeRange(it) },
-                    onSelectCustom = { start, end -> viewModel.setCustomTimeRange(start, end) }
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Divider()
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Protocol Section
-            CollapsibleFilterSection(
-                title = "Protocol",
-                selectedCount = uiState.filterProtocols.size,
-                expanded = protocolExpanded,
-                onExpandedChange = { protocolExpanded = it }
-            ) {
-                ProtocolFilterSection(
-                    selected = uiState.filterProtocols,
-                    onToggle = { viewModel.toggleProtocolFilter(it) }
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Divider()
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Threat Level Section
-            CollapsibleFilterSection(
-                title = "Threat Level",
-                selectedCount = if (uiState.filterThreatLevel != null) 1 else 0,
-                expanded = threatExpanded,
-                onExpandedChange = { threatExpanded = it }
-            ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ThreatLevel.entries.forEach { level ->
-                        FilterChip(
-                            selected = uiState.filterThreatLevel == level,
-                            onClick = {
-                                viewModel.setThreatFilter(
-                                    if (uiState.filterThreatLevel == level) null else level
-                                )
-                            },
-                            label = { Text(level.name) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = level.toColor().copy(alpha = 0.2f),
-                                selectedLabelColor = level.toColor()
+private fun MapLegend(showKnownCameras: Boolean, modifier: Modifier = Modifier) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val levels = remember { mapLegendLevels() }
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+        if (expanded) {
+            Card {
+                Column(modifier = Modifier.padding(FlockTheme.spacing.md)) {
+                    Text(
+                        text = "Threat levels",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+                    levels.forEach { level ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(vertical = FlockTheme.spacing.xxs)
+                        ) {
+                            Icon(
+                                imageVector = level.toIcon(),
+                                contentDescription = null,
+                                tint = level.toColor(),
+                                modifier = Modifier.size(FlockTheme.sizes.iconSm)
                             )
-                        )
+                            Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
+                            Text(text = level.displayName, style = MaterialTheme.typography.labelSmall)
+                        }
                     }
+                    if (showKnownCameras) KnownCameraLegend()
                 }
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Divider()
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Signal Strength Section
-            CollapsibleFilterSection(
-                title = "Signal Strength",
-                selectedCount = uiState.filterSignalStrength.size,
-                expanded = signalExpanded,
-                onExpandedChange = { signalExpanded = it }
-            ) {
-                SignalStrengthFilterSection(
-                    selected = uiState.filterSignalStrength,
-                    onToggle = { viewModel.toggleSignalStrengthFilter(it) }
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Divider()
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Device Type Section
-            CollapsibleFilterSection(
-                title = "Device Type",
-                selectedCount = uiState.filterDeviceTypes.size,
-                expanded = deviceTypeExpanded,
-                onExpandedChange = { deviceTypeExpanded = it }
-            ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DeviceType.entries.forEach { type ->
-                        FilterChip(
-                            selected = type in uiState.filterDeviceTypes,
-                            onClick = { viewModel.toggleDeviceTypeFilter(type) },
-                            label = { Text(type.name.replace("_", " ")) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = type.toIcon(),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // Apply Button
-            Button(
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Apply Filters")
-            }
-
-            Spacer(modifier = Modifier.height(32.dp))
         }
+        AssistChip(
+            onClick = { expanded = !expanded },
+            label = { Text("Legend") },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Layers,
+                    contentDescription = null,
+                    modifier = Modifier.size(AssistChipDefaults.IconSize)
+                )
+            },
+            colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.semantics {
+                stateDescription = if (expanded) "Expanded" else "Collapsed"
+            }
+        )
     }
 }

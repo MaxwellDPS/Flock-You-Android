@@ -30,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -75,6 +76,8 @@ import java.util.Locale
  *   pass true where a single row is shown.
  * @param trailingAction optional slot after the badge column (e.g. an overflow button); it keeps
  *   its own semantics and is not merged into the row description
+ * @param safe the user reviewed it or marked it a false positive: simple mode draws a "SAFE" badge
+ *   in place of the [ThreatBadge]; advanced mode keeps the threat badge and adds "SAFE" under it
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -85,7 +88,8 @@ fun DetectionRow(
     detection: Detection? = null,
     onLongClick: (() -> Unit)? = null,
     technicalDetailsInitiallyExpanded: Boolean = false,
-    trailingAction: (@Composable () -> Unit)? = null
+    trailingAction: (@Composable () -> Unit)? = null,
+    safe: Boolean = false
 ) {
     val advanced = LocalAdvancedMode.current
     val spacing = FlockTheme.spacing
@@ -130,7 +134,8 @@ fun DetectionRow(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(spacing.xs)
                 ) {
-                    ThreatBadge(threatLevel = model.threatLevel, compact = true)
+                    if (!safe || advanced) ThreatBadge(threatLevel = model.threatLevel, compact = true)
+                    if (safe) SafeBadge()
                     Text(
                         text = model.timeLabel,
                         style = MaterialTheme.typography.labelSmall,
@@ -578,3 +583,22 @@ private fun DetectionRowLargeFontSimplePreview() = DetectionRowGallery(darkTheme
 @Preview(name = "DetectionRow font 1.5 advanced", widthDp = 360, fontScale = 1.5f)
 @Composable
 private fun DetectionRowLargeFontAdvancedPreview() = DetectionRowGallery(darkTheme = true, advanced = true)
+
+/** "SAFE" badge of a reviewed / user-marked-false-positive row (secondary container, 4.5:1 text). */
+@Composable
+private fun SafeBadge() {
+    Surface(
+        shape = FlockTheme.shapes.xs,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+    ) {
+        Text(
+            text = "SAFE",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = FlockTheme.spacing.xs, vertical = FlockTheme.spacing.xxs)
+        )
+    }
+}
+

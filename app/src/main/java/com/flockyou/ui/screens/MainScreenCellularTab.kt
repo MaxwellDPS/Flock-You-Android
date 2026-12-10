@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -24,6 +25,10 @@ import androidx.compose.ui.platform.LocalContext
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.CellularMonitor
 import com.flockyou.ui.theme.*
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.RawFieldsSection
+import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.ThreatBadge
 import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.toColor
@@ -68,18 +73,38 @@ internal fun CellularTabContent(
         }
     }
 
+    // Advanced mode lists everything; simple mode caps the lists and offers "show all" rows so nothing is
+    // unreachable. Expansion state survives configuration changes.
+    val advanced = LocalAdvancedMode.current
+    var showAllAnomalies by rememberSaveable { mutableStateOf(false) }
+    var showAllTowers by rememberSaveable { mutableStateOf(false) }
+    var showAllSatelliteAnomalies by rememberSaveable { mutableStateOf(false) }
+    val anomalyLimit = if (advanced || showAllAnomalies) Int.MAX_VALUE else ANOMALY_PREVIEW_COUNT
+    val towerLimit = if (advanced || showAllTowers) Int.MAX_VALUE else TOWER_PREVIEW_COUNT
+    val satelliteLimit = if (advanced || showAllSatelliteAnomalies) Int.MAX_VALUE else ANOMALY_PREVIEW_COUNT
+
     // Derived lists computed once per input change, never per recomposition.
-    val recentAnomalies = remember(cellularAnomalies) {
+    val sortedAnomalies = remember(cellularAnomalies) {
+        cellularAnomalies.sortedByDescending { it.timestamp }
+    }
+    val recentAnomalies = remember(sortedAnomalies, anomalyLimit) {
         // Duplicate ids get a #n key suffix instead of being dropped (never silently filter).
-        withUniqueKeys(cellularAnomalies.sortedByDescending { it.timestamp }.take(10)) {
-            "cell-anomaly-${it.id}"
-        }
+        withUniqueKeys(sortedAnomalies.take(anomalyLimit)) { "cell-anomaly-${it.id}" }
     }
-    val visibleTowers = remember(seenCellTowers) {
-        withUniqueKeys(seenCellTowers.take(5)) { "tower-${cellTowerKey(it)}" }
+    val hiddenAnomalyCount = remember(sortedAnomalies, recentAnomalies) {
+        sortedAnomalies.size - recentAnomalies.size
     }
-    val visibleSatelliteAnomalies = remember(satelliteAnomalies) {
-        keyedSatelliteAnomalies(satelliteAnomalies.take(10))
+    val visibleTowers = remember(seenCellTowers, towerLimit) {
+        withUniqueKeys(seenCellTowers.take(towerLimit)) { "tower-${cellTowerKey(it)}" }
+    }
+    val hiddenTowerCount = remember(seenCellTowers, visibleTowers) {
+        seenCellTowers.size - visibleTowers.size
+    }
+    val visibleSatelliteAnomalies = remember(satelliteAnomalies, satelliteLimit) {
+        keyedSatelliteAnomalies(satelliteAnomalies.take(satelliteLimit))
+    }
+    val hiddenSatelliteAnomalyCount = remember(satelliteAnomalies, visibleSatelliteAnomalies) {
+        satelliteAnomalies.size - visibleSatelliteAnomalies.size
     }
 
     LazyColumn(
@@ -256,6 +281,8 @@ internal fun CellularTabContent(
                                 }
                             }
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        CellStatusExtras(cellStatus)
                     }
                 }
             }
@@ -278,6 +305,17 @@ internal fun CellularTabContent(
                 contentType = { "cell-anomaly" }
             ) { row ->
                 CellularAnomalyCard(anomaly = row.item)
+            }
+
+            if (hiddenAnomalyCount > 0) {
+                item(key = "cell-anomalies-show-all", contentType = "view-all") {
+                    TextButton(
+                        onClick = { showAllAnomalies = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("+$hiddenAnomalyCount more anomalies \u2014 show all")
+                    }
+                }
             }
         }
 
@@ -319,14 +357,19 @@ internal fun CellularTabContent(
                 CellTowerHistoryCard(tower = row.item)
             }
 
-            // Show "View All" if there are more towers
-            if (seenCellTowers.size > 5) {
+            // More towers than shown: expand inline or open the timeline (which lists all of them).
+            if (hiddenTowerCount > 0) {
                 item(key = "towers-view-all", contentType = "view-all") {
-                    TextButton(
-                        onClick = { showTimelineSheet = true },
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("View all ${seenCellTowers.size} towers \u2192")
+                        TextButton(onClick = { showAllTowers = true }) {
+                            Text("+$hiddenTowerCount more towers")
+                        }
+                        TextButton(onClick = { showTimelineSheet = true }) {
+                            Text("Timeline (${seenCellTowers.size}) \u2192")
+                        }
                     }
                 }
             }
@@ -436,6 +479,17 @@ internal fun CellularTabContent(
             ) { (_, anomaly) ->
                 SatelliteAnomalyHistoryCard(anomaly = anomaly)
             }
+
+            if (hiddenSatelliteAnomalyCount > 0) {
+                item(key = "sat-anomalies-show-all", contentType = "view-all") {
+                    TextButton(
+                        onClick = { showAllSatelliteAnomalies = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("+$hiddenSatelliteAnomalyCount more satellite anomalies \u2014 show all")
+                    }
+                }
+            }
         }
 
         // Info card
@@ -488,16 +542,26 @@ private fun CellularMonitor.AnomalyType.toIcon(): androidx.compose.ui.graphics.v
     else -> Icons.Default.Warning
 }
 
+/**
+ * One cellular anomaly. Shared by the Cellular tab and the Nearby cellular tab.
+ *
+ * Both modes: type, severity, confidence badge, description, time, signal and network type, plus a
+ * "Technical details" section (collapsed in simple mode, expanded by default in advanced mode) with the
+ * confidence, the full description, every contributing factor, the technical details text and a
+ * [RawFieldsSection] over the whole anomaly so no field is lost.
+ */
 @Composable
-private fun CellularAnomalyCard(
-    anomaly: CellularMonitor.CellularAnomaly
+internal fun CellularAnomalyCard(
+    anomaly: CellularMonitor.CellularAnomaly,
+    modifier: Modifier = Modifier
 ) {
+    val advanced = LocalAdvancedMode.current
     // Threat scale for every level (LOW / INFO included), never statusInactive.
     val severityColor = anomaly.severity.toColor()
     val severityTextColor = anomaly.severity.toTextColor()
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = severityColor.copy(alpha = 0.15f))
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -530,13 +594,29 @@ private fun CellularAnomalyCard(
                 ThreatBadge(anomaly.severity, compact = true)
             }
 
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Confidence badge, shown in both modes (as the old Home anomaly card did).
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Text(
+                    text = "Confidence: ${anomaly.confidence.displayName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
 
+            // Advanced mode never truncates; simple mode keeps two lines and the full text is in the section below.
             Text(
                 text = anomaly.description,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = if (advanced) Int.MAX_VALUE else 2,
                 overflow = TextOverflow.Ellipsis
             )
 
@@ -558,6 +638,55 @@ private fun CellularAnomalyCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            CellularAnomalyTechnicalDetails(anomaly)
+        }
+    }
+}
+
+@Composable
+private fun CellularAnomalyTechnicalDetails(anomaly: CellularMonitor.CellularAnomaly) {
+    TechnicalDetailsSection(
+        badge = anomaly.contributingFactors.size.takeIf { it > 0 }?.toString()
+    ) { advanced ->
+        KeyValueRow(label = "Confidence", value = anomaly.confidence.displayName, mono = false)
+        KeyValueRow(label = "Description", value = anomaly.description, mono = false)
+
+        Text(
+            text = "Contributing factors",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (anomaly.contributingFactors.isEmpty()) {
+            Text(
+                text = "None recorded",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            anomaly.contributingFactors.forEach { factor ->
+                Text(
+                    text = "\u2022 $factor",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        // Always shown, even when there are no contributing factors.
+        KeyValueRow(label = "Technical details", value = anomaly.technicalDetails)
+
+        if (advanced) {
+            KeyValueRow(label = "Anomaly ID", value = anomaly.id)
+            KeyValueRow(label = "Cell ID", value = anomaly.cellId?.toString())
+            KeyValueRow(label = "Previous cell ID", value = anomaly.previousCellId?.toString())
+            KeyValueRow(label = "Previous signal", value = anomaly.previousSignalStrength?.let { "$it dBm" })
+            KeyValueRow(label = "Previous network", value = anomaly.previousNetworkType)
+            KeyValueRow(label = "MCC-MNC", value = anomaly.mccMnc)
+            // Generic fallback: every field, including the full heuristics analysis, even without a bespoke row.
+            RawFieldsSection(obj = anomaly)
         }
     }
 }
@@ -784,6 +913,10 @@ fun PermissionRecoveryButton(
 }
 
 private const val TIME_PATTERN = "HH:mm:ss"
+
+/** Simple-mode preview sizes; advanced mode lists everything. */
+private const val ANOMALY_PREVIEW_COUNT = 10
+private const val TOWER_PREVIEW_COUNT = 5
 
 /** Stable identity of a tower row: does not change when its signal or counters update. */
 private fun cellTowerKey(tower: CellularMonitor.SeenCellTower): String =

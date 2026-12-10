@@ -63,11 +63,13 @@ declare -A SCREENS=(
     ["flipper_settings"]="16_flipper_settings"
     ["notifications"]="17_notification_settings"
     ["test_mode"]="18_test_mode"
+    ["detections"]="19_detections"
 )
 
 # Ordered list for capture sequence
 SCREEN_ORDER=(
     "main"
+    "detections"
     "all_detections"
     "map"
     "nearby"

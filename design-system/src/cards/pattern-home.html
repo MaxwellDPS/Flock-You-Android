@@ -1,0 +1,55 @@
+<!-- card
+group: Patterns
+title: Screen pattern: home
+description: HomeScreen (ui/screens/HomeScreen.kt, HomeStatusHero.kt, HomeSensorGrid.kt, HomeTechnicalDetails.kt), the start tab of Route.Main. Design docs/ui-rework/designs/Main.dc.html.
+height: 1180
+-->
+<div class="phone">
+  <div class="appbar"><span class="grow">Flock You</span><span class="icon-btn" role="img" aria-label="Settings">{{icon:tune}}</span></div>
+  <div class="screen">
+    <div class="card pad stack" style="border-radius:var(--fy-radius-lg)">
+      <div class="row" style="gap:var(--fy-space-sm)"><span class="chip tone-active"><span class="chip-dot"></span>Scanning</span><span class="t-body-small muted">6 of 7 sensors on &middot; last pass 3 s ago</span></div>
+      <div class="t-headline-small">2 things need your attention</div>
+      <div class="row wrap"><span class="badge compact sev-high">{{icon:warning}}1 HIGH</span><span class="badge compact sev-medium">{{icon:error}}1 MEDIUM</span><span class="badge compact sev-low">{{icon:info}}14 LOW today</span></div>
+      <div class="row" style="gap:var(--fy-space-sm)"><span class="btn filled grow">Review detections</span><span class="btn outlined">{{icon:play}}Pause</span></div>
+    </div>
+    <div class="section-header">Needs attention<span class="action t-label-large" style="color:var(--fy-primary)">See all</span></div>
+    <div class="card finding sev-high"><div class="stripe"></div><div class="body"><div class="row" style="gap:var(--fy-space-md)"><div class="proto-cellular c" style="width:40px;height:40px;border-radius:var(--fy-radius-sm);background:var(--fy-surface-variant);display:grid;place-items:center;flex:none">{{icon:cell_tower}}</div><div class="grow" style="min-width:0"><div class="t-title-medium ellipsis">Possible cell-site simulator</div><div class="t-body-small muted ellipsis">Cellular &middot; 5G &rarr; 2G while still &middot; 4 min ago</div></div><span class="badge compact sev-high">{{icon:warning}}HIGH</span></div></div></div>
+    <div class="card finding sev-medium"><div class="stripe"></div><div class="body"><div class="row" style="gap:var(--fy-space-md)"><div class="proto-ble c" style="width:40px;height:40px;border-radius:var(--fy-radius-sm);background:var(--fy-surface-variant);display:grid;place-items:center;flex:none">{{icon:bluetooth}}</div><div class="grow" style="min-width:0"><div class="t-title-medium ellipsis">Unknown tracker moving with you</div><div class="t-body-small muted ellipsis">Bluetooth LE &middot; 3 places &middot; 12 min ago</div></div><span class="badge compact sev-medium">{{icon:error}}MEDIUM</span></div></div></div>
+    <div class="section-header">Sensors</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--fy-space-sm)">
+      <div class="card row" style="gap:var(--fy-space-sm);min-height:var(--fy-size-row-min-height);padding:var(--fy-space-sm) var(--fy-space-md)"><span class="proto-cellular" style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><div class="grow" style="min-width:0"><div class="t-title-small ellipsis">Cellular</div><div class="t-body-small"><span class="sev-high sev-text">1 HIGH</span></div></div></div>
+      <div class="card row" style="gap:var(--fy-space-sm);min-height:var(--fy-size-row-min-height);padding:var(--fy-space-sm) var(--fy-space-md)"><span class="proto-ble" style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><div class="grow" style="min-width:0"><div class="t-title-small ellipsis">Bluetooth LE</div><div class="t-body-small"><span class="sev-medium sev-text">1 MEDIUM</span></div></div></div>
+      <div class="card row" style="gap:var(--fy-space-sm);min-height:var(--fy-size-row-min-height);padding:var(--fy-space-sm) var(--fy-space-md)"><span class="proto-wifi" style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><div class="grow" style="min-width:0"><div class="t-title-small ellipsis">Wi-Fi</div><div class="t-body-small"><span class="tone-warning c">Paused &middot; device idle</span></div></div></div>
+      <div class="card row" style="gap:var(--fy-space-sm);min-height:var(--fy-size-row-min-height);padding:var(--fy-space-sm) var(--fy-space-md)"><span class="tone-active" style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><div class="grow" style="min-width:0"><div class="t-title-small ellipsis">Service health</div><div class="t-body-small"><span class="muted">All running</span></div></div></div>
+    </div>
+    <div class="section-header">More</div>
+    <div class="settings-group"><div class="settings-row">{{icon:antenna}}<div class="grow"><div class="title">Flipper Zero</div><div class="subtitle">Not connected</div></div><span class="trail">{{icon:chevron_right}}</span></div><div class="settings-divider"></div><div class="settings-row">{{icon:search}}<div class="grow"><div class="title">Bug sweep</div></div><span class="trail">{{icon:chevron_right}}</span></div></div>
+    <p class="ds-label">Advanced mode only - Technical details, expanded</p>
+    <div class="card"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:tune}}</span><div class="grow t-title-small">Technical details</div><span class="muted row" style="transform:rotate(180deg)">{{icon:expand_more}}</span></div>
+      <div style="padding:0 var(--fy-space-lg) var(--fy-space-md)">
+        <div class="kv t-body-small"><span>Scan status class</span><span class="t-data-medium">Active</span></div>
+        <div class="kv t-body-small"><span>Privilege mode</span><span class="t-data-medium">SIDELOAD</span></div>
+        <div class="kv t-body-small"><span>Wi-Fi</span><span class="t-data-medium">Paused &middot; device idle</span></div>
+        <div class="kv t-body-small"><span>Database available</span><span class="t-data-medium">true</span></div>
+        <div class="kv t-body-small"><span>Shannon diag status</span><span class="t-data-medium">Idle</span></div>
+        <div class="kv t-body-small"><span>Home state fields</span><span class="t-data-medium">RawFieldsSection &hellip;</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="row" role="navigation" aria-label="Main" style="background:var(--fy-surface);padding:var(--fy-space-sm) 0 var(--fy-space-md);border-top:1px solid var(--fy-outline-variant)">
+    <div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:var(--fy-space-xs)"><span style="display:grid;place-items:center;width:64px;height:32px;border-radius:var(--fy-radius-full);background:var(--fy-primary-container);color:var(--fy-on-primary-container)">{{icon:shield}}</span><span class="t-label-medium ">Home</span></div>
+    <div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:var(--fy-space-xs)"><span style="position:relative;display:grid;place-items:center;width:64px;height:32px;border-radius:var(--fy-radius-full);color:var(--fy-on-surface-variant)">{{icon:history}}<span class="t-label-small" style="position:absolute;top:0;right:12px;min-width:16px;padding:0 var(--fy-space-xs);border-radius:var(--fy-radius-full);background:var(--fy-error);color:var(--fy-on-error);text-align:center">2</span></span><span class="t-label-medium muted">Detections</span></div>
+    <div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:var(--fy-space-xs)"><span style="display:grid;place-items:center;width:64px;height:32px;border-radius:var(--fy-radius-full);color:var(--fy-on-surface-variant)">{{icon:radar}}</span><span class="t-label-medium muted">Nearby</span></div>
+    <div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:var(--fy-space-xs)"><span style="display:grid;place-items:center;width:64px;height:32px;color:var(--fy-on-surface-variant)">{{icon:map}}</span><span class="t-label-medium muted">Map</span></div>
+  </div>
+</div>
+<h3 class="ds-sub">Layout</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Order</td><td>Status hero, "Needs attention" (last 24 h, 5 shown, "See all" opens Detections), Sensors, More, Technical details (advanced only)</td></tr>
+  <tr><td>Hero</td><td>the only scan control on Home; calm state: "Nothing needs your attention" + a plain summary of today's low-risk devices. System items (scan error, microphone refused, database unavailable, battery saver, Shannon, high activity) appear as lines in the hero</td></tr>
+  <tr><td>Sensors</td><td><code>SensorTile</code> grid in design order; <code>SubsystemStatus.Paused</code> and its reason are always shown; OEM flags drop tiles. Cellular pushes <code>Route.Cellular</code>; Bluetooth LE opens Nearby until Phase 3</td></tr>
+  <tr><td>Rows</td><td><code>DetectionRow</code>; the detail opens on the first tap</td></tr>
+  <tr><td>Data</td><td>collects only <code>MainViewModel.homeState</code> (built off the main thread); no work in composition</td></tr>
+  <tr><td>Advanced</td><td>scan status, privilege mode, every subsystem status with its payload, recent errors, battery, <code>ServiceFlags</code>, totals, raw <code>HomeUiState</code> fallback</td></tr>
+</tbody></table>

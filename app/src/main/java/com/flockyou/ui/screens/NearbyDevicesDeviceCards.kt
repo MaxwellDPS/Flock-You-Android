@@ -1,15 +1,19 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.flockyou.ui.screens
 
+// Shared Nearby helpers (RSSI colour / wording) and the ultrasonic ("Audio") content of the
+// Nearby screen, moved here unchanged from NearbyDevicesScreen.kt. Phase 3 of
+// docs/ui-rework-plan.md moves the ultrasonic data to its sensor screen; until then Nearby
+// shows it in advanced mode only (extra "Audio" segment). The GNSS and Sat content lives in
+// NearbyLegacySensorContent.kt. The device row itself is NearbyDeviceRow.kt.
+
 import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.components.ThreatBadge
 import androidx.compose.animation.*
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,242 +28,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import com.flockyou.monitoring.GnssSatelliteMonitor
-import com.flockyou.monitoring.GnssSatelliteMonitor.*
-import com.flockyou.service.CellularMonitor
 import com.flockyou.service.UltrasonicDetector
 import com.flockyou.service.UltrasonicDetector.*
-import kotlinx.coroutines.launch
-import com.flockyou.ui.components.UiTimeFormat
 import java.util.*
 
-/** One lazy-list row with a key that is unique within its list. */
-@Immutable
-internal data class KeyedRow<T>(val key: String, val item: T)
-
-/**
- * Pairs every item with a unique LazyColumn key. Items whose [baseKey] repeats get a `#n`
- * suffix (in list order) instead of being dropped, so nothing is filtered and no duplicate
- * key can crash the list. Call inside `remember(list)`, not on every recomposition.
- */
-internal fun <T> withUniqueKeys(items: List<T>, baseKey: (T) -> String): List<KeyedRow<T>> {
-    val seen = HashMap<String, Int>(items.size)
-    return items.map { item ->
-        val base = baseKey(item)
-        val n = seen[base] ?: 0
-        seen[base] = n + 1
-        KeyedRow(if (n == 0) base else "$base#$n", item)
-    }
-}
-
-/**
- * Seen BLE / WiFi devices newest-first by first sighting (then address), uniquely keyed.
- * A device that just came into range lands at the top, while rows do not reshuffle on
- * RSSI or last-seen ticks (firstSeen never changes for a given device).
- */
-internal fun stableDeviceRows(
-    devices: List<com.flockyou.service.SeenDevice>
-): List<KeyedRow<com.flockyou.service.SeenDevice>> =
-    withUniqueKeys(
-        devices.sortedWith(
-            compareByDescending<com.flockyou.service.SeenDevice> { it.firstSeen }
-                .thenBy { it.id }
-        )
-    ) { it.id }
-
-/** HH:mm:ss for the Nearby screen, via the cached thread-safe [UiTimeFormat]. */
-internal fun nearbyTime(epochMillis: Long): String = UiTimeFormat.format(epochMillis, "HH:mm:ss")
-
-@Composable
-fun StatBox(
-    label: String,
-    value: String
-) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SeenDeviceCard(
-    device: com.flockyou.service.SeenDevice,
-    isBle: Boolean,
-    // Expanded state is hoisted to the list (a map keyed by the stable row key)
-    expanded: Boolean,
-    onToggleExpanded: () -> Unit,
-    // Open "Locate tracker" for this device; null when it does not advertise like a tracker
-    onLocate: (() -> Unit)? = null
-) {
-    val signalColor = rssiToColor(device.rssi)
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onToggleExpanded
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Signal indicator
-                Box(
-                    modifier = Modifier
-                        .size(40.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isBle) Icons.Default.Bluetooth else Icons.Default.Wifi,
-                        contentDescription = null,
-                        tint = signalColor,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                
-                Spacer(modifier = Modifier.width(12.dp))
-                
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = device.name ?: "(No name)",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = if (device.name != null) 
-                            MaterialTheme.colorScheme.onSurface 
-                        else 
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = device.id,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (device.manufacturer != null) {
-                        Text(
-                            text = device.manufacturer,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
-                    }
-                }
-                
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "${device.rssi} dBm",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = FontFamily.Monospace,
-                        color = signalColor
-                    )
-                    Text(
-                        text = nearbyTime(device.lastSeen),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (device.seenCount > 1) {
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Text(
-                                text = "${device.seenCount}x",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (onLocate != null) {
-                TextButton(onClick = onLocate, modifier = Modifier.align(Alignment.End)) {
-                    Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Locate tracker")
-                }
-            }
-            
-            // Expanded details
-            AnimatedVisibility(visible = expanded) {
-                Column(modifier = Modifier.padding(top = 12.dp)) {
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
-                    Spacer(modifier = Modifier.height(12.dp))
-                    
-                    DetailRow("First Seen", nearbyTime(device.firstSeen))
-                    DetailRow("Last Seen", nearbyTime(device.lastSeen))
-                    DetailRow("Times Seen", device.seenCount.toString())
-                    DetailRow("Signal", "${device.rssi} dBm (${rssiToDescription(device.rssi)})")
-                    device.manufacturer?.let { DetailRow("Manufacturer", it) }
-                    
-                    if (device.serviceUuids.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Service UUIDs:",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        device.serviceUuids.take(5).forEach { uuid ->
-                            Text(
-                                text = uuid,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 8.dp, top = 2.dp)
-                            )
-                        }
-                        if (device.serviceUuids.size > 5) {
-                            Text(
-                                text = "... and ${device.serviceUuids.size - 5} more",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 8.dp, top = 2.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DetailRow(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium
-        )
-    }
-}
-
+/** Icon tint for a seen device, by RSSI band (fy-signal-* tokens). */
 @Composable
 @ReadOnlyComposable
-private fun rssiToColor(rssi: Int): Color {
+internal fun rssiToColor(rssi: Int): Color {
     val colors = FlockTheme.colors
     return when {
         rssi >= -50 -> colors.signalExcellent
@@ -270,7 +46,8 @@ private fun rssiToColor(rssi: Int): Color {
     }
 }
 
-private fun rssiToDescription(rssi: Int): String {
+/** Plain-language wording of a seen device's RSSI. */
+internal fun rssiToDescription(rssi: Int): String {
     return when {
         rssi >= -50 -> "Excellent, very close"
         rssi >= -60 -> "Good"
@@ -279,3 +56,446 @@ private fun rssiToDescription(rssi: Int): String {
         else -> "Very weak, far away"
     }
 }
+
+@Composable
+internal fun UltrasonicStatusContent(
+    ultrasonicStatus: UltrasonicStatus?,
+    ultrasonicBeacons: List<BeaconDetection>,
+    ultrasonicAnomalies: List<UltrasonicAnomaly>,
+    /** Pre-ordered and keyed off the main thread by [toNearbyRows]. */
+    beaconRows: List<KeyedRow<BeaconDetection>>,
+    anomalyRows: List<KeyedRow<UltrasonicAnomaly>>,
+    isScanning: Boolean
+) {
+    val isActive = ultrasonicStatus?.isScanning == true
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Main status card
+        item {
+            val threatColor = when (val level = ultrasonicStatus?.threatLevel) {
+                null, com.flockyou.data.model.ThreatLevel.INFO -> FlockTheme.colors.statusActive
+                else -> FlockTheme.colors.threat(level).accent
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isActive) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    }
+                )
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Mic,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(40.dp),
+                                    tint = if (isActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                isActive -> FlockTheme.colors.statusActive
+                                                isScanning -> FlockTheme.colors.statusDisabled
+                                                else -> FlockTheme.colors.statusInactive
+                                            }
+                                        )
+                                )
+                            }
+
+                            Column {
+                                Text(
+                                    text = if (isActive) "Ultrasonic Detection Active" else "Ultrasonic Detection",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = when {
+                                        isActive -> "Monitoring 18-22 kHz frequencies"
+                                        isScanning -> "Starting audio monitoring..."
+                                        else -> "Audio monitoring inactive"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        // Threat level indicator
+                        if (ultrasonicStatus != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = threatColor.copy(alpha = 0.2f)
+                            ) {
+                                Text(
+                                    text = ultrasonicStatus.threatLevel.displayName,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = threatColor,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    if (ultrasonicStatus != null) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Divider()
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            UltrasonicMetricItem(
+                                label = "Noise Floor",
+                                value = "${String.format("%.1f", ultrasonicStatus.noiseFloorDb)} dB"
+                            )
+                            UltrasonicMetricItem(
+                                label = "Active Beacons",
+                                value = "${ultrasonicStatus.activeBeaconCount}"
+                            )
+                            ultrasonicStatus.peakFrequency?.let { freq ->
+                                UltrasonicMetricItem(
+                                    label = "Peak Freq",
+                                    value = "${freq} Hz"
+                                )
+                            } ?: UltrasonicMetricItem(
+                                label = "Peak Freq",
+                                value = "-"
+                            )
+                            ultrasonicStatus.peakAmplitudeDb?.let { amp ->
+                                UltrasonicMetricItem(
+                                    label = "Peak Amp",
+                                    value = "${String.format("%.1f", amp)} dB"
+                                )
+                            } ?: UltrasonicMetricItem(
+                                label = "Peak Amp",
+                                value = "-"
+                            )
+                        }
+
+                        // Last scan time
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Last scan: ${nearbyTime(ultrasonicStatus.lastScanTime)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // Active beacons section
+        if (ultrasonicBeacons.isNotEmpty()) {
+            item {
+                Text(
+                    text = "ACTIVE BEACONS (${ultrasonicBeacons.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+
+            items(
+                items = beaconRows,
+                key = { it.key },
+                contentType = { "ultrasonic_beacon" }
+            ) { row ->
+                UltrasonicBeaconCard(beacon = row.item)
+            }
+        }
+
+        // Anomalies section
+        if (ultrasonicAnomalies.isNotEmpty()) {
+            item {
+                Text(
+                    text = "DETECTED ANOMALIES (${ultrasonicAnomalies.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+
+            items(
+                items = anomalyRows,
+                key = { it.key },
+                contentType = { "ultrasonic_anomaly" }
+            ) { row ->
+                UltrasonicAnomalyCard(anomaly = row.item)
+            }
+        }
+
+        // Info card
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                )
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "About Ultrasonic Detection",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Detects inaudible ultrasonic tones (18-22 kHz) used for:\n" +
+                            "• Cross-device tracking (SilverPush, Alphonso)\n" +
+                            "• TV ad tracking beacons\n" +
+                            "• Retail location tracking\n" +
+                            "• Audio fingerprinting\n\n" +
+                            "Audio is analyzed in real-time and never stored.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Empty state
+        if (!isScanning && ultrasonicBeacons.isEmpty() && ultrasonicAnomalies.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = null,
+                            modifier = Modifier.size(64.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "No ultrasonic activity",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Start scanning to detect audio beacons",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun UltrasonicMetricItem(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}
+
+@Composable
+private fun UltrasonicBeaconCard(
+    beacon: BeaconDetection
+) {
+    val sourceColor = when {
+        beacon.possibleSource.contains("SilverPush") || beacon.possibleSource.contains("Alphonso") ->
+            FlockTheme.colors.statusError
+        beacon.possibleSource.contains("Retail") -> FlockTheme.colors.statusWarning
+        beacon.possibleSource.contains("Cross-Device") -> FlockTheme.colors.threatHigh.accent
+        else -> FlockTheme.colors.statusDisabled
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = sourceColor.copy(alpha = 0.1f)
+        )
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "📢",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "${beacon.frequency} Hz",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Text(
+                            text = beacon.possibleSource,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = sourceColor
+                        )
+                    }
+                }
+
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "${String.format("%.1f", beacon.peakAmplitudeDb)} dB",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text(
+                        text = "${beacon.detectionCount}x detected",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "First: ${nearbyTime(beacon.firstDetected)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Last: ${nearbyTime(beacon.lastDetected)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UltrasonicAnomalyCard(
+    anomaly: UltrasonicAnomaly
+) {
+    // Severity = colour + glyph + word: opaque level container, ThreatBadge for glyph and word.
+    // Text on the container uses the level's on-container colour (4.5:1 in both themes).
+    val tones = FlockTheme.colors.threat(anomaly.severity)
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = tones.container,
+            contentColor = tones.onContainer
+        )
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = anomaly.type.emoji,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = anomaly.type.displayName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = nearbyTime(anomaly.timestamp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tones.onContainer
+                        )
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    anomaly.frequency?.let { freq ->
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = "${freq}Hz",
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                    // Confidence is not severity: neutral chip.
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ) {
+                        Text(
+                            text = anomaly.confidence.displayName.split(" ").first(),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    ThreatBadge(threatLevel = anomaly.severity, compact = true)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = anomaly.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = tones.onContainer
+            )
+        }
+    }
+}
+

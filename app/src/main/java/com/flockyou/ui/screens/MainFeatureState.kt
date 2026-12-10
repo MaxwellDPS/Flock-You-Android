@@ -29,6 +29,7 @@ import com.flockyou.service.ScanStatus
 import com.flockyou.service.SeenDevice
 import com.flockyou.service.SubsystemStatus
 import com.flockyou.service.UltrasonicDetector
+import com.flockyou.ui.components.DetectionRowModel
 
 // Feature slices of MainUiState (see MainFeatureFlows.kt). Each screen collects only the slice
 // it shows, so an IPC tick for one sensor does not recompose the others. Every field has a
@@ -79,6 +80,7 @@ data class DetectionFilterUiState(
     val filterThreatLevel: ThreatLevel? = null,
     val filterDeviceTypes: Set<DeviceType> = emptySet(),
     val filterMatchAll: Boolean = true,
+    /** The effective value: the user's choice, else hidden in simple mode and shown in advanced mode. */
     val hideFalsePositives: Boolean = true,
     val fpFilterThreshold: Float = 0.6f,
     val hideBaseline: Boolean = false,
@@ -88,6 +90,10 @@ data class DetectionFilterUiState(
     val filterCustomEndTime: Long? = null,
     val filterSignalStrength: Set<SignalStrength> = emptySet(),
     val filterActiveOnly: Boolean = false,
+    /** Only detections without a user verdict that are not hidden false positives. */
+    val filterNeedsReview: Boolean = false,
+    /** Minimum severity, compared by [ThreatLevel.severity]; null = any. */
+    val filterMinThreatLevel: ThreatLevel? = null,
     val sortOrder: SortOrder = SortOrder.NEWEST_FIRST,
     /** The raw text as typed (the list itself applies it debounced). */
     val searchQuery: String = "",
@@ -102,7 +108,9 @@ data class DetectionTimeGroup(
     val key: String = "",
     val label: String = "",
     val items: List<Detection> = emptyList(),
-    val highestThreatScore: Int = 0
+    val highestThreatScore: Int = 0,
+    /** Row models of [items], aligned 1:1 (same order, same size). */
+    val rows: List<DetectionRowModel> = emptyList()
 )
 
 /** The history list, filtered, sorted, held in a stable order and grouped, off the main thread. */
@@ -122,6 +130,8 @@ data class DetectionListUiState(
     val visibleCorrelations: List<CorrelatedThreat> = emptyList(),
     /** [items] that are in none of [visibleCorrelations]. */
     val uncorrelatedItems: List<Detection> = emptyList(),
+    /** Row models of [uncorrelatedItems], aligned 1:1. */
+    val uncorrelatedRows: List<DetectionRowModel> = emptyList(),
     /** Ids of [items] the user marked as their own device. */
     val ownDeviceIds: Set<String> = emptySet(),
     val placeTags: Map<String, BaselineAssessment> = emptyMap(),

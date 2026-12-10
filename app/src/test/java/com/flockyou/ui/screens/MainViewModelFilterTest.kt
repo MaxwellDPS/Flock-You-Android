@@ -525,11 +525,11 @@ class MainViewModelFilterTest {
 
     @Test
     fun `toggleHideFalsePositives toggles state`() {
-        val initial = uiState.value.hideFalsePositives
+        val initial = uiState.value.effectiveHideFalsePositives
         viewModel.toggleHideFalsePositives()
-        assertEquals(!initial, uiState.value.hideFalsePositives)
+        assertEquals(!initial, uiState.value.effectiveHideFalsePositives)
         viewModel.toggleHideFalsePositives()
-        assertEquals(initial, uiState.value.hideFalsePositives)
+        assertEquals(initial, uiState.value.effectiveHideFalsePositives)
     }
 
     @Test
@@ -711,7 +711,7 @@ class MainViewModelFilterTest {
         uiState.value = uiState.value.copy(hideFalsePositives = true)
         viewModel.clearFilters()
         // hideFalsePositives should NOT be reset by clearFilters
-        assertTrue(uiState.value.hideFalsePositives)
+        assertTrue(uiState.value.effectiveHideFalsePositives)
     }
 
     @Test
@@ -906,6 +906,98 @@ class MainViewModelFilterTest {
             viewModel.getFalsePositiveCount(),
             countFalsePositives(uiState.value.detections, uiState.value.fpFilterThreshold)
         )
+    }
+
+    // ============================================================================
+    // 13c. Minimum severity, needs review, effective FP hiding
+    // ============================================================================
+
+    @Test
+    fun `min threat level keeps detections at or above it by severity`() {
+        uiState.value = uiState.value.copy(hideFalsePositives = false)
+        viewModel.setMinThreatLevel(ThreatLevel.HIGH)
+        assertEquals(ThreatLevel.HIGH, uiState.value.filterMinThreatLevel)
+        val ids = viewModel.getFilteredDetections().map { it.id }.toSet()
+        // CRITICAL and HIGH pass; MEDIUM, LOW and INFO do not (ordinal would invert this)
+        assertEquals(setOf("critical-ble-1", "high-wifi-1", "rf-1"), ids)
+
+        viewModel.setMinThreatLevel(ThreatLevel.INFO)
+        assertEquals(allDetections.size, viewModel.getFilteredDetections().size)
+
+        viewModel.setMinThreatLevel(null)
+        assertNull(uiState.value.filterMinThreatLevel)
+        assertEquals(allDetections.size, viewModel.getFilteredDetections().size)
+    }
+
+    @Test
+    fun `min threat level CRITICAL keeps only critical`() {
+        uiState.value = uiState.value.copy(hideFalsePositives = false, filterMinThreatLevel = ThreatLevel.CRITICAL)
+        assertEquals(listOf("critical-ble-1"), viewModel.getFilteredDetections().map { it.id })
+    }
+
+    @Test
+    fun `needs review drops user verdicts and hidden false positives`() {
+        val reviewed = criticalBleDetection.copy(id = "reviewed", fpCategory = "USER_REVIEWED")
+        val confirmed = highWifiDetection.copy(id = "confirmed", fpCategory = "USER_CONFIRMED_THREAT")
+        val autoFp = rfDetection.copy(id = "auto-fp", fpScore = 0.95f, fpCategory = "AUTO")
+        uiState.value = uiState.value.copy(detections = allDetections + reviewed + confirmed + autoFp)
+        viewModel.setNeedsReviewFilter(true)
+        assertTrue(uiState.value.filterNeedsReview)
+        val ids = viewModel.getFilteredDetections().map { it.id }.toSet()
+        assertFalse(ids.contains("reviewed"))
+        assertFalse(ids.contains("confirmed"))
+        assertFalse(ids.contains("auto-fp"))
+        assertFalse(ids.contains("fp-detection-1"))
+        assertTrue(ids.contains("critical-ble-1"))
+        assertTrue(ids.contains("medium-cellular-1"))
+
+        viewModel.setNeedsReviewFilter(false)
+        assertTrue(viewModel.getFilteredDetections().any { it.id == "confirmed" })
+    }
+
+    @Test
+    fun `new filters count as active and are cleared`() {
+        uiState.value = uiState.value.copy(filterNeedsReview = true, filterMinThreatLevel = ThreatLevel.MEDIUM)
+        assertEquals(2, viewModel.getActiveFilterCount())
+        assertTrue(viewModel.hasActiveFilters())
+        assertNotEquals(
+            MainUiState().detectionFilterSignature(),
+            uiState.value.detectionFilterSignature()
+        )
+        viewModel.clearFilters()
+        assertFalse(uiState.value.filterNeedsReview)
+        assertNull(uiState.value.filterMinThreatLevel)
+        assertFalse(viewModel.hasActiveFilters())
+    }
+
+    @Test
+    fun `false positives are hidden by default in simple mode and shown in advanced mode`() {
+        uiState.value = MainUiState(detections = allDetections, advancedMode = false)
+        assertTrue(uiState.value.effectiveHideFalsePositives)
+        assertFalse(viewModel.getFilteredDetections().any { it.id == "fp-detection-1" })
+        assertTrue(uiState.value.toDetectionFilterUiState().hideFalsePositives)
+
+        uiState.value = MainUiState(detections = allDetections, advancedMode = true)
+        assertFalse(uiState.value.effectiveHideFalsePositives)
+        assertEquals(allDetections.size, viewModel.getFilteredDetections().size)
+        assertFalse(uiState.value.toDetectionFilterUiState().hideFalsePositives)
+    }
+
+    @Test
+    fun `the user override wins over the mode default`() {
+        uiState.value = MainUiState(detections = allDetections, advancedMode = true)
+        viewModel.toggleHideFalsePositives()
+        assertEquals(true, uiState.value.hideFalsePositivesOverride)
+        assertFalse(viewModel.getFilteredDetections().any { it.id == "fp-detection-1" })
+
+        // Switching mode does not undo the user's choice
+        uiState.value = uiState.value.copy(advancedMode = false)
+        assertTrue(uiState.value.effectiveHideFalsePositives)
+        viewModel.toggleHideFalsePositives()
+        assertEquals(false, uiState.value.hideFalsePositivesOverride)
+        uiState.value = uiState.value.copy(advancedMode = true)
+        assertFalse(uiState.value.effectiveHideFalsePositives)
+        assertEquals(allDetections.size, viewModel.getFilteredDetections().size)
     }
 
     // ============================================================================

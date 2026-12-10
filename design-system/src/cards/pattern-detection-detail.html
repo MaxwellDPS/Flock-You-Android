@@ -1,0 +1,65 @@
+<!-- card
+group: Patterns
+title: Screen pattern: detection detail
+description: DetectionDetailScreen (ui/screens/DetectionDetailScreen.kt, hosted by DetectionDetailRoute.kt), the full-screen Route.DetectionDetail(id). Replaces the detail sheet. Design docs/ui-rework/designs/Detail.dc.html.
+height: 1360
+-->
+<div class="phone">
+  <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back">{{icon:arrow_back}}</span><span class="proto-cellular" style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-xs);background:var(--c);flex:none;margin-right:var(--fy-space-sm)"></span><span class="grow ellipsis">Cellular detection</span><span class="icon-btn" role="img" aria-label="More actions">{{icon:more_vert}}</span></div>
+  <div class="screen" style="gap:var(--fy-space-xl)">
+    <div class="card finding sev-high"><div class="stripe"></div><div class="body stack">
+      <div class="row between"><span class="badge sev-high">{{icon:warning}}HIGH</span><div style="text-align:right"><span class="t-label-small muted">Threat score</span><div><span class="t-headline-medium sev-high sev-text">78</span><span class="t-body-small muted"> / 100</span></div></div></div>
+      <div class="t-title-large">Possible cell-site simulator</div>
+      <div class="t-body-medium muted">Your phone was moved from 5G to 2G while you were not moving. A tower your phone has never seen appeared one minute earlier.</div>
+      <div class="row wrap"><span class="chip tone-inactive">First 13:58</span><span class="chip tone-inactive">Last 14:02</span><span class="chip tone-inactive">Seen 3&times;</span><span class="chip tone-info">Medium confidence</span></div>
+    </div></div>
+    <div><div class="section-header">Why it was flagged</div>
+      <div class="stack">
+        <div><div class="row between t-body-medium"><span>Downgrade to 2G while still</span><span class="t-data-medium">+35</span></div><div style="height:4px;border-radius:var(--fy-radius-full);background:var(--fy-surface-variant)"><div class="sev-high" style="width:88%;height:100%;border-radius:var(--fy-radius-full);background:var(--fy-threat-high-accent)"></div></div></div>
+        <div><div class="row between t-body-medium"><span>Tower never seen before</span><span class="t-data-medium">+25</span></div><div style="height:4px;border-radius:var(--fy-radius-full);background:var(--fy-surface-variant)"><div style="width:62%;height:100%;border-radius:var(--fy-radius-full);background:var(--fy-threat-high-accent)"></div></div></div>
+        <div><div class="row between t-body-medium"><span>Signal jumped 28 dB</span><span class="t-data-medium">+18</span></div><div style="height:4px;border-radius:var(--fy-radius-full);background:var(--fy-surface-variant)"><div style="width:45%;height:100%;border-radius:var(--fy-radius-full);background:var(--fy-threat-high-accent)"></div></div></div>
+      </div>
+    </div>
+    <div><div class="section-header">What you can do</div>
+      <ol class="t-body-medium" style="margin:0;padding-left:var(--fy-space-xl)"><li>Turn off 2G in your phone's network settings if it offers the option.</li><li>Use end-to-end encrypted apps for calls and messages until this clears.</li><li>Move a few hundred metres and check whether the alert follows you.</li></ol>
+    </div>
+    <div><div class="section-header">Evidence</div>
+      <div class="kv t-body-small"><span>Network</span><span class="t-data-medium">2G &middot; GSM</span></div>
+      <div class="kv t-body-small"><span>MCC-MNC</span><span class="t-data-medium">310-260</span></div>
+      <div class="kv t-body-small"><span>Cell ID / LAC</span><span class="t-data-medium">48211 / 7731</span></div>
+      <div class="kv t-body-small"><span>Signal</span><span class="t-data-medium">-61 dBm</span></div>
+      <div class="kv t-body-small"><span>Previous</span><span class="t-data-medium">5G NR &middot; -88 dBm</span></div>
+    </div>
+    <div class="card"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:location}}</span><div class="grow t-title-small">Location, timeline and raw data</div><span class="muted row">{{icon:expand_more}}</span></div></div>
+    <div><p class="ds-label">Advanced mode only - Technical details, expanded by default</p>
+    <div class="card"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:tune}}</span><div class="grow t-title-small">Technical details</div><span class="muted row" style="transform:rotate(180deg)">{{icon:expand_more}}</span></div>
+      <div style="padding:0 var(--fy-space-lg) var(--fy-space-md)">
+        <div class="kv t-body-small"><span>id</span><span class="t-data-medium">4f1c9a2e-77b0-4e1d</span></div>
+        <div class="kv t-body-small"><span>detectionMethod</span><span class="t-data-medium">CELL_ENCRYPTION_DOWNGRADE</span></div>
+        <div class="kv t-body-small"><span>deviceType</span><span class="t-data-medium">STINGRAY_IMSI</span></div>
+        <div class="kv t-body-small"><span>fpScore</span><span class="t-data-medium">0.08</span></div>
+        <div class="kv t-body-small"><span>macAddress</span><span class="t-data-medium" aria-label="null">null</span></div>
+        <div class="kv t-body-small"><span>Enriched: imsiCatcherScore</span><span class="t-data-medium">78</span></div>
+        <div class="kv t-body-small"><span>Related detections</span><span class="t-data-medium">2 (all listed)</span></div>
+      </div>
+    </div></div>
+  </div>
+  <div class="actionbar"><span class="btn safe">{{icon:shield}}Safe</span><span class="btn threat">{{icon:warning}}Threat</span></div>
+</div>
+<h3 class="ds-sub">Reading order</h3>
+<table class="tok compact"><tbody>
+  <tr><td>1</td><td>Header (<code>DetectionDetailHeader</code>): level badge, score / 100, plain title and explanation, first / last / seen / confidence chips</td></tr>
+  <tr><td>2</td><td>Why it was flagged (<code>DetectionFlagReasons</code>): each reason with its estimated points and a bar in the level accent</td></tr>
+  <tr><td>3</td><td>What you can do: the device type's recommendations, numbered, always visible</td></tr>
+  <tr><td>4</td><td>Evidence (<code>DetectionEvidence</code>): protocol facts as <code>KeyValueRow</code>s</td></tr>
+  <tr><td>5</td><td>Analysis and tips, Remote ID, UWB note, reliability note, Locate</td></tr>
+  <tr><td>6</td><td>Location, timeline and raw data: collapsed in simple mode, expanded in advanced</td></tr>
+  <tr><td>7</td><td>Technical details (advanced): every <code>Detection</code> column incl. nulls, raw hex, heuristics, score breakdown, enriched data with every key, all related detections; ends in <code>RawFieldsSection</code></td></tr>
+  <tr><td>Bar</td><td>sticky Safe / Threat (<code>DetectionDetailBottomBar</code>), shows the current verdict and stays on screen; note, delete, share, export, own device and AI analysis in the overflow</td></tr>
+</tbody></table>
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Opening</td><td>first tap on any row, map marker sheet, related detection or notification pushes <code>Route.DetectionDetail(id)</code>; no bottom sheet, no in-place expand</td></tr>
+  <tr><td>Missing</td><td>loading state, then "no longer available" when the id is unknown or the row was deleted</td></tr>
+  <tr><td>State</td><td><code>MainViewModel.detectionDetailState(id)</code>: per id, so stacked details never share state</td></tr>
+</tbody></table>

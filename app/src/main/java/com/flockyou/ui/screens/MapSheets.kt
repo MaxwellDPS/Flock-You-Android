@@ -1,0 +1,598 @@
+package com.flockyou.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SignalCellularAlt
+import androidx.compose.material.icons.filled.Update
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Divider
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flockyou.data.cameras.KnownCamera
+import com.flockyou.data.cameras.KnownCameraGeo
+import com.flockyou.data.model.DeviceType
+import com.flockyou.data.model.ThreatLevel
+import com.flockyou.ui.components.CollapsibleFilterSection
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.ProtocolFilterSection
+import com.flockyou.ui.components.QuickFiltersRow
+import com.flockyou.ui.components.RawFieldsSection
+import com.flockyou.ui.components.SignalStrengthFilterSection
+import com.flockyou.ui.components.TechnicalDetailsSection
+import com.flockyou.ui.components.ThreatBadge
+import com.flockyou.ui.components.TimeRangeFilterSection
+import com.flockyou.ui.components.signalReading
+import com.flockyou.ui.components.toColor
+import com.flockyou.ui.components.toIcon
+import com.flockyou.ui.theme.FlockTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * The map's one bottom sheet. [MapSheetContent] is held in a single nullable state by MapScreen: opening one
+ * content replaces the other inside the same [ModalBottomSheet], so sheets never stack.
+ */
+sealed interface MapSheetContent {
+    /** A tapped detection marker. */
+    data class Detection(val detection: com.flockyou.data.model.Detection) : MapSheetContent
+
+    /** A tapped camera of the imported known-camera dataset. */
+    data class Camera(val camera: KnownCamera) : MapSheetContent
+
+    /** The map filters. */
+    data object Filters : MapSheetContent
+}
+
+// ==================== PURE HELPERS (unit tested) ====================
+
+/** Marker / sheet title of a device type: the display name, plus the raw enum name in advanced mode. */
+internal fun mapMarkerTitle(deviceType: DeviceType, advanced: Boolean): String =
+    if (advanced) "${deviceType.displayName} (${deviceType.name})" else deviceType.displayName
+
+private val markerTitleLookup: Map<String, DeviceType> by lazy {
+    buildMap {
+        DeviceType.entries.forEach { type ->
+            put(type.name, type)
+            put(type.name.replace("_", " "), type)
+            put(type.displayName, type)
+        }
+    }
+}
+
+/**
+ * The device type a [MapPoint.title] names. The point title is the raw enum name with spaces (or the display
+ * name); null when it names no device type, in which case the title is shown as it is.
+ */
+internal fun deviceTypeForMarkerTitle(title: String): DeviceType? = markerTitleLookup[title]
+
+/** Marker title shown for a [MapPoint.title] in the given mode. */
+internal fun mapMarkerTitleFor(pointTitle: String, advanced: Boolean): String =
+    deviceTypeForMarkerTitle(pointTitle)?.let { mapMarkerTitle(it, advanced) } ?: pointTitle
+
+/**
+ * The GPS chip's accuracy text. The value is estimated from the latest detection's signal strength, not read from
+ * the GPS fix, so it is labelled as an estimate.
+ */
+internal fun mapAccuracyEstimateLabel(meters: Float): String =
+    "≈ ${meters.toInt()} m, estimated from signal"
+
+/** Threat levels of the legend, most severe first. */
+internal fun mapLegendLevels(): List<ThreatLevel> = ThreatLevel.entries.sortedByDescending { it.severity }
+
+/** "Seen N time(s)". */
+internal fun mapSeenCountLabel(seenCount: Int): String =
+    "Seen $seenCount time${if (seenCount == 1) "" else "s"}"
+
+/** Coordinates as shown and copied by the detection sheet. */
+internal fun mapCoordinatesText(latitude: Double, longitude: Double): String =
+    String.format(Locale.US, "%.6f, %.6f", latitude, longitude)
+
+/** Enum shown with its raw name, e.g. "Bluetooth LE (BLUETOOTH_LE)". */
+internal fun mapEnumLabel(displayName: String, rawName: String): String =
+    if (displayName == rawName) rawName else "$displayName ($rawName)"
+
+// ==================== SHEET HOST ====================
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MapSheetHost(
+    content: MapSheetContent?,
+    viewModel: MapViewModel,
+    onDismiss: () -> Unit,
+    onOpenDetection: (String) -> Unit
+) {
+    val current = content ?: return
+    // M3 1.3 pads sheet content with safeDrawing bottom (nav bar + IME): no manual inset here.
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        when (current) {
+            is MapSheetContent.Detection -> MapDetectionSheetContent(
+                detection = current.detection,
+                onDismiss = onDismiss,
+                onOpenDetection = onOpenDetection
+            )
+            is MapSheetContent.Camera -> KnownCameraDetails(current.camera)
+            MapSheetContent.Filters -> {
+                // The only place that needs the full filter state
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+                MapFilterSheetContent(uiState = uiState, viewModel = viewModel, onDone = onDismiss)
+            }
+        }
+    }
+}
+
+// ==================== DETECTION ====================
+
+@Composable
+private fun MapDetectionSheetContent(
+    detection: com.flockyou.data.model.Detection,
+    onDismiss: () -> Unit,
+    onOpenDetection: (String) -> Unit
+) {
+    val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy HH:mm:ss", Locale.getDefault()) }
+    val advanced = LocalAdvancedMode.current
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(detection.id) { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = FlockTheme.spacing.lg)
+            .padding(bottom = FlockTheme.spacing.xxl)
+    ) {
+        // Header: icon + type, manufacturer, threat badge
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = detection.deviceType.toIcon(),
+                contentDescription = null,
+                modifier = Modifier.size(FlockTheme.sizes.iconLg)
+            )
+            Spacer(modifier = Modifier.width(FlockTheme.spacing.md))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = detection.deviceType.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() }
+                )
+                if (advanced) {
+                    Text(
+                        text = detection.deviceType.name,
+                        style = FlockTheme.typography.dataSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                detection.manufacturer?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            ThreatBadge(threatLevel = detection.threatLevel)
+        }
+
+        Spacer(modifier = Modifier.height(FlockTheme.spacing.lg))
+
+        // Seen count and first / last seen
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(FlockTheme.spacing.md),
+                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
+            ) {
+                SheetIconLine(Icons.Default.Visibility, mapSeenCountLabel(detection.seenCount), emphasis = true)
+                SheetTimeLine(Icons.Default.Schedule, "First seen", dateFormat.format(Date(detection.timestamp)))
+                SheetTimeLine(Icons.Default.Update, "Last seen", dateFormat.format(Date(detection.lastSeenTimestamp)))
+            }
+        }
+
+        Spacer(modifier = Modifier.height(FlockTheme.spacing.md))
+
+        // Identifiers and signal
+        detection.macAddress?.let { SheetIconLine(Icons.Default.Bluetooth, "MAC: $it", mono = true) }
+        detection.ssid?.let { SheetIconLine(Icons.Default.Wifi, "SSID: $it") }
+        SheetIconLine(Icons.Default.SignalCellularAlt, "Signal: ${detection.signalReading().label}")
+
+        // Location with copy button
+        val lat = detection.latitude
+        val lon = detection.longitude
+        if (lat != null && lon != null) {
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.md))
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(FlockTheme.spacing.md),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.LocationOn,
+                        contentDescription = null,
+                        modifier = Modifier.size(FlockTheme.sizes.iconMd),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Location",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = mapCoordinatesText(lat, lon),
+                            style = FlockTheme.typography.dataMedium
+                        )
+                    }
+                    IconButton(onClick = {
+                        clipboard.setText(AnnotatedString(mapCoordinatesText(lat, lon)))
+                        copied = true
+                    }) {
+                        Icon(
+                            imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                            contentDescription = if (copied) "Coordinates copied" else "Copy coordinates",
+                            tint = if (copied) FlockTheme.colors.statusActive else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+            LaunchedEffect(copied) {
+                if (copied) {
+                    kotlinx.coroutines.delay(2000)
+                    copied = false
+                }
+            }
+        }
+
+        // Advanced mode: every field of the detection
+        TechnicalDetailsSection(
+            visibleInSimpleMode = false,
+            modifier = Modifier.padding(top = FlockTheme.spacing.md)
+        ) {
+            KeyValueRow("Threat score", "${detection.threatScore} / 100")
+            KeyValueRow("Protocol", mapEnumLabel(detection.protocol.displayName, detection.protocol.name))
+            KeyValueRow(
+                "Detection method",
+                mapEnumLabel(detection.detectionMethod.displayName, detection.detectionMethod.name)
+            )
+            KeyValueRow("RSSI", "${detection.rssi} dBm")
+            KeyValueRow("Detection ID", detection.id)
+            RawFieldsSection(obj = detection)
+        }
+
+        Spacer(modifier = Modifier.height(FlockTheme.spacing.lg))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
+            OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                Text("Close")
+            }
+            Button(
+                onClick = {
+                    onOpenDetection(detection.id)
+                    onDismiss()
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.OpenInFull,
+                    contentDescription = null,
+                    modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                )
+                Spacer(modifier = Modifier.width(FlockTheme.spacing.xs))
+                Text("Open details")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetIconLine(icon: ImageVector, text: String, mono: Boolean = false, emphasis: Boolean = false) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(vertical = FlockTheme.spacing.xxs)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.size(FlockTheme.sizes.iconSm),
+            tint = if (emphasis) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
+        Text(
+            text = text,
+            style = when {
+                mono -> FlockTheme.typography.dataSmall
+                emphasis -> MaterialTheme.typography.bodyMedium
+                else -> MaterialTheme.typography.bodySmall
+            },
+            fontWeight = if (emphasis) FontWeight.Medium else null
+        )
+    }
+}
+
+@Composable
+private fun SheetTimeLine(icon: ImageVector, label: String, value: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.size(FlockTheme.sizes.iconSm),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
+        Column {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(text = value, style = FlockTheme.typography.dataSmall)
+        }
+    }
+}
+
+// ==================== KNOWN CAMERA ====================
+
+@Composable
+private fun KnownCameraDetails(camera: KnownCamera) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = FlockTheme.spacing.xl,
+                end = FlockTheme.spacing.xl,
+                bottom = FlockTheme.spacing.xxl
+            ),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+    ) {
+        Text(
+            text = camera.label,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.semantics { heading() }
+        )
+        Text(
+            text = "From the camera dataset you imported. This is a mapped location, not a live detection.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
+        KeyValueRow("Type", camera.type.displayName, mono = false)
+        camera.manufacturer?.let { KeyValueRow("Manufacturer", it, mono = false) }
+        camera.operator?.let { KeyValueRow("Operator", it, mono = false) }
+        camera.directionDeg?.let {
+            KeyValueRow("Facing", "${KnownCameraGeo.compassPoint(it.toDouble())} ($it°)", mono = false)
+        }
+        camera.sourceId?.let { KeyValueRow("Source ID", it) }
+        KeyValueRow(
+            "Position",
+            String.format(Locale.US, "%.5f, %.5f", camera.latitude, camera.longitude)
+        )
+        TechnicalDetailsSection(visibleInSimpleMode = false) {
+            RawFieldsSection(obj = camera)
+        }
+    }
+}
+
+// ==================== FILTERS ====================
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MapFilterSheetContent(
+    uiState: MapUiState,
+    viewModel: MapViewModel,
+    onDone: () -> Unit
+) {
+    var timeRangeExpanded by remember { mutableStateOf(uiState.filterTimeRange != TimeRange.ALL_TIME) }
+    var protocolExpanded by remember { mutableStateOf(uiState.filterProtocols.isNotEmpty()) }
+    var threatExpanded by remember { mutableStateOf(uiState.filterThreatLevel != null) }
+    var signalExpanded by remember { mutableStateOf(uiState.filterSignalStrength.isNotEmpty()) }
+    var deviceTypeExpanded by remember { mutableStateOf(uiState.filterDeviceTypes.isNotEmpty()) }
+    val advanced = LocalAdvancedMode.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = FlockTheme.spacing.lg)
+            .padding(bottom = FlockTheme.spacing.xxl)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Map Filters",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() }
+            )
+            TextButton(onClick = { viewModel.clearFilters() }) {
+                Text("Clear")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(FlockTheme.spacing.md))
+        Text(
+            text = "Quick Filters",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+        QuickFiltersRow(
+            activeOnly = uiState.filterActiveOnly,
+            timeRange = uiState.filterTimeRange,
+            onActiveOnlyChange = { viewModel.setActiveOnly(it) },
+            onTimeRangeChange = { viewModel.setTimeRange(it) }
+        )
+
+        FilterDivider()
+        CollapsibleFilterSection(
+            title = "Time Range",
+            selectedCount = if (uiState.filterTimeRange != TimeRange.ALL_TIME) 1 else 0,
+            expanded = timeRangeExpanded,
+            onExpandedChange = { timeRangeExpanded = it }
+        ) {
+            TimeRangeFilterSection(
+                selected = uiState.filterTimeRange,
+                customStart = uiState.filterCustomStartTime,
+                customEnd = uiState.filterCustomEndTime,
+                onSelectPreset = { viewModel.setTimeRange(it) },
+                onSelectCustom = { start, end -> viewModel.setCustomTimeRange(start, end) }
+            )
+        }
+
+        FilterDivider()
+        CollapsibleFilterSection(
+            title = "Protocol",
+            selectedCount = uiState.filterProtocols.size,
+            expanded = protocolExpanded,
+            onExpandedChange = { protocolExpanded = it }
+        ) {
+            ProtocolFilterSection(
+                selected = uiState.filterProtocols,
+                onToggle = { viewModel.toggleProtocolFilter(it) }
+            )
+        }
+
+        FilterDivider()
+        CollapsibleFilterSection(
+            title = "Threat Level",
+            selectedCount = if (uiState.filterThreatLevel != null) 1 else 0,
+            expanded = threatExpanded,
+            onExpandedChange = { threatExpanded = it }
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
+                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+            ) {
+                mapLegendLevels().forEach { level ->
+                    FilterChip(
+                        selected = uiState.filterThreatLevel == level,
+                        onClick = {
+                            viewModel.setThreatFilter(if (uiState.filterThreatLevel == level) null else level)
+                        },
+                        label = { Text(level.displayName) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = level.toIcon(),
+                                contentDescription = null,
+                                tint = level.toColor(),
+                                modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = FlockTheme.colors.threat(level).container,
+                            selectedLabelColor = FlockTheme.colors.threat(level).onContainer
+                        )
+                    )
+                }
+            }
+        }
+
+        FilterDivider()
+        CollapsibleFilterSection(
+            title = "Signal Strength",
+            selectedCount = uiState.filterSignalStrength.size,
+            expanded = signalExpanded,
+            onExpandedChange = { signalExpanded = it }
+        ) {
+            SignalStrengthFilterSection(
+                selected = uiState.filterSignalStrength,
+                onToggle = { viewModel.toggleSignalStrengthFilter(it) }
+            )
+        }
+
+        FilterDivider()
+        CollapsibleFilterSection(
+            title = "Device Type",
+            selectedCount = uiState.filterDeviceTypes.size,
+            expanded = deviceTypeExpanded,
+            onExpandedChange = { deviceTypeExpanded = it }
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
+                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+            ) {
+                DeviceType.entries.forEach { type ->
+                    FilterChip(
+                        selected = type in uiState.filterDeviceTypes,
+                        onClick = { viewModel.toggleDeviceTypeFilter(type) },
+                        label = { Text(mapMarkerTitle(type, advanced)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = type.toIcon(),
+                                contentDescription = null,
+                                modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                            )
+                        }
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(FlockTheme.spacing.xl))
+        Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
+            Text("Apply Filters")
+        }
+    }
+}
+
+@Composable
+private fun FilterDivider() {
+    Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+    Divider()
+    Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+}

@@ -1,18 +1,44 @@
 package com.flockyou.ui.screens
 
-import androidx.compose.ui.test.*
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.flockyou.data.model.*
+import com.flockyou.MainActivity
+import com.flockyou.config.OemFeatureFlags
+import com.flockyou.data.PrivacySettingsRepository
+import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DeviceType
+import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.repository.DetectionRepository
+import com.flockyou.service.ScanningServiceConnection
+import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.theme.FlockYouTheme
 import com.flockyou.utils.TestDataFactory
 import com.flockyou.utils.TestHelpers
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.runTest
 import org.junit.After
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -20,18 +46,13 @@ import org.junit.runner.RunWith
 import javax.inject.Inject
 
 /**
- * Comprehensive E2E tests for the MapScreen UI.
+ * App-level tests of the Map tab ([MapScreen]) inside MainActivity: top bar actions, the location
+ * count, attribution, empty states and the Legend chip.
  *
- * Tests cover:
- * - Map display and rendering
- * - Detection markers with correct colors/threat levels
- * - Marker clustering at different zoom levels
- * - Location-based detection display
- * - Map interaction (zoom, pan, center on location)
- * - Real-time detection updates
- * - GPS status indicator
- * - Empty state handling
- * - Edge cases (null locations, large datasets, etc.)
+ * Map markers are osmdroid overlays, not Compose nodes, so a marker tap cannot be driven from a
+ * Compose test. The sheet a marker tap opens ([MapSheetHost] with [MapSheetContent.Detection]) is
+ * covered by [MapSheetTest] below. Skipped when MAP is compiled out, or when MainActivity shows the
+ * permission wizard instead of the shell.
  */
 @HiltAndroidTest
 @RunWith(AndroidJUnit4::class)
@@ -41,7 +62,7 @@ class MapScreenTest {
     var hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeTestRule = createComposeRule()
+    val composeTestRule = createAndroidComposeRule<MainActivity>()
 
     @Inject
     lateinit var detectionRepository: DetectionRepository
@@ -52,1021 +73,408 @@ class MapScreenTest {
     fun setup() {
         hiltRule.inject()
         TestHelpers.clearAppData(context)
-        runBlocking {
-            detectionRepository.deleteAllDetections()
-        }
+        runBlocking { detectionRepository.deleteAllDetections() }
     }
 
     @After
     fun cleanup() {
-        runBlocking {
-            detectionRepository.deleteAllDetections()
+        runBlocking { detectionRepository.deleteAllDetections() }
+    }
+
+    private fun tab(label: String): SemanticsMatcher = hasContentDescription(label, substring = true) and isSelectable()
+
+    private fun openMap() {
+        assumeTrue("Map is compiled out of this build", OemFeatureFlags.MAP_ENABLED)
+        val shown = runCatching {
+            composeTestRule.waitUntil(TIMEOUT_MS) {
+                composeTestRule.onAllNodes(tab("Map")).fetchSemanticsNodes().isNotEmpty()
+            }
+        }.isSuccess
+        assumeTrue("Main shell not shown (permissions not granted or app locked)", shown)
+        composeTestRule.onNode(tab("Map")).performClick()
+        waitFor(hasContentDescription("Route sweep report"))
+    }
+
+    private fun waitFor(matcher: SemanticsMatcher) {
+        composeTestRule.waitUntil(TIMEOUT_MS) {
+            composeTestRule.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
-    // ==================== Map Display Tests ====================
-
-    @Test
-    fun mapScreen_rendersWithoutCrash() {
-        var navigateBackCalled = false
-
-        composeTestRule.setContent {
-            MapScreen(
-                onNavigateBack = { navigateBackCalled = true }
+    private fun insertLocated(count: Int = 1) = runBlocking {
+        repeat(count) { i ->
+            detectionRepository.insertDetection(
+                TestDataFactory.createDetectionWithLocation(37.7749 + i * 0.01, -122.4194 + i * 0.01)
             )
         }
+    }
 
-        composeTestRule.waitForIdle()
-        // Map should render successfully without crashing
+    private val legendChip = hasText("Legend") and hasClickAction()
+
+    private fun stateIs(state: String): SemanticsMatcher =
+        SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state)
+
+    // ==================== Chrome ====================
+
+    @Test
+    fun mapTab_isSelected() {
+        openMap()
+
+        composeTestRule.onNode(tab("Map")).assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
     }
 
     @Test
-    fun mapScreen_displaysTopBarWithTitle() {
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Verify top bar displays "Detection Map" title
-        composeTestRule.onNodeWithText("Detection Map").assertExists()
-    }
-
-    @Test
-    fun mapScreen_displaysBackButton() {
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Verify back button exists
-        composeTestRule.onNodeWithContentDescription("Back").assertExists()
-    }
-
-    @Test
-    fun mapScreen_backButtonNavigatesBack() {
-        var navigateBackCalled = false
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = { navigateBackCalled = true })
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Click back button
-        composeTestRule.onNodeWithContentDescription("Back").performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Verify navigation callback was triggered
-        assertTrue("Back navigation callback should be called", navigateBackCalled)
-    }
-
-    @Test
-    fun mapScreen_displaysWithLocationData() = runTest {
-        // Add detection with location
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Map should display location data (verified by absence of empty state)
-        composeTestRule.onNodeWithText("No Detections Yet", substring = true)
-            .assertDoesNotExist()
-    }
-
-    // ==================== User Location Tests ====================
-
-    @Test
-    fun mapScreen_displaysUserLocationFromDetections() = runTest {
-        // Add detection with location (simulates user location)
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // GPS status indicator should show active status when location is available
-        // The map will use the detection's location as user location
-    }
-
-    @Test
-    fun mapScreen_centerOnUserLocationButton() = runTest {
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Find and click "My Location" button
-        composeTestRule.onNodeWithContentDescription("My Location").assertExists()
-        composeTestRule.onNodeWithContentDescription("My Location").performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Map should center on user location (no crash)
-    }
-
-    // ==================== Detection Markers Tests ====================
-
-    @Test
-    fun mapScreen_displaysDetectionMarker() = runTest {
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194,
-            deviceType = DeviceType.FLOCK_SAFETY_CAMERA
-        )
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Marker should be added to map (verified via detection count indicator)
-        composeTestRule.onNodeWithText("1 locations", substring = true).assertExists()
-    }
-
-    @Test
-    fun mapScreen_displaysMultipleMarkers() = runTest {
-        // Add multiple detections with different locations
-        val detections = listOf(
-            TestDataFactory.createTestDetection(latitude = 37.7749, longitude = -122.4194),
-            TestDataFactory.createTestDetection(latitude = 37.7850, longitude = -122.4100),
-            TestDataFactory.createTestDetection(latitude = 37.7650, longitude = -122.4300)
-        )
-        detections.forEach { detectionRepository.insertDetection(it) }
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Should display count of all locations
-        composeTestRule.onNodeWithText("3 locations", substring = true).assertExists()
-    }
-
-    @Test
-    fun mapScreen_markerColorMatchesThreatLevel() = runTest {
-        // Add detections with different threat levels
-        val critical = TestDataFactory.createStingrayDetection().copy(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        val high = TestDataFactory.createFlockSafetyCameraDetection().copy(
-            latitude = 37.7850,
-            longitude = -122.4100
-        )
-        val medium = TestDataFactory.createDroneDetection().copy(
-            latitude = 37.7650,
-            longitude = -122.4300
-        )
-        val low = TestDataFactory.createTestDetection(
-            threatLevel = ThreatLevel.LOW,
-            latitude = 37.7550,
-            longitude = -122.4400
-        )
-
-        detectionRepository.insertDetection(critical)
-        detectionRepository.insertDetection(high)
-        detectionRepository.insertDetection(medium)
-        detectionRepository.insertDetection(low)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Verify legend displays all threat levels
-        composeTestRule.onNodeWithText("Threat Levels").assertExists()
-        composeTestRule.onNodeWithText("Critical").assertExists()
-        composeTestRule.onNodeWithText("High").assertExists()
-        composeTestRule.onNodeWithText("Medium").assertExists()
-        composeTestRule.onNodeWithText("Low").assertExists()
-    }
-
-    @Test
-    fun mapScreen_clickingMarkerShowsDetails() = runTest {
-        val detection = TestDataFactory.createFlockSafetyCameraDetection().copy(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Note: Clicking markers requires interacting with the map overlay
-        // which is difficult in Compose tests. This test verifies the screen
-        // renders properly with markers present.
-
-        // Verify detection count shows marker is present
-        composeTestRule.onNodeWithText("1 locations", substring = true).assertExists()
-    }
-
-    // ==================== Marker Clustering Tests ====================
-
-    @Test
-    fun mapScreen_clustersNearbyDetections() = runTest {
-        // Add multiple detections very close together (within clustering radius)
-        val baseLatitude = 37.7749
-        val baseLongitude = -122.4194
-        val detections = List(5) { index ->
-            TestDataFactory.createTestDetection(
-                latitude = baseLatitude + (index * 0.0001), // Very close together
-                longitude = baseLongitude + (index * 0.0001)
-            )
-        }
-        detections.forEach { detectionRepository.insertDetection(it) }
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // At low zoom levels, detections should be clustered
-        // Verify all locations are tracked
-        composeTestRule.onNodeWithText("5 locations", substring = true).assertExists()
-    }
-
-    @Test
-    fun mapScreen_clusterShowsHighestThreatLevel() = runTest {
-        // Add nearby detections with different threat levels
-        val baseLatitude = 37.7749
-        val baseLongitude = -122.4194
-
-        val critical = TestDataFactory.createStingrayDetection().copy(
-            latitude = baseLatitude,
-            longitude = baseLongitude
-        )
-        val low = TestDataFactory.createTestDetection(
-            threatLevel = ThreatLevel.LOW,
-            latitude = baseLatitude + 0.0001,
-            longitude = baseLongitude + 0.0001
-        )
-
-        detectionRepository.insertDetection(critical)
-        detectionRepository.insertDetection(low)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Cluster should use the highest threat level (Critical)
-        // Verified via detection count
-        composeTestRule.onNodeWithText("2 locations", substring = true).assertExists()
-    }
-
-    // ==================== Location-Based Detection Tests ====================
-
-    @Test
-    fun mapScreen_detectionsWithLocationShowOnMap() = runTest {
-        val withLocation = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(withLocation)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Detection with location should be displayed
-        composeTestRule.onNodeWithText("1 locations", substring = true).assertExists()
-    }
-
-    @Test
-    fun mapScreen_detectionsWithoutLocationDoNotBreakMap() = runTest {
-        // Add detection without location
-        val withoutLocation = TestDataFactory.createTestDetection(
-            latitude = null,
-            longitude = null
-        )
-        detectionRepository.insertDetection(withoutLocation)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Map should handle gracefully - show empty state
-        composeTestRule.onNodeWithText("No Location Data", substring = true).assertExists()
-    }
-
-    @Test
-    fun mapScreen_mixedDetectionsShowOnlyWithLocation() = runTest {
-        // Add both types of detections
-        val withLocation = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        val withoutLocation = TestDataFactory.createTestDetection(
-            latitude = null,
-            longitude = null
-        )
-
-        detectionRepository.insertDetection(withLocation)
-        detectionRepository.insertDetection(withoutLocation)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Only detection with location should show on map
-        composeTestRule.onNodeWithText("1 locations", substring = true).assertExists()
-    }
-
-    @Test
-    fun mapScreen_detectionsAtDifferentLocationsDisplay() = runTest {
-        // Add detections at widely separated locations
-        val sanFrancisco = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194,
-            deviceType = DeviceType.FLOCK_SAFETY_CAMERA
-        )
-        val newYork = TestDataFactory.createTestDetection(
-            latitude = 40.7128,
-            longitude = -74.0060,
-            macAddress = "BB:BB:BB:BB:BB:BB",
-            deviceType = DeviceType.DRONE
-        )
-
-        detectionRepository.insertDetection(sanFrancisco)
-        detectionRepository.insertDetection(newYork)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Both locations should be tracked
-        composeTestRule.onNodeWithText("2 locations", substring = true).assertExists()
-    }
-
-    // ==================== Map Interaction Tests ====================
-
-    @Test
-    fun mapScreen_resetViewButtonExists() = runTest {
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Reset view button should exist
+    fun topBar_showsActions() {
+        openMap()
+
+        composeTestRule.onNodeWithContentDescription("Filters").assertExists()
+        composeTestRule.onNodeWithContentDescription("Route sweep report").assertExists()
         composeTestRule.onNodeWithContentDescription("Reset View").assertExists()
-    }
-
-    @Test
-    fun mapScreen_resetViewButtonWorks() = runTest {
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Click reset view button
-        composeTestRule.onNodeWithContentDescription("Reset View").performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Should not crash
-    }
-
-    @Test
-    fun mapScreen_myLocationButtonExists() = runTest {
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // My Location button should exist
         composeTestRule.onNodeWithContentDescription("My Location").assertExists()
     }
 
     @Test
-    fun mapScreen_myLocationButtonWorksWithLocationData() = runTest {
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection)
+    fun resetAndMyLocationButtonsDoNotCrash() {
+        insertLocated()
+        openMap()
 
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Click My Location button
+        composeTestRule.onNodeWithContentDescription("Reset View").performClick()
         composeTestRule.onNodeWithContentDescription("My Location").performClick()
-
         composeTestRule.waitForIdle()
-
-        // Should center on location without crashing
-    }
-
-    // ==================== Real-Time Update Tests ====================
-
-    @Test
-    fun mapScreen_updatesWhenNewDetectionAdded() = runTest {
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Initially no detections
-        composeTestRule.onNodeWithText("No Detections Yet", substring = true).assertExists()
-
-        // Add detection after map is loaded
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.waitForIdle()
-
-        // Map should update to show new detection
-        composeTestRule.onNodeWithText("1 locations", substring = true).assertExists()
     }
 
     @Test
-    fun mapScreen_updatesWhenMultipleDetectionsAdded() = runTest {
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
+    fun filtersButton_opensFilterSheet() {
+        openMap()
 
+        composeTestRule.onNodeWithContentDescription("Filters").performClick()
         composeTestRule.waitForIdle()
 
-        // Add multiple detections dynamically
-        val detections = listOf(
-            TestDataFactory.createTestDetection(latitude = 37.7749, longitude = -122.4194),
-            TestDataFactory.createTestDetection(latitude = 37.7850, longitude = -122.4100),
-            TestDataFactory.createTestDetection(latitude = 37.7650, longitude = -122.4300)
-        )
-        detections.forEach {
-            detectionRepository.insertDetection(it)
-            composeTestRule.waitForIdle()
-        }
-
-        // Map should show all detections
-        composeTestRule.onNodeWithText("3 locations", substring = true).assertExists()
+        // The one sheet now holds the filters (no stacked sheet, no separate filter dialog)
+        composeTestRule.onNodeWithText("Map Filters").assertExists()
     }
 
     @Test
-    fun mapScreen_updatesWhenDetectionRemoved() = runTest {
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection)
+    fun attributionIsShown() {
+        openMap()
 
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Verify detection exists
-        composeTestRule.onNodeWithText("1 locations", substring = true).assertExists()
-
-        // Remove detection
-        detectionRepository.getDetectionById(detection.id)?.let { detectionRepository.deleteDetection(it) }
-
-        composeTestRule.waitForIdle()
-
-        // Map should update to show empty state
-        composeTestRule.onNodeWithText("No Detections Yet", substring = true).assertExists()
+        composeTestRule.onNodeWithText("(C) OpenStreetMap").assertExists()
     }
 
-    // ==================== GPS Status Indicator Tests ====================
+    // ==================== Empty states ====================
 
     @Test
-    fun mapScreen_displaysGpsStatusIndicator() {
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
+    fun emptyState_noDetections() {
+        openMap()
 
-        composeTestRule.waitForIdle()
-
-        // GPS status indicator should be visible
-        // (searching status when no detections with location)
-        composeTestRule.onNodeWithText("Searching...", substring = true).assertExists()
-    }
-
-    @Test
-    fun mapScreen_gpsStatusActiveWithLocationData() = runTest {
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // GPS status should show active when location data is available
-        composeTestRule.onNodeWithText("GPS Active", substring = true).assertExists()
-    }
-
-    @Test
-    fun mapScreen_gpsStatusShowsAccuracy() = runTest {
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        ).copy(signalStrength = SignalStrength.EXCELLENT) // Should show ~10m accuracy
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // GPS status should show accuracy estimate
-        composeTestRule.onNodeWithText("GPS Active").assertExists()
-    }
-
-    // ==================== Empty State Tests ====================
-
-    @Test
-    fun mapScreen_showsEmptyStateWithNoDetections() {
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Should show empty state message
-        composeTestRule.onNodeWithText("No Detections Yet").assertExists()
-        composeTestRule.onNodeWithText("Start scanning to detect surveillance devices", substring = true)
-            .assertExists()
-    }
-
-    @Test
-    fun mapScreen_showsNoLocationDataStateWithDetectionsButNoLocation() = runTest {
-        // Add detection without location
-        val detection = TestDataFactory.createUltrasonicBeaconDetection() // Has null location
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Should show "no location data" empty state
-        composeTestRule.onNodeWithText("No Location Data").assertExists()
-    }
-
-    @Test
-    fun mapScreen_emptyStateHasStartScanningButton() {
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Verify button exists
+        waitFor(hasText("No Detections Yet"))
         composeTestRule.onNodeWithText("Start Scanning").assertExists()
     }
 
     @Test
-    fun mapScreen_emptyStateHasEnableLocationButton() = runTest {
-        // Add detection without location
-        val detection = TestDataFactory.createTestDetection(
-            latitude = null,
-            longitude = null
-        )
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
+    fun emptyState_detectionsWithoutLocation() {
+        runBlocking {
+            detectionRepository.insertDetection(TestDataFactory.createTestDetection(latitude = null, longitude = null))
         }
+        openMap()
 
-        composeTestRule.waitForIdle()
-
-        // Verify enable location button exists
+        waitFor(hasText("No Location Data"))
         composeTestRule.onNodeWithText("Enable Location").assertExists()
     }
 
-    // ==================== Legend Tests ====================
+    @Test
+    fun locatedDetections_hideEmptyStateAndCount() {
+        insertLocated(count = 3)
+        openMap()
+
+        waitFor(hasText("locations", substring = true))
+        composeTestRule.onNode(hasText("No Detections Yet")).assertDoesNotExist()
+        waitFor(hasText("3 locations"))
+    }
+
+    // ==================== Legend chip ====================
 
     @Test
-    fun mapScreen_displaysLegendWithLocations() = runTest {
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection)
+    fun legendChip_shownWithLocationData() {
+        insertLocated()
+        openMap()
 
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Legend should be visible
-        composeTestRule.onNodeWithText("Threat Levels").assertExists()
+        waitFor(legendChip)
+        composeTestRule.onNode(legendChip).assert(stateIs("Collapsed"))
     }
 
     @Test
-    fun mapScreen_legendShowsAllThreatLevels() = runTest {
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection)
+    fun legendChip_togglesLegendCard() {
+        insertLocated()
+        openMap()
+        waitFor(legendChip)
 
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
+        composeTestRule.onNode(legendChip).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNode(legendChip).assert(stateIs("Expanded"))
+        composeTestRule.onNodeWithText("Threat levels").assertExists()
+        ThreatLevel.entries.forEach { level ->
+            composeTestRule.onAllNodes(hasText(level.displayName)).onFirst().assertExists()
         }
 
+        composeTestRule.onNode(legendChip).performClick()
         composeTestRule.waitForIdle()
-
-        // Verify all threat levels in legend
-        composeTestRule.onNodeWithText("Critical").assertExists()
-        composeTestRule.onNodeWithText("High").assertExists()
-        composeTestRule.onNodeWithText("Medium").assertExists()
-        composeTestRule.onNodeWithText("Low").assertExists()
-        composeTestRule.onNodeWithText("Info").assertExists()
+        composeTestRule.onNode(legendChip).assert(stateIs("Collapsed"))
+        composeTestRule.onNode(hasText("Threat levels")).assertDoesNotExist()
     }
 
     @Test
-    fun mapScreen_displaysAttribution() = runTest {
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection)
+    fun legendChip_absentWithoutLocationData() {
+        openMap()
 
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // OpenStreetMap attribution should be visible
-        composeTestRule.onNodeWithText("OpenStreetMap", substring = true).assertExists()
+        composeTestRule.onNode(legendChip).assertDoesNotExist()
     }
 
-    // ==================== Detection Count Tests ====================
+    // ==================== Data updates ====================
 
     @Test
-    fun mapScreen_displaysDetectionCount() = runTest {
-        val detections = TestDataFactory.createMultipleDetections(7).map {
-            it.copy(
-                latitude = 37.7749 + (Math.random() * 0.1),
-                longitude = -122.4194 + (Math.random() * 0.1)
-            )
-        }
-        detections.forEach { detectionRepository.insertDetection(it) }
+    fun countUpdatesWhenDetectionAdded() {
+        insertLocated(count = 1)
+        openMap()
+        waitFor(hasText("1 locations"))
 
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
+        runBlocking {
+            detectionRepository.insertDetection(TestDataFactory.createDetectionWithLocation(40.7128, -74.0060))
         }
 
-        composeTestRule.waitForIdle()
-
-        // Should display count of locations
-        composeTestRule.onNodeWithText("7 locations", substring = true).assertExists()
+        waitFor(hasText("2 locations"))
     }
 
     @Test
-    fun mapScreen_countUpdatesInRealTime() = runTest {
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
+    fun handlesLargeAndEdgeCaseDatasets() {
+        runBlocking {
+            TestDataFactory.createMultipleDetections(100).forEach { detectionRepository.insertDetection(it) }
+            detectionRepository.insertDetection(TestDataFactory.createDetectionWithLocation(85.0, 179.999))
+            detectionRepository.insertDetection(TestDataFactory.createDetectionWithLocation(-85.0, -179.999))
+            detectionRepository.insertDetection(TestDataFactory.createTestDetection(latitude = 10.0, longitude = null))
         }
+        openMap()
 
-        composeTestRule.waitForIdle()
-
-        // Add detections one by one
-        val detection1 = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection1)
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithText("1 locations", substring = true).assertExists()
-
-        val detection2 = TestDataFactory.createTestDetection(
-            latitude = 37.7850,
-            longitude = -122.4100,
-            macAddress = "BB:BB:BB:BB:BB:BB"
-        )
-        detectionRepository.insertDetection(detection2)
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithText("2 locations", substring = true).assertExists()
+        waitFor(hasText("locations", substring = true))
     }
 
-    // ==================== Edge Case Tests ====================
+    private companion object {
+        const val TIMEOUT_MS = 5_000L
+    }
+}
 
-    @Test
-    fun mapScreen_handlesLargeNumberOfDetections() = runTest {
-        // Add 50 detections with random locations
-        val detections = TestDataFactory.createMultipleDetections(50).map {
-            it.copy(
-                latitude = 37.7749 + (Math.random() * 0.5 - 0.25),
-                longitude = -122.4194 + (Math.random() * 0.5 - 0.25)
-            )
-        }
-        detections.forEach { detectionRepository.insertDetection(it) }
+/**
+ * Tests of the Map bottom sheet ([MapSheetHost]) that a marker tap opens, plus the stateless map
+ * widgets ([GpsStatusIndicator], [MapEmptyState], [mapLegendLevels]). Uses a real [MapViewModel]
+ * built from the Hilt graph (the detection sheet itself does not read it).
+ *
+ * Covered:
+ * - A marker tap opens ONE sheet with "Open details"; opening another marker replaces it.
+ * - "Open details" passes the detection id and dismisses; "Close" dismisses.
+ * - Advanced mode adds "Technical details" with the detection id; simple mode does not show it.
+ */
+@HiltAndroidTest
+@RunWith(AndroidJUnit4::class)
+class MapSheetTest {
 
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
+    @get:Rule(order = 0)
+    var hiltRule = HiltAndroidRule(this)
 
-        composeTestRule.waitForIdle()
+    @get:Rule(order = 1)
+    val composeTestRule = createComposeRule()
 
-        // Should handle large dataset without crashing
-        composeTestRule.onNodeWithText("50 locations", substring = true).assertExists()
+    @Inject
+    lateinit var detectionRepository: DetectionRepository
+
+    @Inject
+    lateinit var privacySettingsRepository: PrivacySettingsRepository
+
+    @Inject
+    lateinit var serviceConnection: ScanningServiceConnection
+
+    private lateinit var mapViewModel: MapViewModel
+
+    private val first: Detection = TestDataFactory.createFlockSafetyCameraDetection()
+    private val second: Detection = TestDataFactory.createDroneDetection()
+
+    @Before
+    fun setup() {
+        hiltRule.inject()
+        mapViewModel = MapViewModel(detectionRepository, privacySettingsRepository, serviceConnection)
     }
 
-    @Test
-    fun mapScreen_handlesDetectionWithNullLatitude() = runTest {
-        val detection = TestDataFactory.createTestDetection(
-            latitude = null,
-            longitude = -122.4194
-        )
-        detectionRepository.insertDetection(detection)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Should handle gracefully
-        composeTestRule.onNodeWithText("No Location Data", substring = true).assertExists()
+    /** Records sheet callbacks. */
+    private class SheetCalls {
+        val opened = mutableListOf<String>()
+        var dismissed = 0
     }
 
-    @Test
-    fun mapScreen_handlesDetectionWithNullLongitude() = runTest {
-        val detection = TestDataFactory.createTestDetection(
-            latitude = 37.7749,
-            longitude = null
-        )
-        detectionRepository.insertDetection(detection)
-
+    /**
+     * Hosts the sheet the way MapScreen does: one nullable sheet state that a marker tap replaces.
+     * The two buttons stand in for osmdroid markers (MapMarkerLayer.onPointClick).
+     */
+    private fun setSheetHost(advanced: Boolean, calls: SheetCalls = SheetCalls()): SheetCalls {
         composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
+            FlockYouTheme {
+                ProvideAdvancedMode(advancedMode = advanced) {
+                    var sheet by remember { mutableStateOf<MapSheetContent?>(null) }
+                    Column {
+                        Button(onClick = { sheet = MapSheetContent.Detection(first) }) { Text(MARKER_FIRST) }
+                        Button(onClick = { sheet = MapSheetContent.Detection(second) }) { Text(MARKER_SECOND) }
+                    }
+                    MapSheetHost(
+                        content = sheet,
+                        viewModel = mapViewModel,
+                        onDismiss = {
+                            calls.dismissed++
+                            sheet = null
+                        },
+                        onOpenDetection = { calls.opened += it }
+                    )
+                }
+            }
         }
-
         composeTestRule.waitForIdle()
-
-        // Should handle gracefully
-        composeTestRule.onNodeWithText("No Location Data", substring = true).assertExists()
+        return calls
     }
 
-    @Test
-    fun mapScreen_handlesExtremeCoordinates() = runTest {
-        // Add detection at extreme coordinates (North Pole)
-        val northPole = TestDataFactory.createTestDetection(
-            latitude = 89.9999,
-            longitude = 0.0
-        )
-        detectionRepository.insertDetection(northPole)
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
+    private fun tapMarker(label: String) {
+        composeTestRule.onNodeWithText(label).performClick()
         composeTestRule.waitForIdle()
-
-        // Should handle extreme coordinates without crash
-        composeTestRule.onNodeWithText("1 locations", substring = true).assertExists()
     }
 
+    private val openDetails = hasText("Open details") and hasClickAction()
+
     @Test
-    fun mapScreen_handlesDatelineWraparound() = runTest {
-        // Add detections near international date line
-        val west = TestDataFactory.createTestDetection(
-            latitude = 0.0,
-            longitude = -179.9
-        )
-        val east = TestDataFactory.createTestDetection(
-            latitude = 0.0,
-            longitude = 179.9,
-            macAddress = "BB:BB:BB:BB:BB:BB"
-        )
+    fun markerTap_opensOneSheetWithOpenDetails() {
+        setSheetHost(advanced = false)
 
-        detectionRepository.insertDetection(west)
-        detectionRepository.insertDetection(east)
+        tapMarker(MARKER_FIRST)
 
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Should handle date line correctly
-        composeTestRule.onNodeWithText("2 locations", substring = true).assertExists()
+        assertEquals(1, composeTestRule.onAllNodes(openDetails).fetchSemanticsNodes().size)
+        composeTestRule.onAllNodes(hasText(first.deviceType.displayName)).onFirst().assertExists()
     }
 
     @Test
-    fun mapScreen_handlesSameLocationMultipleDetections() = runTest {
-        // Add multiple detections at exact same location
-        val location1 = TestDataFactory.createFlockSafetyCameraDetection()
-        val location2 = TestDataFactory.createDroneDetection().copy(
-            latitude = location1.latitude,
-            longitude = location1.longitude
-        )
-        val location3 = TestDataFactory.createStingrayDetection().copy(
-            latitude = location1.latitude,
-            longitude = location1.longitude
-        )
+    fun sheet_showsIdentifiersAndLocation() {
+        setSheetHost(advanced = false)
 
-        detectionRepository.insertDetection(location1)
-        detectionRepository.insertDetection(location2)
-        detectionRepository.insertDetection(location3)
+        tapMarker(MARKER_FIRST)
 
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Should show all detections (may be clustered)
-        composeTestRule.onNodeWithText("3 locations", substring = true).assertExists()
+        composeTestRule.onAllNodes(hasText("MAC: ${first.macAddress}", substring = true)).onFirst().assertExists()
+        composeTestRule.onAllNodes(hasText("SSID: ${first.ssid}", substring = true)).onFirst().assertExists()
+        composeTestRule.onNodeWithText("Location").assertExists()
     }
 
     @Test
-    fun mapScreen_handlesRapidDetectionUpdates() = runTest {
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
+    fun openDetails_passesIdAndDismisses() {
+        val calls = setSheetHost(advanced = false)
+        tapMarker(MARKER_FIRST)
 
+        composeTestRule.onNode(openDetails).performClick()
         composeTestRule.waitForIdle()
 
-        // Rapidly add and remove detections
-        repeat(10) { index ->
-            val detection = TestDataFactory.createTestDetection(
-                latitude = 37.7749 + (index * 0.01),
-                longitude = -122.4194 + (index * 0.01),
-                macAddress = String.format("AA:BB:CC:DD:EE:%02X", index)
-            )
-            detectionRepository.insertDetection(detection)
-        }
-
-        composeTestRule.waitForIdle()
-
-        // Should handle rapid updates without crashing
-        composeTestRule.onNodeWithText("10 locations", substring = true).assertExists()
+        assertEquals(listOf(first.id), calls.opened)
+        assertTrue(calls.dismissed >= 1)
+        composeTestRule.onNode(openDetails).assertDoesNotExist()
     }
 
-    // ==================== Detection Detail Sheet Tests ====================
-
     @Test
-    fun mapScreen_detailSheetShowsCoordinates() = runTest {
-        val detection = TestDataFactory.createFlockSafetyCameraDetection()
-        detectionRepository.insertDetection(detection)
+    fun close_dismissesWithoutOpening() {
+        val calls = setSheetHost(advanced = false)
+        tapMarker(MARKER_FIRST)
 
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
+        composeTestRule.onNode(hasText("Close") and hasClickAction()).performClick()
         composeTestRule.waitForIdle()
 
-        // Note: In a real scenario, you would click a marker to open the detail sheet
-        // This test verifies the map renders with detections that could show details
-        composeTestRule.onNodeWithText("1 locations", substring = true).assertExists()
+        assertTrue(calls.opened.isEmpty())
+        composeTestRule.onNode(openDetails).assertDoesNotExist()
     }
 
-    // ==================== Performance Tests ====================
-
     @Test
-    fun mapScreen_performanceWithManyMarkers() = runTest {
-        // Add 100 detections with locations
-        val detections = TestDataFactory.createMultipleDetections(100).map {
-            it.copy(
-                latitude = 37.7749 + (Math.random() * 1.0 - 0.5),
-                longitude = -122.4194 + (Math.random() * 1.0 - 0.5)
-            )
-        }
-        detections.forEach { detectionRepository.insertDetection(it) }
+    fun anotherMarker_replacesTheSheet() {
+        val calls = setSheetHost(advanced = false)
+        tapMarker(MARKER_FIRST)
+        // Only one sheet at a time: close the first, then open the second marker
+        composeTestRule.onNode(hasText("Close") and hasClickAction()).performClick()
+        composeTestRule.waitForIdle()
+        tapMarker(MARKER_SECOND)
 
-        val startTime = System.currentTimeMillis()
-
-        composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
-        }
-
+        assertEquals(1, composeTestRule.onAllNodes(openDetails).fetchSemanticsNodes().size)
+        composeTestRule.onNode(openDetails).performClick()
         composeTestRule.waitForIdle()
 
-        val endTime = System.currentTimeMillis()
-        val renderTime = endTime - startTime
-
-        // Map should render in reasonable time (< 5 seconds)
-        assertTrue("Map should render in less than 5 seconds", renderTime < 5000)
-
-        // Verify all detections are tracked
-        composeTestRule.onNodeWithText("100 locations", substring = true).assertExists()
+        assertEquals(listOf(second.id), calls.opened)
     }
 
-    // ==================== Integration Tests ====================
+    @Test
+    fun advancedMode_sheetShowsTechnicalDetailsWithId() {
+        setSheetHost(advanced = true)
+
+        tapMarker(MARKER_FIRST)
+
+        composeTestRule.onAllNodes(hasText("Technical details") and hasClickAction()).onFirst().assertExists()
+        composeTestRule.onAllNodes(
+            hasText(first.id, substring = true) or hasContentDescription(first.id, substring = true)
+        ).onFirst().assertExists()
+        composeTestRule.onAllNodes(hasText(DeviceType.FLOCK_SAFETY_CAMERA.name)).onFirst().assertExists()
+    }
 
     @Test
-    fun mapScreen_integrationWithDetectionRepository() = runTest {
-        // This test verifies the integration between MapScreen and DetectionRepository
+    fun simpleMode_sheetHidesTechnicalDetails() {
+        setSheetHost(advanced = false)
 
+        tapMarker(MARKER_FIRST)
+
+        composeTestRule.onNode(hasText("Technical details")).assertDoesNotExist()
+    }
+
+    // ==================== Stateless map widgets ====================
+
+    @Test
+    fun legendLevels_mostSevereFirst() {
+        val levels = mapLegendLevels()
+
+        assertEquals(ThreatLevel.entries.size, levels.size)
+        assertEquals(levels.sortedByDescending { it.severity }, levels)
+        assertEquals(ThreatLevel.CRITICAL, levels.first())
+    }
+
+    @Test
+    fun gpsStatusIndicator_showsStatus() {
         composeTestRule.setContent {
-            MapScreen(onNavigateBack = {})
+            FlockYouTheme {
+                Column {
+                    GpsStatusIndicator(status = MapGpsStatus.ACTIVE, accuracyMeters = 12f)
+                    GpsStatusIndicator(status = MapGpsStatus.SEARCHING, accuracyMeters = null)
+                    GpsStatusIndicator(status = MapGpsStatus.DISABLED, accuracyMeters = null)
+                }
+            }
         }
 
+        composeTestRule.onAllNodes(hasText("GPS Active", substring = true)).onFirst().assertExists()
+        composeTestRule.onAllNodes(hasText("Searching...", substring = true)).onFirst().assertExists()
+        composeTestRule.onAllNodes(hasText("Disabled", substring = true)).onFirst().assertExists()
+    }
+
+    @Test
+    fun emptyState_buttonsCallBack() {
+        var requests = 0
+        composeTestRule.setContent {
+            FlockYouTheme {
+                MapEmptyState(hasDetections = false, onRequestPermissions = { requests++ })
+            }
+        }
+
+        composeTestRule.onNodeWithText("No Detections Yet").assertExists()
+        composeTestRule.onNodeWithText("Start Scanning").performClick()
         composeTestRule.waitForIdle()
 
-        // Start with no detections
-        composeTestRule.onNodeWithText("No Detections Yet", substring = true).assertExists()
+        assertEquals(1, requests)
+    }
 
-        // Add detection via repository
-        val detection1 = TestDataFactory.createFlockSafetyCameraDetection()
-        detectionRepository.insertDetection(detection1)
-        composeTestRule.waitForIdle()
-
-        // Map should update
-        composeTestRule.onNodeWithText("1 locations", substring = true).assertExists()
-
-        // Add more detections
-        val detection2 = TestDataFactory.createStingrayDetection().copy(
-            latitude = 37.7850,
-            longitude = -122.4100
-        )
-        detectionRepository.insertDetection(detection2)
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithText("2 locations", substring = true).assertExists()
-
-        // Remove a detection
-        detectionRepository.getDetectionById(detection1.id)?.let { detectionRepository.deleteDetection(it) }
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithText("1 locations", substring = true).assertExists()
-
-        // Remove all
-        detectionRepository.deleteAllDetections()
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithText("No Detections Yet", substring = true).assertExists()
+    private companion object {
+        const val MARKER_FIRST = "marker-first"
+        const val MARKER_SECOND = "marker-second"
     }
 }

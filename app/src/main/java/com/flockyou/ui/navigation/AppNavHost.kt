@@ -5,13 +5,19 @@ import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.flockyou.BuildConfig
 import com.flockyou.DeepLink
 import com.flockyou.config.OemFeatureFlags
@@ -31,7 +37,12 @@ import com.flockyou.ui.screens.DeviceIntegrityScreen
 import com.flockyou.ui.screens.EvidenceBundleScreen
 import com.flockyou.ui.screens.FlipperSettingsScreen
 import com.flockyou.ui.screens.KnownCamerasSettingsScreen
-import com.flockyou.ui.screens.MainScreen
+import com.flockyou.ui.screens.CellularSensorScreen
+import com.flockyou.ui.screens.DetectionDetailRoute
+import com.flockyou.ui.screens.DetectionViewMode
+import com.flockyou.ui.screens.DetectionsScreen
+import com.flockyou.ui.screens.FlipperSensorScreen
+import com.flockyou.ui.screens.HomeScreen
 import com.flockyou.ui.screens.MainViewModel
 import com.flockyou.ui.screens.MapScreen
 import com.flockyou.ui.screens.NearbyDevicesScreen
@@ -51,6 +62,7 @@ import com.flockyou.ui.screens.TestModeSettingsScreen
 import com.flockyou.ui.screens.TrackerLocateScreen
 import com.flockyou.ui.screens.UltrasonicDetectionScreen
 import com.flockyou.ui.screens.WifiSecurityScreen
+import com.flockyou.ui.screens.showCorrelation
 import kotlinx.coroutines.delay
 
 private const val TAG = "AppNavHost"
@@ -66,6 +78,48 @@ private fun NavController.navigateSingleTop(route: Route) {
     navigate(route) { launchSingleTop = true }
 }
 
+/**
+ * Switch to a bottom-bar tab: pop to Home saving the state of the tab being left, and restore the
+ * target tab's saved state (scroll position, pushed screens). Re-selecting the current tab is a
+ * no-op.
+ */
+private fun NavController.navigateToTab(route: Route) {
+    if (!route.isEnabled()) {
+        Log.w(TAG, "Tab '${route.legacyName}' is disabled in this build")
+        return
+    }
+    if (currentDestination?.hierarchy?.any { it.hasRoute(route::class) } == true) return
+    navigate(route) {
+        popUpTo<Route.Home> { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+/**
+ * The one navigation entry point handed to screens: tab destinations go through [navigateToTab]
+ * (the [Route.Main] graph lands on Home), everything else through [navigateSingleTop].
+ */
+private fun NavController.navigateTo(route: Route) {
+    when {
+        route == Route.Main -> navigateToTab(Route.Home)
+        route.isTabDestination -> navigateToTab(route)
+        else -> navigateSingleTop(route)
+    }
+}
+
+/**
+ * Open the full-screen detail of a detection. Details stack (a related detection opens above the
+ * current one); a second tap on the detail already showing is ignored.
+ */
+private fun NavController.openDetection(id: String) {
+    val top = currentBackStackEntry
+    if (top != null && top.destination.hasRoute(Route.DetectionDetail::class) &&
+        top.toRoute<Route.DetectionDetail>().id == id
+    ) return
+    navigate(Route.detectionDetail(id))
+}
+
 /** Pop only when there is something above the start destination (guards double-tap on back). */
 private fun NavController.popBackGuarded() {
     if (previousBackStackEntry != null) {
@@ -74,8 +128,8 @@ private fun NavController.popBackGuarded() {
 }
 
 /**
- * The MainViewModel of the [Route.Main] entry (start destination, always on the back stack),
- * shared by detail screens instead of building a second instance per screen.
+ * The MainViewModel of the [Route.Main] tab graph entry (start destination, always on the back
+ * stack): one instance shared by the tab screens and the pushed screens that show its data.
  */
 @Composable
 private fun NavController.mainViewModel(entry: NavBackStackEntry): MainViewModel {
@@ -95,17 +149,14 @@ fun AppNavHost(
     onDeepLinkHandled: () -> Unit = {}
 ) {
     val navController = rememberNavController()
-
-    // A notification deep link always shows on the main screen: return there first
-    LaunchedEffect(deepLink) {
-        if (deepLink != null) {
-            navController.popBackStack<Route.Main>(inclusive = false)
-        }
-    }
     val context = LocalContext.current
 
+    // Every navigation request from a screen goes through these two lambdas.
+    val onNavigate: (Route) -> Unit = remember(navController) { { route -> navController.navigateTo(route) } }
+    val onOpenDetection: (String) -> Unit = remember(navController) { { id -> navController.openDetection(id) } }
+
     // DEBUG: pending navigation from screenshot automation (ScreenshotHelperActivity and
-    // scripts/capture_screenshots.sh write the old string route).
+    // scripts/capture_screenshots.sh write the old string route). "main" lands on Home.
     LaunchedEffect(Unit) {
         if (BuildConfig.DEBUG) {
             val prefs = context.getSharedPreferences("screenshot_helper", Context.MODE_PRIVATE)
@@ -121,9 +172,13 @@ fun AppNavHost(
                 // Small delay to ensure navigation is ready
                 delay(100)
                 try {
-                    navController.navigate(route) {
-                        // Clear back stack to route for clean screenshots
-                        popUpTo<Route.Main> { inclusive = route == Route.Main }
+                    if (route == Route.Main || route.isTabDestination) {
+                        navController.navigateTo(route)
+                    } else {
+                        navController.navigate(route) {
+                            // Clear back stack to route for clean screenshots
+                            popUpTo<Route.Home> { inclusive = false }
+                        }
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to navigate to $pendingRoute", e)
@@ -135,38 +190,128 @@ fun AppNavHost(
     val reducedMotion = rememberReducedMotion()
     val transitions = remember(reducedMotion) { NavTransitions.of(reducedMotion) }
 
+    MainTabsScaffold(
+        navController = navController,
+        onSelectTab = { tab -> navController.navigateToTab(tab.route) }
+    ) { navHostModifier, tabsViewModel ->
+        // Notification deep link (already gated on the app lock by MainActivity). Handled once the
+        // tab graph and its MainViewModel exist.
+        LaunchedEffect(deepLink, tabsViewModel) {
+            val link = deepLink ?: return@LaunchedEffect
+            val viewModel = tabsViewModel ?: return@LaunchedEffect
+            try {
+                when (link) {
+                    is DeepLink.Detection -> {
+                        // Over Home; an unknown id shows the detail's "no longer available" state.
+                        navController.popBackStack<Route.Home>(inclusive = false)
+                        navController.navigate(Route.detectionDetail(link.id))
+                    }
+                    is DeepLink.Correlation -> {
+                        viewModel.showCorrelation(link.id)
+                        viewModel.setViewMode(DetectionViewMode.INCIDENTS)
+                        // Land on the Detections list itself, not a screen saved above it.
+                        navController.popBackStack<Route.Home>(inclusive = false)
+                        navController.clearBackStack<Route.Detections>()
+                        navController.navigate(Route.Detections) { launchSingleTop = true }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to handle deep link", e)
+            }
+            onDeepLinkHandled()
+        }
+
+        AppNavGraph(
+            navController = navController,
+            modifier = navHostModifier,
+            transitions = transitions,
+            appLockManager = appLockManager,
+            privacySettingsRepository = privacySettingsRepository,
+            detectionRepository = detectionRepository,
+            ephemeralRepository = ephemeralRepository,
+            nukeSettingsRepository = nukeSettingsRepository,
+            duressAuthenticator = duressAuthenticator,
+            onNavigate = onNavigate,
+            onOpenDetection = onOpenDetection
+        )
+    }
+}
+
+@Composable
+private fun AppNavGraph(
+    navController: NavHostController,
+    modifier: Modifier,
+    transitions: NavTransitions,
+    appLockManager: AppLockManager,
+    privacySettingsRepository: PrivacySettingsRepository,
+    detectionRepository: DetectionRepository,
+    ephemeralRepository: EphemeralDetectionRepository,
+    nukeSettingsRepository: NukeSettingsRepository,
+    duressAuthenticator: DuressAuthenticator,
+    onNavigate: (Route) -> Unit,
+    onOpenDetection: (String) -> Unit
+) {
     // No BackHandler here: system back (and the predictive back gesture) pops the NavHost.
     NavHost(
         navController = navController,
         startDestination = Route.Main,
+        modifier = modifier,
         enterTransition = transitions.enter,
         exitTransition = transitions.exit,
         popEnterTransition = transitions.popEnter,
         popExitTransition = transitions.popExit
     ) {
-        composable<Route.Main> {
-            MainScreen(
-                viewModel = hiltViewModel(it),
-                onNavigateToMap = { navController.navigateSingleTop(Route.Map) },
-                onNavigateToSettings = { navController.navigateSingleTop(Route.Settings) },
-                onNavigateToNearby = { navController.navigateSingleTop(Route.Nearby) },
-                onNavigateToRfDetection = { navController.navigateSingleTop(Route.RfDetection) },
-                onNavigateToUltrasonicDetection = { navController.navigateSingleTop(Route.UltrasonicDetection) },
-                onNavigateToSatelliteDetection = { navController.navigateSingleTop(Route.SatelliteDetection) },
-                onNavigateToWifiSecurity = { navController.navigateSingleTop(Route.WifiSecurity) },
-                onNavigateToServiceHealth = { navController.navigateSingleTop(Route.ServiceHealth) },
-                onNavigateToActiveProbes = { navController.navigateSingleTop(Route.ActiveProbes) },
-                onNavigateToBugSweep = { navController.navigateSingleTop(Route.BugSweep) },
-                onNavigateToTrackerLocate = { target -> navController.navigateSingleTop(Route.trackerLocate(target)) },
-                onNavigateToRouteSweep = { navController.navigateSingleTop(Route.RouteSweep) },
-                deepLink = deepLink,
-                onDeepLinkHandled = onDeepLinkHandled
+        // The bottom-bar tabs. One MainViewModel, scoped to this graph's entry.
+        navigation<Route.Main>(startDestination = Route.Home) {
+            composable<Route.Home> {
+                HomeScreen(
+                    viewModel = navController.mainViewModel(it),
+                    onOpenDetection = onOpenDetection,
+                    onNavigate = onNavigate
+                )
+            }
+            composable<Route.Detections> {
+                DetectionsScreen(
+                    viewModel = navController.mainViewModel(it),
+                    onOpenDetection = onOpenDetection,
+                    onNavigate = onNavigate
+                )
+            }
+            composable<Route.Nearby> {
+                NearbyDevicesScreen(
+                    viewModel = navController.mainViewModel(it),
+                    onNavigateBack = null,
+                    onLocateTracker = { target -> navController.navigateSingleTop(Route.trackerLocate(target)) }
+                )
+            }
+            if (OemFeatureFlags.MAP_ENABLED) composable<Route.Map> {
+                MapScreen(
+                    onNavigateBack = null,
+                    onNavigateToRouteSweep = { navController.navigateSingleTop(Route.RouteSweep) },
+                    onOpenDetection = onOpenDetection
+                )
+            }
+        }
+        composable<Route.DetectionDetail> {
+            DetectionDetailRoute(
+                detectionId = it.toRoute<Route.DetectionDetail>().id,
+                viewModel = navController.mainViewModel(it),
+                onNavigateBack = { navController.popBackGuarded() },
+                onOpenDetection = onOpenDetection,
+                onNavigate = onNavigate
             )
         }
-        if (OemFeatureFlags.MAP_ENABLED) composable<Route.Map> {
-            MapScreen(
+        composable<Route.Cellular> {
+            CellularSensorScreen(
+                viewModel = navController.mainViewModel(it),
+                onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
+        if (OemFeatureFlags.FLIPPER_ZERO_ENABLED) composable<Route.Flipper> {
+            FlipperSensorScreen(
+                viewModel = navController.mainViewModel(it),
                 onNavigateBack = { navController.popBackGuarded() },
-                onNavigateToRouteSweep = { navController.navigateSingleTop(Route.RouteSweep) }
+                onNavigateToActiveProbes = { navController.navigateSingleTop(Route.ActiveProbes) }
             )
         }
         composable<Route.RouteSweep> {
@@ -203,13 +348,6 @@ fun AppNavHost(
         if (OemFeatureFlags.MAP_ENABLED) composable<Route.KnownCameras> {
             KnownCamerasSettingsScreen(
                 onNavigateBack = { navController.popBackGuarded() }
-            )
-        }
-        composable<Route.Nearby> {
-            NearbyDevicesScreen(
-                viewModel = navController.mainViewModel(it),
-                onNavigateBack = { navController.popBackGuarded() },
-                onLocateTracker = { target -> navController.navigateSingleTop(Route.trackerLocate(target)) }
             )
         }
         // Arguments mac / name / type (Route.TrackerLocate properties) land in the

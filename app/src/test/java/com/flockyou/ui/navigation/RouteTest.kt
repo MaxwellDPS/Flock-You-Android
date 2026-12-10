@@ -5,6 +5,7 @@ import com.flockyou.data.model.DeviceType
 import com.flockyou.locate.LocateTarget
 import com.flockyou.locate.TrackerLocate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,7 +20,9 @@ class RouteTest {
         "detection_settings", "security", "device_integrity", "privacy", "nuke_settings",
         "rf_detection", "ultrasonic_detection", "satellite_detection", "wifi_security",
         "ai_settings", "service_health", "flipper_settings", "active_probes", "bug_sweep",
-        "test_mode"
+        "test_mode",
+        // Phase 2 destinations
+        "home", "detections", "cellular", "flipper"
     )
 
     /** Routes in scripts/capture_screenshots.sh (SCREENS map), kept in sync below. */
@@ -27,7 +30,7 @@ class RouteTest {
         "main", "map", "settings", "all_detections", "nearby", "detection_settings",
         "rf_detection", "ultrasonic_detection", "satellite_detection", "wifi_security",
         "service_health", "ai_settings", "security", "privacy", "nuke_settings",
-        "flipper_settings", "notifications", "test_mode"
+        "flipper_settings", "notifications", "test_mode", "detections"
     )
 
     @Test
@@ -112,6 +115,78 @@ class RouteTest {
             assertEquals(route, Route.fromLegacyName(TrackerLocate.route(target)))
         }
         assertEquals(Route.TrackerLocate(), Route.fromLegacyName("tracker_locate"))
+    }
+
+    @Test
+    fun `objects lists every argument-less destination with Phase 2 routes appended`() {
+        assertEquals(31, Route.objects.size)
+        assertEquals(
+            listOf(Route.Home, Route.Detections, Route.Cellular, Route.Flipper),
+            Route.objects.takeLast(4)
+        )
+        assertEquals(Route.Main, Route.objects.first())
+        assertEquals(Route.TestMode, Route.objects[26])
+    }
+
+    @Test
+    fun `DetectionDetail round-trips through its legacy name`() {
+        val ids = listOf(
+            "3f2b8c1e-9a4d-4e7f-b2c1-0a9d8e7f6c5b",
+            "ble:AA:BB:CC:DD:EE:FF",
+            "cell.310-260.1234",
+            "ephemeral_42",
+            "a"
+        )
+        for (id in ids) {
+            val route = Route.detectionDetail(id)
+            assertEquals(id, route.id)
+            assertEquals(Route.DetectionDetail(id), route)
+            assertTrue(route.legacyName.startsWith("${Route.DETECTION_DETAIL_NAME}?id="))
+            assertEquals(route, Route.fromLegacyName(route.legacyName))
+        }
+        assertEquals(
+            Route.DetectionDetail("ble:AA:BB"),
+            Route.fromLegacyName("detection_detail?id=ble:AA:BB")
+        )
+    }
+
+    @Test
+    fun `DetectionDetail with a missing or invalid id maps to null`() {
+        assertNull(Route.fromLegacyName("detection_detail"))
+        assertNull(Route.fromLegacyName("detection_detail?"))
+        assertNull(Route.fromLegacyName("detection_detail?id="))
+        assertNull(Route.fromLegacyName("detection_detail?other=abc"))
+        assertNull(Route.fromLegacyName("detection_detail?id=has%20space"))
+        assertNull(Route.fromLegacyName("detection_detail?id=semi;colon"))
+        assertNull(Route.fromLegacyName("detection_detail?id=" + "x".repeat(129)))
+        assertNull(Route.fromLegacyName("detection_detailx?id=abc"))
+    }
+
+    @Test
+    fun `isTabDestination is true only for the four tabs`() {
+        val tabs = setOf<Route>(Route.Home, Route.Detections, Route.Nearby, Route.Map)
+        for (route in Route.objects) {
+            assertEquals(
+                "isTabDestination of ${route.legacyName}",
+                route in tabs,
+                route.isTabDestination
+            )
+        }
+        assertFalse(Route.Main.isTabDestination)
+        assertFalse(Route.DetectionDetail("abc").isTabDestination)
+        assertFalse(Route.TrackerLocate("AA:BB:CC:DD:EE:FF").isTabDestination)
+    }
+
+    @Test
+    fun `Flipper isEnabled follows the Flipper feature flag`() {
+        assertEquals(OemFeatureFlags.FLIPPER_ZERO_ENABLED, Route.Flipper.isEnabled())
+        assertEquals(OemFeatureFlags.FLIPPER_ZERO_ENABLED, OemFeatureFlags.isRouteEnabled("flipper"))
+        assertEquals(OemFeatureFlags.FLIPPER_ZERO_ENABLED, Route.FlipperSettings.isEnabled())
+        assertEquals(OemFeatureFlags.MAP_ENABLED, Route.Map.isEnabled())
+        assertTrue(Route.Home.isEnabled())
+        assertTrue(Route.Detections.isEnabled())
+        assertTrue(Route.Cellular.isEnabled())
+        assertTrue(Route.DetectionDetail("abc").isEnabled())
     }
 
     /** The SCREENS keys of scripts/capture_screenshots.sh, or null when the file is not found. */

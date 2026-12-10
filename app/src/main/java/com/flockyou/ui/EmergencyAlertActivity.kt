@@ -44,11 +44,44 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.text.font.FontFamily
+import com.flockyou.DeepLink
 import com.flockyou.MainActivity
 import com.flockyou.R
+import com.flockyou.data.DetectionSettingsRepository
+import com.flockyou.scanner.flipper.FlipperAlertManager
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.ProvideAdvancedMode
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 import com.flockyou.data.model.ThreatLevel
 import java.text.SimpleDateFormat
 import java.util.*
+
+/**
+ * Extras for the MainActivity intent started by "View details": the detection id under the key
+ * [DeepLink.parse] reads, so MainActivity opens that detection's detail. An invalid, blank or
+ * missing id adds nothing (MainActivity then just opens its main screen).
+ */
+internal fun buildViewDetailsExtras(detectionId: String?): Map<String, String> =
+    if (DeepLink.isValidId(detectionId)) {
+        mapOf(FlipperAlertManager.EXTRA_DETECTION_ID to detectionId!!)
+    } else {
+        emptyMap()
+    }
+
+/**
+ * The alert is not a Hilt entry point (plain ComponentActivity); this reads the app-wide
+ * Advanced mode switch for it.
+ */
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+internal interface EmergencyAlertEntryPoint {
+    fun detectionSettingsRepository(): DetectionSettingsRepository
+}
 
 /**
  * Full-screen emergency alert activity styled after CMAS/WEA (Wireless Emergency Alerts).
@@ -113,7 +146,8 @@ class EmergencyAlertActivity : ComponentActivity() {
         val message: String,
         val deviceType: String,
         val threatLevel: ThreatLevel,
-        val timestamp: Long
+        val timestamp: Long,
+        val detectionId: String?
     )
 
     // Compose state so a new alert delivered to this singleTop activity replaces what is shown
@@ -141,17 +175,24 @@ class EmergencyAlertActivity : ComponentActivity() {
 
         showAlert(intent)
 
+        val settingsRepository = EntryPointAccessors
+            .fromApplication(applicationContext, EmergencyAlertEntryPoint::class.java)
+            .detectionSettingsRepository()
+
         setContent {
-            alertContent.value?.let { content ->
-                EmergencyAlertScreen(
-                    title = content.title,
-                    message = content.message,
-                    deviceType = content.deviceType,
-                    threatLevel = content.threatLevel,
-                    timestamp = content.timestamp,
-                    onDismiss = { dismissAlert() },
-                    onViewDetails = { viewDetails() }
-                )
+            ProvideAdvancedMode(repository = settingsRepository) {
+                alertContent.value?.let { content ->
+                    EmergencyAlertScreen(
+                        title = content.title,
+                        message = content.message,
+                        deviceType = content.deviceType,
+                        threatLevel = content.threatLevel,
+                        timestamp = content.timestamp,
+                        detectionId = content.detectionId,
+                        onDismiss = { dismissAlert() },
+                        onViewDetails = { viewDetails() }
+                    )
+                }
             }
         }
     }
@@ -180,7 +221,8 @@ class EmergencyAlertActivity : ComponentActivity() {
             message = intent.getStringExtra(EXTRA_MESSAGE) ?: "A surveillance device has been detected.",
             deviceType = intent.getStringExtra(EXTRA_DEVICE_TYPE) ?: "Unknown Device",
             threatLevel = try { ThreatLevel.valueOf(threatLevelStr) } catch (e: Exception) { ThreatLevel.CRITICAL },
-            timestamp = intent.getLongExtra(EXTRA_TIMESTAMP, System.currentTimeMillis())
+            timestamp = intent.getLongExtra(EXTRA_TIMESTAMP, System.currentTimeMillis()),
+            detectionId = intent.getStringExtra(EXTRA_DETECTION_ID)?.takeIf { DeepLink.isValidId(it) }
         )
     }
 
@@ -302,11 +344,17 @@ class EmergencyAlertActivity : ComponentActivity() {
         stopAlertSound()
         stopVibration()
 
-        // Navigate to main app
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        // Navigate to main app and open this detection's detail. SINGLE_TOP delivers the intent
+        // to a running MainActivity's onNewIntent, which parses the deep link.
+        val detectionId = alertContent.value?.detectionId
+            ?: intent?.getStringExtra(EXTRA_DETECTION_ID)
+        val mainIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            buildViewDetailsExtras(detectionId).forEach { (key, value) -> putExtra(key, value) }
         }
-        startActivity(intent)
+        startActivity(mainIntent)
         finish()
     }
 
@@ -345,9 +393,11 @@ private fun EmergencyAlertScreen(
     deviceType: String,
     threatLevel: ThreatLevel,
     timestamp: Long,
+    detectionId: String?,
     onDismiss: () -> Unit,
     onViewDetails: () -> Unit
 ) {
+    val advancedMode = LocalAdvancedMode.current
     // All three pulses run only while this screen is composed and stop under reduced motion
     // (rememberPulse snaps to 0). Values are read only in drawBehind / graphicsLayer lambdas, so
     // a frame is a redraw, never a recomposition or relayout.
@@ -523,6 +573,20 @@ private fun EmergencyAlertScreen(
                 color = Color.White.copy(alpha = 0.5f),
                 textAlign = TextAlign.Center
             )
+
+            // Advanced mode: the full detection id as a selectable mono technical line
+            if (advancedMode && detectionId != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                SelectionContainer {
+                    Text(
+                        text = "ID $detectionId",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color.White.copy(alpha = 0.5f),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(28.dp))
 

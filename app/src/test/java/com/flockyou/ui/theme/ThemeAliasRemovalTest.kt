@@ -76,7 +76,6 @@ class ThemeAliasRemovalTest {
         "screens/WifiSecurityScreen.kt",
         "screens/SatelliteDetectionAnomaliesTab.kt",
         "screens/MainScreenFlipperConnection.kt",
-        "screens/MainScreenModulesGrid.kt",
         "components/ThreatScoreBreakdown.kt",
         "components/EnrichedDataWidgets.kt",
         "components/settings/QuickSettingsHero.kt"

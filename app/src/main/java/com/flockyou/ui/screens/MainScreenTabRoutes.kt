@@ -1,26 +1,16 @@
 package com.flockyou.ui.screens
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.flockyou.R
-import com.flockyou.data.model.Detection
-import com.flockyou.ui.components.LocalOwnDeviceAction
-import com.flockyou.ui.components.LocalPlaceBaseline
-import com.flockyou.ui.components.OwnDeviceAction
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 
-// Small routes of the main scaffold. Each collects only the feature slices it shows, so the
-// scaffold itself never collects MainUiState.
+// Small routes shared by the pushed Cellular / Flipper screens (SensorPushScreens.kt), the
+// Detections tab (filter sheet) and Home (AI result dialog). Each collects only the feature slices
+// it shows.
 
 /** Cellular tab: collects the cellular and satellite slices only. */
 @Composable
@@ -50,8 +40,8 @@ internal fun CellularTabRoute(viewModel: MainViewModel) {
 /**
  * Flipper tab: collects the Flipper slice and the Flipper settings only.
  *
- * @param pagerSettled the pager has settled on this tab; one visit is counted per settled entry
- *   (not per recomposition, and not while merely swiping past).
+ * @param pagerSettled true once the screen is entered; one visit is counted per entry (the
+ *   LaunchedEffect is keyed on it, so never per recomposition). The name predates the removed pager.
  */
 @Composable
 internal fun FlipperTabRoute(
@@ -142,16 +132,6 @@ internal fun FlipperTabRoute(
     )
 }
 
-/** Satellite connection banner above the pager, shown on every tab while connected. */
-@Composable
-internal fun SatelliteBannerHost(viewModel: MainViewModel) {
-    val satellite by viewModel.satelliteState.collectAsStateWithLifecycle()
-    val state = satellite.satelliteState
-    if (state?.isConnected == true) {
-        SatelliteConnectionBanner(satelliteState = state)
-    }
-}
-
 /** Filter bottom sheet; collects the filter slice only while it is open. */
 @Composable
 internal fun FilterSheetHost(viewModel: MainViewModel, onDismiss: () -> Unit) {
@@ -177,128 +157,6 @@ internal fun FilterSheetHost(viewModel: MainViewModel, onDismiss: () -> Unit) {
         onClearFilters = { viewModel.clearFilters() },
         onDismiss = onDismiss
     )
-}
-
-/**
- * The detection detail sheet. Shows the live row ([MainViewModel.observeDetection]), not the
- * snapshot taken when the card was tapped, so notes and service-side updates made while the
- * sheet is open are reflected; falls back to the snapshot once the row is gone.
- */
-@Composable
-internal fun DetectionDetailHost(
-    viewModel: MainViewModel,
-    selected: Detection,
-    onSelect: (Detection) -> Unit,
-    onClose: () -> Unit,
-    onNavigateToTrackerLocate: (com.flockyou.locate.LocateTarget) -> Unit
-) {
-    val context = LocalContext.current
-    val liveFlow = remember(selected.id) { viewModel.observeDetection(selected.id) }
-    val live by liveFlow.collectAsStateWithLifecycle(initialValue = selected)
-    val detection = live ?: selected
-    val selectedEnrichedData by viewModel.selectedEnrichedData.collectAsStateWithLifecycle()
-    val relatedDetections by viewModel.relatedDetections.collectAsStateWithLifecycle()
-    val ownDeviceKeys by viewModel.ownDeviceKeys.collectAsStateWithLifecycle()
-    val advancedMode by viewModel.advancedMode.collectAsStateWithLifecycle()
-    // Only this detection's place tag, derived from the source state, so list rebuilds (Room
-    // emissions, reorders, search keystrokes) do not recompose the sheet and the history
-    // list pipeline is not kept subscribed while only the sheet is visible.
-    val placeTagFlow = remember(selected.id) {
-        viewModel.uiState
-            .map { it.placeTags[selected.id] }
-            .distinctUntilChanged()
-    }
-    val placeTag by placeTagFlow.collectAsStateWithLifecycle(
-        initialValue = viewModel.uiState.value.placeTags[selected.id]
-    )
-
-    // Load related detections when the sheet is shown
-    LaunchedEffect(detection.id) {
-        viewModel.loadRelatedDetections(detection)
-    }
-
-    // "This is mine" / "Not mine" for the action bar; null when the detection cannot be
-    // tied to a device or is behavioural (following, evil twin, deauth, spam).
-    val ownDeviceAction = if (viewModel.canMarkAsOwnDevice(detection)) {
-        val isOwn = viewModel.isOwnDevice(detection, ownDeviceKeys)
-        OwnDeviceAction(isOwn) {
-            if (isOwn) viewModel.unmarkOwnDevice(detection) else viewModel.markAsOwnDevice(detection)
-        }
-    } else null
-
-    val close: () -> Unit = {
-        viewModel.clearRelatedDetections()
-        onClose()
-    }
-
-    CompositionLocalProvider(
-        LocalOwnDeviceAction provides ownDeviceAction,
-        LocalPlaceBaseline provides placeTag
-    ) {
-        DetectionDetailSheet(
-            detection = detection,
-            enrichedData = viewModel.getEnrichedData(detection.id)
-                ?: selectedEnrichedData?.takeIf { it.first == detection.id }?.second,
-            privilegeMode = viewModel.privilegeMode,
-            onLocate = com.flockyou.locate.TrackerLocate.targetFor(detection)?.let { target ->
-                {
-                    close()
-                    onNavigateToTrackerLocate(target)
-                }
-            },
-            onDismiss = close,
-            onDelete = {
-                viewModel.deleteDetection(detection)
-                close()
-            },
-            onMarkSafe = {
-                viewModel.markAsFalsePositive(detection)
-                close()
-            },
-            onMarkThreat = {
-                viewModel.markAsConfirmedThreat(detection)
-                close()
-            },
-            onShare = {
-                val shareText = buildDetectionShareText(detection, context)
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "${context.getString(R.string.share_detection_subject)}: ${detection.deviceType.displayName}")
-                    putExtra(Intent.EXTRA_TEXT, shareText)
-                }
-                context.startActivity(Intent.createChooser(shareIntent, "Share Detection"))
-            },
-            onNavigate = if (detection.latitude != null && detection.longitude != null) {
-                {
-                    val geoUri = Uri.parse("geo:${detection.latitude},${detection.longitude}?q=${detection.latitude},${detection.longitude}(${detection.deviceType.displayName})")
-                    val mapIntent = Intent(Intent.ACTION_VIEW, geoUri)
-                    if (mapIntent.resolveActivity(context.packageManager) != null) {
-                        context.startActivity(mapIntent)
-                    }
-                }
-            } else null,
-            onAddNote = { note ->
-                viewModel.updateUserNote(detection, note)
-            },
-            onExport = {
-                val exportText = buildDetectionExportJson(detection)
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "application/json"
-                    putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.share_detection_export_subject))
-                    putExtra(Intent.EXTRA_TEXT, exportText)
-                }
-                context.startActivity(Intent.createChooser(shareIntent, "Export Detection"))
-            },
-            advancedMode = advancedMode,
-            relatedDetections = relatedDetections,
-            onRelatedDetectionClick = { relatedDetection ->
-                // Select the clicked related detection
-                onSelect(relatedDetection)
-                viewModel.onRelatedDetectionSelected(relatedDetection)
-            },
-            onSeeAllRelatedClick = null
-        )
-    }
 }
 
 /** AI analysis result dialog; radio names come precomputed from the AI slice. */

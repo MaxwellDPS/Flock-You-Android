@@ -2,6 +2,8 @@ package com.flockyou.ui.screens
 
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionProtocol
+import com.flockyou.ui.components.DetectionRowModel
+import com.flockyou.ui.components.buildDetectionRowModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -157,6 +159,11 @@ internal class MainFeatureFlows(
             now = clock
         )
         val items = arranged.items
+        // One row model per detection, built here off the main thread
+        val rowModels = HashMap<String, DetectionRowModel>(items.size * 2)
+        fun rowOf(d: Detection): DetectionRowModel = rowModels.getOrPut(d.id) {
+            buildDetectionRowModel(d, clock, inputs.relatedDetectionCounts[d.id] ?: 0)
+        }
         val grouped = groupDetectionsByTime(items, clock)
         val keys = timeGroupHeaderKeys(grouped)
         val groups = grouped.mapIndexed { index, (label, rows) ->
@@ -164,7 +171,8 @@ internal class MainFeatureFlows(
                 key = keys[index],
                 label = label,
                 items = rows,
-                highestThreatScore = rows.maxOfOrNull { it.threatScore } ?: 0
+                highestThreatScore = rows.maxOfOrNull { it.threatScore } ?: 0,
+                rows = rows.map { rowOf(it) }
             )
         }
         val visibleCorrelations = inputs.correlatedThreats
@@ -172,6 +180,7 @@ internal class MainFeatureFlows(
             // ids key LazyColumn items and must be unique
             .distinctBy { it.id }
         val correlatedIds = visibleCorrelations.flatMapTo(HashSet()) { threat -> threat.detections.map { it.id } }
+        val uncorrelated = items.filter { it.id !in correlatedIds }
         return DetectionListUiState(
             isLoading = inputs.isLoading,
             hasAnyDetections = inputs.detections.isNotEmpty(),
@@ -181,7 +190,8 @@ internal class MainFeatureFlows(
             falsePositiveCount = countFalsePositives(inputs.detections, filters.fpFilterThreshold),
             baselineCount = countBaseline(inputs.detections, inputs.placeTags),
             visibleCorrelations = visibleCorrelations,
-            uncorrelatedItems = items.filter { it.id !in correlatedIds },
+            uncorrelatedItems = uncorrelated,
+            uncorrelatedRows = uncorrelated.map { rowOf(it) },
             ownDeviceIds = items.mapNotNullTo(HashSet()) { if (isOwnDevice(it, ownKeys)) it.id else null },
             placeTags = inputs.placeTags,
             relatedDetectionCounts = inputs.relatedDetectionCounts
@@ -232,6 +242,7 @@ internal class MainFeatureFlows(
 
 /** The filter and sort fields of [MainUiState] except the search query. */
 internal data class ListFilterInputs(
+    /** The effective value ([MainUiState.effectiveHideFalsePositives]). */
     val hideFalsePositives: Boolean,
     val fpFilterThreshold: Float,
     val hideBaseline: Boolean,
@@ -244,10 +255,12 @@ internal data class ListFilterInputs(
     val filterCustomEndTime: Long?,
     val filterSignalStrength: Set<com.flockyou.data.model.SignalStrength>,
     val filterActiveOnly: Boolean,
+    val filterNeedsReview: Boolean,
+    val filterMinThreatLevel: com.flockyou.data.model.ThreatLevel?,
     val sortOrder: SortOrder
 ) {
     fun applyTo(base: MainUiState, searchQuery: String): MainUiState = base.copy(
-        hideFalsePositives = hideFalsePositives,
+        hideFalsePositivesOverride = hideFalsePositives,
         fpFilterThreshold = fpFilterThreshold,
         hideBaseline = hideBaseline,
         filterThreatLevel = filterThreatLevel,
@@ -259,13 +272,15 @@ internal data class ListFilterInputs(
         filterCustomEndTime = filterCustomEndTime,
         filterSignalStrength = filterSignalStrength,
         filterActiveOnly = filterActiveOnly,
+        filterNeedsReview = filterNeedsReview,
+        filterMinThreatLevel = filterMinThreatLevel,
         sortOrder = sortOrder,
         searchQuery = searchQuery
     )
 
     companion object {
         fun of(s: MainUiState) = ListFilterInputs(
-            hideFalsePositives = s.hideFalsePositives,
+            hideFalsePositives = s.effectiveHideFalsePositives,
             fpFilterThreshold = s.fpFilterThreshold,
             hideBaseline = s.hideBaseline,
             filterThreatLevel = s.filterThreatLevel,
@@ -277,6 +292,8 @@ internal data class ListFilterInputs(
             filterCustomEndTime = s.filterCustomEndTime,
             filterSignalStrength = s.filterSignalStrength,
             filterActiveOnly = s.filterActiveOnly,
+            filterNeedsReview = s.filterNeedsReview,
+            filterMinThreatLevel = s.filterMinThreatLevel,
             sortOrder = s.sortOrder
         )
     }
@@ -336,7 +353,7 @@ internal fun MainUiState.toDetectionFilterUiState() = DetectionFilterUiState(
     filterThreatLevel = filterThreatLevel,
     filterDeviceTypes = filterDeviceTypes,
     filterMatchAll = filterMatchAll,
-    hideFalsePositives = hideFalsePositives,
+    hideFalsePositives = effectiveHideFalsePositives,
     fpFilterThreshold = fpFilterThreshold,
     hideBaseline = hideBaseline,
     filterProtocols = filterProtocols,
@@ -345,6 +362,8 @@ internal fun MainUiState.toDetectionFilterUiState() = DetectionFilterUiState(
     filterCustomEndTime = filterCustomEndTime,
     filterSignalStrength = filterSignalStrength,
     filterActiveOnly = filterActiveOnly,
+    filterNeedsReview = filterNeedsReview,
+    filterMinThreatLevel = filterMinThreatLevel,
     sortOrder = sortOrder,
     searchQuery = searchQuery,
     viewMode = viewMode,

@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,13 +29,18 @@ import com.flockyou.ai.EnrichedDetectorData
 /**
  * Renders protocol-specific enriched analysis data as visual widgets.
  * Dispatches to the appropriate widget based on EnrichedDetectorData subtype.
+ *
+ * Simple mode: the curated widgets, collapsed by default. Advanced mode ([LocalAdvancedMode]): expanded by
+ * default, and the curated widgets are followed by a "Technical details" block with every field of the subtype
+ * plus a raw fallback over the whole object ([EnrichedDataTechnicalDetails]).
  */
 @Composable
 fun EnrichedDataSection(
     enrichedData: EnrichedDetectorData,
     modifier: Modifier = Modifier
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    val advanced = LocalAdvancedMode.current
+    var expanded by rememberSaveable(advanced) { mutableStateOf(advanced) }
 
     Column(modifier = modifier.fillMaxWidth()) {
         // Section header
@@ -111,6 +117,10 @@ fun EnrichedDataSection(
                         is EnrichedDetectorData.WifiSsidMatch -> WifiSsidWidget(enrichedData)
                         is EnrichedDetectorData.Shannon -> ShannonWidget(enrichedData)
                         is EnrichedDetectorData.TpmsFollowing -> TpmsFollowingWidget(enrichedData)
+                    }
+                    if (advanced) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        EnrichedDataTechnicalDetails(enrichedData)
                     }
                 }
             }
@@ -328,6 +338,24 @@ private fun UltrasonicWidget(data: EnrichedDetectorData.Ultrasonic) {
         if (analysis.riskIndicators.isNotEmpty()) {
             IndicatorList(label = "Risk Factors", items = analysis.riskIndicators)
         }
+
+        // Plain-language explanation and advice (manifest 15a: shown in simple mode too)
+        if (analysis.whatItDoes.isNotBlank()) {
+            MetricRow(
+                icon = Icons.Default.Info,
+                label = "What it does",
+                value = analysis.whatItDoes,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (analysis.recommendedAction.isNotBlank()) {
+            MetricRow(
+                icon = Icons.Default.Lightbulb,
+                label = "What you can do",
+                value = analysis.recommendedAction,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -472,12 +500,16 @@ private fun WifiSsidWidget(data: EnrichedDetectorData.WifiSsidMatch) {
 @Composable
 private fun ShannonWidget(data: EnrichedDetectorData.Shannon) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        MetricRow(
-            icon = Icons.Default.Memory,
-            label = "Shannon SDM",
-            value = "Modem diagnostic data captured",
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        // Type and description in both modes; id, time, severity, confidence and details are in the
+        // advanced "Technical details" block.
+        shannonSimpleRows(data).forEachIndexed { index, row ->
+            MetricRow(
+                icon = if (index == 0) Icons.Default.Memory else Icons.Default.Info,
+                label = row.key,
+                value = row.value,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -490,9 +522,9 @@ private fun TpmsFollowingWidget(data: EnrichedDetectorData.TpmsFollowing) {
             label = "Following Score",
             value = "${a.score}/100",
             color = when {
-                a.score >= 70 -> Color(0xFFE53935)
-                a.score >= 50 -> Color(0xFFFFA726)
-                else -> Color(0xFF66BB6A)
+                a.score >= 70 -> FlockTheme.colors.statusError
+                a.score >= 50 -> FlockTheme.colors.statusWarning
+                else -> FlockTheme.colors.statusActive
             }
         )
         MetricRow(

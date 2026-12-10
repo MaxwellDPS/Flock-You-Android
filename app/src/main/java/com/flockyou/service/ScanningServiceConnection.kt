@@ -203,6 +203,10 @@ class ScanningServiceConnection(private val context: Context) {
     private val _batteryState = MutableStateFlow<ScanningServiceIpc.BatteryState?>(null)
     val batteryState: StateFlow<ScanningServiceIpc.BatteryState?> = _batteryState.asStateFlow()
 
+    /** Home flags from the service (mic FGS refused, DB available, high activity, Shannon). */
+    private val _serviceFlags = MutableStateFlow(ServiceFlags())
+    val serviceFlags: StateFlow<ServiceFlags> = _serviceFlags.asStateFlow()
+
     /** Cross-domain correlated threats computed in the service process. */
     private val _correlatedThreats = MutableStateFlow<List<com.flockyou.ai.correlation.CorrelatedThreat>>(emptyList())
     val correlatedThreats: StateFlow<List<com.flockyou.ai.correlation.CorrelatedThreat>> = _correlatedThreats.asStateFlow()
@@ -810,6 +814,10 @@ class ScanningServiceConnection(private val context: Context) {
 
     internal fun updateBatteryState(state: ScanningServiceIpc.BatteryState) {
         _batteryState.update { state }
+    }
+
+    internal fun updateServiceFlags(flags: ServiceFlags) {
+        _serviceFlags.value = flags
     }
 
     internal fun updateCorrelatedThreats(json: String?) {

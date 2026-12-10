@@ -65,3 +65,74 @@ Build on this; do not redo it.
 - Design system: new cards for DetectionRow (simple + advanced), KeyValueRow, Expandable/Technical details,
   RawFieldsSection, SensorTile (incl. Paused) and FlockTopBar; threat badge, settings rows, sliders and status cards
   updated; README / ADOPTION document the components, the advanced-mode rule and typed routes. CLAUDE.md file map updated.
+
+## Phase 2 (ui-rework branch)
+
+- Navigation: nested tab graph `Route.Main` (legacy `main`) holding `Route.Home` (start), `Detections`, `Nearby`, `Map`,
+  drawn in `ui/navigation/MainTabsScaffold.kt` with `FlockBottomBar.kt` (`MainTab`, `enabledMainTabs()`; Map tab only with
+  `MAP_ENABLED`; numeric "needs review" badge on Detections from `MainViewModel.detectionsBadgeCount`). Pushed above the tabs:
+  `Route.DetectionDetail(id)` (legacy `detection_detail?id=`), `Route.Cellular`, `Route.Flipper` (`FLIPPER_ZERO_ENABLED`).
+  `Route.isTabDestination`, `Route.isEnabled()`. `MainViewModel` is scoped to the `Route.Main` entry and shared by the tabs and
+  pushed detail / sensor screens (no second instance per destination).
+- Detail opens on the first tap in every mode; details stack (related opens above). Notification deep links
+  (`DeepLink.Detection(id)`) pop to `Route.Home` and push `Route.DetectionDetail(id)`; `DeepLink.Correlation(id)` lands on
+  Detections in the Incidents view. Ids checked with `DeepLink.isValidId`, missing rows resolved through
+  `findDetectionForDeepLink` and shown as "no longer available". Tab switches save / restore tab state.
+  `MainTabsScaffold.kt` draws the bar only on tab destinations and hosts the app snackbar.
+- Retired: the `MainScreen.kt` pager and its History / Home pages (`MainScreenHistoryTab.kt`, `MainScreenHomeTab.kt`,
+  `MainScreenModulesGrid.kt`), the `DetectionDetailSheet.kt` bottom sheet and `SwipeableDetectionCard.kt`.
+  `MainScreenTabRoutes.kt` keeps `CellularTabRoute` / `FlipperTabRoute` for the pushed screens; `MainScreenHistoryList.kt`
+  keeps `TimeGroupHeader` / `ListOrderPill` for the Detections list.
+- Home (`HomeScreen.kt`, `HomeStatusHero.kt`, `HomeSensorGrid.kt`, `HomeTechnicalDetails.kt`; state `HomeFeatureState.kt`,
+  `HomeFeatureFlows.kt` -> `MainViewModel.homeState`): hero with the only scan control, severity chips, last pass and system
+  items (scan error, recent errors, microphone refused, database unavailable, battery mode, Shannon status, high activity,
+  last detection); "Needs attention" (24 h, 5 shown + "See all"); `SensorTile` grid in design order (Paused kept, OEM flags drop
+  tiles); "More" keeps Flipper, Bug sweep and Route sweep reachable.
+- Detections (`DetectionsScreen.kt`, `DetectionsFilterBar.kt`, `DetectionsList.kt`): inline search, chip filters (needs review,
+  min threat, sensor, time range, FP / baseline hiding, device types, match all/any), sort and group menu, overflow "All filters"
+  (`FilterBottomSheet.kt`) / "Clear filters" / "Route sweep report"; date-grouped `SwipeableDetectionRow` list, stable order,
+  swipe marks with an Undo snackbar, user-marked safe rows dimmed.
+- Detection detail, full screen (`DetectionDetailRoute.kt` + stateless `DetectionDetailScreen.kt`; sections
+  `DetectionDetailHeader.kt`, `DetectionFlagReasons.kt`, `DetectionEvidence.kt`, `DetectionHeuristicsSection.kt`,
+  `DetectionLocationSection.kt`, `DetectionDeviceInfoSections.kt`, `DetectionAnalysisSection.kt`,
+  `DetectionRawTechnicalSection.kt`, `DetectionDetailBottomBar.kt`, `DetectionShareExport.kt`): hero, "Why it was flagged",
+  "What you can do", "Evidence", analysis and tips, Remote ID / UWB / reliability / Locate, "Location, timeline and raw data",
+  sticky Safe / Threat bar; note, delete, share, export JSON, navigate, mark own device, AI analysis from the overflow. Per-id
+  state `MainViewModel.detectionDetailState(id)` (`MainViewModelDetail.kt`), so stacked details never share state. Every
+  section of the old sheet is present.
+- Nearby (`NearbyDevicesScreen.kt`, `NearbyRows.kt`, `NearbyDeviceRow.kt`): `CountSegmentedRow` Bluetooth / Wi-Fi / Cell,
+  rows in first-seen order with unique stable keys, "Hold list" freeze with a new-rows count, tags (yours / tracker / camera),
+  random-address shortening.
+- Map: marker sheet (`MapSheets.kt`) opens the full detail; titles follow advanced mode.
+- New shared components with previews and `ComponentContrastTest` pairs: `FlockBottomBar`, `SwipeableDetectionRow`,
+  `ToggleFilterChip` / `DropdownFilterChip` (`FilterChipMenu.kt`), `CountSegmentedRow`, `LocalAppSnackbarHostState` /
+  `rememberAppSnackbarHostState()` (`AppSnackbar.kt`, one host above the bottom bar, survives tab switches),
+  `EnrichedDataAdvanced.kt`.
+- Service: `ServiceFlags` + `ServiceFlagsCodec` (`service/ServiceFlags.kt`) sent as `ScanningServiceIpc.MSG_SERVICE_FLAGS`
+  (138): microphone foreground refused, database available, high-activity devices (max 256), `shannonDiagStatus` with its
+  payload. `SeenDevice` gained nullable raw fields `txPowerLevel`, `isConnectable`, `addressType` (`bleAddressTypeOf`),
+  `frequencyMhz`, `capabilities`, `channelWidth`.
+
+Advanced-mode coverage added in Phase 2 (all behind `LocalAdvancedMode`, in Technical details sections ending in
+`RawFieldsSection`):
+
+| Screen | Advanced adds |
+|---|---|
+| Detection detail | Technical details: every `Detection` column incl. nulls (`DetectionRawTechnicalSection.kt`), raw hex of `rawData` (Remote ID JSON skipped), heuristics and threat score breakdown, matched patterns, OUI vendor; "Location, timeline and raw data" expanded by default |
+| Detection detail, enriched | Every key of every `EnrichedDetectorData` subtype (`EnrichedDataAdvanced.kt`, Shannon included) |
+| Detection detail, related | All related detections up to `DETAIL_RELATED_LIMIT` (100); simple mode caps the list with an in-place "See all" |
+| Detections / Home rows | `DetectionRow` identifier (MAC / SSID / cell id), dBm, FP score, analysis state |
+| Nearby | Per-row raw fields: service UUIDs, manufacturer data hex per company id, TX power, connectable, address type, Wi-Fi frequency / channel width / capabilities, first / last seen, seen count, advertising rate; GNSS, Audio and Sat segments |
+| Map | Raw `DeviceType` enum in marker titles and sheet header; the detection sheet's Technical details list every field |
+| Home | Technical details: scan status class + value, privilege mode, every subsystem status with its payload (`SubsystemStatus.Paused` reason, Shannon), recent errors, battery state, `ServiceFlags`, totals, last detection, raw `HomeUiState` fallback |
+
+Interim choices (until Phase 3):
+
+- The Home Bluetooth LE tile opens Nearby (Bluetooth segment); there is no Bluetooth sensor screen yet.
+- Nearby shows GNSS, Audio and Sat as advanced-only segments (`NearbyLegacySensorContent.kt`) so that content stays reachable;
+  switching advanced mode off falls back to Bluetooth. Phase 3 moves them into the sensor screens.
+- Cellular and Flipper are pushed screens (`SensorPushScreens.kt`: `CellularSensorScreen`, `FlipperSensorScreen`) wrapping the
+  old pager pages, until the Phase 3 `SensorScreen` template.
+- Design system: cards `component-bottom-bar`, `component-swipeable-detection-row`, `component-filter-chips`,
+  `component-segmented-row`, `pattern-home`, `pattern-detection-detail`, `pattern-nearby`; `pattern-detail-sheet` and
+  `pattern-history-list` marked superseded. CLAUDE.md navigation, file map and decision tree updated.

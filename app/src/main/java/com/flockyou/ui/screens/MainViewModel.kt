@@ -76,7 +76,12 @@ data class MainUiState(
     val filterThreatLevel: ThreatLevel? = null,
     val filterDeviceTypes: Set<DeviceType> = emptySet(), // Multiple device types now
     val filterMatchAll: Boolean = true, // true = AND, false = OR
-    val hideFalsePositives: Boolean = true, // Hide detections flagged as FP by default
+    // FP hiding. The user's own choice, null = the default for the mode: hidden in simple mode,
+    // shown in advanced mode (nothing is hidden by a default filter there). Read the result
+    // through [effectiveHideFalsePositives], never these fields directly.
+    val hideFalsePositivesOverride: Boolean? = null,
+    // Legacy explicit value (older callers and tests); same meaning as the override, which wins.
+    val hideFalsePositives: Boolean? = null,
     val fpFilterThreshold: Float = 0.6f, // FP score threshold for filtering (MEDIUM_CONFIDENCE)
     // Place profiles: hide detections that are baseline at a saved place (MainViewModelPlaces.kt)
     val hideBaseline: Boolean = false,
@@ -89,6 +94,10 @@ data class MainUiState(
     val filterCustomEndTime: Long? = null,
     val filterSignalStrength: Set<SignalStrength> = emptySet(), // Empty = all signal strengths
     val filterActiveOnly: Boolean = false,
+    // Only detections without a user verdict that are not hidden false positives
+    val filterNeedsReview: Boolean = false,
+    // Minimum severity (compared by ThreatLevel.severity); null = any
+    val filterMinThreatLevel: ThreatLevel? = null,
     // Sort and search
     val sortOrder: SortOrder = SortOrder.NEWEST_FIRST,
     val searchQuery: String = "",
@@ -167,7 +176,11 @@ data class MainUiState(
     val flipperIsScanningForDevices: Boolean = false,
     val flipperConnectionRssi: Int? = null,
     val flipperShowDevicePicker: Boolean = false
-)
+) {
+    /** Whether false positives are hidden: the user's choice, else hidden only in simple mode. */
+    val effectiveHideFalsePositives: Boolean
+        get() = hideFalsePositivesOverride ?: hideFalsePositives ?: !advancedMode
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -225,6 +238,14 @@ class MainViewModel @Inject constructor(
     val nearbyState: StateFlow<NearbyUiState> get() = featureFlows.nearby
     val serviceHealthState: StateFlow<ServiceHealthUiState> get() = featureFlows.serviceHealth
     val flipperState: StateFlow<FlipperUiState> get() = featureFlows.flipper
+
+    /** Home screen state (HomeFeatureFlows.kt): 1 Hz, derived on Dispatchers.Default. */
+    val homeState: StateFlow<HomeUiState> = homeUiStateFlow(
+        viewModelScope, _uiState, serviceConnection.serviceFlags, serviceConnection.batteryState
+    )
+
+    /** Badge of the Detections destination: detections that need the user's attention. */
+    val detectionsBadgeCount: StateFlow<Int> = detectionsBadgeCountFlow(viewModelScope, homeState)
 
     /** The app-wide advanced mode switch, for composables that only need the mode. */
     val advancedMode: StateFlow<Boolean> = settingsRepository.settings

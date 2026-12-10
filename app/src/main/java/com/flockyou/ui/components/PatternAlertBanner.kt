@@ -18,6 +18,7 @@ import com.flockyou.ai.correlation.CorrelationType
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.ui.components.toColor
 import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.util.CopyText
 
 /** Blocks and lines of the analysis shown before "Show more": its title and first paragraph. */
 private const val COLLAPSED_BLOCKS = 2
@@ -30,14 +31,30 @@ private const val COLLAPSED_LINES = 3
  *
  * Each correlated threat is shown as a dismissible colored banner with
  * pattern type icon, description, affected detection count, and severity.
+ *
+ * [compact] draws the Detections design's linked banner instead (docs/ui-rework/designs/Detections.dc.html):
+ * "N detections look linked: ... View". Nothing is dropped: type, combined level and score label stay on the
+ * banner, and the analysis is one tap away ("Details"). [onView] (when given) adds the "View" action.
  */
 @Composable
 fun PatternAlertBanner(
     correlatedThreats: List<CorrelatedThreat>,
     onDismiss: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    onView: ((String) -> Unit)? = null
 ) {
     if (correlatedThreats.isEmpty()) return
+
+    if (compact) {
+        CompactPatternAlerts(
+            correlatedThreats = correlatedThreats,
+            onDismiss = onDismiss,
+            onView = onView,
+            modifier = modifier
+        )
+        return
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -218,3 +235,144 @@ private fun PatternAlertCard(
  * Get human-readable label for correlation type
  */
 private fun CorrelationType.toLabel(): String = this.displayName
+
+/** "2 detections look linked: Coordinated surveillance, 1 min apart". Pure. */
+internal fun linkedBannerText(detectionCount: Int, typeLabel: String, timeSpan: String): String {
+    val span = when (timeSpan) {
+        "Single event" -> null
+        "< 1 min" -> "under 1 min apart"
+        else -> timeSpan.removeSuffix(" span") + " apart"
+    }
+    val head = "${CopyText.count(detectionCount, "detection")} look${if (detectionCount == 1) "s" else ""} linked: $typeLabel"
+    return if (span == null) head else "$head, $span"
+}
+
+@Composable
+private fun CompactPatternAlerts(
+    correlatedThreats: List<CorrelatedThreat>,
+    onDismiss: (String) -> Unit,
+    onView: ((String) -> Unit)?,
+    modifier: Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+    ) {
+        if (correlatedThreats.size > 1) {
+            // The count of pattern alerts, as the full banner's header shows it.
+            Text(
+                text = "LINKED PATTERNS \u00b7 ${correlatedThreats.size}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        correlatedThreats.forEach { threat ->
+            CompactPatternAlertCard(
+                correlatedThreat = threat,
+                onDismiss = { onDismiss(threat.id) },
+                onView = onView?.let { view -> { view(threat.id) } }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactPatternAlertCard(
+    correlatedThreat: CorrelatedThreat,
+    onDismiss: () -> Unit,
+    onView: (() -> Unit)?
+) {
+    val colors = FlockTheme.colors.threatInfo
+    val typeLabel = correlatedThreat.correlationType.toLabel()
+    val text = remember(correlatedThreat) {
+        linkedBannerText(
+            detectionCount = correlatedThreat.detections.size,
+            typeLabel = typeLabel,
+            timeSpan = correlationTimeSpanLabel(correlatedThreat.detections)
+        )
+    }
+    var showAnalysis by rememberSaveable(correlatedThreat.id) { mutableStateOf(false) }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = FlockTheme.shapes.lg,
+        color = colors.container,
+        contentColor = colors.onContainer
+    ) {
+        Column(
+            modifier = Modifier.padding(
+                start = FlockTheme.spacing.lg,
+                end = FlockTheme.spacing.xs,
+                top = FlockTheme.spacing.sm,
+                bottom = FlockTheme.spacing.sm
+            )
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = correlatedThreat.correlationType.toIcon(),
+                    contentDescription = typeLabel,
+                    modifier = Modifier.size(FlockTheme.sizes.iconMd)
+                )
+                Spacer(modifier = Modifier.width(FlockTheme.spacing.md))
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                if (onView != null) {
+                    TextButton(
+                        onClick = onView,
+                        colors = ButtonDefaults.textButtonColors(contentColor = colors.onContainer)
+                    ) {
+                        Text(text = "View", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(FlockTheme.sizes.touchTarget)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Dismiss",
+                        modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                    )
+                }
+            }
+            // Severity, score basis and the analysis: kept from the full banner.
+            Row(
+                modifier = Modifier.padding(start = FlockTheme.sizes.iconMd + FlockTheme.spacing.md),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+            ) {
+                ThreatBadge(threatLevel = correlatedThreat.combinedThreatLevel, compact = true)
+                Text(
+                    text = correlatedThreat.scoreLabel(),
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = { showAnalysis = !showAnalysis },
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.onContainer),
+                    contentPadding = PaddingValues(horizontal = FlockTheme.spacing.sm)
+                ) {
+                    Text(
+                        text = if (showAnalysis) "Hide details" else "Details",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+            AnimatedVisibility(visible = showAnalysis) {
+                val literals = remember(correlatedThreat) { correlatedThreat.attackerControlledText() }
+                Column(
+                    modifier = Modifier.padding(
+                        start = FlockTheme.sizes.iconMd + FlockTheme.spacing.md,
+                        end = FlockTheme.spacing.md,
+                        top = FlockTheme.spacing.xs
+                    )
+                ) {
+                    MarkdownLiteText(text = correlatedThreat.analysis, literals = literals)
+                }
+            }
+        }
+    }
+}

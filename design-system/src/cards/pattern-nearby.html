@@ -1,0 +1,45 @@
+<!-- card
+group: Patterns
+title: Screen pattern: nearby
+description: NearbyDevicesScreen (ui/screens/NearbyDevicesScreen.kt, NearbyRows.kt, NearbyDeviceRow.kt), the Nearby tab of Route.Main. Design docs/ui-rework/designs/Nearby.dc.html.
+height: 1120
+-->
+<div class="phone">
+  <div class="appbar"><span class="grow">Nearby</span><span class="btn text">Hold list</span></div>
+  <div class="screen">
+    <div class="row" style="gap:var(--fy-space-sm)"><span class="chip tone-active"><span class="chip-dot"></span>Live</span><span class="t-body-small muted">67 devices &middot; updated 2 s ago</span></div>
+    <div class="row" role="radiogroup" aria-label="Sensor" style="gap:0">
+      <span class="grow row t-label-large" role="radio" aria-checked="true" style="justify-content:center;gap:var(--fy-space-xs);min-height:40px;border:1px solid var(--fy-outline);border-radius:var(--fy-radius-full) 0 0 var(--fy-radius-full);background:var(--fy-secondary-container);color:var(--fy-on-secondary-container)">Bluetooth <span class="t-data-small">23</span></span>
+      <span class="grow row t-label-large" role="radio" aria-checked="false" style="justify-content:center;gap:var(--fy-space-xs);min-height:40px;border:1px solid var(--fy-outline);border-left:0;color:var(--fy-on-surface)">Wi-Fi <span class="t-data-small">41</span></span>
+      <span class="grow row t-label-large" role="radio" aria-checked="false" style="justify-content:center;gap:var(--fy-space-xs);min-height:40px;border:1px solid var(--fy-outline);border-left:0;border-radius:0 var(--fy-radius-full) var(--fy-radius-full) 0;color:var(--fy-on-surface)">Cell <span class="t-data-small">3</span></span>
+    </div>
+    <div class="t-body-small muted">Listed in the order they appeared, so rows stay put while you read.</div>
+    <div class="card row" style="gap:var(--fy-space-md);padding:var(--fy-space-md) var(--fy-space-lg)"><span class="proto-ble c row">{{icon:bluetooth}}</span><div class="grow" style="min-width:0"><div class="row" style="gap:var(--fy-space-sm)"><span class="t-title-small ellipsis">AirTag (not yours)</span><span class="chip sev-high">Tracker</span></div><div class="t-data-small muted ellipsis">random &middot; 6E:21:&hellip;:9A</div></div><span class="signal sig-good">{{icon:signal xs}}-58 dBm</span></div>
+    <div class="card row" style="gap:var(--fy-space-md);padding:var(--fy-space-md) var(--fy-space-lg)"><span class="proto-ble c row">{{icon:bluetooth}}</span><div class="grow" style="min-width:0"><div class="row" style="gap:var(--fy-space-sm)"><span class="t-title-small ellipsis">Pixel Buds Pro</span><span class="chip tone-info">Yours</span></div><div class="t-data-small muted ellipsis">F4:F5:E8:&hellip;:12</div></div><span class="signal sig-excellent">{{icon:signal xs}}-49 dBm</span></div>
+    <div class="card row" style="gap:var(--fy-space-md);padding:var(--fy-space-md) var(--fy-space-lg)"><span class="proto-ble c row">{{icon:videocam}}</span><div class="grow" style="min-width:0"><div class="row" style="gap:var(--fy-space-sm)"><span class="t-title-small ellipsis">Ring Doorbell</span><span class="chip sev-low">Camera</span></div><div class="t-data-small muted ellipsis">Amazon &middot; 34:3E:A4:&hellip;:7F</div></div><span class="signal sig-medium">{{icon:signal xs}}-77 dBm</span></div>
+    <p class="ds-label">Advanced mode - the row's raw fields, plus GNSS / Audio / Sat segments</p>
+    <div class="card pad">
+      <div class="kv t-body-small"><span>ID</span><span class="t-data-medium">6E:21:4C:0B:77:9A</span></div>
+      <div class="kv t-body-small"><span>Address type</span><span class="t-data-medium">random resolvable</span></div>
+      <div class="kv t-body-small"><span>Service UUID 1</span><span class="t-data-medium">0000fd44-0000-1000-8000-00805f9b34fb</span></div>
+      <div class="kv t-body-small"><span>Manufacturer data (0x004C)</span><span class="t-data-medium">12 19 10 A3 5F 22</span></div>
+      <div class="kv t-body-small"><span>TX power</span><span class="t-data-medium">4 dBm</span></div>
+      <div class="kv t-body-small"><span>Connectable</span><span class="t-data-medium">No</span></div>
+      <div class="kv t-body-small"><span>Advertising rate</span><span class="t-data-medium">1.9 / s</span></div>
+    </div>
+  </div>
+  <div class="row" role="navigation" aria-label="Main" style="background:var(--fy-surface);padding:var(--fy-space-sm) 0 var(--fy-space-md);border-top:1px solid var(--fy-outline-variant)">
+    <div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:var(--fy-space-xs)"><span style="display:grid;place-items:center;width:64px;height:32px;border-radius:var(--fy-radius-full);color:var(--fy-on-surface-variant)">{{icon:shield}}</span><span class="t-label-medium muted">Home</span></div>
+    <div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:var(--fy-space-xs)"><span style="position:relative;display:grid;place-items:center;width:64px;height:32px;border-radius:var(--fy-radius-full);color:var(--fy-on-surface-variant)">{{icon:history}}<span class="t-label-small" style="position:absolute;top:0;right:12px;min-width:16px;padding:0 var(--fy-space-xs);border-radius:var(--fy-radius-full);background:var(--fy-error);color:var(--fy-on-error);text-align:center">2</span></span><span class="t-label-medium muted">Detections</span></div>
+    <div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:var(--fy-space-xs)"><span style="display:grid;place-items:center;width:64px;height:32px;border-radius:var(--fy-radius-full);background:var(--fy-primary-container);color:var(--fy-on-primary-container)">{{icon:radar}}</span><span class="t-label-medium ">Nearby</span></div>
+    <div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:var(--fy-space-xs)"><span style="display:grid;place-items:center;width:64px;height:32px;color:var(--fy-on-surface-variant)">{{icon:map}}</span><span class="t-label-medium muted">Map</span></div>
+  </div>
+</div>
+<h3 class="ds-sub">Layout</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Switch</td><td><code>CountSegmentedRow</code> Bluetooth / Wi-Fi / Cell with live counts; advanced mode adds GNSS, Audio (Ultrasonic flag) and Sat until Phase 3; switching advanced off falls back to Bluetooth</td></tr>
+  <tr><td>Order</td><td>first seen, unique stable keys (<code>withUniqueKeys</code>); "Hold list" freezes the list and shows how many new rows wait</td></tr>
+  <tr><td>Row</td><td>name, tag (Yours / Tracker / Camera; word + colour), id line (random addresses shortened, vendor prefix), dBm in the signal colour</td></tr>
+  <tr><td>Advanced</td><td>every <code>SeenDevice</code> field: id, type, name, manufacturer, OUI vendor, RSSI, first / last seen, seen count, advertising rate, service UUIDs, manufacturer data hex per company id, TX power, connectable, address type, Wi-Fi frequency / capabilities / channel width</td></tr>
+  <tr><td>Privilege</td><td>sideload shows randomised MACs as "random"; system / OEM builds with real MACs show the vendor</td></tr>
+</tbody></table>

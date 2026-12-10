@@ -292,6 +292,7 @@ internal fun ScanningService.sendAllDataToClient(client: Messenger) {
         // Data that otherwise only arrives on change: battery mode, correlated threats and
         // the in-memory detection list (these go to every client; cheap and idempotent)
         broadcastBatteryState()
+        broadcastServiceFlags()
         broadcastCorrelatedThreats()
         broadcastEphemeralDetections(force = true)
         // Android Auto reads only this list; without it a new client waited a full scan cycle
@@ -587,6 +588,25 @@ internal fun ScanningService.broadcastBatteryState() {
 }
 
 /**
+ * Broadcast the Home flags (mic FGS refused, database available, high-activity devices,
+ * Shannon diag status) to IPC clients. Encoding lives in [ServiceFlagsCodec].
+ */
+internal fun ScanningService.broadcastServiceFlags() {
+    if (ipcClients.isEmpty()) return
+    val flags = ServiceFlags(
+        microphoneForegroundRefused = ScanningServiceState.microphoneForegroundRefused.value,
+        databaseAvailable = ScanningServiceState.isDatabaseAvailable.value,
+        highActivityDevices = ScanningServiceState.highActivityDevices.value,
+        shannonDiagStatus = ScanningServiceState.shannonDiagStatus.value
+    )
+    broadcastToClients {
+        Message.obtain(null, ScanningServiceIpc.MSG_SERVICE_FLAGS).apply {
+            data = ServiceFlagsCodec.toBundle(flags)
+        }
+    }
+}
+
+/**
  * Broadcast detector health status to all IPC clients.
  */
 internal fun ScanningService.broadcastDetectorHealth() {
@@ -641,6 +661,7 @@ internal fun ScanningService.broadcastAllDataToClients() {
     broadcastEphemeralDetections(force = true)
     broadcastCorrelatedThreats()
     broadcastBatteryState()
+    broadcastServiceFlags()
     broadcastDetectorHealth()
 }
 
@@ -653,6 +674,7 @@ internal fun ScanningService.broadcastAllSubsystemData() {
     broadcastDetectorHealth()
     broadcastScanStats()
     broadcastSubsystemStatus()
+    broadcastServiceFlags()
     broadcastSeenBleDevices()
     broadcastSeenWifiNetworks()
     broadcastCellularData()

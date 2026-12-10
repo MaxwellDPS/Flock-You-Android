@@ -161,6 +161,13 @@ object ScanningServiceIpc {
     const val MSG_EPHEMERAL_DETECTIONS = 136
     // Service -> client: reply to MSG_REQUEST_ENRICHED_DATA
     const val MSG_ENRICHED_DATA = 137
+    // Service -> client: Home flags (mic FGS refused, DB available, high-activity devices,
+    // Shannon diag status). Payload keys are ServiceFlagsCodec.KEY_*; codec in ServiceFlags.kt.
+    const val MSG_SERVICE_FLAGS = 138
+    const val KEY_SERVICE_FLAGS_MIC_REFUSED = ServiceFlagsCodec.KEY_MIC_FOREGROUND_REFUSED
+    const val KEY_SERVICE_FLAGS_DATABASE_AVAILABLE = ServiceFlagsCodec.KEY_DATABASE_AVAILABLE
+    const val KEY_SERVICE_FLAGS_HIGH_ACTIVITY = ServiceFlagsCodec.KEY_HIGH_ACTIVITY_DEVICES
+    const val KEY_SERVICE_FLAGS_SHANNON_STATUS = ServiceFlagsCodec.KEY_SHANNON_DIAG_STATUS
 
     // Optional extra fields for MSG_UPDATE_SCAN_SETTINGS
     const val KEY_INACTIVE_TIMEOUT = "inactive_timeout"          // seconds
@@ -363,6 +370,10 @@ object ScanningServiceIpc {
                             json = bundle.getString(KEY_ENRICHED_DATA_JSON),
                             className = bundle.getString(KEY_ENRICHED_DATA_CLASS)
                         )
+                    }
+                    MSG_SERVICE_FLAGS -> {
+                        // Decoded here on the handler thread, like the other messages
+                        connection.updateServiceFlags(ServiceFlagsCodec.fromBundle(msg.data))
                     }
                     else -> super.handleMessage(msg)
                 }
