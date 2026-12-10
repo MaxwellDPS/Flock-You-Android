@@ -169,7 +169,10 @@ BleTrackerType ble_scanner_identify_tracker(
     uint16_t manufacturer_id);
 
 /**
- * Check if advertisement is BLE spam.
+ * Classify the popup category of an advertisement's manufacturer data
+ * (Apple proximity-pairing / nearby-action, Microsoft Swift Pair).
+ * A match only means "popup-type payload"; the scanner reports spam when the
+ * same category arrives from many distinct addresses in a short window.
  */
 BleSpamType ble_scanner_identify_spam(
     const uint8_t* manufacturer_data,
