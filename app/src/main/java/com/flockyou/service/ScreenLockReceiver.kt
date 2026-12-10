@@ -120,6 +120,7 @@ class ScreenLockReceiver : BroadcastReceiver() {
             ScanningService.clearLearnedSignatures()
             ScanningService.detectionCount.value = 0
             ScanningService.lastDetection.value = null
+            service?.get()?.let { com.flockyou.surface.SurfaceUpdater.onHistoryCleared(it.applicationContext) }
 
             // WiFi/RF anomaly lists, then push the emptied state to the UI process and
             // Android Auto, which otherwise keep showing the purged detections

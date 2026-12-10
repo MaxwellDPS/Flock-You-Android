@@ -172,6 +172,8 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
             // High FP confidence means it's likely a false positive - suppress the alert
             val fpScore = detectionWithFp.fpScore
             if (fpScore == null || fpScore < com.flockyou.ai.FalsePositiveAnalyzer.HIGH_CONFIDENCE_FP_THRESHOLD) {
+                // Widget / tiles: counted whether or not a notification is allowed
+                com.flockyou.surface.SurfaceUpdater.onDetection(this, stored)
                 // "This is my device" lowers alerting only (never for behavioural detections).
                 // Per-device-type alert overrides are applied inside alertUser().
                 alertUser(stored, isOwnDevice = isOwnDeviceForAlerting(stored))
@@ -252,6 +254,8 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
     // strip location when the user disabled location storage, and never touch the database in
     // ephemeral mode. Previously this wrote straight to the encrypted database.
     val privacyAware = applyPrivacySettings(detection)
+    // Widget / tiles (memory only, so this is safe in ephemeral mode too)
+    com.flockyou.surface.SurfaceUpdater.onDetection(this, privacyAware)
 
     if (useEphemeralStorage) {
         ephemeralRepository.insertDetection(privacyAware)
@@ -323,6 +327,10 @@ internal fun ScanningService.alertUser(detection: Detection, isOwnDevice: Boolea
         return
     }
 
+    // Per-level vibration channels (surface settings): the notification channel vibrates
+    fun channelVibrates(silent: Boolean) = com.flockyou.surface.AlertNotificationPlanner
+        .usesLevelVibrationChannel(alertSurfaceContext().settings, notifSettings, silent)
+
     if (decision.popup) {
         val launched = try {
             showEmergencyPopup(detection)
@@ -334,7 +342,7 @@ internal fun ScanningService.alertUser(detection: Detection, isOwnDevice: Boolea
         // background activity start can be refused without any exception, and then this
         // notification is the alert. When the popup was launched it plays its own alarm and
         // vibration, so the notification is posted silently.
-        if (!launched && decision.vibrate) {
+        if (!launched && decision.vibrate && !channelVibrates(silent = false)) {
             vibrateForAlert(com.flockyou.data.AlertPolicy.vibrationPattern(notifSettings, decision.alertLevel))
         }
         sendDetectionNotification(
@@ -346,12 +354,13 @@ internal fun ScanningService.alertUser(detection: Detection, isOwnDevice: Boolea
         return
     }
 
-    if (decision.vibrate) {
+    if (decision.vibrate && !channelVibrates(decision.silent)) {
         vibrateForAlert(com.flockyou.data.AlertPolicy.vibrationPattern(notifSettings, decision.alertLevel))
     }
 
-    // Send notification. The alert channels have no vibration of their own (the app vibrates
-    // above, honouring the setting and pattern), so this never vibrates a second time.
+    // Send notification. The standard alert channels have no vibration of their own (the app
+    // vibrates above, honouring the setting and pattern). With per-level vibration channels on
+    // the channel vibrates instead and the app does not, so it never vibrates twice.
     sendDetectionNotification(detection, silent = decision.silent, alertLevel = decision.alertLevel)
 }
 
@@ -478,48 +487,8 @@ internal fun ScanningService.sendDetectionNotification(
     // Shown full screen only if USE_FULL_SCREEN_INTENT is granted; otherwise a heads-up
     fullScreenIntent: PendingIntent? = null
 ) {
-    val notifSettings = currentNotificationSettings
-    val pendingIntent = PendingIntent.getActivity(
-        this,
-        // Per-detection request code: otherwise every notification shares one PendingIntent
-        detection.id.hashCode(),
-        Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            // Lookup key only; MainActivity opens this detection's detail sheet
-            putExtra(com.flockyou.scanner.flipper.FlipperAlertManager.EXTRA_DETECTION_ID, detection.id)
-        },
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-    )
-
-    // Alerts go to the high-importance alert channels (created in FlockYouApplication for every
-    // process). They used to be posted on the IMPORTANCE_LOW foreground-service channel, where
-    // Android 8+ ignores the builder priority: no heads-up, no sound, collapsed in the shade.
-    // Quiet-hours alerts stay on the silent scanning channel.
-    val channelId = when {
-        silent -> ScanningService.CHANNEL_ID
-        alertLevel == ThreatLevel.CRITICAL ->
-            com.flockyou.util.NotificationChannelIds.CRITICAL_ALERTS
-        else -> com.flockyou.util.NotificationChannelIds.DETECTION_ALERTS
-    }
-
-    val notification = NotificationCompat.Builder(this, channelId)
-        .setContentTitle("\u26A0\uFE0F Surveillance Device Detected!")
-        .setContentText("${detection.deviceType.name.replace("_", " ")} - ${detection.threatLevel}")
-        .setSmallIcon(R.drawable.ic_warning)
-        .setContentIntent(pendingIntent)
-        .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
-        .setCategory(NotificationCompat.CATEGORY_ALARM)
-        .setVisibility(
-            if (notifSettings.showOnLockScreen) NotificationCompat.VISIBILITY_PUBLIC
-            else NotificationCompat.VISIBILITY_SECRET
-        )
-        .setSilent(silent || !notifSettings.sound)
-        .setAutoCancel(true)
-        .apply { fullScreenIntent?.let { setFullScreenIntent(it, true) } }
-        .build()
-
-    val notificationManager = getSystemService(NotificationManager::class.java)
-    notificationManager.notify(detection.id.hashCode(), notification)
+    // Text, channel, grouping, buttons and watch behaviour: DetectionAlertNotifications.kt
+    postDetectionAlert(detection, silent, alertLevel, fullScreenIntent)
 }
 
 // ==================== Automation Broadcasts ====================

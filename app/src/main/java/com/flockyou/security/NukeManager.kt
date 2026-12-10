@@ -162,6 +162,10 @@ class NukeManager @Inject constructor(
                 // when it tries to access the database after we delete it
                 broadcastNukeInitiated()
 
+                // Widget, tiles and alert notifications are visible without opening the
+                // app: blank them now, before the processes are killed
+                com.flockyou.surface.SurfaceSignals.wipe(context)
+
                 // Undo an active 2G lockout first: its record lives in a datastore the
                 // settings wipe deletes, which would leave 2G disabled with nothing to restore it
                 revertTwoGLockout()

@@ -319,6 +319,103 @@
             </intent-filter>
         </receiver>
 
+        <!-- ================================================================== -->
+        <!-- GLANCEABLE SURFACES: home-screen widget, status tiles, alert actions -->
+        <!-- ================================================================== -->
+        <!-- All in the :scanning process: the scanning state and the recent detections
+             live there (surface/SurfaceUpdater.kt), so nothing crosses the IPC boundary. -->
+
+        <!-- Home-screen widget, 4x2. Exported as every app widget provider must be; it
+             only reacts to the AppWidgetManager callbacks. -->
+        <receiver
+            android:name=".surface.StatusWidgetProvider"
+            android:exported="true"
+            android:label="Status"
+            android:process=":scanning">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_status_info" />
+        </receiver>
+
+        <!-- Home-screen widget, 2x1 -->
+        <receiver
+            android:name=".surface.CompactStatusWidgetProvider"
+            android:exported="true"
+            android:label="Status (compact)"
+            android:process=":scanning">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_status_compact_info" />
+        </receiver>
+
+        <!-- Widget stop button, refresh and wipe signals from the UI process -->
+        <receiver
+            android:name=".surface.SurfaceActionReceiver"
+            android:exported="false"
+            android:process=":scanning" />
+
+        <!-- Invisible trampoline that starts scanning for the widget button and the scan
+             tile (a location / microphone foreground service may only be started while
+             the app is visible) -->
+        <activity
+            android:name=".surface.ScanControlActivity"
+            android:exported="false"
+            android:theme="@style/Theme.FlockYou.Transparent"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="" />
+
+        <!-- Quick Settings tile: start / stop scanning -->
+        <service
+            android:name=".surface.ScanToggleTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_radar"
+            android:label="Scan"
+            android:process=":scanning"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <!-- Quick Settings tile: current threat level -->
+        <service
+            android:name=".surface.ThreatStatusTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_shield"
+            android:label="Status"
+            android:process=":scanning"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="false" />
+        </service>
+
+        <!-- "Mark reviewed" / "Mark false positive" buttons of detection alerts (phone
+             and bridged watch notifications) -->
+        <receiver
+            android:name=".service.DetectionAlertActionReceiver"
+            android:exported="false"
+            android:process=":scanning" />
+
         <!-- Flipper Alert Quick Action Receiver -->
         <receiver
             android:name=".scanner.flipper.FlipperAlertBroadcastReceiver"

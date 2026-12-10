@@ -154,6 +154,8 @@ internal fun ScanningService.handleNukeInitiated() {
     isDatabaseAvailable.value = false
     // In-memory WiFi/RF anomaly lists are not in the database (ServiceDataPurge.kt)
     try { clearWifiRfAnomalies() } catch (e: Exception) { Log.e(TAG, "Failed to clear anomaly lists", e) }
+    // Widget / tiles: forget the recent detections and blank the widget
+    try { com.flockyou.surface.SurfaceUpdater.wipe(applicationContext) } catch (e: Exception) { Log.e(TAG, "Failed to clear surfaces", e) }
 
     serviceScope.launch {
         try {

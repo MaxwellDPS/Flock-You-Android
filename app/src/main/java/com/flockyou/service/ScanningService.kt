@@ -552,6 +552,7 @@ class ScanningService : Service() {
                     ScanningServiceIpc.MSG_RESET_DETECTION_COUNT -> {
                         detectionCount.value = 0
                         lastDetection.value = null
+                        com.flockyou.surface.SurfaceUpdater.onHistoryCleared(applicationContext)
                         broadcastLastDetection()
                         broadcastStateToClients()
                     }
@@ -723,6 +724,13 @@ class ScanningService : Service() {
         initializeDetectorHealth()
 
         createNotificationChannel()
+
+        // Widget and Quick Settings tiles follow the scanning state from this process
+        com.flockyou.surface.SurfaceUpdater.ensureStarted(applicationContext)
+        com.flockyou.surface.SurfaceUpdater.onDetectionStoreChanged = {
+            broadcastEphemeralDetections(force = true)
+            broadcastDetectionRefresh()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -819,6 +827,10 @@ class ScanningService : Service() {
         }
 
         serviceScope.cancel()
+
+        // Widget / tiles must show "not scanning" even though the collectors are gone
+        com.flockyou.surface.SurfaceUpdater.onDetectionStoreChanged = null
+        com.flockyou.surface.SurfaceUpdater.requestUpdate(applicationContext)
 
         // Clean up IPC handler thread
         ipcHandlerThread.quitSafely()
