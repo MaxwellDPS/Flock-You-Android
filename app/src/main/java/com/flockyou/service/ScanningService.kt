@@ -37,7 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import com.flockyou.worker.BackgroundAnalysisWorker
 
-private const val WAKE_LOCK_TAG = "FlockYou:ScanningWakeLock"
+internal const val WAKE_LOCK_TAG = "FlockYou:ScanningWakeLock"
 
 /**
  * Foreground service that continuously scans for surveillance devices
@@ -59,7 +59,7 @@ class ScanningService : Service() {
 
     companion object {
         private const val TAG = "ScanningService"
-        private const val NOTIFICATION_ID = 1001
+        internal const val NOTIFICATION_ID = 1001
         internal const val SATELLITE_CONNECTION_NOTIF_ID = 9999
         internal const val CHANNEL_ID = "flockyou_scanning"
 
@@ -117,10 +117,10 @@ class ScanningService : Service() {
         val highActivityDevices get() = ScanningServiceState.highActivityDevices
 
         // Constants for health monitoring
-        private const val MAX_CONSECUTIVE_FAILURES = 5
-        private const val HEALTH_CHECK_INTERVAL_MS = 30_000L
-        private const val DETECTOR_STALE_THRESHOLD_MS = 120_000L
-        private const val BLE_HEALTH_UPDATE_THROTTLE_MS = 5_000L
+        internal const val MAX_CONSECUTIVE_FAILURES = 5
+        internal const val HEALTH_CHECK_INTERVAL_MS = 30_000L
+        internal const val DETECTOR_STALE_THRESHOLD_MS = 120_000L
+        internal const val BLE_HEALTH_UPDATE_THROTTLE_MS = 5_000L
 
         fun clearErrors() = ScanningServiceState.clearErrors()
         fun clearSeenDevices() = ScanningServiceState.clearSeenDevices()
@@ -261,23 +261,23 @@ class ScanningService : Service() {
     private var screenLockReceiver: ScreenLockReceiver? = null
 
     // Nuke receiver for graceful shutdown during data wipe
-    private var nukeReceiver: BroadcastReceiver? = null
+    internal var nukeReceiver: BroadcastReceiver? = null
 
     internal val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val gson = Gson()
 
     // Bluetooth
-    private var bluetoothAdapter: BluetoothAdapter? = null
+    internal var bluetoothAdapter: BluetoothAdapter? = null
     private var bleScanner: BluetoothLeScanner? = null
     @Volatile private var isBleScanningActive = false
-    private var lastBleHealthUpdateTime: Long = 0L
+    internal var lastBleHealthUpdateTime: Long = 0L
     // Scan heartbeat: wall time of the last successful BLE scan start (watchdog stall check)
-    @Volatile private var lastBleScanStartTime: Long = 0L
+    @Volatile internal var lastBleScanStartTime: Long = 0L
     // Serialises BLE scan start/stop between the scan loop, stopScanning() and the watchdog
     private val bleScanLock = Any()
 
     // WiFi
-    private lateinit var wifiManager: WifiManager
+    internal lateinit var wifiManager: WifiManager
     // WiFi scan requests, pacing and receiver live in WifiScanController.kt
     private lateinit var wifiScanController: WifiScanController
 
@@ -289,7 +289,7 @@ class ScanningService : Service() {
     internal lateinit var vibrator: Vibrator
 
     // Scan job
-    private var scanJob: Job? = null
+    internal var scanJob: Job? = null
 
     // Settings collector jobs (for proper lifecycle management)
     // internal: installed by ServiceSettingsCollectors.kt
@@ -332,21 +332,21 @@ class ScanningService : Service() {
     internal val processedShannonAnomalyIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     // Health check job for monitoring detector health
-    private var healthCheckJob: Job? = null
+    internal var healthCheckJob: Job? = null
 
     // Throttle cleanup job for periodic deduplicator cache cleanup
-    private var throttleCleanupJob: Job? = null
+    internal var throttleCleanupJob: Job? = null
 
     // Cross-domain correlation analysis job
-    private var correlationAnalysisJob: Job? = null
-    private val CORRELATION_ANALYSIS_INTERVAL_MS = 60_000L  // Run correlation analysis every 60 seconds
+    internal var correlationAnalysisJob: Job? = null
+    internal val CORRELATION_ANALYSIS_INTERVAL_MS = 60_000L  // Run correlation analysis every 60 seconds
 
     // Periodic IPC refresh job - ensures UI stays updated even when no events occur
-    private var ipcRefreshJob: Job? = null
-    private val IPC_REFRESH_INTERVAL_MS = 5000L  // Refresh every 5 seconds
+    internal var ipcRefreshJob: Job? = null
+    internal val IPC_REFRESH_INTERVAL_MS = 5000L  // Refresh every 5 seconds
 
     // Battery monitoring for adaptive scanning
-    private var batteryReceiver: BroadcastReceiver? = null
+    internal var batteryReceiver: BroadcastReceiver? = null
     internal var currentBatteryPercent: Int = 100
     internal var isCharging: Boolean = false
 
@@ -362,9 +362,9 @@ class ScanningService : Service() {
     // Last time the ephemeral detection list was pushed to IPC clients (throttle)
     internal val lastEphemeralBroadcastMs = java.util.concurrent.atomic.AtomicLong(0L)
     // Last time the seen-BLE-device list was pushed to IPC clients (throttle)
-    private val lastSeenBleBroadcastMs = java.util.concurrent.atomic.AtomicLong(0L)
+    internal val lastSeenBleBroadcastMs = java.util.concurrent.atomic.AtomicLong(0L)
     // Last time per-advertisement scan stats were pushed to IPC clients (throttle)
-    private val lastScanStatsBroadcastMs = java.util.concurrent.atomic.AtomicLong(0L)
+    internal val lastScanStatsBroadcastMs = java.util.concurrent.atomic.AtomicLong(0L)
 
     // Subsystem collection jobs (accessed from SubsystemManager.kt extension functions)
     internal var cellularAnomalyJob: Job? = null
@@ -416,8 +416,8 @@ class ScanningService : Service() {
     }
 
     // Wake lock for background operation
-    private var wakeLock: PowerManager.WakeLock? = null
-    private lateinit var powerManager: PowerManager
+    internal var wakeLock: PowerManager.WakeLock? = null
+    internal lateinit var powerManager: PowerManager
 
     // Android Auto boost mode tracking
     /**
@@ -771,58 +771,6 @@ class ScanningService : Service() {
         return START_STICKY
     }
 
-    /**
-     * Enter the foreground state. Prefers the location FGS type; if that is refused (location
-     * permission revoked by the user -> SecurityException on Android 14+), falls back to the
-     * specialUse type declared in the manifest so BLE/WiFi/cellular scanning continues.
-     * Returns false if the service could not be made foreground at all.
-     */
-    private fun startForegroundSafely(notification: Notification): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification)
-            return true
-        }
-        return try {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-            true
-        } catch (e: Exception) {
-            Log.w(TAG, "Location FGS type refused: ${e.message}")
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
-            try {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-                true
-            } catch (e2: Exception) {
-                Log.e(TAG, "specialUse FGS type refused: ${e2.message}")
-                false
-            }
-        }
-    }
-
-    /**
-     * Add (or drop) the microphone foreground-service type while ultrasonic detection is running.
-     * Android 14+ silences AudioRecord in a foreground service that did not declare the
-     * microphone type. Falls back to the plain location/specialUse type if the system refuses
-     * (e.g. started from the background, RECORD_AUDIO revoked, type missing from the manifest).
-     */
-    internal fun updateForegroundServiceType(includeMicrophone: Boolean) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        val notification = createNotification(buildStatusText())
-        if (includeMicrophone && hasAudioPermissions()) {
-            try {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                )
-                Log.d(TAG, "Foreground service type now includes microphone")
-                return
-            } catch (e: Exception) {
-                Log.w(TAG, "Microphone FGS type refused (ultrasonic capture may be silenced): ${e.message}")
-            }
-        }
-        startForegroundSafely(notification)
-    }
-
     override fun onBind(intent: Intent?): IBinder? {
         Log.d(TAG, "Client binding to service")
         return ipcMessenger.binder
@@ -894,91 +842,17 @@ class ScanningService : Service() {
 
     // ==================== Wake Lock ====================
 
-    /**
-     * Acquire a partial wake lock to keep CPU running during scans.
-     * Uses a 10-minute timeout which is re-acquired in the scan loop.
-     */
-    private fun acquireWakeLock() {
-        if (wakeLock == null) {
-            wakeLock = powerManager.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK,
-                WAKE_LOCK_TAG
-            ).apply {
-                setReferenceCounted(false)
-            }
-        }
-
-        // Always (re)acquire: the lock is not reference counted, so acquiring while held simply
-        // restarts the 10-minute timeout. Skipping this when isHeld was true meant the lock
-        // silently expired 10 minutes after service start and was only re-taken afterwards.
-        try {
-            wakeLock?.acquire(10 * 60 * 1000L)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to acquire wake lock", e)
-        }
-    }
-
-    /**
-     * Release the wake lock
-     */
-    private fun releaseWakeLock() {
-        try {
-            if (wakeLock?.isHeld == true) {
-                wakeLock?.release()
-                Log.d(TAG, "Wake lock released")
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error releasing wake lock", e)
-        }
-    }
+    // acquireWakeLock() / releaseWakeLock(): ScanningServicePlatform.kt
 
     // ==================== Notification ====================
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.notification_channel_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Surveillance device detection service"
-                setShowBadge(false)
-            }
-
-            val notificationManager = getSystemService(NotificationManager::class.java)
-            notificationManager.createNotificationChannel(channel)
-        }
-    }
-
-    private fun createNotification(contentText: String): Notification {
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
-        )
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(getString(R.string.notification_scanning_title))
-            .setContentText(contentText)
-            .setSmallIcon(R.drawable.ic_radar)
-            .setContentIntent(pendingIntent)
-            .setOngoing(true)
-            .setSilent(true)
-            .build()
-    }
-
-    private fun updateNotification(contentText: String) {
-        val notification = createNotification(contentText)
-        val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager.notify(NOTIFICATION_ID, notification)
-    }
+    // Channel, notification and foreground-service type helpers: ScanningServicePlatform.kt
 
     // ==================== Core Scan Loop ====================
 
     @SuppressLint("MissingPermission")
     @Synchronized
-    private fun startScanning() {
+    internal fun startScanning() {
         // @Synchronized: called from the main thread (onStartCommand), the IPC handler thread and
         // the watchdog; without it two callers could both pass this check and start two scan loops.
         if (isScanning.value) return
@@ -1261,7 +1135,7 @@ class ScanningService : Service() {
     }
 
     @Synchronized
-    private fun stopScanning() {
+    internal fun stopScanning() {
         scanStatus.value = ScanStatus.Stopping
         isScanning.value = false
 
@@ -1328,162 +1202,15 @@ class ScanningService : Service() {
 
     // ==================== Seen Device Management ====================
 
-    private fun cleanupSeenDevices(timeout: Long) {
-        val cutoff = System.currentTimeMillis() - timeout
-        val bleCountBefore = seenBleDevices.value.size
-        val wifiCountBefore = seenWifiNetworks.value.size
-        synchronized(ScanningServiceState) {
-            seenBleDevices.value = seenBleDevices.value.filter { it.lastSeen > cutoff }
-            seenWifiNetworks.value = seenWifiNetworks.value.filter { it.lastSeen > cutoff }
-        }
-        // Broadcast if devices were removed
-        if (seenBleDevices.value.size != bleCountBefore) {
-            broadcastSeenBleDevices()
-        }
-        if (seenWifiNetworks.value.size != wifiCountBefore) {
-            broadcastSeenWifiNetworks()
-        }
-    }
-
-    private fun trackSeenBleDevice(
-        macAddress: String,
-        deviceName: String?,
-        rssi: Int,
-        serviceUuids: List<java.util.UUID>,
-        manufacturerData: Map<Int, String> = emptyMap(),
-        advertisingRate: Float = 0f
-    ) {
-        // Synchronize to prevent race conditions when multiple scan results arrive concurrently
-        synchronized(ScanningServiceState) {
-            val currentList = seenBleDevices.value.toMutableList()
-            val existingIndex = currentList.indexOfFirst { it.id == macAddress }
-
-            if (existingIndex >= 0) {
-                // Update existing
-                val existing = currentList[existingIndex]
-                currentList[existingIndex] = existing.copy(
-                    name = deviceName ?: existing.name,
-                    rssi = rssi,
-                    lastSeen = System.currentTimeMillis(),
-                    seenCount = existing.seenCount + 1,
-                    manufacturerData = if (manufacturerData.isNotEmpty()) manufacturerData else existing.manufacturerData,
-                    advertisingRate = advertisingRate
-                )
-            } else {
-                // Add new
-                val manufacturer = try {
-                    // Try to identify manufacturer from MAC OUI
-                    val oui = macAddress.take(8).uppercase()
-                    DetectionPatterns.getManufacturerFromOui(oui)
-                } catch (e: Exception) { null }
-
-                currentList.add(0, SeenDevice(
-                    id = macAddress,
-                    name = deviceName,
-                    type = "BLE",
-                    rssi = rssi,
-                    manufacturer = manufacturer,
-                    serviceUuids = serviceUuids.map { it.toString() },
-                    manufacturerData = manufacturerData,
-                    advertisingRate = advertisingRate
-                ))
-
-                // Limit list size
-                if (currentList.size > 100) {
-                    currentList.removeAt(currentList.lastIndex)
-                }
-            }
-
-            seenBleDevices.value = currentList
-        }
-
-        // Broadcast outside the lock and at most once a second: serializing the whole list and
-        // doing a Binder call per advertisement while holding the lock stalled every other
-        // scan-result thread. The periodic IPC refresh delivers the trailing update.
-        val now = System.currentTimeMillis()
-        val last = lastSeenBleBroadcastMs.get()
-        if (now - last >= 1000L && lastSeenBleBroadcastMs.compareAndSet(last, now)) {
-            broadcastSeenBleDevices()
-        }
-    }
-
-    /**
-     * Record a seen (unmatched) WiFi network. Does not broadcast: the caller broadcasts once
-     * after processing the whole scan result batch.
-     */
-    private fun trackSeenWifiNetwork(bssid: String, ssid: String, rssi: Int) = synchronized(ScanningServiceState) {
-        // Same lock as trackSeenBleDevice/cleanupSeenDevices - this read-modify-write was unguarded
-        val currentList = seenWifiNetworks.value.toMutableList()
-        val existingIndex = currentList.indexOfFirst { it.id == bssid }
-
-        if (existingIndex >= 0) {
-            val existing = currentList[existingIndex]
-            currentList[existingIndex] = existing.copy(
-                name = ssid,
-                rssi = rssi,
-                lastSeen = System.currentTimeMillis(),
-                seenCount = existing.seenCount + 1
-            )
-        } else {
-            val manufacturer = try {
-                val oui = bssid.take(8).uppercase()
-                DetectionPatterns.getManufacturerFromOui(oui)
-            } catch (e: Exception) { null }
-
-            currentList.add(0, SeenDevice(
-                id = bssid,
-                name = ssid,
-                type = "WiFi",
-                rssi = rssi,
-                manufacturer = manufacturer
-            ))
-
-            if (currentList.size > 100) {
-                currentList.removeAt(currentList.lastIndex)
-            }
-        }
-
-        seenWifiNetworks.value = currentList
-    }
+    // Seen-device tracking and cleanup: ScanningServiceScanResults.kt
 
     // ==================== Status ====================
 
-    private fun buildStatusText(): String {
-        val parts = mutableListOf<String>()
-        parts.add("Detections: ${detectionCount.value}")
-
-        when (val ble = bleStatus.value) {
-            is SubsystemStatus.Error -> parts.add("BLE: Error ${ble.code}")
-            is SubsystemStatus.PermissionDenied -> parts.add("BLE: No permission")
-            is SubsystemStatus.Disabled -> parts.add("BLE: Disabled")
-            else -> {}
-        }
-
-        when (wifiStatus.value) {
-            is SubsystemStatus.Error -> parts.add("WiFi: Error")
-            is SubsystemStatus.PermissionDenied -> parts.add("WiFi: No permission")
-            is SubsystemStatus.Disabled -> parts.add("WiFi: Disabled")
-            else -> {}
-        }
-
-        return parts.joinToString(" | ")
-    }
-
-    internal fun logError(subsystem: String, code: Int, message: String, recoverable: Boolean = true) {
-        val error = ScanError(
-            subsystem = subsystem,
-            code = code,
-            message = message,
-            recoverable = recoverable
-        )
-        Log.e(TAG, "[$subsystem] Error $code: $message")
-
-        // Atomic: errors are logged concurrently from several scanner threads
-        errorLog.update { current -> (listOf(error) + current).take(50) }
-        broadcastErrorLog()
-    }
+    // buildStatusText(): ScanningServicePlatform.kt; logError(): ScanningServiceHealth.kt
 
     // ==================== BLE Scanning ====================
+
+    // Per-result processing (processBleScanResult): ScanningServiceScanResults.kt
 
     @SuppressLint("MissingPermission")
     private fun startBleScan(aggressiveMode: Boolean = true): Unit = synchronized(bleScanLock) {
@@ -1598,179 +1325,14 @@ class ScanningService : Service() {
         }
     }
 
-    @SuppressLint("MissingPermission")
-    private suspend fun processBleScanResult(result: ScanResult) {
-        // BLE switched off: drop results at once (the radio scan ends with the current cycle)
-        if (!ScanningServiceState.currentSettings.value.enableBle) return
-        val device = result.device
-        val macAddress = device.address ?: return
-        val deviceName = device.name
-        val rssi = result.rssi
-        val serviceUuids = result.scanRecord?.serviceUuids?.map { it.uuid } ?: emptyList()
-
-        // Extract manufacturer data for detection handlers
-        val manufacturerData = mutableMapOf<Int, String>()
-        result.scanRecord?.manufacturerSpecificData?.let { data ->
-            for (i in 0 until data.size()) {
-                val key = data.keyAt(i)
-                val value = data.valueAt(i)
-                manufacturerData[key] = value.joinToString("") { "%02X".format(it) }
-            }
-        }
-
-        // Track packet rate for Signal trigger spike detection.
-        // This is the ONLY trackPacket() call per advertisement: the rate is handed to
-        // processBleWithHandler() below. Calling it twice doubled every advertising rate.
-        val advertisingRate = trackPacket(macAddress)
-
-        // Update scan stats (atomic - results arrive concurrently)
-        scanStats.update {
-            it.copy(
-                bleDevicesSeen = it.bleDevicesSeen + 1,
-                lastBleSuccessTime = System.currentTimeMillis()
-            )
-        }
-        // Throttle: one Gson + Binder round per advertisement floods the UI process
-        val statsNow = System.currentTimeMillis()
-        val lastStats = lastScanStatsBroadcastMs.get()
-        if (statsNow - lastStats >= 1000L && lastScanStatsBroadcastMs.compareAndSet(lastStats, statsNow)) {
-            broadcastScanStats()
-        }
-
-        // Report successful scan for health monitoring (throttled to avoid excessive updates)
-        val now = System.currentTimeMillis()
-        if (now - lastBleHealthUpdateTime >= BLE_HEALTH_UPDATE_THROTTLE_MS) {
-            lastBleHealthUpdateTime = now
-            detectorCallbackImpl.onScanSuccess(DetectorHealthStatus.DETECTOR_BLE)
-        }
-
-        // ==================== Handler-Based Detection ====================
-        val handlerResult = processBleWithHandler(result, advertisingRate)
-        if (handlerResult != null) {
-            // Handler found a detection - process it
-            handleDetection(handlerResult.detection)
-
-            // Log AI prompt availability for debugging
-            if (BuildConfig.DEBUG && handlerResult.aiPrompt.isNotEmpty()) {
-                Log.d(TAG, "BLE detection has AI prompt available (${handlerResult.aiPrompt.length} chars)")
-            }
-
-            return
-        }
-
-        // ==================== No Detection - Fallback Logic ====================
-        // Track as seen device if enabled
-        if (currentSettings.value.trackSeenDevices) {
-            trackSeenBleDevice(macAddress, deviceName, rssi, serviceUuids, manufacturerData, advertisingRate)
-        }
-
-        // User custom rules (Detection rules screen): ServiceRuleHooks.kt
-        if (checkUserRulesBle(macAddress, deviceName, rssi, serviceUuids)) return
-
-        // ==================== Learned Signature Detection ====================
-        // Match whenever signatures exist; "learning mode" governs capturing, not matching.
-        if (learnedSignatureHandler.hasSignatures()) {
-            checkLearnedSignaturesViaHandler(macAddress, deviceName, rssi, serviceUuids, manufacturerData)
-        }
-    }
-
-    /**
-     * Check a BLE device against learned signatures using LearnedSignatureHandler.
-     */
-    private suspend fun checkLearnedSignaturesViaHandler(
-        macAddress: String,
-        deviceName: String?,
-        rssi: Int,
-        serviceUuids: List<java.util.UUID>,
-        manufacturerData: Map<Int, String>
-    ) {
-        val context = com.flockyou.detection.handler.LearnedSignatureContext.Ble(
-            macAddress = macAddress,
-            deviceName = deviceName,
-            rssi = rssi,
-            serviceUuids = serviceUuids,
-            manufacturerIds = manufacturerData.keys.toList()
-        )
-
-        val detection = learnedSignatureHandler.processBleDevice(context)
-        if (detection != null) {
-            handleDetection(detection)
-        }
-    }
-
     // ==================== WiFi Scanning ====================
 
     // Scan requests, throttle-aware pacing and the results receiver: WifiScanController.kt
-
-    @SuppressLint("MissingPermission")
-    private suspend fun processWifiScanResults() {
-        if (!hasLocationPermissions()) return
-        // WiFi switched off: ignore a scan that was already in flight
-        if (!ScanningServiceState.currentSettings.value.enableWifi) return
-
-        val results = wifiManager.scanResults
-        Log.d(TAG, "Processing ${results.size} WiFi scan results")
-
-        // Update scan stats. successfulWifiScans / lastWifiSuccessTime are counted once, in
-        // WifiScanController.onScanSucceeded(); atomic update (several threads write scanStats).
-        scanStats.update { it.copy(wifiNetworksSeen = it.wifiNetworksSeen + results.size) }
-        broadcastScanStats()
-
-        // Feed results to monitors via handler
-        processWifiWithHandler(results)
-
-        // Update location on the handler before processing
-        currentLocation?.let { location ->
-            wifiDetectionHandler.updateLocation(location.latitude, location.longitude)
-        }
-
-        // Process all scan results through WifiDetectionHandler
-        serviceScope.launch {
-            try {
-                val detections = wifiDetectionHandler.processData(results)
-
-                // Store enriched WiFi SSID/MAC match data for LLM analysis
-                val enrichedResults = wifiDetectionHandler.lastEnrichedResults
-                for ((detectionId, enrichedData) in enrichedResults) {
-                    enrichedDataCache.putWifiSsidMatch(detectionId, enrichedData)
-                    Log.d(TAG, "Stored WiFi SSID match heuristics for detection $detectionId (method: ${enrichedData.detectionMethodName})")
-                }
-
-                // Handle each detection
-                for (detection in detections) {
-                    handleDetection(detection)
-                }
-                // User custom rules on networks no built-in signature matched (ServiceRuleHooks.kt)
-                checkUserRulesWifi(results, detections.mapNotNull { it.macAddress }.toSet())
-
-                // Track unmatched networks if enabled
-                if (currentSettings.value.trackSeenDevices) {
-                    val matchedBssids = detections.mapNotNull { it.macAddress }.toSet()
-
-                    for (result in results) {
-                        val bssid = result.BSSID ?: continue
-                        if (bssid !in matchedBssids) {
-                            val ssid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                result.wifiSsid?.toString()?.removeSurrounding("\"") ?: ""
-                            } else {
-                                @Suppress("DEPRECATION")
-                                result.SSID ?: ""
-                            }
-                            if (ssid.isNotEmpty()) {
-                                trackSeenWifiNetwork(bssid, ssid, result.level)
-                            }
-                        }
-                    }
-                    // One broadcast per scan batch instead of one per network
-                    broadcastSeenWifiNetworks()
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error processing WiFi scan results with handler", e)
-            }
-        }
-    }
+    // Result processing (processWifiScanResults): ScanningServiceScanResults.kt
 
     // ==================== Nuke Receiver ====================
+
+    // Unregistration and the wipe / database shutdown handlers: ScanningServicePlatform.kt
 
     private fun registerNukeReceiver() {
         if (nukeReceiver != null) return
@@ -1799,57 +1361,9 @@ class ScanningService : Service() {
         Log.d(TAG, "Nuke receiver registered")
     }
 
-    private fun unregisterNukeReceiver() {
-        nukeReceiver?.let {
-            try {
-                unregisterReceiver(it)
-                Log.d(TAG, "Nuke receiver unregistered")
-            } catch (e: Exception) {
-                Log.e(TAG, "Error unregistering shutdown receiver", e)
-            }
-        }
-        nukeReceiver = null
-    }
-
-    /**
-     * Handle nuke initiated broadcast - stop all scanning and close database.
-     */
-    private fun handleNukeInitiated() {
-        isDatabaseAvailable.value = false
-        // In-memory WiFi/RF anomaly lists are not in the database (ServiceDataPurge.kt)
-        try { clearWifiRfAnomalies() } catch (e: Exception) { Log.e(TAG, "Failed to clear anomaly lists", e) }
-
-        serviceScope.launch {
-            try {
-                Log.d(TAG, "Stopping scanning for wipe")
-                stopScanning()
-                closeDatabaseConnection()
-                BootReceiver.setServiceEnabled(this@ScanningService, false)
-                ServiceRestartReceiver.cancelWatchdog(this@ScanningService)
-                Log.d(TAG, "Graceful shutdown complete - stopping service")
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            } catch (e: Exception) {
-                Log.e(TAG, "Error during shutdown", e)
-            }
-        }
-    }
-
-    private fun handleDatabaseShutdown() {
-        isDatabaseAvailable.value = false
-        closeDatabaseConnection()
-    }
-
-    private fun closeDatabaseConnection() {
-        try {
-            com.flockyou.data.repository.FlockYouDatabase.getDatabase(applicationContext).close()
-            Log.d(TAG, "Database connection closed")
-        } catch (e: Exception) {
-            Log.e(TAG, "Error closing database connection", e)
-        }
-    }
-
     // ==================== Battery Monitoring ====================
+
+    // Unregistration and battery state / mode updates: ScanningServicePlatform.kt
 
     private fun registerBatteryReceiver() {
         if (batteryReceiver != null) return
@@ -1872,55 +1386,6 @@ class ScanningService : Service() {
         Log.d(TAG, "Battery receiver registered, initial level: $currentBatteryPercent%, charging: $isCharging")
     }
 
-    private fun unregisterBatteryReceiver() {
-        batteryReceiver?.let {
-            try {
-                unregisterReceiver(it)
-                Log.d(TAG, "Battery receiver unregistered")
-            } catch (e: Exception) {
-                Log.e(TAG, "Error unregistering battery receiver", e)
-            }
-        }
-        batteryReceiver = null
-    }
-
-    private fun updateBatteryState(intent: Intent) {
-        val level = intent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
-        val scale = intent.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1)
-        val status = intent.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
-
-        if (level >= 0 && scale > 0) {
-            currentBatteryPercent = (level * 100) / scale
-            currentBatteryLevel.value = currentBatteryPercent
-        }
-
-        isCharging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
-                     status == android.os.BatteryManager.BATTERY_STATUS_FULL
-        isBatteryCharging.value = isCharging
-
-        updateEffectiveBatteryMode()
-    }
-
-    internal fun updateEffectiveBatteryMode() {
-        val effectiveMode = if (isCharging) {
-            com.flockyou.data.BatteryAdaptiveMode.PERFORMANCE
-        } else {
-            currentScanSettings.getEffectiveMode(currentBatteryPercent)
-        }
-
-        if (currentBatteryMode.value != effectiveMode) {
-            Log.d(TAG, "Battery mode changed: ${currentBatteryMode.value} -> $effectiveMode " +
-                    "(battery: $currentBatteryPercent%, charging: $isCharging)")
-            currentBatteryMode.value = effectiveMode
-            broadcastBatteryState()
-        }
-    }
-
-    private fun getBatteryMultipliers(): Pair<Float, Float> {
-        val mode = currentBatteryMode.value
-        return Pair(mode.intervalMultiplier, mode.durationMultiplier)
-    }
-
     // ==================== Location ====================
 
     // Update registration (fused / platform LocationManager): LocationUpdatesController.kt
@@ -1928,391 +1393,7 @@ class ScanningService : Service() {
 
     // ==================== Detector Health Management ====================
 
-    private fun startHealthCheckJob() {
-        healthCheckJob?.cancel()
-        healthCheckJob = serviceScope.launch {
-            while (isActive && isScanning.value) {
-                delay(HEALTH_CHECK_INTERVAL_MS)
-                performHealthCheck()
-            }
-        }
-        Log.d(TAG, "Health check job started")
-    }
-
-    private fun stopHealthCheckJob() {
-        healthCheckJob?.cancel()
-        healthCheckJob = null
-        Log.d(TAG, "Health check job stopped")
-    }
-
-    private fun startThrottleCleanup() {
-        throttleCleanupJob?.cancel()
-        throttleCleanupJob = serviceScope.launch {
-            while (isActive) {
-                delay(30_000)
-                deduplicator.cleanup()
-            }
-        }
-        Log.d(TAG, "Throttle cleanup job started")
-    }
-
-    private fun stopThrottleCleanup() {
-        throttleCleanupJob?.cancel()
-        throttleCleanupJob = null
-        Log.d(TAG, "Throttle cleanup job stopped")
-    }
-
-    private fun startIpcRefreshJob() {
-        ipcRefreshJob?.cancel()
-        ipcRefreshJob = serviceScope.launch {
-            while (isActive) {
-                delay(IPC_REFRESH_INTERVAL_MS)
-                if (ipcClients.isNotEmpty()) {
-                    broadcastAllSubsystemData()
-                }
-            }
-        }
-        Log.d(TAG, "IPC refresh job started")
-    }
-
-    private fun stopIpcRefreshJob() {
-        ipcRefreshJob?.cancel()
-        ipcRefreshJob = null
-        Log.d(TAG, "IPC refresh job stopped")
-    }
-
-    private fun startCorrelationAnalysisJob() {
-        correlationAnalysisJob?.cancel()
-        correlationAnalysisJob = serviceScope.launch {
-            delay(CORRELATION_ANALYSIS_INTERVAL_MS)
-
-            while (isActive && isScanning.value) {
-                try {
-                    val sinceTimestamp = System.currentTimeMillis() - 10 * 60 * 1000L
-                    val recentDetections = if (useEphemeralStorage) {
-                        ephemeralRepository.getRecentDetections(sinceTimestamp).first()
-                    } else {
-                        repository.getRecentDetections(sinceTimestamp).first()
-                    }
-
-                    // Sighting history alone can show a device following the user
-                    if (recentDetections.size >= 2 || crossDomainAnalyzer.hasSightingHistory) {
-                        Log.d(TAG, "Running cross-domain correlation analysis on ${recentDetections.size} detections")
-
-                        val result = crossDomainAnalyzer.analyzeCorrelations(
-                            recentDetections = recentDetections,
-                            timeWindowMs = 10 * 60 * 1000L
-                        )
-
-                        if (result.correlatedThreats.isNotEmpty()) {
-                            Log.i(TAG, "Correlation analysis found ${result.correlatedThreats.size} correlated threats")
-
-                            result.mostCriticalCorrelation?.let { critical ->
-                                // Stable ids: alert once per persisting correlation, not every pass
-                                if (critical.combinedThreatLevel == ThreatLevel.CRITICAL &&
-                                    crossDomainAnalyzer.shouldAlertForCorrelation(critical.id)) {
-                                    alertUserOfCorrelation(critical)
-                                }
-                            }
-
-                            broadcastCorrelationResults(result)
-                        } else {
-                            Log.d(TAG, "No cross-domain correlations detected")
-                            // Tell clients too, so previously shown correlations clear
-                            broadcastCorrelatedThreats()
-                        }
-                    }
-
-                    crossDomainAnalyzer.cleanup()
-
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error in correlation analysis: ${e.message}", e)
-                }
-
-                delay(CORRELATION_ANALYSIS_INTERVAL_MS)
-            }
-        }
-        Log.d(TAG, "Correlation analysis job started (interval: ${CORRELATION_ANALYSIS_INTERVAL_MS}ms)")
-    }
-
-    private fun stopCorrelationAnalysisJob() {
-        correlationAnalysisJob?.cancel()
-        correlationAnalysisJob = null
-        Log.d(TAG, "Correlation analysis job stopped")
-    }
-
-    /**
-     * Perform a health check on all detectors and attempt to restart any that are stalled.
-     */
-    private fun performHealthCheck() {
-        val now = System.currentTimeMillis()
-        // Read-only snapshot. Every write below goes through updateDetectorHealth() so that
-        // concurrent success/error callbacks and the restartCount increment done by
-        // attemptDetectorRestart() are not overwritten by a stale copy at the end.
-        val currentHealth = detectorHealth.value
-
-        for ((detectorName, status) in currentHealth) {
-            if (!status.isRunning) continue
-            // BLE "success" means an advertisement was received; a quiet area legitimately has
-            // none for minutes. BLE is judged on its scan heartbeat below instead.
-            if (detectorName == DetectorHealthStatus.DETECTOR_BLE) continue
-
-            val lastSuccess = status.lastSuccessfulScan
-            if (lastSuccess != null && (now - lastSuccess) > DETECTOR_STALE_THRESHOLD_MS) {
-                Log.w(TAG, "Detector $detectorName appears stalled (no scan in ${(now - lastSuccess) / 1000}s)")
-                restartStalledDetector(detectorName)
-            }
-        }
-
-        // BLE: stalled when the scan loop stops starting scans while BLE is enabled. Scan
-        // failures are reported through onScanFailed -> handleDetectorError.
-        val bleEnabled = isScanning.value && currentSettings.value.enableBle &&
-            bluetoothAdapter?.isEnabled == true && hasBluetoothPermissions()
-        if (bleEnabled && DetectorRestartPolicy.isBleHeartbeatStale(lastBleScanStartTime, now, maxBleCycleMs())) {
-            Log.w(TAG, "BLE scan heartbeat missing for ${(now - lastBleScanStartTime) / 1000}s")
-            restartStalledDetector(DetectorHealthStatus.DETECTOR_BLE)
-        }
-
-        broadcastDetectorHealth()
-
-        // === CRITICAL JOB WATCHDOG ===
-        checkAndRestartCriticalJobs()
-    }
-
-    /** Longest expected BLE scan cycle (scan + cooldown) with the largest battery multipliers. */
-    private fun maxBleCycleMs(): Long {
-        val cfg = currentSettings.value
-        val duration = maxOf(cfg.bleScanDuration, scannerModeHelper.getRecommendedBleScanDuration())
-        return ((duration + cfg.bleCooldown) * 2.5).toLong()
-    }
-
-    private fun restartStalledDetector(detectorName: String) {
-        updateDetectorHealth(detectorName) {
-            it.copy(isHealthy = false, consecutiveFailures = it.consecutiveFailures + 1)
-        }
-        val status = detectorHealth.value[detectorName] ?: return
-        if (DetectorRestartPolicy.canRestart(status)) {
-            attemptDetectorRestart(detectorName)
-        } else {
-            reportRestartBudgetExhaustedOnce(detectorName)
-        }
-    }
-
-    /** Log (and add to the error log) that a detector is out of restarts - once per exhaustion. */
-    private fun reportRestartBudgetExhaustedOnce(detectorName: String) {
-        var report = false
-        updateDetectorHealth(detectorName) { current ->
-            report = DetectorRestartPolicy.shouldReportExhaustion(current)
-            if (report) current.copy(restartBudgetExhaustedReported = true) else current
-        }
-        if (report) {
-            logError(
-                detectorName, -1,
-                "Detector failed after ${DetectorRestartPolicy.MAX_RESTART_ATTEMPTS} restart attempts; " +
-                    "not restarting again until it recovers",
-                recoverable = false
-            )
-        }
-    }
-
-    private fun checkAndRestartCriticalJobs() {
-        if (isScanning.value && (scanJob == null || scanJob?.isActive != true)) {
-            Log.w(TAG, "WATCHDOG: Main scan job stopped unexpectedly, restarting...")
-            restartScanningLoopIfNeeded()
-        }
-
-        // Only while scanning with cellular enabled - otherwise this resurrected cellular
-        // monitoring that the user had switched off.
-        if (cellularMonitor != null && isScanning.value && currentSettings.value.enableCellular) {
-            if (cellularAnomalyJob == null || cellularAnomalyJob?.isActive != true) {
-                Log.w(TAG, "WATCHDOG: Cellular anomaly job stopped, restarting...")
-                restartCellularMonitoringJobs()
-            }
-        }
-
-        if (broadcastSettingsJob == null || broadcastSettingsJob?.isActive != true) {
-            Log.w(TAG, "WATCHDOG: Broadcast settings job stopped, restarting...")
-            restartSettingsCollectionJobs()
-        }
-
-        if (ipcRefreshJob == null || ipcRefreshJob?.isActive != true) {
-            Log.w(TAG, "WATCHDOG: IPC refresh job stopped, restarting...")
-            startIpcRefreshJob()
-        }
-
-        if (throttleCleanupJob == null || throttleCleanupJob?.isActive != true) {
-            Log.w(TAG, "WATCHDOG: Throttle cleanup job stopped, restarting...")
-            startThrottleCleanup()
-        }
-    }
-
-    private fun restartCellularMonitoringJobs() {
-        cellularAnomalyJob?.cancel()
-        cellularStatusJob?.cancel()
-        cellularHistoryJob?.cancel()
-        cellularEventsJob?.cancel()
-
-        try {
-            startCellularMonitoring()
-            Log.i(TAG, "Cellular monitoring jobs restarted")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to restart cellular monitoring jobs", e)
-        }
-    }
-
-    private fun restartSettingsCollectionJobs() {
-        try {
-            // Same collectors startScanning() installs. isRestart: the first emission is
-            // diffed against what is already applied instead of re-running start-up effects.
-            startSettingsCollectors(isRestart = isScanning.value)
-
-            Log.i(TAG, "Settings collection jobs restarted")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to restart settings collection jobs", e)
-        }
-    }
-
-    private fun restartScanningLoopIfNeeded() {
-        if (!isScanning.value) {
-            Log.d(TAG, "Scanning is stopped, not restarting loop")
-            return
-        }
-
-        Log.i(TAG, "Restarting scanning loop via full restart...")
-
-        // Full stop first: startScanning() relaunches every subsystem collector, so anything
-        // left running here would be duplicated (and its Job reference leaked).
-        stopScanning()
-        serviceScope.launch {
-            delay(1000)
-            // Honour a user stop that arrived during the delay: a user stop clears the
-            // enabled flag, so only restart while the service is still meant to run.
-            if (BootReceiver.isServiceEnabled(this@ScanningService)) {
-                startScanning()
-            } else {
-                Log.d(TAG, "Service disabled during loop restart delay - not restarting")
-                scanStatus.value = ScanStatus.Idle
-            }
-        }
-    }
-
-    /**
-     * Start or stop cellular monitoring when the enableCellular scan setting flips while scanning.
-     */
-    private fun applyCellularEnabledChange(wasEnabled: Boolean, isEnabled: Boolean) {
-        if (wasEnabled == isEnabled || !isScanning.value) return
-        if (isEnabled) {
-            startCellularMonitoring()
-            startShannonDiagMonitoring()
-        } else {
-            stopCellularMonitoring()
-            stopShannonDiagMonitoring()
-            cellularStatus.value = SubsystemStatus.Idle
-            broadcastSubsystemStatus()
-        }
-    }
-
-    /** Single entry point for every location fix the service receives. */
-    private fun onLocationUpdated(location: Location) {
-        currentLocation = location
-        // Learned-signature detections carry the location like every other detection
-        learnedSignatureHandler.updateLocation(location.latitude, location.longitude)
-        locationStatus.value = SubsystemStatus.Active
-        try {
-            // Geofence nuke trigger: this is the only place the app receives location updates
-            geofenceWatcher.checkLocation(location)
-        } catch (e: Exception) {
-            Log.e(TAG, "Geofence check failed", e)
-        }
-    }
-
-    private fun handleDetectorError(detectorName: String, error: String, recoverable: Boolean) {
-        Log.e(TAG, "Detector error [$detectorName]: $error (recoverable=$recoverable)")
-
-        updateDetectorHealth(detectorName) { current ->
-            val newFailures = current.consecutiveFailures + 1
-            current.copy(
-                consecutiveFailures = newFailures,
-                lastError = error,
-                lastErrorTime = System.currentTimeMillis(),
-                isHealthy = newFailures < MAX_CONSECUTIVE_FAILURES
-            )
-        }
-
-        logError(detectorName, -1, error, recoverable)
-
-        val currentStatus = detectorHealth.value[detectorName]
-        if (recoverable && currentStatus != null &&
-            currentStatus.consecutiveFailures < MAX_CONSECUTIVE_FAILURES) {
-            if (DetectorRestartPolicy.canRestart(currentStatus)) {
-                val delayMs = DetectorRestartPolicy.errorBackoffMs(currentStatus.consecutiveFailures)
-                serviceScope.launch {
-                    delay(delayMs)
-                    // attemptDetectorRestart() re-checks scanning, the user's enable flags,
-                    // consent and build flags: they may have changed during the backoff.
-                    attemptDetectorRestart(detectorName)
-                }
-            } else {
-                reportRestartBudgetExhaustedOnce(detectorName)
-            }
-        }
-
-        broadcastDetectorHealth()
-    }
-
-    private fun handleDetectorSuccess(detectorName: String) {
-        val now = System.currentTimeMillis()
-        updateDetectorHealth(detectorName) { current -> DetectorRestartPolicy.onSuccess(current, now) }
-        broadcastDetectorHealth()
-    }
-
-    private fun updateDetectorHealth(detectorName: String, transform: (DetectorHealthStatus) -> DetectorHealthStatus) {
-        // Atomic read-modify-write (callbacks arrive from several detector threads)
-        detectorHealth.update { current ->
-            val existing = current[detectorName] ?: DetectorHealthStatus(name = detectorName)
-            current + (detectorName to transform(existing))
-        }
-    }
-
-    private fun initializeDetectorHealth() {
-        val initialHealth = mapOf(
-            DetectorHealthStatus.DETECTOR_BLE to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_BLE),
-            DetectorHealthStatus.DETECTOR_WIFI to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_WIFI),
-            DetectorHealthStatus.DETECTOR_ULTRASONIC to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_ULTRASONIC),
-            DetectorHealthStatus.DETECTOR_ROGUE_WIFI to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_ROGUE_WIFI),
-            DetectorHealthStatus.DETECTOR_RF_SIGNAL to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_RF_SIGNAL),
-            DetectorHealthStatus.DETECTOR_CELLULAR to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_CELLULAR),
-            DetectorHealthStatus.DETECTOR_GNSS to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_GNSS),
-            DetectorHealthStatus.DETECTOR_SATELLITE to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_SATELLITE)
-        )
-        detectorHealth.value = initialHealth
-        broadcastDetectorHealth()
-    }
-
-    /**
-     * Whether [detectorName] is currently meant to run: scanning is on and the same user
-     * settings, consent and build flags that gate its normal start (startScanning() and the
-     * settings collectors) allow it.
-     */
-    private fun isDetectorEnabled(detectorName: String): Boolean {
-        if (!isScanning.value) return false
-        return when (detectorName) {
-            DetectorHealthStatus.DETECTOR_ULTRASONIC ->
-                com.flockyou.config.OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED &&
-                    currentPrivacySettings.ultrasonicDetectionEnabled &&
-                    currentPrivacySettings.ultrasonicConsentAcknowledged
-            DetectorHealthStatus.DETECTOR_RF_SIGNAL -> currentDetectionSettings.enableRfDetection
-            DetectorHealthStatus.DETECTOR_GNSS -> currentDetectionSettings.enableGnssDetection
-            DetectorHealthStatus.DETECTOR_CELLULAR -> currentSettings.value.enableCellular
-            DetectorHealthStatus.DETECTOR_BLE -> currentSettings.value.enableBle
-            DetectorHealthStatus.DETECTOR_WIFI -> currentSettings.value.enableWifi
-            // Started unconditionally while scanning
-            DetectorHealthStatus.DETECTOR_ROGUE_WIFI, DetectorHealthStatus.DETECTOR_SATELLITE -> true
-            else -> false
-        }
-    }
+    // Health-check, watchdog and periodic jobs: ScanningServiceHealth.kt
 
     /**
      * Restart one detector through the same start/stop functions SubsystemManager uses, so
@@ -2320,7 +1401,7 @@ class ScanningService : Service() {
      * A detector that is no longer enabled is not restarted.
      */
     @Synchronized
-    private fun attemptDetectorRestart(detectorName: String) {
+    internal fun attemptDetectorRestart(detectorName: String) {
         if (!isDetectorEnabled(detectorName)) {
             Log.d(TAG, "Not restarting $detectorName: scanning stopped or detector disabled")
             return
@@ -2390,44 +1471,5 @@ class ScanningService : Service() {
 
     // ==================== Utility ====================
 
-    /**
-     * Format raw BLE data from ScanRecord for display in advanced mode.
-     */
-    private fun formatRawBleData(
-        scanRecord: android.bluetooth.le.ScanRecord?,
-        manufacturerData: Map<Int, String>
-    ): String? {
-        if (scanRecord == null && manufacturerData.isEmpty()) return null
-
-        val hexParts = mutableListOf<String>()
-
-        manufacturerData.forEach { (id, data) ->
-            hexParts.add("%04X".format(id) + data)
-        }
-
-        scanRecord?.serviceData?.forEach { (uuid, data) ->
-            val uuidShort = uuid.uuid.toString().substring(4, 8).uppercase()
-            val dataHex = data.joinToString("") { "%02X".format(it) }
-            hexParts.add("SD:$uuidShort:$dataHex")
-        }
-
-        if (hexParts.isEmpty()) {
-            scanRecord?.bytes?.let { bytes ->
-                return bytes.joinToString("") { "%02X".format(it) }
-            }
-        }
-
-        return if (hexParts.isNotEmpty()) hexParts.joinToString("|") else null
-    }
-
-    /**
-     * Format raw BLE data from pre-extracted manufacturer data map.
-     */
-    private fun formatRawBleDataFromMap(manufacturerData: Map<Int, String>): String? {
-        if (manufacturerData.isEmpty()) return null
-
-        return manufacturerData.entries.joinToString("|") { (id, data) ->
-            "%04X".format(id) + data
-        }
-    }
+    // formatRawBleData(): ScanningServiceScanResults.kt
 }
