@@ -131,12 +131,14 @@ internal object SurfaceViews {
         null
     }
 
+    // Level is text: use the threat scale's text colours (AA on the widget surface), not the
+    // accent colours meant for graphics.
     private fun toneColor(tone: SurfaceTone): Int = when (tone) {
-        SurfaceTone.CRITICAL -> R.color.threat_critical
-        SurfaceTone.HIGH -> R.color.threat_high
-        SurfaceTone.MEDIUM -> R.color.threat_medium
-        SurfaceTone.LOW -> R.color.threat_low
-        SurfaceTone.INFO -> R.color.threat_info
+        SurfaceTone.CRITICAL -> R.color.threat_critical_text
+        SurfaceTone.HIGH -> R.color.threat_high_text
+        SurfaceTone.MEDIUM -> R.color.threat_medium_text
+        SurfaceTone.LOW -> R.color.threat_low_text
+        SurfaceTone.INFO -> R.color.threat_info_text
         SurfaceTone.CLEAR -> R.color.status_active
         SurfaceTone.NEUTRAL -> R.color.md_theme_dark_onSurface
     }
