@@ -107,6 +107,7 @@ class WifiDetectionHandler @Inject constructor(
     companion object {
         private const val TAG = "WifiDetectionHandler"
         private const val MAX_HANDLED_ANOMALY_IDS = 2_000
+        private const val MAX_PENDING_ENRICHED_RESULTS = 500
 
         // ==================== CENTRALIZED CONSTANTS (see DetectionConstants) ====================
         // Thresholds and timing constants are defined in DetectionConstants.Common.
@@ -203,14 +204,32 @@ class WifiDetectionHandler @Inject constructor(
     private val lastDetectionTime = ConcurrentHashMap<String, Long>()
 
     /**
-     * Enriched data from the most recent processData() call, keyed by detection ID.
-     * Callers should retrieve and consume this data after calling processData()
-     * to store it in [com.flockyou.ai.EnrichedDataCache] for LLM analysis.
+     * Enriched data produced by processData(), keyed by detection ID, waiting to be stored in
+     * [com.flockyou.ai.EnrichedDataCache] for LLM analysis.
      *
-     * This map is cleared at the start of each processData() call.
+     * Reading [lastEnrichedResults] takes (removes) the entries it returns. The map used to be
+     * cleared at the start of every processData() call, but scans are processed in
+     * overlapping coroutines, so one scan could wipe another's results before its caller read
+     * them. Entries are keyed by unique detection IDs, so whichever caller takes an entry
+     * stores it under the right detection.
      */
     private val _lastEnrichedResults = ConcurrentHashMap<String, EnrichedDetectorData.WifiSsidMatch>()
-    val lastEnrichedResults: Map<String, EnrichedDetectorData.WifiSsidMatch> get() = _lastEnrichedResults
+    val lastEnrichedResults: Map<String, EnrichedDetectorData.WifiSsidMatch>
+        get() {
+            val taken = HashMap<String, EnrichedDetectorData.WifiSsidMatch>()
+            for (key in _lastEnrichedResults.keys.toList()) {
+                _lastEnrichedResults.remove(key)?.let { taken[key] = it }
+            }
+            return taken
+        }
+
+    /**
+     * User-learned signatures (watch list). WiFi networks the user marked suspicious are
+     * matched here, on every scan result, so a learned network alerts again. Field-injected
+     * (and nullable) so code that builds this handler by hand keeps working.
+     */
+    @set:Inject
+    var learnedSignatureHandler: LearnedSignatureHandler? = null
 
     // Underlying monitor for advanced detection (evil twins, deauth, following networks)
     private var rogueWifiMonitor: RogueWifiMonitor? = null
@@ -351,13 +370,23 @@ class WifiDetectionHandler @Inject constructor(
         val detections = mutableListOf<Detection>()
         val totalApCount = data.size
 
-        // Clear enriched results from the previous scan cycle
-        _lastEnrichedResults.clear()
+        // Results nobody collected (e.g. a caller that never reads them) must not pile up
+        if (_lastEnrichedResults.size > MAX_PENDING_ENRICHED_RESULTS) _lastEnrichedResults.clear()
+        val learned = learnedSignatureHandler?.takeIf { it.hasSignatures() }
 
         // Process each scan result through pattern matching with error handling
         for (result in data) {
             try {
                 val context = scanResultToContext(result) ?: continue
+
+                // Learned (user watch-listed) networks
+                learned?.processWifiNetwork(
+                    LearnedSignatureContext.Wifi(
+                        bssid = context.bssid,
+                        ssid = context.ssid.ifEmpty { null },
+                        rssi = context.rssi
+                    )
+                )?.let { detections.add(it) }
 
                 // Process through pattern matching, passing scan environment size
                 val detection = handlePatternMatching(context, totalApCount)

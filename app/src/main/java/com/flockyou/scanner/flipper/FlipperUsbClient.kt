@@ -36,6 +36,11 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
         private const val FAP_LAUNCH_COMMAND = "loader open $FAP_PATH\r\n"
         private const val FAP_LAUNCH_DELAY_MS = 3000L
         private const val FAP_RECONNECT_DELAY_MS = 500L
+        // After a FAP launch the device re-enumerates; wait for the second CDC interface
+        private const val FAP_REENUMERATE_ATTEMPTS = 3
+        private const val FAP_REENUMERATE_DELAY_MS = 1_500L
+        /** Port of the Flock protocol: the second CDC interface (port 0 is the Flipper CLI). */
+        private const val FLOCK_PORT_INDEX = 1
     }
 
     private val usbManager: UsbManager? = context.getSystemService(Context.USB_SERVICE) as? UsbManager
@@ -45,7 +50,8 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
     private var ioManager: SerialInputOutputManager? = null
 
     // FAP launch tracking
-    private var isLaunchingFap = false
+    @Volatile private var isLaunchingFap = false
+    @Volatile private var fapReenumerateAttempts = 0
     private var pendingDevice: UsbDevice? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -59,6 +65,9 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
 
     // Dynamic receive buffer with max size limit to handle large messages
     private val maxBufferSize = 65536 // 64KB max
+    // Guarded by receiveLock. (It used to lock on receiveBuffer itself, which is reassigned
+    // when the buffer grows, so two threads could hold "the" lock on different arrays.)
+    private val receiveLock = Any()
     private var receiveBuffer = ByteArray(4096)
     private var receiveBufferPosition = 0
 
@@ -259,14 +268,33 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
                     return@launch
                 }
 
-                // Select the correct port:
-                // - In dual CDC mode (FAP running): use port 1 (Flock protocol)
-                // - After FAP launch reconnect: should now have 2 ports
-                val portIndex = if (portCount > 1) 1 else 0
+                // The Flock protocol runs on the second CDC interface. With only one
+                // interface (after a FAP launch the device may not have re-enumerated yet, or
+                // the FAP did not start) port 0 is the Flipper CLI: frames sent there would go
+                // to the Flipper shell. Re-enumerate a few times, then fail clearly.
+                if (portCount <= FLOCK_PORT_INDEX) {
+                    closeUsbConnectionQuietly(connection)
+                    if (fapReenumerateAttempts < FAP_REENUMERATE_ATTEMPTS) {
+                        fapReenumerateAttempts++
+                        Log.w(TAG, "Only $portCount CDC port(s) after FAP launch, re-enumerating " +
+                            "(attempt $fapReenumerateAttempts/$FAP_REENUMERATE_ATTEMPTS)")
+                        delay(FAP_REENUMERATE_DELAY_MS)
+                        connect(findFlipperDevices().firstOrNull() ?: device)
+                        return@launch
+                    }
+                    Log.e(TAG, "Flock Bridge FAP did not start: the Flipper still exposes only the CLI port. " +
+                        "Check that $FAP_PATH exists on the Flipper.")
+                    isLaunchingFap = false
+                    fapReenumerateAttempts = 0
+                    _connectionState.value = FlipperConnectionState.ERROR
+                    return@launch
+                }
+                val portIndex = FLOCK_PORT_INDEX
                 Log.i(TAG, "Using port $portIndex")
 
-                // Reset FAP launch flag
+                // Reset FAP launch state
                 isLaunchingFap = false
+                fapReenumerateAttempts = 0
 
                 val port = driver.ports[portIndex]
                 port.open(connection)
@@ -355,9 +383,12 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
             // Small delay before reconnecting
             delay(FAP_RECONNECT_DELAY_MS)
 
-            // Reconnect - FAP should now be running with dual CDC mode
+            // Reconnect - FAP should now be running with dual CDC mode. The device
+            // re-enumerates when the FAP switches to dual CDC, so look it up again: the old
+            // UsbDevice still describes the single-interface configuration.
             Log.i(TAG, "Reconnecting to device to connect to FAP on port 1...")
-            connect(device)
+            fapReenumerateAttempts = 0
+            connect(findFlipperDevices().firstOrNull() ?: device)
 
         } catch (e: Exception) {
             Log.e(TAG, "Error launching FAP via CLI", e)
@@ -400,7 +431,7 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
 
     private fun handleReceivedData(data: ByteArray) {
         Log.d(TAG, "Received ${data.size} bytes: ${data.take(8).joinToString(" ") { "%02X".format(it) }}")
-        synchronized(receiveBuffer) {
+        synchronized(receiveLock) {
             // Check if we need to grow the buffer
             val requiredSize = receiveBufferPosition + data.size
             if (requiredSize > receiveBuffer.size) {
@@ -507,8 +538,9 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
         try { usbConnection?.close() } catch (_: Exception) {}
         usbConnection = null
 
-        receiveBufferPosition = 0
+        synchronized(receiveLock) { receiveBufferPosition = 0 }
         isLaunchingFap = false
+        fapReenumerateAttempts = 0
         pendingDevice = null
         _connectionState.value = FlipperConnectionState.DISCONNECTED
     }

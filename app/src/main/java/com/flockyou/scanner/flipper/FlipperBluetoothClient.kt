@@ -138,6 +138,14 @@ class FlipperBluetoothClient(private val context: Context) {
 
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            // A callback from a GATT we already let go of (FAP-launch reconnect, retry) must
+            // not touch the current connection: its cleanup() used to wipe the address and
+            // attempt counters the pending reconnect needs.
+            if (isStaleGatt(gatt)) {
+                Log.d(TAG, "Ignoring connection state $newState from a previous GATT")
+                if (newState == BluetoothProfile.STATE_DISCONNECTED) gatt.close()
+                return
+            }
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     Log.i(TAG, "Connected to Flipper GATT server")
@@ -155,6 +163,7 @@ class FlipperBluetoothClient(private val context: Context) {
         }
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            if (isStaleGatt(gatt)) return
             Log.i(TAG, "MTU changed to $mtu (status: $status)")
             if (status == BluetoothGatt.GATT_SUCCESS && mtu > ATT_WRITE_OVERHEAD) {
                 negotiatedMtu = mtu
@@ -170,6 +179,7 @@ class FlipperBluetoothClient(private val context: Context) {
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (isStaleGatt(gatt)) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 Log.i(TAG, "Services discovered")
                 setupCharacteristics(gatt)
@@ -225,6 +235,7 @@ class FlipperBluetoothClient(private val context: Context) {
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            if (isStaleGatt(gatt)) return
             if (descriptor.uuid == CCCD_UUID) {
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     Log.i(TAG, "Notifications enabled successfully - connection ready")
@@ -241,6 +252,26 @@ class FlipperBluetoothClient(private val context: Context) {
     }
 
     fun isBluetoothAvailable(): Boolean = bluetoothAdapter?.isEnabled == true
+
+    /** True when [g] is not the GATT this client currently uses. */
+    private fun isStaleGatt(g: BluetoothGatt): Boolean = g !== gatt
+
+    /**
+     * Let go of [old] for a reconnect without the full cleanup(): the FAP-launch address,
+     * the launching flag and the attempt counter are kept. Once detached, callbacks from
+     * [old] are ignored (see [isStaleGatt]), and the next connection discovers services again.
+     */
+    private fun detachGatt(old: BluetoothGatt) {
+        if (gatt === old) {
+            gatt = null
+            txCharacteristic = null
+            rxCharacteristic = null
+        }
+        servicesDiscoveryStarted = false
+        negotiatedMtu = DEFAULT_ATT_MTU
+        try { old.disconnect() } catch (e: Exception) { Log.w(TAG, "GATT disconnect failed: ${e.message}") }
+        try { old.close() } catch (e: Exception) { Log.w(TAG, "GATT close failed: ${e.message}") }
+    }
 
     suspend fun connect(deviceAddress: String): Boolean {
         if (!isBluetoothAvailable()) {
@@ -420,10 +451,19 @@ class FlipperBluetoothClient(private val context: Context) {
                 Log.w(TAG, "Still found CLI service after FAP launch (attempt $fapLaunchAttempts), waiting ${delayMs}ms and retrying...")
                 _connectionState.value = FlipperConnectionState.LAUNCHING_FAP
 
+                // Snapshot the address before letting go of this GATT, then close it so its
+                // disconnect callback cannot run cleanup() and wipe the address / counters.
+                val address = pendingDeviceAddress
+                detachGatt(gatt)
                 scope.launch {
-                    gatt.disconnect()
                     delay(delayMs)
-                    pendingDeviceAddress?.let { connect(it) }
+                    if (address != null) {
+                        connect(address)
+                    } else {
+                        _lastError.value = "Lost device address"
+                        _connectionState.value = FlipperConnectionState.ERROR
+                        isLaunchingFap = false
+                    }
                 }
                 return
             }
@@ -480,10 +520,10 @@ class FlipperBluetoothClient(private val context: Context) {
                     return@launch
                 }
 
-                // Disconnect immediately so Flipper can restart BLE stack
+                // Disconnect immediately so Flipper can restart BLE stack. Detach (not
+                // cleanup) so the reconnect keeps the address and the launch state.
                 Log.i(TAG, "Disconnecting to allow Flipper to restart BLE stack...")
-                gatt.disconnect()
-                gatt.close()
+                detachGatt(gatt)
 
                 if (deviceAddress == null) {
                     _lastError.value = "Lost device address"
@@ -772,7 +812,7 @@ class FlipperBluetoothClient(private val context: Context) {
         scanCallback = object : android.bluetooth.le.ScanCallback() {
             override fun onScanResult(callbackType: Int, result: android.bluetooth.le.ScanResult) {
                 val device = result.device
-                val name = device.name
+                val name = scanResultName(result)
                 val hasNus = hasNusService(result)
                 val hasCli = hasFlipperCliService(result)
 
@@ -841,6 +881,26 @@ class FlipperBluetoothClient(private val context: Context) {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start BLE scan", e)
             _isScanning.value = false
+        }
+    }
+
+    /**
+     * The device name for a scan result. BluetoothDevice.getName() needs BLUETOOTH_CONNECT on
+     * API 31+; without it, fall back to the name in the advertisement, which needs no extra
+     * permission.
+     */
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun scanResultName(result: android.bluetooth.le.ScanResult): String? {
+        val advertised = result.scanRecord?.deviceName
+        val canConnect = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.BLUETOOTH_CONNECT
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!canConnect) return advertised
+        return try {
+            result.device.name ?: advertised
+        } catch (e: SecurityException) {
+            advertised
         }
     }
 

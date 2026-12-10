@@ -396,6 +396,7 @@ internal fun ScanningService.startRogueWifiMonitoring() {
                 // once, otherwise every emission re-sent the automation broadcast for all of
                 // them and re-ran the storage lookup.
                 if (!processedWifiAnomalyIds.add(anomaly.id)) continue
+                rogueWifiMonitor?.markAnomalyHandled(anomaly.id)
 
                 // Send broadcast for automation apps
                 sendWifiAnomalyBroadcast(anomaly)
@@ -452,7 +453,7 @@ internal fun ScanningService.startRogueWifiMonitoring() {
     rogueWifiLocationJob = serviceScope.launch {
         while (ScanningServiceState.isScanning.value) {
             currentLocation?.let { loc ->
-                rogueWifiMonitor?.updateLocation(loc.latitude, loc.longitude)
+                rogueWifiMonitor?.updateLocation(loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs())
             }
             delay(5000)
         }
@@ -543,6 +544,7 @@ internal fun ScanningService.startRfSignalAnalysis() {
             for (anomaly in anomalies) {
                 // Handle each anomaly once (the StateFlow re-emits the whole list)
                 if (!processedRfAnomalyIds.add(anomaly.id)) continue
+                rfSignalAnalyzer?.markAnomalyHandled(anomaly.id)
 
                 // Send broadcast for automation apps
                 sendRfAnomalyBroadcast(anomaly)
@@ -589,7 +591,7 @@ internal fun ScanningService.startRfSignalAnalysis() {
     rfLocationJob = serviceScope.launch {
         while (ScanningServiceState.isScanning.value) {
             currentLocation?.let { loc ->
-                rfSignalAnalyzer?.updateLocation(loc.latitude, loc.longitude)
+                rfSignalAnalyzer?.updateLocation(loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs())
             }
             delay(5000)
         }
