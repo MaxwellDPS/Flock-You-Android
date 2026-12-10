@@ -105,7 +105,7 @@ internal fun ScanningService.startCellularMonitoring() {
                 }
 
                 // Send broadcast for automation apps, once per anomaly
-                if (broadcastIds.add(anomaly.id)) {
+                if (anomalyAllowed(cellularDetectionHandler.mapAnomalyToPattern(anomaly.type)) && broadcastIds.add(anomaly.id)) {
                     sendCellularAnomalyBroadcast(anomaly)
                 }
 
@@ -255,8 +255,11 @@ internal fun ScanningService.startSatelliteMonitoring() {
         satelliteMonitor?.anomalies?.collect { anomaly ->
             Log.d(TAG, "Satellite anomaly detected: ${anomaly.type} - ${anomaly.severity}")
 
-            // Send broadcast for automation apps
-            sendSatelliteAnomalyBroadcast(anomaly)
+            // Send broadcast for automation apps (not for a switched-off pattern / protocol)
+            if (currentDetectionSettings.enableSatelliteDetection &&
+                anomalyAllowed(satelliteDetectionHandler.mapAnomalyTypeToPattern(anomaly.type))) {
+                sendSatelliteAnomalyBroadcast(anomaly)
+            }
 
             // Add to anomaly list
             val currentAnomalies = ScanningServiceState.satelliteAnomalies.value.toMutableList()
@@ -396,6 +399,7 @@ internal fun ScanningService.startRogueWifiMonitoring() {
                 // once, otherwise every emission re-sent the automation broadcast for all of
                 // them and re-ran the storage lookup.
                 if (!processedWifiAnomalyIds.add(anomaly.id)) continue
+                if (!anomalyAllowed(DetectionSettingsGate.wifiAnomalyPattern(anomaly.type.name))) continue
 
                 // Send broadcast for automation apps
                 sendWifiAnomalyBroadcast(anomaly)
@@ -510,7 +514,7 @@ internal fun ScanningService.startRfSignalAnalysis() {
 
             // Convert new drones to detections
             for (drone in drones) {
-                val detection = rfSignalAnalyzer?.droneToDetection(drone)
+                val detection = rfSignalAnalyzer?.droneToDetection(drone)?.takeIf { patternAllows(it) }
                 detection?.let { det ->
                     val existing = findStoredDetection(det.macAddress, null)
                     if (existing == null) {
@@ -543,6 +547,7 @@ internal fun ScanningService.startRfSignalAnalysis() {
             for (anomaly in anomalies) {
                 // Handle each anomaly once (the StateFlow re-emits the whole list)
                 if (!processedRfAnomalyIds.add(anomaly.id)) continue
+                if (!anomalyAllowed(DetectionSettingsGate.rfAnomalyPattern(anomaly.type.name))) continue
 
                 // Send broadcast for automation apps
                 sendRfAnomalyBroadcast(anomaly)
@@ -668,6 +673,7 @@ internal fun ScanningService.startUltrasonicDetection() {
             for (anomaly in anomalies) {
                 // Handle each anomaly once (the StateFlow re-emits the whole list)
                 if (!processedUltrasonicAnomalyIds.add(anomaly.id)) continue
+                if (!anomalyAllowed(DetectionSettingsGate.ultrasonicAnomalyPattern(anomaly.type.name))) continue
 
                 // Send broadcast for automation apps
                 sendUltrasonicAnomalyBroadcast(anomaly)
@@ -806,6 +812,7 @@ internal fun ScanningService.startGnssMonitoring() {
                 // Handle each anomaly once (the StateFlow re-emits the whole list); marking it
                 // here also keeps a failed insert from re-sending the broadcast every emission
                 if (!processedGnssAnomalyIds.add(anomaly.id)) continue
+                if (!anomalyAllowed(DetectionSettingsGate.gnssAnomalyPattern(anomaly.type.name))) continue
 
                 // Send broadcast for automation apps
                 sendGnssAnomalyBroadcast(anomaly)
@@ -1000,7 +1007,7 @@ internal fun ScanningService.startShannonDiagMonitoring() {
                 if (!processedShannonAnomalyIds.add(anomaly.id)) continue
 
                 // Send broadcast for automation apps
-                broadcastShannonAnomaly(anomaly)
+                if (anomalyAllowed(DetectionSettingsGate.shannonAnomalyPattern(anomaly.type.name))) broadcastShannonAnomaly(anomaly)
 
                 // Convert to detection via handler
                 val detection = cellularDetectionHandler.convertShannonAnomalyToDetection(

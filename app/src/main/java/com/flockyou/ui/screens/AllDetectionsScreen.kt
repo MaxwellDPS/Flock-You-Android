@@ -82,9 +82,6 @@ fun AllDetectionsScreen(
                         1 -> IconButton(onClick = { showAddRuleSheet = true }) {
                             Icon(Icons.Default.Add, contentDescription = "Add Custom Rule")
                         }
-                        2 -> IconButton(onClick = { showAddHeuristicSheet = true }) {
-                            Icon(Icons.Default.Add, contentDescription = "Add Heuristic Rule")
-                        }
                     }
                 }
             )
@@ -179,15 +176,8 @@ fun AllDetectionsScreen(
                     onDeleteRule = viewModel::deleteCustomRule,
                     onAddRule = { showAddRuleSheet = true }
                 )
-                2 -> HeuristicRulesTab(
-                    heuristicRules = settings.heuristicRules,
-                    searchQuery = searchQuery,
-                    selectedScannerType = selectedScannerType,
-                    onToggleRule = viewModel::toggleHeuristicRule,
-                    onEditRule = { editingHeuristicRule = it },
-                    onDeleteRule = viewModel::deleteHeuristicRule,
-                    onAddRule = { showAddHeuristicSheet = true }
-                )
+                // Heuristic rules are not evaluated by the scanner (settings fix, finding 17)
+                2 -> com.flockyou.ui.components.settings.HeuristicRulesUnavailableNotice(settings.heuristicRules.size)
                 3 -> CategoriesTab(
                     settings = settings,
                     onToggleCategory = viewModel::toggleCategory
@@ -1612,7 +1602,7 @@ private fun AddEditRuleBottomSheet(
                         num in parts[0].toInt()..parts[1].toInt()
                     } else false
                 }
-                else -> Regex(pattern).containsMatchIn(testInput)
+                else -> com.flockyou.data.RuleRegexSafety.compile(pattern)?.let { com.flockyou.data.RuleRegexSafety.containsMatch(it, testInput) } ?: false
             }
         } catch (e: Exception) {
             false
@@ -1620,20 +1610,8 @@ private fun AddEditRuleBottomSheet(
     }
 
     // Validate pattern
-    fun validatePattern(): Boolean {
-        return try {
-            when (type) {
-                RuleType.MAC_PREFIX -> pattern.matches(Regex("^([0-9A-Fa-f]{2}:){0,2}[0-9A-Fa-f]{2}$"))
-                RuleType.CELLULAR_LAC_RANGE, RuleType.RF_FREQUENCY_RANGE, RuleType.ULTRASONIC_FREQUENCY -> {
-                    pattern.matches(Regex("^\\d+-\\d+$"))
-                }
-                RuleType.BLE_SERVICE_UUID -> pattern.matches(Regex("^[0-9a-fA-F-]+$"))
-                else -> { Regex(pattern); true }
-            }
-        } catch (e: Exception) {
-            false
-        }
-    }
+    // Same checks the scanning service applies (RuleRegexSafety: syntax, length, ReDoS)
+    fun validatePattern(): Boolean = com.flockyou.data.RuleRegexSafety.validateRule(type, pattern) == null
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         LazyColumn(

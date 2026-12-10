@@ -1536,6 +1536,8 @@ class ScanningService : Service() {
 
     @SuppressLint("MissingPermission")
     private suspend fun processBleScanResult(result: ScanResult) {
+        // BLE switched off: drop results at once (the radio scan ends with the current cycle)
+        if (!ScanningServiceState.currentSettings.value.enableBle) return
         val device = result.device
         val macAddress = device.address ?: return
         val deviceName = device.name
@@ -1598,6 +1600,9 @@ class ScanningService : Service() {
             trackSeenBleDevice(macAddress, deviceName, rssi, serviceUuids, manufacturerData, advertisingRate)
         }
 
+        // User custom rules (Detection rules screen): ServiceRuleHooks.kt
+        if (checkUserRulesBle(macAddress, deviceName, rssi, serviceUuids)) return
+
         // ==================== Learned Signature Detection ====================
         // Match whenever signatures exist; "learning mode" governs capturing, not matching.
         if (learnedSignatureHandler.hasSignatures()) {
@@ -1636,6 +1641,8 @@ class ScanningService : Service() {
     @SuppressLint("MissingPermission")
     private suspend fun processWifiScanResults() {
         if (!hasLocationPermissions()) return
+        // WiFi switched off: ignore a scan that was already in flight
+        if (!ScanningServiceState.currentSettings.value.enableWifi) return
 
         val results = wifiManager.scanResults
         Log.d(TAG, "Processing ${results.size} WiFi scan results")
@@ -1672,6 +1679,8 @@ class ScanningService : Service() {
                 for (detection in detections) {
                     handleDetection(detection)
                 }
+                // User custom rules on networks no built-in signature matched (ServiceRuleHooks.kt)
+                checkUserRulesWifi(results, detections.mapNotNull { it.macAddress }.toSet())
 
                 // Track unmatched networks if enabled
                 if (currentSettings.value.trackSeenDevices) {

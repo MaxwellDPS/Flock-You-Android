@@ -72,13 +72,28 @@ fun ProtectionPresetSelector(
     currentPreset: ProtectionPreset,
     onPresetSelected: (ProtectionPreset) -> Unit,
     showBottomSheet: Boolean = false,
-    onDismissBottomSheet: () -> Unit = {}
+    onDismissBottomSheet: () -> Unit = {},
+    /** The current configuration differs from what its preset would set (see PresetSelectionPolicy). */
+    isCustomized: Boolean = currentPreset == ProtectionPreset.CUSTOM
 ) {
+    // A preset replaces every pattern and threshold: ignore taps on the selected chip, never
+    // rewrite anything for "Custom", and ask before replacing a hand-tuned configuration.
+    var pendingPreset by remember { mutableStateOf<ProtectionPreset?>(null) }
+    val requestPreset: (ProtectionPreset) -> Unit = { tapped ->
+        when (PresetSelectionPolicy.decide(currentPreset, tapped, isCustomized)) {
+            PresetSelectionPolicy.Action.IGNORE -> Unit
+            // The repository's applyPreset(CUSTOM) only records the label
+            PresetSelectionPolicy.Action.MARK_CUSTOM_ONLY -> onPresetSelected(tapped)
+            PresetSelectionPolicy.Action.APPLY -> onPresetSelected(tapped)
+            PresetSelectionPolicy.Action.CONFIRM_THEN_APPLY -> pendingPreset = tapped
+        }
+    }
+
     Column(modifier = Modifier.fillMaxWidth()) {
         // Chip row for quick selection
         PresetChipRow(
             currentPreset = currentPreset,
-            onPresetClick = onPresetSelected
+            onPresetClick = requestPreset
         )
 
         // Bottom sheet for detailed selection
@@ -90,13 +105,36 @@ fun ProtectionPresetSelector(
                 PresetBottomSheetContent(
                     currentPreset = currentPreset,
                     onPresetSelected = { preset ->
-                        onPresetSelected(preset)
+                        requestPreset(preset)
                         onDismissBottomSheet()
                     },
                     onDismiss = onDismissBottomSheet
                 )
             }
         }
+    }
+
+    pendingPreset?.let { preset ->
+        AlertDialog(
+            onDismissRequest = { pendingPreset = null },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null) },
+            title = { Text("Replace your settings?") },
+            text = {
+                Text(
+                    "Switching to ${preset.displayName} replaces every detection pattern and " +
+                        "threshold you have changed. This cannot be undone."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingPreset = null
+                    onPresetSelected(preset)
+                }) { Text("Replace") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPreset = null }) { Text("Keep mine") }
+            }
+        )
     }
 }
 

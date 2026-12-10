@@ -89,6 +89,8 @@ internal suspend fun ScanningService.storedDetectionCount(): Int {
 }
 
 internal suspend fun ScanningService.handleDetection(detection: Detection) {
+    // Pattern toggles and built-in rule categories (DetectionSettingsGate)
+    if (!patternAllows(detection)) return
     // Decide the store once so a mid-call flip cannot send one detection down both paths
     val storeInMemory = useEphemeralStorage
 
@@ -505,7 +507,7 @@ internal fun ScanningService.sendDetectionBroadcast(detection: Detection) {
         }
 
         // Allow explicit receivers
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
@@ -524,7 +526,7 @@ internal fun ScanningService.sendCellularAnomalyBroadcast(anomaly: CellularMonit
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_DESCRIPTION, anomaly.description)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, anomaly.severity.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
@@ -546,7 +548,7 @@ internal fun ScanningService.broadcastShannonAnomaly(anomaly: com.flockyou.shann
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, anomaly.severity.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
         putExtra("confidence", anomaly.confidence)
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
@@ -565,7 +567,7 @@ internal fun ScanningService.sendSatelliteAnomalyBroadcast(anomaly: com.flockyou
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_DESCRIPTION, anomaly.description)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, anomaly.severity.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
@@ -586,7 +588,7 @@ internal fun ScanningService.sendWifiAnomalyBroadcast(anomaly: RogueWifiMonitor.
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_SSID, anomaly.ssid)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_MAC_ADDRESS, anomaly.bssid)
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
@@ -605,7 +607,7 @@ internal fun ScanningService.sendRfAnomalyBroadcast(anomaly: RfSignalAnalyzer.Rf
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_DESCRIPTION, anomaly.description)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, anomaly.severity.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
@@ -624,7 +626,7 @@ internal fun ScanningService.sendUltrasonicAnomalyBroadcast(anomaly: UltrasonicD
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_DESCRIPTION, anomaly.description)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, anomaly.severity.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
@@ -650,7 +652,7 @@ internal fun ScanningService.sendGnssAnomalyBroadcast(anomaly: com.flockyou.moni
             anomaly.latitude?.let { putExtra(com.flockyou.data.BroadcastSettings.EXTRA_LATITUDE, it) }
             anomaly.longitude?.let { putExtra(com.flockyou.data.BroadcastSettings.EXTRA_LONGITUDE, it) }
         }
-        setPackage(null)
+        setPackage(settings.targetPackageOrNull)
     }
 
     sendBroadcast(intent)
