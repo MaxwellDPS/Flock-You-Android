@@ -5,8 +5,6 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -382,8 +380,6 @@ enum class BuiltInRuleCategory(val displayName: String, val description: String)
 class RuleSettingsRepository @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
-    private val gson = Gson()
-
     private object Keys {
         val DISABLED_BUILTIN_RULES = stringPreferencesKey("disabled_builtin_rules")
         val CUSTOM_RULES = stringPreferencesKey("custom_rules")
@@ -414,26 +410,12 @@ class RuleSettingsRepository @Inject constructor(
     }
 
     val settings: Flow<RuleSettings> = context.ruleDataStore.data.map { prefs ->
-        val disabledRulesJson = prefs[Keys.DISABLED_BUILTIN_RULES] ?: "[]"
-        val customRulesJson = prefs[Keys.CUSTOM_RULES] ?: "[]"
-        val heuristicRulesJson = prefs[Keys.HEURISTIC_RULES] ?: "[]"
-
-        val disabledRules: Set<String> = try {
-            gson.fromJson(disabledRulesJson, object : TypeToken<Set<String>>() {}.type)
-        } catch (e: Exception) { emptySet() }
-
-        val customRules: List<CustomRule> = try {
-            gson.fromJson(customRulesJson, object : TypeToken<List<CustomRule>>() {}.type)
-        } catch (e: Exception) { emptyList() }
-
-        val heuristicRules: List<HeuristicRule> = try {
-            gson.fromJson(heuristicRulesJson, object : TypeToken<List<HeuristicRule>>() {}.type)
-        } catch (e: Exception) { emptyList() }
-
+        // Tolerant parsing: an entry with an unknown enum name (or any other damage) is
+        // dropped instead of crashing the screens or blanking the whole list.
         RuleSettings(
-            disabledBuiltinRules = disabledRules,
-            customRules = customRules,
-            heuristicRules = heuristicRules,
+            disabledBuiltinRules = RuleJsonCodec.parseStringSet(prefs[Keys.DISABLED_BUILTIN_RULES]),
+            customRules = RuleJsonCodec.parseCustomRules(prefs[Keys.CUSTOM_RULES]),
+            heuristicRules = RuleJsonCodec.parseHeuristicRules(prefs[Keys.HEURISTIC_RULES]),
             flockSafetyEnabled = prefs[Keys.FLOCK_SAFETY_ENABLED] ?: true,
             policeTechEnabled = prefs[Keys.POLICE_TECH_ENABLED] ?: true,
             acousticSensorsEnabled = prefs[Keys.ACOUSTIC_SENSORS_ENABLED] ?: true,
@@ -441,18 +423,30 @@ class RuleSettingsRepository @Inject constructor(
         )
     }
 
-    suspend fun toggleBuiltinRule(ruleId: String, enabled: Boolean) {
+    /**
+     * Edit a stored JSON list in place. If the stored value cannot be parsed it is left
+     * exactly as it is: writing back an "empty" list after a failed parse used to delete every
+     * stored rule on the next add/update/delete.
+     */
+    private suspend fun editList(
+        key: Preferences.Key<String>,
+        transform: (com.google.gson.JsonArray) -> com.google.gson.JsonArray
+    ) {
         context.ruleDataStore.edit { prefs ->
-            val current: Set<String> = try {
-                gson.fromJson(prefs[Keys.DISABLED_BUILTIN_RULES] ?: "[]", object : TypeToken<Set<String>>() {}.type)
-            } catch (e: Exception) { emptySet() }
-
-            val updated = if (enabled) {
-                current - ruleId
+            val updated = RuleJsonCodec.editArray(prefs[key], transform)
+            if (updated == null) {
+                android.util.Log.w("RuleSettingsRepository", "Stored ${key.name} is unreadable; not modified")
             } else {
-                current + ruleId
+                prefs[key] = updated
             }
-            prefs[Keys.DISABLED_BUILTIN_RULES] = gson.toJson(updated)
+        }
+    }
+
+    suspend fun toggleBuiltinRule(ruleId: String, enabled: Boolean) {
+        editList(Keys.DISABLED_BUILTIN_RULES) { array ->
+            val current = array.mapNotNull { e -> e.takeIf { it.isJsonPrimitive }?.asString }.toSet()
+            val updated = if (enabled) current - ruleId else current + ruleId
+            RuleJsonCodec.toJsonTree(updated).asJsonArray
         }
     }
 
@@ -469,91 +463,35 @@ class RuleSettingsRepository @Inject constructor(
 
     // Custom Rule CRUD operations
     suspend fun addCustomRule(rule: CustomRule) {
-        context.ruleDataStore.edit { prefs ->
-            val current: List<CustomRule> = try {
-                gson.fromJson(prefs[Keys.CUSTOM_RULES] ?: "[]", object : TypeToken<List<CustomRule>>() {}.type)
-            } catch (e: Exception) { emptyList() }
-
-            prefs[Keys.CUSTOM_RULES] = gson.toJson(current + rule)
-        }
+        editList(Keys.CUSTOM_RULES) { array -> array.apply { add(RuleJsonCodec.toJsonTree(rule)) } }
     }
 
     suspend fun updateCustomRule(rule: CustomRule) {
-        context.ruleDataStore.edit { prefs ->
-            val current: List<CustomRule> = try {
-                gson.fromJson(prefs[Keys.CUSTOM_RULES] ?: "[]", object : TypeToken<List<CustomRule>>() {}.type)
-            } catch (e: Exception) { emptyList() }
-
-            val updated = current.map { if (it.id == rule.id) rule else it }
-            prefs[Keys.CUSTOM_RULES] = gson.toJson(updated)
-        }
+        editList(Keys.CUSTOM_RULES) { array -> RuleJsonCodec.replaceById(array, rule.id, RuleJsonCodec.toJsonTree(rule)) }
     }
 
     suspend fun deleteCustomRule(ruleId: String) {
-        context.ruleDataStore.edit { prefs ->
-            val current: List<CustomRule> = try {
-                gson.fromJson(prefs[Keys.CUSTOM_RULES] ?: "[]", object : TypeToken<List<CustomRule>>() {}.type)
-            } catch (e: Exception) { emptyList() }
-
-            prefs[Keys.CUSTOM_RULES] = gson.toJson(current.filter { it.id != ruleId })
-        }
+        editList(Keys.CUSTOM_RULES) { array -> RuleJsonCodec.replaceById(array, ruleId, null) }
     }
 
     suspend fun toggleCustomRule(ruleId: String, enabled: Boolean) {
-        context.ruleDataStore.edit { prefs ->
-            val current: List<CustomRule> = try {
-                gson.fromJson(prefs[Keys.CUSTOM_RULES] ?: "[]", object : TypeToken<List<CustomRule>>() {}.type)
-            } catch (e: Exception) { emptyList() }
-
-            val updated = current.map {
-                if (it.id == ruleId) it.copy(enabled = enabled) else it
-            }
-            prefs[Keys.CUSTOM_RULES] = gson.toJson(updated)
-        }
+        editList(Keys.CUSTOM_RULES) { array -> RuleJsonCodec.setEnabledById(array, ruleId, enabled) }
     }
 
     // Heuristic Rule CRUD operations
     suspend fun addHeuristicRule(rule: HeuristicRule) {
-        context.ruleDataStore.edit { prefs ->
-            val current: List<HeuristicRule> = try {
-                gson.fromJson(prefs[Keys.HEURISTIC_RULES] ?: "[]", object : TypeToken<List<HeuristicRule>>() {}.type)
-            } catch (e: Exception) { emptyList() }
-
-            prefs[Keys.HEURISTIC_RULES] = gson.toJson(current + rule)
-        }
+        editList(Keys.HEURISTIC_RULES) { array -> array.apply { add(RuleJsonCodec.toJsonTree(rule)) } }
     }
 
     suspend fun updateHeuristicRule(rule: HeuristicRule) {
-        context.ruleDataStore.edit { prefs ->
-            val current: List<HeuristicRule> = try {
-                gson.fromJson(prefs[Keys.HEURISTIC_RULES] ?: "[]", object : TypeToken<List<HeuristicRule>>() {}.type)
-            } catch (e: Exception) { emptyList() }
-
-            val updated = current.map { if (it.id == rule.id) rule else it }
-            prefs[Keys.HEURISTIC_RULES] = gson.toJson(updated)
-        }
+        editList(Keys.HEURISTIC_RULES) { array -> RuleJsonCodec.replaceById(array, rule.id, RuleJsonCodec.toJsonTree(rule)) }
     }
 
     suspend fun deleteHeuristicRule(ruleId: String) {
-        context.ruleDataStore.edit { prefs ->
-            val current: List<HeuristicRule> = try {
-                gson.fromJson(prefs[Keys.HEURISTIC_RULES] ?: "[]", object : TypeToken<List<HeuristicRule>>() {}.type)
-            } catch (e: Exception) { emptyList() }
-
-            prefs[Keys.HEURISTIC_RULES] = gson.toJson(current.filter { it.id != ruleId })
-        }
+        editList(Keys.HEURISTIC_RULES) { array -> RuleJsonCodec.replaceById(array, ruleId, null) }
     }
 
     suspend fun toggleHeuristicRule(ruleId: String, enabled: Boolean) {
-        context.ruleDataStore.edit { prefs ->
-            val current: List<HeuristicRule> = try {
-                gson.fromJson(prefs[Keys.HEURISTIC_RULES] ?: "[]", object : TypeToken<List<HeuristicRule>>() {}.type)
-            } catch (e: Exception) { emptyList() }
-
-            val updated = current.map {
-                if (it.id == ruleId) it.copy(enabled = enabled) else it
-            }
-            prefs[Keys.HEURISTIC_RULES] = gson.toJson(updated)
-        }
+        editList(Keys.HEURISTIC_RULES) { array -> RuleJsonCodec.setEnabledById(array, ruleId, enabled) }
     }
 }

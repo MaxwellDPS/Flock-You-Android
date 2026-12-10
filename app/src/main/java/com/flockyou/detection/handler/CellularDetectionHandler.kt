@@ -1076,7 +1076,7 @@ class CellularDetectionHandler @Inject constructor(
      * Both map to DetectionMethod.CELL_TOWER_CHANGE, so using the method-based mapping
      * would incorrectly gate UNKNOWN_CELL_FAMILIAR_AREA behind the CELL_ID_CHANGE toggle.
      */
-    private fun mapAnomalyToPattern(type: CellularMonitor.AnomalyType): CellularPattern? {
+    internal fun mapAnomalyToPattern(type: CellularMonitor.AnomalyType): CellularPattern? {
         return when (type) {
             CellularMonitor.AnomalyType.ENCRYPTION_DOWNGRADE -> CellularPattern.ENCRYPTION_DOWNGRADE
             CellularMonitor.AnomalyType.SUSPICIOUS_NETWORK -> CellularPattern.SUSPICIOUS_NETWORK_ID

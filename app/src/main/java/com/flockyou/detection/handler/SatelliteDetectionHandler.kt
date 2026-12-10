@@ -723,7 +723,7 @@ class SatelliteDetectionHandler @Inject constructor(
     /**
      * Map anomaly type to SatellitePattern enum.
      */
-    private fun mapAnomalyTypeToPattern(type: SatelliteAnomalyType): SatellitePattern? {
+    internal fun mapAnomalyTypeToPattern(type: SatelliteAnomalyType): SatellitePattern? {
         return when (type) {
             // Satellite switchover (informational)
             SatelliteAnomalyType.SATELLITE_SWITCHOVER,

@@ -1,0 +1,204 @@
+package com.flockyou.service
+
+import com.flockyou.data.BlePattern
+import com.flockyou.data.CellularPattern
+import com.flockyou.data.DetectionSettings
+import com.flockyou.data.GnssPattern
+import com.flockyou.data.RfPattern
+import com.flockyou.data.RuleSettingsRepository
+import com.flockyou.data.SatellitePattern
+import com.flockyou.data.UltrasonicPattern
+import com.flockyou.data.WifiPattern
+import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionMethod
+import com.flockyou.data.model.DetectionProtocol
+import com.flockyou.data.model.DeviceType
+
+/**
+ * Applies the user's pattern toggles (Detection settings) and built-in category toggles
+ * (Detection rules) to detections and anomalies in the scanning service.
+ *
+ * Direction matters: this only ever suppresses something that maps to a pattern or category
+ * the user switched off. Anything that cannot be mapped passes, so an enabled pattern is never
+ * lost to a gap in these tables. Detections produced by the user's own custom rules always
+ * pass (the user asked for them explicitly).
+ *
+ * Cellular and satellite detections are already filtered by their handlers; their anomaly
+ * broadcasts use the handlers' own pattern mapping (see SubsystemManager).
+ */
+object DetectionSettingsGate {
+
+    /** Prefix put in matchedPatterns by detections from user custom rules. */
+    const val CUSTOM_RULE_MARKER = "[CUSTOM_RULE]"
+
+    /** True when [detection] may be stored, alerted and broadcast. */
+    fun allows(
+        detection: Detection,
+        settings: DetectionSettings,
+        rules: RuleSettingsRepository.RuleSettings? = null
+    ): Boolean {
+        if (detection.matchedPatterns?.contains(CUSTOM_RULE_MARKER) == true) return true
+        if (!isPatternEnabled(patternFor(detection), settings)) return false
+        if (rules != null && !categoryAllows(detection, rules)) return false
+        return true
+    }
+
+    /** The pattern toggle that controls [detection], or null when none does. */
+    fun patternFor(detection: Detection): Enum<*>? = when (detection.protocol) {
+        DetectionProtocol.BLUETOOTH_LE -> blePattern(detection.deviceType)
+        DetectionProtocol.WIFI -> wifiPattern(detection)
+        DetectionProtocol.GNSS -> gnssPatternForMethod(detection.detectionMethod)
+        DetectionProtocol.RF -> rfPatternForMethod(detection.detectionMethod)
+        DetectionProtocol.AUDIO -> ultrasonicPatternForMethod(detection.detectionMethod)
+        // Filtered by CellularDetectionHandler / SatelliteDetectionHandler
+        DetectionProtocol.CELLULAR, DetectionProtocol.SATELLITE -> null
+    }
+
+    /** Null (unmapped) always passes. */
+    fun isPatternEnabled(pattern: Enum<*>?, s: DetectionSettings): Boolean = when (pattern) {
+        null -> true
+        is BlePattern -> pattern in s.enabledBlePatterns
+        is WifiPattern -> pattern in s.enabledWifiPatterns
+        is GnssPattern -> pattern in s.enabledGnssPatterns
+        is RfPattern -> pattern in s.enabledRfPatterns
+        is UltrasonicPattern -> pattern in s.enabledUltrasonicPatterns
+        is CellularPattern -> pattern in s.enabledCellularPatterns
+        is SatellitePattern -> pattern in s.enabledSatellitePatterns
+        else -> true
+    }
+
+    // ==================== BLE / WiFi (by device type) ====================
+
+    fun blePattern(type: DeviceType): BlePattern? = when (type) {
+        DeviceType.FLOCK_SAFETY_CAMERA -> BlePattern.FLOCK_SAFETY_ALPR
+        DeviceType.RAVEN_GUNSHOT_DETECTOR -> BlePattern.FLOCK_RAVEN
+        DeviceType.SHOTSPOTTER -> BlePattern.SHOTSPOTTER
+        DeviceType.AXON_POLICE_TECH -> BlePattern.AXON_DEVICES
+        DeviceType.MOTOROLA_POLICE_TECH -> BlePattern.MOTOROLA_POLICE
+        DeviceType.STINGRAY_IMSI -> BlePattern.HARRIS_STINGRAY
+        DeviceType.L3HARRIS_SURVEILLANCE -> BlePattern.L3HARRIS
+        DeviceType.CELLEBRITE_FORENSICS -> BlePattern.CELLEBRITE
+        DeviceType.GRAYKEY_DEVICE -> BlePattern.GRAYKEY
+        DeviceType.UNKNOWN_SURVEILLANCE -> BlePattern.GENERIC_SURVEILLANCE
+        else -> null
+    }
+
+    private fun wifiPattern(d: Detection): WifiPattern? {
+        if (d.detectionMethod == DetectionMethod.WIFI_SURVEILLANCE_VAN) return WifiPattern.SURVEILLANCE_VAN
+        return when (d.deviceType) {
+            DeviceType.POLICE_RADIO, DeviceType.POLICE_VEHICLE, DeviceType.MOTOROLA_POLICE_TECH -> WifiPattern.POLICE_HOTSPOT
+            DeviceType.SURVEILLANCE_VAN -> WifiPattern.SURVEILLANCE_VAN
+            DeviceType.STINGRAY_IMSI -> WifiPattern.STINGRAY_WIFI
+            DeviceType.BODY_CAMERA, DeviceType.AXON_POLICE_TECH -> WifiPattern.BODY_CAM_WIFI
+            DeviceType.DRONE -> WifiPattern.DRONE_WIFI
+            // GENERIC_SUSPECT has no reliable signature to map from: unmapped (passes)
+            else -> null
+        }
+    }
+
+    // ==================== GNSS / RF / Ultrasonic (by detection method) ====================
+
+    fun gnssPatternForMethod(m: DetectionMethod): GnssPattern? = when (m) {
+        DetectionMethod.GNSS_SPOOFING -> GnssPattern.SPOOFING
+        DetectionMethod.GNSS_JAMMING, DetectionMethod.GNSS_SIGNAL_LOSS -> GnssPattern.JAMMING
+        DetectionMethod.GNSS_SIGNAL_ANOMALY -> GnssPattern.SIGNAL_ANOMALY
+        DetectionMethod.GNSS_GEOMETRY_ANOMALY -> GnssPattern.GEOMETRY_ANOMALY
+        DetectionMethod.GNSS_CLOCK_ANOMALY -> GnssPattern.CLOCK_ANOMALY
+        DetectionMethod.GNSS_MULTIPATH -> GnssPattern.MULTIPATH
+        // Constellation dropout is also a jamming symptom; not tied to the cross-check toggle
+        else -> null
+    }
+
+    fun rfPatternForMethod(m: DetectionMethod): RfPattern? = when (m) {
+        DetectionMethod.RF_JAMMER -> RfPattern.JAMMER
+        DetectionMethod.RF_DRONE -> RfPattern.DRONE
+        DetectionMethod.RF_SURVEILLANCE_AREA -> RfPattern.SURVEILLANCE_AREA
+        DetectionMethod.RF_SPECTRUM_ANOMALY -> RfPattern.SPECTRUM_ANOMALY
+        DetectionMethod.RF_INTERFERENCE -> RfPattern.INTERFERENCE
+        DetectionMethod.RF_HIDDEN_TRANSMITTER -> RfPattern.HIDDEN_TRANSMITTER
+        else -> null
+    }
+
+    fun ultrasonicPatternForMethod(m: DetectionMethod): UltrasonicPattern? = when (m) {
+        DetectionMethod.ULTRASONIC_AD_BEACON -> UltrasonicPattern.AD_TRACKING
+        DetectionMethod.ULTRASONIC_RETAIL_BEACON -> UltrasonicPattern.RETAIL_ANALYTICS
+        DetectionMethod.ULTRASONIC_CROSS_DEVICE -> UltrasonicPattern.CROSS_DEVICE_LINKING
+        DetectionMethod.ULTRASONIC_CONTINUOUS -> UltrasonicPattern.CONTINUOUS_MONITORING
+        else -> null
+    }
+
+    // ==================== Anomalies (before they become detections) ====================
+    // Keyed by the monitors' anomaly type names, mirroring each monitor's anomalyToDetection().
+
+    fun gnssAnomalyPattern(typeName: String): GnssPattern? = when (typeName) {
+        "SPOOFING_DETECTED" -> GnssPattern.SPOOFING
+        "JAMMING_DETECTED", "SUDDEN_SIGNAL_LOSS" -> GnssPattern.JAMMING
+        "SIGNAL_UNIFORMITY", "CN0_SPIKE" -> GnssPattern.SIGNAL_ANOMALY
+        "IMPOSSIBLE_GEOMETRY", "ELEVATION_ANOMALY" -> GnssPattern.GEOMETRY_ANOMALY
+        "CLOCK_ANOMALY" -> GnssPattern.CLOCK_ANOMALY
+        "MULTIPATH_SEVERE" -> GnssPattern.MULTIPATH
+        else -> null
+    }
+
+    fun rfAnomalyPattern(typeName: String): RfPattern? = when (typeName) {
+        "POSSIBLE_JAMMER" -> RfPattern.JAMMER
+        "DRONE_DETECTED" -> RfPattern.DRONE
+        "SURVEILLANCE_AREA" -> RfPattern.SURVEILLANCE_AREA
+        "SPECTRUM_ANOMALY" -> RfPattern.SPECTRUM_ANOMALY
+        "SIGNAL_INTERFERENCE" -> RfPattern.INTERFERENCE
+        "HIDDEN_TRANSMITTER" -> RfPattern.HIDDEN_TRANSMITTER
+        else -> null
+    }
+
+    fun ultrasonicAnomalyPattern(typeName: String): UltrasonicPattern? = when (typeName) {
+        "ADVERTISING_BEACON" -> UltrasonicPattern.AD_TRACKING
+        "RETAIL_BEACON" -> UltrasonicPattern.RETAIL_ANALYTICS
+        "CROSS_DEVICE_TRACKING" -> UltrasonicPattern.CROSS_DEVICE_LINKING
+        "CONTINUOUS_ULTRASONIC" -> UltrasonicPattern.CONTINUOUS_MONITORING
+        else -> null
+    }
+
+    fun wifiAnomalyPattern(typeName: String): WifiPattern? = when (typeName) {
+        "SURVEILLANCE_VAN" -> WifiPattern.SURVEILLANCE_VAN
+        else -> null
+    }
+
+    fun shannonAnomalyPattern(typeName: String): CellularPattern? = when (typeName) {
+        "NULL_CIPHER" -> CellularPattern.SDM_NULL_CIPHER
+        "IMSI_PAGING" -> CellularPattern.SDM_IMSI_PAGING
+        "SILENT_SMS" -> CellularPattern.SDM_SILENT_SMS
+        "FORCED_2G" -> CellularPattern.SDM_FORCED_2G
+        "AUTH_ANOMALY" -> CellularPattern.SDM_AUTH_ANOMALY
+        else -> null
+    }
+
+    // ==================== Built-in rule categories ====================
+
+    /** Detection methods that come from the built-in signature database (not behaviour). */
+    private val SIGNATURE_METHODS = setOf(
+        DetectionMethod.SSID_PATTERN, DetectionMethod.MAC_PREFIX, DetectionMethod.MANUFACTURER_OUI,
+        DetectionMethod.BLE_DEVICE_NAME, DetectionMethod.BLE_SERVICE_UUID, DetectionMethod.RAVEN_SERVICE_UUID
+    )
+
+    private val POLICE_TECH_TYPES = setOf(
+        DeviceType.MOTOROLA_POLICE_TECH, DeviceType.AXON_POLICE_TECH, DeviceType.L3HARRIS_SURVEILLANCE,
+        DeviceType.CELLEBRITE_FORENSICS, DeviceType.BODY_CAMERA, DeviceType.POLICE_RADIO, DeviceType.STINGRAY_IMSI
+    )
+
+    /**
+     * The four category switches on the Detection rules screen. They cover built-in WiFi/BLE
+     * signature matches only; behavioural detections (e.g. a cellular IMSI catcher, which also
+     * uses the STINGRAY_IMSI device type) are never affected.
+     */
+    fun categoryAllows(d: Detection, rules: RuleSettingsRepository.RuleSettings): Boolean {
+        if (d.protocol != DetectionProtocol.WIFI && d.protocol != DetectionProtocol.BLUETOOTH_LE) return true
+        if (d.detectionMethod !in SIGNATURE_METHODS) return true
+        return when (d.deviceType) {
+            DeviceType.FLOCK_SAFETY_CAMERA -> rules.flockSafetyEnabled
+            DeviceType.RAVEN_GUNSHOT_DETECTOR, DeviceType.SHOTSPOTTER -> rules.acousticSensorsEnabled
+            in POLICE_TECH_TYPES -> rules.policeTechEnabled
+            DeviceType.UNKNOWN_SURVEILLANCE -> rules.genericSurveillanceEnabled
+            else -> true
+        }
+    }
+}
