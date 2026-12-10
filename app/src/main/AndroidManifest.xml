@@ -40,8 +40,10 @@
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Satellite modem access for NTN/Starlink detection (Android 12+) -->
-    <uses-permission android:name="android.permission.ACCESS_SATELLITE"
+    <!-- Satellite modem access for NTN/Starlink detection (SatelliteManager, Android 14+).
+         "android.permission.ACCESS_SATELLITE" does not exist in AOSP; the real permission is
+         SATELLITE_COMMUNICATION (role|signature|privileged), so only OEM/platform builds get it. -->
+    <uses-permission android:name="android.permission.SATELLITE_COMMUNICATION"
         tools:ignore="ProtectedPermissions" />
 
     <!-- Internet for maps -->
@@ -197,16 +199,20 @@
         </service>
         
         <!-- Boot receiver for auto-starting service -->
+        <!-- Not directBootAware on purpose: the app keeps all state (SharedPreferences, DataStore,
+             SQLCipher DB) in credential-encrypted storage. A directBootAware receiver makes the
+             system start the process at LOCKED_BOOT_COMPLETED, before first unlock, where
+             FlockYouApplication.onCreate() -> getSharedPreferences() throws IllegalStateException
+             and the process crashes on every boot. Also, receiving both LOCKED_BOOT_COMPLETED and
+             BOOT_COMPLETED made BootWatcher record every reboot twice (false rapid-reboot wipes). -->
         <!-- Note: exported=true is required to receive BOOT_COMPLETED, but we verify the action -->
         <receiver
             android:name=".service.BootReceiver"
             android:enabled="true"
-            android:exported="true"
-            android:directBootAware="true">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
@@ -343,12 +349,10 @@
         <receiver
             android:name=".service.nuke.BootWatcher"
             android:enabled="true"
-            android:exported="true"
-            android:directBootAware="true">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
