@@ -3,8 +3,6 @@ package com.flockyou.shannon.sdm
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 class NasMessageParserTest {
 
@@ -23,7 +21,7 @@ class NasMessageParserTest {
             0x55, // LTE Identity Request message type
             0x01  // Identity type: IMSI (lower 3 bits = 001)
         )
-        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_NAS_EMM, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.EPS_MM, payload)
 
         val event = parser.parse(frame)
         assertNotNull(event)
@@ -40,7 +38,7 @@ class NasMessageParserTest {
             0x55, // LTE Identity Request message type
             0x04  // Identity type: TMSI (lower 3 bits = 100)
         )
-        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_NAS_EMM, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.EPS_MM, payload)
 
         val event = parser.parse(frame)
         // TMSI is normal -- should not trigger an event
@@ -53,7 +51,7 @@ class NasMessageParserTest {
             0x18, // GSM Identity Request
             0x01  // IMSI
         )
-        val frame = makeDlFrame(SdmFrameParser.TYPE_GSM_MM, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.GSM_MM, payload)
 
         val event = parser.parse(frame)
         assertNotNull(event)
@@ -67,7 +65,7 @@ class NasMessageParserTest {
             0x5B, // 5GMM Identity request (TS 24.501)
             0x03  // 5GS identity type 3 = IMEI
         )
-        val frame = makeDlFrame(SdmFrameParser.TYPE_NR_NAS, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.FIVEG_MM, payload)
 
         val event = parser.parse(frame)
         assertNotNull(event)
@@ -81,7 +79,7 @@ class NasMessageParserTest {
     fun `parse 5G NR Identity Request with SUCI type returns null (routine)`() {
         // 5GS identity type 1 is SUCI, not IMSI - a routine concealed-identity request
         val payload = byteArrayOf(0x5B, 0x01)
-        val frame = makeDlFrame(SdmFrameParser.TYPE_NR_NAS, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.FIVEG_MM, payload)
 
         assertNull(parser.parse(frame))
     }
@@ -90,7 +88,7 @@ class NasMessageParserTest {
     fun `parse 5G NR Identity Response is not treated as a request`() {
         // 0x5C is the 5GMM Identity response
         val payload = byteArrayOf(0x5C, 0x01)
-        val frame = makeDlFrame(SdmFrameParser.TYPE_NR_NAS, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.FIVEG_MM, payload)
 
         assertNull(parser.parse(frame))
     }
@@ -104,7 +102,7 @@ class NasMessageParserTest {
             0x02  // Algorithms: cipher = EEA0 (0 << 4), integrity = EIA2 (2)
             // Actually: upper nibble = 0 (EEA0), lower nibble = 2 (EIA2)
         )
-        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_NAS_EMM, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.EPS_MM, payload)
 
         val event = parser.parse(frame)
         assertNotNull(event)
@@ -121,7 +119,7 @@ class NasMessageParserTest {
             0x5D, // LTE Security Mode Command
             0x22  // Algorithms: cipher = EEA2 (2 << 4 = 0x20), integrity = EIA2 (2)
         )
-        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_NAS_EMM, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.EPS_MM, payload)
 
         val event = parser.parse(frame)
         assertNotNull(event)
@@ -137,7 +135,7 @@ class NasMessageParserTest {
             0x35, // GSM Ciphering Mode Command
             0x00  // A5/0 (bits 1-3 = 000)
         )
-        val frame = makeDlFrame(SdmFrameParser.TYPE_GSM_MM, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.GSM_RR, payload)
 
         val event = parser.parse(frame)
         assertNotNull(event)
@@ -153,7 +151,7 @@ class NasMessageParserTest {
             0x35, // RR Ciphering Mode Command (TS 44.018)
             0x00  // SC bit = 0: no ciphering
         )
-        val frame = makeDlFrame(SdmFrameParser.TYPE_GSM_RR, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.GSM_RR, payload)
 
         val event = parser.parse(frame)
         assertTrue(event is NasSignalingEvent.SecurityModeCommand)
@@ -166,7 +164,7 @@ class NasMessageParserTest {
             0x35,
             0x01  // SC = 1 (start ciphering), algorithm identifier 000 = A5/1
         )
-        val frame = makeDlFrame(SdmFrameParser.TYPE_GSM_RR, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.GSM_RR, payload)
 
         val smc = parser.parse(frame) as NasSignalingEvent.SecurityModeCommand
         assertEquals(CipherAlgorithm.A5_1, smc.cipherAlgorithm)
@@ -179,7 +177,7 @@ class NasMessageParserTest {
             0x35,
             0x05  // SC = 1, algorithm identifier 010 = A5/3
         )
-        val frame = makeDlFrame(SdmFrameParser.TYPE_GSM_RR, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.GSM_RR, payload)
 
         val smc = parser.parse(frame) as NasSignalingEvent.SecurityModeCommand
         assertEquals(CipherAlgorithm.A5_3, smc.cipherAlgorithm)
@@ -211,30 +209,14 @@ class NasMessageParserTest {
 
     @Test
     fun `Type 0 SMS in Downlink NAS Transport returns SilentSms`() {
-        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_NAS_EMM, smsDeliverPayload(0x40))
+        val frame = makeDlFrame(NasPduLocator.Layout.EPS_MM, smsDeliverPayload(0x40))
 
         assertTrue(parser.parse(frame) is NasSignalingEvent.SilentSms)
     }
 
     @Test
     fun `ordinary SMS in Downlink NAS Transport returns null`() {
-        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_NAS_EMM, smsDeliverPayload(0x00))
-
-        assertNull(parser.parse(frame))
-    }
-
-    @Test
-    fun `ESM payload containing 0x01 and 0x40 bytes is not a silent SMS`() {
-        val payload = byteArrayOf(0x52, 0x01, 0x22, 0x40, 0x05, 0x06)
-        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_NAS_ESM, payload)
-
-        assertNull(parser.parse(frame))
-    }
-
-    @Test
-    fun `RRC payload byte patterns do not raise a forced 2G redirect`() {
-        val payload = byteArrayOf(0x28, 0x01, 0x30, 0x01, 0x00)
-        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_RRC, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.EPS_MM, smsDeliverPayload(0x00))
 
         assertNull(parser.parse(frame))
     }
@@ -245,7 +227,7 @@ class NasMessageParserTest {
             0x5D, // NR Security Mode Command
             0x01  // Algorithms: cipher = NEA0 (0 << 4), integrity = NIA1 (1)
         )
-        val frame = makeDlFrame(SdmFrameParser.TYPE_NR_NAS, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.FIVEG_MM, payload)
 
         val event = parser.parse(frame)
         assertNotNull(event)
@@ -263,7 +245,7 @@ class NasMessageParserTest {
             0x44, // LTE Attach Reject
             0x07  // Cause: EPS services not allowed
         )
-        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_NAS_EMM, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.EPS_MM, payload)
 
         val event = parser.parse(frame)
         assertNotNull(event)
@@ -279,7 +261,7 @@ class NasMessageParserTest {
             0x4B, // LTE TAU Reject
             0x0A  // Cause value 10
         )
-        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_NAS_EMM, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.EPS_MM, payload)
 
         val event = parser.parse(frame)
         assertNotNull(event)
@@ -299,7 +281,7 @@ class NasMessageParserTest {
         // AUTN (16 bytes) = non-zero
         for (i in 18 until 34) payload[i] = (i % 256).toByte()
 
-        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_NAS_EMM, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.EPS_MM, payload)
 
         val event = parser.parse(frame)
         assertNotNull(event)
@@ -320,7 +302,7 @@ class NasMessageParserTest {
         // Fill AUTN with varied data
         for (i in 18 until 34) payload[i] = ((i * 31 + 7) % 256).toByte()
 
-        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_NAS_EMM, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.EPS_MM, payload)
 
         val event = parser.parse(frame)
         // Valid auth params should not trigger an event
@@ -330,39 +312,12 @@ class NasMessageParserTest {
     // ==================== Null/Edge Cases ====================
 
     @Test
-    fun `parse empty payload returns null`() {
-        val frame = SdmFrame(
-            type = SdmFrameParser.TYPE_LTE_NAS_EMM,
-            subtype = 0x00,
-            direction = SdmFrameParser.DIRECTION_DL,
-            timestamp = 100L,
-            payload = ByteArray(0),
-            rawLength = 13
-        )
-        assertNull(parser.parse(frame))
-    }
-
-    @Test
     fun `parse unknown message type returns null`() {
         val payload = byteArrayOf(0x99.toByte(), 0x01) // Unknown message type
-        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_NAS_EMM, payload)
+        val frame = makeDlFrame(NasPduLocator.Layout.EPS_MM, payload)
 
         val event = parser.parse(frame)
         assertNull(event)
-    }
-
-    @Test
-    fun `parse unknown SDM frame type returns null`() {
-        val payload = byteArrayOf(0x55, 0x01)
-        val frame = SdmFrame(
-            type = 0x99.toByte(), // Unknown SDM type
-            subtype = 0x00,
-            direction = SdmFrameParser.DIRECTION_DL,
-            timestamp = 100L,
-            payload = payload,
-            rawLength = 15
-        )
-        assertNull(parser.parse(frame))
     }
 
     // ==================== Cipher Algorithm Enum Tests ====================
@@ -413,14 +368,14 @@ class NasMessageParserTest {
 
     // ==================== Helpers ====================
 
-    private fun makeDlFrame(type: Byte, payload: ByteArray): SdmFrame {
-        return SdmFrame(
-            type = type,
-            subtype = 0x00,
-            direction = SdmFrameParser.DIRECTION_DL,
-            timestamp = System.currentTimeMillis(),
-            payload = payload,
-            rawLength = 13 + payload.size
-        )
+    /** Wraps a message (starting at its message type) in the plain header of its protocol. */
+    private fun makeDlFrame(layout: NasPduLocator.Layout, body: ByteArray): SdmSignalingMessage {
+        val header = when (layout) {
+            NasPduLocator.Layout.EPS_MM -> byteArrayOf(0x07)
+            NasPduLocator.Layout.FIVEG_MM -> byteArrayOf(0x7E, 0x00)
+            NasPduLocator.Layout.GSM_MM -> byteArrayOf(0x05)
+            NasPduLocator.Layout.GSM_RR -> byteArrayOf(0x06)
+        }
+        return SdmSignalingMessage(layout, isDownlink = true, timestamp = 100L, pdu = header + body)
     }
 }

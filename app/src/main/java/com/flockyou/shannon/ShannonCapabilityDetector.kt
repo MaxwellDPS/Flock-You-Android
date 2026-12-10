@@ -13,7 +13,8 @@ import java.io.File
  * Diagnostic Monitor) framed messages containing raw NAS/RRC signaling.
  *
  * Access requires either root or an OEM SELinux policy granting platform_app
- * read access to the character device.
+ * read and write access to the character device: the modem only logs after a client
+ * writes the SDM session start commands (see ShannonDiagMonitor).
  */
 object ShannonCapabilityDetector {
 
