@@ -559,12 +559,25 @@ fun AppNavigation(
                 onNavigateToWifiSecurity = { navController.navigateSingleTop("wifi_security") },
                 onNavigateToServiceHealth = { navController.navigateSingleTop("service_health") },
                 onNavigateToActiveProbes = { navController.navigateSingleTop("active_probes") },
+                onNavigateToRouteSweep = { navController.navigateSingleTop("route_sweep") },
                 deepLink = deepLink,
                 onDeepLinkHandled = onDeepLinkHandled
             )
         }
         if (OemFeatureFlags.MAP_ENABLED) composable("map") {
             MapScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigateToRouteSweep = { navController.navigateSingleTop("route_sweep") }
+            )
+        }
+        composable("route_sweep") {
+            com.flockyou.ui.screens.RouteSweepScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigateToEvidenceBundle = { navController.navigateSingleTop("evidence_bundle") }
+            )
+        }
+        composable("evidence_bundle") {
+            com.flockyou.ui.screens.EvidenceBundleScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }

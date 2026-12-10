@@ -64,6 +64,7 @@ fun MainScreen(
     onNavigateToWifiSecurity: () -> Unit = {},
     onNavigateToServiceHealth: () -> Unit = {},
     onNavigateToActiveProbes: () -> Unit = {},
+    onNavigateToRouteSweep: () -> Unit = {},
     deepLink: com.flockyou.DeepLink? = null,
     onDeepLinkHandled: () -> Unit = {}
 ) {
@@ -219,6 +220,15 @@ fun MainScreen(
                             imageVector = Icons.Default.Map,
                             contentDescription = "Map"
                         )
+                    }
+                    // Route sweep report, exports and evidence bundle; shown with the history list
+                    if (pagerState.currentPage == 1) {
+                        IconButton(onClick = onNavigateToRouteSweep) {
+                            Icon(
+                                imageVector = Icons.Default.Route,
+                                contentDescription = "Route sweep report"
+                            )
+                        }
                     }
                     // Export debug info button - only shown in advanced mode
                     if (uiState.advancedMode) {

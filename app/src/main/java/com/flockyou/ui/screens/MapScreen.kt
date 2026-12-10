@@ -74,7 +74,8 @@ private enum class GpsStatus {
 fun MapScreen(
     viewModel: MapViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit,
-    onNavigateToDetectionDetail: ((String) -> Unit)? = null
+    onNavigateToDetectionDetail: ((String) -> Unit)? = null,
+    onNavigateToRouteSweep: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
@@ -336,6 +337,13 @@ fun MapScreen(
                         filterCount = viewModel.getActiveFilterCount(),
                         onClick = { showFilterSheet = true }
                     )
+
+                    // Route sweep report and exports for a trip / time window
+                    if (onNavigateToRouteSweep != null) {
+                        IconButton(onClick = onNavigateToRouteSweep) {
+                            Icon(Icons.Default.Route, contentDescription = "Route sweep report")
+                        }
+                    }
 
                     // Reset View / Zoom to fit all markers - always works
                     IconButton(onClick = {
