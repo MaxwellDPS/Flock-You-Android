@@ -1,0 +1,34 @@
+name: ESP32 sniffer host tests
+
+# Host tests of the sniffer firmware's protocol code (framing, CRC, START parser, record
+# layouts, thinning, queue), the golden vectors and the receive-only source check.
+# Plain C on the runner; the firmware itself is not cross-compiled here.
+# Run locally with: make -C esp32_sniffer/test test
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'esp32_sniffer/**'
+      - '.github/workflows/esp32-sniffer-tests.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'esp32_sniffer/**'
+      - '.github/workflows/esp32-sniffer-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host tests (clang, address + undefined-behaviour sanitizers)
+        run: make -C esp32_sniffer/test CC=clang SAN=1 test
+      - name: Host tests (gcc)
+        run: |
+          make -C esp32_sniffer/test clean
+          make -C esp32_sniffer/test CC=gcc test
