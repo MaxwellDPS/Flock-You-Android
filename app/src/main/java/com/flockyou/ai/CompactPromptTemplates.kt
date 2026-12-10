@@ -90,7 +90,7 @@ DET:
 type=${detection.deviceType.displayName}
 proto=${detection.protocol.displayName}
 method=${detection.detectionMethod.displayName}
-sig=${detection.rssi}dBm(${detection.signalStrength.displayName})
+sig=${SignalLabels.compactDescribe(detection)}
 thr=${detection.threatLevel.displayName}(${detection.threatScore}/100)
 seen=${detection.seenCount}
 ${sanitize(detection.manufacturer)?.takeIf { it.isNotEmpty() }?.let { "mfr=$it" } ?: ""}
@@ -128,7 +128,7 @@ Is det likely FP? Respond JSON:
 DET:
 type=${detection.deviceType.displayName}
 proto=${detection.protocol.displayName}
-sig=${detection.rssi}dBm
+sig=${SignalLabels.compactValue(detection)}
 thr=${detection.threatLevel.displayName}(${detection.threatScore})
 seen=${detection.seenCount}
 $enrichedSection
@@ -330,7 +330,7 @@ JSON:"""
         timeWindowDescription: String
     ): String {
         val detectionList = detections.take(8).mapIndexed { i, d ->
-            "${i + 1}:${d.deviceType.displayName},${d.threatLevel.displayName},${d.rssi}dBm"
+            "${i + 1}:${d.deviceType.displayName},${d.threatLevel.displayName},${SignalLabels.compactValue(d)}"
         }.joinToString(";")
 
         val content = """$ABBREVIATION_LEGEND
@@ -481,42 +481,12 @@ JSON:"""
     }
 
     /**
-     * Estimate false positive likelihood for a detection.
+     * Estimate false positive likelihood for a detection (same rules as the rule-based text).
      */
     private fun estimateFalsePositiveLikelihood(
         detection: Detection,
         enrichedData: EnrichedDetectorData?
-    ): Int {
-        when (enrichedData) {
-            is EnrichedDetectorData.Cellular -> return enrichedData.analysis.falsePositiveLikelihood.toInt()
-            is EnrichedDetectorData.Gnss -> return enrichedData.analysis.falsePositiveLikelihood.toInt()
-            is EnrichedDetectorData.Ultrasonic -> return enrichedData.analysis.falsePositiveLikelihood.toInt()
-            is EnrichedDetectorData.WifiFollowing -> return enrichedData.analysis.falsePositiveLikelihood.toInt()
-            is EnrichedDetectorData.Ble -> return enrichedData.analysis.falsePositiveLikelihood.toInt()
-            is EnrichedDetectorData.RfEnvironment -> return enrichedData.falsePositiveLikelihood.toInt()
-            else -> {}
-        }
-
-        return when (detection.deviceType) {
-            com.flockyou.data.model.DeviceType.RING_DOORBELL,
-            com.flockyou.data.model.DeviceType.NEST_CAMERA,
-            com.flockyou.data.model.DeviceType.WYZE_CAMERA,
-            com.flockyou.data.model.DeviceType.ARLO_CAMERA,
-            com.flockyou.data.model.DeviceType.EUFY_CAMERA,
-            com.flockyou.data.model.DeviceType.BLINK_CAMERA -> 80
-            com.flockyou.data.model.DeviceType.AIRTAG,
-            com.flockyou.data.model.DeviceType.TILE_TRACKER,
-            com.flockyou.data.model.DeviceType.SAMSUNG_SMARTTAG ->
-                if (detection.rssi < -70) 60 else 20
-            com.flockyou.data.model.DeviceType.BLUETOOTH_BEACON,
-            com.flockyou.data.model.DeviceType.RETAIL_TRACKER -> 75
-            com.flockyou.data.model.DeviceType.STINGRAY_IMSI,
-            com.flockyou.data.model.DeviceType.GNSS_SPOOFER,
-            com.flockyou.data.model.DeviceType.GNSS_JAMMER ->
-                if (detection.threatScore > 70) 20 else 50
-            else -> 50
-        }
-    }
+    ): Int = DescriptionGenerator.estimateFalsePositiveLikelihood(detection, enrichedData)
 }
 
 /**

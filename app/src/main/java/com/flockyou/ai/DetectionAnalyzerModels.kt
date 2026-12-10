@@ -243,8 +243,15 @@ private suspend fun DetectionAnalyzer.downloadWithResume(
     hfToken: String? = null,
     allowRestart: Boolean = true
 ): Boolean {
-    // Check for existing partial download
-    val existingBytes = if (tempFile.exists()) tempFile.length() else 0L
+    // Check for existing partial download. It is only resumed with the validator stored
+    // when it was started; without one there is no way to tell it is the same file.
+    var existingBytes = if (tempFile.exists()) tempFile.length() else 0L
+    val validator = if (existingBytes > 0) DownloadResumeValidator.read(tempFile) else null
+    if (existingBytes > 0 && validator == null) {
+        Log.d(TAG, "Partial download has no validator, starting from zero")
+        tempFile.delete()
+        existingBytes = 0L
+    }
     val requestBuilder = Request.Builder()
         .url(downloadUrl)
         .addHeader("User-Agent", context.getString(R.string.user_agent))
@@ -256,8 +263,11 @@ private suspend fun DetectionAnalyzer.downloadWithResume(
     }
 
     // Add Range header for resume if we have partial data
-    if (existingBytes > 0 && existingBytes < expectedSize) {
+    // If-Range: the server sends the rest (206) only if the file is unchanged, otherwise
+    // the whole file (200), which is written from zero below.
+    if (existingBytes > 0 && existingBytes < expectedSize && validator != null) {
         requestBuilder.addHeader("Range", "bytes=$existingBytes-")
+        requestBuilder.addHeader("If-Range", validator)
         Log.d(TAG, "Resuming download from byte $existingBytes")
     }
 
@@ -273,6 +283,7 @@ private suspend fun DetectionAnalyzer.downloadWithResume(
                 // If resume fails with 416 (Range Not Satisfiable), start fresh - once.
                 if (response.code == 416 && allowRestart) {
                     tempFile.delete()
+                    DownloadResumeValidator.clear(tempFile)
                     return downloadWithResume(
                         httpClient, downloadUrl, tempFile, finalFile, expectedSize,
                         modelName, onProgress, hfToken, allowRestart = false
@@ -291,6 +302,25 @@ private suspend fun DetectionAnalyzer.downloadWithResume(
             // A server may ignore the Range header and answer 200 with the whole file:
             // only a 206 continues from the bytes already on disk.
             val resumed = response.code == 206
+            if (resumed && DownloadResumeValidator.contentRangeStart(response.header("Content-Range")) != existingBytes) {
+                // Not the range that was asked for: appending it would corrupt the file
+                tempFile.delete()
+                DownloadResumeValidator.clear(tempFile)
+                if (allowRestart) {
+                    return downloadWithResume(
+                        httpClient, downloadUrl, tempFile, finalFile, expectedSize,
+                        modelName, onProgress, hfToken, allowRestart = false
+                    )
+                }
+                throw IOException("Server returned an unexpected byte range")
+            }
+            if (!resumed) {
+                // Fresh file: remember what identifies it, so a later resume can be validated
+                DownloadResumeValidator.write(
+                    tempFile,
+                    DownloadResumeValidator.fromHeaders(response.header("ETag"), response.header("Last-Modified"))
+                )
+            }
             val startBytes = if (resumed) existingBytes else 0L
             val totalSize = if (contentLength > 0) startBytes + contentLength else -1L
 
@@ -332,11 +362,13 @@ private suspend fun DetectionAnalyzer.downloadWithResume(
                 }
                 // Too small, or longer than announced: the file is not the model
                 tempFile.delete()
+                DownloadResumeValidator.clear(tempFile)
                 throw NonRetryableDownloadException(sizeProblem)
             }
 
             // Rename temp file to final file atomically
             if (tempFile.renameTo(finalFile)) {
+                DownloadResumeValidator.clear(tempFile)
                 _modelStatus.value = AiModelStatus.Ready
                 onProgress(100)
                 Log.i(TAG, "Model downloaded: ${finalFile.name} (${finalFile.length() / 1024 / 1024} MB)")
@@ -614,6 +646,21 @@ suspend fun DetectionAnalyzer.retryAiEngine(): Boolean {
         }
     }
     return initializeModel()
+}
+
+/**
+ * The user turned AI analysis off: stop the running analysis, release every loaded LLM
+ * engine and drop cached LLM results, so no LLM keeps running behind the setting.
+ * (Rule-based false-positive scoring does not need any of this and keeps working.)
+ */
+suspend fun DetectionAnalyzer.onAiDisabled() {
+    cancelAnalysis()
+    llmEngineManager.unloadLlmEngines()
+    isModelLoaded = false
+    geminiNanoInitialized = false
+    analysisCache.clear()
+    fastPathCache.clear()
+    Log.i(TAG, "AI disabled: LLM engines released and analysis caches cleared")
 }
 
 // ==================== GEMINI NANO DIAGNOSTICS ====================

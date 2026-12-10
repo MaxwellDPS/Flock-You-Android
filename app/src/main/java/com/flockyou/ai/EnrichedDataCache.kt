@@ -23,7 +23,11 @@ class EnrichedDataCache @Inject constructor() {
 
     companion object {
         private const val TAG = "EnrichedDataCache"
-        private const val DEFAULT_TTL_MS = 5 * 60 * 1000L // 5 minutes
+        // Long enough for the periodic background analysis (45 min + 15 min flex, or the
+        // 90-minute idle run) and for a user who opens the detection later: 5 minutes
+        // discarded the data before anything outside the scan loop could use it.
+        // Size is bounded by MAX_CACHE_SIZE, and the cache is cleared with the data.
+        private const val DEFAULT_TTL_MS = 3 * 60 * 60 * 1000L // 3 hours
         private const val MAX_CACHE_SIZE = 200
         private const val CLEANUP_THRESHOLD = 250
     }
@@ -43,7 +47,7 @@ class EnrichedDataCache @Inject constructor() {
      *
      * @param detectionId The unique ID of the detection
      * @param data The enriched detector data (CellularAnomalyAnalysis, GnssAnomalyAnalysis, etc.)
-     * @param ttlMs Optional custom TTL in milliseconds (default 5 minutes)
+     * @param ttlMs Optional custom TTL in milliseconds (default 3 hours)
      */
     fun put(detectionId: String, data: EnrichedDetectorData, ttlMs: Long = DEFAULT_TTL_MS) {
         // Clean up if cache is getting too large

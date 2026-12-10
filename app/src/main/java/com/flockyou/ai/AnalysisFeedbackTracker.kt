@@ -216,6 +216,8 @@ class AnalysisFeedbackTracker @Inject constructor(
 
             // Periodic cleanup of old events
             maybeCleanupOldEvents()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error recording feedback", e)
         }
@@ -256,6 +258,8 @@ class AnalysisFeedbackTracker @Inject constructor(
         return try {
             val stats = getFeedbackStats(deviceType).first()
             calculateAdjustment(stats)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error getting confidence adjustment", e)
             1.0f // No adjustment on error

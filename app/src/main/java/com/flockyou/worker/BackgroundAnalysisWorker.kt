@@ -58,6 +58,8 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
         const val WORK_NAME = "background_analysis"
         const val HIGH_PRIORITY_WORK_NAME = "high_priority_analysis"
         const val PENDING_ANALYSIS_WORK_NAME = "pending_analysis"
+        // Tag on the per-detection requests, which are not unique work, so cancel() reaches them
+        const val SPECIFIC_DETECTIONS_TAG = "specific_detections"
 
         // Batch processing limits
         const val DEFAULT_BATCH_SIZE = 15
@@ -87,7 +89,7 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
         private const val MAX_DESCRIPTION_CHARS = 600
 
         // Analysis age threshold - re-analyze detections older than this
-        private const val ANALYSIS_STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000L // 24 hours
+        internal const val ANALYSIS_STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000L // 24 hours
 
         // Repeat interval
         private const val REPEAT_INTERVAL_MINUTES = 45L
@@ -214,8 +216,11 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
         fun cancel(context: Context) {
             WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
             WorkManager.getInstance(context).cancelUniqueWork("${WORK_NAME}_immediate")
+            WorkManager.getInstance(context).cancelUniqueWork("${WORK_NAME}_low_priority")
             WorkManager.getInstance(context).cancelUniqueWork(HIGH_PRIORITY_WORK_NAME)
             WorkManager.getInstance(context).cancelUniqueWork(PENDING_ANALYSIS_WORK_NAME)
+            // triggerForDetections() enqueues non-unique requests: cancel them by tag
+            WorkManager.getInstance(context).cancelAllWorkByTag(SPECIFIC_DETECTIONS_TAG)
             if (BuildConfig.DEBUG) {
                 Log.d(TAG, "Cancelled background analysis work")
             }
@@ -273,11 +278,10 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
                 .setInputData(inputData)
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .addTag(TAG)
-                .addTag("specific_detections")
+                .addTag(SPECIFIC_DETECTIONS_TAG)
                 .build()
 
-            // Use unique name based on detection count to allow multiple parallel analyses
-            val workName = "${HIGH_PRIORITY_WORK_NAME}_${System.currentTimeMillis()}"
+            // Not unique work (several may run in parallel); cancel() reaches it by tag
             WorkManager.getInstance(context).enqueue(workRequest)
 
             if (BuildConfig.DEBUG) {
@@ -391,6 +395,74 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
         }
     }
 
+    /** Selection logic, kept free of WorkManager so it can be unit tested. */
+    internal object Selection {
+        /**
+         * Detections a periodic run should (re)analyse, highest threat and most recent first.
+         *
+         * A detection whose analysis result was stored less than [ANALYSIS_STALE_THRESHOLD_MS]
+         * ago is skipped, so successive runs move on to the rest instead of re-analysing the
+         * same top-N every time. A detection with only a rule-based result (`llmAnalyzed`
+         * false) stays a candidate while an LLM is wanted ([llmWanted]), so the filter is
+         * also correct when the scanner stamps `analyzedAt` at insert (rule-based score).
+         *
+         * Priority modes:
+         * - HIGH: Only HIGH and CRITICAL threat detections (analyze immediately)
+         * - NORMAL: All detections, prioritized by threat level
+         * - LOW: Only LOW and INFO threat detections (defer to idle time)
+         */
+        fun selectDetectionsForAnalysis(
+            allDetections: List<Detection>,
+            batchSize: Int,
+            forceReanalyze: Boolean,
+            priorityMode: String = PRIORITY_NORMAL,
+            llmWanted: Boolean = false,
+            now: Long = System.currentTimeMillis()
+        ): List<Detection> {
+            val staleThreshold = now - ANALYSIS_STALE_THRESHOLD_MS
+
+            // Filter by priority mode
+            val byPriority = when (priorityMode) {
+                PRIORITY_HIGH -> allDetections.filter {
+                    it.threatLevel == com.flockyou.data.model.ThreatLevel.HIGH ||
+                        it.threatLevel == com.flockyou.data.model.ThreatLevel.CRITICAL
+                }
+                PRIORITY_LOW -> allDetections.filter {
+                    it.threatLevel == com.flockyou.data.model.ThreatLevel.LOW ||
+                        it.threatLevel == com.flockyou.data.model.ThreatLevel.INFO
+                }
+                else -> allDetections  // PRIORITY_NORMAL - all detections
+            }
+
+            // Skip detections analysed more recently than the stale threshold
+            val filteredDetections = if (forceReanalyze) {
+                byPriority
+            } else {
+                byPriority.filter { isStale(it, staleThreshold) || (llmWanted && !it.llmAnalyzed) }
+            }
+
+            if (filteredDetections.isEmpty()) {
+                return emptyList()
+            }
+
+            val order = compareByDescending<Detection> { it.threatLevel.severity }
+                .thenByDescending { it.lastSeenTimestamp }
+
+            if (forceReanalyze) {
+                return filteredDetections.sortedWith(order).take(batchSize)
+            }
+            // Normal mode: active detections first; if none, all filtered ones
+            val sortedActive = filteredDetections.filter { it.isActive }.sortedWith(order).take(batchSize)
+            return sortedActive.ifEmpty { filteredDetections.sortedWith(order).take(batchSize) }
+        }
+
+        /** True if no analysis result was stored, or it was stored before [staleThreshold]. */
+        fun isStale(detection: Detection, staleThreshold: Long): Boolean {
+            val analyzedAt = detection.analyzedAt ?: return true
+            return analyzedAt < staleThreshold
+        }
+    }
+
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val batchSize = inputData.getInt(KEY_BATCH_SIZE, DEFAULT_BATCH_SIZE)
         val forceReanalyze = inputData.getBoolean(KEY_FORCE_REANALYZE, false)
@@ -409,6 +481,8 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
                 if (BuildConfig.DEBUG) {
                     Log.d(TAG, "Running as foreground service for reliable screen-off execution")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Foreground may fail on some devices, continue anyway
                 Log.w(TAG, "Failed to set foreground: ${e.message}")
@@ -421,11 +495,12 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
         }
 
         try {
-            // Check if AI analysis is enabled
-            // Note: Specific detection triggers bypass the master AI switch since rule-based
-            // analysis is always useful and the LLM will fall back to rule-based if needed
+            // Check if AI analysis is enabled.
+            // Specific detection triggers still run with AI off, but only the rule-based
+            // false-positive scoring: no LLM is loaded or used (see analyzeDetections).
             val aiSettings = aiSettingsRepository.settings.first()
             val isSpecificDetectionTrigger = !specificDetectionIds.isNullOrEmpty()
+            val llmAllowed = aiSettings.enabled && aiSettings.selectedModel != AiModel.RULE_BASED.id
 
             if (!aiSettings.enabled && !isSpecificDetectionTrigger) {
                 if (BuildConfig.DEBUG) {
@@ -468,11 +543,12 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
                     pendingDetections
                 }
                 // Otherwise use priority-based selection
-                else -> selectDetectionsForAnalysis(
+                else -> Selection.selectDetectionsForAnalysis(
                     allDetections,
                     batchSize,
                     forceReanalyze,
-                    priorityMode
+                    priorityMode,
+                    llmWanted = llmAllowed
                 )
             }
 
@@ -489,7 +565,7 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
             }
 
             // Analyze detections and cache results
-            val results = analyzeDetections(detectionsToAnalyze)
+            val results = analyzeDetections(detectionsToAnalyze, llmAllowed)
 
             if (BuildConfig.DEBUG) {
                 val successCount = results.count { it.value != null }
@@ -497,6 +573,8 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
             }
 
             Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e // worker stopped (e.g. cancel() after AI was turned off)
         } catch (e: Exception) {
             Log.e(TAG, "Background analysis failed", e)
 
@@ -555,78 +633,6 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
     }
 
     /**
-     * Select detections that need analysis based on priority mode.
-     *
-     * Priority modes:
-     * - HIGH: Only HIGH and CRITICAL threat detections (analyze immediately)
-     * - NORMAL: All detections, prioritized by threat level
-     * - LOW: Only LOW and UNKNOWN threat detections (defer to idle time)
-     */
-    private fun selectDetectionsForAnalysis(
-        allDetections: List<Detection>,
-        batchSize: Int,
-        forceReanalyze: Boolean,
-        priorityMode: String = PRIORITY_NORMAL
-    ): List<Detection> {
-        val now = System.currentTimeMillis()
-        val staleThreshold = now - ANALYSIS_STALE_THRESHOLD_MS
-
-        // Filter by priority mode
-        val filteredDetections = when (priorityMode) {
-            PRIORITY_HIGH -> {
-                // Only high-threat detections for immediate analysis
-                allDetections.filter {
-                    it.threatLevel == com.flockyou.data.model.ThreatLevel.HIGH ||
-                    it.threatLevel == com.flockyou.data.model.ThreatLevel.CRITICAL
-                }
-            }
-            PRIORITY_LOW -> {
-                // Only low-threat detections for idle-time analysis
-                allDetections.filter {
-                    it.threatLevel == com.flockyou.data.model.ThreatLevel.LOW ||
-                    it.threatLevel == com.flockyou.data.model.ThreatLevel.INFO
-                }
-            }
-            else -> allDetections  // PRIORITY_NORMAL - all detections
-        }
-
-        if (filteredDetections.isEmpty()) {
-            return emptyList()
-        }
-
-        return if (forceReanalyze) {
-            // Force re-analyze: take top detections by threat and recency
-            filteredDetections
-                .sortedWith(
-                    compareByDescending<Detection> { it.threatLevel.severity }
-                        .thenByDescending { it.lastSeenTimestamp }
-                )
-                .take(batchSize)
-        } else {
-            // Normal mode: prioritize active detections first, then by threat level
-            val activeDetections = filteredDetections.filter { it.isActive }
-            val sortedActive = activeDetections
-                .sortedWith(
-                    compareByDescending<Detection> { it.threatLevel.severity }
-                        .thenByDescending { it.lastSeenTimestamp }
-                )
-                .take(batchSize)
-
-            if (sortedActive.isNotEmpty()) {
-                sortedActive
-            } else {
-                // If no active detections match criteria, fall back to all filtered
-                filteredDetections
-                    .sortedWith(
-                        compareByDescending<Detection> { it.threatLevel.severity }
-                            .thenByDescending { it.lastSeenTimestamp }
-                    )
-                    .take(batchSize)
-            }
-        }
-    }
-
-    /**
      * Check if a detection should trigger high-priority analysis.
      * Call this from detection handlers when a new detection is created.
      */
@@ -640,13 +646,15 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
      * Results are saved to the database for persistence.
      */
     private suspend fun analyzeDetections(
-        detections: List<Detection>
+        detections: List<Detection>,
+        llmAllowed: Boolean
     ): Map<String, FalsePositiveResult?> {
         val results = mutableMapOf<String, FalsePositiveResult?>()
 
         // WorkManager can start this worker in a fresh process where engine selection has
         // not run yet. Without this the worker saw "rule-based" and never used the model.
-        if (llmEngineManager.engineStatus.value is EngineStatus.NotInitialized) {
+        // (Not when AI is off: then only rule-based scoring runs.)
+        if (llmAllowed && llmEngineManager.engineStatus.value is EngineStatus.NotInitialized) {
             try {
                 detectionAnalyzer.initializeModel()
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -674,7 +682,7 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
                 val fpResult = falsePositiveAnalyzer.analyzeForFalsePositive(
                     detection = detection,
                     contextInfo = falsePositiveAnalyzer.contextFor(detection),
-                    tryLazyInit = true  // Allow lazy LLM initialization
+                    tryLazyInit = llmAllowed  // Lazy LLM initialization only with AI on
                 )
 
                 results[detection.id] = fpResult
@@ -686,7 +694,7 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
                 // LLM for a false-positive verdict (it must not be able to dismiss them).
                 // They still get a descriptive LLM analysis when an LLM is active, so they
                 // are not left looking permanently un-analysed.
-                if (!llmAnalyzed && falsePositiveAnalyzer.isExcludedFromFpAnalysis(detection) && isLlmActive()) {
+                if (llmAllowed && !llmAnalyzed && falsePositiveAnalyzer.isExcludedFromFpAnalysis(detection) && isLlmActive()) {
                     describeWithLlm(detection)?.let { description ->
                         llmAnalyzed = true
                         analysisReason = description

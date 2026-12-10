@@ -8,8 +8,14 @@ import androidx.datastore.preferences.core.*
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -424,6 +430,11 @@ sealed class AiModelStatus {
 class AiSettingsRepository @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
+    companion object {
+        const val MIN_MAX_TOKENS = 64
+        const val MAX_MAX_TOKENS = 1024
+    }
+
     private object Keys {
         val ENABLED = booleanPreferencesKey("ai_enabled")
         val MODEL_DOWNLOADED = booleanPreferencesKey("ai_model_downloaded")
@@ -452,7 +463,13 @@ class AiSettingsRepository @Inject constructor(
         const val HUGGINGFACE_TOKEN = "hf_token_encrypted"
     }
 
-    private val encryptedPrefs: SharedPreferences by lazy {
+    /**
+     * Keystore-backed storage for the token, or null when it cannot be created on this
+     * device. There is deliberately no plaintext fallback: a token that cannot be stored
+     * encrypted is not stored (see [setHuggingFaceToken]). First use touches the Android
+     * Keystore, so it is only reached from [Dispatchers.IO].
+     */
+    private val encryptedPrefs: SharedPreferences? by lazy {
         try {
             val masterKey = MasterKey.Builder(context)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -466,13 +483,33 @@ class AiSettingsRepository @Inject constructor(
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
             )
         } catch (e: Exception) {
-            android.util.Log.e("AiSettingsRepository", "Failed to create encrypted prefs, using fallback", e)
-            // Fallback to regular shared prefs if encryption fails (rare, device-specific issues)
-            context.getSharedPreferences("ai_secure_prefs_fallback", Context.MODE_PRIVATE)
+            android.util.Log.e("AiSettingsRepository", "Encrypted prefs unavailable; the Hugging Face token cannot be stored", e)
+            null
         }
     }
 
-    val settings: Flow<AiSettings> = context.aiSettingsDataStore.data.map { prefs ->
+    /**
+     * Plaintext prefs that older versions silently fell back to. Only read (and emptied once
+     * the token has been moved to encrypted storage); never written with a token again.
+     */
+    private val legacyPlainPrefs: SharedPreferences by lazy {
+        context.getSharedPreferences("ai_secure_prefs_fallback", Context.MODE_PRIVATE)
+    }
+
+    // null = not loaded yet. Loaded on first collection, off the main thread.
+    private val hfTokenState = MutableStateFlow<String?>(null)
+
+    /** The Hugging Face token, as its own flow: emits again when [setHuggingFaceToken] saves. */
+    val huggingFaceToken: Flow<String> = hfTokenState
+        .onStart {
+            if (hfTokenState.value == null) {
+                val loaded = withContext(Dispatchers.IO) { getHuggingFaceTokenInternal() }
+                hfTokenState.compareAndSet(null, loaded)
+            }
+        }
+        .filterNotNull()
+
+    val settings: Flow<AiSettings> = combine(context.aiSettingsDataStore.data, huggingFaceToken) { prefs, hfToken ->
         AiSettings(
             enabled = prefs[Keys.ENABLED] ?: false,
             modelDownloaded = prefs[Keys.MODEL_DOWNLOADED] ?: false,
@@ -492,19 +529,33 @@ class AiSettingsRepository @Inject constructor(
             maxTokens = prefs[Keys.MAX_TOKENS] ?: 1024,
             temperatureTenths = prefs[Keys.TEMPERATURE_TENTHS] ?: 7,
             lastModelUpdate = prefs[Keys.LAST_MODEL_UPDATE] ?: 0,
-            // Read HuggingFace token from encrypted storage
-            huggingFaceToken = getHuggingFaceTokenInternal(),
+            // From encrypted storage, via its own flow (so saving it emits)
+            huggingFaceToken = hfToken,
             promptCompressionMode = prefs[Keys.PROMPT_COMPRESSION_MODE] ?: "auto"
         )
     }
 
     /**
-     * Get the HuggingFace token from encrypted storage.
-     * Called synchronously since EncryptedSharedPreferences doesn't support flows.
+     * Read the token from encrypted storage, moving a token an older version left in the
+     * plaintext fallback file into encrypted storage. Blocking: call on [Dispatchers.IO].
      */
     private fun getHuggingFaceTokenInternal(): String {
+        val secure = encryptedPrefs
         return try {
-            encryptedPrefs.getString(EncryptedKeys.HUGGINGFACE_TOKEN, "") ?: ""
+            val legacy = legacyPlainPrefs.getString(EncryptedKeys.HUGGINGFACE_TOKEN, null)
+            if (secure == null) {
+                // Keep reading what an older version stored; nothing new is written there
+                return legacy ?: ""
+            }
+            val stored = secure.getString(EncryptedKeys.HUGGINGFACE_TOKEN, null)
+            if (stored.isNullOrEmpty() && !legacy.isNullOrEmpty()) {
+                if (secure.edit().putString(EncryptedKeys.HUGGINGFACE_TOKEN, legacy).commit()) {
+                    legacyPlainPrefs.edit().remove(EncryptedKeys.HUGGINGFACE_TOKEN).commit()
+                }
+                legacy
+            } else {
+                stored ?: ""
+            }
         } catch (e: Exception) {
             android.util.Log.w("AiSettingsRepository", "Failed to read encrypted token", e)
             ""
@@ -512,15 +563,29 @@ class AiSettingsRepository @Inject constructor(
     }
 
     /**
-     * Set the HuggingFace API token.
-     * Stored in EncryptedSharedPreferences for security.
+     * Set the HuggingFace API token. Stored only in EncryptedSharedPreferences.
+     *
+     * @return false if the token could not be stored encrypted (it is then not stored at
+     *   all); the caller should tell the user.
      */
-    suspend fun setHuggingFaceToken(token: String) {
-        try {
-            encryptedPrefs.edit().putString(EncryptedKeys.HUGGINGFACE_TOKEN, token).apply()
+    suspend fun setHuggingFaceToken(token: String): Boolean = withContext(Dispatchers.IO) {
+        val secure = encryptedPrefs ?: return@withContext false
+        val saved = try {
+            secure.edit().putString(EncryptedKeys.HUGGINGFACE_TOKEN, token).commit()
         } catch (e: Exception) {
             android.util.Log.e("AiSettingsRepository", "Failed to save encrypted token", e)
+            false
         }
+        if (saved) {
+            // Never leave an older plaintext copy behind
+            try {
+                legacyPlainPrefs.edit().remove(EncryptedKeys.HUGGINGFACE_TOKEN).commit()
+            } catch (e: Exception) {
+                android.util.Log.w("AiSettingsRepository", "Failed to clear legacy token copy", e)
+            }
+            hfTokenState.value = token
+        }
+        saved
     }
 
     suspend fun setEnabled(enabled: Boolean) {
@@ -586,7 +651,8 @@ class AiSettingsRepository @Inject constructor(
     }
 
     suspend fun setMaxTokens(tokens: Int) {
-        context.aiSettingsDataStore.edit { it[Keys.MAX_TOKENS] = tokens.coerceIn(64, 512) }
+        // Same range as the default (1024), so the default is a value the setter accepts
+        context.aiSettingsDataStore.edit { it[Keys.MAX_TOKENS] = tokens.coerceIn(MIN_MAX_TOKENS, MAX_MAX_TOKENS) }
     }
 
     suspend fun setTemperature(tenths: Int) {

@@ -3,6 +3,7 @@ package com.flockyou.ai
 import android.util.Log
 import com.flockyou.data.*
 import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.detection.profile.DeviceTypeProfile
@@ -114,7 +115,7 @@ class RuleBasedAnalyzer @Inject constructor() {
 
             // Signal information
             appendLine("### Signal Analysis")
-            appendLine("- Signal Strength: ${detection.signalStrength.displayName} (${detection.rssi} dBm)")
+            appendLine("- Signal: ${SignalLabels.describe(detection)}")
             appendLine("- Detection Method: ${detection.detectionMethod.displayName}")
             appendLine("- Protocol: ${detection.protocol.displayName}")
             detection.manufacturer?.let { appendLine("- Manufacturer: $it") }
@@ -153,33 +154,19 @@ class RuleBasedAnalyzer @Inject constructor() {
     ): List<String> {
         val recommendations = mutableListOf<String>()
 
-        // Threat-level based recommendations
-        when (detection.threatLevel) {
-            ThreatLevel.CRITICAL -> {
-                recommendations.add("Consider leaving the area if safety allows")
-                recommendations.add("Enable airplane mode or use a Faraday bag")
-                recommendations.add("Use only end-to-end encrypted communications")
-            }
-            ThreatLevel.HIGH -> {
-                recommendations.add("Be aware your presence is being recorded")
-                recommendations.add("Consider varying your routes and patterns")
-                recommendations.add("Use VPN and encrypted messaging apps")
-            }
-            ThreatLevel.MEDIUM -> {
-                recommendations.add("Note this location for future awareness")
-                recommendations.add("Review privacy settings on your devices")
-            }
-            ThreatLevel.LOW, ThreatLevel.INFO -> {
-                recommendations.add("No immediate action required")
-            }
-        }
+        // First step depends on the device category (tracker, camera, interception, ...),
+        // not on the threat level alone; see ThreatAdvice.
+        recommendations.addAll(
+            ThreatAdvice.recommendations(detection.deviceType, detection.detectionMethod, detection.threatLevel)
+        )
 
         // Add profile-specific recommendations
         profile.recommendations
             .sortedBy { it.priority }
             .take(3)
             .forEach { rec ->
-                if (rec.action !in recommendations) {
+                // Skip profile items the category advice already quotes
+                if (recommendations.none { it.contains(rec.action.trimEnd('.')) }) {
                     recommendations.add(rec.action)
                 }
             }
@@ -324,7 +311,7 @@ class RuleBasedAnalyzer @Inject constructor() {
             append("Type: ${detection.deviceType.name}")
             append(" | Protocol: ${detection.protocol.name}")
             append(" | Method: ${detection.detectionMethod.name}")
-            append(" | RSSI: ${detection.rssi} dBm")
+            append(" | Signal: ${SignalLabels.value(detection)}")
             append(" | Score: ${detection.threatScore}/100")
             detection.macAddress?.let { append(" | MAC: ${it.take(8)}...") }
             detection.matchedPatterns?.let { append(" | Patterns: $it") }
@@ -440,13 +427,39 @@ class RuleBasedAnalyzer @Inject constructor() {
     }
 
     /**
-     * Get basic recommendations based on threat level.
-     * Provides generic, actionable advice appropriate for the given threat level.
+     * Get basic recommendations for a threat level and device type.
+     * The first (immediate) action comes from the device category (see [ThreatAdvice]):
+     * a tracker gets "find the device", a camera gets awareness, interception gets
+     * encrypted-communication advice. The generic level-based list is used only for
+     * unclassified device types and for MEDIUM and below.
      *
      * @param threatLevel The assessed threat level
+     * @param deviceType The detected device type (UNKNOWN_SURVEILLANCE if not known)
      * @return List of mitigation actions appropriate for this threat level
      */
-    fun getBasicRecommendations(threatLevel: ThreatLevel): List<MitigationAction> {
+    fun getBasicRecommendations(
+        threatLevel: ThreatLevel,
+        deviceType: DeviceType = DeviceType.UNKNOWN_SURVEILLANCE
+    ): List<MitigationAction> {
+        if ((threatLevel == ThreatLevel.CRITICAL || threatLevel == ThreatLevel.HIGH) &&
+            ThreatAdvice.categoryOf(deviceType) != ThreatAdvice.Category.UNCLASSIFIED
+        ) {
+            val advice = ThreatAdvice.primaryAdvice(deviceType, DetectionMethod.MAC_PREFIX, threatLevel)
+            return listOfNotNull(
+                advice?.let {
+                    MitigationAction(
+                        action = it.action,
+                        priority = if (threatLevel == ThreatLevel.CRITICAL) ActionPriority.IMMEDIATE else ActionPriority.HIGH,
+                        description = it.reason
+                    )
+                },
+                MitigationAction(
+                    action = "Document the detection for future reference",
+                    priority = ActionPriority.MEDIUM,
+                    description = "Record location, time, and device details"
+                )
+            )
+        }
         return when (threatLevel) {
             ThreatLevel.CRITICAL -> listOf(
                 MitigationAction(

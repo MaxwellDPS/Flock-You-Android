@@ -18,7 +18,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import javax.inject.Inject
@@ -52,9 +55,24 @@ class LlmEngineManager @Inject constructor(
         private const val MAX_CONSECUTIVE_FAILURES = 3
         private const val FAILURE_RESET_INTERVAL_MS = 300000L // 5 minutes
 
-        // Timeout constants for AI operations
-        private const val ANALYSIS_TIMEOUT_MS = 60_000L     // 60 seconds for detection analysis
-        private const val GENERATION_TIMEOUT_MS = 45_000L   // 45 seconds for text generation
+        // Timeout constants for AI operations. Each engine gets its own limit, well under
+        // the overall budget, so a hung primary engine leaves time for the fallback.
+        internal const val ENGINE_TIMEOUT_MS = 40_000L       // one engine, one request
+        internal const val ANALYSIS_TIMEOUT_MS = 95_000L     // whole fallback chain (2 engines)
+        private const val GENERATION_TIMEOUT_MS = 95_000L    // whole fallback chain (2 engines)
+
+        /**
+         * Engines to try after [currentEngine] failed. Empty when the user explicitly chose
+         * the Rule-Based engine: that choice means no LLM runs at all.
+         */
+        internal fun fallbackOrder(currentEngine: LlmEngine, ruleBasedOnly: Boolean): List<LlmEngine> {
+            if (ruleBasedOnly) return emptyList()
+            return when (currentEngine) {
+                LlmEngine.GEMINI_NANO -> listOf(LlmEngine.MEDIAPIPE, LlmEngine.RULE_BASED)
+                LlmEngine.MEDIAPIPE -> listOf(LlmEngine.GEMINI_NANO, LlmEngine.RULE_BASED)
+                LlmEngine.RULE_BASED -> listOf(LlmEngine.GEMINI_NANO, LlmEngine.MEDIAPIPE)
+            }
+        }
 
         /**
          * Explain, for the settings screen, why [active] is not what the user asked for.
@@ -190,8 +208,11 @@ class LlmEngineManager @Inject constructor(
                 tryInitializeMediaPipe(settings, preferredModel)
             }
             LlmEnginePreference.RULE_BASED -> {
-                // User explicitly wants rule-based only
+                // User explicitly wants rule-based only: release any LLM that is still
+                // loaded from an earlier choice, so it is neither used nor holding memory
                 Log.i(TAG, "User selected Rule-Based engine")
+                if (geminiNanoClient.isReady()) geminiNanoClient.cleanup()
+                if (mediaPipeLlmClient.isReady()) mediaPipeLlmClient.cleanup()
                 EngineInitResult(LlmEngine.RULE_BASED, true)
             }
             LlmEnginePreference.AUTO -> {
@@ -508,6 +529,16 @@ class LlmEngineManager @Inject constructor(
     ): AiAnalysisResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
 
+        // Explicit Rule-Based choice: no LLM runs (the caller produces the rule-based result)
+        if (ruleBasedOnly) {
+            return@withContext AiAnalysisResult(
+                success = false,
+                error = "Rule-based analysis selected",
+                processingTimeMs = System.currentTimeMillis() - startTime,
+                modelUsed = "none"
+            )
+        }
+
         // Ensure initialized
         if (!isInitialized) {
             Log.w(TAG, "Engine manager not initialized, returning error")
@@ -602,8 +633,9 @@ class LlmEngineManager @Inject constructor(
         enrichedData: EnrichedDetectorData? = null,
         privilegeMode: com.flockyou.privilege.PrivilegeMode? = null
     ): AiAnalysisResult? {
+        if (ruleBasedOnly && engine != LlmEngine.RULE_BASED) return null
         return try {
-            when (engine) {
+            withTimeout(ENGINE_TIMEOUT_MS) { when (engine) {
                 LlmEngine.GEMINI_NANO -> {
                     val isReady = geminiNanoClient.isReady()
                     Log.d(TAG, "tryAnalyzeWithEngine(GEMINI_NANO): isReady=$isReady, hasEnrichedData=${enrichedData != null}")
@@ -645,11 +677,12 @@ class LlmEngineManager @Inject constructor(
                     // Rule-based is handled by DetectionAnalyzer
                     null
                 }
-            }
+            } }
         } catch (e: TimeoutCancellationException) {
-            // The engine's own time limit: a failure of this engine, not a cancellation
-            // of the caller. (If the caller's scope really was cancelled, recordFailure
-            // suspends and rethrows.)
+            // Either this engine's own ENGINE_TIMEOUT_MS (a failure of this engine), or the
+            // caller's overall budget ran out (the caller is cancelled). In the second case
+            // the next engine must not be tried or charged a false "timed out" failure.
+            currentCoroutineContext().ensureActive()
             Log.w(TAG, "Engine $engine timed out")
             recordFailure(engine, "Timed out")
             null
@@ -665,13 +698,8 @@ class LlmEngineManager @Inject constructor(
     /**
      * Get the fallback order for engines.
      */
-    private fun getFallbackOrder(currentEngine: LlmEngine): List<LlmEngine> {
-        return when (currentEngine) {
-            LlmEngine.GEMINI_NANO -> listOf(LlmEngine.MEDIAPIPE, LlmEngine.RULE_BASED)
-            LlmEngine.MEDIAPIPE -> listOf(LlmEngine.GEMINI_NANO, LlmEngine.RULE_BASED)
-            LlmEngine.RULE_BASED -> listOf(LlmEngine.GEMINI_NANO, LlmEngine.MEDIAPIPE)
-        }
-    }
+    private fun getFallbackOrder(currentEngine: LlmEngine): List<LlmEngine> =
+        fallbackOrder(currentEngine, ruleBasedOnly)
 
     /**
      * Generate text response using the best available engine.
@@ -680,6 +708,8 @@ class LlmEngineManager @Inject constructor(
      * Includes timeout protection to prevent indefinite hangs during generation.
      */
     suspend fun generateResponse(prompt: String): String? = withContext(Dispatchers.IO) {
+        // Explicit Rule-Based choice: no LLM generation
+        if (ruleBasedOnly) return@withContext null
         try {
             withTimeoutOrNull(GENERATION_TIMEOUT_MS) {
                 // Try with the active engine first

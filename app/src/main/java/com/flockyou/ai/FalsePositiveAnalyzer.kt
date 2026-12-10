@@ -8,6 +8,7 @@ import com.flockyou.data.model.ThreatLevel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,7 +31,10 @@ class FalsePositiveAnalyzer @Inject constructor(
     private val llmEngineManager: LlmEngineManager,
     // Lazy: only touched when context is actually built, and never at construction time
     // (the encrypted database may be locked or wiped when this singleton is created).
-    private val detectionRepository: dagger.Lazy<com.flockyou.data.repository.DetectionRepository>
+    private val detectionRepository: dagger.Lazy<com.flockyou.data.repository.DetectionRepository>,
+    // Lazy: read only before the LLM stage, which runs in the UI / WorkManager process,
+    // so the scanning process (rule-based quick checks only) never opens the AI DataStore.
+    private val aiSettingsRepository: dagger.Lazy<com.flockyou.data.AiSettingsRepository>
 ) {
     companion object {
         private const val TAG = "FalsePositiveAnalyzer"
@@ -232,6 +236,14 @@ class FalsePositiveAnalyzer @Inject constructor(
             )
         }
 
+        // AI analysis turned off, or Rule-Based chosen: the rule-based score is the result.
+        // No LLM may run (or be lazily loaded) behind the user's setting.
+        if (!isLlmAllowed()) {
+            return@withContext ruleBasedResult.copy(
+                processingTimeMs = System.currentTimeMillis() - startTime
+            )
+        }
+
         // Try LLM analysis for more nuanced detection using the LlmEngineManager
         // This automatically handles fallback between Gemini Nano and MediaPipe
         val activeEngine = llmEngineManager.activeEngine.value
@@ -278,6 +290,20 @@ class FalsePositiveAnalyzer @Inject constructor(
         ruleBasedResult.copy(
             processingTimeMs = System.currentTimeMillis() - startTime
         )
+    }
+
+    /** Whether the user's AI settings allow an LLM stage at all. */
+    private suspend fun isLlmAllowed(): Boolean {
+        if (llmEngineManager.isRuleBasedOnly()) return false
+        val settings = try {
+            aiSettingsRepository.get().settings.first()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not read AI settings, not using the LLM: ${e.message}")
+            return false
+        }
+        return settings.enabled && settings.selectedModel != com.flockyou.data.AiModel.RULE_BASED.id
     }
 
     /**

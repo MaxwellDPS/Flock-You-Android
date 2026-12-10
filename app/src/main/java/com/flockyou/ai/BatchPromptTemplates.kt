@@ -16,6 +16,9 @@ import com.flockyou.data.model.ThreatLevel
  */
 object BatchPromptTemplates {
 
+    /** Most detections listed in a correlation prompt; the rest are summarised as "+N more". */
+    internal const val MAX_CORRELATION_DETECTIONS = 12
+
     /**
      * Build a prompt to analyze patterns across multiple detections.
      */
@@ -314,17 +317,21 @@ PRIORITY_ACTION: <most important action to take>"""
         correlationType: String,
         confidenceFactors: List<String>
     ): String {
-        val detectionsSection = detections.mapIndexed { index, d ->
+        // A spatial cluster can hold many detections; cap them so the prompt fits the
+        // on-device model's context window.
+        val shown = detections.take(MAX_CORRELATION_DETECTIONS)
+        val omitted = detections.size - shown.size
+        val detectionsSection = shown.mapIndexed { index, d ->
             """Detection ${index + 1}:
 - Type: ${d.deviceType.displayName}
 - Protocol: ${d.protocol.displayName}
 - Method: ${d.detectionMethod.displayName}
 - Threat Level: ${d.threatLevel.displayName}
-- Signal: ${d.rssi} dBm
+- Signal: ${SignalLabels.value(d)}
 - Time: ${formatTimestampRelative(d.timestamp)}
 ${d.macAddress?.let { "- Identifier: $it" } ?: ""}
 ${if (d.latitude != null) "- Location: ${String.format("%.5f", d.latitude)}, ${String.format("%.5f", d.longitude)}" else ""}"""
-        }.joinToString("\n\n")
+        }.joinToString("\n\n") + if (omitted > 0) "\n\n(+$omitted more detections not shown)" else ""
 
         val factorsSection = if (confidenceFactors.isNotEmpty()) {
             """

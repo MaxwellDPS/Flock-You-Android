@@ -5,6 +5,8 @@ package com.flockyou.ai
  * Kept free of Android and ML Kit types so it can be unit tested.
  */
 object GeminiNanoErrors {
+    /** "OOM" not inside a longer word (OOM_ERROR still matches), so "room" or "zoom" in a message do not read as out-of-memory. */
+    private val OOM_WORD = Regex("(?<![A-Za-z])OOM(?![A-Za-z])", RegexOption.IGNORE_CASE)
 
     const val FEATURE_UNAVAILABLE_MESSAGE =
         "Gemini Nano is not available on this device (AICore does not provide the feature). " +
@@ -58,7 +60,7 @@ object GeminiNanoErrors {
                 "Model not ready. Please wait for initialization to complete."
 
             message.contains("OutOfMemory", ignoreCase = true) ||
-                message.contains("OOM", ignoreCase = true) ->
+                OOM_WORD.containsMatchIn(message) ->
                 "Device ran out of memory. Try closing other apps and retry."
 
             else -> "Inference failed: $message"
