@@ -121,7 +121,9 @@ class DetectionDeduplicator @Inject constructor() {
      * @return true if the detection should be throttled (suppressed)
      */
     fun shouldThrottle(detection: Detection): Boolean {
-        val key = generateThrottleKey(detection)
+        // Keyed per detection method so a more serious sighting of the same device is not
+        // throttled away by the routine re-sighting that arrived a moment earlier.
+        val key = "${detection.detectionMethod}|${generateThrottleKey(detection)}"
         val now = System.currentTimeMillis()
 
         val lastSeen = recentDetections[key]

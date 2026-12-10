@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -52,7 +51,8 @@ class CrossDomainAnalyzer @Inject constructor(
         private const val EARTH_RADIUS_METERS = 6371000.0
     }
 
-    // Configuration
+    // Configuration (written from the settings path, read on the analysis thread)
+    @Volatile
     private var config = CorrelationConfig()
 
     // Recent detections storage by domain
@@ -66,13 +66,16 @@ class CrossDomainAnalyzer @Inject constructor(
     private val _isAnalyzing = MutableStateFlow(false)
     val isAnalyzing: StateFlow<Boolean> = _isAnalyzing.asStateFlow()
 
-    // Tracker following history: MAC/UUID -> List of (lat, lon, timestamp)
-    private val trackerLocationHistory = ConcurrentHashMap<String, MutableList<LocationSighting>>()
+    // Per-device BLE sighting history (place + time) for following detection. Recorded on
+    // every sighting via recordSighting(): stored detections are one row per device, so
+    // several rows per device at different places never exist.
+    private val sightingHistory = DeviceSightingHistory(maxAgeMs = CLEANUP_AGE_MS)
 
-    private data class LocationSighting(
-        val latitude: Double,
-        val longitude: Double,
-        val timestamp: Long
+    // Correlation ids already alerted on, so a persisting pattern alerts once (bounded)
+    private val alertedCorrelationIds = java.util.Collections.newSetFromMap(
+        object : java.util.LinkedHashMap<String, Boolean>() {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?) = size > 500
+        }
     )
 
     init {
@@ -95,7 +98,7 @@ class CrossDomainAnalyzer @Inject constructor(
      */
     fun registerDetection(detection: Detection) {
         val protocolKey = detection.protocol.name
-        val list = recentDetections.getOrPut(protocolKey) { mutableListOf() }
+        val list = recentDetections.computeIfAbsent(protocolKey) { mutableListOf() }
 
         synchronized(list) {
             list.add(detection)
@@ -106,26 +109,37 @@ class CrossDomainAnalyzer @Inject constructor(
             }
         }
 
-        // Track location for tracker following analysis
-        if (isTracker(detection) && detection.latitude != null && detection.longitude != null) {
-            val trackerId = detection.macAddress ?: detection.deviceName ?: return
-            val history = trackerLocationHistory.getOrPut(trackerId) { mutableListOf() }
-            synchronized(history) {
-                history.add(
-                    LocationSighting(
-                        detection.latitude,
-                        detection.longitude,
-                        detection.timestamp
-                    )
-                )
-                // Keep only recent history
-                val cutoff = System.currentTimeMillis() - CLEANUP_AGE_MS
-                history.removeAll { it.timestamp < cutoff }
-            }
-        }
-
         Log.d(TAG, "Registered detection: ${detection.deviceType.displayName} (${detection.protocol.name})")
     }
+
+    /**
+     * Record one sighting of a stored BLE device for following detection. Call on every
+     * sighting (new or re-sighting), not only for new detections.
+     *
+     * @param stored the stored detection row for the device; its id is the device key, which
+     *   stays the same when the device's MAC rotates and the upsert still matched the row
+     * @param sighting this sighting (its location and timestamp are recorded)
+     */
+    fun recordSighting(stored: Detection, sighting: Detection) {
+        if (stored.protocol != DetectionProtocol.BLUETOOTH_LE) return
+        sightingHistory.record(
+            deviceKey = stored.id,
+            latest = stored,
+            latitude = sighting.latitude,
+            longitude = sighting.longitude,
+            timestamp = sighting.timestamp
+        )
+    }
+
+    /** True while any device has recorded sightings (following can be judged from them). */
+    val hasSightingHistory: Boolean get() = sightingHistory.size > 0
+
+    /**
+     * True the first time a given correlation id is offered, false afterwards, so the service
+     * alerts once per persisting correlation instead of on every analysis pass.
+     */
+    fun shouldAlertForCorrelation(correlationId: String): Boolean =
+        synchronized(alertedCorrelationIds) { alertedCorrelationIds.add(correlationId) }
 
     /**
      * Analyze recent detections for cross-domain correlations.
@@ -150,7 +164,12 @@ class CrossDomainAnalyzer @Inject constructor(
                 now - it.timestamp <= timeWindowMs
             }
 
-            if (windowedDetections.isEmpty()) {
+            // Following is judged from the sighting history, which outlives the window
+            val followingPatterns = detectFollowingPattern(now, timeWindowMs)
+
+            if (windowedDetections.isEmpty() && followingPatterns.isEmpty()) {
+                // Clear what the last pass found, or stale threats stay on screen
+                _correlatedThreats.value = emptyList()
                 return@withContext CorrelationAnalysisResult(
                     correlatedThreats = emptyList(),
                     totalDetectionsAnalyzed = 0,
@@ -170,10 +189,7 @@ class CrossDomainAnalyzer @Inject constructor(
             )
             correlations.addAll(imsiCatcherCombos)
 
-            // 2. Check for Following Patterns
-            val followingPatterns = detectFollowingPattern(
-                byProtocol[DetectionProtocol.BLUETOOTH_LE] ?: emptyList()
-            )
+            // 2. Following Patterns (computed above from the sighting history)
             correlations.addAll(followingPatterns)
 
             // 3. Check for Coordinated Surveillance
@@ -194,10 +210,10 @@ class CrossDomainAnalyzer @Inject constructor(
             val spatialClusters = detectSpatialClustering(windowedDetections)
             correlations.addAll(spatialClusters)
 
-            // Filter by minimum correlation score
+            // Filter by minimum correlation score (ids are stable, keep one per id)
             val significantCorrelations = correlations.filter {
                 it.correlationScore >= config.minCorrelationScore
-            }
+            }.distinctBy { it.id }
 
             // Enhance with LLM if enabled
             val enhancedCorrelations = if (config.enableLlmEnhancement) {
@@ -293,7 +309,7 @@ class CrossDomainAnalyzer @Inject constructor(
 
                         correlations.add(
                             CorrelatedThreat(
-                                id = "imsi-combo-${UUID.randomUUID()}",
+                                id = stableCorrelationId("imsi-combo", listOf(cellular.id, gnss.id)),
                                 detections = listOf(cellular, gnss),
                                 correlationType = CorrelationType.IMSI_CATCHER_COMBO,
                                 correlationScore = correlationScore,
@@ -321,38 +337,31 @@ class CrossDomainAnalyzer @Inject constructor(
 
     /**
      * Detect Following Pattern - same device seen at multiple locations.
+     *
+     * Based on the per-device sighting history (see [recordSighting]). A device counts while
+     * it has been seen within [timeWindowMs] and has stops at enough distinct places (at
+     * least 50 m apart) within the history age limit.
      */
-    private fun detectFollowingPattern(
-        bleDetections: List<Detection>
-    ): List<CorrelatedThreat> {
+    private fun detectFollowingPattern(now: Long, timeWindowMs: Long): List<CorrelatedThreat> {
         val correlations = mutableListOf<CorrelatedThreat>()
 
-        // Group by device identifier (MAC or name)
-        val byDevice = bleDetections
-            .filter { it.macAddress != null || it.deviceName != null }
-            .groupBy { it.macAddress ?: it.deviceName!! }
-
-        for ((deviceId, detections) in byDevice) {
-            // Get distinct locations
-            val locationsWithTimestamp = detections
-                .filter { it.latitude != null && it.longitude != null }
-                .map { Triple(it.latitude!!, it.longitude!!, it.timestamp) }
+        for (history in sightingHistory.snapshot(now)) {
+            val stops = history.stops
+            if (now - stops.maxOf { it.lastSeen } > timeWindowMs) continue
 
             // Find distinct locations (at least 50m apart)
-            val distinctLocations = mutableListOf<Triple<Double, Double, Long>>()
-            for (loc in locationsWithTimestamp) {
+            val distinctLocations = mutableListOf<DeviceSightingHistory.Stop>()
+            for (stop in stops) {
                 val isDistinct = distinctLocations.none { existing ->
-                    haversineDistance(loc.first, loc.second, existing.first, existing.second) < 50
+                    haversineDistance(stop.latitude, stop.longitude, existing.latitude, existing.longitude) < 50
                 }
-                if (isDistinct) {
-                    distinctLocations.add(loc)
-                }
+                if (isDistinct) distinctLocations.add(stop)
             }
 
             if (distinctLocations.size >= config.followingPatternMinLocations) {
-                val firstDetection = detections.minByOrNull { it.timestamp }!!
-                val lastDetection = detections.maxByOrNull { it.timestamp }!!
-                val followingDuration = lastDetection.timestamp - firstDetection.timestamp
+                val deviceId = history.latest.macAddress ?: history.latest.deviceName ?: history.deviceKey
+                val detections = listOf(history.latest)
+                val followingDuration = stops.maxOf { it.lastSeen } - stops.minOf { it.firstSeen }
 
                 // Calculate correlation score based on location count and duration.
                 // Meeting the minimum location count is already the documented pattern
@@ -378,7 +387,7 @@ class CrossDomainAnalyzer @Inject constructor(
 
                 correlations.add(
                     CorrelatedThreat(
-                        id = "following-${UUID.randomUUID()}",
+                        id = stableCorrelationId("following", listOf(history.deviceKey)),
                         detections = detections,
                         correlationType = CorrelationType.FOLLOWING_PATTERN,
                         correlationScore = correlationScore,
@@ -478,7 +487,7 @@ class CrossDomainAnalyzer @Inject constructor(
 
                         correlations.add(
                             CorrelatedThreat(
-                                id = "coordinated-${UUID.randomUUID()}",
+                                id = stableCorrelationId("coordinated", detections.map { it.id }),
                                 detections = detections,
                                 correlationType = CorrelationType.COORDINATED_SURVEILLANCE,
                                 correlationScore = correlationScore,
@@ -548,7 +557,7 @@ class CrossDomainAnalyzer @Inject constructor(
 
                     correlations.add(
                         CorrelatedThreat(
-                            id = "tracker-network-${UUID.randomUUID()}",
+                            id = stableCorrelationId("tracker-network", manufacturerTrackers.map { it.id }),
                             detections = manufacturerTrackers,
                             correlationType = CorrelationType.TRACKER_NETWORK,
                             correlationScore = correlationScore,
@@ -614,7 +623,7 @@ class CrossDomainAnalyzer @Inject constructor(
                     if (correlationScore >= config.minCorrelationScore) {
                         correlations.add(
                             CorrelatedThreat(
-                                id = "timing-${UUID.randomUUID()}",
+                                id = stableCorrelationId("timing", cluster.map { it.id }),
                                 detections = cluster,
                                 correlationType = CorrelationType.TIMING_CORRELATION,
                                 correlationScore = correlationScore,
@@ -705,7 +714,7 @@ class CrossDomainAnalyzer @Inject constructor(
 
                 correlations.add(
                     CorrelatedThreat(
-                        id = "cluster-${UUID.randomUUID()}",
+                        id = stableCorrelationId("cluster", cluster.map { it.id }),
                         detections = cluster,
                         correlationType = CorrelationType.SPATIAL_CLUSTERING,
                         correlationScore = correlationScore,
@@ -969,8 +978,9 @@ class CrossDomainAnalyzer @Inject constructor(
      * Clear all stored data
      */
     fun clear() {
-        recentDetections.values.forEach { it.clear() }
-        trackerLocationHistory.clear()
+        recentDetections.values.forEach { list -> synchronized(list) { list.clear() } }
+        sightingHistory.clear()
+        synchronized(alertedCorrelationIds) { alertedCorrelationIds.clear() }
         _correlatedThreats.value = emptyList()
     }
 
@@ -986,13 +996,6 @@ class CrossDomainAnalyzer @Inject constructor(
             }
         }
 
-        trackerLocationHistory.values.forEach { list ->
-            synchronized(list) {
-                list.removeAll { it.timestamp < cutoff }
-            }
-        }
-
-        // Remove empty tracker histories
-        trackerLocationHistory.entries.removeIf { it.value.isEmpty() }
+        sightingHistory.prune()
     }
 }

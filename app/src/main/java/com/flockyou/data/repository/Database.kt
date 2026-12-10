@@ -189,6 +189,37 @@ interface DetectionDao {
     @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = :timestamp, rssi = :rssi, latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude) WHERE id = :id")
     suspend fun updateSeenById(id: String, timestamp: Long, rssi: Int, latitude: Double?, longitude: Double?)
 
+    /**
+     * Raise a stored row to a more serious sighting (higher threat level or a more serious
+     * detection method) and record the re-sighting. Callers must never pass a lower level.
+     */
+    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = :timestamp, rssi = :rssi, latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude), threatLevel = :threatLevel, threatScore = :threatScore, detectionMethod = :detectionMethod, matchedPatterns = :matchedPatterns WHERE id = :id")
+    suspend fun updateEscalationById(
+        id: String,
+        timestamp: Long,
+        rssi: Int,
+        latitude: Double?,
+        longitude: Double?,
+        threatLevel: ThreatLevel,
+        threatScore: Int,
+        detectionMethod: DetectionMethod,
+        matchedPatterns: String?
+    )
+
+    /*
+     * Upsert match lookups. Each one only returns rows on the same side of the test-mode
+     * boundary as the incoming detection (test rows carry "[TEST_MODE" in matchedPatterns),
+     * so test data and real sightings never merge into each other's rows.
+     */
+    @Query("SELECT * FROM detections WHERE macAddress = :macAddress AND (COALESCE(matchedPatterns, '') LIKE '%[TEST_MODE%') = :testMode ORDER BY lastSeenTimestamp DESC LIMIT 1")
+    suspend fun getUpsertMatchByMac(macAddress: String, testMode: Boolean): Detection?
+
+    @Query("SELECT * FROM detections WHERE ssid = :ssid AND (COALESCE(matchedPatterns, '') LIKE '%[TEST_MODE%') = :testMode ORDER BY lastSeenTimestamp DESC LIMIT 1")
+    suspend fun getUpsertMatchBySsid(ssid: String, testMode: Boolean): Detection?
+
+    @Query("SELECT * FROM detections WHERE serviceUuids LIKE '%' || :serviceUuid || '%' AND (COALESCE(matchedPatterns, '') LIKE '%[TEST_MODE%') = :testMode ORDER BY lastSeenTimestamp DESC LIMIT 1")
+    suspend fun getUpsertMatchByServiceUuid(serviceUuid: String, testMode: Boolean): Detection?
+
     @Query("SELECT COUNT(*) FROM detections")
     fun getTotalDetectionCount(): Flow<Int>
     

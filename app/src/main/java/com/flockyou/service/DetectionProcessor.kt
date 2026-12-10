@@ -15,6 +15,7 @@ import com.flockyou.BuildConfig
 import com.flockyou.MainActivity
 import com.flockyou.R
 import com.flockyou.ui.EmergencyAlertActivity
+import com.flockyou.data.repository.UpsertResult
 import com.flockyou.data.model.*
 import com.flockyou.detection.handler.BleDetectionContext
 import com.flockyou.detection.handler.BleDetectionResult
@@ -111,25 +112,34 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         }
 
         // Choose storage based on ephemeral mode (Priority 1)
-        val isNew = if (storeInMemory) {
+        val upsert = if (storeInMemory) {
             // Ephemeral mode (or database unavailable): store in RAM only
-            ephemeralRepository.upsertDetection(detectionWithFp).also { broadcastEphemeralDetections() }
+            ephemeralRepository.upsertDetectionWithResult(detectionWithFp).also { broadcastEphemeralDetections() }
         } else {
             // Normal mode: persist to encrypted database
-            repository.upsertDetection(detectionWithFp)
+            repository.upsertDetectionWithResult(detectionWithFp)
+        }
+        // New row, or an existing row raised to a more serious level/method (e.g. a known
+        // tracker now following the user). `stored` keeps the existing row's id on escalation.
+        val stored = upsert.detection
+        // Every real sighting feeds the per-device history used for following detection
+        if (upsert.outcome != UpsertResult.Outcome.THROTTLED) {
+            crossDomainAnalyzer.recordSighting(stored, detectionWithFp)
         }
 
-        if (isNew) {
-            // New detection (atomic updates - detections arrive concurrently)
-            ScanningServiceState.detectionCount.update { it + 1 }
-            ScanningServiceState.scanStats.update { it.copy(detectionsCreated = it.detectionsCreated + 1) }
-            ScanningServiceState.lastDetection.value = detectionWithFp
+        if (upsert.shouldAlert) {
+            if (upsert.isNew) {
+                // New detection (atomic updates - detections arrive concurrently)
+                ScanningServiceState.detectionCount.update { it + 1 }
+                ScanningServiceState.scanStats.update { it.copy(detectionsCreated = it.detectionsCreated + 1) }
+            }
+            ScanningServiceState.lastDetection.value = stored
             broadcastLastDetection()
             broadcastStateToClients()
 
             // Register with cross-domain analyzer for correlation analysis
             try {
-                crossDomainAnalyzer.registerDetection(detectionWithFp)
+                crossDomainAnalyzer.registerDetection(stored)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to register detection with correlation analyzer: ${e.message}")
             }
@@ -142,7 +152,7 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
                 try {
                     BackgroundAnalysisWorker.triggerForDetections(
                         this@handleDetection,
-                        listOf(detectionWithFp.id)
+                        listOf(stored.id)
                     )
                     if (BuildConfig.DEBUG) {
                         Log.d(TAG, "Queued detection for LLM analysis: ${detectionWithFp.id}")
@@ -158,7 +168,7 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
             if (fpScore == null || fpScore < com.flockyou.ai.FalsePositiveAnalyzer.HIGH_CONFIDENCE_FP_THRESHOLD) {
                 // "This is my device" lowers alerting only (never for behavioural detections).
                 // Per-device-type alert overrides are applied inside alertUser().
-                alertUser(detectionWithFp, isOwnDevice = isOwnDeviceForAlerting(detectionWithFp))
+                alertUser(stored, isOwnDevice = isOwnDeviceForAlerting(stored))
             } else {
                 Log.i(TAG, "Alert suppressed due to high FP confidence: ${detectionWithFp.deviceType} - " +
                         "${detectionWithFp.macAddress ?: detectionWithFp.ssid} " +

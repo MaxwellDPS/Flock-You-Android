@@ -372,8 +372,14 @@ internal fun ScanningService.startRogueWifiMonitoring() {
 
                 val detection = rogueWifiMonitor?.anomalyToDetection(anomaly)
                 detection?.let { det ->
-                    // Check if we already have this detection
+                    // Check if we already have this detection. A row that merely shares the
+                    // SSID/BSSID but records a different anomaly kind, or a lower severity,
+                    // must not swallow this one (e.g. an evil twin of a stored network).
                     val existing = findStoredDetection(det.macAddress, det.ssid)
+                        ?.takeIf {
+                            it.detectionMethod == det.detectionMethod &&
+                                it.threatLevel.severity >= det.threatLevel.severity
+                        }
 
                     if (existing == null) {
                         try {

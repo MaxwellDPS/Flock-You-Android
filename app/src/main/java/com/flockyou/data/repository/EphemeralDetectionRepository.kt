@@ -183,26 +183,37 @@ class EphemeralDetectionRepository @Inject constructor(
      * Thread-safe: Uses mutex to prevent race conditions during read-modify-write.
      * Uses enhanced deduplication with throttling and composite key matching.
      */
-    suspend fun upsertDetection(detection: Detection): Boolean {
+    suspend fun upsertDetection(detection: Detection): Boolean =
+        upsertDetectionWithResult(detection).isNew
+
+    /**
+     * Like [upsertDetection] but tells NEW, ESCALATED, SEEN_AGAIN and THROTTLED apart.
+     * Same merge rules as [DetectionRepository.upsertDetectionWithResult]: a more serious
+     * sighting raises the stored row, a less serious one never downgrades it, and test-mode
+     * and real detections never match each other.
+     */
+    suspend fun upsertDetectionWithResult(detection: Detection): UpsertResult {
         // 1. Check throttling first (rapid detection suppression) - outside mutex
         if (deduplicator.shouldThrottle(detection)) {
             Log.d(TAG, "Throttled rapid detection: ${detection.macAddress ?: detection.ssid}")
-            return false  // Treat as duplicate
+            return UpsertResult(UpsertResult.Outcome.THROTTLED, detection)
         }
 
         return mutex.withLock {
+            // Only rows on the same side of the test-mode boundary are merge candidates
             val currentList = _detections.value
+            val candidatesList = currentList.filter { DetectionUpsertPolicy.canMerge(detection, it) }
 
             // 2. Try existing match strategies (MAC, SSID)
-            val existingByMac = detection.macAddress?.let { mac -> currentList.find { it.macAddress == mac } }
+            val existingByMac = detection.macAddress?.let { mac -> candidatesList.find { it.macAddress == mac } }
             val existingBySsid = if (existingByMac == null) {
-                detection.ssid?.let { ssid -> currentList.find { it.ssid == ssid } }
+                detection.ssid?.let { ssid -> candidatesList.find { it.ssid == ssid } }
             } else null
 
             // 3. Try service UUID match for BLE devices
             val existingByServiceUuid = if (existingByMac == null && existingBySsid == null) {
-                detection.serviceUuids?.split(",")?.firstOrNull()?.trim()?.let { uuid ->
-                    currentList.find { it.serviceUuids?.contains(uuid) == true }
+                detection.serviceUuids?.split(",")?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { uuid ->
+                    candidatesList.find { it.serviceUuids?.contains(uuid) == true }
                 }
             } else null
 
@@ -211,15 +222,16 @@ class EphemeralDetectionRepository @Inject constructor(
                 val candidates = getRecentDetectionsByType(
                     detection.deviceType,
                     System.currentTimeMillis() - COMPOSITE_KEY_WINDOW_MS
-                )
+                ).filter { DetectionUpsertPolicy.canMerge(detection, it) }
                 deduplicator.findMatch(detection, candidates)
             } else null
 
             val existing = existingByMac ?: existingBySsid ?: existingByServiceUuid ?: existingByComposite
 
             if (existing != null) {
-                // Update existing
-                val updated = existing.copy(
+                // Raise the row if this sighting is more serious; never downgrade it
+                val escalated = DetectionUpsertPolicy.escalate(existing, detection)
+                val updated = (escalated ?: existing).copy(
                     lastSeenTimestamp = detection.timestamp,
                     rssi = detection.rssi,
                     latitude = detection.latitude ?: existing.latitude,
@@ -233,7 +245,13 @@ class EphemeralDetectionRepository @Inject constructor(
                     mutableList[index] = updated
                     _detections.value = mutableList
                 }
-                false
+                if (escalated != null) {
+                    Log.i(TAG, "Escalated ${existing.id}: ${existing.threatLevel}/${existing.detectionMethod} -> " +
+                        "${escalated.threatLevel}/${escalated.detectionMethod}")
+                    UpsertResult(UpsertResult.Outcome.ESCALATED, updated)
+                } else {
+                    UpsertResult(UpsertResult.Outcome.SEEN_AGAIN, updated)
+                }
             } else {
                 val mutableList = currentList.toMutableList()
                 mutableList.add(0, detection)
@@ -244,7 +262,7 @@ class EphemeralDetectionRepository @Inject constructor(
                 } else {
                     _detections.value = mutableList
                 }
-                true
+                UpsertResult(UpsertResult.Outcome.NEW, detection)
             }
         }
     }
