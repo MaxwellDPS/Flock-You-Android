@@ -209,3 +209,33 @@ internal object ShannonNoDataWatch {
                 "client of the node (for example the vendor DM daemon) may be consuming the stream."
     }
 }
+
+/**
+ * Periodic progress line of an open diagnostic session, at warning level so release builds
+ * show it. Every minute for the first [FAST_LINES] lines after the monitor starts, then every
+ * [SLOW_INTERVAL_MS], so a long-running service does not fill the log.
+ */
+internal object ShannonHeartbeat {
+    const val FAST_INTERVAL_MS = 60_000L
+    const val SLOW_INTERVAL_MS = 15 * 60_000L
+    const val FAST_LINES = 10
+    private const val HEAD_BYTES = 16
+
+    fun intervalMs(linesLogged: Int): Long = if (linesLogged < FAST_LINES) FAST_INTERVAL_MS else SLOW_INTERVAL_MS
+
+    fun line(
+        openForMs: Long,
+        access: DiagAccess,
+        sessionStarted: Boolean,
+        bytes: Long,
+        framesDecoded: Long,
+        framesCorrupt: Long,
+        emptyReads: Long
+    ): String = "SDM session open ${openForMs / 1000}s: access=$access sessionStarted=$sessionStarted " +
+        "bytes=$bytes frames=$framesDecoded corrupt=$framesCorrupt emptyReads=$emptyReads"
+
+    /** The first bytes of a read as hex: a frame's header, never more than [HEAD_BYTES]. */
+    fun hexHead(buffer: ByteArray, length: Int): String =
+        buffer.take(length.coerceIn(0, HEAD_BYTES)).joinToString(" ") { "%02x".format(it.toInt() and 0xFF) }
+}
+

@@ -141,4 +141,23 @@ class ShannonReconnectPolicyTest {
         val end = DiagSessionEnd.Ended(DiagAccess.READ_WRITE, sessionStarted = true, bytesRead = 0L, noData = true)
         assertFalse(tracker.onSessionEnd(end).announce)
     }
+
+    @Test
+    fun `progress lines come every minute at first and then thin out`() {
+        assertEquals(ShannonHeartbeat.FAST_INTERVAL_MS, ShannonHeartbeat.intervalMs(0))
+        assertEquals(ShannonHeartbeat.FAST_INTERVAL_MS, ShannonHeartbeat.intervalMs(ShannonHeartbeat.FAST_LINES - 1))
+        assertEquals(ShannonHeartbeat.SLOW_INTERVAL_MS, ShannonHeartbeat.intervalMs(ShannonHeartbeat.FAST_LINES))
+    }
+
+    @Test
+    fun `the progress line carries every counter and the data head is at most 16 bytes`() {
+        val line = ShannonHeartbeat.line(61_000L, DiagAccess.READ_WRITE, true, 0L, 0L, 0L, 3L)
+        assertEquals(
+            "SDM session open 61s: access=READ_WRITE sessionStarted=true bytes=0 frames=0 corrupt=0 emptyReads=3",
+            line
+        )
+        val head = ShannonHeartbeat.hexHead(ByteArray(64) { 0x7F }, 64)
+        assertEquals(16, head.split(" ").size)
+        assertEquals("7f 00", ShannonHeartbeat.hexHead(byteArrayOf(0x7F, 0x00, 0x11), 2))
+    }
 }

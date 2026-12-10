@@ -100,6 +100,10 @@ class ShannonDiagMonitor(
     @Volatile
     private var activeStream: RandomAccessFile? = null
 
+    // Progress lines written so far (they thin out after the first few; see ShannonHeartbeat)
+    @Volatile
+    private var heartbeatsLogged = 0
+
     // Last session-end cause written to the log (one line per distinct cause)
     @Volatile
     private var lastLoggedEndCause: String? = null
@@ -300,7 +304,25 @@ class ShannonDiagMonitor(
             var lastDataAt = SystemClock.elapsedRealtime()
             var noDataAnnounced = false
             var emptyReads = 0L
+            val sessionOpenedAt = SystemClock.elapsedRealtime()
+            var lastHeartbeatAt = sessionOpenedAt
             while (isActive) {
+                // Unconditional progress line: a release build has no other way to show
+                // whether bytes arrive, and whether they frame, without lucky log timing
+                val tickNow = SystemClock.elapsedRealtime()
+                if (tickNow - lastHeartbeatAt >= ShannonHeartbeat.intervalMs(heartbeatsLogged)) {
+                    lastHeartbeatAt = tickNow
+                    heartbeatsLogged++
+                    Log.w(TAG, ShannonHeartbeat.line(
+                        openForMs = tickNow - sessionOpenedAt,
+                        access = access,
+                        sessionStarted = sessionStarted,
+                        bytes = bytesTotal,
+                        framesDecoded = frameParser.framesDecoded,
+                        framesCorrupt = frameParser.framesCorrupt,
+                        emptyReads = emptyReads
+                    ))
+                }
                 // The node's read() does not block until data arrives: it returns 0 when no
                 // frame is queued, which Java's stream read() reports as end of stream. Wait
                 // with poll() and read through Os, where 0 simply means "nothing yet".
@@ -366,6 +388,9 @@ class ShannonDiagMonitor(
                 lastDataAt = SystemClock.elapsedRealtime()
 
                 if (bytesTotal == 0L) {
+                    // Frame header bytes only (sync, length, type): enough to check framing
+                    Log.w(TAG, "First modem data on this session: $bytesRead bytes, head=" +
+                        ShannonHeartbeat.hexHead(buffer, bytesRead))
                     reconnect.onDataReceived()
                     if (access == DiagAccess.READ_ONLY) {
                         _statusDetail.value = "Listening read-only to a session started by another client"
