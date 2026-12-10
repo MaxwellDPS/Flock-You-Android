@@ -652,6 +652,8 @@ class UltrasonicDetector(
                     bufferSize
                 )
                 synchronized(audioRecordLock) { audioRecord = recorder }
+                // Device Integrity's microphone monitor must not report our own recording
+                com.flockyou.integrity.OwnAudioSessions.add(recorder.audioSessionId)
 
                 if (recorder.state != AudioRecord.STATE_INITIALIZED) {
                     Log.e(TAG, "AudioRecord failed to initialize")

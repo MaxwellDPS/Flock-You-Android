@@ -63,7 +63,8 @@ fun SettingsScreen(
     onNavigateToServiceHealth: () -> Unit = {},
     onNavigateToTestMode: () -> Unit = {},
     onNavigateToFlipperSettings: () -> Unit = {},
-    onNavigateToBugSweep: () -> Unit = {}
+    onNavigateToBugSweep: () -> Unit = {},
+    onNavigateToDeviceIntegrity: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -685,6 +686,15 @@ fun SettingsScreen(
                         title = "App Lock",
                         subtitle = "PIN and biometric authentication",
                         onClick = onNavigateToSecurity
+                    )
+                }
+
+                item {
+                    SettingsItem(
+                        icon = Icons.Default.HealthAndSafety,
+                        title = "Device Integrity",
+                        subtitle = "Monitoring apps, microphone and camera use, USB and 2G exposure on this phone",
+                        onClick = onNavigateToDeviceIntegrity
                     )
                 }
 

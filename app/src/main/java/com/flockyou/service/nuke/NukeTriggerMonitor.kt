@@ -4,11 +4,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.usb.UsbManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.util.Log
+import com.flockyou.integrity.UsbIntegrityWatcher
 
 /**
  * Runtime monitoring for the wipe triggers whose system events are not delivered to
@@ -19,6 +21,11 @@ import android.util.Log
  * - the device-side USB state (USB_STATE is only sent to registered receivers, so a
  *   connection to a computer that does not charge-notify was missed)
  * - SIM state (sent by the telephony process; see [registerSimReceiver])
+ *
+ * The USB events are also handed to Device Integrity ([UsbIntegrityWatcher]), together with
+ * host-mode attach events (a peripheral plugged into the phone), so that feature needs no
+ * receiver of its own. That path only raises an alert; it is independent of the wipe
+ * settings and never triggers a wipe.
  *
  * Events are relayed as explicit in-app broadcasts to the existing receivers, which hold
  * all trigger logic and check the user's settings. Nothing leaves the device.
@@ -59,8 +66,14 @@ object NukeTriggerMonitor {
                         // Only connections are interesting; skip the sticky "disconnected" state
                         if (intent.getBooleanExtra("connected", false)) {
                             relay(context, UsbWatchdogReceiver::class.java, UsbWatchdogReceiver.ACTION_CHECK_USB)
+                            // Device Integrity looks at the same event (alert only, never a wipe)
+                            UsbIntegrityWatcher.onUsbEvent(context)
                         }
                     }
+                    // Host mode: a peripheral was plugged into this phone. Not a wipe trigger
+                    // (see UsbWatchdogReceiver); Device Integrity checks it for HID / storage.
+                    UsbManager.ACTION_USB_DEVICE_ATTACHED,
+                    UsbManager.ACTION_USB_ACCESSORY_ATTACHED -> UsbIntegrityWatcher.onUsbEvent(context)
                     Intent.ACTION_AIRPLANE_MODE_CHANGED -> relayNetworkCheck(context)
                 }
             }
@@ -68,6 +81,8 @@ object NukeTriggerMonitor {
 
         val filter = IntentFilter().apply {
             addAction(ACTION_USB_STATE)
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_ACCESSORY_ATTACHED)
             addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
         }
 

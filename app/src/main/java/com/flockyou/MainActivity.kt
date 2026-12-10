@@ -46,6 +46,7 @@ import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.privilege.PrivilegeModeDetector
 import com.flockyou.privilege.SystemPermissionHelper
 import com.flockyou.security.AppLockManager
+import com.flockyou.ui.screens.DeviceIntegrityScreen
 import com.flockyou.ui.screens.LockScreen
 import com.flockyou.ui.screens.MainScreen
 import com.flockyou.ui.screens.MapScreen
@@ -583,7 +584,8 @@ fun AppNavigation(
                 onNavigateToServiceHealth = { navController.navigateSingleTop("service_health") },
                 onNavigateToTestMode = { navController.navigateSingleTop("test_mode") },
                 onNavigateToFlipperSettings = { navController.navigateSingleTop("flipper_settings") },
-                onNavigateToBugSweep = { navController.navigateSingleTop("bug_sweep") }
+                onNavigateToBugSweep = { navController.navigateSingleTop("bug_sweep") },
+                onNavigateToDeviceIntegrity = { navController.navigateSingleTop("device_integrity") }
             )
         }
         composable("nearby") {
@@ -614,6 +616,11 @@ fun AppNavigation(
         composable("security") {
             SecuritySettingsScreen(
                 appLockManager = appLockManager,
+                onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
+        composable("device_integrity") {
+            DeviceIntegrityScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }

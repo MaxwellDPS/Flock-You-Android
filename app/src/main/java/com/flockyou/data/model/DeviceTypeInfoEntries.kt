@@ -245,7 +245,7 @@ internal object DeviceTypeInfoEntries {
                     "📱 Use Signal, WhatsApp, or other E2E encrypted apps for sensitive communications",
                     "📍 Note your location and time - document for potential legal challenges",
                     "🚶 Leave the area if possible - StingRays have limited range (~1-2 km)",
-                    "⚙️ Disable 2G on your phone if supported (Settings → Network → Preferred type → LTE/5G only)",
+                    "⚙️ Disable 2G on your phone if supported (Settings → Network → Preferred type → LTE/5G only); Settings → Device Integrity in this app shows whether 2G is allowed",
                     "🔒 Avoid making regular phone calls or SMS - use encrypted messaging instead",
                     "📸 Look for suspicious vehicles (vans, SUVs) with antennas or running generators",
                     "⚠️ FALSE POSITIVE? This could also be triggered by poor coverage, moving between towers, or network maintenance"

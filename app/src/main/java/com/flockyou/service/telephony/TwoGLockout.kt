@@ -227,6 +227,28 @@ internal class TwoGLockout(
                 granted(context, Manifest.permission.MODIFY_PHONE_STATE) &&
                 granted(context, "android.permission.READ_PRIVILEGED_PHONE_STATE")
 
+        /**
+         * Read-only view of the "Allow 2G" setting for the Device Integrity check: the
+         * ENABLE_2G-reason mask of the default data SIM and the modem's supported mask
+         * (0 when unknown). Null when this build cannot read it (below Android 13, or
+         * READ_PRIVILEGED_PHONE_STATE not granted, i.e. a sideload install).
+         */
+        @SuppressLint("MissingPermission", "NewApi") // gated by the checks below
+        fun readEnable2gState(context: Context): Pair<Long, Long>? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                !granted(context, "android.permission.READ_PRIVILEGED_PHONE_STATE")
+            ) return null
+            return try {
+                val tm = telephonyFor(context, SubscriptionManager.getDefaultDataSubscriptionId())
+                val mask = tm.getAllowedNetworkTypesForReason(REASON_ENABLE_2G)
+                val supported = try { tm.supportedRadioAccessFamily } catch (t: Throwable) { 0L }
+                Pair(mask, supported)
+            } catch (t: Throwable) {
+                Log.d(TAG, "Could not read the 2G setting: ${t.message}")
+                null
+            }
+        }
+
         private fun granted(context: Context, permission: String) =
             ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
