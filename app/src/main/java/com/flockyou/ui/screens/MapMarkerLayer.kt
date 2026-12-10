@@ -598,7 +598,7 @@ internal fun MapDetectionSheet(
                                 Icon(
                                     imageVector = if (showCopiedToast) Icons.Default.Check else Icons.Default.ContentCopy,
                                     contentDescription = "Copy coordinates",
-                                    tint = if (showCopiedToast) StatusActive else MaterialTheme.colorScheme.primary
+                                    tint = if (showCopiedToast) FlockTheme.colors.statusActive else MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -707,17 +707,17 @@ internal fun GpsStatusIndicator(
 ) {
     val (statusColor, statusIcon, statusText) = when (status) {
         MapGpsStatus.ACTIVE -> Triple(
-            StatusActive,
+            FlockTheme.colors.statusActive,
             Icons.Default.GpsFixed,
             "GPS Active"
         )
         MapGpsStatus.SEARCHING -> Triple(
-            StatusWarning,
+            FlockTheme.colors.statusWarning,
             Icons.Default.GpsNotFixed,
             "Searching..."
         )
         MapGpsStatus.DISABLED -> Triple(
-            StatusError,
+            FlockTheme.colors.statusError,
             Icons.Default.GpsOff,
             "Disabled"
         )

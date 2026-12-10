@@ -33,8 +33,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.*
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.DeviceType
+import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.PatternType
 import com.flockyou.ui.components.OuiLookupViewModel
+import com.flockyou.ui.components.toColor
+import com.flockyou.ui.components.toTextColor
 import com.flockyou.ui.theme.*
 
 /**
@@ -303,13 +306,16 @@ private fun UnifiedPatternCard(
 ) {
     var expanded by remember { mutableStateOf(false) }
 
-    val threatColor = when {
-        threatScore >= 90 -> ThreatCritical
-        threatScore >= 75 -> ThreatHigh
-        threatScore >= 50 -> ThreatMedium
-        threatScore >= 25 -> ThreatLow
-        else -> ThreatInfo
+    // Rule-score bands (75 / 25) differ from scoreToThreatLevel (70 / 30); kept as they were.
+    val threatLevel = when {
+        threatScore >= 90 -> ThreatLevel.CRITICAL
+        threatScore >= 75 -> ThreatLevel.HIGH
+        threatScore >= 50 -> ThreatLevel.MEDIUM
+        threatScore >= 25 -> ThreatLevel.LOW
+        else -> ThreatLevel.INFO
     }
+    val threatColor = threatLevel.toColor()
+    val threatTextColor = threatLevel.toTextColor()
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -396,7 +402,7 @@ private fun UnifiedPatternCard(
                             text = "$threatScore%",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = threatColor,
+                            color = threatTextColor,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }

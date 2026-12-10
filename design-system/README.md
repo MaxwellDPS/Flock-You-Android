@@ -110,6 +110,61 @@ Kotlin files:
 - `ui/components/ThemeExtensions.kt` - `ThreatLevel.toColor()/toTextColor()/toContainerColor()/toOnContainerColor()/toIcon()`,
   `DetectionProtocol.toColor()/toIcon()`, `SignalStrength.toColor()`, `DeviceType.toIcon()`.
 
+The old `AppColors` object and its deprecated top-level colour aliases (`ThreatCritical`, `StatusActive`, ...)
+are gone; `ThemeAliasRemovalTest` keeps them from coming back. Read colours only through `MaterialTheme.colorScheme`
+and `FlockTheme.colors`.
+
+## Shared components
+
+All in `app/src/main/java/com/flockyou/ui/components/`. Each has dark, light and font-scale 1.5 `@Preview`s and
+its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 text, 3:1 icons and stripes).
+
+| Component | Kotlin file | Card |
+|---|---|---|
+| `ThreatBadge(level, compact, showIcon)` | `ThreatBadge.kt` | `component-threat-badge.html` |
+| `SignalIndicator(signal)` | `SignalIndicator.kt` (+ `SignalReading.kt`) | `component-status-indicators.html` |
+| `DetectionRow(model, onClick)`, `buildDetectionRowModel(...)` | `DetectionRow.kt`, `DetectionRowModel.kt` | `component-detection-row.html` |
+| `KeyValueRow(label, value, mono, copyable, emphasis)` | `KeyValueRow.kt` | `component-key-value-row.html` |
+| `ExpandableSection(title, expanded, onExpandedChange)` | `ExpandableSection.kt` | `component-expandable-section.html` |
+| `TechnicalDetailsSection { advanced -> ... }` | `TechnicalDetailsSection.kt` | `component-expandable-section.html` |
+| `RawFieldsSection(fields / map / obj, excludeKeys)`, `flattenRawFields` | `RawFieldsSection.kt`, `RawFields.kt` | `component-raw-fields.html` |
+| `RawDataHexView(bytes)` | `RawDataHexView.kt` | - |
+| `DetectionInsights` | `DetectionInsights.kt` | - |
+| `StatusChip(label, tone)` with `StatusTone` (incl. `PAUSED`), `ProtocolChip`, `FindingCard`, `Modifier.severityStripe` | `SeverityComponents.kt` | `component-status-indicators.html`, `component-chips.html`, `component-finding-card.html` |
+| `SubsystemStatus.presentation()` (label, detail, tone) | `SubsystemStatusPresentation.kt` | `component-status-indicators.html` |
+| `SensorTile(name, hue, stateText / status, onClick)` | `SensorTile.kt` | `component-sensor-tile.html` |
+| `FlockTopBar(title, onBack, hue, actions)` | `FlockTopBar.kt` | `component-top-bar.html` |
+| `SettingsGroup(title)`, `SettingsRow`, `SwitchRow`, `SettingsDivider` | `SettingsRows.kt` | `component-settings-rows.html` |
+| `SliderRow(title, value, onValueChangeFinished)` | `SliderRow.kt` | `component-sliders-toggles.html` |
+| `SectionHeader(title, icon, action)` | `CommonComponents.kt` | `component-section-header.html` |
+| `ConfirmDialog(...)` | `ConfirmDialog.kt` | `component-dialogs.html` |
+| `LocalAdvancedMode`, `ProvideAdvancedMode` | `AdvancedMode.kt` | - |
+
+### Advanced mode
+
+There is one app-wide Advanced mode switch, persisted in a multi-process DataStore
+(`DetectionSettingsRepository.advancedMode`) and provided once near the root by `ProvideAdvancedMode`. Any
+composable reads it with `LocalAdvancedMode.current`; no ViewModel is needed.
+
+- Simple mode (default) shows the designs as drawn: plain language, curated fields.
+- Advanced mode is a strict superset: everything simple mode shows, plus identifiers, raw values and diagnostics.
+- Advanced-only content goes in a `TechnicalDetailsSection` on the screen it belongs to (expanded by default in
+  advanced mode), built from `KeyValueRow`s.
+- `TechnicalDetailsSection` and `RawFieldsSection` **never filter unknown keys**. End a technical section with a
+  `RawFieldsSection` whose `excludeKeys` lists only the keys that already have a bespoke row on the same screen;
+  every other key, including nulls and empty collections, is rendered.
+- In list rows (`DetectionRow`), advanced mode adds the identifier (MAC / SSID / cell id), measured signal and
+  analysis state.
+
+## Navigation
+
+Destinations are the sealed `Route` in `ui/navigation/Route.kt` (navigation-compose 2.8 type-safe routes,
+`@Serializable` objects and data classes). `ui/navigation/AppNavHost.kt` declares the graph and
+`NavTransitions.kt` the shared-axis transitions (`DesignTokens.Motion.standard`). Navigate with
+`navController.navigate(Route.Settings)`, never a string. Each route keeps its old string as `legacyName`, used
+only by the debug screenshot automation (`pending_route`), `OemFeatureFlags.isRouteEnabled` and logs. OEM feature
+flags remove whole destinations.
+
 Dark and light:
 
 - The app ships **dark only**. `FlockYouTheme(darkTheme = true)` is the default and what every screen uses.
@@ -148,6 +203,8 @@ Icons are written `{{icon:name}}` or `{{icon:name sm}}` and come from `src/icons
 | `python3 scripts/design_tokens.py --check` | `.github/workflows/design-tokens.yml`, `make design-check` | any generated file (Kotlin, colour XML, CSS, cards) not matching `tokens.json`; orphaned cards; literal colours in `src/`; failed contrast pairs |
 | `DesignTokensParityTest` | `./gradlew testSideloadDebugUnitTest` (already in CI) | Kotlin constants, Android colour resources, `tokens.css` and the cards' embedded CSS differing from `tokens.json`; cards missing the `@dsCard` line or loading anything external. Written independently of the Python script. |
 | `DesignTokensContrastTest` | same | WCAG AA for every pair under `contrast.pairs`, light and dark, computed from the Kotlin constants |
+| `ComponentContrastTest` | same | WCAG AA for the foreground/background pairs each shared component actually draws (ThreatBadge, DetectionRow, KeyValueRow, ExpandableSection, StatusChip, SensorTile, FlockTopBar, SliderRow ...), light and dark |
+| `ThemeAliasRemovalTest` | same | `AppColors` and the deprecated colour aliases reappearing under `ui/` |
 | `SeverityPresentationTest` | same | every threat level has its own glyph and label (severity is never colour alone) |
 
 Limits worth knowing: the token values cannot drift, but the cards' *structure* (padding, which type style a

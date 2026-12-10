@@ -39,7 +39,7 @@ make sideload                            # Build + install + launch debug APK
 
 | Original File | Split Into | Boundary |
 |----------------|-----------|----------|
-| `Components.kt` | `ThemeExtensions.kt`, `StatusComponents.kt`, `DetectionCard.kt`, `CommonComponents.kt`, `SwipeableDetectionCard.kt` | Visual concern (theme helpers, status widgets, card types, generic composables) |
+| `Components.kt` | `ThemeExtensions.kt`, `StatusComponents.kt`, `DetectionCard.kt` (since replaced by `DetectionRow.kt`), `CommonComponents.kt`, `SwipeableDetectionCard.kt` | Visual concern (theme helpers, status widgets, card types, generic composables) |
 | `PromptTemplates.kt` | `PromptTemplates.kt`, `EnrichedPromptTemplates.kt`, `DescriptionGenerator.kt`, `BatchPromptTemplates.kt` | Prompt audience (single detection, enriched heuristic, rule-based fallback, multi-detection batch) |
 | `DetectionPatterns.kt` | `DetectionPatterns.kt`, `SsidPatterns.kt`, `BleNamePatterns.kt`, `DeviceTypeInfoEntries.kt` | Pattern type (core + OUI + UUIDs, SSID regex list, BLE name regex list, device info entries) |
 | `MainScreen.kt` | `MainScreen.kt`, `MainScreenFlipperTab.kt`, `DetectionDetailSheet.kt`, `FilterBottomSheet.kt`, `MainScreenDialogs.kt` | UI surface (tab scaffold, Flipper tab, detail sheet, filter sheet, dialogs) |
@@ -85,12 +85,13 @@ The service is split across 6 files: `ScanningService.kt` (lifecycle, scan loop)
 
 ### Navigation
 
-Compose Navigation in `MainActivity.kt` (`AppNavigation()` composable). Routes include: `main`, `map`, `settings`, `detection_settings`, `security`, `privacy`, `nuke_settings`, `ai_settings`, `flipper_settings`, `active_probes`, `bug_sweep`, `device_integrity`, `tracker_locate` (build with `TrackerLocate.route(target)`), `known_cameras` (only with `MAP_ENABLED`), `route_sweep`, `evidence_bundle`, `places`, `signature_packs`, `surface_settings`.
+Type-safe navigation-compose 2.8. Destinations are the sealed `Route` in `ui/navigation/Route.kt` (`@Serializable` objects, plus `Route.TrackerLocate(mac, name, type)`); the graph is `AppNavHost()` in `ui/navigation/AppNavHost.kt`, transitions in `NavTransitions.kt`. Navigate with `navController.navigate(Route.Settings)`. Each route keeps its old string as `legacyName` (`main`, `settings`, `detection_settings`, `tracker_locate`, ...), used only by the debug screenshot automation (`pending_route`), `OemFeatureFlags.isRouteEnabled` and logs. `known_cameras` exists only with `MAP_ENABLED`; OEM feature flags remove whole destinations.
 
 ### Key Dependencies
 
 - AGP 8.7.3, Gradle 8.10.2 (newest Gradle that Kotlin plugin 2.1.0 supports)
-- Kotlin 2.1.0, Compose BOM 2023.10.01, Hilt 2.54, Room 2.6.1 (KSP)
+- Kotlin 2.1.0, Compose BOM 2024.12.01 (Material 3 1.3), navigation-compose 2.8 with typed routes, Hilt 2.54, Room 2.6.1 (KSP)
+- No Material 2: only `material3` plus `material-icons-extended` (`androidx.compose.material.icons.*` is the only `androidx.compose.material.` import allowed)
 - SQLCipher 4.12.0 for encrypted DB
 - MediaPipe 0.10.22 + LiteRT 1.0.1 for on-device LLM
 - OSMDroid 6.1.18 for maps (no API key needed)
@@ -195,7 +196,6 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `ui/screens/AllDetectionsScreen.kt` | 2,484 | All detections list with advanced filtering and sorting |
 | `ui/screens/NearbyDevicesScreen.kt` | 2,381 | Nearby devices radar view with real-time updates |
 | `ui/screens/SatelliteDetectionScreen.kt` | 3,139 | Satellite detection detail view with orbital visualization |
-| `ui/screens/SatelliteScreen.kt` | 1,322 | Satellite status overview screen |
 | `ui/screens/DetectionSettingsScreen.kt` | 2,070 | Detection settings: 7-category tabs, pattern toggles, threshold sliders |
 | `ui/screens/AiSettingsScreen.kt` | 1,898 | AI settings: engine selection, model download, analysis configuration |
 | `ui/screens/SettingsScreen.kt` | 1,872 | Main settings screen: app preferences, privilege info, about |
@@ -213,9 +213,7 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `ui/screens/FlipperOnboardingComponents.kt` | 783 | Flipper onboarding UI components |
 | `ui/screens/CellularTimelineScreen.kt` | 761 | Cellular event timeline visualization |
 | `ui/screens/PrivacySettingsScreen.kt` | 937 | Privacy settings: data retention, ephemeral mode, export |
-| `ui/screens/RuleSettingsScreen.kt` | 724 | Automation rule settings |
 | `ui/screens/NotificationSettingsScreen.kt` | 722 | Notification settings per threat level and protocol |
-| `ui/screens/DetectionPatternsScreen.kt` | ~500 | Detection pattern browser and search |
 | `ui/screens/MainScreenHomeTab.kt` | ~160 | Home tab: status hero, sensor tiles / modules grid; collects only its feature slices |
 | `ui/screens/MainScreenHistoryTab.kt` | ~710 | History tab: detection list (stable keys + contentType), one shared OUI lookup ViewModel |
 | `ui/screens/MainScreenTabRoutes.kt` | ~300 | Small tab routes (cellular, Flipper, ...) that each collect only their slice, so the scaffold never collects `MainUiState` |
@@ -240,10 +238,25 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `ui/components/DetectionCard.kt` | 1,133 | Expandable detection card: threat badge, device info, signal, matched patterns, AI summary |
+| `ui/components/ThreatBadge.kt` | ~125 | `ThreatBadge(level, compact, showIcon)`: glyph + level word on the level container, labelSmall, flat |
+| `ui/components/SignalIndicator.kt` | ~115 | Signal word (and dBm in advanced mode) in the signal colour |
+| `ui/components/RawDataHexView.kt` | ~165 | Hex + ASCII dump of raw bytes (manufacturer data, payloads) |
+| `ui/components/DetectionInsights.kt` | ~230 | Plain-language insights for a detection |
+| `ui/components/DetectionRow.kt` + `DetectionRowModel.kt` | ~410 + ~160 | List row of a detection; model built off the main thread; advanced mode adds identifier, dBm, FP score, analysis state |
+| `ui/components/KeyValueRow.kt` | ~205 | Label/value row (mono, copyable, em dash when missing); the building block of Technical details |
+| `ui/components/ExpandableSection.kt` | ~245 | Hoisted or self-managed expand/collapse section with heading semantics |
+| `ui/components/TechnicalDetailsSection.kt` | ~120 | "Technical details" section: collapsed or hidden in simple mode, expanded by default in advanced mode |
+| `ui/components/RawFieldsSection.kt` + `RawFields.kt` | ~170 + ~205 | Advanced-mode fallback rendering every field of a map / object; filters only `excludeKeys` that have a bespoke row |
+| `ui/components/SeverityComponents.kt` | ~315 | `StatusChip` / `StatusTone` (incl. `PAUSED`), `ProtocolChip`, `FindingCard`, `Modifier.severityStripe`, `ThreatScoreText` |
+| `ui/components/SubsystemStatusPresentation.kt` | ~40 | `SubsystemStatus.presentation()`: label, detail (pause reason, error code) and tone for every branch |
+| `ui/components/SensorTile.kt` | ~260 | Home sensor grid tile (name, hue, state; `SubsystemStatus` overload) |
+| `ui/components/FlockTopBar.kt` | ~155 | App bar: title, optional back, protocol hue, actions |
+| `ui/components/SettingsRows.kt` + `SliderRow.kt` | ~355 + ~160 | `SettingsGroup(title)`, `SettingsRow`, `SwitchRow`, `SettingsDivider`; `SliderRow` saves once on release |
+| `ui/components/ConfirmDialog.kt` | ~100 | Confirmation dialog, destructive variant |
+| `ui/navigation/Route.kt`, `AppNavHost.kt`, `NavTransitions.kt` | | Typed routes, NavHost, shared-axis transitions |
 | `ui/components/SwipeableDetectionCard.kt` | ~500 | Swipeable card wrapper: swipe-to-review, swipe-to-mark-FP, undo snackbar |
 | `ui/components/StatusComponents.kt` | ~400 | Scanning status indicators: radar animation, scan progress, connection status |
-| `ui/components/CommonComponents.kt` | ~350 | Shared composables: empty state, settings rows, section headers, info chips |
+| `ui/components/CommonComponents.kt` | ~115 | Shared composables: empty state, `SectionHeader` |
 | `ui/components/ThemeExtensions.kt` | ~300 | Theme extension functions: ThreatLevel.toColor(), DeviceType.toIcon(), protocol colors |
 | `ui/components/AdvancedMode.kt` | ~40 | `LocalAdvancedMode` CompositionLocal and its provider, fed by `DetectionSettingsRepository.advancedMode` |
 | `ui/components/Motion.kt` | ~115 | `rememberPulse` / `rememberSweepDegrees`: gated, reduced-motion-aware loop animations read only in draw/layer lambdas |
@@ -253,7 +266,7 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `MainActivity.kt` | 946 | App entry point, Compose navigation (AppNavigation), permission handling |
+| `MainActivity.kt` | ~480 | App entry point (hosts `AppNavHost`, providers such as `ProvideAdvancedMode`), permission handling |
 | `scanner/flipper/FlipperScannerManager.kt` | 1,248 | Flipper Zero scanner: BLE/USB connection, sub-GHz scan orchestration |
 | `scanner/flipper/FlipperBluetoothClient.kt` | 794 | Flipper BLE GATT client: service discovery, characteristic read/write |
 | `scanner/flipper/FlipperProtocol.kt` | 772 | Flipper serial protocol: command framing, response parsing, Protobuf |
@@ -286,7 +299,7 @@ One row per feature; each package has small, single-purpose files (none over ~60
 | Signature packs | `data/sigpack/`, `service/SignaturePackMatcher.kt`, `ui/screens/SignaturePacks*.kt` | Signed, user-imported pattern packs (`docs/SIGNATURE_PACKS.md`, `scripts/sigpack.py`) |
 | Scan capture & replay | `capture/`, `service/ServiceCaptureHooks.kt`, `ui/screens/ScanCaptureSection.kt` | See Debug & Test Mode |
 | Glanceable surfaces | `surface/`, `service/DetectionAlertNotifications.kt`, `data/SurfaceSettings.kt`, `ui/screens/SurfaceSettingsScreen.kt` | Home-screen widget, Quick Settings tiles, watch-bridged alerts; all run in `:scanning` |
-| Design system | `design-system/` (not in the APK), `scripts/design_tokens.py`, `ui/theme/FlockTokens.kt`, generated `ui/theme/DesignTokens.kt`, `ui/components/SeverityComponents.kt`, `FeedbackStates.kt`, `SettingsRows.kt`, `ConfirmDialog.kt` | Tokens, shared components, preview cards for `/design-sync`; `design-system/ADOPTION.md` is the checklist for a new screen |
+| Design system | `design-system/` (not in the APK), `scripts/design_tokens.py`, `ui/theme/FlockTokens.kt`, generated `ui/theme/DesignTokens.kt`, `ui/components/SeverityComponents.kt`, `FeedbackStates.kt`, `SettingsRows.kt`, `ConfirmDialog.kt` and the components listed under UI Components | Tokens, shared components, preview cards for `/design-sync`; `design-system/ADOPTION.md` is the checklist for a new screen; `ComponentContrastTest` checks each component's colour pairs |
 
 ## Sideload vs System vs OEM Variants
 
@@ -515,7 +528,7 @@ Multi-level matching (priority order): MAC exact match → Service UUID Jaccard 
 
 4. **Handler file** (if custom logic needed beyond pattern matching) - Add detection logic in the appropriate handler. Add LLM prompt generation for the new device type via `generatePrompt()`.
 
-5. **`ui/components/ThemeExtensions.kt`** - Add icon mapping if custom icon needed (emoji from DeviceType is used by default). For card display customization, see `ui/components/DetectionCard.kt`.
+5. **`ui/components/ThemeExtensions.kt`** - Add icon mapping if custom icon needed (emoji from DeviceType is used by default). For list display customization, see `ui/components/DetectionRow.kt` / `DetectionRowModel.kt`.
 
 6. **Tests** - Pattern regex positive/negative test cases, impact factor existence test.
 
@@ -585,9 +598,9 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 **Adding UI components?**
 - Theme helpers (colors, icons): `ui/components/ThemeExtensions.kt`
 - Scanning status indicators: `ui/components/StatusComponents.kt`
-- Detection card display: `ui/components/DetectionCard.kt`
+- Detection list row: `ui/components/DetectionRow.kt` (+ `DetectionRowModel.kt`); labelled values: `KeyValueRow.kt`; advanced-only data: `TechnicalDetailsSection.kt` + `RawFieldsSection.kt`
 - Swipe behavior: `ui/components/SwipeableDetectionCard.kt`
-- Generic composables (empty state, settings rows): `ui/components/CommonComponents.kt`
+- Generic composables (empty state, section header): `ui/components/CommonComponents.kt`; settings rows: `SettingsRows.kt`, `SliderRow.kt`
 
 **Changing main screen behavior?**
 - Tab scaffold/layout: `ui/screens/MainScreen.kt`

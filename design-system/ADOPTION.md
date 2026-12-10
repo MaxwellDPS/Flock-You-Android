@@ -50,7 +50,14 @@ Common literal to token map:
 | Need | Use | Not |
 |---|---|---|
 | Section title | `SectionHeader(title, icon, action)` | a local `Text(... uppercase ...)` |
-| Settings row | `SettingsGroup { SettingsRow(...) / SettingsSwitchRow(...) ; SettingsDivider() }` | a local `*ToggleRow` / `Row { Text; Switch }` |
+| Settings row | `SettingsGroup(title) { SettingsRow(...) / SwitchRow(...) ; SettingsDivider() }` | a local `*ToggleRow` / `Row { Text; Switch }` |
+| Threshold slider | `SliderRow(title, value, onValueChangeFinished)`: local state while dragging, persist on release | a `Slider` that writes DataStore in `onValueChange` |
+| Detection in a list | `DetectionRow(model)` with `buildDetectionRowModel` off the main thread; key by `model.id`, `contentType = DETECTION_ROW_CONTENT_TYPE` | a per-screen card, a `hiltViewModel()` per item |
+| Labelled value | `KeyValueRow(label, value)` (mono by default, copyable, em dash when missing) | `Row { Text(label); Text(value) }` |
+| Advanced-only data | `TechnicalDetailsSection { advanced -> ... }` ending in `RawFieldsSection(obj, excludeKeys = <keys with a bespoke row>)` | `if (showAdvanced)` blocks scattered through the screen; dropping keys that have no row |
+| Expand / collapse | `ExpandableSection(title, expanded, onExpandedChange)` | a local expand state + chevron |
+| Home sensor summary | `SensorTile(name, hue, status, onClick)` | a local tile; hiding `SubsystemStatus.Paused` or its reason |
+| App bar | `FlockTopBar(title, onBack, hue, actions)` | a raw `TopAppBar` with its own colours |
 | Severity label | `ThreatBadge(level)` / `ThreatBadge(level, compact = true)` | a local `*Badge` |
 | A result with a severity | `FindingCard(level, title, subtitle, icon, meta) { ... }` | a `Card` with its own stripe / colours |
 | Status pill | `StatusChip(label, tone)` | a `Surface` + dot + text |
@@ -60,16 +67,25 @@ Common literal to token map:
 | Waiting | `LoadingState(message)` | a bare `CircularProgressIndicator` |
 | Confirm an action | `ConfirmDialog(title, message, confirmLabel, onConfirm, onDismiss, destructive)` | a hand-built `AlertDialog` with "OK" |
 | Threat score text | `ThreatScoreText(score, level)` | `Text("$score/100", color = ...)` |
-| Collapsible block | `CollapsibleSection` / `CollapsibleCard` | a local expand state + chevron |
+| Collapsible block (older screens) | `CollapsibleSection` / `CollapsibleCard`; new screens use `ExpandableSection` | a local expand state + chevron |
 
 Every list or data screen handles **empty, loading and error** explicitly.
+
+Advanced mode: read `LocalAdvancedMode.current` (one app-wide switch, `AdvancedMode.kt`). Simple mode shows the
+design; advanced mode must show everything simple mode shows plus the technical fields. Technical details sections
+and `RawFieldsSection` never filter unknown keys.
+
+Navigation: navigate with the typed `Route` (`ui/navigation/Route.kt`), e.g. `navController.navigate(Route.Settings)`.
+String routes (`Route.legacyName`) exist only for the debug screenshot automation and `OemFeatureFlags.isRouteEnabled`.
+
+Colours: `AppColors` and the deprecated aliases (`ThreatCritical`, `StatusActive`, ...) are gone; use the tokens.
 
 ## 5. Accessibility
 
 - [ ] Every `IconButton` / clickable icon has a `contentDescription` that names the action ("Dismiss alert", not "Close icon").
 - [ ] Decorative icons next to text that says the same thing have `contentDescription = null`. A row made of icon + value gets one description on the row (`Modifier.clearAndSetSemantics { contentDescription = ... }`).
 - [ ] Touch targets are at least `FlockTheme.sizes.touchTarget` (48dp). No `IconButton(modifier = Modifier.size(24.dp))`; a `clickable` on small content gets padding or `minimumInteractiveComponentSize()`.
-- [ ] A row with a switch or checkbox is one control: `Modifier.toggleable(value, role = Role.Switch, onValueChange = ...)` on the row and `onCheckedChange = null` on the `Switch`. `SettingsSwitchRow` does this.
+- [ ] A row with a switch or checkbox is one control: `Modifier.toggleable(value, role = Role.Switch, onValueChange = ...)` on the row and `onCheckedChange = null` on the `Switch`. `SwitchRow` does this.
 - [ ] Section titles are headings (`SectionHeader` does it).
 - [ ] Meaning is never colour alone: severity has a glyph and a word, status has a word, chart series have labels.
 - [ ] Things that change by themselves and matter (an error appearing, scan state) are live regions.
@@ -87,17 +103,23 @@ Update its preview card in the same change, then run `python3 scripts/design_tok
 | Composable | Card source |
 |---|---|
 | `ThreatBadge` | `src/cards/component-threat-badge.html` |
-| `DetectionCard`, `SwipeableDetectionCard` | `component-detection-card.html`, `pattern-history-list.html` |
+| `DetectionRow` | `component-detection-row.html` |
+| `SwipeableDetectionCard` | `component-detection-card.html`, `pattern-history-list.html` |
 | `FindingCard` | `component-finding-card.html` |
-| `StatusChip`, `SubsystemIndicator`, `StatusCard`, `SignalIndicator` | `component-status-indicators.html` |
+| `StatusChip` / `StatusTone`, `SubsystemIndicator`, `StatusCard`, `SignalIndicator`, `SubsystemStatus.presentation()` | `component-status-indicators.html` |
+| `KeyValueRow` | `component-key-value-row.html` |
+| `ExpandableSection`, `TechnicalDetailsSection` | `component-expandable-section.html` |
+| `RawFieldsSection` | `component-raw-fields.html` |
+| `SensorTile` | `component-sensor-tile.html` |
+| `FlockTopBar` | `component-top-bar.html` |
 | `ProtocolChip`, filter chips | `component-chips.html` |
 | `SectionHeader` | `component-section-header.html` |
-| `SettingsRow`, `SettingsSwitchRow`, `SettingsGroup` | `component-settings-rows.html`, `pattern-settings-category.html` |
+| `SettingsRow`, `SwitchRow`, `SettingsGroup` | `component-settings-rows.html`, `pattern-settings-category.html` |
 | `EmptyStateView`, `ErrorState`, `LoadingState` | `component-feedback-states.html` |
 | `ConfirmDialog` | `component-dialogs.html` |
 | `ThreatHeader` | `component-threat-header.html`, `pattern-detail-sheet.html` |
 | `PatternAlertBanner`, `FalsePositiveBanner` | `component-banners.html` |
-| `FriendlyThresholdSlider` | `component-sliders-toggles.html` |
+| `SliderRow` | `component-sliders-toggles.html` |
 
 ## 8. Before you finish
 

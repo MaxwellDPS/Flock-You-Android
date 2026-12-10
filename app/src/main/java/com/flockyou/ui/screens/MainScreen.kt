@@ -1,5 +1,6 @@
 @file:OptIn(
     androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
     androidx.compose.material3.ExperimentalMaterial3Api::class
 )
 package com.flockyou.ui.screens
@@ -59,7 +60,6 @@ fun MainScreen(
     onDeepLinkHandled: () -> Unit = {}
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
-    var showClearDialog by remember { mutableStateOf(false) }
     var selectedDetection by remember { mutableStateOf<Detection?>(null) }
     val onDetectionClick = remember<(Detection) -> Unit> { { d: Detection -> selectedDetection = d } }
     val onShowFilterSheet = remember<() -> Unit> { { showFilterSheet = true } }
@@ -130,10 +130,14 @@ fun MainScreen(
             )
         }
     ) { paddingValues ->
+        // paddingValues carries the status-bar (top bar) and nav-bar (NavigationBar) insets.
+        // Consuming them stops tab content that reads WindowInsets from padding a second time.
+        // The snackbar host is placed by the Scaffold above the bottom bar, so off the gesture bar.
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .consumeWindowInsets(paddingValues)
         ) {
             // Satellite connection banner - shown across all tabs when satellite is active
             SatelliteBannerHost(viewModel = viewModel)
@@ -176,34 +180,6 @@ fun MainScreen(
     // Filter bottom sheet
     if (showFilterSheet) {
         FilterSheetHost(viewModel = viewModel, onDismiss = { showFilterSheet = false })
-    }
-
-    // Clear all confirmation dialog
-    if (showClearDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            icon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
-            title = { Text("Clear All Detections?") },
-            text = { Text("This will permanently delete all detection history. This action cannot be undone.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.clearAllDetections()
-                        showClearDialog = false
-                    },
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Text("Clear All")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
     }
 
     // Detection detail sheet

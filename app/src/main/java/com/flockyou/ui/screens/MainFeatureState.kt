@@ -129,12 +129,6 @@ data class DetectionListUiState(
 )
 
 @Immutable
-data class DetectionSelectionUiState(
-    val selectionMode: Boolean = false,
-    val selectedDetectionIds: Set<String> = emptySet()
-)
-
-@Immutable
 data class AiAnalysisUiState(
     val analyzingDetectionId: String? = null,
     val analysisResult: AiAnalysisResult? = null,

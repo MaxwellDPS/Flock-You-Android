@@ -277,7 +277,7 @@ private fun PresetBottomSheetContent(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+        // No nav-bar padding: M3 1.3 pads sheet content with safeDrawing bottom already
     ) {
         // Header
         Row(
@@ -303,11 +303,17 @@ private fun PresetBottomSheetContent(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Preset list
+        // Preset list. weight(fill = false) keeps Cancel/Confirm on screen in landscape and at
+        // large font scales: the list scrolls instead of pushing the buttons out of the sheet.
         LazyColumn(
+            modifier = Modifier.weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(ProtectionPreset.entries.toList()) { preset ->
+            items(
+                items = ProtectionPreset.entries,
+                key = { it.name },
+                contentType = { "preset" }
+            ) { preset ->
                 PresetDetailCard(
                     preset = preset,
                     isSelected = selectedPreset == preset,
@@ -315,7 +321,7 @@ private fun PresetBottomSheetContent(
                 )
             }
 
-            item {
+            item(key = "bottom_spacer", contentType = "spacer") {
                 Spacer(modifier = Modifier.height(8.dp))
             }
         }

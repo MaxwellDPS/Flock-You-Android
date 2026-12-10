@@ -32,8 +32,11 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.flockyou.data.*
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.DeviceType
+import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.PatternType
 import com.flockyou.ui.components.OuiLookupViewModel
+import com.flockyou.ui.components.toColor
+import com.flockyou.ui.components.toTextColor
 import com.flockyou.ui.theme.*
 
 @Composable
@@ -124,13 +127,16 @@ private fun EnhancedCustomRuleCard(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
 
-    val threatColor = when {
-        rule.threatScore >= 90 -> ThreatCritical
-        rule.threatScore >= 75 -> ThreatHigh
-        rule.threatScore >= 50 -> ThreatMedium
-        rule.threatScore >= 25 -> ThreatLow
-        else -> ThreatInfo
+    // Rule-score bands (75 / 25) differ from scoreToThreatLevel (70 / 30); kept as they were.
+    val threatLevel = when {
+        rule.threatScore >= 90 -> ThreatLevel.CRITICAL
+        rule.threatScore >= 75 -> ThreatLevel.HIGH
+        rule.threatScore >= 50 -> ThreatLevel.MEDIUM
+        rule.threatScore >= 25 -> ThreatLevel.LOW
+        else -> ThreatLevel.INFO
     }
+    val threatColor = threatLevel.toColor()
+    val threatTextColor = threatLevel.toTextColor()
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -208,7 +214,7 @@ private fun EnhancedCustomRuleCard(
                             Text(
                                 text = "Score: ${rule.threatScore}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = threatColor,
+                                color = threatTextColor,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -396,13 +402,16 @@ private fun HeuristicRuleCard(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
 
-    val threatColor = when {
-        rule.threatScore >= 90 -> ThreatCritical
-        rule.threatScore >= 75 -> ThreatHigh
-        rule.threatScore >= 50 -> ThreatMedium
-        rule.threatScore >= 25 -> ThreatLow
-        else -> ThreatInfo
+    // Rule-score bands (75 / 25) differ from scoreToThreatLevel (70 / 30); kept as they were.
+    val threatLevel = when {
+        rule.threatScore >= 90 -> ThreatLevel.CRITICAL
+        rule.threatScore >= 75 -> ThreatLevel.HIGH
+        rule.threatScore >= 50 -> ThreatLevel.MEDIUM
+        rule.threatScore >= 25 -> ThreatLevel.LOW
+        else -> ThreatLevel.INFO
     }
+    val threatColor = threatLevel.toColor()
+    val threatTextColor = threatLevel.toTextColor()
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -497,7 +506,7 @@ private fun HeuristicRuleCard(
                             Text(
                                 text = "Score: ${rule.threatScore}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = threatColor,
+                                color = threatTextColor,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }

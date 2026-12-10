@@ -265,7 +265,7 @@ fun StatusCard(
                 StatItem(
                     label = "HIGH THREAT",
                     value = highThreatCount.toString(),
-                    color = ThreatHigh
+                    color = com.flockyou.data.model.ThreatLevel.HIGH.toTextColor()
                 )
             }
 
@@ -302,37 +302,18 @@ fun SubsystemIndicator(
     status: com.flockyou.service.SubsystemStatus,
     modifier: Modifier = Modifier
 ) {
-    val (color, icon, statusDescription) = when (status) {
-        is com.flockyou.service.SubsystemStatus.Active -> Triple(
-            StatusActive,
-            Icons.Default.CheckCircle,
-            "Active"
-        )
-        is com.flockyou.service.SubsystemStatus.Idle -> Triple(
-            Color.Gray,
-            Icons.Default.RadioButtonUnchecked,
-            "Idle"
-        )
-        is com.flockyou.service.SubsystemStatus.Disabled -> Triple(
-            StatusDisabled,
-            Icons.Default.Block,
-            "Disabled"
-        )
-        is com.flockyou.service.SubsystemStatus.Error -> Triple(
-            StatusError,
-            Icons.Default.Error,
-            "Error"
-        )
-        is com.flockyou.service.SubsystemStatus.PermissionDenied -> Triple(
-            StatusWarning,
-            Icons.Default.Lock,
-            "No Perm"
-        )
-        is com.flockyou.service.SubsystemStatus.Paused -> Triple(
-            StatusDisabled,
-            Icons.Default.PauseCircle,
-            "Paused"
-        )
+    // Colour, label and detail come from the shared mapping (SubsystemStatusPresentation.kt /
+    // StatusTone.color()) so every surface draws a state, including Paused, the same way.
+    val presentation = status.presentation()
+    val color = presentation.tone.color()
+    val statusDescription = presentation.oneLine()
+    val icon = when (status) {
+        is com.flockyou.service.SubsystemStatus.Active -> Icons.Default.CheckCircle
+        is com.flockyou.service.SubsystemStatus.Idle -> Icons.Default.RadioButtonUnchecked
+        is com.flockyou.service.SubsystemStatus.Disabled -> Icons.Default.Block
+        is com.flockyou.service.SubsystemStatus.Error -> Icons.Default.Error
+        is com.flockyou.service.SubsystemStatus.PermissionDenied -> Icons.Default.Lock
+        is com.flockyou.service.SubsystemStatus.Paused -> Icons.Default.PauseCircle
     }
 
     Surface(

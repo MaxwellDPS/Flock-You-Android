@@ -3,6 +3,8 @@ package com.flockyou.service
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -50,20 +52,34 @@ class QuickWipeConfirmationActivity : ComponentActivity() {
     private lateinit var serviceConnection: ScanningServiceConnection
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Edge to edge like MainActivity (dark-only app: light icons on transparent bars)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         super.onCreate(savedInstanceState)
         serviceConnection = ScanningServiceConnection(applicationContext)
         serviceConnection.bind()
 
         setContent {
             FlockYouTheme {
-                QuickWipeConfirmationDialog(
-                    onConfirm = {
-                        performQuickWipe()
-                    },
-                    onDismiss = {
-                        finish()
-                    }
-                )
+                // The AlertDialog gets its own window, which the platform keeps inside the safe
+                // area; the root still pads with safeDrawing so anything added here later (and
+                // the dialog's anchor) stays clear of the system bars and the gesture bar.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                ) {
+                    QuickWipeConfirmationDialog(
+                        onConfirm = {
+                            performQuickWipe()
+                        },
+                        onDismiss = {
+                            finish()
+                        }
+                    )
+                }
             }
         }
     }

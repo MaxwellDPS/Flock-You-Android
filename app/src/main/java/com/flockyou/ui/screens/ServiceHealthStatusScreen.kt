@@ -16,13 +16,12 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.ExperimentalMaterialApi
-import androidx.compose.material.pullrefresh.PullRefreshIndicator
-import androidx.compose.material.pullrefresh.pullRefresh
-import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import kotlinx.coroutines.launch
@@ -50,7 +49,7 @@ import com.flockyou.ui.components.rememberReducedMotion
  *
  * Consolidated tabs: Dashboard | Detectors | Diagnostics
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalMaterialApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ServiceHealthStatusScreen(
     viewModel: MainViewModel = hiltViewModel(),
@@ -68,10 +67,7 @@ fun ServiceHealthStatusScreen(
 
     // Refreshing state is owned by the ViewModel (cleared when the refresh completes)
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
-    val pullRefreshState = rememberPullRefreshState(
-        refreshing = isRefreshing,
-        onRefresh = { viewModel.requestRefresh() }
-    )
+    val pullRefreshState = rememberPullToRefreshState()
 
     // Calculate error counts for badges
     val detectorErrorCount = remember(detectorHealth) { unhealthyRunningCount(detectorHealth) }
@@ -123,11 +119,22 @@ fun ServiceHealthStatusScreen(
             )
         }
     ) { paddingValues ->
-        Box(
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = { viewModel.requestRefresh() },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues)
-                .pullRefresh(pullRefreshState)
+                .padding(paddingValues),
+            state = pullRefreshState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullRefreshState,
+                    isRefreshing = isRefreshing,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Alert Banner - shows when there are errors or unhealthy detectors
@@ -234,15 +241,6 @@ fun ServiceHealthStatusScreen(
                     }
                 }
             }
-
-            // Pull refresh indicator
-            PullRefreshIndicator(
-                refreshing = isRefreshing,
-                state = pullRefreshState,
-                modifier = Modifier.align(Alignment.TopCenter),
-                backgroundColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.primary
-            )
         }
     }
 }

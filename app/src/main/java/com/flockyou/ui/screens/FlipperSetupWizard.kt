@@ -38,10 +38,14 @@ fun FlipperSetupWizard(
 
     val totalPages = 4
 
+    // Shown inside the main Scaffold's Flipper tab, which already pads and consumes the system
+    // bar insets; safeDrawing here only adds what is left (display cutout in landscape, IME), so
+    // the pinned navigation buttons never sit under a cutout or the gesture bar.
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         // Progress indicator
         LinearProgressIndicator(

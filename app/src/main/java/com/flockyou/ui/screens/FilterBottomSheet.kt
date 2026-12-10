@@ -4,9 +4,6 @@ package com.flockyou.ui.screens
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -51,6 +48,7 @@ fun FilterBottomSheet(
     var signalExpanded by remember { mutableStateOf(filterSignalStrength.isNotEmpty()) }
     var deviceTypeExpanded by remember { mutableStateOf(currentTypeFilters.isNotEmpty()) }
 
+    // M3 1.3 pads sheet content with safeDrawing bottom (nav bar + IME): no manual inset here.
     ModalBottomSheet(
         onDismissRequest = onDismiss
     ) {
@@ -59,7 +57,6 @@ fun FilterBottomSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
-                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
         ) {
             // Header
             Row(

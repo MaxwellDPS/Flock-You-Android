@@ -30,6 +30,7 @@ This manifest lists every piece of data the app shows today, and every model fie
 3. There are two separate switches today: Settings "Show Advanced" (`showAdvancedSettings`) and `advancedMode`. The plan merges them into one "technical details" switch under Developer.
 4. In simple mode, RF anomalies with `isAdvancedOnly` are dropped (`VM/MainViewModelFilters.kt:305-312, 468-476`). This also changes the RF tile count on Home.
 5. Data that today lives only in dead code is listed in the last section ("Model fields never shown today"): the raw-data hex viewer, `SatelliteCellInfo`, `AiAnalysisCard`, and the heuristic rules tab.
+6. Phase 1 removed these dead files (no callers, no route): `C/AiAnalysisCard.kt`, `C/FlipperUiComponents.kt`, `C/OuiText.kt`, `C/DetectionCard.kt`, `S/RuleSettingsScreen.kt`, `S/DetectionPatternsScreen.kt` and `S/SatelliteScreen.kt`. The live pieces moved, unchanged, to `C/FlipperListOrder.kt` (`mergeFirstSeenOrder`), `C/OuiLookupViewModel.kt`, `S/RuleSettingsViewModel.kt`, `C/RawDataHexView.kt` (`formatRawDataHex`) and `C/DetectionInsights.kt` (`generateDetectionInsight`). Every field those files drew has a row below that names the model source that still holds it.
 
 ---
 
@@ -98,7 +99,8 @@ Target: search, filter chips, day-grouped stable list, linked-incident banner. T
 | FP filter threshold value | `uiState.fpFilterThreshold` (0.6) | not shown | NO | YES |
 | Baseline chip "Baseline hidden (N)" | `getBaselineCount()`, `hideBaseline` | S/MainScreen.kt:808-827 [S][cond] | YES | YES |
 | Loading / empty / filtered-empty states | `isLoading`, `detections`, `isScanning` | S/MainScreen.kt:838-876 [S] | YES | YES |
-| Selection bar "N of M selected" | `selectedDetectionIds.size`, `filteredDetections.size` | S/MainScreenHistoryList.kt:195-220 [S][cond] | YES | YES |
+| Selection bar "N of M selected" | `selectedDetectionIds.size`, `filteredDetections.size` | removed in Phase 1 (was unreachable: `selectionMode` could only be cleared, never entered; `toggleSelectionMode` was called only from the bar's own Cancel). Was S/MainScreenHistoryList.kt:195-220 | n/a (removed; batch selection never worked) | n/a (removed; no data is lost, the count was UI state only) |
+| "Clear all detections" confirmation (main screen) | `showClearDialog` | removed in Phase 1 (never opened: `showClearDialog` was never set to true). Deleting all detection data stays available in Privacy settings: S/PrivacySettingsScreen.kt "Quick Wipe > Wipe All Data Now" → `SettingsViewModel.performQuickWipe()` → `DetectionRepository.deleteAllDetections()` | YES (in Privacy) | YES (in Privacy) |
 | Day/time group header: label, count, severity dot | `timeGroupLabel(lastSeenAt)`, max `threatScore` | S/MainScreenHistoryList.kt:98-135 [S] | YES | YES |
 | "New activity · Update order" pill | `arrangedDetections.reorderPending` | S/MainScreenHistoryList.kt:146-159 [S][cond] | YES | YES |
 | "Yours" own-device marker | `viewModel.isOwnDevice(d, ownDeviceKeys)` | C/OwnDeviceComponents.kt:59 [S][cond] | YES | YES |
@@ -224,6 +226,7 @@ Target: a full screen with a pinned Safe / Threat / Share bar. This merges `Dete
 | SSID / Network | `d.ssid` | same [S] | YES | YES |
 | Name / Event | `d.deviceName` | same [S] | YES | YES |
 | Manufacturer / Provider / Reported by | `d.manufacturer` | same [S] | YES | YES |
+| OUI vendor resolved from the MAC prefix | `OuiLookupService.getManufacturer(d.macAddress)` via `C/OuiLookupViewModel.kt` (`lookupResults`) | not on this screen; removed in Phase 1 (was dead code: `OuiText`, `ManufacturerText`, `MacAddressWithManufacturer` in C/OuiText.kt). Live today only on MAC pattern cards (S/AllDetectionsPatternsTab.kt:257-290) | TD | YES |
 | Firmware / Cell info | `d.firmwareVersion` | same, non-primary [S] | YES | YES |
 | Cell ID | `d.cellId()` | same [S] | YES | YES |
 | Signal label | `d.signalReading().label` | S/DetectionDetailSheet.kt:482-485 [S] | YES | YES |
@@ -342,6 +345,7 @@ Target: live list, segments Bluetooth | Wi-Fi | Cell, "Hold list", first-seen or
 | Name / "(No name)" | `SeenDevice.name` | :96 [S] | YES | YES |
 | ID (MAC/BSSID) | `SeenDevice.id` | :107 [S] | YES | YES |
 | Manufacturer | `SeenDevice.manufacturer` | :113, :167 [S][cond] | YES | YES |
+| OUI vendor resolved from the MAC/BSSID prefix (when `manufacturer` is null) | `OuiLookupService.getManufacturer(SeenDevice.id)` via `C/OuiLookupViewModel.kt` | not shown; removed in Phase 1 (was dead code: C/OuiText.kt `MacAddressWithManufacturer`) | TD | YES |
 | RSSI dBm | `SeenDevice.rssi` | :123 [S] | YES | YES |
 | Signal description | `rssiToDescription(rssi)` | :166 [S][exp] | YES | YES |
 | Last seen HH:mm:ss | `SeenDevice.lastSeen` | :129 [S] | YES | YES |
@@ -774,10 +778,12 @@ These fields are collected but no reachable screen draws them; some are drawn on
 
 | field | source property | where shown today | simple mode? | advanced mode |
 |---|---|---|---|---|
-| Raw data hex/ASCII frame | `Detection.rawData` | dead `C/DetectionCard.kt:570-680`; used only to decode Remote ID | NO | YES |
-| Analysis & tips contextual insight | `ContextualInsights` | dead `C/DetectionCard.kt:747-1073` | YES (tips) | YES |
-| AI analysis card: model status, on-device vs cloud, processing ms | `AiAnalysisResult.wasOnDevice`, `processingTimeMs` | dead `C/AiAnalysisCard.kt` | NO | YES |
-| AI FP fields | `AiAnalysisResult.isFalsePositive`, `falsePositiveConfidence`, `falsePositiveBanner`, `falsePositiveReasons`, `isFalsePositiveLikely`, `falsePositiveLikelihoodPercent` | dead `AiAnalysisCard`, `FalsePositiveBanner` | YES (banner) | YES |
+| Raw data hex/ASCII frame | `Detection.rawData` | `C/RawDataHexView.kt` (`formatRawDataHex`; moved in Phase 1 from the dead `DetectionCard.kt`), not rendered yet: Phase 2 must render it in advanced Technical details, skipping Remote ID JSON. `rawData` is otherwise used only to decode Remote ID | NO | YES |
+| Analysis & tips contextual insight | `ContextualInsights`; tips logic `generateDetectionInsight(d)` | `C/DetectionInsights.kt` (`generateDetectionInsight`; moved in Phase 1 from the dead `DetectionCard.kt`), not rendered yet: Phase 2 must render it | YES (tips) | YES |
+| AI analysis card: model status, on-device vs cloud, processing ms | `AiAnalysisResult.wasOnDevice`, `processingTimeMs`; `AiModelStatus` (`DetectionAnalyzer.modelStatus`: NotDownloaded / Downloading % / Initializing / Ready / Error message) | removed in Phase 1 (was dead code: C/AiAnalysisCard.kt `AiAnalysisCard`). `processingTimeMs` + `modelUsed` still show in the AI result dialog (row in section 1); model status still shows in S/AiSettingsScreen.kt:425-470; `wasOnDevice` is shown nowhere | NO | YES |
+| AI analysis card: analysis markdown, recommendations, error | `AiAnalysisResult.analysis`, `recommendations`, `error` | removed in Phase 1 (was dead code: C/AiAnalysisCard.kt); same fields still in the AI result dialog (section 1) | YES | YES |
+| Fleet threat assessment card (assessment text, total / critical / high counts) | `AiAnalysisResult.threatAssessment` from `PatternAnalyzer.generateThreatAssessmentInternal`; detection counts | removed in Phase 1 (was dead code: C/AiAnalysisCard.kt `ThreatAssessmentCard`); assessment text still in the AI result dialog (section 1) | YES | YES |
+| AI FP fields | `AiAnalysisResult.isFalsePositive`, `falsePositiveConfidence`, `falsePositiveBanner`, `falsePositiveReasons`, `isFalsePositiveLikely`, `falsePositiveLikelihoodPercent` | removed in Phase 1 (was dead code: C/AiAnalysisCard.kt `AiAnalysisCard`, `FalsePositiveBanner`); the fields remain on `AiAnalysisResult` (data/AiSettings.kt) | YES (banner) | YES |
 | AI simple explanation | `AiAnalysisResult.simpleExplanation` | never | YES | YES |
 | AI technical details / structured data / cancelled | `AiAnalysisResult.technicalDetails`, `structuredData`, `wasCancelled` | never | NO | YES |
 | Structured analysis (all 8 fields) | `StructuredAnalysis.*` | never | NO | YES |
@@ -846,12 +852,14 @@ These fields are collected but no reachable screen draws them; some are drawn on
 
 | field | source property | where shown today | simple mode? | advanced mode |
 |---|---|---|---|---|
-| Satellite cell info: PLMN, MCC, MNC, NCI, TAC, PCI | `SatelliteConnectionState.cellInfo.*` (`SatelliteCellInfo`) | dead `S/SatelliteScreen.kt:407-451` | NO | YES |
-| Satellite cell info: NRARFCN + band name, NTN band confirmed | `ci.nrarfcn`, `ci.bandName`, `ci.isNtnBand` | dead | NO | YES |
-| Satellite cell info: RSRP / RSRQ / SINR, SS-* and CSI-* | `ci.rsrp`, `rsrq`, `sinr`, `ssRsrp`, `ssRsrq`, `ssSinr`, `csiRsrp`, `csiRsrq`, `csiSinr` | dead | NO | YES |
-| Satellite cell info timestamp | `ci.timestamp` | dead | NO | YES |
-| Device supports satellite | `SatelliteStatusSummary.deviceSupported` (and rest of summary) | dead `S/SatelliteScreen.kt:748-815` | YES | YES |
-| Provider latency / orbit altitude estimates, HARQ, emergency partner, messaging limits | static per provider | dead `S/SatelliteScreen.kt:356-506` | NO | YES |
+| Satellite cell info: PLMN, MCC, MNC, NCI, TAC, PCI | `SatelliteConnectionState.cellInfo.*` (`SatelliteCellInfo`) | removed in Phase 1 (was dead code: `S/SatelliteScreen.kt:407-451`); still held in `SatelliteMonitor.satelliteState` | NO | YES |
+| Satellite cell info: NRARFCN + band name, NTN band confirmed | `ci.nrarfcn`, `ci.bandName`, `ci.isNtnBand` | removed in Phase 1 (was dead code: S/SatelliteScreen.kt) | NO | YES |
+| Satellite cell info: RSRP / RSRQ / SINR, SS-* and CSI-* | `ci.rsrp`, `rsrq`, `sinr`, `ssRsrp`, `ssRsrq`, `ssSinr`, `csiRsrp`, `csiRsrq`, `csiSinr` | removed in Phase 1 (was dead code: S/SatelliteScreen.kt, SS-* and CSI-* only); `rsrp`/`rsrq`/`sinr` never shown | NO | YES |
+| Satellite cell info timestamp | `ci.timestamp` | never (not even in the removed S/SatelliteScreen.kt) | NO | YES |
+| Device supports satellite | `SatelliteStatusSummary.deviceSupported` (and rest of summary) | removed in Phase 1 (was dead code: `S/SatelliteScreen.kt:748-815`); source `SatelliteMonitor.getSatelliteStatusSummary()` | YES | YES |
+| Satellite status summary: recent unexpected-connection count (last hour) | `SatelliteStatusSummary.recentAnomalyCount` | never (summary was passed to the removed S/SatelliteScreen.kt, which read only `deviceSupported`) | YES | YES |
+| Provider latency / orbit altitude estimates, HARQ, emergency partner, messaging limits | static per provider | removed in Phase 1 (was dead code: `S/SatelliteScreen.kt:356-506`). Constellation, D2D sats, orbital speed, pass duration, technology, modem, partner, free period, coverage still in S/SatelliteDetectionConnectionCards.kt:376-402; max message length at :586-589. Gone: typical latency (~30/~50 ms), orbit altitude (540/780/35,786 km), "HARQ Processes 32", "Send Time ~10-60 s". The live screen dropped the latency/orbit values on purpose because they looked like measurements; if shown again, label them "typical, not measured" | NO | YES (labelled typical) |
+| Removed SatelliteScreen cards still shown elsewhere: connection card (connected/terrestrial, network name, signal level, type, provider, technology), capability chips (SMS / MMS / 911 / Location / Voice), connection parameters (network, operator, radio tech, NTN band, frequency), anomaly cards (type, time, severity, description, technical details map, recommendations), carrier coverage list, "About Satellite Monitoring", detection rules card (`SatelliteDetectionHeuristics.DetectionRules.RULES` name / description / severity) | `SatelliteConnectionState.*`, `SatelliteAnomaly.*`, static | removed in Phase 1 (was dead code: S/SatelliteScreen.kt); every field is still drawn by the sections 9a and 9b rows (S/SatelliteDetection*.kt) | as in 9a/9b | YES |
 | Satellite connection history | `satelliteHistory` (`SatelliteConnectionEvent.*`) | ViewModel only | YES (24 h history) | YES |
 | TLE, satellite position, NTN signal characteristics, protocol parameters, modem state transitions | `TleData`, `SatellitePosition`, `NtnSignalCharacteristics`, `NtnProtocolParameters`, `ModemStateTransition` | never | NO | YES |
 | GNSS status timestamp | `GnssEnvironmentStatus.timestamp` | never | NO | YES |
@@ -882,6 +890,8 @@ Shannon is modem diagnostics. Show it on Satellite+GNSS or Cellular, whichever o
 | RF anomaly location | `RfAnomaly.latitude`, `longitude` | dead `exportRfDebugInfo` (VM/MainViewModelDebug.kt:630-648) | NO | YES |
 | RF anomaly id | `RfAnomaly.id` | dead export | NO | YES |
 | RF event stream / snapshots | `rfEvents`, `RfSnapshot` | flow not consumed | YES (24 h history) | YES |
+| Flipper at-a-glance status level + text (Connection Error / Disconnected / Connecting... / Scan Error / Low Battery (N%) at ≤20 % / Scanning Paused / All Systems Active) | derived from `flipperConnectionState`, `flipperStatus.batteryPercent`, `flipperIsScanning`, `flipperLastError` | removed in Phase 1 (was dead code: C/FlipperUiComponents.kt `calculateFlipperStatusLevel`, `getFlipperStatusText`, `FlipperStatusHeader`). The inputs are still shown by the section 11b rows | YES | YES |
+| Flipper quick-status summary: Connection, Battery %, Active scans (count of WiFi / Sub-GHz / BLE loops active), Detections, Scanning Active / Paused | `flipperConnectionState`, `flipperStatus.batteryPercent`, `scanSchedulerStatus.wifiScanActive/subGhzScanActive/bleScanActive`, `flipperDetectionCount`, `flipperIsScanning` | removed in Phase 1 (was dead code: C/FlipperUiComponents.kt `FlipperSummaryCard`, `FlipperViewModeToggle`). Each value is still shown by the section 11b rows; only the active-loop count is new | YES | YES |
 | Auto-reconnect last attempt / next delay | `AutoReconnectState.lastAttemptTimestamp`, `nextAttemptDelayMs` | never | NO | YES |
 | Discovered device last seen | `DiscoveredFlipperDevice.lastSeen` | never | NO | YES |
 | Recent device last connected | `RecentFlipperDevice.lastConnectedTimestamp` | never | YES | YES |
@@ -919,10 +929,13 @@ Shannon is modem diagnostics. Show it on Satellite+GNSS or Cellular, whichever o
 | Active scan configuration (all fields) | `ScanConfig.*` | never | NO | YES |
 | Learned signatures + learning mode | `learnedSignatures` (`LearnedSignature.*`), `learningModeEnabled` | flow not consumed | NO | YES |
 | Heuristic rules: name, disabled, conditions, logic, score, description, cooldown | `HeuristicRule.*` | dead `HeuristicRulesTab`/`HeuristicRuleCard` (S/AllDetectionsRulesTabs.kt:313-641); only the count is shown | NO | YES |
-| Raven service UUIDs (counted, never listed) | `DetectionPatterns.ravenServiceUuids` | count only (S/AllDetectionsScreen.kt:103-107) | NO | YES |
+| Raven service UUIDs: name, UUID, description, data exposed, firmware versions (counted, never listed) | `DetectionPatterns.ravenServiceUuids` (`name`, `uuid`, `description`, `dataExposed`, `firmwareVersions`) | count only (S/AllDetectionsScreen.kt:116-119, :419). The list was in S/DetectionPatternsScreen.kt `RavenUuidsList`, removed in Phase 1 (was dead code) | NO | YES |
+| Built-in pattern counts per type: SSID, BLE name, MAC prefix, Raven UUID, total | `DetectionPatterns.ssidPatterns/bleNamePatterns/macPrefixes/ravenServiceUuids.size` | only the total shows today (S/AllDetectionsScreen.kt:116-119 summary card). Per-type counts were in S/DetectionPatternsScreen.kt and S/RuleSettingsScreen.kt "PATTERN COUNTS", both removed in Phase 1 (were dead code) | NO | YES |
+| SSID / BLE-name / MAC-prefix pattern lists (pattern, description, type, device type, threat score %, manufacturer or OUI-resolved vendor) | `DetectionPatterns.ssidPatterns`, `bleNamePatterns`, `macPrefixes` | S/AllDetectionsPatternsTab.kt:64-290 [S]. Duplicate lists in S/DetectionPatternsScreen.kt removed in Phase 1 (were dead code) | YES | YES |
+| Built-in category toggles + per-category pattern counts; custom rules (name, type, pattern, description, threat score + level, enabled) | `RuleSettingsRepository.RuleSettings` (`BuiltInRuleCategory`, `CustomRule.*`) via `S/RuleSettingsViewModel.kt` | S/AllDetectionsScreen.kt:363-500 (Categories tab), S/AllDetectionsRulesTabs.kt:44-260 (Custom Rules tab) [S]. Duplicate S/RuleSettingsScreen.kt removed in Phase 1 (was dead code) | YES | YES |
 
 Heuristic rules and Raven UUIDs belong under Settings > Detection rules. They are listed here because Developer is the nearest in-scope screen.
 
 ---
 
-Totals (data rows): Home 35; Detections 50; Detection detail 137; Nearby 29; Map 24; Cellular 37; Wi-Fi 26; Bluetooth LE 8; Satellite+GNSS 70; Ultrasonic 22; RF (Flipper) 55; Service health 42; Developer 20; Alert 9 (564 shown-today rows); never shown today 94. Total 658.
+Totals (data rows): Home 35; Detections 50; Detection detail 137; Nearby 29; Map 24; Cellular 37; Wi-Fi 26; Bluetooth LE 8; Satellite+GNSS 70; Ultrasonic 22; RF (Flipper) 55; Service health 42; Developer 20; Alert 9 (564 shown-today rows); never shown today 94. Phase 1 adds 3 shown-today rows (main Clear-all dialog, two OUI vendor rows) and 9 never-shown rows (AI analysis text, threat assessment card, status summary count, removed SatelliteScreen cards, Flipper status ×2, pattern counts, pattern lists, rule settings). The selection-bar row stays but is marked n/a (removed feature). Total 670.

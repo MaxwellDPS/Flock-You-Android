@@ -366,11 +366,11 @@ fun MapScreen(
                             style = MaterialTheme.typography.labelMedium
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        LegendItem("Critical", ThreatCritical)
-                        LegendItem("High", ThreatHigh)
-                        LegendItem("Medium", ThreatMedium)
-                        LegendItem("Low", ThreatLow)
-                        LegendItem("Info", ThreatInfo)
+                        LegendItem("Critical", ThreatLevel.CRITICAL.toColor())
+                        LegendItem("High", ThreatLevel.HIGH.toColor())
+                        LegendItem("Medium", ThreatLevel.MEDIUM.toColor())
+                        LegendItem("Low", ThreatLevel.LOW.toColor())
+                        LegendItem("Info", ThreatLevel.INFO.toColor())
                         if (knownCamerasVisible) KnownCameraLegend()
                     }
                 }
@@ -525,6 +525,7 @@ private fun MapFilterBottomSheet(
     var signalExpanded by remember { mutableStateOf(uiState.filterSignalStrength.isNotEmpty()) }
     var deviceTypeExpanded by remember { mutableStateOf(uiState.filterDeviceTypes.isNotEmpty()) }
 
+    // M3 1.3 pads sheet content with safeDrawing bottom (nav bar + IME): no manual inset here.
     ModalBottomSheet(
         onDismissRequest = onDismiss
     ) {
@@ -533,7 +534,6 @@ private fun MapFilterBottomSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
-                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
         ) {
             // Header
             Row(

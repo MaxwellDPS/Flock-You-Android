@@ -62,7 +62,6 @@ internal class MainFeatureFlows(
     val homeModuleCounts: StateFlow<HomeModuleCounts> = slice(HomeModuleCounts()) { it.toHomeModuleCounts() }
     val topBar: StateFlow<TopBarUiState> = slice(TopBarUiState()) { it.toTopBarUiState() }
     val detectionFilter: StateFlow<DetectionFilterUiState> = slice(DetectionFilterUiState()) { it.toDetectionFilterUiState() }
-    val selection: StateFlow<DetectionSelectionUiState> = slice(DetectionSelectionUiState()) { it.toSelectionUiState() }
     // Keyed on its inputs first: radioNames walks every detection, so it is not rebuilt on IPC ticks
     val aiAnalysis: StateFlow<AiAnalysisUiState> = state
         .map { AiInputs(it.analyzingDetectionId, it.analysisResult, it.isAiAnalysisAvailable, it.detections) }
@@ -350,11 +349,6 @@ internal fun MainUiState.toDetectionFilterUiState() = DetectionFilterUiState(
     searchQuery = searchQuery,
     viewMode = viewMode,
     activeFilterCount = activeFilterCount(this)
-)
-
-internal fun MainUiState.toSelectionUiState() = DetectionSelectionUiState(
-    selectionMode = selectionMode,
-    selectedDetectionIds = selectedDetectionIds
 )
 
 internal fun MainUiState.toAiAnalysisUiState() = AiAnalysisUiState(

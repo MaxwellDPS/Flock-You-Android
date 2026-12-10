@@ -18,13 +18,15 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Divider
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,13 +38,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
+import kotlin.math.roundToInt
 
 /*
  * Settings building blocks. A settings screen is:
  *
- *   SectionHeader("Scanning")
- *   SettingsGroup {
- *       SettingsSwitchRow(...)
+ *   SettingsGroup(title = "Scanning") {
+ *       SwitchRow(...)            // optimistic toggle
+ *       SettingsDivider()
+ *       SliderRow(...)            // local state while dragging, saved on release
+ *       SettingsDivider()
  *       SettingsRow(...)          // navigates or opens a dialog
  *   }
  *
@@ -53,10 +58,28 @@ import com.flockyou.ui.theme.FlockYouTheme
 /**
  * Card that groups related settings rows, with hairline dividers between them supplied by the caller via
  * [SettingsDivider] where wanted.
+ *
+ * @param title optional group title, rendered as a [SectionHeader] above the card
  */
 @Composable
 fun SettingsGroup(
     modifier: Modifier = Modifier,
+    title: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    if (title == null) {
+        SettingsGroupCard(modifier = modifier, content = content)
+    } else {
+        Column(modifier = modifier.fillMaxWidth()) {
+            SectionHeader(title = title)
+            SettingsGroupCard(modifier = Modifier, content = content)
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroupCard(
+    modifier: Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
@@ -70,7 +93,7 @@ fun SettingsGroup(
 /** Inset hairline between rows of a [SettingsGroup]. */
 @Composable
 fun SettingsDivider(modifier: Modifier = Modifier) {
-    Divider(
+    HorizontalDivider(
         modifier = modifier.padding(horizontal = FlockTheme.spacing.lg),
         color = MaterialTheme.colorScheme.outlineVariant
     )
@@ -117,7 +140,46 @@ fun SettingsRow(
 }
 
 /**
- * Settings row with a switch. The whole row toggles and is announced as a single switch.
+ * The canonical settings switch. The whole row toggles (role Switch) and is announced as a single switch
+ * with title, subtitle and state; the inner [Switch] is not a separate focus target.
+ *
+ * The row is optimistic: a tap flips the shown state immediately and calls [onCheckedChange], so the switch
+ * never waits for the DataStore round trip. When [checked] changes (the persisted value arrives, or a write
+ * was rejected and the caller passes the old value again with a new identity) the local state resyncs.
+ */
+@Composable
+fun SwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    icon: ImageVector? = null,
+    enabled: Boolean = true
+) {
+    var local by remember(checked) { mutableStateOf(checked) }
+    SettingsRowLayout(
+        title = title,
+        subtitle = subtitle,
+        icon = icon,
+        enabled = enabled,
+        modifier = modifier.toggleable(
+            value = local,
+            enabled = enabled,
+            role = Role.Switch,
+            onValueChange = { newValue ->
+                local = newValue
+                onCheckedChange(newValue)
+            }
+        )
+    ) {
+        // onCheckedChange = null: the row owns the interaction, so there is one focus target.
+        Switch(checked = local, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+/**
+ * Settings row with a switch. Kept for existing callers; delegates to [SwitchRow].
  */
 @Composable
 fun SettingsSwitchRow(
@@ -129,21 +191,15 @@ fun SettingsSwitchRow(
     icon: ImageVector? = null,
     enabled: Boolean = true
 ) {
-    SettingsRowLayout(
+    SwitchRow(
         title = title,
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
         subtitle = subtitle,
         icon = icon,
-        enabled = enabled,
-        modifier = modifier.toggleable(
-            value = checked,
-            enabled = enabled,
-            role = Role.Switch,
-            onValueChange = onCheckedChange
-        )
-    ) {
-        // onCheckedChange = null: the row owns the interaction, so there is one focus target.
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
-    }
+        enabled = enabled
+    )
 }
 
 @Composable
@@ -201,19 +257,40 @@ private fun SettingsRowLayout(
 @Composable
 private fun SettingsGallery() {
     var on by remember { mutableStateOf(true) }
+    var advanced by remember { mutableStateOf(false) }
+    var rssi by remember { mutableFloatStateOf(-80f) }
+    var minutes by remember { mutableIntStateOf(5) }
     Column(
         modifier = Modifier
             .background(MaterialTheme.colorScheme.background)
-            .padding(FlockTheme.spacing.lg)
+            .padding(FlockTheme.spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.lg)
     ) {
-        SectionHeader(title = "Scanning")
-        SettingsGroup {
-            SettingsSwitchRow(
+        SettingsGroup(title = "Scanning") {
+            SwitchRow(
                 title = "Ultrasonic detection",
                 subtitle = "Listen for 18-22 kHz tracking beacons",
                 icon = Icons.Default.Tune,
                 checked = on,
                 onCheckedChange = { on = it }
+            )
+            SettingsDivider()
+            SliderRow(
+                title = "Minimum signal",
+                subtitle = "Ignore devices weaker than this",
+                value = rssi,
+                onValueChangeFinished = { rssi = it },
+                valueRange = -100f..-40f,
+                steps = 11,
+                valueLabel = { "${it.roundToInt()} dBm" }
+            )
+            SettingsDivider()
+            SliderRow(
+                title = "Re-alert after",
+                value = minutes,
+                onValueChangeFinished = { minutes = it },
+                valueRange = 1..30,
+                valueLabel = { "$it min" }
             )
             SettingsDivider()
             SettingsRow(
@@ -237,6 +314,22 @@ private fun SettingsGallery() {
                 checked = false,
                 onCheckedChange = {},
                 enabled = false
+            )
+            SettingsDivider()
+            SliderRow(
+                title = "RF sensitivity",
+                value = 0.5f,
+                onValueChangeFinished = {},
+                enabled = false,
+                valueLabel = { "${(it * 100).roundToInt()}%" }
+            )
+        }
+        SettingsGroup(title = "Developer") {
+            SwitchRow(
+                title = "Advanced mode",
+                subtitle = "Show identifiers, raw data and technical details everywhere",
+                checked = advanced,
+                onCheckedChange = { advanced = it }
             )
         }
     }

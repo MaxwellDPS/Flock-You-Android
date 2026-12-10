@@ -464,7 +464,7 @@ h1, h2, h3, p { margin: 0; }
 .fchip.selected { background: var(--fy-secondary-container); color: var(--fy-on-secondary-container); border-color: transparent; padding-left: var(--fy-space-sm); }
 .fchip.disabled { opacity: var(--fy-opacity-disabled); }
 
-/* Card + DetectionCard / SwipeableDetectionCard / FindingCard */
+/* Card + SwipeableDetectionCard / DetectionRow / FindingCard */
 .card { background: var(--fy-surface); color: var(--fy-on-surface); border-radius: var(--fy-radius-md); overflow: hidden; }
 .card.pad { padding: var(--fy-space-lg); }
 .card.variant { background: var(--fy-surface-variant); }
@@ -612,7 +612,7 @@ h1, h2, h3, p { margin: 0; }
 <header class="ds-head">
 <p class="ds-group">Components</p>
 <h1>Sliders and toggles</h1>
-<p class="ds-desc">Material Switch and Slider as styled by the theme; FriendlyThresholdSlider (ui/components/settings) adds plain-language end labels.</p>
+<p class="ds-desc">Material Switch and Slider as styled by the theme; SliderRow (ui/components/SliderRow.kt) keeps local state while dragging and saves once, on release.</p>
 </header>
 <main class="ds-pair">
 <section class="ds-panel theme-dark" aria-label="Dark theme">
@@ -624,9 +624,9 @@ h1, h2, h3, p { margin: 0; }
   <span class="switch disabled" role="switch" aria-checked="false" aria-disabled="true"></span>
   <span class="switch on disabled" role="switch" aria-checked="true" aria-disabled="true"></span>
 </div>
-<p class="ds-label">FriendlyThresholdSlider</p>
+<p class="ds-label">SliderRow(title, value, onValueChangeFinished, subtitle, valueRange, steps, valueLabel)</p>
 <div class="card pad">
-  <div class="row between"><span class="t-title-small">Minimum signal strength</span><span class="t-data-small c" style="--c:var(--fy-primary)">-90 dBm</span></div>
+  <div class="row between"><span class="t-title-small">Minimum signal strength</span><span class="t-data-medium c" style="--c:var(--fy-primary)">-90 dBm</span></div>
   <div class="t-body-small muted">Ignore devices weaker than this</div>
   <div class="slider" role="slider" aria-valuemin="-100" aria-valuemax="-40" aria-valuenow="-90"><div class="track"><div class="fill" style="width:17%"></div><div class="thumb" style="left:17%"></div></div></div>
   <div class="slider-labels"><span>More detections</span><span>Fewer, closer</span></div>
@@ -638,8 +638,10 @@ h1, h2, h3, p { margin: 0; }
 </div>
 <h3 class="ds-sub">Rules</h3>
 <table class="tok compact"><tbody>
-  <tr><td>Switch</td><td>Lives at the end of a SettingsSwitchRow; the row toggles. Never a bare switch with a separate label.</td></tr>
-  <tr><td>Slider</td><td>48dp tall touch area. Show the current value in <code>dataSmall</code> and say what each end means in words.</td></tr>
+  <tr><td>Switch</td><td>Lives at the end of a SwitchRow; the row toggles. Never a bare switch with a separate label.</td></tr>
+  <tr><td>Slider</td><td>48dp tall touch area. Title <code>titleSmall</code> onSurface, subtitle <code>bodySmall</code> onSurfaceVariant, current value in <code>dataMedium</code> primary; say what each end means in words.</td></tr>
+  <tr><td>Saving</td><td>The thumb moves a local state; <code>onValueChangeFinished</code> is called once, on release, with the snapped value. Persist there: DataStore is never written per drag frame. An outside change of <code>value</code> (preset applied) resyncs the local state.</td></tr>
+  <tr><td>Integer overload</td><td><code>SliderRow(value: Int, valueRange: IntRange)</code>: every integer is a stop by default; the callback gets the rounded value</td></tr>
   <tr><td>Defaults</td><td>A default slider position reproduces the built-in detection constant; offer "Reset" in the section header.</td></tr>
 </tbody></table>
 
@@ -653,9 +655,9 @@ h1, h2, h3, p { margin: 0; }
   <span class="switch disabled" role="switch" aria-checked="false" aria-disabled="true"></span>
   <span class="switch on disabled" role="switch" aria-checked="true" aria-disabled="true"></span>
 </div>
-<p class="ds-label">FriendlyThresholdSlider</p>
+<p class="ds-label">SliderRow(title, value, onValueChangeFinished, subtitle, valueRange, steps, valueLabel)</p>
 <div class="card pad">
-  <div class="row between"><span class="t-title-small">Minimum signal strength</span><span class="t-data-small c" style="--c:var(--fy-primary)">-90 dBm</span></div>
+  <div class="row between"><span class="t-title-small">Minimum signal strength</span><span class="t-data-medium c" style="--c:var(--fy-primary)">-90 dBm</span></div>
   <div class="t-body-small muted">Ignore devices weaker than this</div>
   <div class="slider" role="slider" aria-valuemin="-100" aria-valuemax="-40" aria-valuenow="-90"><div class="track"><div class="fill" style="width:17%"></div><div class="thumb" style="left:17%"></div></div></div>
   <div class="slider-labels"><span>More detections</span><span>Fewer, closer</span></div>
@@ -667,8 +669,10 @@ h1, h2, h3, p { margin: 0; }
 </div>
 <h3 class="ds-sub">Rules</h3>
 <table class="tok compact"><tbody>
-  <tr><td>Switch</td><td>Lives at the end of a SettingsSwitchRow; the row toggles. Never a bare switch with a separate label.</td></tr>
-  <tr><td>Slider</td><td>48dp tall touch area. Show the current value in <code>dataSmall</code> and say what each end means in words.</td></tr>
+  <tr><td>Switch</td><td>Lives at the end of a SwitchRow; the row toggles. Never a bare switch with a separate label.</td></tr>
+  <tr><td>Slider</td><td>48dp tall touch area. Title <code>titleSmall</code> onSurface, subtitle <code>bodySmall</code> onSurfaceVariant, current value in <code>dataMedium</code> primary; say what each end means in words.</td></tr>
+  <tr><td>Saving</td><td>The thumb moves a local state; <code>onValueChangeFinished</code> is called once, on release, with the snapped value. Persist there: DataStore is never written per drag frame. An outside change of <code>value</code> (preset applied) resyncs the local state.</td></tr>
+  <tr><td>Integer overload</td><td><code>SliderRow(value: Int, valueRange: IntRange)</code>: every integer is a stop by default; the callback gets the rounded value</td></tr>
   <tr><td>Defaults</td><td>A default slider position reproduces the built-in detection constant; offer "Reset" in the section header.</td></tr>
 </tbody></table>
 

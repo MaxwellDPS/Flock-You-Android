@@ -327,7 +327,7 @@ fun ActiveOnlyToggle(
                 imageVector = if (enabled) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
-                tint = if (enabled) StatusActive else MaterialTheme.colorScheme.onSurfaceVariant
+                tint = if (enabled) FlockTheme.colors.statusActive else MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column {

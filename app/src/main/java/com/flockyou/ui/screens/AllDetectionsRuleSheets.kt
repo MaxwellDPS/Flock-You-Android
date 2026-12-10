@@ -98,14 +98,14 @@ internal fun AddEditRuleBottomSheet(
     // Same checks the scanning service applies (RuleRegexSafety: syntax, length, ReDoS)
     fun validatePattern(): Boolean = com.flockyou.data.RuleRegexSafety.validateRule(type, pattern) == null
 
+    // M3 1.3 pads sheet content with safeDrawing bottom (nav bar + IME), so the text fields
+    // stay above the keyboard without extra inset padding here.
     ModalBottomSheet(onDismissRequest = onDismiss) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(
-                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
-            ),
+            contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
@@ -249,8 +249,8 @@ internal fun AddEditRuleBottomSheet(
                             Spacer(modifier = Modifier.height(8.dp))
                             Surface(
                                 shape = RoundedCornerShape(4.dp),
-                                color = if (matches) StatusActive.copy(alpha = 0.2f)
-                                    else StatusError.copy(alpha = 0.2f)
+                                color = if (matches) FlockTheme.colors.statusActive.copy(alpha = 0.2f)
+                                    else FlockTheme.colors.statusError.copy(alpha = 0.2f)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(8.dp),
@@ -259,14 +259,14 @@ internal fun AddEditRuleBottomSheet(
                                     Icon(
                                         imageVector = if (matches) Icons.Default.CheckCircle else Icons.Default.Cancel,
                                         contentDescription = null,
-                                        tint = if (matches) StatusActive else StatusError,
+                                        tint = if (matches) FlockTheme.colors.statusActive else FlockTheme.colors.statusError,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = if (matches) "Pattern matches!" else "No match",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = if (matches) StatusActive else StatusError
+                                        color = if (matches) FlockTheme.colors.statusActive else FlockTheme.colors.statusError
                                     )
                                 }
                             }
@@ -433,14 +433,14 @@ internal fun AddEditHeuristicRuleBottomSheet(
         HeuristicField.entries.filter { it.scannerType == selectedScannerType }
     }
 
+    // M3 1.3 pads sheet content with safeDrawing bottom (nav bar + IME), so the text fields
+    // stay above the keyboard without extra inset padding here.
     ModalBottomSheet(onDismissRequest = onDismiss) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(
-                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
-            ),
+            contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {

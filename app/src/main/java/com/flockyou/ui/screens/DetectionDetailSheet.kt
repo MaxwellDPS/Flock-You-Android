@@ -136,16 +136,19 @@ fun DetectionDetailSheet(
         )
     }
 
+    // M3 1.3 pads the sheet content with BottomSheetDefaults.windowInsets (safeDrawing bottom,
+    // which covers the nav bar and the IME), so no inset padding is added here.
     ModalBottomSheet(
         onDismissRequest = onDismiss
     ) {
+        // weight(fill = false) lets the list shrink so the Locate button and the action bar
+        // below it always stay on screen instead of being pushed past the sheet's bottom edge.
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
+                .weight(1f, fill = false)
                 .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(
-                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
-            )
+            contentPadding = PaddingValues(bottom = 16.dp)
         ) {
             // New ThreatHeader component at the top
             item {

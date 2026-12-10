@@ -38,17 +38,24 @@ import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 import com.flockyou.ui.theme.tintedContainer
 
-/** Meaning of a [StatusChip]. Each tone maps to one status colour token. */
-enum class StatusTone { ACTIVE, WARNING, ERROR, DISABLED, INACTIVE, INFO }
+/**
+ * Meaning of a [StatusChip]. Each tone maps to one status colour token.
+ *
+ * [PAUSED] is "working as designed but held back by the system" (e.g. Wi-Fi scans paused in
+ * device idle, `SubsystemStatus.Paused`). It shares the warning colour; the label ("Paused")
+ * carries the meaning, never the colour alone.
+ */
+enum class StatusTone { ACTIVE, WARNING, ERROR, DISABLED, INACTIVE, INFO, PAUSED }
 
 @Composable
-private fun StatusTone.color(): Color = when (this) {
+internal fun StatusTone.color(): Color = when (this) {
     StatusTone.ACTIVE -> FlockTheme.colors.statusActive
     StatusTone.WARNING -> FlockTheme.colors.statusWarning
     StatusTone.ERROR -> FlockTheme.colors.statusError
     StatusTone.DISABLED -> FlockTheme.colors.statusDisabled
     StatusTone.INACTIVE -> FlockTheme.colors.statusInactive
     StatusTone.INFO -> FlockTheme.colors.threatInfo.text
+    StatusTone.PAUSED -> FlockTheme.colors.statusWarning
 }
 
 /**
@@ -265,6 +272,11 @@ private fun SeverityGallery() {
             StatusChip("Degraded", StatusTone.WARNING)
             StatusChip("Failed", StatusTone.ERROR)
             StatusChip("Off", StatusTone.INACTIVE)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+            StatusChip("Paused", StatusTone.PAUSED)
+            StatusChip("Resumed", StatusTone.INFO)
+            StatusChip("Disabled", StatusTone.DISABLED)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
             ProtocolChip(DetectionProtocol.WIFI)

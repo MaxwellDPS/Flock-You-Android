@@ -1,9 +1,10 @@
 <!-- card
 group: Components
 title: Settings rows
-description: SettingsGroup, SettingsRow, SettingsSwitchRow and SettingsDivider in ui/components/SettingsRows.kt (SettingsItem in ui/screens/SettingsComponents.kt is the older card-per-row variant).
+description: SettingsGroup(title), SettingsRow, SwitchRow and SettingsDivider in ui/components/SettingsRows.kt. SettingsSwitchRow is kept as a delegate to SwitchRow for existing callers.
 height: 560
 -->
+<p class="ds-label">SettingsGroup(title = "Scanning") - the title renders as a SectionHeader above the card</p>
 <div class="section-header">Scanning</div>
 <div class="settings-group">
   <div class="settings-row">{{icon:tune}}<div class="grow"><div class="title">Ultrasonic detection</div><div class="subtitle">Listen for 18-22 kHz tracking beacons</div></div><span class="switch on" role="switch" aria-checked="true"></span></div>
@@ -21,6 +22,8 @@ height: 560
   <tr><td>Min height</td><td><code>sizes.rowMinHeight</code> (56dp); the whole row is the target</td></tr>
   <tr><td>Padding</td><td><code>spacing.lg</code> horizontal, <code>spacing.md</code> vertical; <code>spacing.lg</code> between icon, text and trailing</td></tr>
   <tr><td>Title / subtitle</td><td><code>titleSmall</code> onSurface / <code>bodySmall</code> onSurfaceVariant; both wrap, never truncate</td></tr>
-  <tr><td>Switch row</td><td><code>Modifier.toggleable(role = Role.Switch)</code> on the row; the Switch has no own click handler</td></tr>
+  <tr><td>SwitchRow</td><td><code>Modifier.toggleable(role = Role.Switch)</code> on the row; the Switch has <code>onCheckedChange = null</code>. Optimistic: the shown state flips on tap and resyncs when the persisted <code>checked</code> arrives</td></tr>
+  <tr><td>SettingsGroup</td><td>optional <code>title</code> renders a <code>SectionHeader</code>; card on <code>surface</code>, <code>shapes.md</code>; dividers via <code>SettingsDivider()</code> (outlineVariant)</td></tr>
+  <tr><td>Navigation row</td><td><code>SettingsRow(onClick = ..., showChevron = true)</code>; chevron onSurfaceVariant</td></tr>
   <tr><td>Disabled</td><td>content at <code>opacity.disabled</code>; say why in the subtitle</td></tr>
 </tbody></table>

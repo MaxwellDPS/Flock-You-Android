@@ -43,3 +43,25 @@ Build on this; do not redo it.
   Settings, Alert, Onboarding) are not implemented; existing screens only had colour/spacing token passes.
 - `docs/ui-rework/designs/tokens.json` (from the claude.ai design artifact) differs from `design-system/tokens/tokens.json`;
   reconcile before regenerating `DesignTokens.kt`.
+
+## Phase 1 (ui-rework branch)
+
+- Dependencies: Compose BOM 2024.12.01 (Material 3 1.3), navigation-compose 2.8.5 with type-safe routes; Material 2
+  removed (only `material-icons-extended` remains from `androidx.compose.material`).
+- Navigation: sealed `Route` (`ui/navigation/Route.kt`), `AppNavHost.kt`, shared-axis `NavTransitions.kt`; old
+  string routes kept as `Route.legacyName` for the debug screenshot automation and OEM route flags.
+- One app-wide Advanced mode (`DetectionSettingsRepository.advancedMode`, multi-process DataStore) exposed as
+  `LocalAdvancedMode` / `ProvideAdvancedMode` (`ui/components/AdvancedMode.kt`).
+- Shared components with previews: `ThreatBadge.kt`, `SignalIndicator.kt`, `RawDataHexView.kt`, `DetectionInsights.kt`,
+  `DetectionRow.kt` + `DetectionRowModel.kt`, `KeyValueRow.kt`, `ExpandableSection.kt`, `TechnicalDetailsSection.kt`,
+  `RawFieldsSection.kt` + `RawFields.kt` (never filters unknown keys), `SettingsRows.kt` (`SettingsGroup(title)`,
+  `SwitchRow`), `SliderRow.kt` (saves on release), `SeverityComponents.kt` (`StatusTone.PAUSED`),
+  `SubsystemStatusPresentation.kt`, `SensorTile.kt`, `FlockTopBar.kt`.
+- `AppColors` and the deprecated colour aliases removed (`ThemeAliasRemovalTest`). Dead code deleted: `DetectionCard.kt`,
+  `AiAnalysisCard`, `FlipperUiComponents`, OUI text composables, `FriendlyThresholdSlider`, `RuleSettingsScreen`,
+  `DetectionPatternsScreen`, `SatelliteScreen`.
+- `ComponentContrastTest`: WCAG contrast of every foreground/background pair the shared components draw, dark and light
+  (4.5:1 text, 3:1 icons/stripes).
+- Design system: new cards for DetectionRow (simple + advanced), KeyValueRow, Expandable/Technical details,
+  RawFieldsSection, SensorTile (incl. Paused) and FlockTopBar; threat badge, settings rows, sliders and status cards
+  updated; README / ADOPTION document the components, the advanced-mode rule and typed routes. CLAUDE.md file map updated.

@@ -24,6 +24,8 @@ import com.flockyou.ui.theme.FlockYouTheme
  *
  * @param onConfirm called when the user confirms; the caller closes the dialog
  * @param onDismiss called on cancel, back press or outside tap
+ * @param confirmEnabled false disables the confirm button (e.g. until a typed confirmation matches); dismiss
+ *   stays enabled
  */
 @Composable
 fun ConfirmDialog(
@@ -34,7 +36,8 @@ fun ConfirmDialog(
     onDismiss: () -> Unit,
     dismissLabel: String = "Cancel",
     destructive: Boolean = false,
-    icon: ImageVector? = null
+    icon: ImageVector? = null,
+    confirmEnabled: Boolean = true
 ) {
     val accent = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     AlertDialog(
@@ -51,6 +54,7 @@ fun ConfirmDialog(
         confirmButton = {
             TextButton(
                 onClick = onConfirm,
+                enabled = confirmEnabled,
                 colors = ButtonDefaults.textButtonColors(contentColor = accent)
             ) {
                 Text(confirmLabel)

@@ -16,6 +16,8 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -118,6 +120,12 @@ class EmergencyAlertActivity : ComponentActivity() {
     private val alertContent = androidx.compose.runtime.mutableStateOf<AlertContent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Edge to edge like MainActivity (dark-only app: light icons on transparent bars).
+        // The alert content pads itself with safeDrawing so its buttons clear the nav bar.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         super.onCreate(savedInstanceState)
 
         // Configure window to show above lock screen
@@ -403,9 +411,12 @@ private fun EmergencyAlertScreen(
                 )
         )
 
+        // Backgrounds above draw edge to edge; the content keeps clear of the system bars,
+        // cutouts and the gesture bar so the action buttons are always tappable.
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 28.dp)
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally

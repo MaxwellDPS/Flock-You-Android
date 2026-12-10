@@ -143,9 +143,6 @@ data class MainUiState(
     val dismissedCorrelationIds: Set<String> = emptySet(),
     // Related detection counts (detectionId -> count of related)
     val relatedDetectionCounts: Map<String, Int> = emptyMap(),
-    // Selection mode for batch actions
-    val selectionMode: Boolean = false,
-    val selectedDetectionIds: Set<String> = emptySet(),
     // View mode
     val viewMode: DetectionViewMode = DetectionViewMode.TIMELINE,
     // UI settings
@@ -218,7 +215,6 @@ class MainViewModel @Inject constructor(
     val topBarState: StateFlow<TopBarUiState> get() = featureFlows.topBar
     val detectionFilterState: StateFlow<DetectionFilterUiState> get() = featureFlows.detectionFilter
     val detectionListState: StateFlow<DetectionListUiState> get() = featureFlows.detectionList
-    val selectionState: StateFlow<DetectionSelectionUiState> get() = featureFlows.selection
     val aiAnalysisState: StateFlow<AiAnalysisUiState> get() = featureFlows.aiAnalysis
     val cellularState: StateFlow<CellularUiState> get() = featureFlows.cellular
     val satelliteState: StateFlow<SatelliteUiState> get() = featureFlows.satellite
@@ -826,70 +822,6 @@ class MainViewModel @Inject constructor(
         _uiState.update { it.copy(viewMode = mode) }
     }
 
-    // --- Batch/selection actions ---
-
-    fun toggleSelectionMode() {
-        _uiState.update {
-            if (it.selectionMode) {
-                // Exiting selection mode - clear selections
-                it.copy(selectionMode = false, selectedDetectionIds = emptySet())
-            } else {
-                it.copy(selectionMode = true)
-            }
-        }
-    }
-
-    fun toggleDetectionSelection(detectionId: String) {
-        _uiState.update { state ->
-            val newSelection = if (detectionId in state.selectedDetectionIds) {
-                state.selectedDetectionIds - detectionId
-            } else {
-                state.selectedDetectionIds + detectionId
-            }
-            state.copy(selectedDetectionIds = newSelection)
-        }
-    }
-
-    fun selectAllDetections(detectionIds: List<String>) {
-        _uiState.update { it.copy(selectedDetectionIds = detectionIds.toSet()) }
-    }
-
-    fun batchMarkReviewed() {
-        viewModelScope.launch {
-            val detections = _uiState.value.detections.filter {
-                it.id in _uiState.value.selectedDetectionIds
-            }
-            detections.forEach { detection ->
-                val updated = liveRow(detection).copy(
-                    fpCategory = "USER_REVIEWED",
-                    fpReason = "Manually reviewed and dismissed by user",
-                    analyzedAt = System.currentTimeMillis()
-                )
-                if (!storeUpdate(updated)) return@launch
-            }
-            _uiState.update { it.copy(selectionMode = false, selectedDetectionIds = emptySet()) }
-        }
-    }
-
-    fun batchMarkFalsePositive() {
-        viewModelScope.launch {
-            val detections = _uiState.value.detections.filter {
-                it.id in _uiState.value.selectedDetectionIds
-            }
-            detections.forEach { detection ->
-                val updated = liveRow(detection).copy(
-                    confirmedThreat = false,
-                    fpScore = 0.9f,
-                    fpCategory = "USER_MARKED_FP",
-                    fpReason = "Manually marked as false positive by user",
-                    analyzedAt = System.currentTimeMillis()
-                )
-                if (!storeUpdate(updated)) return@launch
-            }
-            _uiState.update { it.copy(selectionMode = false, selectedDetectionIds = emptySet()) }
-        }
-    }
-
     // --- Related detection count computation ---
 
     private fun countHighThreat(detections: List<Detection>): Int =
@@ -1168,14 +1100,6 @@ class MainViewModel @Inject constructor(
             )
             storeUpdate(updatedDetection)
         }
-    }
-
-    fun clearAllDetections() {
-        viewModelScope.launch {
-            repository.deleteAllDetections()
-        }
-        // Ephemeral-mode detections live in the scanning service's memory
-        serviceConnection.clearEphemeralDetections()
     }
 
     fun clearErrors() {

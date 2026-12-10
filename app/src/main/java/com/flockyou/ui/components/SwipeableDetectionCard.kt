@@ -48,9 +48,6 @@ fun SwipeableDetectionCard(
     onPrioritizeEnrichment: ((Detection) -> Unit)? = null,
     isEnrichmentPending: Boolean = false,
     relatedCount: Int = 0,
-    isSelected: Boolean = false,
-    selectionMode: Boolean = false,
-    onToggleSelection: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null
 ) {
     val threatColor = detection.threatLevel.toColor()
@@ -65,15 +62,10 @@ fun SwipeableDetectionCard(
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = if (isSelected)
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-            else
-                MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surface
         ),
         onClick = {
-            if (selectionMode && onToggleSelection != null) {
-                onToggleSelection()
-            } else if (advancedMode) {
+            if (advancedMode) {
                 if (isExpanded) {
                     onClick()
                 } else {

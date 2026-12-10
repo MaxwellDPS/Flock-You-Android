@@ -24,13 +24,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.pullrefresh.PullRefreshIndicator
-import androidx.compose.material.pullrefresh.pullRefresh
-import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -54,7 +53,6 @@ import kotlinx.coroutines.launch
 
 private enum class MarkAction { REVIEWED, FALSE_POSITIVE }
 
-@OptIn(ExperimentalMaterialApi::class)
 @Composable
 internal fun HistoryTab(
     viewModel: MainViewModel,
@@ -65,7 +63,6 @@ internal fun HistoryTab(
 ) {
     val listState by viewModel.detectionListState.collectAsStateWithLifecycle()
     val filters by viewModel.detectionFilterState.collectAsStateWithLifecycle()
-    val selection by viewModel.selectionState.collectAsStateWithLifecycle()
     val ai by viewModel.aiAnalysisState.collectAsStateWithLifecycle()
     val prioritizedEnrichmentIds by viewModel.prioritizedEnrichmentIds.collectAsStateWithLifecycle()
     val advancedMode by viewModel.advancedMode.collectAsStateWithLifecycle()
@@ -121,9 +118,6 @@ internal fun HistoryTab(
     val onPrioritizeEnrichment = remember<(Detection) -> Unit>(viewModel) {
         { det: Detection -> viewModel.prioritizeEnrichment(det) }
     }
-    val onToggleSelection = remember<(String) -> Unit>(viewModel) {
-        { id: String -> viewModel.toggleDetectionSelection(id) }
-    }
     val onExpandToggle = remember<(String) -> Unit>(expandedDetectionIds) {
         { id: String -> expandedDetectionIds[id] = !(expandedDetectionIds[id] ?: false) }
     }
@@ -132,10 +126,7 @@ internal fun HistoryTab(
         listState.uncorrelatedItems.maxOfOrNull { it.threatScore } ?: 0
     }
 
-    val pullRefreshState = rememberPullRefreshState(
-        refreshing = isRefreshing,
-        onRefresh = { viewModel.requestRefresh() }
-    )
+    val pullRefreshState = rememberPullToRefreshState()
 
     @Composable
     fun DetectionRow(detection: Detection) {
@@ -148,22 +139,51 @@ internal fun HistoryTab(
             isAnalyzing = ai.analyzingDetectionId == detection.id,
             isEnrichmentPending = detection.id in prioritizedEnrichmentIds,
             relatedCount = listState.relatedDetectionCounts[detection.id] ?: 0,
-            selectionMode = selection.selectionMode,
-            isSelected = detection.id in selection.selectedDetectionIds,
             onDetectionClick = onDetectionClick,
             onMarkReviewed = onMarkReviewed,
             onMarkFalsePositive = onMarkFalsePositive,
             onExpandToggle = onExpandToggle,
             onAnalyze = onAnalyze,
-            onPrioritizeEnrichment = onPrioritizeEnrichment,
-            onToggleSelection = onToggleSelection
+            onPrioritizeEnrichment = onPrioritizeEnrichment
         )
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .pullRefresh(pullRefreshState)
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = { viewModel.requestRefresh() },
+        modifier = Modifier.fillMaxSize(),
+        state = pullRefreshState,
+        indicator = {
+            // Pull-to-refresh indicator with text
+            Column(
+                modifier = Modifier.align(Alignment.TopCenter),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                PullToRefreshDefaults.Indicator(
+                    state = pullRefreshState,
+                    isRefreshing = isRefreshing,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                AnimatedVisibility(
+                    visible = isRefreshing,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Surface(
+                        modifier = Modifier.padding(top = 4.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = "Refreshing detections...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -237,20 +257,6 @@ internal fun HistoryTab(
                         }
                     }
 
-                    // Selection mode action bar
-                    if (selection.selectionMode) {
-                        item(key = "selection_bar", contentType = "selection_bar") {
-                            SelectionActionBar(
-                                selectedCount = selection.selectedDetectionIds.size,
-                                totalCount = listState.items.size,
-                                onSelectAll = { viewModel.selectAllDetections(listState.items.map { it.id }) },
-                                onCancel = { viewModel.toggleSelectionMode() },
-                                onMarkReviewed = { viewModel.batchMarkReviewed() },
-                                onMarkFalsePositive = { viewModel.batchMarkFalsePositive() }
-                            )
-                        }
-                    }
-
                     if (filters.viewMode == DetectionViewMode.INCIDENTS && listState.visibleCorrelations.isNotEmpty()) {
                         // Incident-grouped view: correlated threats as incident cards,
                         // then uncorrelated detections below
@@ -313,36 +319,6 @@ internal fun HistoryTab(
             },
             modifier = Modifier.align(Alignment.TopCenter)
         )
-
-        // Pull-to-refresh indicator with text
-        Column(
-            modifier = Modifier.align(Alignment.TopCenter),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            PullRefreshIndicator(
-                refreshing = isRefreshing,
-                state = pullRefreshState,
-                contentColor = MaterialTheme.colorScheme.primary
-            )
-            AnimatedVisibility(
-                visible = isRefreshing,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                Surface(
-                    modifier = Modifier.padding(top = 4.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Text(
-                        text = "Refreshing detections...",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -360,15 +336,12 @@ private fun HistoryDetectionRow(
     isAnalyzing: Boolean,
     isEnrichmentPending: Boolean,
     relatedCount: Int,
-    selectionMode: Boolean,
-    isSelected: Boolean,
     onDetectionClick: (Detection) -> Unit,
     onMarkReviewed: (Detection) -> Unit,
     onMarkFalsePositive: (Detection) -> Unit,
     onExpandToggle: (String) -> Unit,
     onAnalyze: ((Detection) -> Unit)?,
-    onPrioritizeEnrichment: (Detection) -> Unit,
-    onToggleSelection: (String) -> Unit
+    onPrioritizeEnrichment: (Detection) -> Unit
 ) {
     if (isOwnDevice) OwnDeviceMarker()
     placeTag?.let { PlaceBaselineMarker(it) }
@@ -384,10 +357,7 @@ private fun HistoryDetectionRow(
         isAnalyzing = isAnalyzing,
         onPrioritizeEnrichment = onPrioritizeEnrichment,
         isEnrichmentPending = isEnrichmentPending,
-        relatedCount = relatedCount,
-        selectionMode = selectionMode,
-        isSelected = isSelected,
-        onToggleSelection = remember<() -> Unit>(detection.id, onToggleSelection) { { onToggleSelection(detection.id) } }
+        relatedCount = relatedCount
     )
 }
 

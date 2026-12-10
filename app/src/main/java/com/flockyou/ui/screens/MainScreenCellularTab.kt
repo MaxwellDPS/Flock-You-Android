@@ -24,7 +24,10 @@ import androidx.compose.ui.platform.LocalContext
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.CellularMonitor
 import com.flockyou.ui.theme.*
+import com.flockyou.ui.components.ThreatBadge
 import com.flockyou.ui.components.UiTimeFormat
+import com.flockyou.ui.components.toColor
+import com.flockyou.ui.components.toTextColor
 
 /**
  * Cellular & Satellite monitoring tab content.
@@ -135,9 +138,9 @@ internal fun CellularTabContent(
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = when (cellularStatus) {
-                            is com.flockyou.service.SubsystemStatus.Active -> StatusActive
-                            is com.flockyou.service.SubsystemStatus.PermissionDenied -> StatusError
-                            else -> StatusInactive
+                            is com.flockyou.service.SubsystemStatus.Active -> FlockTheme.colors.statusActive
+                            is com.flockyou.service.SubsystemStatus.PermissionDenied -> FlockTheme.colors.statusError
+                            else -> FlockTheme.colors.statusInactive
                         }
                     ) {
                         Text(
@@ -185,11 +188,11 @@ internal fun CellularTabContent(
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = when (cellStatus.networkGeneration) {
-                                    "5G" -> Network5G
-                                    "4G" -> Network4G
-                                    "3G" -> Network3G
-                                    "2G" -> Network2G
-                                    else -> StatusInactive
+                                    "5G" -> FlockTheme.colors.network5G
+                                    "4G" -> FlockTheme.colors.network4G
+                                    "3G" -> FlockTheme.colors.network3G
+                                    "2G" -> FlockTheme.colors.network2G
+                                    else -> FlockTheme.colors.statusInactive
                                 }
                             ) {
                                 Text(
@@ -378,13 +381,13 @@ internal fun CellularTabContent(
                         if (satelliteState?.isConnected == true) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = StatusActive.copy(alpha = 0.2f)
+                                color = FlockTheme.colors.statusActive.copy(alpha = 0.2f)
                             ) {
                                 Text(
                                     text = "CONNECTED",
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = StatusActive,
+                                    color = FlockTheme.colors.statusActive,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -465,16 +468,33 @@ internal fun CellularTabContent(
     }
 }
 
+/**
+ * Material icon for an anomaly type. Replaces the type's emoji in the UI so TalkBack does not read
+ * emoji names aloud; the type's display name next to the icon carries the meaning.
+ */
+private fun CellularMonitor.AnomalyType.toIcon(): androidx.compose.ui.graphics.vector.ImageVector = when (this) {
+    CellularMonitor.AnomalyType.SIGNAL_SPIKE -> Icons.Default.SignalCellularAlt
+    CellularMonitor.AnomalyType.CELL_TOWER_CHANGE -> Icons.Default.CellTower
+    CellularMonitor.AnomalyType.ENCRYPTION_DOWNGRADE,
+    CellularMonitor.AnomalyType.MODEM_NULL_CIPHER -> Icons.Default.LockOpen
+    CellularMonitor.AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA -> Icons.Default.QuestionMark
+    CellularMonitor.AnomalyType.RAPID_CELL_SWITCHING -> Icons.Default.Sync
+    CellularMonitor.AnomalyType.LAC_TAC_ANOMALY -> Icons.Default.LocationOn
+    CellularMonitor.AnomalyType.STATIONARY_CELL_CHANGE -> Icons.Default.Block
+    CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE -> Icons.Default.Badge
+    CellularMonitor.AnomalyType.REGISTRATION_REJECT -> Icons.Default.DoNotDisturb
+    CellularMonitor.AnomalyType.NETWORK_SCAN_FINDING -> Icons.Default.Search
+    CellularMonitor.AnomalyType.SUSPICIOUS_EMERGENCY_ALERT -> Icons.Default.NotificationImportant
+    else -> Icons.Default.Warning
+}
+
 @Composable
 private fun CellularAnomalyCard(
     anomaly: CellularMonitor.CellularAnomaly
 ) {
-    val severityColor = when (anomaly.severity) {
-        ThreatLevel.CRITICAL -> ThreatCritical
-        ThreatLevel.HIGH -> ThreatHigh
-        ThreatLevel.MEDIUM -> ThreatMedium
-        else -> StatusInactive
-    }
+    // Threat scale for every level (LOW / INFO included), never statusInactive.
+    val severityColor = anomaly.severity.toColor()
+    val severityTextColor = anomaly.severity.toTextColor()
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -486,27 +506,28 @@ private fun CellularAnomalyCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(anomaly.type.emoji, style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = anomaly.type.toIcon(),
+                        contentDescription = null,
+                        tint = severityTextColor,
+                        modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                    )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = anomaly.type.displayName,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = severityColor
+                        color = severityTextColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = severityColor
-                ) {
-                    Text(
-                        text = anomaly.severity.displayName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
+                Spacer(modifier = Modifier.width(8.dp))
+                ThreatBadge(anomaly.severity, compact = true)
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -562,11 +583,11 @@ private fun CellTowerHistoryCard(
                     Surface(
                         shape = RoundedCornerShape(4.dp),
                         color = when (tower.networkGeneration) {
-                            "5G" -> Network5G
-                            "4G" -> Network4G
-                            "3G" -> Network3G
-                            "2G" -> Network2G
-                            else -> StatusInactive
+                            "5G" -> FlockTheme.colors.network5G
+                            "4G" -> FlockTheme.colors.network4G
+                            "3G" -> FlockTheme.colors.network3G
+                            "2G" -> FlockTheme.colors.network2G
+                            else -> FlockTheme.colors.statusInactive
                         }
                     ) {
                         Text(
@@ -666,13 +687,15 @@ private fun CellTowerHistoryCard(
 private fun SatelliteAnomalyHistoryCard(
     anomaly: com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly,
 ) {
-    val severityColor = when (anomaly.severity) {
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.CRITICAL -> ThreatCritical
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.HIGH -> ThreatHigh
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.MEDIUM -> ThreatMedium
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.LOW -> ThreatLow
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.INFO -> ThreatInfo
+    val severityLevel = when (anomaly.severity) {
+        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.CRITICAL -> ThreatLevel.CRITICAL
+        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.HIGH -> ThreatLevel.HIGH
+        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.MEDIUM -> ThreatLevel.MEDIUM
+        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.LOW -> ThreatLevel.LOW
+        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.INFO -> ThreatLevel.INFO
     }
+    val severityColor = severityLevel.toColor()
+    val severityTextColor = severityLevel.toTextColor()
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -713,7 +736,7 @@ private fun SatelliteAnomalyHistoryCard(
                         text = anomaly.severity.name,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelSmall,
-                        color = severityColor,
+                        color = severityTextColor,
                         fontWeight = FontWeight.Bold
                     )
                 }
