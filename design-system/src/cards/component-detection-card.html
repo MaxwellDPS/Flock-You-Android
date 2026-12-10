@@ -63,9 +63,9 @@ height: 936
         <div class="row"><span class="title clamp2">Ring Doorbell</span><span class="badge compact sev-info">{{icon:info_outline}}INFO</span></div>
         <div class="ident"><span class="c proto-wifi row">{{icon:wifi xs}}</span><span class="ellipsis">Ring LLC &bull; 54:E0:19:22:8D:F0</span></div>
       </div>
-      <div class="side"><span>3h ago</span><span class="mono c sig-medium">-71 dBm</span></div>
+      <div class="side"><span>3h ago</span><span class="mono c sig-weak">-71 dBm</span></div>
     </div>
-    <div class="inset"><div class="row between"><span>Method: SSID_PATTERN</span><span class="sev-text">Score: 18/100</span></div><div>Patterns: ["(?i)^ring[_-]?setup.*"]</div><div>ID: 4f1c9a2e...</div></div>
+    <div class="inset"><div class="row between"><span>Method: SSID_PATTERN</span><span class="sev-text">Score: 18/100</span></div><div>Patterns: SSID: (?i)^ring[_-]?setup.*</div><div>ID: 4f1c9a2e...</div></div>
   </div></div>
 </div>
 <h3 class="ds-sub">Hierarchy</h3>
@@ -73,6 +73,6 @@ height: 936
   <tr><td>1</td><td>Severity: stripe (<code>sizes.severityStripe</code>, accent) + tile (container) + badge</td></tr>
   <tr><td>2</td><td>What: device display name, <code>titleSmall</code> bold, up to two lines, takes the width left by the compact badge</td></tr>
   <tr><td>3</td><td>How it was seen: protocol glyph in protocol hue + identifier in <code>dataSmall</code></td></tr>
-  <tr><td>4</td><td>When / how close: relative time, signal label (or dBm in advanced mode)</td></tr>
+  <tr><td>4</td><td>When / how close: time <em>last seen</em> (the list is sorted and grouped by the same time), signal label (or dBm in advanced mode). The signal category is derived from the value shown; with no measurement it reads &ldquo;Unknown&rdquo; and no number</td></tr>
   <tr><td>5</td><td>Metadata row: location, seen count, ACTIVE status chip</td></tr>
 </tbody></table>

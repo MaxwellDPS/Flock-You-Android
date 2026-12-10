@@ -212,7 +212,7 @@ private fun CompactDetectionCard(
     modifier: Modifier = Modifier
 ) {
     val threatColor = detection.threatLevel.toColor()
-    val timeAgo = formatTimeAgo(detection.timestamp)
+    val timeAgo = lastSeenRowLabel(detection, System.currentTimeMillis())
 
     Card(
         modifier = modifier
@@ -364,23 +364,6 @@ private fun SeeAllCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-    }
-}
-
-/**
- * Formats a timestamp into a human-readable "time ago" string.
- */
-private fun formatTimeAgo(timestamp: Long): String {
-    val now = System.currentTimeMillis()
-    val diff = now - timestamp
-    val dateFormat = SimpleDateFormat("MMM dd", Locale.getDefault())
-
-    return when {
-        diff < 60_000 -> "Just now"
-        diff < 3600_000 -> "${diff / 60_000}m ago"
-        diff < 86400_000 -> "${diff / 3600_000}h ago"
-        diff < 604800_000 -> "${diff / 86400_000}d ago"
-        else -> dateFormat.format(Date(timestamp))
     }
 }
 

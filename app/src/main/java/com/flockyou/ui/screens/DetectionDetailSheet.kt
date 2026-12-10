@@ -472,52 +472,31 @@ fun DetectionDetailSheet(
                             value = detection.detectionMethod.displayName
                         )
 
-                        // Show different fields based on protocol
-                        if (detection.protocol == DetectionProtocol.CELLULAR) {
-                            // Cellular-specific fields
-                            detection.firmwareVersion?.let { cellId ->
-                                DetailRow(label = "Cell Info", value = cellId)
-                            }
-
-                            detection.macAddress?.let { mccMnc ->
-                                DetailRow(label = "MCC-MNC", value = mccMnc)
-                            }
-
-                            detection.manufacturer?.let { networkType ->
-                                DetailRow(label = "Network Type", value = networkType)
-                            }
-                        } else {
-                            // WiFi/BLE fields
-                            detection.macAddress?.let { mac ->
-                                DetailRow(label = "MAC Address", value = mac)
-                            }
-
-                            detection.ssid?.let { ssid ->
-                                DetailRow(label = "SSID", value = ssid)
-                            }
-
-                            detection.manufacturer?.let { mfr ->
-                                DetailRow(label = "Manufacturer", value = mfr)
-                            }
-
-                            detection.firmwareVersion?.let { fw ->
-                                DetailRow(label = "Firmware", value = fw)
-                            }
+                        // Identity fields, labelled for the protocol; a field without a real
+                        // value is not drawn (see ui/components/DetectionFields.kt).
+                        detectionIdentityFields(detection).forEach { field ->
+                            DetailRow(label = field.label, value = field.value)
                         }
 
-                        detection.deviceName?.let { name ->
-                            DetailRow(label = "Device Name", value = name)
+                        // The category belongs to the value shown; no number when there is no measurement
+                        val signal = remember(detection.protocol, detection.rssi, detection.signalStrength, detection.detectionSource) {
+                            detection.signalReading()
+                        }
+                        DetailRow(label = "Signal", value = signal.label)
+
+                        // A distance estimate needs a dBm measurement of a short-range radio
+                        if (signal.valueText != null && signal.strength != SignalStrength.UNKNOWN &&
+                            detection.protocol != DetectionProtocol.CELLULAR
+                        ) {
+                            DetailRow(
+                                label = "Est. Distance",
+                                value = rssiToDistance(detection.rssi)
+                            )
                         }
 
-                        DetailRow(
-                            label = "Signal",
-                            value = "${detection.rssi} dBm (${detection.signalStrength.displayName})"
-                        )
-
-                        DetailRow(
-                            label = "Est. Distance",
-                            value = rssiToDistance(detection.rssi)
-                        )
+                        detectionSourceLabel(detection)?.let { source ->
+                            DetailRow(label = "Source", value = source)
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
@@ -783,8 +762,13 @@ fun DetectionDetailSheet(
                             Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
 
                             // Signal Confidence Analysis
-                            val signalConfidenceData = remember(detection.rssi) {
+                            val confidenceSignal = remember(detection.protocol, detection.rssi, detection.signalStrength, detection.detectionSource) {
+                                detection.signalReading()
+                            }
+                            val signalConfidenceData = remember(detection.rssi, confidenceSignal) {
                                 when {
+                                    // 0 or a filler value is not a measurement: no bonus, no penalty
+                                    detection.measuredDbm() == null -> Pair("Unknown", "\u00b10%")
                                     detection.rssi > -50 -> Pair("Excellent", "+10%")
                                     detection.rssi > -60 -> Pair("Good", "+5%")
                                     detection.rssi > -80 -> Pair("Medium", "\u00b10%")
@@ -793,6 +777,7 @@ fun DetectionDetailSheet(
                                 }
                             }
                             val signalConfidenceColor = when {
+                                detection.measuredDbm() == null -> MaterialTheme.colorScheme.onSurfaceVariant
                                 detection.rssi > -60 -> MaterialTheme.colorScheme.primary
                                 detection.rssi > -80 -> MaterialTheme.colorScheme.onSurfaceVariant
                                 detection.rssi > -90 -> MaterialTheme.colorScheme.tertiary
@@ -818,7 +803,8 @@ fun DetectionDetailSheet(
                                     )
                                 }
                                 Text(
-                                    text = "Based on RSSI: ${detection.rssi} dBm",
+                                    text = confidenceSignal.valueText?.let { "Based on signal: $it" }
+                                        ?: "No signal measurement for this detection",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f)
                                 )
@@ -893,40 +879,10 @@ fun DetectionDetailSheet(
                                 }
                             }
 
-                            // Matched Patterns (if available) - rendered as human-readable chips
-                            val parsedPatterns = remember(detection.matchedPatterns) {
-                                com.flockyou.ui.components.parseMatchedPatterns(detection.matchedPatterns)
-                            }
-                            if (parsedPatterns.isNotEmpty()) {
-                                    Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                                    Column {
-                                        Text(
-                                            text = "Matched Patterns",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                                        androidx.compose.foundation.layout.FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            parsedPatterns.forEach { (type, value) ->
-                                                Surface(
-                                                    shape = RoundedCornerShape(4.dp),
-                                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                                                ) {
-                                                    Text(
-                                                        text = "$type: $value",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
+                            // Matched patterns: readable lines, raw key/values under "Technical details"
+                            if (!matchedPatternsDisplay(detection.matchedPatterns).isEmpty) {
+                                Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                MatchedPatternsBlock(matchedPatterns = detection.matchedPatterns)
                             }
 
                             // Score Calculation Summary
@@ -1108,7 +1064,7 @@ fun DetectionDetailSheet(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(
-                                        text = detection.signalStrength.name,
+                                        text = detection.signalReading().strength.name,
                                         style = MaterialTheme.typography.bodySmall,
                                         fontFamily = FontFamily.Monospace
                                     )
@@ -1186,15 +1142,15 @@ fun DetectionDetailSheet(
                             }
 
                             // Matched Patterns if present
-                            detection.matchedPatterns?.let { patterns ->
-                                if (patterns.isNotEmpty() && patterns != "[]") {
+                            splitMatchedPatterns(detection.matchedPatterns).let { patterns ->
+                                if (patterns.isNotEmpty()) {
                                     Text(
                                         text = "Matched Patterns:",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(
-                                        text = patterns,
+                                        text = patterns.joinToString("\n"),
                                         style = MaterialTheme.typography.bodySmall,
                                         fontFamily = FontFamily.Monospace
                                     )
@@ -1344,17 +1300,14 @@ internal fun buildDetectionShareText(detection: Detection, context: android.cont
         appendLine("Protocol: ${detection.protocol.displayName}")
         appendLine("Detection Method: ${detection.detectionMethod.displayName}")
         appendLine()
-        appendLine("Signal: ${detection.rssi} dBm (${detection.signalStrength.displayName})")
+        appendLine("Signal: ${detection.signalReading().label}")
         appendLine("First Seen: ${dateFormat.format(java.util.Date(detection.timestamp))}")
         if (detection.seenCount > 1) {
             appendLine("Times Seen: ${detection.seenCount}")
             appendLine("Last Seen: ${dateFormat.format(java.util.Date(detection.lastSeenTimestamp))}")
         }
         appendLine()
-        detection.macAddress?.let { appendLine("MAC Address: $it") }
-        detection.ssid?.let { appendLine("SSID: $it") }
-        detection.deviceName?.let { appendLine("Device Name: $it") }
-        detection.manufacturer?.let { appendLine("Manufacturer: $it") }
+        detectionIdentityFields(detection).forEach { field -> appendLine("${field.label}: ${field.value}") }
         if (detection.latitude != null && detection.longitude != null) {
             appendLine()
             appendLine("Location: ${detection.latitude}, ${detection.longitude}")

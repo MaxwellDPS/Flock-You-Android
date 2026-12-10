@@ -39,12 +39,14 @@ fun ThreatScoreBreakdown(
     // Estimate component values from the final score
     // Since we don't store individual components, we reverse-engineer approximate values
     val threatScore = detection.threatScore
+    // A missing signal reading (stored as 0) is not a strong signal
+    val measuredDbm = detection.measuredDbm()
     val estimatedConfidence = when {
         detection.seenCount >= 10 -> 0.9
         detection.seenCount >= 5 -> 0.8
         detection.seenCount >= 2 -> 0.7
-        detection.rssi > -50 -> 0.75
-        detection.rssi > -70 -> 0.6
+        measuredDbm != null && measuredDbm > -50 -> 0.75
+        measuredDbm != null && measuredDbm > -70 -> 0.6
         else -> 0.5
     }
 
@@ -191,10 +193,11 @@ fun ThreatScoreBreakdown(
 
                     // Confidence
                     val confidenceFactors = buildList {
-                        if (detection.rssi > -50) add("Strong signal (+)")
+                        if (measuredDbm != null && measuredDbm > -50) add("Strong signal (+)")
                         if (detection.seenCount >= 5) add("Seen ${detection.seenCount}x (+)")
                         if (detection.seenCount == 1) add("Single sighting (-)")
-                        if (detection.rssi < -85) add("Weak signal (-)")
+                        if (measuredDbm != null && measuredDbm < -85) add("Weak signal (-)")
+                        if (measuredDbm == null) add("No signal measurement")
                     }
                     ScoreFactorRow(
                         color = ScoreGreen,

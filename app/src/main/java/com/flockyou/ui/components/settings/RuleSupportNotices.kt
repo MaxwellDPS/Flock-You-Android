@@ -1,5 +1,6 @@
 package com.flockyou.ui.components.settings
 
+import com.flockyou.util.CopyText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,7 +40,7 @@ fun HeuristicRulesUnavailableNotice(storedRuleCount: Int, modifier: Modifier = M
                     "trigger a detection. Use Custom Rules instead: SSID and BLE name patterns, " +
                     "MAC prefixes and BLE service UUIDs are matched during every scan." +
                     if (storedRuleCount > 0) {
-                        " Your $storedRuleCount saved heuristic rule(s) are kept but have no effect."
+                        " Your ${CopyText.count(storedRuleCount, "saved heuristic rule")} ${if (storedRuleCount == 1) "is" else "are"} kept but ${if (storedRuleCount == 1) "has" else "have"} no effect."
                     } else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

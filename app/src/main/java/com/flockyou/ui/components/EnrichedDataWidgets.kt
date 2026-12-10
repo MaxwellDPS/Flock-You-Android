@@ -1,5 +1,6 @@
 package com.flockyou.ui.components
 
+import com.flockyou.util.CopyText
 import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -257,7 +258,7 @@ private fun BleWidget(data: EnrichedDetectorData.Ble) {
             MetricRow(
                 icon = Icons.Default.LocationOn,
                 label = "Sightings",
-                value = "${analysis.trackerSightingCount} sightings across ${analysis.distinctLocationCount} locations",
+                value = "${CopyText.count(analysis.trackerSightingCount, "sighting")} across ${CopyText.count(analysis.distinctLocationCount, "location")}",
                 color = if (analysis.isFollowingUser) FlockTheme.colors.statusError else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -319,7 +320,7 @@ private fun UltrasonicWidget(data: EnrichedDetectorData.Ultrasonic) {
         MetricRow(
             icon = Icons.Default.Schedule,
             label = "Persistence",
-            value = "${analysis.totalDetectionCount} detections at ${analysis.locationsDetected} locations",
+            value = "${CopyText.count(analysis.totalDetectionCount, "detection")} at ${CopyText.count(analysis.locationsDetected, "location")}",
             color = if (analysis.followingUser) FlockTheme.colors.statusError else MaterialTheme.colorScheme.onSurfaceVariant
         )
 
@@ -345,7 +346,7 @@ private fun WifiFollowingWidget(data: EnrichedDetectorData.WifiFollowing) {
         MetricRow(
             icon = Icons.Default.Wifi,
             label = "Sightings",
-            value = "${analysis.sightingCount} sightings across ${analysis.distinctLocations} locations",
+            value = "${CopyText.count(analysis.sightingCount, "sighting")} across ${CopyText.count(analysis.distinctLocations, "location")}",
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
@@ -497,8 +498,8 @@ private fun TpmsFollowingWidget(data: EnrichedDetectorData.TpmsFollowing) {
         MetricRow(
             icon = Icons.Default.Place,
             label = "Seen",
-            value = "${a.sightings} times at ${a.distinctLocations} places, " +
-                "${a.episodes} encounter(s) on ${a.days} day(s)",
+            value = "${CopyText.count(a.sightings, "time")} at ${CopyText.count(a.distinctLocations, "place")}, " +
+                "${CopyText.count(a.episodes, "encounter")} on ${CopyText.count(a.days, "day")}",
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         MetricRow(

@@ -988,7 +988,7 @@ private fun MapDetectionSheet(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    "Signal: ${detection.rssi} dBm (${detection.signalStrength.displayName})",
+                    "Signal: ${detection.signalReading().label}",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
