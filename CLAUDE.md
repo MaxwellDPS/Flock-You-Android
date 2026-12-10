@@ -274,6 +274,7 @@ One row per feature; each package has small, single-purpose files (none over ~60
 | Signature packs | `data/sigpack/`, `service/SignaturePackMatcher.kt`, `ui/screens/SignaturePacks*.kt` | Signed, user-imported pattern packs (`docs/SIGNATURE_PACKS.md`, `scripts/sigpack.py`) |
 | Scan capture & replay | `capture/`, `service/ServiceCaptureHooks.kt`, `ui/screens/ScanCaptureSection.kt` | See Debug & Test Mode |
 | Glanceable surfaces | `surface/`, `service/DetectionAlertNotifications.kt`, `data/SurfaceSettings.kt`, `ui/screens/SurfaceSettingsScreen.kt` | Home-screen widget, Quick Settings tiles, watch-bridged alerts; all run in `:scanning` |
+| WiFi monitor mode | `scanner/monitor/` (pcap, radiotap and 802.11 header parsers, aggregator, deauth flood detector, daemon protocol, scanner), `service/WifiMonitorSubsystem.kt`, `docs/WIFI_MONITOR_DAEMON.md` | Raw 802.11 frame capture from an OS-side sniffer daemon over a local socket (OEM images that ship it). Receive-only. Access points enter the normal WiFi path through `processWifiResults`; adds real deauth-flood detection and OUI checks of client stations |
 | Design system | `design-system/` (not in the APK), `scripts/design_tokens.py`, `ui/theme/FlockTokens.kt`, generated `ui/theme/DesignTokens.kt`, `ui/components/SeverityComponents.kt`, `FeedbackStates.kt`, `SettingsRows.kt`, `ConfirmDialog.kt` | Tokens, shared components, preview cards for `/design-sync`; `design-system/ADOPTION.md` is the checklist for a new screen |
 
 ## Sideload vs System vs OEM Variants
@@ -317,6 +318,7 @@ Compile-time flags set in `gradle.properties`, all default to `true`. Check with
 | `OEM_FEATURE_AI_ENABLED` | On-device LLM analysis |
 | `OEM_FEATURE_TOR_ENABLED` | Tor network routing |
 | `OEM_FEATURE_MAP_ENABLED` | Map display and geolocation |
+| `OEM_FEATURE_WIFI_MONITOR_ENABLED` | WiFi monitor-mode frame capture (OEM flavor only; needs the image's sniffer daemon) |
 
 ### OEM Build Configuration
 
@@ -646,6 +648,7 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 - **Detection accuracy**: False positives are annoying but false negatives can be dangerous. Err on the side of detection. Never reduce thresholds without documented justification and confirmation that real threats won't be masked.
 - **Test data never alerts**: `handleDetection` stores test and replay detections without alerting or feeding `CrossDomainAnalyzer`. They are recognised only by the marker at the start of `matchedPatterns` (`DetectionUpsertPolicy.isTestMode`). Never match `[TEST_MODE` elsewhere in that field: device names, SSIDs and pack or rule labels end up in it.
 - **Passive by default**: nothing a preset switches on may transmit. WiFi Aware Remote ID (joins a NAN cluster) is an explicit opt-in and is excluded from PARANOID. The joined-network monitor must never send a probe, DNS query or ARP request; pass only IP literals to `InetAddress`.
+- **Monitor mode**: off by default and in no preset, because WiFi connectivity stops while it captures (`enableWifiMonitorMode`). It only receives; a transmit command needs a new daemon protocol version and the active-probe authorization gate. Frames come from the local socket in `docs/WIFI_MONITOR_DAEMON.md` and nowhere else. Data-frame bodies are never read, and stations with a private (rotating) address are counted but not stored. While it captures, `WifiMonitorGate.ownsRadio` makes `WifiScanController` hold back platform scans.
 - **No network in imports and exports**: known-camera datasets, signature packs, publisher keys and captures come from user-picked files (SAF); exports go to a SAF document or the share sheet. Every export writer takes detections already passed through `ExportRedaction`, which also scrubs positions held outside `latitude`/`longitude` (Remote ID snapshot, dataset camera ids): extend it when a detector starts storing a position in a text field.
 - **Wipe paths**: data a feature stores outside Room (place baselines, captures, TPMS sensor log, joined-network fingerprints, widget state) must be cleared by the nuke, quick wipe and screen-lock purge paths.
 - **Advisories and alert shaping do not change detection**: known-camera advisories are always INFO and skip `handleDetection`; dataset corroboration only raises a score, never above HIGH; place baselines only silence or drop a notification and never for CRITICAL, cellular, forensics, behavioural or escalating detections (`PlaceBaselinePolicy.neverSuppressReason`). Signature packs only add patterns after built-ins and custom rules.
