@@ -50,6 +50,8 @@ class CellularMonitor(
         private const val DEFAULT_MIN_ANOMALY_INTERVAL_MS = 60_000L // 1 minute between same anomaly type
         private const val DEFAULT_GLOBAL_ANOMALY_COOLDOWN_MS = 30_000L // 30 seconds between ANY anomaly
         private const val CELL_HISTORY_SIZE = 100
+        // Longest the first evaluation waits for the persisted baseline (database open + three queries)
+        private const val BASELINE_LOAD_TIMEOUT_MS = 10_000L
         internal const val TRUSTED_CELL_THRESHOLD = 5 // Seen 5+ times = trusted
         private const val TRUSTED_CELL_RECOUNT_INTERVAL_MS = 10 * 60_000L // Re-count a camped cell every 10 min
         internal const val MIN_SPEED_SAMPLE_INTERVAL_MS = 5_000L // Shortest baseline for a GPS speed estimate
@@ -212,10 +214,22 @@ class CellularMonitor(
     internal val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
 
     // Database for persistence
-    private val database by lazy { FlockYouDatabase.getDatabase(context) }
+    internal val database by lazy { FlockYouDatabase.getDatabase(context) }
     internal val cellularDao by lazy { database.cellularDao() }
     internal val persistenceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    @Volatile private var isDataLoaded = false
+    @Volatile internal var isDataLoaded = false
+
+    // Serving-cell snapshots wait here until the persisted baseline (trusted cells, seen
+    // towers) is in memory, so the first evaluation after a process restart is not made
+    // against an empty baseline. See BaselineGate.
+    internal val baselineGate = BaselineGate<CellSnapshot>()
+    private val baselineLoadLock = Any()
+    private var baselineLoadJob: Job? = null
+    private val baselineReadyActions = mutableListOf<() -> Unit>()
+    /** Thread the telephony callback runs on; held snapshots are replayed there. */
+    internal var runOnCallbackThread: (Runnable) -> Unit = { ContextCompat.getMainExecutor(context).execute(it) }
+    // Anomalies rebuilt from stored detections at start; already stored and alerted
+    private val restoredAnomalyIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     // Ephemeral mode - when enabled, no data is persisted to database
     @Volatile internal var ephemeralModeEnabled = false
@@ -655,9 +669,6 @@ class CellularMonitor(
             return
         }
 
-        // Load persisted data before starting
-        loadPersistedData()
-
         isMonitoring = true
         Log.d(TAG, "Starting cellular monitoring")
 
@@ -680,28 +691,44 @@ class CellularMonitor(
             )
         }
 
-        // Take initial snapshot
+        // Load the persisted baseline, then judge the serving cell. Cell callbacks that
+        // arrive in between are held by baselineGate and replayed in order.
+        loadPersistedData { takeInitialSnapshot() }
+
+        // Privileged extras (no-op without system/OEM privileges)
+        try {
+            oemTelephonyMonitor.start(persistenceScope)
+        } catch (e: Exception) {
+            Log.w(TAG, "OEM telephony monitor failed to start", e)
+        }
+    }
+
+    private fun takeInitialSnapshot() {
+        // A held callback snapshot has already been processed, or monitoring was stopped
+        if (!isMonitoring || lastKnownCell != null) return
         try {
             takeCellSnapshot()?.let { snapshot ->
                 synchronized(cellHistoryLock) {
                     cellHistory.add(snapshot)
                 }
                 lastKnownCell = snapshot
-                updateCellStatus(snapshot)
 
                 // Mark initial cell as potentially trusted
                 snapshot.cellId?.let { cellId ->
-                    getOrCreateTrustedCellInfo(cellId.toString()).apply {
+                    val info = getOrCreateTrustedCellInfo(cellId.toString()).apply {
                         seenCount++
                         lastSeen = System.currentTimeMillis()
                         lastCountedAt = elapsedClock()
                         snapshot.latitude?.let { lat ->
                             snapshot.longitude?.let { lon ->
-                                locations.add(lat to lon)
+                                if (locations.size < 10) locations.add(lat to lon)
                             }
                         }
                     }
+                    persistTrustedCell(cellId.toString(), info)
                 }
+                updateSeenCellTower(snapshot)
+                updateCellStatus(snapshot)
                 errorCallback?.onScanSuccess(DetectorHealthStatus.DETECTOR_CELLULAR)
             }
         } catch (e: Exception) {
@@ -711,13 +738,6 @@ class CellularMonitor(
                 "Error taking cell snapshot: ${e.message}",
                 recoverable = true
             )
-        }
-
-        // Privileged extras (no-op without system/OEM privileges)
-        try {
-            oemTelephonyMonitor.start(persistenceScope)
-        } catch (e: Exception) {
-            Log.w(TAG, "OEM telephony monitor failed to start", e)
         }
     }
 
@@ -786,7 +806,9 @@ class CellularMonitor(
                 ) { it.id in handledAnomalyIds }
                 detectedAnomalies.clear()
                 detectedAnomalies.addAll(kept)
-                handledAnomalyIds.retainAll(kept.map { it.id }.toSet())
+                val keptIds = kept.map { it.id }.toSet()
+                handledAnomalyIds.retainAll(keptIds)
+                restoredAnomalyIds.retainAll(keptIds)
             }
             _anomalies.value = detectedAnomalies.toList()
         }
@@ -804,9 +826,35 @@ class CellularMonitor(
         synchronized(anomalyListLock) {
             detectedAnomalies.clear()
             handledAnomalyIds.clear()
+            restoredAnomalyIds.clear()
             _anomalies.value = emptyList()
         }
     }
+
+    /**
+     * Put anomalies rebuilt from stored detections (CellularAnomalyRestore) back into the
+     * list after a process restart. They count as handled: the consumer must not store,
+     * broadcast or alert them again ([isRestoredAnomaly]).
+     */
+    internal fun restoreAnomalies(restored: List<CellularAnomaly>) {
+        if (restored.isEmpty()) return
+        synchronized(anomalyListLock) {
+            val liveIds = detectedAnomalies.map { it.id }.toSet()
+            val added = restored.filter { it.id !in liveIds }
+            if (added.isEmpty()) return
+            added.forEach {
+                restoredAnomalyIds.add(it.id)
+                handledAnomalyIds.add(it.id)
+            }
+            val merged = (added + detectedAnomalies).sortedBy { it.timestamp }
+            detectedAnomalies.clear()
+            detectedAnomalies.addAll(merged)
+            _anomalies.value = detectedAnomalies.toList()
+        }
+    }
+
+    /** True for an anomaly that was rebuilt from a stored detection, not detected in this process. */
+    fun isRestoredAnomaly(id: String): Boolean = id in restoredAnomalyIds
 
     /**
      * Clear the user-visible cell tower history and timeline, in memory and in the database
@@ -987,6 +1035,7 @@ class CellularMonitor(
     internal fun beginReplaySession(clock: () -> Long) {
         ephemeralModeEnabled = true // direct: setEphemeralMode() would wipe the persisted data
         isDataLoaded = true
+        baselineGate.open()
         elapsedClock = clock
         isMonitoring = true
     }
@@ -994,6 +1043,8 @@ class CellularMonitor(
     /** Run one serving-cell snapshot through the tracking and anomaly analysis. */
     internal fun processSnapshot(snapshot: CellSnapshot) {
         if (!isMonitoring) return
+        // Not before the persisted baseline is loaded: held and replayed by openBaselineGate()
+        if (!baselineGate.offer(snapshot)) return
         val previous = lastKnownCell
 
         // Always update history - synchronized for thread safety
@@ -1080,7 +1131,11 @@ class CellularMonitor(
         persistCellularEvent(event)
     }
 
-    private fun getOrCreateTrustedCellInfo(cellId: String): TrustedCellInfo {
+    internal fun publishEventHistory() {
+        _cellularEvents.value = eventHistory.toList()
+    }
+
+    internal fun getOrCreateTrustedCellInfo(cellId: String): TrustedCellInfo {
         return trustedCells.computeIfAbsent(cellId) { TrustedCellInfo(cellId = it) }
     }
     
@@ -1159,72 +1214,57 @@ class CellularMonitor(
     // ==================== Persistence ====================
 
     /**
-     * Load persisted cellular data from the database.
-     * Called on initialization to restore state.
+     * Load persisted cellular data (trusted cells, seen towers, timeline, anomaly list) from
+     * the database, once per process. [onReady] runs on the callback thread when the baseline
+     * is in memory, or when the load failed or timed out: detection then starts without the
+     * baseline instead of not at all.
      */
-    fun loadPersistedData() {
-        if (isDataLoaded) return
-
-        // Don't load persisted data in ephemeral mode
-        if (ephemeralModeEnabled) {
-            Log.d(TAG, "Ephemeral mode enabled - skipping load of persisted cellular data")
-            isDataLoaded = true
-            return
-        }
-
-        persistenceScope.launch {
-            try {
-                Log.d(TAG, "Loading persisted cellular data...")
-
-                // Load seen cell towers
-                val seenTowers = cellularDao.getAllSeenCellTowersSnapshot()
-                seenTowers.forEach { entity ->
-                    val tower = entityToSeenCellTower(entity)
-                    seenCellTowerMap[entity.cellId] = tower
+    fun loadPersistedData(onReady: (() -> Unit)? = null) {
+        val runNow = synchronized(baselineLoadLock) {
+            when {
+                // Ephemeral mode keeps nothing on disk: nothing to wait for
+                isDataLoaded || ephemeralModeEnabled -> {
+                    isDataLoaded = true
+                    true
                 }
-                _seenCellTowers.value = seenCellTowerMap.values.toList()
-                    .sortedByDescending { it.lastSeen }
-
-                // Load trusted cells
-                val trustedEntities = cellularDao.getAllTrustedCellsSnapshot()
-                trustedEntities.forEach { entity ->
-                    val loaded = entityToTrustedCellInfo(entity)
-                    // Monitoring may already have seen this cell while the load was running:
-                    // merge instead of overwriting the fresh sighting.
-                    trustedCells.merge(entity.cellId, loaded) { live, persisted ->
-                        persisted.seenCount += live.seenCount
-                        persisted.firstSeen = minOf(persisted.firstSeen, live.firstSeen)
-                        persisted.lastSeen = maxOf(persisted.lastSeen, live.lastSeen)
-                        persisted.lastCountedAt = maxOf(persisted.lastCountedAt, live.lastCountedAt)
-                        live.locations.forEach { loc ->
-                            if (persisted.locations.size < 10 && loc !in persisted.locations) {
-                                persisted.locations.add(loc)
+                else -> {
+                    onReady?.let { baselineReadyActions.add(it) }
+                    if (baselineLoadJob?.isActive != true) {
+                        baselineLoadJob = persistenceScope.launch {
+                            try {
+                                val loaded = withTimeoutOrNull(BASELINE_LOAD_TIMEOUT_MS) {
+                                    loadBaselineFromDatabase()
+                                    true
+                                }
+                                if (loaded == null) Log.w(TAG, "Loading persisted cellular data timed out; starting without it")
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Failed to load persisted cellular data", e)
+                            } finally {
+                                runOnCallbackThread(Runnable { openBaselineGate() })
                             }
                         }
-                        persisted.operator = live.operator ?: persisted.operator
-                        persisted.networkType = live.networkType ?: persisted.networkType
-                        persisted
                     }
+                    false
                 }
-
-                // Load cellular events (most recent 200), keeping anything already
-                // recorded this session (e.g. MONITORING_STARTED)
-                val events = cellularDao.getRecentCellularEventsSnapshot(maxEventHistory)
-                val liveEvents = eventHistory.toList()
-                val liveIds = liveEvents.map { it.id }.toSet()
-                val merged = (liveEvents + events.map { entityToCellularEvent(it) }.filter { it.id !in liveIds })
-                    .sortedByDescending { it.timestamp }
-                    .take(maxEventHistory)
-                eventHistory.clear()
-                eventHistory.addAll(merged)
-                _cellularEvents.value = eventHistory.toList()
-
-                isDataLoaded = true
-                Log.d(TAG, "Loaded ${seenTowers.size} seen towers, ${trustedEntities.size} trusted cells, ${events.size} events")
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to load persisted cellular data", e)
             }
         }
+        if (runNow) {
+            openBaselineGate()
+            onReady?.invoke()
+        }
+    }
+
+    /** Replay the snapshots held during the load, then run the waiting start actions. */
+    private fun openBaselineGate() {
+        val (held, actions) = synchronized(baselineLoadLock) {
+            val waiting = baselineReadyActions.toList()
+            baselineReadyActions.clear()
+            baselineGate.open() to waiting
+        }
+        held.forEach { processSnapshot(it) }
+        actions.forEach { it() }
     }
 
     /**

@@ -106,6 +106,12 @@ internal fun ScanningService.startCellularMonitoring() {
                 if (anomaly.id in processedCellularAnomalyIds) {
                     continue
                 }
+                // Rebuilt from a stored detection after a process restart: already stored,
+                // broadcast and alerted by the process that detected it
+                if (cellularMonitor?.isRestoredAnomaly(anomaly.id) == true) {
+                    processedCellularAnomalyIds.add(anomaly.id)
+                    continue
+                }
 
                 // Send broadcast for automation apps, once per anomaly
                 if (anomalyAllowed(cellularDetectionHandler.mapAnomalyToPattern(anomaly.type)) && broadcastIds.add(anomaly.id)) {

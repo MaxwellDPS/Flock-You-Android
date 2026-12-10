@@ -231,3 +231,59 @@ internal fun CellularMonitor.entityToCellularEvent(entity: CellularEventEntity):
         longitude = entity.longitude
     )
 }
+
+/**
+ * Read the persisted baseline into memory. Runs on the persistence scope before the first
+ * serving cell is evaluated (CellularMonitor.loadPersistedData).
+ */
+internal suspend fun CellularMonitor.loadBaselineFromDatabase() {
+    Log.d(TAG, "Loading persisted cellular data...")
+
+    // Trusted cells first: they decide whether the serving cell is known
+    val trustedEntities = cellularDao.getAllTrustedCellsSnapshot()
+    trustedEntities.forEach { entity ->
+        // A cell may already be in memory when a load is retried after a failed one:
+        // merge instead of overwriting the fresh sighting.
+        trustedCells.merge(entity.cellId, entityToTrustedCellInfo(entity)) { live, persisted ->
+            CellTrust.merge(live, persisted)
+        }
+    }
+
+    // Seen cell towers; a tower already seen in this process keeps its live record
+    val seenTowers = cellularDao.getAllSeenCellTowersSnapshot()
+    seenTowers.forEach { entity ->
+        seenCellTowerMap.putIfAbsent(entity.cellId, entityToSeenCellTower(entity))
+    }
+    _seenCellTowers.value = seenCellTowerMap.values.toList().sortedByDescending { it.lastSeen }
+
+    // Cellular events (most recent 200), keeping anything already recorded this session
+    // (e.g. MONITORING_STARTED)
+    val events = cellularDao.getRecentCellularEventsSnapshot(maxEventHistory)
+    val liveEvents = eventHistory.toList()
+    val liveIds = liveEvents.map { it.id }.toSet()
+    val merged = (liveEvents + events.map { entityToCellularEvent(it) }.filter { it.id !in liveIds })
+        .sortedByDescending { it.timestamp }
+        .take(maxEventHistory)
+    eventHistory.clear()
+    eventHistory.addAll(merged)
+    publishEventHistory()
+
+    // Anomaly list: rebuilt from the stored cellular detections
+    val restored = try {
+        val since = System.currentTimeMillis() - CellularAnomalyRestore.MAX_AGE_MS
+        CellularAnomalyRestore.fromDetections(
+            database.detectionDao().getRecentDetectionsByType(DeviceType.STINGRAY_IMSI.name, since),
+            merged
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not rebuild the anomaly list from stored detections", e)
+        emptyList()
+    }
+    restoreAnomalies(restored)
+
+    isDataLoaded = true
+    Log.d(TAG, "Loaded ${seenTowers.size} seen towers, ${trustedEntities.size} trusted cells, " +
+        "${events.size} events, ${restored.size} anomalies")
+}
