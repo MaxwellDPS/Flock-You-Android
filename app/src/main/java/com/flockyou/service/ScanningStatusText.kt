@@ -12,6 +12,12 @@ internal object ScanningStatusText {
     /** Shown only while monitor-mode capture is streaming; the phone has no WiFi connection then. */
     const val MONITOR_MODE_NOTICE = "Monitor mode on: WiFi connection paused"
 
+    /**
+     * Shown for as long as the active-probe gate is open, i.e. a tap in the app can make this
+     * phone send a WiFi frame to another device. The owner's condition for the feature.
+     */
+    const val ACTIVE_CONFIRM_NOTICE = "Active confirm on: this phone can send a WiFi frame"
+
     private const val SEPARATOR = " | "
 
     /**
@@ -26,9 +32,11 @@ internal object ScanningStatusText {
         detectionCount: Int,
         ble: SubsystemStatus,
         wifi: SubsystemStatus,
-        monitorCapturing: Boolean
+        monitorCapturing: Boolean,
+        activeConfirmOn: Boolean = false
     ): String {
         val parts = mutableListOf<String>()
+        if (activeConfirmOn) parts.add(ACTIVE_CONFIRM_NOTICE)
         if (monitorCapturing) parts.add(MONITOR_MODE_NOTICE)
         parts.add("Detections: $detectionCount")
 
