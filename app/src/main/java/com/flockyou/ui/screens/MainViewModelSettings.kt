@@ -280,6 +280,8 @@ fun MainViewModel.performQuickWipe() {
 
         // Recorded scan captures (debug feature) hold raw scan data as well
         com.flockyou.capture.CaptureControlRepository(application).wipeCaptures()
+        // WiFi presence check: pending request and pacing marks
+        com.flockyou.scanner.probes.ActiveConfirmControlRepository(application).wipe()
 
         // Clear ephemeral storage (this process and, over IPC, the scanning service's copy)
         ephemeralRepository.clearAll()
