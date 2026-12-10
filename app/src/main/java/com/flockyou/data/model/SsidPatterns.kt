@@ -144,15 +144,7 @@ internal object SsidPatterns {
         ),
         
         // Axon (formerly TASER)
-        DetectionPattern(
-            type = PatternType.SSID_REGEX,
-            pattern = "(?i)^axon[_-]?.*",
-            deviceType = DeviceType.AXON_POLICE_TECH,
-            manufacturer = "Axon Enterprise",
-            threatScore = 85,
-            description = "Axon police equipment (body camera, TASER, etc.)",
-            sourceUrl = "https://www.axon.com/products"
-        ),
+        // Specific body-camera pattern first; the generic Axon prefix below would shadow it
         DetectionPattern(
             type = PatternType.SSID_REGEX,
             pattern = "(?i)^(axon[_-]?(body|flex)|(body|flex)[_-]?[234](?![0-9])).*",
@@ -161,6 +153,15 @@ internal object SsidPatterns {
             threatScore = 80,
             description = "Axon Body Camera (Body 2/3/4, Flex)",
             sourceUrl = "https://www.axon.com/products/body-cameras"
+        ),
+        DetectionPattern(
+            type = PatternType.SSID_REGEX,
+            pattern = "(?i)^axon[_-]?.*",
+            deviceType = DeviceType.AXON_POLICE_TECH,
+            manufacturer = "Axon Enterprise",
+            threatScore = 85,
+            description = "Axon police equipment (body camera, TASER, etc.)",
+            sourceUrl = "https://www.axon.com/products"
         ),
         DetectionPattern(
             type = PatternType.SSID_REGEX,
