@@ -79,6 +79,18 @@ interface OwnDeviceDao {
  *    name, because without one it would match every device of that model, including someone
  *    else's tracker.
  *  - Everything else (cellular, GNSS, RF, audio, satellite): cannot be marked as own.
+ *
+ * Trackers and following ("tracking") detections: a device the user marked is still recorded,
+ * but its tracker / following alerts are not raised ([suppressesTrackingAlert]). That only
+ * ever happens on the exact address the user marked (BLE MAC, WiFi BSSID): an address cannot
+ * be produced by text in an advert, while a name or SSID can, so a stranger's tracker that
+ * copies the name of the user's tracker must never inherit "mine". For the same reason
+ * tracker types get no name-based key at all (every Tile advertising "Tile" would share it).
+ * Coverage: static-address trackers (e.g. a Tile keeping one address for days) and WiFi
+ * networks are re-identified for as long as they keep that address. A tracker that rotates
+ * its address (AirTag, SmartTag) is "mine" only until it rotates; the app does not carry the
+ * mark across a rotation because the rotation link is inferred, and a wrong link here would
+ * silence a real stalking alert.
  */
 object OwnDeviceMatcher {
     const val TYPE_MAC = "MAC"
@@ -112,6 +124,28 @@ object OwnDeviceMatcher {
         DetectionMethod.FLIPPER_APPLE_SPAM
     )
 
+    /** Consumer tracker types: marking one never uses its name, only its exact address. */
+    val trackerDeviceTypes: Set<DeviceType> = setOf(
+        DeviceType.AIRTAG,
+        DeviceType.TILE_TRACKER,
+        DeviceType.SAMSUNG_SMARTTAG,
+        DeviceType.GENERIC_BLE_TRACKER,
+        DeviceType.TRACKING_DEVICE
+    )
+
+    /**
+     * Behavioural methods that are about one identifiable device travelling with the user. The
+     * user may say that device is theirs (their own Tile, their car hotspot); every other
+     * behavioural method (evil twin, deauth, spam, MITM, ...) is about an attack, never "mine".
+     */
+    private val trackingMethods: Set<DetectionMethod> = setOf(
+        DetectionMethod.TRACKER_FOLLOWING,
+        DetectionMethod.WIFI_FOLLOWING
+    )
+
+    /** Exact-address key types: the only keys that can suppress a tracking alert. */
+    private val addressKeyTypes: Set<String> = setOf(TYPE_MAC, TYPE_BSSID)
+
     private val behaviouralDeviceTypes: Set<DeviceType> = setOf(
         DeviceType.ROGUE_AP,
         DeviceType.MAN_IN_MIDDLE,
@@ -143,6 +177,8 @@ object OwnDeviceMatcher {
 
     /** Stable BLE identity for devices with rotating addresses, or null when not identifying enough. */
     fun bleStableId(detection: Detection): String? {
+        // Never for trackers: the name is advert text a stranger's tracker can copy
+        if (detection.deviceType in trackerDeviceTypes) return null
         val name = detection.deviceName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val uuids = detection.serviceUuids.orEmpty()
             .split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.sorted()
@@ -177,9 +213,34 @@ object OwnDeviceMatcher {
         }
     }
 
+    /**
+     * A tracker sighting or a following detection about one device with an exact address (BLE
+     * MAC / WiFi BSSID). These can be marked as own; their alerts are then suppressed.
+     */
+    fun isTrackingDetection(detection: Detection): Boolean {
+        val protocolOk = detection.protocol == DetectionProtocol.BLUETOOTH_LE ||
+            detection.protocol == DetectionProtocol.WIFI
+        if (!protocolOk || normalizeMac(detection.macAddress) == null) return false
+        if (detection.deviceType in behaviouralDeviceTypes) return false
+        val behaviouralNonTracking = detection.detectionMethod in behaviouralMethods &&
+            detection.detectionMethod !in trackingMethods
+        if (behaviouralNonTracking) return false
+        return detection.deviceType in trackerDeviceTypes || detection.detectionMethod in trackingMethods
+    }
+
     /** Whether the user can mark this detection as their own device at all. */
     fun canMark(detection: Detection): Boolean =
-        !isBehavioural(detection) && keysFor(detection).isNotEmpty()
+        (!isBehavioural(detection) || isTrackingDetection(detection)) && keysFor(detection).isNotEmpty()
+
+    /**
+     * The detection is a tracker / following detection of a device the user marked as theirs,
+     * matched on its exact address. It is still stored and shown; its alert and notification
+     * are not raised. Name- or SSID-based keys never count here.
+     */
+    fun suppressesTrackingAlert(detection: Detection, ownKeys: Set<String>): Boolean {
+        if (ownKeys.isEmpty() || !isTrackingDetection(detection)) return false
+        return keysFor(detection).any { (type, value) -> type in addressKeyTypes && key(type, value) in ownKeys }
+    }
 
     /** The device behind [detection] is in [ownKeys] (set of "TYPE\u0000value"). */
     fun matchesDevice(detection: Detection, ownKeys: Set<String>): Boolean {
@@ -192,7 +253,8 @@ object OwnDeviceMatcher {
      * behavioural detection.
      */
     fun shouldLowerAlert(detection: Detection, ownKeys: Set<String>): Boolean =
-        !isBehavioural(detection) && matchesDevice(detection, ownKeys)
+        (!isBehavioural(detection) && matchesDevice(detection, ownKeys)) ||
+            suppressesTrackingAlert(detection, ownKeys)
 
     fun key(type: String, value: String): String = "$type\u0000$value"
 
