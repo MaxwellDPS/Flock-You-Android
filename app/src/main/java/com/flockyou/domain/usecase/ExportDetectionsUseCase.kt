@@ -8,6 +8,7 @@ import androidx.core.content.FileProvider
 import com.flockyou.R
 import com.flockyou.data.model.Detection
 import com.flockyou.data.repository.DetectionRepository
+import com.flockyou.export.ExportEscaping
 import com.flockyou.security.SecureKeyManager
 import com.flockyou.security.SecureMemory
 import com.google.gson.GsonBuilder
@@ -216,21 +217,11 @@ class ExportDetectionsUseCase @Inject constructor(
         return sb.toString()
     }
 
-    private val CSV_FORMULA_TRIGGERS = charArrayOf('=', '+', '-', '@', '\t', '\r')
-
     /**
-     * Escape value for CSV format.
-     * Always quote the value to ensure consistent parsing across different CSV readers.
+     * Escape value for CSV format: always quoted, spreadsheet formulas neutralised.
+     * Shared with the other export writers, see [ExportEscaping.csvQuoted].
      */
-    private fun escapeCsv(value: String): String {
-        // SSIDs and BLE names are chosen by whoever runs the device. A value starting with
-        // = + - @ (or tab / CR) is executed as a formula by Excel, LibreOffice and Sheets,
-        // so neutralise it with a leading apostrophe (OWASP CSV injection guidance).
-        val neutralised = if (value.isNotEmpty() && value[0] in CSV_FORMULA_TRIGGERS) "'$value" else value
-        // Always quote values for consistent CSV parsing
-        // Escape any existing quotes by doubling them
-        return "\"${neutralised.replace("\"", "\"\"")}\""
-    }
+    private fun escapeCsv(value: String): String = ExportEscaping.csvQuoted(value)
 
     private fun buildKml(detections: List<Detection>): String {
         val sb = StringBuilder()
@@ -284,14 +275,7 @@ class ExportDetectionsUseCase @Inject constructor(
         return sb.toString()
     }
 
-    private fun escapeXml(value: String): String {
-        return value
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
-            .replace("'", "&apos;")
-    }
+    private fun escapeXml(value: String): String = ExportEscaping.xml(value)
 
     /**
      * Escape content inside CDATA sections.
