@@ -1,0 +1,45 @@
+{
+  "id": "org.example.demo-pack",
+  "name": "Example pack (fictional devices)",
+  "version": 1,
+  "author": "Flock-You documentation",
+  "created": "2026-12-10",
+  "minAppVersion": 1,
+  "description": "Shows every field of a signature pack source. The devices are made up and the identifiers are placeholders, so importing this pack detects nothing real.",
+  "entries": [
+    {
+      "type": "ssid_regex",
+      "pattern": "(?i)^example-sigpack-cam[_-]?[0-9a-f]{4}$",
+      "name": "Example camera hotspot",
+      "deviceType": "HIDDEN_CAMERA",
+      "threatScore": 65,
+      "threatLevel": "MEDIUM",
+      "description": "Setup hotspot of a fictional camera.",
+      "sourceUrl": "https://example.org/research/example-camera"
+    },
+    {
+      "type": "ble_name_regex",
+      "pattern": "(?i)^example-sigpack-tag[_-]?[0-9]{1,6}$",
+      "name": "Example tracker name",
+      "deviceType": "GENERIC_BLE_TRACKER",
+      "threatLevel": "HIGH",
+      "description": "Advertised name of a fictional tracker."
+    },
+    {
+      "type": "mac_oui",
+      "pattern": "02:53:50",
+      "name": "Example MAC prefix (placeholder)",
+      "deviceType": "UNKNOWN_SURVEILLANCE",
+      "threatScore": 40,
+      "description": "Placeholder with the locally-administered bit set, so it is not an IEEE-assigned OUI. A real pack takes OUIs from the IEEE registry."
+    },
+    {
+      "type": "ble_service_uuid",
+      "pattern": "b54e3fd3-b983-4c96-8608-3e74a2d7df72",
+      "name": "Example service UUID (placeholder)",
+      "deviceType": "UNKNOWN_SURVEILLANCE",
+      "threatScore": 55,
+      "description": "Randomly generated 128-bit UUID used only for this example."
+    }
+  ]
+}

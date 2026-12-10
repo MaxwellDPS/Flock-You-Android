@@ -103,7 +103,8 @@ class RuleSettingsViewModel @Inject constructor(
 @Composable
 fun RuleSettingsScreen(
     viewModel: RuleSettingsViewModel = hiltViewModel(),
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onNavigateToSignaturePacks: () -> Unit = {}
 ) {
     val settings by viewModel.settings.collectAsState()
     var showAddRuleDialog by remember { mutableStateOf(false) }
@@ -120,6 +121,7 @@ fun RuleSettingsScreen(
                     }
                 },
                 actions = {
+                    TextButton(onClick = onNavigateToSignaturePacks) { Text("Packs") }
                     if (selectedTab == 1) {
                         IconButton(onClick = { showAddRuleDialog = true }) {
                             Icon(Icons.Default.Add, contentDescription = "Add Rule")

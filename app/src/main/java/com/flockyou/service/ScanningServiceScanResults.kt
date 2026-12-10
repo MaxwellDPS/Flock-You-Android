@@ -214,7 +214,7 @@ internal suspend fun ScanningService.processBleScanResult(result: ScanResult) {
     }
 
     // User custom rules (Detection rules screen): ServiceRuleHooks.kt
-    if (checkUserRulesBle(macAddress, deviceName, rssi, serviceUuids)) return
+    if (checkUserRulesBle(macAddress, deviceName, rssi, serviceUuids, manufacturerData.keys)) return
 
     // ==================== Learned Signature Detection ====================
     // Match whenever signatures exist; "learning mode" governs capturing, not matching.
