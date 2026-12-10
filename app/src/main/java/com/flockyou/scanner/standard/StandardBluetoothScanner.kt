@@ -250,10 +250,8 @@ class StandardBluetoothScanner(
                 .setNumOfMatches(currentConfig.numOfMatches)
                 .setReportDelay(currentConfig.reportDelayMillis)
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                settingsBuilder.setLegacy(currentConfig.useLegacyMode)
-                settingsBuilder.setPhy(currentConfig.phyMask)
-            }
+            settingsBuilder.setLegacy(currentConfig.useLegacyMode)
+            settingsBuilder.setPhy(currentConfig.phyMask)
 
             val settings = settingsBuilder.build()
 

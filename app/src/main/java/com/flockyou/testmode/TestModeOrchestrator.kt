@@ -515,6 +515,7 @@ class TestModeOrchestrator @Inject constructor(
         }
     }
 
+    @Suppress("DEPRECATION") // ScanResult.SSID: getWifiSsid() needs API 33
     private suspend fun processWifiResults(results: List<android.net.wifi.ScanResult>) {
         for (result in results) {
             val match = TestModeClassifier.classifyWifi(result.SSID, result.BSSID ?: "")

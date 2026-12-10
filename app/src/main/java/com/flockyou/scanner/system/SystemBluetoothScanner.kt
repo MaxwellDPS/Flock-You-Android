@@ -334,10 +334,8 @@ class SystemBluetoothScanner(
                 .setNumOfMatches(currentConfig.numOfMatches)
                 .setReportDelay(currentConfig.reportDelayMillis)
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                settingsBuilder.setLegacy(currentConfig.useLegacyMode)
-                settingsBuilder.setPhy(currentConfig.phyMask)
-            }
+            settingsBuilder.setLegacy(currentConfig.useLegacyMode)
+            settingsBuilder.setPhy(currentConfig.phyMask)
 
             // Apply WorkSource if enabled and available
             if (useWorkSourceAttribution) {

@@ -370,6 +370,7 @@ private fun SatelliteMonitor.checkNetworkRegistrationForSatellite(regInfo: Netwo
     val accessNetworkTech = regInfo.accessNetworkTechnology
     val domain = regInfo.domain
     val availableServices = regInfo.availableServices
+    @Suppress("DEPRECATION") // the replacement isNetworkRegistered needs a newer API level than minSdk
     val isRegistered = regInfo.isRegistered
 
     Log.d(TAG, "Network Registration: tech=$accessNetworkTech, domain=$domain, services=$availableServices, registered=$isRegistered")

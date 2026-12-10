@@ -8,7 +8,6 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
-import androidx.annotation.RequiresApi
 import com.flockyou.R
 import com.flockyou.service.ScanningServiceState
 import kotlinx.coroutines.CoroutineScope
@@ -23,7 +22,6 @@ import kotlinx.coroutines.launch
  * shade opens; [SurfaceUpdater] calls requestListeningState when the state changes and the
  * tile redraws in onStartListening. They run in the `:scanning` process, next to the state.
  */
-@RequiresApi(Build.VERSION_CODES.N)
 abstract class SurfaceTileService : TileService() {
 
     protected val tileScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -95,7 +93,6 @@ abstract class SurfaceTileService : TileService() {
 }
 
 /** Starts / stops scanning. */
-@RequiresApi(Build.VERSION_CODES.N)
 class ScanToggleTileService : SurfaceTileService() {
 
     override val iconRes: Int = R.drawable.ic_radar
@@ -130,7 +127,6 @@ class ScanToggleTileService : SurfaceTileService() {
 }
 
 /** Shows the highest threat level of the recent window; a tap opens the app. */
-@RequiresApi(Build.VERSION_CODES.N)
 class ThreatStatusTileService : SurfaceTileService() {
 
     override val iconRes: Int = R.drawable.ic_shield

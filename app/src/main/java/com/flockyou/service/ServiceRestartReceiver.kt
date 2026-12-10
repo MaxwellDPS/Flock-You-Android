@@ -88,14 +88,8 @@ class ServiceRestartReceiver : BroadcastReceiver() {
                             pendingIntent
                         )
                     }
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    alarmManager.setExactAndAllowWhileIdle(
-                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                        triggerTime,
-                        pendingIntent
-                    )
                 } else {
-                    alarmManager.setExact(
+                    alarmManager.setExactAndAllowWhileIdle(
                         AlarmManager.ELAPSED_REALTIME_WAKEUP,
                         triggerTime,
                         pendingIntent
@@ -266,33 +260,29 @@ class ServiceRestartReceiver : BroadcastReceiver() {
          * Schedule JobScheduler as backup restart mechanism
          */
         fun scheduleJobSchedulerBackup(context: Context) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                val jobScheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+            val jobScheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
 
-                val jobInfo = JobInfo.Builder(
-                    JOB_ID_RESTART,
-                    ComponentName(context, ServiceRestartJobService::class.java)
-                )
-                    .setPersisted(true) // Survive reboots
-                    .setPeriodic(15 * 60 * 1000L) // Every 15 minutes minimum
-                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_NONE)
-                    .setRequiresCharging(false)
-                    .setRequiresDeviceIdle(false)
-                    .build()
+            val jobInfo = JobInfo.Builder(
+                JOB_ID_RESTART,
+                ComponentName(context, ServiceRestartJobService::class.java)
+            )
+                .setPersisted(true) // Survive reboots
+                .setPeriodic(15 * 60 * 1000L) // Every 15 minutes minimum
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_NONE)
+                .setRequiresCharging(false)
+                .setRequiresDeviceIdle(false)
+                .build()
 
-                val result = jobScheduler.schedule(jobInfo)
-                Log.d(TAG, "JobScheduler backup scheduled: ${if (result == JobScheduler.RESULT_SUCCESS) "SUCCESS" else "FAILED"}")
-            }
+            val result = jobScheduler.schedule(jobInfo)
+            Log.d(TAG, "JobScheduler backup scheduled: ${if (result == JobScheduler.RESULT_SUCCESS) "SUCCESS" else "FAILED"}")
         }
 
         /**
          * Cancel JobScheduler backup
          */
         fun cancelJobSchedulerBackup(context: Context) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                val jobScheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
-                jobScheduler.cancel(JOB_ID_RESTART)
-            }
+            val jobScheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+            jobScheduler.cancel(JOB_ID_RESTART)
         }
 
         /**

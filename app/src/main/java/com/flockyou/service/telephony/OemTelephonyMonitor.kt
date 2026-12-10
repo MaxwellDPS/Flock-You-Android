@@ -426,6 +426,7 @@ class OemTelephonyMonitor(
     private fun handleChannelConfigs(configs: List<PhysicalChannelConfig>?) {
         if (!settings.registrationEventsEnabled || configs == null) return
         try {
+            @Suppress("DEPRECATION") // replacement CellInfo.CONNECTION_PRIMARY_SERVING has the same value
             val primary = configs.firstOrNull {
                 it.connectionStatus == PhysicalChannelConfig.CONNECTION_PRIMARY_SERVING
             }

@@ -907,6 +907,7 @@ abstract class BaseDetectionHandler<T : DetectionContext> : DetectionHandler<T> 
         // If using default parameters, fall back to legacy calculation
         // This will be removed once all callers are updated
         if (baseLikelihood == 50 && impactFactor == 1.0 && confidence == 0.5f) {
+            @Suppress("DEPRECATION") // the legacy path is kept on purpose for callers using the defaults
             return calculateLegacyAggregateThreatScore(matches)
         }
 
