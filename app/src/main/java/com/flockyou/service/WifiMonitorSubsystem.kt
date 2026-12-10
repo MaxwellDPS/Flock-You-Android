@@ -135,9 +135,15 @@ internal suspend fun ScanningService.processWifiMonitorBatch(
         detectorCallbackImpl.onScanSuccess(DetectorHealthStatus.DETECTOR_WIFI)
     }
 
-    val aps = batch.accessPoints.filterNot { source.skipAccessPoint(it.bssid, now) }.map { toCaptureAp(it.ssid, it.bssid, it.frequencyMhz, it.signalDbm, it.capabilities, it.hidden) }
-    val results = aps.mapNotNull { ReplayWifiScanResults.create(it) }
-    if (results.isNotEmpty()) processWifiResults(results)
+    if (source.replacesPlatformScan) {
+        val aps = batch.accessPoints.map { toCaptureAp(it.ssid, it.bssid, it.frequencyMhz, it.signalDbm, it.capabilities, it.hidden) }
+        val results = aps.mapNotNull { ReplayWifiScanResults.create(it) }
+        if (results.isNotEmpty()) processWifiResults(results)
+    } else if (!com.flockyou.capture.CaptureTaps.replayActive) {
+        processSupplementalAccessPoints(
+            batch.accessPoints.filterNot { source.skipAccessPoint(it.bssid, now) }, batch.accessPoints.size
+        )
+    }
 
     val ssidByBssid = batch.accessPoints.associate { it.bssid to it.ssid }
     for (flood in deauthDetector.onBursts(batch.deauthBursts, now)) {
@@ -146,6 +152,53 @@ internal suspend fun ScanningService.processWifiMonitorBatch(
 
     if (com.flockyou.capture.CaptureTaps.replayActive) return
     processMonitorStations(batch.stations, batch.accessPoints.size, source)
+}
+
+/**
+ * Access points a second receiver heard that the phone's own scan did not report recently.
+ * They get the per-network checks only: learned networks, signatures, custom rules,
+ * seen-device tracking. The scan-level analysis (rogue-AP monitor, RF analyzer) compares
+ * whole scans with each other; a partial list would look to it like most networks had
+ * vanished, so it is not fed from here.
+ */
+private suspend fun ScanningService.processSupplementalAccessPoints(
+    accessPoints: List<com.flockyou.scanner.monitor.MonitorAccessPoint>, nearbyApCount: Int
+) {
+    if (accessPoints.isEmpty()) return
+    val location = currentLocation
+    val matched = HashSet<String>()
+    for (ap in accessPoints) {
+        val rssi = WifiRssi.storedValue(ap.signalDbm)
+        learnedSignatureHandler.takeIf { it.hasSignatures() }?.processWifiNetwork(
+            com.flockyou.detection.handler.LearnedSignatureContext.Wifi(ap.bssid, ap.ssid.ifEmpty { null }, rssi)
+        )?.let { matched += ap.bssid; handleDetection(it) }
+        val match = wifiDetectionHandler.handlePatternMatching(
+            WifiDetectionContext(
+                ssid = ap.ssid,
+                bssid = ap.bssid,
+                rssi = rssi,
+                frequency = ap.frequencyMhz,
+                channel = CaptureContexts.frequencyToChannel(ap.frequencyMhz),
+                capabilities = ap.capabilities,
+                isHidden = ap.hidden || ap.ssid.isEmpty(),
+                latitude = location?.latitude,
+                longitude = location?.longitude
+            ),
+            nearbyApCount
+        )
+        if (match != null) {
+            matched += ap.bssid
+            match.enrichedData?.let { enrichedDataCache.putWifiSsidMatch(match.detection.id, it) }
+            handleDetection(match.detection)
+        } else if (ap.ssid.isNotEmpty() && ScanningServiceState.currentSettings.value.trackSeenDevices) {
+            trackSeenWifiNetwork(ap.bssid, ap.ssid, rssi)
+        }
+    }
+    // Custom rules take platform scan results
+    val unmatched = accessPoints.filter { it.bssid !in matched }
+        .mapNotNull { ReplayWifiScanResults.create(toCaptureAp(it.ssid, it.bssid, it.frequencyMhz, it.signalDbm, it.capabilities, it.hidden)) }
+    if (unmatched.isNotEmpty()) checkUserRulesWifi(unmatched, matched)
+    if (ScanningServiceState.currentSettings.value.trackSeenDevices) broadcastSeenWifiNetworks()
 }
 
 /** A missing signal reading is stored as 0 = unknown (`WifiRssi`), never as a value. */

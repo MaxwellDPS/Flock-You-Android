@@ -77,7 +77,8 @@ internal fun ScanningService.startEspSnifferCollector() {
     if (!OemFeatureFlags.ESP32_SNIFFER_ENABLED) return
     EspSnifferRuntime.collectorJob?.cancel()
     val repository = EspSnifferSettingsRepository(applicationContext)
-    EspSnifferRuntime.collectorJob = serviceScope.launch {
+    EspSnifferRuntime.collectorJob = serviceScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+        val self = coroutineContext[Job]
         try {
             combine(
                 repository.settings, ScanningServiceState.isScanning, ScanningServiceState.currentSettings
@@ -92,14 +93,17 @@ internal fun ScanningService.startEspSnifferCollector() {
                 )
             }.distinctUntilChanged().collect { wants -> applyEspSnifferWants(wants) }
         } finally {
-            stopEspSniffer()
+            // A collector that was replaced must not stop what its successor started
+            synchronized(EspSnifferRuntime) { if (EspSnifferRuntime.collectorJob === self) stopEspSniffer() }
         }
-    }
+    }.also { it.start() }
 }
 
 private fun ScanningService.applyEspSnifferWants(wants: EspSnifferWants?): Unit = synchronized(EspSnifferRuntime) {
     if (wants == null) { stopEspSniffer(); return }
     EspSnifferRuntime.wants = wants
+    // Workers die with the service scope; a manager without them would capture into nothing
+    if (EspSnifferRuntime.manager != null && EspSnifferRuntime.workerJob?.isActive != true) stopEspSniffer()
     EspSnifferRuntime.manager?.let { it.start(wants); return }
 
     val bleQueue = Channel<EspBleAdvert>(capacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -174,7 +178,7 @@ private suspend fun ScanningService.processEspBleAdvert(advert: EspBleAdvert, ra
 
     // Drone Remote ID (ASTM F3411) service data, as in RemoteIdScanHooks.processRemoteIdBle
     ad.serviceData16[RemoteIdParser.BLE_SERVICE_UUID_16]?.let { hex ->
-        if (BlePattern.DRONE_REMOTE_ID !in currentDetectionSettings.enabledBlePatterns) return
+        if (BlePattern.DRONE_REMOTE_ID !in currentDetectionSettings.enabledBlePatterns) return@let
         val frame = RemoteIdParser.parseBleServiceData(hexToBytes(hex)) ?: return@let
         val transport = if (advert.legacy) RemoteIdTransport.BLUETOOTH_LEGACY else RemoteIdTransport.BLUETOOTH_EXTENDED
         handleRemoteIdFrame(transport, advert.address, advert.rssiDbm, frame, ssid = null)
