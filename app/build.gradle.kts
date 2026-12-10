@@ -42,9 +42,40 @@ if (oemFeatureDirectBootScanEnabled) {
     )
 }
 
+// ================================================================
+// Optional release signing (sideload and system flavors only)
+// ================================================================
+// Used only when ALL of these environment variables are set and the keystore exists:
+//   FLOCKYOU_RELEASE_STORE_FILE      absolute path to the release keystore (.jks / .p12)
+//   FLOCKYOU_RELEASE_STORE_PASSWORD  keystore password
+//   FLOCKYOU_RELEASE_KEY_ALIAS       key alias
+//   FLOCKYOU_RELEASE_KEY_PASSWORD    key password
+// Passwords are read from the environment (not -P properties) so they do not appear in
+// process listings or CI command logs. Without them, sideload/system release builds are
+// produced unsigned (app-<flavor>-release-unsigned.apk) and must be signed before install.
+// The oem flavor never uses this config: OEM APKs are signed externally with the platform key.
+val releaseSigningEnv: Map<String, String>? = listOf(
+    "FLOCKYOU_RELEASE_STORE_FILE",
+    "FLOCKYOU_RELEASE_STORE_PASSWORD",
+    "FLOCKYOU_RELEASE_KEY_ALIAS",
+    "FLOCKYOU_RELEASE_KEY_PASSWORD"
+).associateWith { System.getenv(it).orEmpty() }
+    .takeIf { env -> env.values.all { it.isNotEmpty() } && file(env.getValue("FLOCKYOU_RELEASE_STORE_FILE")).isFile }
+
 android {
     namespace = "com.flockyou"
     compileSdk = 34
+
+    signingConfigs {
+        if (releaseSigningEnv != null) {
+            create("release") {
+                storeFile = file(releaseSigningEnv.getValue("FLOCKYOU_RELEASE_STORE_FILE"))
+                storePassword = releaseSigningEnv.getValue("FLOCKYOU_RELEASE_STORE_PASSWORD")
+                keyAlias = releaseSigningEnv.getValue("FLOCKYOU_RELEASE_KEY_ALIAS")
+                keyPassword = releaseSigningEnv.getValue("FLOCKYOU_RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
 
     defaultConfig {
         applicationId = "com.flockyou"
@@ -145,6 +176,10 @@ android {
 
             // Standard manifest - no special OEM configurations
             manifestPlaceholders["appLabel"] = "@string/app_name"
+
+            // Release builds are signed only when the FLOCKYOU_RELEASE_* env vars are set
+            // (debug builds keep the debug key: the debug build type's config wins).
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
 
         // System privileged app version (installed in /system/priv-app)
@@ -169,6 +204,9 @@ android {
 
             // System app label suffix for identification
             manifestPlaceholders["appLabel"] = "@string/app_name_system"
+
+            // Same optional release key as sideload (see releaseSigningEnv above).
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
 
         // OEM embedded version (signed with platform certificate)
@@ -404,65 +442,81 @@ dependencies {
 
 /**
  * Task to download/refresh the IEEE OUI database CSV for bundled assets.
- * This ensures the app ships with an up-to-date manufacturer database.
  *
- * Run manually: ./gradlew updateOuiDatabase
- * Runs automatically before release builds.
+ * Run explicitly: ./gradlew updateOuiDatabase  (or: make update-oui), then review and commit
+ * the changed src/main/assets/oui.csv. It is NOT run automatically by any build, so release
+ * builds use the reviewed, checked-in asset and `-x updateOuiDatabase` is a harmless no-op.
+ *
+ * The download goes to a temporary file and only replaces the asset after it passes sanity
+ * checks (IEEE header, minimum size, minimum number of well-formed MA-L/MA-M/MA-S rows). On any
+ * failure the existing asset is left untouched and the task fails.
  */
 tasks.register("updateOuiDatabase") {
     group = "assets"
-    description = "Downloads the latest IEEE OUI database for bundled assets"
+    description = "Downloads the latest IEEE OUI database for bundled assets (explicit task)"
 
     val ouiUrl = "https://standards-oui.ieee.org/oui/oui.csv"
     val assetsDir = file("src/main/assets")
     val ouiFile = file("src/main/assets/oui.csv")
+    val tmpFile = file("${layout.buildDirectory.get()}/tmp/oui-download.csv")
+
+    // The current IEEE file is ~3.9 MB with ~40k rows; these floors only reject truncated
+    // or error-page downloads, they are not meant to track the exact size.
+    val minBytes = 1_000_000L
+    val minRows = 20_000
+    val expectedHeaderPrefix = "Registry,Assignment,Organization Name"
+    val rowPattern = Regex("^MA-[LMS],[0-9A-Fa-f]{6,9},")
 
     doLast {
-        // Create assets directory if it doesn't exist
-        if (!assetsDir.exists()) {
-            assetsDir.mkdirs()
-            println("Created assets directory: ${assetsDir.absolutePath}")
-        }
+        tmpFile.parentFile.mkdirs()
+        tmpFile.delete()
 
-        println("Downloading OUI database from IEEE...")
+        println("Downloading OUI database from $ouiUrl ...")
         try {
-            val url = uri(ouiUrl).toURL()
-            val connection = url.openConnection() as javax.net.ssl.HttpsURLConnection
+            val connection = uri(ouiUrl).toURL().openConnection() as javax.net.ssl.HttpsURLConnection
             connection.requestMethod = "GET"
             connection.setRequestProperty("Accept", "text/csv")
             connection.setRequestProperty("User-Agent", "FlockYou-Build/1.0")
             connection.connectTimeout = 30000
             connection.readTimeout = 60000
-
-            if (connection.responseCode == 200) {
+            try {
+                if (connection.responseCode != 200) {
+                    throw GradleException("HTTP ${connection.responseCode}")
+                }
                 connection.inputStream.use { input ->
-                    ouiFile.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
+                    tmpFile.outputStream().use { output -> input.copyTo(output) }
                 }
+            } finally {
+                connection.disconnect()
+            }
 
-                val lineCount = ouiFile.readLines().size
-                println("Successfully downloaded OUI database: ${ouiFile.length() / 1024} KB, $lineCount entries")
-            } else {
-                println("Warning: Failed to download OUI database (HTTP ${connection.responseCode})")
-                println("Using existing bundled database if available")
-                if (!ouiFile.exists()) {
-                    throw GradleException("No OUI database available and download failed")
-                }
+            val size = tmpFile.length()
+            if (size < minBytes) {
+                throw GradleException("download too small ($size bytes, expected >= $minBytes)")
             }
+            val lines = tmpFile.readLines()
+            val header = lines.firstOrNull()?.removePrefix("\uFEFF").orEmpty()
+            if (!header.startsWith(expectedHeaderPrefix)) {
+                throw GradleException("unexpected CSV header: '${header.take(80)}'")
+            }
+            val rows = lines.count { rowPattern.containsMatchIn(it) }
+            if (rows < minRows) {
+                throw GradleException("only $rows OUI rows (expected >= $minRows)")
+            }
+
+            assetsDir.mkdirs()
+            java.nio.file.Files.move(
+                tmpFile.toPath(), ouiFile.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            )
+            println("Updated ${ouiFile.path}: ${size / 1024} KB, $rows OUI rows. Review and commit it.")
         } catch (e: Exception) {
-            println("Warning: Could not download OUI database: ${e.message}")
-            if (!ouiFile.exists()) {
-                throw GradleException("No OUI database available: ${e.message}")
-            }
-            println("Using existing bundled database")
+            tmpFile.delete()
+            throw GradleException(
+                "OUI database update failed (${e.message}); existing ${ouiFile.path} left unchanged", e
+            )
         }
     }
-}
-
-// Hook OUI update into release builds
-tasks.matching { it.name.contains("Release") && it.name.startsWith("assemble") }.configureEach {
-    dependsOn("updateOuiDatabase")
 }
 
 // ================================================================
