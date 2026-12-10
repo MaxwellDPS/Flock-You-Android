@@ -23,6 +23,7 @@ DetectionScheduler* detection_scheduler_alloc(void) {
     memset(scheduler, 0, sizeof(DetectionScheduler));
 
     scheduler->mutex = furi_mutex_alloc(FuriMutexTypeNormal);
+    scheduler->radio_ctl_mutex = furi_mutex_alloc(FuriMutexTypeNormal);
 
     // Default configuration - all scanners disabled by default
     // The app must explicitly enable scanners via detection_scheduler_configure()
@@ -61,6 +62,7 @@ void detection_scheduler_free(DetectionScheduler* scheduler) {
     if (scheduler->nfc) flock_nfc_scanner_free(scheduler->nfc);
     if (scheduler->wifi) wifi_scanner_free(scheduler->wifi);
     if (scheduler->mutex) furi_mutex_free(scheduler->mutex);
+    if (scheduler->radio_ctl_mutex) furi_mutex_free(scheduler->radio_ctl_mutex);
 
     free(scheduler);
     FURI_LOG_I(TAG, "Detection scheduler freed");
@@ -96,15 +98,17 @@ void detection_scheduler_set_external_radio(
 
     scheduler->external_radio = radio_manager;
 
-    if (radio_manager && external_radio_is_connected(radio_manager)) {
-        uint32_t caps = external_radio_get_capabilities(radio_manager);
-        if ((caps & EXT_RADIO_CAP_WIFI_SCAN) && !scheduler->wifi) {
-            scheduler->wifi = wifi_scanner_alloc(radio_manager);
-            FURI_LOG_I(TAG, "WiFi scanner created (external ESP32 detected)");
-        }
-    }
+    // The radio is normally still connecting at this point (it is started after
+    // this call), so the WiFi scanner is created lazily by the scheduler thread
+    // once the radio reports EXT_RADIO_CAP_WIFI_SCAN.
 
     furi_mutex_release(scheduler->mutex);
+
+    // Route asynchronous frames (BLE devices, WiFi networks...) to our scanners.
+    if (radio_manager) {
+        external_radio_set_data_callback(
+            radio_manager, scheduler_external_radio_callback, scheduler);
+    }
 }
 
 bool detection_scheduler_has_external_radio(DetectionScheduler* scheduler) {
@@ -320,37 +324,60 @@ void detection_scheduler_set_frequency(
 // Pause/Resume
 // ============================================================================
 
+// Locking: the paused flag is updated under scheduler->mutex, but scanners are
+// started/stopped OUTSIDE it (under radio_ctl_mutex only). A scanner's worker
+// thread reports detections through callbacks that take scheduler->mutex, so
+// stopping (joining) it while holding scheduler->mutex would deadlock.
+
 void detection_scheduler_pause_subghz(DetectionScheduler* scheduler, bool pause) {
     if (!scheduler) return;
 
+    furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
+
     furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
+    bool was_paused = scheduler->subghz_paused;
     scheduler->subghz_paused = pause;
+    furi_mutex_release(scheduler->mutex);
 
     if (pause) {
-        if (scheduler->subghz_internal && subghz_scanner_is_running(scheduler->subghz_internal)) {
-            subghz_scanner_stop(scheduler->subghz_internal);
+        if (!was_paused) {
+            scheduler->subghz_stopped_by_pause = false;
+            // Decide from the scanner's real running state, not from settings
+            if (scheduler->subghz_internal && subghz_scanner_is_running(scheduler->subghz_internal)) {
+                subghz_scanner_stop(scheduler->subghz_internal);
+                scheduler->subghz_stopped_by_pause = true;
+            }
         }
         if (scheduler->external_radio && external_radio_is_connected(scheduler->external_radio)) {
             external_radio_send_command(scheduler->external_radio, ExtRadioCmdSubGhzRxStop, NULL, 0);
         }
-    } else {
-        if (scheduler->subghz_internal && !subghz_scanner_is_running(scheduler->subghz_internal)) {
+    } else if (was_paused) {
+        furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
+        bool user_disabled = scheduler->user_disabled_subghz;
+        furi_mutex_release(scheduler->mutex);
+
+        if (scheduler->subghz_stopped_by_pause && !user_disabled && scheduler->subghz_internal &&
+            !subghz_scanner_is_running(scheduler->subghz_internal)) {
             uint32_t freq = SUBGHZ_FREQUENCIES[scheduler->subghz_frequency_index];
             subghz_scanner_start(scheduler->subghz_internal, freq);
         }
+        scheduler->subghz_stopped_by_pause = false;
         if (scheduler->external_radio && external_radio_is_connected(scheduler->external_radio)) {
             external_radio_send_command(scheduler->external_radio, ExtRadioCmdSubGhzRxStart, NULL, 0);
         }
     }
 
-    furi_mutex_release(scheduler->mutex);
+    furi_mutex_release(scheduler->radio_ctl_mutex);
 }
 
 void detection_scheduler_pause_ble(DetectionScheduler* scheduler, bool pause) {
     if (!scheduler) return;
 
+    furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
+
     furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
     scheduler->ble_paused = pause;
+    furi_mutex_release(scheduler->mutex);
 
     if (pause) {
         if (scheduler->ble_internal && ble_scanner_is_running(scheduler->ble_internal)) {
@@ -361,26 +388,79 @@ void detection_scheduler_pause_ble(DetectionScheduler* scheduler, bool pause) {
         }
     }
 
-    furi_mutex_release(scheduler->mutex);
+    furi_mutex_release(scheduler->radio_ctl_mutex);
 }
 
 void detection_scheduler_pause_wifi(DetectionScheduler* scheduler, bool pause) {
     if (!scheduler) return;
 
+    furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
+
     furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
     scheduler->wifi_paused = pause;
+    furi_mutex_release(scheduler->mutex);
 
-    if (pause) {
-        if (scheduler->wifi && wifi_scanner_is_running(scheduler->wifi)) {
-            wifi_scanner_stop(scheduler->wifi);
-        }
-    } else {
-        if (scheduler->wifi && !wifi_scanner_is_running(scheduler->wifi)) {
-            wifi_scanner_start(scheduler->wifi);
-        }
+    // On resume the scheduler thread restarts the WiFi scanner when the
+    // external radio is available (see sched_update_wifi in sched_thread.c).
+    if (pause && scheduler->wifi && wifi_scanner_is_running(scheduler->wifi)) {
+        wifi_scanner_stop(scheduler->wifi);
     }
 
+    furi_mutex_release(scheduler->radio_ctl_mutex);
+}
+
+void detection_scheduler_pause_ir(DetectionScheduler* scheduler, bool pause) {
+    if (!scheduler) return;
+
+    furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
+
+    furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
+    scheduler->ir_paused = pause;
     furi_mutex_release(scheduler->mutex);
+
+    // On resume the scheduler thread restarts IR (continuous or burst mode).
+    if (pause && scheduler->ir && ir_scanner_is_running(scheduler->ir)) {
+        ir_scanner_stop(scheduler->ir);
+    }
+
+    furi_mutex_release(scheduler->radio_ctl_mutex);
+}
+
+void detection_scheduler_set_user_enabled(
+    DetectionScheduler* scheduler,
+    bool subghz,
+    bool ble,
+    bool wifi,
+    bool ir) {
+
+    if (!scheduler) return;
+
+    furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
+
+    furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
+    scheduler->user_disabled_subghz = !subghz;
+    scheduler->user_disabled_ble = !ble;
+    scheduler->user_disabled_wifi = !wifi;
+    scheduler->user_disabled_ir = !ir;
+    furi_mutex_release(scheduler->mutex);
+
+    // Stop disabled scanners now (outside scheduler->mutex, see pause_subghz)
+    if (!subghz && scheduler->subghz_internal && subghz_scanner_is_running(scheduler->subghz_internal)) {
+        subghz_scanner_stop(scheduler->subghz_internal);
+    }
+    if (!ble && scheduler->ble_internal && ble_scanner_is_running(scheduler->ble_internal)) {
+        ble_scanner_stop(scheduler->ble_internal);
+    }
+    if (!wifi && scheduler->wifi && wifi_scanner_is_running(scheduler->wifi)) {
+        wifi_scanner_stop(scheduler->wifi);
+    }
+    if (!ir && scheduler->ir && ir_scanner_is_running(scheduler->ir)) {
+        ir_scanner_stop(scheduler->ir);
+    }
+
+    furi_mutex_release(scheduler->radio_ctl_mutex);
+
+    FURI_LOG_I(TAG, "User enables applied: subghz=%d ble=%d wifi=%d ir=%d", subghz, ble, wifi, ir);
 }
 
 // ============================================================================
