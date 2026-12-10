@@ -3,6 +3,7 @@ package com.flockyou.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
+import com.flockyou.data.model.DeviceType
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -253,7 +254,14 @@ data class DetectionSettings(
 
     // Raw WiFi frame capture (monitor mode). OEM images with the sniffer daemon only, in no
     // preset, off by default: WiFi connectivity stops while it is on.
-    val enableWifiMonitorMode: Boolean = false
+    val enableWifiMonitorMode: Boolean = false,
+
+    // Quiet trackers (QuietTrackerPolicy.kt), one switch per brand: ordinary nearby trackers of
+    // that brand raise no alert and are hidden from the history list. All off by default;
+    // never applies to a tracker that follows the user.
+    val quietAirTags: Boolean = false,
+    val quietTiles: Boolean = false,
+    val quietSmartTags: Boolean = false
 ) {
     /**
      * Returns a new DetectionSettings instance with the specified preset applied.
@@ -317,6 +325,9 @@ class DetectionSettingsRepository @Inject constructor(
         val ENABLE_WIFI = booleanPreferencesKey("detection_wifi_enabled")
         val ENABLE_HIDDEN_NETWORK_RF_ANOMALY = booleanPreferencesKey("detection_hidden_network_rf_anomaly_enabled")
         val ENABLE_WIFI_MONITOR_MODE = booleanPreferencesKey("detection_wifi_monitor_mode_enabled")
+        val QUIET_AIRTAGS = booleanPreferencesKey("detection_quiet_airtags")
+        val QUIET_TILES = booleanPreferencesKey("detection_quiet_tiles")
+        val QUIET_SMARTTAGS = booleanPreferencesKey("detection_quiet_smarttags")
 
         // UI settings
         val ADVANCED_MODE = booleanPreferencesKey("ui_advanced_mode")
@@ -800,6 +811,19 @@ class DetectionSettingsRepository @Inject constructor(
         }
     }
 
+    /** Quiet trackers (QuietTrackerPolicy.kt): no alert for, and hide, AirTags that are just nearby. */
+    suspend fun setQuietAirTagsEnabled(enabled: Boolean) = setQuietTrackerEnabled(DeviceType.AIRTAG, enabled)
+
+    suspend fun setQuietTilesEnabled(enabled: Boolean) = setQuietTrackerEnabled(DeviceType.TILE_TRACKER, enabled)
+
+    suspend fun setQuietSmartTagsEnabled(enabled: Boolean) =
+        setQuietTrackerEnabled(DeviceType.SAMSUNG_SMARTTAG, enabled)
+
+    /** The quiet switch of one tracker brand; ignored for a type that has no switch. */
+    suspend fun setQuietTrackerEnabled(type: DeviceType, enabled: Boolean) {
+        context.detectionDataStore.edit { prefs -> applyQuietTracker(prefs, type, enabled) }
+    }
+
     // Reset all to defaults
     suspend fun resetToDefaults() {
         context.detectionDataStore.edit { prefs ->
@@ -883,6 +907,16 @@ class DetectionSettingsRepository @Inject constructor(
                 try { ProtectionPreset.valueOf(it) } catch (e: Exception) { null }
             } ?: ProtectionPreset.BALANCED
 
+        /** Writes the quiet switch of one tracker brand; a type without a switch is ignored. */
+        internal fun applyQuietTracker(prefs: MutablePreferences, type: DeviceType, enabled: Boolean) {
+            when (type) {
+                DeviceType.AIRTAG -> prefs[Keys.QUIET_AIRTAGS] = enabled
+                DeviceType.TILE_TRACKER -> prefs[Keys.QUIET_TILES] = enabled
+                DeviceType.SAMSUNG_SMARTTAG -> prefs[Keys.QUIET_SMARTTAGS] = enabled
+                else -> Unit
+            }
+        }
+
         internal fun parse(prefs: Preferences): DetectionSettings {
             val currentPreset = parsePreset(prefs)
 
@@ -896,6 +930,9 @@ class DetectionSettingsRepository @Inject constructor(
                 enableUltrasonicDetection = prefs[Keys.ENABLE_ULTRASONIC] ?: false,
                 enableHiddenNetworkRfAnomaly = prefs[Keys.ENABLE_HIDDEN_NETWORK_RF_ANOMALY] ?: false,
                 enableWifiMonitorMode = prefs[Keys.ENABLE_WIFI_MONITOR_MODE] ?: false,
+                quietAirTags = prefs[Keys.QUIET_AIRTAGS] ?: false,
+                quietTiles = prefs[Keys.QUIET_TILES] ?: false,
+                quietSmartTags = prefs[Keys.QUIET_SMARTTAGS] ?: false,
                 advancedMode = prefs[Keys.ADVANCED_MODE] ?: false,
                 showAdvancedSettings = prefs[Keys.SHOW_ADVANCED_SETTINGS] ?: false,
 
