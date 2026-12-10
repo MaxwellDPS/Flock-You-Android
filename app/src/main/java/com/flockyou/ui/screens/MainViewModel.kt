@@ -1331,7 +1331,7 @@ class MainViewModel @Inject constructor(
     internal fun getAppVersion(): String {
         return try {
             val packageInfo = application.packageManager.getPackageInfo(application.packageName, 0)
-            "${packageInfo.versionName} (${packageInfo.longVersionCode})"
+            "${packageInfo.versionName} (${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(packageInfo)})"
         } catch (e: Exception) {
             "unknown"
         }

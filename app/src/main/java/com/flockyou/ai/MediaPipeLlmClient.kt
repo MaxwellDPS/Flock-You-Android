@@ -77,7 +77,9 @@ class MediaPipeLlmClient @Inject constructor(
          *   <uses-native-library android:name="libOpenCL.so" android:required="false" />
          */
         fun isGpuSupported(): Boolean {
-            Log.d(TAG, "Checking GPU support on device: ${Build.HARDWARE}/${Build.SOC_MODEL}")
+            // Build.SOC_MODEL is API 31+; reading it below that throws NoSuchFieldError
+            val socModel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else "unknown"
+            Log.d(TAG, "Checking GPU support on device: ${Build.HARDWARE}/$socModel")
 
             // Check OpenCL availability
             if (!isOpenClAvailable) {
@@ -85,7 +87,7 @@ class MediaPipeLlmClient @Inject constructor(
                 return false
             }
 
-            Log.d(TAG, "GPU supported: OpenCL available on ${Build.HARDWARE}/${Build.SOC_MODEL}")
+            Log.d(TAG, "GPU supported: OpenCL available on ${Build.HARDWARE}/$socModel")
             return true
         }
     }
