@@ -91,23 +91,33 @@ internal fun ScanningService.startCellularMonitoring() {
     // Note: processedCellularAnomalyIds is now a class-level property to persist across restarts
 
     cellularAnomalyJob = serviceScope.launch {
+        // Ids whose automation broadcast has been sent, so a deferred anomaly that is
+        // evaluated again on a later emission is broadcast only once.
+        val broadcastIds = HashSet<String>()
         cellularMonitor?.anomalies?.collect { anomalies ->
             ScanningServiceState.cellularAnomalies.value = anomalies
             broadcastCellularData()
 
             for (anomaly in anomalies) {
-                // Skip if already processed in this session
+                // Skip if already evaluated for good in this session
                 if (anomaly.id in processedCellularAnomalyIds) {
                     continue
                 }
 
-                // Send broadcast for automation apps
-                sendCellularAnomalyBroadcast(anomaly)
+                // Send broadcast for automation apps, once per anomaly
+                if (broadcastIds.add(anomaly.id)) {
+                    sendCellularAnomalyBroadcast(anomaly)
+                }
 
-                // Convert anomaly to detection using the handler
-                // The handler implements settings-based filtering and IMSI score calculation
-                val detection = processCellularWithHandler(anomaly)
-                detection?.let { det ->
+                // The handler applies settings-based filtering and rate limiting. A rejected
+                // anomaly (pattern disabled, severity too low) is final and marked processed;
+                // a deferred one (rate limited) is evaluated again on the next emission.
+                val evaluation = cellularDetectionHandler.evaluateAnomaly(anomaly)
+                if (evaluation is com.flockyou.detection.handler.CellularEvaluation.Rejected) {
+                    processedCellularAnomalyIds.add(anomaly.id)
+                    cellularMonitor?.markAnomalyHandled(anomaly.id)
+                }
+                evaluation.detectionOrNull?.let { det ->
                     // Check if we already have this detection (use anomaly ID)
                     val detWithId = det.copy(macAddress = anomaly.id)
                     val existing = findStoredDetection(anomaly.id, null)
@@ -121,6 +131,7 @@ internal fun ScanningService.startCellularMonitoring() {
 
                             insertDetectionWithAnalysis(detWithId)
                             processedCellularAnomalyIds.add(anomaly.id)
+                            cellularMonitor?.markAnomalyHandled(anomaly.id)
 
                             // Alert and vibrate for high-severity anomalies
                             if (det.threatLevel == ThreatLevel.CRITICAL ||
@@ -145,21 +156,40 @@ internal fun ScanningService.startCellularMonitoring() {
                     } else {
                         // Already in database, mark as processed
                         processedCellularAnomalyIds.add(anomaly.id)
+                        cellularMonitor?.markAnomalyHandled(anomaly.id)
                     }
                 }
             }
+            // Keep the id sets bounded to the anomalies still in the (capped) list
+            val currentIds = anomalies.map { it.id }.toSet()
+            processedCellularAnomalyIds.retainAll(currentIds)
+            broadcastIds.retainAll(currentIds)
         }
     }
 
-    // Also update cellular location when we get GPS updates
+    // Also update cellular location when we get GPS updates. The cached fix is re-pushed
+    // every 5 s; its own fix time is passed so a re-push does not make an old fix fresh.
+    // Cancel first: the watchdog restart calls this function again while scanning.
+    cellularLocationJob?.cancel()
     cellularLocationJob = serviceScope.launch {
         while (ScanningServiceState.isScanning.value) {
             currentLocation?.let { loc ->
-                cellularMonitor?.updateLocation(loc.latitude, loc.longitude)
+                cellularMonitor?.updateLocation(loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs())
             }
             delay(5000)
         }
     }
+}
+
+/**
+ * When [this] fix was taken, on the elapsedRealtime clock. Falls back to converting the
+ * wall-clock fix time for providers that leave elapsedRealtimeNanos unset.
+ */
+internal fun android.location.Location.fixElapsedRealtimeMs(): Long {
+    val nanos = elapsedRealtimeNanos
+    if (nanos > 0L) return nanos / 1_000_000L
+    val ageMs = (System.currentTimeMillis() - time).coerceAtLeast(0L)
+    return android.os.SystemClock.elapsedRealtime() - ageMs
 }
 
 internal fun ScanningService.stopCellularMonitoring() {
@@ -767,10 +797,9 @@ internal fun ScanningService.startGnssMonitoring() {
             broadcastGnssData()
 
             for (anomaly in anomalies) {
-                // Skip if already processed in this session
-                if (anomaly.id in processedGnssAnomalyIds) {
-                    continue
-                }
+                // Handle each anomaly once (the StateFlow re-emits the whole list); marking it
+                // here also keeps a failed insert from re-sending the broadcast every emission
+                if (!processedGnssAnomalyIds.add(anomaly.id)) continue
 
                 // Send broadcast for automation apps
                 sendGnssAnomalyBroadcast(anomaly)
@@ -789,7 +818,6 @@ internal fun ScanningService.startGnssMonitoring() {
                             }
 
                             insertDetectionWithAnalysis(detWithId)
-                            processedGnssAnomalyIds.add(anomaly.id)
 
                             if (anomaly.severity == ThreatLevel.CRITICAL ||
                                 anomaly.severity == ThreatLevel.HIGH) {
@@ -808,12 +836,11 @@ internal fun ScanningService.startGnssMonitoring() {
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving GNSS detection: ${e.message}", e)
                         }
-                    } else {
-                        // Already in database, mark as processed
-                        processedGnssAnomalyIds.add(anomaly.id)
                     }
                 }
             }
+            // Keep the processed set bounded to the anomalies still in the list
+            processedGnssAnomalyIds.retainAll(anomalies.map { it.id }.toSet())
         }
     }
 
@@ -915,6 +942,17 @@ internal fun ScanningService.startShannonDiagMonitoring() {
         return
     }
 
+    // The modem diag node is part of cellular monitoring: do not open it, or raise STINGRAY
+    // alerts from it, while the user has cellular scanning switched off.
+    if (!ScanningServiceState.currentSettings.value.enableCellular) {
+        Log.d(TAG, "Shannon diagnostics not started: cellular monitoring is disabled")
+        return
+    }
+
+    // Called again when cellular is re-enabled; never run two sets of collectors
+    shannonStatusJob?.cancel()
+    shannonAnomalyJob?.cancel()
+
     val capability = com.flockyou.shannon.ShannonCapabilityDetector.detect()
     if (capability != com.flockyou.shannon.ShannonCapabilityDetector.ShannonStatus.AVAILABLE) {
         ScanningServiceState.shannonDiagStatus.value = SubsystemStatus.Error(
@@ -950,8 +988,10 @@ internal fun ScanningService.startShannonDiagMonitoring() {
             ScanningServiceState.shannonAnomalies.value = anomalies
 
             for (anomaly in anomalies) {
-                // Skip if already processed
-                if (anomaly.id in processedShannonAnomalyIds) continue
+                // Evaluate each anomaly once. The handler has no rate limit, so a null result
+                // (cellular detection or the SDM pattern disabled) is final; marking it here
+                // stops the broadcast from being re-sent on every emission.
+                if (!processedShannonAnomalyIds.add(anomaly.id)) continue
 
                 // Send broadcast for automation apps
                 broadcastShannonAnomaly(anomaly)
@@ -965,7 +1005,6 @@ internal fun ScanningService.startShannonDiagMonitoring() {
                 detection?.let { det ->
                     try {
                         insertDetectionWithAnalysis(det)
-                        processedShannonAnomalyIds.add(anomaly.id)
 
                         // Alert for CRITICAL/HIGH severity
                         if (det.threatLevel == com.flockyou.data.model.ThreatLevel.CRITICAL ||
@@ -989,6 +1028,8 @@ internal fun ScanningService.startShannonDiagMonitoring() {
                     }
                 }
             }
+            // The monitor caps its list; keep the processed set to what is still in it
+            processedShannonAnomalyIds.retainAll(anomalies.map { it.id }.toSet())
         }
     }
 }

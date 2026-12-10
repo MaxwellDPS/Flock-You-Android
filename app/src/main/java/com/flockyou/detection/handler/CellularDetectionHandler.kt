@@ -15,7 +15,6 @@ import com.flockyou.service.CellularMonitor
 import com.flockyou.service.telephony.isOemTelephonyType
 import kotlinx.coroutines.flow.first
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -78,8 +77,9 @@ import javax.inject.Singleton
  *   and UNKNOWN_CELL_FAMILIAR_AREA all map to DetectionMethod.CELL_TOWER_CHANGE,
  *   so they share the same rate-limit window.
  * - The minAnomalyIntervalMs (default 60s) applies uniformly across all build
- *   variants (sideload/system/OEM). Privilege mode does not currently affect
- *   cellular detection rate limits, only scan intervals.
+ *   variants (sideload/system/OEM). Encryption downgrades, suspicious network IDs,
+ *   privileged modem/telephony events and anything more severe than the last report
+ *   of the same method are never held back (see CellularReportRateLimiter).
  *
  * Primarily targets STINGRAY_IMSI device type detections.
  */
@@ -288,22 +288,11 @@ class CellularDetectionHandler @Inject constructor(
     }
 
     /**
-     * Tracks last detection time per DetectionMethod for rate limiting.
-     * Thread-safe: Uses ConcurrentHashMap for safe multi-threaded access.
-     *
-     * Rate limiting behavior:
-     * - Each DetectionMethod has its own independent rate-limit window.
-     * - Anomaly types that share the same DetectionMethod also share their rate limit.
-     *   Specifically, CELL_TOWER_CHANGE, STATIONARY_CELL_CHANGE, and
-     *   UNKNOWN_CELL_FAMILIAR_AREA all map to DetectionMethod.CELL_TOWER_CHANGE,
-     *   so only one tower-change-related detection can fire per minAnomalyIntervalMs
-     *   window (default 60s). This is intentional to prevent UI flooding from
-     *   frequent cell handoffs.
-     * - The rate limit interval (minAnomalyIntervalMs) is the same across all
-     *   build variants (sideload/system/OEM). Privilege mode only affects scan
-     *   intervals, not detection throttling.
+     * Per-DetectionMethod rate limit on top of CellularMonitor's own per-type limits.
+     * Downgrades, suspicious network IDs, privileged modem events and anything more severe
+     * than the last report bypass it; see [CellularReportRateLimiter]. Uses elapsedRealtime.
      */
-    private val lastDetectionTime = ConcurrentHashMap<DetectionMethod, Long>()
+    internal var rateLimiter = CellularReportRateLimiter()
 
     /**
      * Check if this handler can process the given context.
@@ -324,13 +313,19 @@ class CellularDetectionHandler @Inject constructor(
     /**
      * Process a CellularDetectionContext and return a Detection if warranted.
      */
-    override suspend fun handle(context: CellularDetectionContext): Detection? {
+    override suspend fun handle(context: CellularDetectionContext): Detection? =
+        evaluate(context).detectionOrNull
+
+    /**
+     * Evaluate a context, telling a final rejection apart from a rate-limit deferral.
+     */
+    suspend fun evaluate(context: CellularDetectionContext): CellularEvaluation {
         val settings = detectionSettingsRepository.settings.first()
 
         // Check if cellular detection is enabled globally
         if (!settings.enableCellularDetection) {
             Log.d(TAG, "Cellular detection disabled globally")
-            return null
+            return CellularEvaluation.Rejected("cellular detection disabled")
         }
 
         val detectionMethod = mapAnomalyTypeToMethod(context.anomalyType)
@@ -344,17 +339,10 @@ class CellularDetectionHandler @Inject constructor(
         val pattern = mapAnomalyToPattern(context.anomalyType)
         if (pattern != null && pattern !in settings.enabledCellularPatterns) {
             Log.d(TAG, "Detection pattern ${pattern.name} for anomaly ${context.anomalyType.name} is disabled, skipping")
-            return null
+            return CellularEvaluation.Rejected("pattern ${pattern.name} disabled")
         }
 
-        // Rate limiting check
         val thresholds = settings.cellularThresholds
-        val now = System.currentTimeMillis()
-        val lastTime = lastDetectionTime[detectionMethod] ?: 0L
-        if (now - lastTime < thresholds.minAnomalyIntervalMs) {
-            Log.d(TAG, "Rate limiting detection ${detectionMethod.name}")
-            return null
-        }
 
         // Check severity threshold - only HIGH and CRITICAL generate detections by default
         if (context.severity != null && context.severity !in listOf(ThreatLevel.HIGH, ThreatLevel.CRITICAL)) {
@@ -364,26 +352,30 @@ class CellularDetectionHandler @Inject constructor(
                 // IMSI heuristic score, so MEDIUM there is already a considered verdict.
                 if (!context.anomalyType.isOemTelephonyType && !meetsThresholds(context, thresholds)) {
                     Log.d(TAG, "Anomaly doesn't meet thresholds: ${context.anomalyType}")
-                    return null
+                    return CellularEvaluation.Rejected("below IMSI score threshold")
                 }
             } else {
                 Log.d(TAG, "Anomaly severity too low: ${context.severity}")
-                return null
+                return CellularEvaluation.Rejected("severity ${context.severity} too low")
             }
         }
 
-        // Start the rate-limit window only for anomalies that are actually reported. Stamping
-        // it before the severity filter let a dropped LOW anomaly suppress a HIGH one of the
-        // same method arriving seconds later.
-        lastDetectionTime[detectionMethod] = now
+        // Rate limiting, checked after the final filters so a dropped anomaly never starts
+        // a window that would suppress a reportable one.
+        if (!rateLimiter.isAllowed(detectionMethod, context.anomalyType, context.severity,
+                thresholds.minAnomalyIntervalMs)) {
+            Log.d(TAG, "Rate limiting detection ${detectionMethod.name}")
+            return CellularEvaluation.Deferred("rate limited")
+        }
 
         // Build the detection
         val detection = buildDetection(context, detectionMethod)
+        rateLimiter.record(detectionMethod, detection.threatLevel)
 
         Log.i(TAG, "Created detection: ${detection.deviceName}, threat=${detection.threatLevel}, " +
             "IMSI score=${context.imsiCatcherScore}%")
 
-        return detection
+        return CellularEvaluation.Reported(detection)
     }
 
     /**
@@ -765,7 +757,13 @@ class CellularDetectionHandler @Inject constructor(
     /**
      * Convert a CellularAnomaly directly to Detection.
      */
-    suspend fun convertAnomalyToDetection(anomaly: CellularMonitor.CellularAnomaly): Detection? {
+    suspend fun convertAnomalyToDetection(anomaly: CellularMonitor.CellularAnomaly): Detection? =
+        evaluateAnomaly(anomaly).detectionOrNull
+
+    /**
+     * Evaluate a CellularAnomaly; see [CellularEvaluation] for the meaning of each outcome.
+     */
+    suspend fun evaluateAnomaly(anomaly: CellularMonitor.CellularAnomaly): CellularEvaluation {
         // Build context from anomaly
         val context = CellularDetectionContext(
             anomalyType = anomaly.type,
@@ -788,14 +786,16 @@ class CellularDetectionHandler @Inject constructor(
                 // Keep the displayed score in step with the severity the source assigned.
                 com.flockyou.service.telephony.OemTelephonyMonitor.scoreForSeverity(anomaly.severity)
             } else {
-                calculateImsiScoreFromAnomaly(anomaly)
+                // The monitor's composite score is what its severity was derived from; the
+                // local formula is only a fallback for anomalies that carry no analysis.
+                selectImsiScore(anomaly) { calculateImsiScoreFromAnomaly(anomaly) }
             },
             contributingFactors = anomaly.contributingFactors,
             confidence = anomaly.confidence,
             severity = anomaly.severity
         )
 
-        return handle(context)
+        return evaluate(context)
     }
 
     /**
@@ -803,7 +803,8 @@ class CellularDetectionHandler @Inject constructor(
      * Shannon anomalies come from modem-level NAS/RRC signaling and are
      * more definitive than API-based heuristics.
      *
-     * Returns null if the corresponding SDM pattern is disabled in settings.
+     * Returns null if cellular detection or the corresponding SDM pattern is disabled; there
+     * is no rate limit here, so null is always a final verdict.
      */
     suspend fun convertShannonAnomalyToDetection(
         anomaly: com.flockyou.shannon.ShannonAnomaly,
@@ -811,6 +812,7 @@ class CellularDetectionHandler @Inject constructor(
         longitude: Double?
     ): Detection? {
         val settings = detectionSettingsRepository.settings.first()
+        if (!settings.enableCellularDetection) return null
 
         // Map ShannonAnomalyType to CellularPattern for settings check
         val pattern = when (anomaly.type) {
@@ -949,7 +951,8 @@ class CellularDetectionHandler @Inject constructor(
         val deviceName = "$anomalyEmoji $anomalyName"
 
         val threatLevel = determineThreatLevel(context)
-        val threatScore = context.imsiCatcherScore
+        // Stored score must sort with its threat level
+        val threatScore = alignScoreWithThreatLevel(context.imsiCatcherScore, threatLevel)
 
         // Build matched patterns string from contributing factors
         val matchedPatterns = context.contributingFactors.joinToString(", ")

@@ -36,10 +36,17 @@ data class ScannedCell(
     val generation: String,
     /** MCC+MNC digits, e.g. "310260"; null when the modem did not decode it. */
     val plmn: String?,
+    /**
+     * CellSignalStrength.getDbm(): RSSI for GSM, RSCP for WCDMA, RSRP for LTE, SS-RSRP for NR.
+     * These are different quantities; compare across technologies only via
+     * [NetworkScanAnalysis.rssiEquivalentDbm].
+     */
     val dbm: Int?,
     val registered: Boolean,
     val cellId: Long? = null,
-    val channel: Int? = null
+    val channel: Int? = null,
+    /** Wideband RSSI where the platform reports it (LTE, API 29+); null otherwise. */
+    val rssiDbm: Int? = null
 )
 
 /**
@@ -64,6 +71,23 @@ object NetworkScanAnalysis {
 
     const val STRONG_SIGNAL_DBM = -70
     const val DOMINANCE_MARGIN_DB = 10
+
+    /**
+     * RSRP is the power of one resource element; RSSI is the total over the carrier.
+     * RSSI ~= RSRP + 10*log10(12 * N_RB) at full load: about 25 dB for 5 MHz (25 RB), 28 dB
+     * for 10 MHz, 31 dB for 20 MHz. 24 dB (the low end) is used so that a 2G cell has to be
+     * genuinely louder to count, without hiding a real one behind a wide-carrier estimate.
+     */
+    const val RSRP_TO_RSSI_OFFSET_DB = 24
+
+    /**
+     * A power figure comparable with GSM RSSI: the reported RSSI for LTE when available,
+     * otherwise RSRP plus [RSRP_TO_RSSI_OFFSET_DB] for LTE/NR; GSM getDbm() already is RSSI.
+     */
+    fun rssiEquivalentDbm(cell: ScannedCell): Int? = when (cell.generation) {
+        "4G", "5G" -> cell.rssiDbm ?: cell.dbm?.plus(RSRP_TO_RSSI_OFFSET_DB)
+        else -> cell.dbm
+    }
 
     fun analyse(
         cells: List<ScannedCell>,
@@ -103,11 +127,14 @@ object NetworkScanAnalysis {
         }
 
         // 4. A 2G cell louder than every LTE/5G cell: what a downgrade attack needs.
-        val best2g = cells.filter { it.generation == "2G" }.mapNotNull { it.dbm }.maxOrNull()
+        //    GSM reports RSSI and LTE/NR report RSRP, which reads 20-30 dB lower for the same
+        //    coverage, so both sides are compared as RSSI.
+        val best2g = cells.filter { it.generation == "2G" }.mapNotNull { rssiEquivalentDbm(it) }.maxOrNull()
         val bestModern = cells.filter { it.generation == "4G" || it.generation == "5G" }
-            .mapNotNull { it.dbm }.maxOrNull()
+            .mapNotNull { rssiEquivalentDbm(it) }.maxOrNull()
         if (best2g != null && bestModern != null && best2g >= bestModern + DOMINANCE_MARGIN_DB) {
-            factors += "Strongest 2G cell ($best2g dBm) is ${best2g - bestModern} dB louder than the best 4G/5G cell"
+            factors += "Strongest 2G cell ($best2g dBm RSSI) is ${best2g - bestModern} dB louder than the " +
+                "best 4G/5G cell ($bestModern dBm RSSI-equivalent)"
         }
 
         val severity = when {
@@ -309,7 +336,10 @@ internal class OemNetworkScanner(
                 valid(info.cellIdentity.cid)?.toLong(), valid(info.cellIdentity.uarfcn))
             info is CellInfoLte -> ScannedCell("4G", plmn(info.cellIdentity.mccString, info.cellIdentity.mncString),
                 dbm(info.cellSignalStrength.dbm), info.isRegistered,
-                valid(info.cellIdentity.ci)?.toLong(), valid(info.cellIdentity.earfcn))
+                valid(info.cellIdentity.ci)?.toLong(), valid(info.cellIdentity.earfcn),
+                rssiDbm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    dbm(info.cellSignalStrength.rssi)
+                } else null)
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && info is CellInfoNr -> {
                 val id = info.cellIdentity as CellIdentityNr
                 ScannedCell("5G", plmn(id.mccString, id.mncString), dbm(info.cellSignalStrength.dbm),

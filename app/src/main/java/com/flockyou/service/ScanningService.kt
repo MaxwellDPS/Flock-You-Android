@@ -511,6 +511,10 @@ class ScanningService : Service() {
                         broadcastStateToClients()
                     }
                     ScanningServiceIpc.MSG_CLEAR_CELLULAR_HISTORY -> {
+                        // Clear the monitor too (and its stored tower history), otherwise the
+                        // mirrored state refills from it within seconds and after a restart.
+                        cellularMonitor?.clearHistory()
+                        cellularMonitor?.clearAnomalies()
                         clearCellularHistory()
                         broadcastCellularData()
                     }
@@ -978,10 +982,9 @@ class ScanningService : Service() {
         // Start cellular monitoring
         if (config.enableCellular) {
             startCellularMonitoring()
+            // Start Shannon SDM diagnostic monitoring (OEM only, after cellular)
+            startShannonDiagMonitoring()
         }
-
-        // Start Shannon SDM diagnostic monitoring (OEM only, after cellular)
-        startShannonDiagMonitoring()
 
         // Start satellite monitoring
         startSatelliteMonitoring()
@@ -2122,8 +2125,10 @@ class ScanningService : Service() {
         if (wasEnabled == isEnabled || !isScanning.value) return
         if (isEnabled) {
             startCellularMonitoring()
+            startShannonDiagMonitoring()
         } else {
             stopCellularMonitoring()
+            stopShannonDiagMonitoring()
             cellularStatus.value = SubsystemStatus.Idle
             broadcastSubsystemStatus()
         }

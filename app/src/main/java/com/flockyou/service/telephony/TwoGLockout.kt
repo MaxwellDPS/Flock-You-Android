@@ -73,6 +73,7 @@ internal class TwoGLockout(
             host.addTimelineNote("📶 2G lockout ended", "Restored after restart: $outcome")
         } else {
             scheduleRevert(scope, remaining)
+            TwoGLockoutRevertWorker.schedule(context, record.untilMs)
         }
     }
 
@@ -88,7 +89,14 @@ internal class TwoGLockout(
 
         when (val result = apply(context, settings, until)) {
             is ApplyResult.Applied, is ApplyResult.Extended -> {
-                scheduleRevert(scope, minutes * 60_000L)
+                val recordUntil = when (result) {
+                    is ApplyResult.Applied -> result.record.untilMs
+                    is ApplyResult.Extended -> result.record.untilMs
+                    else -> until
+                }
+                scheduleRevert(scope, (recordUntil - System.currentTimeMillis()).coerceAtLeast(0L))
+                // Backstop that survives scanning stopping, process death and reboot
+                TwoGLockoutRevertWorker.schedule(context, recordUntil)
                 val untilText = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(until))
                 val verb = if (result is ApplyResult.Applied) "disabled" else "kept disabled"
                 host.addTimelineNote(
@@ -101,8 +109,9 @@ internal class TwoGLockout(
         }
     }
 
-    /** Cancels the in-process timer only. An active lockout stays recorded and is reverted
-     *  by [recover] on the next start, or from the settings screen. */
+    /** Cancels the in-process timer only. An active lockout stays recorded and is still
+     *  reverted on schedule by [TwoGLockoutRevertWorker], by [recover] on the next start, or
+     *  from the settings screen / [revertNow]. */
     fun stop() {
         revertJob?.cancel()
         revertJob = null
@@ -116,7 +125,7 @@ internal class TwoGLockout(
             withContext(NonCancellable) {
                 val outcome = revert(context, settings)
                 host.addTimelineNote("📶 2G lockout ended", outcome)
-                cancelNotification()
+                cancelLockoutNotification(context)
             }
         }
     }
@@ -166,14 +175,6 @@ internal class TwoGLockout(
         }
     }
 
-    private fun cancelNotification() {
-        try {
-            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID)
-        } catch (t: Throwable) {
-            Log.d(TAG, "Could not cancel lockout notification: ${t.message}")
-        }
-    }
-
     sealed class ApplyResult {
         data class Applied(val record: TwoGLockoutRecord) : ApplyResult()
         data class Extended(val record: TwoGLockoutRecord) : ApplyResult()
@@ -195,6 +196,30 @@ internal class TwoGLockout(
 
         /** Serialises apply/revert inside one process; cross-process safety comes from the record + policy checks. */
         private val mutex = Mutex()
+
+        fun cancelLockoutNotification(context: Context) {
+            try {
+                (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID)
+            } catch (t: Throwable) {
+                Log.d(TAG, "Could not cancel lockout notification: ${t.message}")
+            }
+        }
+
+        /**
+         * End any active 2G lockout immediately (e.g. from the wipe path) and drop its
+         * scheduled backstop. Safe from any process and when no lockout is active.
+         */
+        suspend fun revertNow(context: Context): String {
+            val settings = OemCellularSettingsRepository(context.applicationContext)
+            val outcome = revert(context.applicationContext, settings)
+            val stillActive = try { settings.readLockoutRecord() != null } catch (t: Throwable) { true }
+            // A failed revert keeps its record; leave the backstop to retry it
+            if (!stillActive) {
+                TwoGLockoutRevertWorker.cancel(context)
+                cancelLockoutNotification(context)
+            }
+            return outcome
+        }
 
         /** True when this build and device can perform a lockout at all. */
         fun isSupported(context: Context): Boolean =

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.telephony.*
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -62,6 +63,12 @@ class CellularMonitor(
 
         // How stale location data can be before we consider movement unknown
         private const val LOCATION_STALENESS_THRESHOLD_MS = 30_000L // 30 seconds
+
+        // Anomaly list bound. The list is Gson-serialised to IPC clients on every emission,
+        // so it must not grow for the lifetime of the service.
+        internal const val MAX_DETECTED_ANOMALIES = 200
+        // Safety valve if the consumer stops marking anomalies handled
+        internal const val ANOMALY_LIST_HARD_LIMIT = 1_000
 
         // ==================== KNOWN IMSI CATCHER SIGNATURES ====================
         // Real-world IMSI catcher device characteristics based on documented deployments
@@ -296,6 +303,16 @@ class CellularMonitor(
     private val maxEventHistory = 200
     
     private val detectedAnomalies = java.util.concurrent.CopyOnWriteArrayList<CellularAnomaly>()
+    private val anomalyListLock = Any()
+    // Anomalies the consumer (ScanningService) has finished evaluating; only these are trimmed
+    private val handledAnomalyIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /**
+     * Monotonic clock for every interval, cooldown and freshness check. Wall-clock time can
+     * be pushed backwards by a fake base station (NITZ), which would mute later detections.
+     * Wall-clock time is still used for the timestamps stored and shown to the user.
+     */
+    internal var elapsedClock: () -> Long = { SystemClock.elapsedRealtime() }
 
     // ---- Privileged telephony features (system / OEM builds). All logic lives in
     // service/telephony/; this class only hosts it. Inert on sideload builds.
@@ -315,8 +332,7 @@ class CellularMonitor(
             }
 
         override fun publishAnomaly(anomaly: CellularAnomaly) {
-            detectedAnomalies.add(anomaly)
-            _anomalies.value = detectedAnomalies.toList()
+            addDetectedAnomaly(anomaly)
             addTimelineEvent(
                 type = CellularEventType.ANOMALY_DETECTED,
                 title = "${anomaly.type.emoji} ${anomaly.type.displayName}",
@@ -345,9 +361,8 @@ class CellularMonitor(
     // Track known/trusted cells with location context
     private val trustedCells = java.util.concurrent.ConcurrentHashMap<String, TrustedCellInfo>()
     
-    // Track movement for context
-    private var lastLocationUpdate: LocationSnapshot? = null
-    private var estimatedMovementSpeed: Double = 0.0 // lat/lon units per minute
+    // Track movement for context: newest location fix, by the fix's own time
+    private val locationFixes = LocationFixTracker(LOCATION_STALENESS_THRESHOLD_MS)
     private var lastAnyAnomalyTime: Long = 0L // Global cooldown for all anomalies
 
     // Downgrade chain tracking for IMSI catcher signature detection
@@ -403,7 +418,8 @@ class CellularMonitor(
         val locations: MutableList<Pair<Double, Double>> = mutableListOf(), // lat/lon pairs
         var operator: String? = null,
         var networkType: String? = null,
-        // When seenCount was last incremented (sightings are counted per visit, not per callback)
+        // When seenCount was last incremented (sightings are counted per visit, not per
+        // callback). elapsedRealtime, in memory only - not persisted.
         var lastCountedAt: Long = 0L
     )
 
@@ -703,7 +719,7 @@ class CellularMonitor(
                     getOrCreateTrustedCellInfo(cellId.toString()).apply {
                         seenCount++
                         lastSeen = System.currentTimeMillis()
-                        lastCountedAt = lastSeen
+                        lastCountedAt = elapsedClock()
                         snapshot.latitude?.let { lat ->
                             snapshot.longitude?.let { lon ->
                                 locations.add(lat to lon)
@@ -763,21 +779,15 @@ class CellularMonitor(
         Log.d(TAG, "Updated anomaly cooldown: min=${minAnomalyIntervalMs}ms, global=${globalAnomalyCooldownMs}ms")
     }
 
-    fun updateLocation(latitude: Double, longitude: Double) {
-        val now = System.currentTimeMillis()
-
-        // Calculate movement speed
-        lastLocationUpdate?.let { last ->
-            val timeDiff = (now - last.timestamp) / 60_000.0 // minutes
-            if (timeDiff > 0.1) { // At least 6 seconds
-                val latDiff = kotlin.math.abs(latitude - last.latitude)
-                val lonDiff = kotlin.math.abs(longitude - last.longitude)
-                val distance = kotlin.math.sqrt(latDiff * latDiff + lonDiff * lonDiff)
-                estimatedMovementSpeed = distance / timeDiff
-            }
-        }
-
-        lastLocationUpdate = LocationSnapshot(now, latitude, longitude)
+    /**
+     * Update the current location.
+     *
+     * @param fixElapsedRealtimeMs when the fix was taken, on the elapsedRealtime clock
+     *   (Location.elapsedRealtimeNanos / 1e6). The caller re-pushes its cached fix
+     *   periodically; a re-push of the same fix does not make it fresh again.
+     */
+    fun updateLocation(latitude: Double, longitude: Double, fixElapsedRealtimeMs: Long) {
+        locationFixes.update(latitude, longitude, fixElapsedRealtimeMs)
         currentLatitude = latitude
         currentLongitude = longitude
     }
@@ -786,16 +796,48 @@ class CellularMonitor(
      * Check if we have recent location data to reliably determine movement state.
      * If location data is stale, we cannot confidently say the user is stationary.
      */
-    private fun hasRecentLocationData(): Boolean {
-        val lastUpdate = lastLocationUpdate ?: return false
-        return (System.currentTimeMillis() - lastUpdate.timestamp) < LOCATION_STALENESS_THRESHOLD_MS
+    private fun hasRecentLocationData(): Boolean = locationFixes.isFresh(elapsedClock())
+
+    /**
+     * Append an anomaly and keep the list bounded: the oldest anomalies the consumer has
+     * already handled are dropped first; unhandled ones are kept (see [trimAnomalyList]).
+     */
+    private fun addDetectedAnomaly(anomaly: CellularAnomaly) {
+        synchronized(anomalyListLock) {
+            detectedAnomalies.add(anomaly)
+            if (detectedAnomalies.size > MAX_DETECTED_ANOMALIES) {
+                val kept = trimAnomalyList(
+                    detectedAnomalies, MAX_DETECTED_ANOMALIES, ANOMALY_LIST_HARD_LIMIT
+                ) { it.id in handledAnomalyIds }
+                detectedAnomalies.clear()
+                detectedAnomalies.addAll(kept)
+                handledAnomalyIds.retainAll(kept.map { it.id }.toSet())
+            }
+            _anomalies.value = detectedAnomalies.toList()
+        }
     }
-    
+
+    /**
+     * Called by the consumer once an anomaly has been evaluated for good (reported or
+     * rejected). Only handled anomalies are trimmed from the bounded list.
+     */
+    fun markAnomalyHandled(id: String) {
+        handledAnomalyIds.add(id)
+    }
+
     fun clearAnomalies() {
-        detectedAnomalies.clear()
-        _anomalies.value = emptyList()
+        synchronized(anomalyListLock) {
+            detectedAnomalies.clear()
+            handledAnomalyIds.clear()
+            _anomalies.value = emptyList()
+        }
     }
-    
+
+    /**
+     * Clear the user-visible cell tower history and timeline, in memory and in the database
+     * (otherwise it reloads at the next start). Trusted cells are kept - they are the learned
+     * baseline the detection relies on, and are wiped only through [clearPersistedData].
+     */
     fun clearHistory() {
         synchronized(cellHistoryLock) {
             cellHistory.clear()
@@ -806,7 +848,14 @@ class CellularMonitor(
         _cellularEvents.value = emptyList()
         downgradeHistory.clear()
         lastOperator = null
-        // Don't clear trusted cells - keep learning
+        persistenceScope.launch {
+            try {
+                cellularDao.deleteAllSeenCellTowers()
+                cellularDao.deleteAllCellularEvents()
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to clear persisted cell tower history", e)
+            }
+        }
     }
     
     fun destroy() {
@@ -830,8 +879,7 @@ class CellularMonitor(
         // separately through clearPersistedData() (ephemeral mode, nuke).
 
         // Clear anomaly data
-        detectedAnomalies.clear()
-        _anomalies.value = emptyList()
+        clearAnomalies()
 
         // Clear cell history
         synchronized(cellHistoryLock) {
@@ -851,10 +899,9 @@ class CellularMonitor(
         _seenCellTowers.value = emptyList()
 
         // Clear location tracking
-        lastLocationUpdate = null
+        locationFixes.clear()
         currentLatitude = null
         currentLongitude = null
-        estimatedMovementSpeed = 0.0
 
         // Clear downgrade tracking
         downgradeHistory.clear()
@@ -974,10 +1021,11 @@ class CellularMonitor(
             // fires on plain signal updates, which would otherwise make a brand-new
             // (possibly rogue) cell "trusted" within seconds.
             val nowMs = System.currentTimeMillis()
+            val elapsedNow = elapsedClock()
             val arrivedOnCell = previous == null || previous.cellId != cellId
-            if (arrivedOnCell || nowMs - trusted.lastCountedAt >= TRUSTED_CELL_RECOUNT_INTERVAL_MS) {
+            if (arrivedOnCell || elapsedNow - trusted.lastCountedAt >= TRUSTED_CELL_RECOUNT_INTERVAL_MS) {
                 trusted.seenCount++
-                trusted.lastCountedAt = nowMs
+                trusted.lastCountedAt = elapsedNow
             }
             trusted.lastSeen = nowMs
             trusted.operator = telephonyManager.networkOperatorName
@@ -1009,8 +1057,8 @@ class CellularMonitor(
         // also tracks state (downgrade chain, operator), and because a suspicious network or
         // an encryption downgrade is a one-shot transition: if it is skipped here it is
         // never seen again (the next snapshot is 2G -> 2G).
-        val now = System.currentTimeMillis()
-        val inGlobalCooldown = now - lastAnyAnomalyTime < globalAnomalyCooldownMs
+        val now = elapsedClock()
+        val inGlobalCooldown = lastAnyAnomalyTime != 0L && now - lastAnyAnomalyTime < globalAnomalyCooldownMs
 
         // Build comprehensive analysis using enrichment functions
         val analysis = buildCellularAnalysis(current, previous)
@@ -1021,9 +1069,12 @@ class CellularMonitor(
         val mccMnc = "${current.mcc}-${current.mnc}"
         val timeSinceLastSnapshot = current.timestamp - previous.timestamp
 
-        // Use enriched movement analysis instead of simple threshold
-        val isStationary = analysis.movementType == MovementType.STATIONARY ||
-            analysis.movementType == MovementType.WALKING
+        // Use enriched movement analysis instead of simple threshold. Only a fresh location
+        // fix can show the user is stationary: without one both snapshots carry the same
+        // stale position, and a user driving with GPS lost would read as stationary.
+        val movementKnown = analysis.movementKnown
+        val isStationary = movementKnown && (analysis.movementType == MovementType.STATIONARY ||
+            analysis.movementType == MovementType.WALKING)
         val currentCellTrusted = analysis.cellTrustScore >= 60
 
         // 1. CRITICAL: Suspicious MCC/MNC - always flag
@@ -1215,7 +1266,8 @@ class CellularMonitor(
 
         // 4. Check for rapid cell switching
         val recentChanges = countRecentCellChanges(60_000)
-        val switchThreshold = if (isStationary) RAPID_SWITCH_COUNT_WALKING else RAPID_SWITCH_COUNT_DRIVING
+        // Unknown movement keeps the stricter (stationary) switching threshold
+        val switchThreshold = if (isStationary || !movementKnown) RAPID_SWITCH_COUNT_WALKING else RAPID_SWITCH_COUNT_DRIVING
 
         val rapidSwitching = recentChanges > switchThreshold
         if (rapidSwitching) {
@@ -1382,7 +1434,7 @@ class CellularMonitor(
         previous: CellSnapshot,
         analysis: CellularAnomalyAnalysis? = null
     ) {
-        val now = System.currentTimeMillis()
+        val now = elapsedClock()
 
         // Rate limit same anomaly type - thread-safe access.
         // An encryption downgrade is a one-shot transition, so it only gets a short limit:
@@ -1392,8 +1444,8 @@ class CellularMonitor(
         } else {
             minAnomalyIntervalMs
         }
-        val lastTime = synchronized(anomalyTimesLock) { lastAnomalyTimes[type] ?: 0 }
-        if (now - lastTime < typeInterval) {
+        val lastTime = synchronized(anomalyTimesLock) { lastAnomalyTimes[type] }
+        if (lastTime != null && now - lastTime < typeInterval) {
             return
         }
         synchronized(anomalyTimesLock) {
@@ -1439,8 +1491,7 @@ class CellularMonitor(
             analysis = analysis  // Include full heuristics analysis for LLM
         )
 
-        detectedAnomalies.add(anomaly)
-        _anomalies.value = detectedAnomalies.toList()
+        addDetectedAnomaly(anomaly)
         // Let the privileged features react (network scan, optional 2G lockout)
         oemTelephonyMonitor.onHeuristicAnomaly(anomaly)
 
@@ -1612,7 +1663,7 @@ class CellularMonitor(
     }
 
     private fun countRecentCellChanges(withinMs: Long): Int {
-        val cutoff = System.currentTimeMillis() - withinMs
+        val cutoff = elapsedClock() - withinMs
         // Take a thread-safe snapshot of cell history
         val historySnapshot = synchronized(cellHistoryLock) { cellHistory.toList() }
         val recentSnapshots = historySnapshot.filter { it.timestamp > cutoff }
@@ -1742,7 +1793,7 @@ class CellularMonitor(
         }
 
         return CellSnapshot(
-            timestamp = System.currentTimeMillis(),
+            timestamp = elapsedClock(), // interval math only (speed, switching rate); never displayed
             cellId = cellId,
             lac = lac,
             tac = tac,
@@ -1928,7 +1979,7 @@ class CellularMonitor(
      * Track a stationary cell change event for pattern analysis.
      */
     private fun trackStationaryCellChange(fromCellId: Long?, toCellId: Long?) {
-        val now = System.currentTimeMillis()
+        val now = elapsedClock()
 
         // Check if this is a return to a previous cell
         val isReturn = stationaryCellChanges.isNotEmpty() &&
@@ -1961,7 +2012,7 @@ class CellularMonitor(
      * - Sustained change to unknown cell = most suspicious
      */
     private fun analyzeStationaryCellPattern(fromCellId: Long?, toCellId: Long?): StationaryCellPatternResult {
-        val now = System.currentTimeMillis()
+        val now = elapsedClock()
         val cutoff = now - stationaryChangeWindowMs
         val recentChanges = stationaryCellChanges.filter { it.timestamp > cutoff }
 
@@ -2187,7 +2238,7 @@ class CellularMonitor(
      */
     private fun trackDowngradeChain(networkType: Int) {
         val genName = getNetworkGenerationName(networkType)
-        val now = System.currentTimeMillis()
+        val now = elapsedClock()
 
         // Remove old entries (older than 5 minutes)
         val cutoff = now - 300_000

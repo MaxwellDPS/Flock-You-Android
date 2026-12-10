@@ -141,7 +141,15 @@ class ShannonDiagMonitor(
                     // Cancelled while blocked in read(): do not feed the shared parser
                     if (!isActive) break
 
-                    if (bytesRead <= 0) {
+                    if (bytesRead < 0) {
+                        // End of stream: the node will not deliver more data on this
+                        // descriptor. Polling it forever left the status ACTIVE while nothing
+                        // was monitored; go through the reconnect path instead.
+                        Log.e(TAG, "Read returned end of stream")
+                        handleReadError()
+                        break
+                    }
+                    if (bytesRead == 0) {
                         delay(10) // Avoid busy-wait on empty reads
                         continue
                     }
