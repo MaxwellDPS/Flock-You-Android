@@ -5,9 +5,10 @@ import android.util.Log
 import com.flockyou.shannon.sdm.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
-import java.io.FileInputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.util.UUID
+import kotlin.concurrent.thread
 
 /**
  * Monitors the Samsung Shannon modem diagnostic interface (/dev/umts_dm0)
@@ -19,11 +20,15 @@ import java.util.UUID
  * - Exposes StateFlows for status, anomalies, and statistics
  *
  * The monitor runs a read loop on Dispatchers.IO that:
- * 1. Opens /dev/umts_dm0 as a FileInputStream
- * 2. Reads raw bytes into a buffer
- * 3. Feeds them to SdmFrameParser for frame reassembly
- * 4. Passes NAS frames to NasMessageParser for event extraction
+ * 1. Opens /dev/umts_dm0 read-write
+ * 2. Starts an SDM session limited to NAS / layer-3 signalling ([SdmCommands]); the modem
+ *    sends nothing until a client does this
+ * 3. Feeds the bytes it reads to SdmFrameParser for frame reassembly
+ * 4. Passes signalling frames to NasMessageParser for event extraction
  * 5. Converts security-relevant events into ShannonAnomaly objects
+ *
+ * If the node can only be opened read-only the monitor still listens, but it then depends
+ * on another client having started a session.
  *
  * Reconnection with exponential backoff (5s * attempt, max 5 attempts)
  * handles transient device node errors.
@@ -39,6 +44,7 @@ class ShannonDiagMonitor(
         private const val MAX_RECONNECT_ATTEMPTS = 5
         private const val BASE_RECONNECT_DELAY_MS = 5000L
         private const val MAX_ANOMALIES_RETAINED = 200
+        private const val STATS_LOG_INTERVAL_MS = 15 * 60 * 1000L
     }
 
     // ==================== Public State ====================
@@ -68,7 +74,15 @@ class ShannonDiagMonitor(
 
     // Open diagnostic stream, kept so stopMonitoring() can close it and unblock read()
     @Volatile
-    private var activeStream: FileInputStream? = null
+    private var activeStream: RandomAccessFile? = null
+
+    // True when the open stream accepted the session start commands
+    @Volatile
+    private var sessionStarted = false
+
+    private var eventsParsed = 0L
+    private var lastStatsLogMs = 0L
+    private var loggedFirstFrame = false
 
     // ==================== Lifecycle ====================
 
@@ -90,17 +104,31 @@ class ShannonDiagMonitor(
         _status.value = ShannonDiagStatus.STARTING
         reconnectAttempts = 0
         frameParser.reset()
+        nasParser.reset()
         startReadLoop()
     }
 
     fun stopMonitoring() {
         readJob?.cancel()
         readJob = null
-        // FileInputStream.read() blocks and ignores coroutine cancellation. Closing the stream
-        // makes the blocked read throw, so the IO thread and file descriptor are released now
-        // instead of whenever the modem next sends a byte.
-        try { activeStream?.close() } catch (_: Exception) {}
+        val stream = activeStream
         activeStream = null
+        if (stream != null) {
+            // Off the caller's thread (a write to the node can block) and not on [scope],
+            // which destroy() cancels straight after this call.
+            thread(name = "shannon-diag-stop") {
+                if (sessionStarted) {
+                    try {
+                        for (packet in SdmCommands.stopSequence()) stream.write(packet)
+                    } catch (_: Exception) {}
+                    sessionStarted = false
+                }
+                // read() blocks and ignores coroutine cancellation. Closing the stream makes
+                // the blocked read throw, so the IO thread and file descriptor are released
+                // now instead of whenever the modem next sends a byte.
+                try { stream.close() } catch (_: Exception) {}
+            }
+        }
         _status.value = ShannonDiagStatus.IDLE
         Log.d(TAG, "Shannon diagnostic monitoring stopped")
     }
@@ -116,10 +144,11 @@ class ShannonDiagMonitor(
     private fun startReadLoop() {
         readJob?.cancel()
         readJob = scope.launch {
-            var stream: FileInputStream? = null
+            var stream: RandomAccessFile? = null
             try {
-                stream = FileInputStream(DIAG_DEVICE_PATH)
+                stream = openDevice()
                 activeStream = stream
+                if (!isActive) return@launch
                 _status.value = ShannonDiagStatus.ACTIVE
                 // reconnectAttempts is reset only after data has actually been read (below).
                 // Resetting it on open let an "open succeeds, read fails" device retry forever
@@ -159,19 +188,19 @@ class ShannonDiagMonitor(
                     // Parse frames from raw bytes
                     val frames = frameParser.feed(buffer, 0, bytesRead)
 
-                    // Update statistics
-                    updateStatistics()
-
-                    // Process NAS frames for security events
+                    // Process signalling frames for security events
                     for (frame in frames) {
-                        if (frame.isNasFrame || frame.isRrcFrame) {
+                        if (frame.isSignalingFrame) {
                             val event = nasParser.parse(frame)
                             if (event != null) {
+                                eventsParsed++
                                 _events.tryEmit(event)
                                 processEvent(event)
                             }
                         }
                     }
+
+                    updateStatistics()
                 }
             } catch (e: SecurityException) {
                 Log.e(TAG, "SELinux denied access to $DIAG_DEVICE_PATH: ${e.message}")
@@ -187,10 +216,36 @@ class ShannonDiagMonitor(
                 _status.value = ShannonDiagStatus.ERROR
                 errorCallback?.invoke("Shannon Diagnostics", "Error: ${e.message}")
             } finally {
-                try { stream?.close() } catch (_: Exception) {}
-                if (activeStream === stream) activeStream = null
+                // If stopMonitoring() took the stream it sends the stop commands and closes it.
+                if (activeStream === stream) {
+                    activeStream = null
+                    try { stream?.close() } catch (_: Exception) {}
+                }
             }
         }
+    }
+
+    /**
+     * Open the diagnostic node and start the SDM session. Falls back to a read-only open
+     * when the node cannot be opened for writing.
+     */
+    private fun openDevice(): RandomAccessFile {
+        sessionStarted = false
+        val stream = try {
+            RandomAccessFile(DIAG_DEVICE_PATH, "rw")
+        } catch (e: IOException) {
+            Log.w(TAG, "Cannot open $DIAG_DEVICE_PATH for writing (${e.message}); listening " +
+                    "read-only, the modem only logs if another client started a session")
+            return RandomAccessFile(DIAG_DEVICE_PATH, "r")
+        }
+        try {
+            for (packet in SdmCommands.startSequence()) stream.write(packet)
+            sessionStarted = true
+            Log.w(TAG, "SDM session started (NAS signalling items only)")
+        } catch (e: IOException) {
+            Log.w(TAG, "Could not send SDM start commands: ${e.message}")
+        }
+        return stream
     }
 
     private suspend fun handleReadError() {
@@ -207,6 +262,7 @@ class ShannonDiagMonitor(
         Log.w(TAG, "Reconnecting in ${delayMs}ms (attempt $reconnectAttempts/$MAX_RECONNECT_ATTEMPTS)")
         delay(delayMs)
         frameParser.reset()
+        nasParser.reset()
         startReadLoop()
     }
 
@@ -315,13 +371,37 @@ class ShannonDiagMonitor(
     }
 
     private fun updateStatistics() {
-        _statistics.value = ShannonDiagStatistics(
+        val seen = nasParser.pdusSeen
+        val stats = ShannonDiagStatistics(
             framesDecoded = frameParser.framesDecoded,
             bytesProcessed = frameParser.bytesProcessed,
             framesCorrupt = frameParser.framesCorrupt,
             anomalyCount = _anomalies.value.size,
-            isActive = _status.value == ShannonDiagStatus.ACTIVE
+            isActive = _status.value == ShannonDiagStatus.ACTIVE,
+            sessionStarted = sessionStarted,
+            lteNasPdus = seen[NasPduLocator.Layout.EPS_MM] ?: 0L,
+            nrNasPdus = seen[NasPduLocator.Layout.FIVEG_MM] ?: 0L,
+            gsmUmtsPdus = (seen[NasPduLocator.Layout.GSM_MM] ?: 0L) + (seen[NasPduLocator.Layout.GSM_RR] ?: 0L),
+            eventsParsed = eventsParsed
         )
+        _statistics.value = stats
+        logStatistics(stats)
+    }
+
+    /**
+     * Counters only, at warning level so they survive release log stripping: the one way to
+     * tell from a device log whether the modem is delivering frames this parser understands.
+     */
+    private fun logStatistics(stats: ShannonDiagStatistics) {
+        val now = System.currentTimeMillis()
+        val first = !loggedFirstFrame && stats.framesDecoded > 0
+        if (!first && now - lastStatsLogMs < STATS_LOG_INTERVAL_MS) return
+        if (stats.framesDecoded == 0L && stats.framesCorrupt == 0L) return
+        loggedFirstFrame = loggedFirstFrame || first
+        lastStatsLogMs = now
+        Log.w(TAG, "SDM stats: bytes=${stats.bytesProcessed} frames=${stats.framesDecoded} " +
+                "rejected=${stats.framesCorrupt} lteNas=${stats.lteNasPdus} nrNas=${stats.nrNasPdus} " +
+                "gsmUmts=${stats.gsmUmtsPdus} events=${stats.eventsParsed} anomalies=${stats.anomalyCount}")
     }
 }
 
@@ -366,5 +446,13 @@ data class ShannonDiagStatistics(
     val bytesProcessed: Long = 0L,
     val framesCorrupt: Long = 0L,
     val anomalyCount: Int = 0,
-    val isActive: Boolean = false
+    val isActive: Boolean = false,
+    /** True when this app started the SDM session itself (node opened read-write) */
+    val sessionStarted: Boolean = false,
+    /** Signalling PDUs unwrapped from SDM records, by protocol family */
+    val lteNasPdus: Long = 0L,
+    val nrNasPdus: Long = 0L,
+    val gsmUmtsPdus: Long = 0L,
+    /** PDUs decoded into a security-relevant event (most are not anomalies) */
+    val eventsParsed: Long = 0L
 )

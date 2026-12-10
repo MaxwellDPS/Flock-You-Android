@@ -1,271 +1,303 @@
 package com.flockyou.shannon.sdm
 
-import org.junit.Assert.*
-import org.junit.Before
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
+/**
+ * SDM framing, record unwrapping and session commands, checked against the packet builder
+ * and the test vectors of SCAT (https://github.com/fgsect/scat): sdmcmd.py
+ * `generate_sdm_packet`, tests/test_sdmcommonparser.py.
+ */
 class SdmFrameParserTest {
 
-    private lateinit var parser: SdmFrameParser
+    private val parser = SdmFrameParser()
 
-    @Before
-    fun setup() {
-        parser = SdmFrameParser()
+    private fun hex(s: String) = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+
+    private fun packet(group: Int, command: Int, payload: ByteArray) =
+        SdmCommands.packet(group, command, payload)
+
+    private fun lteNas(direction: Int, pdu: ByteArray): ByteArray {
+        val header = byteArrayOf(direction.toByte(), pdu.size.toByte(), (pdu.size ushr 8).toByte(), 0)
+        return packet(SdmFrameParser.GROUP_LTE, SdmFrameParser.LTE_NAS_EMM_MESSAGE, header + pdu)
     }
 
-    // ==================== Byte Unstuffing ====================
+    // ==================== Framing ====================
 
     @Test
-    fun `unstuff passes through normal bytes`() {
-        val data = byteArrayOf(0x01, 0x02, 0x03, 0x04)
-        val result = parser.unstuff(data, data.size)
-        assertNotNull(result)
-        assertArrayEquals(data, result)
-    }
-
-    @Test
-    fun `unstuff converts 7D 5E to 7E (end marker)`() {
-        val data = byteArrayOf(0x01, 0x7D, 0x5E, 0x02)
-        val result = parser.unstuff(data, data.size)
-        assertNotNull(result)
-        assertArrayEquals(byteArrayOf(0x01, 0x7E, 0x02), result)
+    fun `packet layout matches SCAT generate_sdm_packet`() {
+        // generate_sdm_packet(0xa0, 0x00, 0x00, b'AAAA'): pkt_len = 2+3+4+4+2 = 15, header
+        // struct '<HBHHBBBL' = (18, 0, 15, 0, 0xa0, 0, 0, 0)
+        val expected = hex("7f" + "1200" + "00" + "0f00" + "0000" + "a0" + "00" + "00" + "00000000" + "41414141" + "7e")
+        assertArrayEquals(expected, packet(0x00, 0x00, hex("41414141")))
     }
 
     @Test
-    fun `unstuff converts 7D 5D to 7D (escape byte)`() {
-        val data = byteArrayOf(0x01, 0x7D, 0x5D, 0x02)
-        val result = parser.unstuff(data, data.size)
-        assertNotNull(result)
-        assertArrayEquals(byteArrayOf(0x01, 0x7D, 0x02), result)
-    }
-
-    @Test
-    fun `unstuff converts 7D 5F to 7F (start marker)`() {
-        val data = byteArrayOf(0x01, 0x7D, 0x5F, 0x02)
-        val result = parser.unstuff(data, data.size)
-        assertNotNull(result)
-        assertArrayEquals(byteArrayOf(0x01, 0x7F, 0x02), result)
-    }
-
-    @Test
-    fun `unstuff returns null for truncated escape`() {
-        val data = byteArrayOf(0x01, 0x7D)
-        val result = parser.unstuff(data, data.size)
-        assertNull(result)
-    }
-
-    @Test
-    fun `unstuff returns null for invalid escape sequence`() {
-        val data = byteArrayOf(0x01, 0x7D, 0x00, 0x02)
-        val result = parser.unstuff(data, data.size)
-        assertNull(result)
-    }
-
-    @Test
-    fun `unstuff handles multiple escapes`() {
-        val data = byteArrayOf(0x7D, 0x5E, 0x7D, 0x5D, 0x7D, 0x5F)
-        val result = parser.unstuff(data, data.size)
-        assertNotNull(result)
-        assertArrayEquals(byteArrayOf(0x7E, 0x7D, 0x7F), result)
-    }
-
-    // ==================== Frame Parsing ====================
-
-    @Test
-    fun `feed parses complete frame`() {
-        val frame = buildSdmFrame(
-            type = SdmFrameParser.TYPE_LTE_NAS_EMM,
-            subtype = 0x00,
-            direction = SdmFrameParser.DIRECTION_DL,
-            timestamp = 12345L,
-            payload = byteArrayOf(0x55, 0x01) // Identity Request, IMSI type
-        )
-
-        val frames = parser.feed(frame)
+    fun `single frame is decoded`() {
+        val frames = parser.feed(packet(SdmFrameParser.GROUP_LTE, 0x5A, hex("0003000007555501")))
         assertEquals(1, frames.size)
-        assertEquals(SdmFrameParser.TYPE_LTE_NAS_EMM, frames[0].type)
-        assertEquals(SdmFrameParser.DIRECTION_DL, frames[0].direction)
-        assertEquals(12345L, frames[0].timestamp)
-        assertTrue(frames[0].isDownlink)
-        assertTrue(frames[0].isNasFrame)
-    }
-
-    @Test
-    fun `feed handles multiple frames in one buffer`() {
-        val frame1 = buildSdmFrame(
-            type = SdmFrameParser.TYPE_LTE_NAS_EMM,
-            subtype = 0x00,
-            direction = SdmFrameParser.DIRECTION_DL,
-            timestamp = 100L,
-            payload = byteArrayOf(0x55, 0x01)
-        )
-        val frame2 = buildSdmFrame(
-            type = SdmFrameParser.TYPE_NR_NAS,
-            subtype = 0x00,
-            direction = SdmFrameParser.DIRECTION_DL,
-            timestamp = 200L,
-            payload = byteArrayOf(0x5C, 0x01)
-        )
-
-        val combined = frame1 + frame2
-        val frames = parser.feed(combined)
-        assertEquals(2, frames.size)
-        assertEquals(SdmFrameParser.TYPE_LTE_NAS_EMM, frames[0].type)
-        assertEquals(SdmFrameParser.TYPE_NR_NAS, frames[1].type)
-    }
-
-    @Test
-    fun `feed handles partial frames across calls`() {
-        val full = buildSdmFrame(
-            type = SdmFrameParser.TYPE_LTE_NAS_EMM,
-            subtype = 0x00,
-            direction = SdmFrameParser.DIRECTION_DL,
-            timestamp = 100L,
-            payload = byteArrayOf(0x55, 0x01)
-        )
-
-        // Split in the middle
-        val half = full.size / 2
-        val part1 = full.copyOfRange(0, half)
-        val part2 = full.copyOfRange(half, full.size)
-
-        val frames1 = parser.feed(part1)
-        assertEquals(0, frames1.size) // No complete frame yet
-
-        val frames2 = parser.feed(part2)
-        assertEquals(1, frames2.size) // Now we have the complete frame
-    }
-
-    @Test
-    fun `feed ignores bytes outside frames`() {
-        val garbage = byteArrayOf(0x01, 0x02, 0x03) // No start marker
-        val frames = parser.feed(garbage)
-        assertEquals(0, frames.size)
-    }
-
-    @Test
-    fun `feed recovers from corrupt frame on new start marker`() {
-        // Start a frame but then start a new one before ending the first
-        val corruptStart = byteArrayOf(0x7F, 0x01, 0x02) // Start without end
-        val validFrame = buildSdmFrame(
-            type = SdmFrameParser.TYPE_LTE_NAS_EMM,
-            subtype = 0x00,
-            direction = SdmFrameParser.DIRECTION_DL,
-            timestamp = 100L,
-            payload = byteArrayOf(0x55, 0x01)
-        )
-
-        val combined = corruptStart + validFrame
-        val frames = parser.feed(combined)
-        assertEquals(1, frames.size) // Should recover and parse the valid frame
-        assertTrue(parser.framesCorrupt >= 1) // Should have counted the corrupt frame
-    }
-
-    @Test
-    fun `feed tracks statistics`() {
-        val frame = buildSdmFrame(
-            type = SdmFrameParser.TYPE_LTE_NAS_EMM,
-            subtype = 0x00,
-            direction = SdmFrameParser.DIRECTION_DL,
-            timestamp = 100L,
-            payload = byteArrayOf(0x55, 0x01)
-        )
-
-        parser.feed(frame)
+        assertEquals(SdmFrameParser.GROUP_LTE, frames[0].group)
+        assertEquals(0x5A, frames[0].command)
+        assertEquals(0, frames[0].radioId)
+        assertArrayEquals(hex("0003000007555501"), frames[0].payload)
         assertEquals(1L, parser.framesDecoded)
-        assertTrue(parser.bytesProcessed > 0)
+        assertEquals(0L, parser.framesCorrupt)
     }
 
     @Test
-    fun `reset clears parser state`() {
-        // Feed a partial frame
-        val partial = byteArrayOf(0x7F, 0x01, 0x02, 0x03)
-        parser.feed(partial)
+    fun `payload containing marker bytes is not split`() {
+        val payload = hex("7f7e7d5e7f7e")
+        val frames = parser.feed(packet(SdmFrameParser.GROUP_COMMON, 0x00, payload))
+        assertEquals(1, frames.size)
+        assertArrayEquals(payload, frames[0].payload)
+    }
 
+    @Test
+    fun `frame with empty payload is decoded`() {
+        val frames = parser.feed(packet(SdmFrameParser.GROUP_CONTROL, 0x01, ByteArray(0)))
+        assertEquals(1, frames.size)
+        assertEquals(0, frames[0].payload.size)
+    }
+
+    @Test
+    fun `back to back frames are all decoded`() {
+        val a = packet(SdmFrameParser.GROUP_LTE, 0x5A, hex("01"))
+        val b = packet(SdmFrameParser.GROUP_COMMON, 0x09, hex("0203"))
+        val frames = parser.feed(a + b + a)
+        assertEquals(listOf(0x5A, 0x09, 0x5A), frames.map { it.command })
+    }
+
+    @Test
+    fun `frame split across reads is reassembled`() {
+        val full = packet(SdmFrameParser.GROUP_LTE, 0x5A, hex("000300000755017f7e"))
+        for (cut in 1 until full.size) {
+            val p = SdmFrameParser()
+            val first = p.feed(full, 0, cut)
+            val second = p.feed(full, cut, full.size - cut)
+            assertEquals("cut at $cut", 1, first.size + second.size)
+        }
+    }
+
+    @Test
+    fun `byte by byte feed decodes the frame`() {
+        val full = packet(SdmFrameParser.GROUP_LTE, 0x5A, hex("0102030405"))
+        val frames = full.flatMap { parser.feed(byteArrayOf(it)) }
+        assertEquals(1, frames.size)
+    }
+
+    @Test
+    fun `garbage before a frame is skipped`() {
+        val frames = parser.feed(hex("00ff7f0102037e7f") + packet(SdmFrameParser.GROUP_LTE, 0x5A, hex("aa")))
+        assertEquals(1, frames.size)
+        assertArrayEquals(hex("aa"), frames[0].payload)
+        assertTrue(parser.framesCorrupt >= 1)
+    }
+
+    @Test
+    fun `frame with wrong end marker is dropped and parsing resumes`() {
+        val bad = packet(SdmFrameParser.GROUP_LTE, 0x5A, hex("aabb"))
+        bad[bad.size - 1] = 0x00
+        val frames = parser.feed(bad + packet(SdmFrameParser.GROUP_LTE, 0x5A, hex("cc")))
+        assertEquals(1, frames.size)
+        assertArrayEquals(hex("cc"), frames[0].payload)
+    }
+
+    @Test
+    fun `frame with mismatched lengths is dropped`() {
+        val bad = packet(SdmFrameParser.GROUP_LTE, 0x5A, hex("aabb"))
+        bad[4] = (bad[4] + 1).toByte() // length2
+        assertTrue(parser.feed(bad).isEmpty())
+    }
+
+    @Test
+    fun `frame with unexpected IPC type is not delivered`() {
+        val bad = packet(SdmFrameParser.GROUP_LTE, 0x5A, hex("aabb"))
+        bad[8] = 0x55
+        assertTrue(parser.feed(bad).isEmpty())
+    }
+
+    @Test
+    fun `radio index is taken from the top bits of the group octet`() {
+        // SCAT parse_sdm_header: raw 0 -> 0, 1 -> 0, 2 -> 1
+        val second = packet((2 shl 5) or SdmFrameParser.GROUP_LTE, 0x5A, hex("aa"))
+        val frame = parser.feed(second).single()
+        assertEquals(SdmFrameParser.GROUP_LTE, frame.group)
+        assertEquals(1, frame.radioId)
+        assertTrue(frame.isSignalingFrame)
+    }
+
+    @Test
+    fun `timestamp is read as unsigned 32 bit`() {
+        val p = packet(SdmFrameParser.GROUP_LTE, 0x5A, hex("aa"))
+        p[11] = 0xFF.toByte(); p[12] = 0xFF.toByte(); p[13] = 0xFF.toByte(); p[14] = 0xFF.toByte()
+        assertEquals(0xFFFFFFFFL, parser.feed(p).single().timestamp)
+    }
+
+    @Test
+    fun `reset discards a partial frame`() {
+        val full = packet(SdmFrameParser.GROUP_LTE, 0x5A, hex("aabbcc"))
+        parser.feed(full, 0, 10)
         parser.reset()
-
-        // After reset, a new frame should parse correctly
-        val frame = buildSdmFrame(
-            type = SdmFrameParser.TYPE_LTE_NAS_EMM,
-            subtype = 0x00,
-            direction = SdmFrameParser.DIRECTION_DL,
-            timestamp = 100L,
-            payload = byteArrayOf(0x55, 0x01)
-        )
-        val frames = parser.feed(frame)
-        assertEquals(1, frames.size)
+        assertTrue(parser.feed(full, 10, full.size - 10).isEmpty())
+        assertEquals(1, parser.feed(full).size)
     }
 
     @Test
-    fun `frame isNasFrame returns true for NAS types`() {
-        val nasTypes = listOf(
-            SdmFrameParser.TYPE_LTE_NAS_EMM,
-            SdmFrameParser.TYPE_LTE_NAS_ESM,
-            SdmFrameParser.TYPE_NR_NAS,
-            SdmFrameParser.TYPE_GSM_MM
-        )
+    fun `only signalling records are flagged as signalling`() {
+        fun frame(group: Int, command: Int) = parser.feed(packet(group, command, hex("00"))).single()
+        assertTrue(frame(SdmFrameParser.GROUP_LTE, 0x5A).isSignalingFrame)
+        assertTrue(frame(SdmFrameParser.GROUP_COMMON, 0x03).isSignalingFrame)
+        assertTrue(frame(SdmFrameParser.GROUP_COMMON, 0x06).isSignalingFrame)
+        assertTrue(frame(SdmFrameParser.GROUP_COMMON, 0x09).isSignalingFrame)
+        assertFalse(frame(SdmFrameParser.GROUP_LTE, 0x5F).isSignalingFrame) // ESM
+        assertFalse(frame(SdmFrameParser.GROUP_LTE, 0x52).isSignalingFrame) // RRC OTA
+        assertFalse(frame(SdmFrameParser.GROUP_COMMON, 0x00).isSignalingFrame)
+        assertFalse(frame(SdmFrameParser.GROUP_CONTROL, 0x01).isSignalingFrame)
+    }
 
-        for (type in nasTypes) {
-            val frame = buildAndParse(type)
-            assertTrue("$type should be NAS frame", frame.isNasFrame)
+    // ==================== Record unwrapping ====================
+
+    @Test
+    fun `SCAT 5G NAS vector - uplink Identity response`() {
+        val payload = hex("013a00005c7e005c00350162f220f1ff010a9bcaad7bb82d608ab0038dd8b4b739b313b8971311efc6107487d798a30e774304b22ea59c58014a6a040d27c0")
+        val frame = parser.feed(packet(SdmFrameParser.GROUP_COMMON, 0x09, payload)).single()
+        val msg = SdmSignalingExtractor().extract(frame)!!
+        assertEquals(NasPduLocator.Layout.FIVEG_MM, msg.layout)
+        assertFalse(msg.isDownlink)
+        assertArrayEquals(payload.copyOfRange(5, payload.size), msg.pdu)
+        assertNull(NasMessageParser().parse(frame))
+    }
+
+    @Test
+    fun `SCAT 5G NAS vector - downlink Registration reject`() {
+        val frame = parser.feed(packet(SdmFrameParser.GROUP_COMMON, 0x09, hex("00070000447e00441b16012c"))).single()
+        val msg = SdmSignalingExtractor().extract(frame)!!
+        assertTrue(msg.isDownlink)
+        assertArrayEquals(hex("7e00441b16012c"), msg.pdu)
+
+        val event = NasMessageParser().parse(frame)
+        assertTrue(event is NasSignalingEvent.RegistrationReject)
+        assertEquals(0x1B, (event as NasSignalingEvent.RegistrationReject).causeCode)
+    }
+
+    @Test
+    fun `SCAT common signalling vector - uplink layer 3 message`() {
+        val payload = hex("01ff0225000512015abc10a19d3a136b8240e4b9795537c82010d2fea6dac1e87fff23883f052940131d")
+        val frame = parser.feed(packet(SdmFrameParser.GROUP_COMMON, 0x03, payload)).single()
+        val msg = SdmSignalingExtractor().extract(frame)!!
+        assertEquals(NasPduLocator.Layout.GSM_MM, msg.layout)
+        // SCAT: direction 1 = uplink, 2 = downlink. This record carries direction 2 with an
+        // MM Authentication request (05 12): network to mobile.
+        assertTrue(msg.isDownlink)
+        assertArrayEquals(payload.copyOfRange(5, payload.size), msg.pdu)
+    }
+
+    @Test
+    fun `LTE NAS record with IMSI identity request is decoded end to end`() {
+        val frame = parser.feed(lteNas(direction = 0, pdu = hex("075501"))).single()
+        val event = NasMessageParser().parse(frame)
+        assertTrue(event is NasSignalingEvent.IdentityRequest)
+        assertEquals(IdentityType.IMSI, (event as NasSignalingEvent.IdentityRequest).identityType)
+        assertEquals(AuthType.LTE, event.authType)
+    }
+
+    @Test
+    fun `LTE NAS record sent uplink is ignored`() {
+        val frame = parser.feed(lteNas(direction = 1, pdu = hex("075501"))).single()
+        assertNull(NasMessageParser().parse(frame))
+    }
+
+    @Test
+    fun `LTE NAS record with wrong inner length is rejected`() {
+        val p = hex("00090000075501")
+        val frame = parser.feed(packet(SdmFrameParser.GROUP_LTE, 0x5A, p)).single()
+        assertNull(SdmSignalingExtractor().extract(frame))
+    }
+
+    @Test
+    fun `GSM RR ciphering mode command without ciphering is a null cipher`() {
+        // type 0x20 (GSM RR), subtype, direction 2 (DL), length, then 06 35 <cipher mode setting>
+        val frame = parser.feed(packet(SdmFrameParser.GROUP_COMMON, 0x03, hex("2000020300063500"))).single()
+        val event = NasMessageParser().parse(frame)
+        assertTrue(event is NasSignalingEvent.SecurityModeCommand)
+        assertEquals(CipherAlgorithm.A5_0, (event as NasSignalingEvent.SecurityModeCommand).cipherAlgorithm)
+    }
+
+    @Test
+    fun `SIP and UMTS RRC records are not unwrapped`() {
+        val extractor = SdmSignalingExtractor()
+        for (type in listOf("40", "30", "21")) {
+            val frame = parser.feed(packet(SdmFrameParser.GROUP_COMMON, 0x03, hex(type + "0002030005180100"))).single()
+            assertNull(extractor.extract(frame))
         }
     }
 
     @Test
-    fun `frame isRrcFrame returns true for RRC types`() {
-        val rrcTypes = listOf(
-            SdmFrameParser.TYPE_LTE_RRC,
-            SdmFrameParser.TYPE_NR_RRC,
-            SdmFrameParser.TYPE_GSM_RR
-        )
+    fun `chunked signalling is reassembled in order`() {
+        val extractor = SdmSignalingExtractor()
+        // total_chunks, num_chunk, msgid, type 0x01, subtype, direction 2, length, chunk
+        fun chunk(n: Int, body: String) =
+            parser.feed(packet(SdmFrameParser.GROUP_COMMON, 0x06, hex("02" + "0$n" + "07" + "01" + "ff" + "02" + "0000" + body))).single()
 
-        for (type in rrcTypes) {
-            val frame = buildAndParse(type)
-            assertTrue("$type should be RRC frame", frame.isRrcFrame)
+        assertNull(extractor.extract(chunk(2, "01")))
+        val msg = extractor.extract(chunk(1, "0518"))
+        assertNotNull(msg)
+        assertArrayEquals(hex("051801"), msg!!.pdu)
+        assertTrue(msg.isDownlink)
+
+        val event = NasMessageParser().parse(msg)
+        assertTrue(event is NasSignalingEvent.IdentityRequest)
+        assertEquals(IdentityType.IMSI, (event as NasSignalingEvent.IdentityRequest).identityType)
+    }
+
+    @Test
+    fun `too short records are ignored`() {
+        val extractor = SdmSignalingExtractor()
+        for ((group, command) in listOf(0x02 to 0x5A, 0x01 to 0x03, 0x01 to 0x06, 0x01 to 0x09)) {
+            for (len in 0..5) {
+                val frame = parser.feed(packet(group, command, ByteArray(len))).single()
+                assertNull(extractor.extract(frame))
+            }
         }
     }
 
-    // ==================== Helpers ====================
+    // ==================== Session commands ====================
 
-    /**
-     * Build a raw SDM frame with proper framing (start/end markers, no stuffing needed
-     * since we avoid marker bytes in the payload).
-     */
-    private fun buildSdmFrame(
-        type: Byte,
-        subtype: Byte,
-        direction: Byte,
-        timestamp: Long,
-        payload: ByteArray
-    ): ByteArray {
-        val headerSize = 13 // 2 (length) + 1 (type) + 1 (subtype) + 1 (direction) + 8 (timestamp)
-        val totalLength = headerSize + payload.size
-
-        val header = ByteBuffer.allocate(headerSize).order(ByteOrder.LITTLE_ENDIAN)
-        header.putShort(totalLength.toShort())
-        header.put(type)
-        header.put(subtype)
-        header.put(direction)
-        header.putLong(timestamp)
-
-        val frameContent = header.array() + payload
-
-        // Wrap with start and end markers
-        return byteArrayOf(SdmFrameParser.START_MARKER) + frameContent + byteArrayOf(SdmFrameParser.END_MARKER)
+    @Test
+    fun `start sequence begins with CONTROL_START and the SCAT magic`() {
+        val first = SdmCommands.startSequence().first()
+        assertArrayEquals(hex("7f120000" + "0f00" + "0000" + "a0" + "00" + "00" + "00000000" + "41414141" + "7e"), first)
     }
 
-    private fun buildAndParse(type: Byte): SdmFrame {
-        val frame = buildSdmFrame(
-            type = type,
-            subtype = 0x00,
-            direction = SdmFrameParser.DIRECTION_DL,
-            timestamp = 100L,
-            payload = byteArrayOf(0x01)
-        )
-        val frames = SdmFrameParser().feed(frame)
-        assertEquals(1, frames.size)
-        return frames[0]
+    @Test
+    fun `start sequence parses as valid frames and selects only signalling items`() {
+        val frames = SdmCommands.startSequence().flatMap { parser.feed(it) }
+        assertEquals(SdmCommands.startSequence().size, frames.size)
+        assertTrue(frames.all { it.group == SdmFrameParser.GROUP_CONTROL })
+
+        // COMMON select (0x10): deselect all, then signalling (3), multi signalling (6), NR NAS (9)
+        val common = frames.filter { it.command == 0x10 }.map { it.payload }
+        assertArrayEquals(hex("00"), common[0])
+        assertArrayEquals(hex("03" + "0301" + "0601" + "0901"), common[1])
+
+        // LTE select (0x20): deselect all, then EMM message (0x5A) only
+        val lte = frames.filter { it.command == 0x20 }.map { it.payload }
+        assertArrayEquals(hex("00"), lte[0])
+        assertArrayEquals(hex("01" + "5a01"), lte[1])
+
+        // TCP/IP dump (0x90) is switched off
+        assertArrayEquals(hex("00000000"), frames.single { it.command == 0x90 }.payload)
+    }
+
+    @Test
+    fun `stop sequence sends CONTROL_STOP`() {
+        val frames = SdmCommands.stopSequence().flatMap { parser.feed(it) }
+        assertEquals(0x02, frames.first().command)
+        assertArrayEquals(hex("00000000"), frames.first().payload)
     }
 }

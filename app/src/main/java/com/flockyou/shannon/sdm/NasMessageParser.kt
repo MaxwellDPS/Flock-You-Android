@@ -1,8 +1,9 @@
 package com.flockyou.shannon.sdm
 
 /**
- * Parses SDM frame payloads into NAS/RRC signaling events relevant to
- * IMSI catcher detection.
+ * Parses the layer-3 signalling carried in SDM frames into events relevant to
+ * IMSI catcher detection. [SdmSignalingExtractor] unwraps the SDM record; the PDU inside is
+ * the raw over-the-air message (see [NasPduLocator]).
  *
  * This parser focuses on the specific NAS message types that are definitive
  * indicators of cell site simulators (StingRay, Hailstorm, etc.):
@@ -14,8 +15,9 @@ package com.flockyou.shannon.sdm
  * - Silent SMS (Type 0): Used by law enforcement to ping device location without
  *   user notification. Decoded structurally from LTE EMM Downlink NAS Transport
  *   (CP-DATA -> RP-DATA -> SMS-DELIVER TP-PID); see [checkForSilentSms].
- * - Forced 2G redirect: RRC redirect to GSM bands enables easier interception.
- *   NOT currently detected: see [parseRrc].
+ * - Forced 2G redirect: NOT detected. RRC is ASN.1 UPER (bit-packed), which this parser
+ *   does not decode, and RRC records are not requested from the modem. Downgrades to 2G
+ *   are still detected by CellularMonitor from the serving-cell RAT.
  * - Authentication anomalies: Malformed RAND/AUTN parameters
  *
  * NAS message IDs are from 3GPP TS 24.301 (LTE), TS 24.008 (GSM), and
@@ -35,7 +37,6 @@ class NasMessageParser {
         // GSM MM message IDs (3GPP TS 24.008)
         private const val GSM_IDENTITY_REQUEST: Byte = 0x18
         private const val GSM_AUTH_REQUEST: Byte = 0x12
-        private const val GSM_CM_SERVICE_ACCEPT: Byte = 0x21
         private const val GSM_CIPHERING_MODE_COMMAND: Byte = 0x35
 
         // 5G NR NAS message IDs (3GPP TS 24.501 table 9.7.1).
@@ -63,9 +64,18 @@ class NasMessageParser {
         private val NR_HANDLED = setOf(
             NR_IDENTITY_REQUEST, NR_SECURITY_MODE_COMMAND, NR_AUTH_REQUEST, NR_REGISTRATION_REJECT
         )
-        private val GSM_MM_HANDLED = setOf(GSM_IDENTITY_REQUEST, GSM_CIPHERING_MODE_COMMAND, GSM_AUTH_REQUEST)
+        private val GSM_MM_HANDLED = setOf(GSM_IDENTITY_REQUEST, GSM_AUTH_REQUEST)
         private val GSM_RR_HANDLED = setOf(GSM_CIPHERING_MODE_COMMAND)
     }
+
+    private val extractor = SdmSignalingExtractor()
+
+    /** Signalling PDUs unwrapped from SDM records, per protocol family (diagnostics). */
+    var pdusSeen: Map<NasPduLocator.Layout, Long> = emptyMap()
+        private set
+
+    /** Forget partially reassembled messages. Call when reconnecting to the device. */
+    fun reset() = extractor.reset()
 
     /**
      * Parse an SDM frame into a NAS signaling event, if it contains a
@@ -74,27 +84,30 @@ class NasMessageParser {
      * Returns null for frames that don't contain IMSI catcher indicators.
      */
     fun parse(frame: SdmFrame): NasSignalingEvent? {
-        if (frame.payload.isEmpty()) return null
+        val message = extractor.extract(frame) ?: return null
+        pdusSeen = pdusSeen + (message.layout to (pdusSeen[message.layout] ?: 0L) + 1)
+        return parse(message)
+    }
 
-        return when (frame.type) {
-            SdmFrameParser.TYPE_LTE_NAS_EMM -> parseLteEmm(frame)
-            SdmFrameParser.TYPE_NR_NAS -> parseNrNas(frame)
-            SdmFrameParser.TYPE_GSM_MM -> parseGsmMm(frame)
-            SdmFrameParser.TYPE_GSM_RR -> parseGsmRr(frame)
-            SdmFrameParser.TYPE_LTE_NAS_ESM -> parseLteEsm(frame)
-            SdmFrameParser.TYPE_LTE_RRC, SdmFrameParser.TYPE_NR_RRC -> parseRrc(frame)
-            else -> null
+    /**
+     * Parse one signalling message. Every message type handled here is sent by the network,
+     * so uplink messages are ignored.
+     */
+    fun parse(message: SdmSignalingMessage): NasSignalingEvent? {
+        if (!message.isDownlink) return null
+        return when (message.layout) {
+            NasPduLocator.Layout.EPS_MM -> parseLteEmm(message)
+            NasPduLocator.Layout.FIVEG_MM -> parseNrNas(message)
+            NasPduLocator.Layout.GSM_MM -> parseGsmMm(message)
+            NasPduLocator.Layout.GSM_RR -> parseGsmRr(message)
         }
     }
 
     /**
      * Parse LTE NAS EMM (EPS Mobility Management) messages.
      */
-    private fun parseLteEmm(frame: SdmFrame): NasSignalingEvent? {
-        val payload = frame.payload
-        if (payload.isEmpty()) return null
-
-        val body = NasPduLocator.locate(payload, NasPduLocator.Layout.EPS_MM, LTE_EMM_HANDLED) ?: return null
+    private fun parseLteEmm(frame: SdmSignalingMessage): NasSignalingEvent? {
+        val body = NasPduLocator.locate(frame.pdu, NasPduLocator.Layout.EPS_MM, LTE_EMM_HANDLED) ?: return null
 
         return when (body[0]) {
             LTE_IDENTITY_REQUEST -> parseIdentityRequest(frame, body, AuthType.LTE)
@@ -110,11 +123,8 @@ class NasMessageParser {
     /**
      * Parse 5G NR NAS messages.
      */
-    private fun parseNrNas(frame: SdmFrame): NasSignalingEvent? {
-        val payload = frame.payload
-        if (payload.isEmpty()) return null
-
-        val body = NasPduLocator.locate(payload, NasPduLocator.Layout.FIVEG_MM, NR_HANDLED) ?: return null
+    private fun parseNrNas(frame: SdmSignalingMessage): NasSignalingEvent? {
+        val body = NasPduLocator.locate(frame.pdu, NasPduLocator.Layout.FIVEG_MM, NR_HANDLED) ?: return null
 
         return when (body[0]) {
             NR_IDENTITY_REQUEST -> parseIdentityRequest(frame, body, AuthType.NR_5G)
@@ -126,17 +136,13 @@ class NasMessageParser {
     }
 
     /**
-     * Parse GSM MM (Mobility Management) messages.
+     * Parse GSM/UMTS MM (Mobility Management) messages (3GPP TS 24.008).
      */
-    private fun parseGsmMm(frame: SdmFrame): NasSignalingEvent? {
-        val payload = frame.payload
-        if (payload.isEmpty()) return null
-
-        val body = NasPduLocator.locate(payload, NasPduLocator.Layout.GSM_MM, GSM_MM_HANDLED) ?: return null
+    private fun parseGsmMm(frame: SdmSignalingMessage): NasSignalingEvent? {
+        val body = NasPduLocator.locate(frame.pdu, NasPduLocator.Layout.GSM_MM, GSM_MM_HANDLED) ?: return null
 
         return when (body[0]) {
             GSM_IDENTITY_REQUEST -> parseIdentityRequest(frame, body, AuthType.GSM)
-            GSM_CIPHERING_MODE_COMMAND -> parseGsmCipheringModeCommand(frame, body)
             GSM_AUTH_REQUEST -> parseGsmAuthRequest(frame, body)
             else -> null
         }
@@ -148,11 +154,8 @@ class NasMessageParser {
      * CIPHERING MODE COMMAND is an RR message (3GPP TS 44.018 section 9.1.9), not an MM one,
      * so an A5/0 downgrade arrives here.
      */
-    private fun parseGsmRr(frame: SdmFrame): NasSignalingEvent? {
-        val payload = frame.payload
-        if (payload.isEmpty()) return null
-
-        val body = NasPduLocator.locate(payload, NasPduLocator.Layout.GSM_RR, GSM_RR_HANDLED) ?: return null
+    private fun parseGsmRr(frame: SdmSignalingMessage): NasSignalingEvent? {
+        val body = NasPduLocator.locate(frame.pdu, NasPduLocator.Layout.GSM_RR, GSM_RR_HANDLED) ?: return null
 
         return when (body[0]) {
             GSM_CIPHERING_MODE_COMMAND -> parseGsmCipheringModeCommand(frame, body)
@@ -160,36 +163,10 @@ class NasMessageParser {
         }
     }
 
-    /**
-     * Parse LTE ESM messages.
-     *
-     * Nothing security-relevant is decoded from ESM. SMS over LTE NAS is carried in EMM
-     * Downlink NAS Transport, not in ESM; the previous byte scan here ("0x01 followed
-     * within 20 bytes by 0x40") matched ordinary ESM traffic and raised false Silent SMS
-     * alerts while never seeing a real one.
-     */
-    @Suppress("UNUSED_PARAMETER")
-    private fun parseLteEsm(frame: SdmFrame): NasSignalingEvent? = null
-
-    /**
-     * Parse RRC messages for forced 2G redirects.
-     */
-    @Suppress("UNUSED_PARAMETER")
-    private fun parseRrc(frame: SdmFrame): NasSignalingEvent? {
-        // Forced-2G redirect detection is disabled. RRC is ASN.1 UPER (bit-packed, not
-        // byte-aligned), so redirectedCarrierInfo cannot be located by scanning bytes. The
-        // previous heuristic (any 0x01 preceded by a 0x2X/0x3X byte, anywhere in any LTE/NR
-        // RRC payload, either direction) matched normal traffic within minutes and raised
-        // HIGH alerts. Re-enabling needs a real UPER decode of RRCConnectionRelease /
-        // RRCRelease verified against a modem capture. Encryption downgrades to 2G are
-        // still detected by CellularMonitor from the serving-cell RAT.
-        return null
-    }
-
     // ==================== Identity Request Parsing ====================
 
     private fun parseIdentityRequest(
-        frame: SdmFrame,
+        frame: SdmSignalingMessage,
         payload: ByteArray,
         authType: AuthType
     ): NasSignalingEvent? {
@@ -218,7 +195,7 @@ class NasMessageParser {
 
     // ==================== Security Mode Command Parsing ====================
 
-    private fun parseLteSecurityModeCommand(frame: SdmFrame, payload: ByteArray): NasSignalingEvent? {
+    private fun parseLteSecurityModeCommand(frame: SdmSignalingMessage, payload: ByteArray): NasSignalingEvent? {
         // NAS security algorithms IE: byte after message type
         // Bits 4-6: cipher algorithm (EEA0-EEA3)
         // Bits 0-2: integrity algorithm (EIA0-EIA3)
@@ -240,7 +217,7 @@ class NasMessageParser {
         )
     }
 
-    private fun parseNrSecurityModeCommand(frame: SdmFrame, payload: ByteArray): NasSignalingEvent? {
+    private fun parseNrSecurityModeCommand(frame: SdmSignalingMessage, payload: ByteArray): NasSignalingEvent? {
         val algosByte = findSecurityAlgorithmsByte(payload) ?: return null
 
         val cipherAlgoId = (algosByte.toInt() shr 4) and 0x07
@@ -259,7 +236,7 @@ class NasMessageParser {
         )
     }
 
-    private fun parseGsmCipheringModeCommand(frame: SdmFrame, payload: ByteArray): NasSignalingEvent? {
+    private fun parseGsmCipheringModeCommand(frame: SdmSignalingMessage, payload: ByteArray): NasSignalingEvent? {
         // Cipher Mode Setting IE (3GPP TS 44.018 section 10.5.2.9), low nibble of the octet
         // after the message type:
         //   bit 1 (SC):   0 = no ciphering, 1 = start ciphering
@@ -288,7 +265,7 @@ class NasMessageParser {
 
     // ==================== Authentication Request Parsing ====================
 
-    private fun parseLteAuthRequest(frame: SdmFrame, payload: ByteArray): NasSignalingEvent? {
+    private fun parseLteAuthRequest(frame: SdmSignalingMessage, payload: ByteArray): NasSignalingEvent? {
         // LTE Authentication Request (3GPP TS 24.301 section 8.2.7):
         // message type, NAS KSI, RAND (V, 16 bytes), AUTN (LV: length octet + 16 bytes).
         // Check for malformed values that indicate a fake base station
@@ -307,7 +284,7 @@ class NasMessageParser {
         )
     }
 
-    private fun parseNrAuthRequest(frame: SdmFrame, payload: ByteArray): NasSignalingEvent? {
+    private fun parseNrAuthRequest(frame: SdmSignalingMessage, payload: ByteArray): NasSignalingEvent? {
         val (randValid, autnValid) = validateNrAuthParams(payload)
         if (randValid && autnValid) return null
 
@@ -321,7 +298,7 @@ class NasMessageParser {
         )
     }
 
-    private fun parseGsmAuthRequest(frame: SdmFrame, payload: ByteArray): NasSignalingEvent? {
+    private fun parseGsmAuthRequest(frame: SdmSignalingMessage, payload: ByteArray): NasSignalingEvent? {
         val (randValid, _) = validateAuthParams(payload, autnHasLengthOctet = false)
         if (randValid) return null
 
@@ -348,7 +325,7 @@ class NasMessageParser {
      *   SMS-DELIVER (TS 23.040 9.2.2.1): first octet (TP-MTI = 00), TP-OA, TP-PID
      * Any structural mismatch returns null. Only downlink frames are considered.
      */
-    private fun checkForSilentSms(frame: SdmFrame, p: ByteArray): NasSignalingEvent? {
+    private fun checkForSilentSms(frame: SdmSignalingMessage, p: ByteArray): NasSignalingEvent? {
         if (!frame.isDownlink) return null
         fun u(i: Int) = p[i].toInt() and 0xFF
 
@@ -403,7 +380,7 @@ class NasMessageParser {
     // ==================== Registration Reject ====================
 
     private fun parseRegistrationReject(
-        frame: SdmFrame,
+        frame: SdmSignalingMessage,
         payload: ByteArray,
         rejectType: String
     ): NasSignalingEvent? {

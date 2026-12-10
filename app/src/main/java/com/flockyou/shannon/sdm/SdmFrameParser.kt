@@ -1,51 +1,62 @@
 package com.flockyou.shannon.sdm
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-
 /**
- * Streaming parser for Samsung Diagnostic Monitor (SDM) wire format.
+ * Streaming parser for the Samsung Diagnostic Monitor (SDM) wire format spoken by Shannon
+ * modems on /dev/umts_dm0.
  *
- * SDM framing (derived from SCAT's sdmcmd.py):
- * - Start marker: 0x7F
- * - End marker: 0x7E
- * - Byte stuffing: 0x7D 0x5E -> 0x7E, 0x7D 0x5D -> 0x7D, 0x7D 0x5F -> 0x7F
- * - Header after unstuffing: [Length:2LE][Type:1][Subtype:1][Direction:1][Timestamp:8LE]
- * - Direction: 0 = UL (device->network), 1 = DL (network->device)
+ * Format, from SCAT (https://github.com/fgsect/scat, src/scat/parsers/samsung/sdmcmd.py
+ * `generate_sdm_packet` / `parse_sdm_header` and samsungparser.py `run_diag`):
  *
- * The parser handles partial frames across multiple feed() calls and
- * recovers from corrupt frames by resyncing to the next start marker.
+ * ```
+ * 0x7F | length1:2 | zero:1 | length2:2 | stamp:2 | direction:1 | group:1 | command:1 | timestamp:4 | payload | 0x7E
+ * ```
+ *
+ * - All integers little-endian. The header after the start marker is 14 octets.
+ * - `length2` = payload length + 11, `length1` = `length2` + 3. The end marker sits
+ *   `length1 + 1` octets after the start marker.
+ * - There is no byte stuffing: 0x7F / 0x7E occur freely inside the payload, so frames are
+ *   delimited by the length fields and the markers only confirm them.
+ * - `direction` is the IPC command type: 0xA0 (DM) or 0xA1 (CT) for diagnostic records.
+ * - The top three bits of `group` carry the radio (SIM) index, the low five the group.
+ * - `timestamp` counts microseconds from modem boot and wraps at 2^32.
+ *
+ * The parser keeps partial frames across [feed] calls and resynchronises on the next start
+ * marker when a candidate header does not validate.
  */
 class SdmFrameParser {
 
     companion object {
         const val START_MARKER: Byte = 0x7F
         const val END_MARKER: Byte = 0x7E
-        const val ESCAPE_BYTE: Byte = 0x7D
 
-        // SDM message types (from SCAT)
-        const val TYPE_GSM_L1: Byte = 0x10
-        const val TYPE_GSM_RR: Byte = 0x12
-        const val TYPE_GSM_MM: Byte = 0x13
-        const val TYPE_LTE_NAS_EMM: Byte = 0x50
-        const val TYPE_LTE_NAS_ESM: Byte = 0x51
-        const val TYPE_LTE_RRC: Byte = 0x60
-        const val TYPE_NR_NAS: Byte = 0x70
-        const val TYPE_NR_RRC: Byte = 0x80.toByte()
+        /** Octets between the start marker and the payload. */
+        const val HEADER_SIZE = 14
 
-        // Directions
-        const val DIRECTION_UL: Byte = 0x00 // Device -> Network (uplink)
-        const val DIRECTION_DL: Byte = 0x01 // Network -> Device (downlink)
+        /** `length1` of a frame with an empty payload. */
+        private const val MIN_LENGTH1 = HEADER_SIZE
 
-        private const val MIN_HEADER_SIZE = 13 // 2 (length) + 1 (type) + 1 (subtype) + 1 (direction) + 8 (timestamp)
-        private const val MAX_FRAME_SIZE = 65536
+        // IPC command types (sdm_command_type)
+        const val IPC_DM_CMD = 0xA0
+        const val IPC_CT_CMD = 0xA1
+
+        // Command groups (sdm_command_group)
+        const val GROUP_CONTROL = 0x00
+        const val GROUP_COMMON = 0x01
+        const val GROUP_LTE = 0x02
+
+        // Common data commands (sdm_common_data)
+        const val COMMON_SIGNALING_INFO = 0x03
+        const val COMMON_MULTI_SIGNALING_INFO = 0x06
+        const val COMMON_NR_NAS_SIGNALING_INFO = 0x09
+
+        // LTE data commands (sdm_lte_data)
+        const val LTE_NAS_EMM_MESSAGE = 0x5A
+
+        private const val MAX_PENDING = 2 * (0xFFFF + 2)
     }
 
-    private val buffer = ByteArray(MAX_FRAME_SIZE * 2)
-    private var bufferPos = 0
-    private var inFrame = false
-    private var frameBuffer = ByteArray(MAX_FRAME_SIZE)
-    private var framePos = 0
+    private var pending = ByteArray(8192)
+    private var pendingLen = 0
 
     /** Statistics for monitoring */
     var framesDecoded: Long = 0L
@@ -57,55 +68,62 @@ class SdmFrameParser {
 
     /**
      * Feed raw bytes from the diagnostic device into the parser.
-     * Returns a list of complete, parsed SDM frames.
+     * Returns the complete SDM frames found so far.
      */
     fun feed(data: ByteArray, offset: Int = 0, length: Int = data.size): List<SdmFrame> {
-        val frames = mutableListOf<SdmFrame>()
         bytesProcessed += length
+        append(data, offset, length)
 
-        for (i in offset until offset + length) {
-            val b = data[i]
-            when {
-                b == START_MARKER && !inFrame -> {
-                    // Start of a new frame
-                    inFrame = true
-                    framePos = 0
-                }
-                b == START_MARKER && inFrame -> {
-                    // New start marker while already in frame -- previous frame was corrupt
-                    // Restart with new frame
-                    framesCorrupt++
-                    framePos = 0
-                }
-                b == END_MARKER && inFrame -> {
-                    // End of frame -- try to parse
-                    inFrame = false
-                    val unstuffed = unstuff(frameBuffer, framePos)
-                    if (unstuffed != null && unstuffed.size >= MIN_HEADER_SIZE) {
-                        parseFrame(unstuffed)?.let {
-                            frames.add(it)
-                            framesDecoded++
-                        }
-                    } else if (framePos > 0) {
-                        framesCorrupt++
-                    }
-                    framePos = 0
-                }
-                inFrame -> {
-                    // Accumulate frame data
-                    if (framePos < MAX_FRAME_SIZE) {
-                        frameBuffer[framePos++] = b
-                    } else {
-                        // Frame too large, discard
-                        inFrame = false
-                        framePos = 0
-                        framesCorrupt++
-                    }
-                }
-                // else: byte outside of frame, ignore
+        val frames = mutableListOf<SdmFrame>()
+        var pos = 0
+        while (true) {
+            // Resynchronise on the next start marker
+            while (pos < pendingLen && pending[pos] != START_MARKER) pos++
+            if (pendingLen - pos < 1 + HEADER_SIZE) break // need the whole header
+
+            val length1 = u16(pos + 1)
+            val zero = u8(pos + 3)
+            val length2 = u16(pos + 4)
+            if (zero != 0 || length1 < MIN_LENGTH1 || length2 + 3 != length1) {
+                // Not a frame header (a 0x7F inside other data)
+                framesCorrupt++
+                pos++
+                continue
             }
+
+            val endPos = pos + 1 + length1
+            if (endPos >= pendingLen) break // body not complete yet
+
+            if (pending[endPos] != END_MARKER) {
+                framesCorrupt++
+                pos++
+                continue
+            }
+
+            val direction = u8(pos + 8)
+            if (direction == IPC_DM_CMD || direction == IPC_CT_CMD) {
+                val groupByte = u8(pos + 9)
+                frames.add(
+                    SdmFrame(
+                        group = groupByte and 0x1F,
+                        command = u8(pos + 10),
+                        radioId = radioIdOf(groupByte),
+                        timestamp = u32(pos + 11),
+                        payload = pending.copyOfRange(pos + 1 + HEADER_SIZE, endPos)
+                    )
+                )
+                framesDecoded++
+            } else {
+                framesCorrupt++
+            }
+            pos = endPos + 1
         }
 
+        // Keep the unconsumed tail for the next call
+        if (pos > 0) {
+            System.arraycopy(pending, pos, pending, 0, pendingLen - pos)
+            pendingLen -= pos
+        }
         return frames
     }
 
@@ -113,122 +131,60 @@ class SdmFrameParser {
      * Reset parser state. Call when reconnecting to the device.
      */
     fun reset() {
-        inFrame = false
-        framePos = 0
-        bufferPos = 0
+        pendingLen = 0
     }
 
-    /**
-     * Perform byte unstuffing on the raw frame data.
-     * Returns null if the data is malformed (odd escape sequence).
-     */
-    internal fun unstuff(data: ByteArray, length: Int): ByteArray? {
-        val result = ByteArray(length) // max possible size
-        var outPos = 0
-        var i = 0
-
-        while (i < length) {
-            if (data[i] == ESCAPE_BYTE) {
-                i++
-                if (i >= length) return null // Truncated escape sequence
-                when (data[i]) {
-                    0x5E.toByte() -> result[outPos++] = END_MARKER
-                    0x5D.toByte() -> result[outPos++] = ESCAPE_BYTE
-                    0x5F.toByte() -> result[outPos++] = START_MARKER
-                    else -> return null // Invalid escape sequence
-                }
-            } else {
-                result[outPos++] = data[i]
-            }
-            i++
+    private fun append(data: ByteArray, offset: Int, length: Int) {
+        if (pendingLen + length > MAX_PENDING) {
+            // Cannot happen with valid frames (one frame is at most 64 KiB); drop the backlog.
+            pendingLen = 0
+            framesCorrupt++
         }
-
-        return result.copyOf(outPos)
+        if (pendingLen + length > pending.size) {
+            pending = pending.copyOf(maxOf(pending.size * 2, pendingLen + length))
+        }
+        System.arraycopy(data, offset, pending, pendingLen, length)
+        pendingLen += length
     }
 
-    /**
-     * Parse an unstuffed frame into an SdmFrame.
-     */
-    private fun parseFrame(data: ByteArray): SdmFrame? {
-        if (data.size < MIN_HEADER_SIZE) return null
-
-        val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
-
-        val length = buf.short.toInt() and 0xFFFF
-        val type = buf.get()
-        val subtype = buf.get()
-        val direction = buf.get()
-        val timestamp = buf.long
-
-        // Validate direction
-        if (direction != DIRECTION_UL && direction != DIRECTION_DL) {
-            return null
+    /** SCAT `parse_sdm_header`: radio index from the top three bits of the group octet. */
+    private fun radioIdOf(groupByte: Int): Int {
+        val raw = groupByte ushr 5
+        return when {
+            raw <= 0 -> 0
+            raw > 2 -> 1
+            else -> raw - 1
         }
-
-        // Extract payload (everything after header)
-        val payloadSize = data.size - MIN_HEADER_SIZE
-        val payload = if (payloadSize > 0) {
-            data.copyOfRange(MIN_HEADER_SIZE, data.size)
-        } else {
-            ByteArray(0)
-        }
-
-        return SdmFrame(
-            type = type,
-            subtype = subtype,
-            direction = direction,
-            timestamp = timestamp,
-            payload = payload,
-            rawLength = length
-        )
     }
+
+    private fun u8(i: Int) = pending[i].toInt() and 0xFF
+    private fun u16(i: Int) = u8(i) or (u8(i + 1) shl 8)
+    private fun u32(i: Int) = u16(i).toLong() or (u16(i + 2).toLong() shl 16)
 }
 
 /**
  * A parsed SDM frame from the Shannon modem diagnostic interface.
  */
-data class SdmFrame(
-    /** SDM message type (e.g., TYPE_LTE_NAS_EMM, TYPE_NR_NAS) */
-    val type: Byte,
-    /** SDM message subtype */
-    val subtype: Byte,
-    /** Direction: 0 = UL (device->network), 1 = DL (network->device) */
-    val direction: Byte,
-    /** Modem timestamp */
+class SdmFrame(
+    /** Command group (low five bits of the group octet), e.g. [SdmFrameParser.GROUP_LTE] */
+    val group: Int,
+    /** Command within the group, e.g. [SdmFrameParser.LTE_NAS_EMM_MESSAGE] */
+    val command: Int,
+    /** Radio (SIM) index, 0 or 1 */
+    val radioId: Int,
+    /** Modem timestamp: microseconds since modem boot, wraps at 2^32 */
     val timestamp: Long,
-    /** Message payload after header */
-    val payload: ByteArray,
-    /** Raw length field from header */
-    val rawLength: Int
+    /** Record body after the SDM header */
+    val payload: ByteArray
 ) {
-    val isDownlink: Boolean get() = direction == SdmFrameParser.DIRECTION_DL
-    val isUplink: Boolean get() = direction == SdmFrameParser.DIRECTION_UL
-
-    /** Check if this is a NAS signaling frame (LTE EMM, LTE ESM, 5G NAS, or GSM MM) */
-    val isNasFrame: Boolean get() = type == SdmFrameParser.TYPE_LTE_NAS_EMM ||
-            type == SdmFrameParser.TYPE_LTE_NAS_ESM ||
-            type == SdmFrameParser.TYPE_NR_NAS ||
-            type == SdmFrameParser.TYPE_GSM_MM
-
-    /** Check if this is an RRC signaling frame */
-    val isRrcFrame: Boolean get() = type == SdmFrameParser.TYPE_LTE_RRC ||
-            type == SdmFrameParser.TYPE_NR_RRC ||
-            type == SdmFrameParser.TYPE_GSM_RR
-
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is SdmFrame) return false
-        return type == other.type && subtype == other.subtype &&
-                direction == other.direction && timestamp == other.timestamp &&
-                payload.contentEquals(other.payload)
-    }
-
-    override fun hashCode(): Int {
-        var result = type.toInt()
-        result = 31 * result + subtype
-        result = 31 * result + direction
-        result = 31 * result + timestamp.hashCode()
-        result = 31 * result + payload.contentHashCode()
-        return result
-    }
+    /** True for the records that carry layer-3 signalling this app decodes. */
+    val isSignalingFrame: Boolean
+        get() = when (group) {
+            SdmFrameParser.GROUP_LTE -> command == SdmFrameParser.LTE_NAS_EMM_MESSAGE
+            SdmFrameParser.GROUP_COMMON ->
+                command == SdmFrameParser.COMMON_SIGNALING_INFO ||
+                    command == SdmFrameParser.COMMON_MULTI_SIGNALING_INFO ||
+                    command == SdmFrameParser.COMMON_NR_NAS_SIGNALING_INFO
+            else -> false
+        }
 }
