@@ -4,7 +4,7 @@
 
 ![Version](https://img.shields.io/badge/version-1.2-blue)
 ![Platform](https://img.shields.io/badge/platform-Flipper%20Zero-orange)
-![License](https://img.shields.io/badge/license-MIT-green)
+![License](https://img.shields.io/badge/license-GPL--3.0--or--later-green)
 
 Flock Bridge is a sophisticated Flipper Zero FAP (Flipper Application Package) that bridges the gap between the device's internal radio capabilities and external hardware modules. It provides comprehensive multi-spectrum wireless threat detection, analysis, and active probing capabilities, serving as the Flipper Zero component of the "Flock You" security research ecosystem.
 
@@ -889,7 +889,7 @@ flock_bridge/
 
 ## License
 
-MIT License - See [LICENSE](LICENSE) for details.
+GNU General Public License, version 3 or later. See [LICENSE](../../LICENSE) and [NOTICE.md](../../NOTICE.md) at the repository root.
 
 ---
 

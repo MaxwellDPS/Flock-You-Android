@@ -2,7 +2,7 @@
 
 **Open-Source Counter-Surveillance for Android**
 
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-green.svg)](https://developer.android.com)
 [![Platform](https://img.shields.io/badge/platform-Flipper%20Zero-orange.svg)](https://flipperzero.one)
 
@@ -533,7 +533,7 @@ This software is intended for **authorized security research, personal privacy p
 
 ## License
 
-MIT License - See [LICENSE](LICENSE) for details.
+GNU General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md), which also carries the notice of the MIT-licensed upstream project.
 
 ---
 
