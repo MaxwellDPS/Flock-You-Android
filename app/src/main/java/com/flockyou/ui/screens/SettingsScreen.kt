@@ -53,6 +53,7 @@ import java.util.*
 fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onNavigateToNotifications: () -> Unit = {},
+    onNavigateToPlaces: () -> Unit = {},
     onNavigateToDetectionSettings: () -> Unit = {},
     onNavigateToSecurity: () -> Unit = {},
     onNavigateToPrivacy: () -> Unit = {},
@@ -600,6 +601,15 @@ fun SettingsScreen(
                         title = "Notifications",
                         subtitle = "Alert sounds, vibration, quiet hours",
                         onClick = onNavigateToNotifications
+                    )
+                }
+
+                item {
+                    SettingsItem(
+                        icon = Icons.Default.Place,
+                        title = "Places",
+                        subtitle = "Quieter alerts for what is normal at home or work",
+                        onClick = onNavigateToPlaces
                     )
                 }
 

@@ -54,6 +54,7 @@ fun MainViewModel.clearFilters() {
             filterCustomEndTime = null,
             filterSignalStrength = emptySet(),
             filterActiveOnly = false,
+            hideBaseline = false,
             searchQuery = ""
         )
     }
@@ -176,6 +177,8 @@ fun MainViewModel.getFilteredDetections(): List<Detection> =
 internal fun MainUiState.detectionFilterSignature(): List<Any?> = listOf(
     hideFalsePositives,
     fpFilterThreshold,
+    hideBaseline,
+    placeTags,
     filterThreatLevel,
     filterDeviceTypes,
     filterMatchAll,
@@ -212,6 +215,11 @@ internal fun filterAndSortDetections(
         } else {
             true
         }
+
+        // 1b. "Hide baseline": detections that are part of the normal environment of a
+        // saved place. Only those whose notification may be lowered are hidden, so a
+        // critical, confirmed or moving-tracker detection always stays in the list.
+        val baselinePass = !state.hideBaseline || state.placeTags[detection.id]?.suppressible != true
 
         // 2. Threat Level filter
         val threatPass = state.filterThreatLevel?.let { detection.threatLevel == it } ?: true
@@ -282,7 +290,7 @@ internal fun filterAndSortDetections(
         }
 
         // All other filters are always AND-ed together
-        fpPass && threatTypePass && protocolPass && timePass && signalPass && activePass && searchPass
+        fpPass && baselinePass && threatTypePass && protocolPass && timePass && signalPass && activePass && searchPass
     }
 
     // Apply sorting

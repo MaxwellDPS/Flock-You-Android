@@ -763,7 +763,36 @@ fun MainScreen(
                                                 )
                                             }
                                         )
+
                                     }
+                                }
+
+                                // Place profiles: hide what is normal at a saved place
+                                val baselineCount = remember(uiState.detections, uiState.placeTags) {
+                                    viewModel.getBaselineCount()
+                                }
+                                if (baselineCount > 0 || uiState.hideBaseline) {
+                                    FilterChip(
+                                        selected = uiState.hideBaseline,
+                                        onClick = { viewModel.toggleHideBaseline() },
+                                        label = {
+                                            Text(
+                                                text = if (uiState.hideBaseline) {
+                                                    "Baseline hidden ($baselineCount)"
+                                                } else {
+                                                    "Hide baseline ($baselineCount)"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Place,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -869,6 +898,7 @@ fun MainScreen(
                                             key = { it.id }
                                         ) { detection ->
                                             if (viewModel.isOwnDevice(detection, ownDeviceKeys)) OwnDeviceMarker()
+                                            uiState.placeTags[detection.id]?.let { PlaceBaselineMarker(it) }
                                             SwipeableDetectionCard(
                                                 detection = detection,
                                                 onClick = { selectedDetection = detection },
@@ -916,6 +946,7 @@ fun MainScreen(
                                             key = { it.id }
                                         ) { detection ->
                                             if (viewModel.isOwnDevice(detection, ownDeviceKeys)) OwnDeviceMarker()
+                                            uiState.placeTags[detection.id]?.let { PlaceBaselineMarker(it) }
                                             SwipeableDetectionCard(
                                                 detection = detection,
                                                 onClick = { selectedDetection = detection },
@@ -1159,7 +1190,10 @@ fun MainScreen(
             }
         } else null
 
-        CompositionLocalProvider(LocalOwnDeviceAction provides ownDeviceAction) {
+        CompositionLocalProvider(
+            LocalOwnDeviceAction provides ownDeviceAction,
+            LocalPlaceBaseline provides uiState.placeTags[detection.id]
+        ) {
         DetectionDetailSheet(
             detection = detection,
             enrichedData = viewModel.getEnrichedData(detection.id)

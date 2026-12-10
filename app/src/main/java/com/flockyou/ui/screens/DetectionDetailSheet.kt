@@ -55,6 +55,8 @@ fun DetectionDetailSheet(
 ) {
     val threatColor = detection.threatLevel.toColor()
     val deviceInfo = DetectionPatterns.getDeviceTypeInfo(detection.deviceType)
+    // "Baseline at Home" / "New at Home" (place profiles), provided by the owning screen
+    val placeBaseline = com.flockyou.ui.components.LocalPlaceBaseline.current
     val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy HH:mm:ss", Locale.getDefault()) }
 
     // State for the Add Note dialog
@@ -144,6 +146,16 @@ fun DetectionDetailSheet(
                     isActive = detection.isActive,
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
+            }
+
+            // Place profile: where this device stands at a saved place
+            if (placeBaseline != null && placeBaseline.tag != null) {
+                item {
+                    com.flockyou.ui.components.PlaceBaselineLine(
+                        assessment = placeBaseline,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
             }
 
             // Detection Timeline
