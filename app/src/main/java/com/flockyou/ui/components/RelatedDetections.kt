@@ -312,21 +312,8 @@ private fun CompactThreatBadge(
     threatLevel: ThreatLevel,
     modifier: Modifier = Modifier
 ) {
-    val color = threatLevel.toColor()
-
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(4.dp),
-        color = color.copy(alpha = 0.2f)
-    ) {
-        Text(
-            text = threatLevel.name.take(4),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = color,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        )
-    }
+    // Full level name (the old 4-letter abbreviation read as "MEDI"), same badge as everywhere else.
+    ThreatBadge(threatLevel = threatLevel, modifier = modifier, compact = true)
 }
 
 /**

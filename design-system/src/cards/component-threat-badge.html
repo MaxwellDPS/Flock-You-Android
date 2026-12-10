@@ -1,0 +1,39 @@
+<!-- card
+group: Components
+title: Threat badge
+description: ThreatBadge(threatLevel, compact, showIcon) in ui/components/DetectionCard.kt. The only way severity is labelled.
+-->
+<p class="ds-label">Regular - one per level</p>
+<div class="row wrap">
+  <span class="badge sev-critical">{{icon:dangerous}}CRITICAL</span>
+  <span class="badge sev-high">{{icon:warning}}HIGH</span>
+  <span class="badge sev-medium">{{icon:error}}MEDIUM</span>
+  <span class="badge sev-low">{{icon:info}}LOW</span>
+  <span class="badge sev-info">{{icon:info_outline}}INFO</span>
+</div>
+<p class="ds-label">Compact - dense rows, related detections, map callouts</p>
+<div class="row wrap">
+  <span class="badge compact sev-critical">{{icon:dangerous}}CRITICAL</span>
+  <span class="badge compact sev-high">{{icon:warning}}HIGH</span>
+  <span class="badge compact sev-medium">{{icon:error}}MEDIUM</span>
+  <span class="badge compact sev-low">{{icon:info}}LOW</span>
+  <span class="badge compact sev-info">{{icon:info_outline}}INFO</span>
+</div>
+<p class="ds-label">Without glyph (showIcon = false) - only next to a tile that already shows it</p>
+<div class="row wrap">
+  <span class="badge sev-high">HIGH</span>
+  <span class="badge sev-low">LOW</span>
+</div>
+<h3 class="ds-sub">Anatomy</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Background</td><td><code>threat(level).container</code></td></tr>
+  <tr><td>Glyph + text</td><td><code>threat(level).onContainer</code> (4.5:1)</td></tr>
+  <tr><td>Glyph</td><td><code>ThreatLevel.toIcon()</code>: octagon, triangle, circle-!, filled i, outlined i</td></tr>
+  <tr><td>Shape / padding</td><td><code>shapes.sm</code>, <code>spacing.sm</code> x <code>spacing.xs</code> (compact: <code>shapes.xs</code>, <code>xs</code> x <code>xxs</code>)</td></tr>
+  <tr><td>Type</td><td><code>labelLarge</code> bold (compact: <code>labelSmall</code>); CRITICAL / HIGH extra-bold + <code>elevation.level1</code></td></tr>
+  <tr><td>Accessibility</td><td>state description "Critical severity"; text is the level name</td></tr>
+</tbody></table>
+<div class="do-dont" style="margin-top:var(--fy-space-md)">
+  <div><h4>Do</h4><div class="t-body-small">Use ThreatBadge for every severity label. Order and compare levels with <code>ThreatLevel.severity</code>.</div></div>
+  <div class="dont"><h4>Don't</h4><div class="t-body-small">Build a local badge with <code>color.copy(alpha = 0.2f)</code> and accent-coloured text, abbreviate the level, or invent a per-screen colour mapping.</div></div>
+</div>

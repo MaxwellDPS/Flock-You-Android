@@ -1,0 +1,19 @@
+<!-- card
+group: Components
+title: Dialogs
+description: ConfirmDialog(title, message, confirmLabel, onConfirm, onDismiss, dismissLabel, destructive, icon) in ui/components/ConfirmDialog.kt.
+-->
+<div class="stack">
+  <p class="ds-label">Destructive confirmation</p>
+  <div class="scrim"><div class="dialog destructive has-icon">{{icon:delete}}<div class="title">Clear all detections?</div><div class="message">This permanently deletes 128 detections from this device. It cannot be undone.</div><div class="actions"><span class="btn text">Cancel</span><span class="btn text danger">Clear</span></div></div></div>
+  <p class="ds-label">Neutral confirmation</p>
+  <div class="scrim"><div class="dialog"><div class="title">Switch to Paranoid preset?</div><div class="message">All detection patterns are enabled and thresholds are more sensitive. Expect more alerts.</div><div class="actions"><span class="btn text">Cancel</span><span class="btn text">Switch</span></div></div></div>
+</div>
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Title</td><td>The question or the action, <code>headlineSmall</code>.</td></tr>
+  <tr><td>Message</td><td>The consequence, in one or two sentences, <code>bodyMedium</code> onSurfaceVariant.</td></tr>
+  <tr><td>Confirm</td><td>Repeats the verb ("Clear", "Delete", "Switch"). Never "OK" or "Yes". Error colour when destructive.</td></tr>
+  <tr><td>Dismiss</td><td>Always present, always safe, on the left.</td></tr>
+  <tr><td>Shape</td><td><code>shapes.xl</code>, <code>elevation.level3</code>, padding <code>spacing.xl</code>.</td></tr>
+</tbody></table>

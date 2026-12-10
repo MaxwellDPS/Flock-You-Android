@@ -1,0 +1,30 @@
+<!-- card
+group: Components
+title: Threat header
+description: ThreatHeader(threatLevel, threatScore, deviceType, isActive) in ui/components/ThreatHeader.kt. Top of the detection detail sheet.
+-->
+<div class="stack">
+  <div class="card threat-header sev-critical">
+    <div class="device">StingRay / IMSI Catcher</div>
+    <div class="orb"><span>{{icon:cell_tower lg}}</span></div>
+    <span class="badge sev-critical">{{icon:dangerous}}CRITICAL</span>
+    <div><div class="score">92<small>/100</small></div><div class="t-label-medium muted">Threat Score</div></div>
+    <div class="context">Critical severity - cell interception device detected</div>
+    <span class="chip" style="--c:var(--sev-text);background:transparent"><span class="chip-dot"></span>ACTIVE THREAT</span>
+  </div>
+  <div class="card threat-header sev-medium">
+    <div class="device">AirTag</div>
+    <div class="orb"><span>{{icon:location lg}}</span></div>
+    <span class="badge sev-medium">{{icon:error}}MEDIUM</span>
+    <div><div class="score">58<small>/100</small></div><div class="t-label-medium muted">Threat Score</div></div>
+    <div class="context">Medium severity - tracking device detected</div>
+  </div>
+  <div class="card threat-header sev-info">
+    <div class="device">Ring Doorbell</div>
+    <div class="orb"><span>{{icon:videocam lg}}</span></div>
+    <span class="badge sev-info">{{icon:info_outline}}INFO</span>
+    <div><div class="score">18<small>/100</small></div><div class="t-label-medium muted">Threat Score</div></div>
+    <div class="context">Informational - smart home camera nearby</div>
+  </div>
+</div>
+<p class="ds-note" style="margin-top:var(--fy-space-md)">Gradient: accent at 40% then 20% into surface. Score and context use <code>threat(level).text</code>. Only CRITICAL + active pulses (<code>motion.pulse</code>), and only the orb and the dot: text stays at full contrast.</p>

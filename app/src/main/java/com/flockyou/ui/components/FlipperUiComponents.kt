@@ -1,5 +1,7 @@
 package com.flockyou.ui.components
 
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.tintedContainer
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -98,13 +100,13 @@ fun FlipperStatusHeader(
     modifier: Modifier = Modifier
 ) {
     val backgroundColor = when (statusLevel) {
-        FlipperStatusLevel.GOOD -> Color(0xFF4CAF50).copy(alpha = 0.15f)
-        FlipperStatusLevel.WARNING -> Color(0xFFFFC107).copy(alpha = 0.15f)
+        FlipperStatusLevel.GOOD -> FlockTheme.colors.statusActive.tintedContainer()
+        FlipperStatusLevel.WARNING -> FlockTheme.colors.statusWarning.tintedContainer()
         FlipperStatusLevel.ERROR -> MaterialTheme.colorScheme.error.copy(alpha = 0.15f)
     }
     val contentColor = when (statusLevel) {
-        FlipperStatusLevel.GOOD -> Color(0xFF2E7D32)
-        FlipperStatusLevel.WARNING -> Color(0xFFF57C00)
+        FlipperStatusLevel.GOOD -> FlockTheme.colors.statusActive
+        FlipperStatusLevel.WARNING -> FlockTheme.colors.statusWarning
         FlipperStatusLevel.ERROR -> MaterialTheme.colorScheme.error
     }
     val icon = when (statusLevel) {
@@ -228,7 +230,7 @@ fun FlipperSummaryCard(
                     label = "Connection",
                     value = if (connectionState == FlipperConnectionState.READY) "Connected" else "Offline",
                     valueColor = if (connectionState == FlipperConnectionState.READY)
-                        Color(0xFF4CAF50) else MaterialTheme.colorScheme.error
+                        FlockTheme.colors.statusActive else MaterialTheme.colorScheme.error
                 )
 
                 // Battery
@@ -273,7 +275,7 @@ fun FlipperSummaryCard(
                     modifier = Modifier
                         .size(8.dp)
                         .background(
-                            color = if (isScanning) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                            color = if (isScanning) FlockTheme.colors.statusActive else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
                             shape = CircleShape
                         )
                 )
@@ -281,7 +283,7 @@ fun FlipperSummaryCard(
                 Text(
                     text = if (isScanning) "Scanning Active" else "Scanning Paused",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isScanning) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (isScanning) FlockTheme.colors.statusActive else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -351,7 +353,7 @@ fun CollapsibleCardHeader(
         )
         IconButton(
             onClick = { onExpandedChange(!isExpanded) },
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(com.flockyou.ui.theme.FlockTheme.sizes.touchTarget)
         ) {
             Icon(
                 imageVector = Icons.Default.ExpandMore,

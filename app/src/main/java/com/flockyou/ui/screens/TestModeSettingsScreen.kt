@@ -411,24 +411,5 @@ private fun TestModeStatusCard(
 
 @Composable
 private fun ThreatLevelBadge(threatLevel: ThreatLevel) {
-    val (color, text) = when (threatLevel) {
-        ThreatLevel.CRITICAL -> MaterialTheme.colorScheme.error to "CRITICAL"
-        ThreatLevel.HIGH -> Color(0xFFFF6B00) to "HIGH"
-        ThreatLevel.MEDIUM -> Color(0xFFFFC107) to "MEDIUM"
-        ThreatLevel.LOW -> Color(0xFF4CAF50) to "LOW"
-        ThreatLevel.INFO -> MaterialTheme.colorScheme.tertiary to "INFO"
-    }
-
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = color.copy(alpha = 0.15f)
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.labelSmall,
-            color = color,
-            fontWeight = FontWeight.Bold
-        )
-    }
+    com.flockyou.ui.components.ThreatBadge(threatLevel = threatLevel, compact = true)
 }

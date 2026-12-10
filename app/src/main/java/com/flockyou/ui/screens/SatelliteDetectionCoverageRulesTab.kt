@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -128,7 +129,7 @@ internal fun SatelliteCoverageContent() {
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFFFC107))
+                                    .background(FlockTheme.colors.statusDisabled)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
@@ -191,9 +192,9 @@ private fun SatelliteCarrierItem(
                 .clip(CircleShape)
                 .background(
                     when (status) {
-                        "Active" -> Color(0xFF4CAF50)
-                        "Testing" -> Color(0xFFFF9800)
-                        else -> Color(0xFF9E9E9E)
+                        "Active" -> FlockTheme.colors.statusActive
+                        "Testing" -> FlockTheme.colors.statusWarning
+                        else -> FlockTheme.colors.statusInactive
                     }
                 )
         )
@@ -266,10 +267,10 @@ internal fun SatelliteRulesContent() {
 @Composable
 private fun SatelliteRuleCard(rule: SatelliteDetectionHeuristics.DetectionRules.SatelliteDetectionRule) {
     val severityColor = when (rule.severity) {
-        "CRITICAL" -> Color(0xFFD32F2F)
-        "HIGH" -> Color(0xFFF44336)
-        "MEDIUM" -> Color(0xFFFF9800)
-        else -> Color(0xFF4CAF50)
+        "CRITICAL" -> FlockTheme.colors.statusError
+        "HIGH" -> FlockTheme.colors.statusError
+        "MEDIUM" -> FlockTheme.colors.statusWarning
+        else -> FlockTheme.colors.statusActive
     }
 
     Card(

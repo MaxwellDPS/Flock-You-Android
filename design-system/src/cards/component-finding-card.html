@@ -1,0 +1,34 @@
+<!-- card
+group: Components
+title: Finding card
+description: FindingCard(threatLevel, title, subtitle, icon, meta, onClick, content) in ui/components/SeverityComponents.kt. Use for any result that has a severity.
+-->
+<div class="stack">
+  <div class="card finding sev-critical"><div class="stripe"></div><div class="body">
+    <div class="head"><div class="tile">{{icon:cell_tower}}</div>
+      <div class="grow"><div class="title">Encryption downgrade</div><div class="t-body-small muted">5G to 2G while stationary</div></div>
+      <div class="side"><span class="badge sev-critical">{{icon:dangerous}}CRITICAL</span><span>2m ago</span></div></div>
+    <div style="margin-top:var(--fy-space-md)" class="t-data-small sev-text"><b>92/100</b></div>
+  </div></div>
+  <div class="card finding sev-high"><div class="stripe"></div><div class="body">
+    <div class="head"><div class="tile">{{icon:warning}}</div>
+      <div class="grow"><div class="title">GNSS signal uniformity</div><div class="t-body-small muted">C/N0 variance 0.09 across 11 satellites</div></div>
+      <div class="side"><span class="badge sev-high">{{icon:warning}}HIGH</span></div></div>
+  </div></div>
+  <div class="card finding sev-medium"><div class="stripe"></div><div class="body">
+    <div class="head"><div class="tile">{{icon:error}}</div>
+      <div class="grow"><div class="title">Evil twin candidate</div><div class="t-body-small muted">Same SSID, new BSSID</div></div>
+      <div class="side"><span class="badge sev-medium">{{icon:error}}MEDIUM</span></div></div>
+  </div></div>
+  <div class="card finding sev-low"><div class="stripe"></div><div class="body">
+    <div class="head"><div class="tile">{{icon:info}}</div>
+      <div class="grow"><div class="title">Retail beacon nearby</div></div>
+      <div class="side"><span class="badge sev-low">{{icon:info}}LOW</span></div></div>
+  </div></div>
+  <div class="card finding sev-info"><div class="stripe"></div><div class="body">
+    <div class="head"><div class="tile">{{icon:info_outline}}</div>
+      <div class="grow"><div class="title">New cell tower learned</div><div class="t-body-small muted">Trusted after 5 sightings</div></div>
+      <div class="side"><span class="badge sev-info">{{icon:info_outline}}INFO</span></div></div>
+  </div></div>
+</div>
+<p class="ds-note" style="margin-top:var(--fy-space-md)">The tile glyph defaults to the severity glyph; pass a device or protocol icon when one exists. The body slot holds scores, key-value rows or actions.</p>

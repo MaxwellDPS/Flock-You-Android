@@ -41,7 +41,7 @@ fun SatelliteConnectionBanner(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = Color(0xFFFFA726),
+        color = com.flockyou.ui.theme.FlockTheme.colors.statusWarning,
         contentColor = Color.Black
     ) {
         Row(
@@ -172,9 +172,9 @@ fun AiAnalysisResultDialog(
                                     .height(6.dp)
                                     .clip(RoundedCornerShape(3.dp)),
                                 color = when {
-                                    result.confidence > 0.8f -> Color(0xFF4CAF50)
-                                    result.confidence > 0.5f -> Color(0xFFFFC107)
-                                    else -> Color(0xFFF44336)
+                                    result.confidence > 0.8f -> com.flockyou.ui.theme.FlockTheme.colors.statusActive
+                                    result.confidence > 0.5f -> com.flockyou.ui.theme.FlockTheme.colors.statusDisabled
+                                    else -> com.flockyou.ui.theme.FlockTheme.colors.statusError
                                 }
                             )
                             Text(

@@ -1,0 +1,691 @@
+<!-- @dsCard group="Components" -->
+<!DOCTYPE html>
+<!-- GENERATED FILE - DO NOT EDIT. Source: design-system/src/cards/component-status-indicators.html. Regenerate: python3 scripts/design_tokens.py -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Status indicators - Flock-You design system</title>
+<style>
+/* GENERATED FILE - DO NOT EDIT. Source: design-system/tokens/tokens.json */
+/* Regenerate: python3 scripts/design_tokens.py */
+/* 1dp = 1px, 1sp = 1px. Colours default to the dark theme (the app's shipping theme). */
+:root {
+  --fy-space-none: 0px;
+  --fy-space-xxs: 2px;
+  --fy-space-xs: 4px;
+  --fy-space-sm: 8px;
+  --fy-space-md: 12px;
+  --fy-space-lg: 16px;
+  --fy-space-xl: 24px;
+  --fy-space-xxl: 32px;
+  --fy-space-xxxl: 48px;
+  --fy-radius-none: 0px;
+  --fy-radius-xs: 4px;
+  --fy-radius-sm: 8px;
+  --fy-radius-md: 12px;
+  --fy-radius-lg: 16px;
+  --fy-radius-xl: 28px;
+  --fy-radius-full: 999px;
+  --fy-elevation-level0: none;
+  --fy-elevation-level1: 0 1px 2px rgb(var(--fy-shadow-color) / 0.30), 0 1px 1px rgb(var(--fy-shadow-color) / 0.22);
+  --fy-elevation-level2: 0 2px 6px rgb(var(--fy-shadow-color) / 0.30), 0 1px 3px rgb(var(--fy-shadow-color) / 0.22);
+  --fy-elevation-level3: 0 3px 12px rgb(var(--fy-shadow-color) / 0.30), 0 2px 6px rgb(var(--fy-shadow-color) / 0.22);
+  --fy-elevation-level4: 0 4px 16px rgb(var(--fy-shadow-color) / 0.30), 0 2px 8px rgb(var(--fy-shadow-color) / 0.22);
+  --fy-size-touch-target: 48px;
+  --fy-size-row-min-height: 56px;
+  --fy-size-icon-xs: 14px;
+  --fy-size-icon-sm: 18px;
+  --fy-size-icon-md: 24px;
+  --fy-size-icon-lg: 32px;
+  --fy-size-icon-xl: 64px;
+  --fy-size-avatar: 48px;
+  --fy-size-severity-stripe: 4px;
+  --fy-size-status-dot: 8px;
+  --fy-motion-fast: 150ms;
+  --fy-motion-standard: 300ms;
+  --fy-motion-emphasized: 500ms;
+  --fy-motion-pulse: 1000ms;
+  --fy-motion-sweep: 2000ms;
+  --fy-opacity-disabled: 0.38;
+  --fy-opacity-muted: 0.7;
+  --fy-opacity-tint: 0.16;
+  --fy-opacity-tint-strong: 0.24;
+  --fy-opacity-scrim: 0.5;
+  --fy-font-default: Roboto, "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --fy-font-mono: "Roboto Mono", "Droid Sans Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+:root, .theme-dark {
+  --fy-primary: #00E676;
+  --fy-on-primary: #003915;
+  --fy-primary-container: #005222;
+  --fy-on-primary-container: #6AFF94;
+  --fy-secondary: #FFB74D;
+  --fy-on-secondary: #422C00;
+  --fy-secondary-container: #5E4100;
+  --fy-on-secondary-container: #FFDDB6;
+  --fy-tertiary: #64B5F6;
+  --fy-on-tertiary: #003355;
+  --fy-tertiary-container: #004477;
+  --fy-on-tertiary-container: #D1E4FF;
+  --fy-error: #FF5252;
+  --fy-on-error: #4D0003;
+  --fy-error-container: #93000A;
+  --fy-on-error-container: #FFDAD6;
+  --fy-background: #0D1117;
+  --fy-on-background: #E1E3E1;
+  --fy-surface: #161B22;
+  --fy-on-surface: #E1E3E1;
+  --fy-surface-variant: #1F2937;
+  --fy-on-surface-variant: #C0C8C4;
+  --fy-outline: #8A938E;
+  --fy-outline-variant: #30363D;
+  --fy-inverse-surface: #E1E3E1;
+  --fy-inverse-on-surface: #191C1A;
+  --fy-inverse-primary: #006D35;
+  --fy-surface-tint: #00E676;
+  --fy-threat-critical-accent: #FF1744;
+  --fy-threat-critical-text: #FF6E82;
+  --fy-threat-critical-container: #4E1A2A;
+  --fy-threat-critical-on-container: #FF8FA0;
+  --fy-threat-high-accent: #FF5722;
+  --fy-threat-high-text: #FF8A65;
+  --fy-threat-high-container: #4E2922;
+  --fy-threat-high-on-container: #FFAB91;
+  --fy-threat-medium-accent: #FFB300;
+  --fy-threat-medium-text: #FFC233;
+  --fy-threat-medium-container: #4E3F1A;
+  --fy-threat-medium-on-container: #FFD166;
+  --fy-threat-low-accent: #8BC34A;
+  --fy-threat-low-text: #9CCC65;
+  --fy-threat-low-container: #32432C;
+  --fy-threat-low-on-container: #B5DB8A;
+  --fy-threat-info-accent: #64B5F6;
+  --fy-threat-info-text: #82C4F8;
+  --fy-threat-info-container: #294055;
+  --fy-threat-info-on-container: #A6D4FA;
+  --fy-protocol-wifi: #4DD0E1;
+  --fy-protocol-bluetooth-le: #82B1FF;
+  --fy-protocol-cellular: #FFB74D;
+  --fy-protocol-satellite: #B39DDB;
+  --fy-protocol-gnss: #4DB6AC;
+  --fy-protocol-audio: #F48FB1;
+  --fy-protocol-rf: #FF8A65;
+  --fy-status-active: #4CAF50;
+  --fy-status-error: #F8635A;
+  --fy-status-warning: #FF9800;
+  --fy-status-disabled: #FFC107;
+  --fy-status-inactive: #9E9E9E;
+  --fy-signal-excellent: #00E676;
+  --fy-signal-good: #8BC34A;
+  --fy-signal-medium: #FFEB3B;
+  --fy-signal-weak: #FF9800;
+  --fy-signal-very-weak: #FF5722;
+  --fy-signal-unknown: #9E9E9E;
+  --fy-network-gen5: #42A5F5;
+  --fy-network-gen4: #4CAF50;
+  --fy-network-gen3: #FFC107;
+  --fy-network-gen2: #F8635A;
+  --fy-shadow-color: 0 0 0;
+  color-scheme: dark;
+}
+.theme-light {
+  --fy-primary: #006D35;
+  --fy-on-primary: #FFFFFF;
+  --fy-primary-container: #B6F2C6;
+  --fy-on-primary-container: #00210C;
+  --fy-secondary: #855300;
+  --fy-on-secondary: #FFFFFF;
+  --fy-secondary-container: #FFDDB6;
+  --fy-on-secondary-container: #2A1800;
+  --fy-tertiary: #0B5CAD;
+  --fy-on-tertiary: #FFFFFF;
+  --fy-tertiary-container: #D1E4FF;
+  --fy-on-tertiary-container: #001C39;
+  --fy-error: #BA1A1A;
+  --fy-on-error: #FFFFFF;
+  --fy-error-container: #FFDAD6;
+  --fy-on-error-container: #410002;
+  --fy-background: #F6F8FA;
+  --fy-on-background: #191C1A;
+  --fy-surface: #FFFFFF;
+  --fy-on-surface: #191C1A;
+  --fy-surface-variant: #E4E9EE;
+  --fy-on-surface-variant: #414944;
+  --fy-outline: #6B746F;
+  --fy-outline-variant: #C9D1D9;
+  --fy-inverse-surface: #2E312F;
+  --fy-inverse-on-surface: #EFF1EE;
+  --fy-inverse-primary: #00E676;
+  --fy-surface-tint: #006D35;
+  --fy-threat-critical-accent: #C2002B;
+  --fy-threat-critical-text: #B00027;
+  --fy-threat-critical-container: #F6DBE1;
+  --fy-threat-critical-on-container: #8E001F;
+  --fy-threat-high-accent: #B93A00;
+  --fy-threat-high-text: #A83500;
+  --fy-threat-high-container: #F5E3DB;
+  --fy-threat-high-on-container: #8A2B00;
+  --fy-threat-medium-accent: #8A5A00;
+  --fy-threat-medium-text: #7D5200;
+  --fy-threat-medium-container: #EFE8DB;
+  --fy-threat-medium-on-container: #684400;
+  --fy-threat-low-accent: #3D6E12;
+  --fy-threat-low-text: #37640F;
+  --fy-threat-low-container: #E4EBDE;
+  --fy-threat-low-on-container: #2D520C;
+  --fy-threat-info-accent: #0B5CAD;
+  --fy-threat-info-text: #0A549E;
+  --fy-threat-info-container: #DDE8F4;
+  --fy-threat-info-on-container: #084583;
+  --fy-protocol-wifi: #00697A;
+  --fy-protocol-bluetooth-le: #2F5BD0;
+  --fy-protocol-cellular: #8A5300;
+  --fy-protocol-satellite: #5E3FA8;
+  --fy-protocol-gnss: #00695C;
+  --fy-protocol-audio: #AD1457;
+  --fy-protocol-rf: #B23C17;
+  --fy-status-active: #27702B;
+  --fy-status-error: #BF2626;
+  --fy-status-warning: #9C4E00;
+  --fy-status-disabled: #805C00;
+  --fy-status-inactive: #5F6368;
+  --fy-signal-excellent: #007439;
+  --fy-signal-good: #3D6E12;
+  --fy-signal-medium: #7A6400;
+  --fy-signal-weak: #9C4E00;
+  --fy-signal-very-weak: #B93A00;
+  --fy-signal-unknown: #5F6368;
+  --fy-network-gen5: #1565C0;
+  --fy-network-gen4: #27702B;
+  --fy-network-gen3: #805C00;
+  --fy-network-gen2: #BF2626;
+  --fy-shadow-color: 31 41 55;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: light) {
+  :root:not(.theme-dark) {
+    --fy-primary: #006D35;
+    --fy-on-primary: #FFFFFF;
+    --fy-primary-container: #B6F2C6;
+    --fy-on-primary-container: #00210C;
+    --fy-secondary: #855300;
+    --fy-on-secondary: #FFFFFF;
+    --fy-secondary-container: #FFDDB6;
+    --fy-on-secondary-container: #2A1800;
+    --fy-tertiary: #0B5CAD;
+    --fy-on-tertiary: #FFFFFF;
+    --fy-tertiary-container: #D1E4FF;
+    --fy-on-tertiary-container: #001C39;
+    --fy-error: #BA1A1A;
+    --fy-on-error: #FFFFFF;
+    --fy-error-container: #FFDAD6;
+    --fy-on-error-container: #410002;
+    --fy-background: #F6F8FA;
+    --fy-on-background: #191C1A;
+    --fy-surface: #FFFFFF;
+    --fy-on-surface: #191C1A;
+    --fy-surface-variant: #E4E9EE;
+    --fy-on-surface-variant: #414944;
+    --fy-outline: #6B746F;
+    --fy-outline-variant: #C9D1D9;
+    --fy-inverse-surface: #2E312F;
+    --fy-inverse-on-surface: #EFF1EE;
+    --fy-inverse-primary: #00E676;
+    --fy-surface-tint: #006D35;
+    --fy-threat-critical-accent: #C2002B;
+    --fy-threat-critical-text: #B00027;
+    --fy-threat-critical-container: #F6DBE1;
+    --fy-threat-critical-on-container: #8E001F;
+    --fy-threat-high-accent: #B93A00;
+    --fy-threat-high-text: #A83500;
+    --fy-threat-high-container: #F5E3DB;
+    --fy-threat-high-on-container: #8A2B00;
+    --fy-threat-medium-accent: #8A5A00;
+    --fy-threat-medium-text: #7D5200;
+    --fy-threat-medium-container: #EFE8DB;
+    --fy-threat-medium-on-container: #684400;
+    --fy-threat-low-accent: #3D6E12;
+    --fy-threat-low-text: #37640F;
+    --fy-threat-low-container: #E4EBDE;
+    --fy-threat-low-on-container: #2D520C;
+    --fy-threat-info-accent: #0B5CAD;
+    --fy-threat-info-text: #0A549E;
+    --fy-threat-info-container: #DDE8F4;
+    --fy-threat-info-on-container: #084583;
+    --fy-protocol-wifi: #00697A;
+    --fy-protocol-bluetooth-le: #2F5BD0;
+    --fy-protocol-cellular: #8A5300;
+    --fy-protocol-satellite: #5E3FA8;
+    --fy-protocol-gnss: #00695C;
+    --fy-protocol-audio: #AD1457;
+    --fy-protocol-rf: #B23C17;
+    --fy-status-active: #27702B;
+    --fy-status-error: #BF2626;
+    --fy-status-warning: #9C4E00;
+    --fy-status-disabled: #805C00;
+    --fy-status-inactive: #5F6368;
+    --fy-signal-excellent: #007439;
+    --fy-signal-good: #3D6E12;
+    --fy-signal-medium: #7A6400;
+    --fy-signal-weak: #9C4E00;
+    --fy-signal-very-weak: #B93A00;
+    --fy-signal-unknown: #5F6368;
+    --fy-network-gen5: #1565C0;
+    --fy-network-gen4: #27702B;
+    --fy-network-gen3: #805C00;
+    --fy-network-gen2: #BF2626;
+    --fy-shadow-color: 31 41 55;
+    color-scheme: light;
+  }
+}
+.t-display-large { font-family: var(--fy-font-default); font-size: 57px; line-height: 64px; font-weight: 700; letter-spacing: -0.25px; }
+.t-display-medium { font-family: var(--fy-font-default); font-size: 45px; line-height: 52px; font-weight: 700; letter-spacing: 0px; }
+.t-display-small { font-family: var(--fy-font-default); font-size: 36px; line-height: 44px; font-weight: 700; letter-spacing: 0px; }
+.t-headline-large { font-family: var(--fy-font-default); font-size: 32px; line-height: 40px; font-weight: 700; letter-spacing: 0px; }
+.t-headline-medium { font-family: var(--fy-font-default); font-size: 28px; line-height: 36px; font-weight: 700; letter-spacing: 0px; }
+.t-headline-small { font-family: var(--fy-font-default); font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: 0px; }
+.t-title-large { font-family: var(--fy-font-default); font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: 0px; }
+.t-title-medium { font-family: var(--fy-font-default); font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: 0.15px; }
+.t-title-small { font-family: var(--fy-font-default); font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: 0.1px; }
+.t-body-large { font-family: var(--fy-font-default); font-size: 16px; line-height: 24px; font-weight: 400; letter-spacing: 0.5px; }
+.t-body-medium { font-family: var(--fy-font-default); font-size: 14px; line-height: 20px; font-weight: 400; letter-spacing: 0.25px; }
+.t-body-small { font-family: var(--fy-font-default); font-size: 12px; line-height: 16px; font-weight: 400; letter-spacing: 0.4px; }
+.t-label-large { font-family: var(--fy-font-default); font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: 0.1px; }
+.t-label-medium { font-family: var(--fy-font-default); font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.5px; }
+.t-label-small { font-family: var(--fy-font-default); font-size: 11px; line-height: 16px; font-weight: 500; letter-spacing: 0.5px; }
+.t-data-medium { font-family: var(--fy-font-mono); font-size: 14px; line-height: 20px; font-weight: 400; letter-spacing: 0px; }
+.t-data-small { font-family: var(--fy-font-mono); font-size: 12px; line-height: 16px; font-weight: 400; letter-spacing: 0px; }
+/* ---- base.css: component styles for the preview cards --------------------------------------------
+   Hand-written, but it may only use the --fy-* custom properties generated from tokens.json.
+   scripts/design_tokens.py --check rejects literal colours in this file and in the card fragments.
+   Each class mirrors one Compose component; the Kotlin name is in the comment above it. */
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  padding: var(--fy-space-xl);
+  background: var(--fy-background);
+  color: var(--fy-on-background);
+  font-family: var(--fy-font-default);
+  font-size: 14px;
+  line-height: 20px;
+}
+code, .mono { font-family: var(--fy-font-mono); }
+code { font-size: 12px; }
+small { display: block; font-size: 11px; line-height: 16px; color: var(--fy-on-surface-variant); }
+h1, h2, h3, p { margin: 0; }
+
+/* page chrome */
+.ds-head { margin-bottom: var(--fy-space-xl); max-width: 72ch; }
+.ds-group { font-size: 11px; line-height: 16px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: var(--fy-primary); }
+.ds-head h1 { font-size: 28px; line-height: 36px; font-weight: 700; margin: var(--fy-space-xs) 0; }
+.ds-desc { color: var(--fy-on-surface-variant); }
+.ds-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: var(--fy-space-lg); align-items: start; }
+.ds-panel {
+  background: var(--fy-background);
+  color: var(--fy-on-background);
+  border: 1px solid var(--fy-outline-variant);
+  border-radius: var(--fy-radius-lg);
+  padding: var(--fy-space-lg);
+  min-width: 0;
+  overflow-x: auto;
+}
+.ds-mode { font-size: 11px; line-height: 16px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: var(--fy-on-surface-variant); margin-bottom: var(--fy-space-md); }
+.ds-sub { font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; color: var(--fy-on-surface-variant); margin: var(--fy-space-xl) 0 var(--fy-space-sm); }
+.ds-sub:first-child { margin-top: 0; }
+.ds-note { color: var(--fy-on-surface-variant); margin-bottom: var(--fy-space-md); font-size: 12px; line-height: 16px; max-width: 70ch; }
+.ds-note b { color: var(--fy-on-surface); }
+.ds-label { font-size: 11px; line-height: 16px; color: var(--fy-on-surface-variant); margin: var(--fy-space-md) 0 var(--fy-space-xs); }
+.ds-label:first-child { margin-top: 0; }
+.stack { display: flex; flex-direction: column; gap: var(--fy-space-sm); }
+.row { display: flex; align-items: center; gap: var(--fy-space-sm); }
+.row.wrap { flex-wrap: wrap; }
+.row.between { justify-content: space-between; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-width: 0; }
+.muted { color: var(--fy-on-surface-variant); }
+
+/* icons */
+.ic { width: var(--fy-size-icon-md); height: var(--fy-size-icon-md); fill: currentColor; flex: none; }
+.ic.xs { width: var(--fy-size-icon-xs); height: var(--fy-size-icon-xs); }
+.ic.sm { width: var(--fy-size-icon-sm); height: var(--fy-size-icon-sm); }
+.ic.lg { width: var(--fy-size-icon-lg); height: var(--fy-size-icon-lg); }
+.ic.xl { width: var(--fy-size-icon-xl); height: var(--fy-size-icon-xl); }
+
+/* token tables and swatches */
+.tok { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 16px; }
+.tok th, .tok td { text-align: left; padding: var(--fy-space-sm) var(--fy-space-sm) var(--fy-space-sm) 0; border-bottom: 1px solid var(--fy-outline-variant); vertical-align: middle; }
+.tok thead th { font-weight: 700; color: var(--fy-on-surface-variant); }
+.tok.compact th, .tok.compact td { padding: var(--fy-space-xs) var(--fy-space-sm) var(--fy-space-xs) 0; }
+.tok .dot { display: inline-block; width: 12px; height: 12px; border-radius: var(--fy-radius-full); margin-right: var(--fy-space-xs); vertical-align: -1px; border: 1px solid var(--fy-outline-variant); }
+.tok .sample { display: inline-block; padding: var(--fy-space-xxs) var(--fy-space-sm); border-radius: var(--fy-radius-xs); font-weight: 700; }
+.bar { display: inline-block; height: 12px; background: var(--fy-primary); border-radius: var(--fy-radius-none); vertical-align: middle; }
+.sw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--fy-space-sm); margin-bottom: var(--fy-space-md); }
+.sw { display: flex; gap: var(--fy-space-sm); align-items: center; min-width: 0; }
+.sw-chip { width: 44px; height: 44px; flex: none; border-radius: var(--fy-radius-sm); display: grid; place-items: center; font-weight: 700; border: 1px solid var(--fy-outline-variant); }
+.sw-meta { min-width: 0; }
+.sw-name { font-size: 12px; line-height: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.sw-hex { font-family: var(--fy-font-mono); font-size: 11px; line-height: 16px; color: var(--fy-on-surface-variant); }
+.sw-note { font-size: 11px; line-height: 16px; color: var(--fy-on-surface-variant); }
+.type-list { display: flex; flex-direction: column; }
+.type-row { display: grid; grid-template-columns: 132px 1fr; gap: var(--fy-space-md); align-items: center; padding: var(--fy-space-sm) 0; border-bottom: 1px solid var(--fy-outline-variant); }
+.type-sample { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.shape-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--fy-space-lg); }
+.shape { display: flex; flex-direction: column; gap: var(--fy-space-xs); }
+.shape-box { height: 72px; background: var(--fy-surface-variant); border: 1px solid var(--fy-outline); }
+.elev-box { height: 72px; background: var(--fy-surface); border-radius: var(--fy-radius-md); margin: var(--fy-space-sm) var(--fy-space-sm) var(--fy-space-md); }
+.motion-track { display: inline-block; position: relative; width: 120px; height: 12px; border-radius: var(--fy-radius-full); background: var(--fy-surface-variant); vertical-align: middle; }
+.motion-dot { position: absolute; top: 0; left: 0; width: 12px; height: 12px; border-radius: var(--fy-radius-full); background: var(--fy-primary); animation: fy-slide 1s ease-in-out infinite alternate; }
+@keyframes fy-slide { to { transform: translateX(108px); } }
+.icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: var(--fy-space-md); }
+.icon-cell { display: flex; flex-direction: column; align-items: flex-start; gap: var(--fy-space-xxs); padding: var(--fy-space-sm); border-radius: var(--fy-radius-sm); background: var(--fy-surface); min-width: 0; }
+.icon-cell code { font-size: 10px; overflow-wrap: anywhere; }
+.icon-size { display: inline-flex; flex-direction: column; align-items: center; gap: var(--fy-space-xs); margin-right: var(--fy-space-lg); }
+
+/* severity + protocol + tone scopes: set --sev-*, --c on a parent, components read them */
+.sev-critical { --sev-accent: var(--fy-threat-critical-accent); --sev-text: var(--fy-threat-critical-text); --sev-container: var(--fy-threat-critical-container); --sev-on: var(--fy-threat-critical-on-container); }
+.sev-high { --sev-accent: var(--fy-threat-high-accent); --sev-text: var(--fy-threat-high-text); --sev-container: var(--fy-threat-high-container); --sev-on: var(--fy-threat-high-on-container); }
+.sev-medium { --sev-accent: var(--fy-threat-medium-accent); --sev-text: var(--fy-threat-medium-text); --sev-container: var(--fy-threat-medium-container); --sev-on: var(--fy-threat-medium-on-container); }
+.sev-low { --sev-accent: var(--fy-threat-low-accent); --sev-text: var(--fy-threat-low-text); --sev-container: var(--fy-threat-low-container); --sev-on: var(--fy-threat-low-on-container); }
+.sev-info { --sev-accent: var(--fy-threat-info-accent); --sev-text: var(--fy-threat-info-text); --sev-container: var(--fy-threat-info-container); --sev-on: var(--fy-threat-info-on-container); }
+.proto-wifi { --c: var(--fy-protocol-wifi); }
+.proto-ble { --c: var(--fy-protocol-bluetooth-le); }
+.proto-cellular { --c: var(--fy-protocol-cellular); }
+.proto-satellite { --c: var(--fy-protocol-satellite); }
+.proto-gnss { --c: var(--fy-protocol-gnss); }
+.proto-audio { --c: var(--fy-protocol-audio); }
+.proto-rf { --c: var(--fy-protocol-rf); }
+.tone-active { --c: var(--fy-status-active); }
+.tone-warning { --c: var(--fy-status-warning); }
+.tone-error { --c: var(--fy-status-error); }
+.tone-disabled { --c: var(--fy-status-disabled); }
+.tone-inactive { --c: var(--fy-status-inactive); }
+.tone-info { --c: var(--fy-threat-info-text); }
+.sig-excellent { --c: var(--fy-signal-excellent); }
+.sig-good { --c: var(--fy-signal-good); }
+.sig-medium { --c: var(--fy-signal-medium); }
+.sig-weak { --c: var(--fy-signal-weak); }
+.sig-very-weak { --c: var(--fy-signal-very-weak); }
+.c { color: var(--c); }
+.sev-text { color: var(--sev-text); }
+
+/* ThreatBadge(threatLevel, compact, showIcon) */
+.badge {
+  display: inline-flex; align-items: center; gap: var(--fy-space-xs);
+  padding: var(--fy-space-xs) var(--fy-space-sm);
+  border-radius: var(--fy-radius-sm);
+  background: var(--sev-container); color: var(--sev-on);
+  font-size: 14px; line-height: 20px; font-weight: 700; letter-spacing: 0.1px; white-space: nowrap; flex: none;
+}
+.badge .ic { width: var(--fy-size-icon-sm); height: var(--fy-size-icon-sm); }
+.sev-critical > .badge, .sev-high > .badge, .badge.sev-critical, .badge.sev-high { font-weight: 800; box-shadow: var(--fy-elevation-level1); }
+.badge.compact { padding: var(--fy-space-xxs) var(--fy-space-xs); border-radius: var(--fy-radius-xs); font-size: 11px; line-height: 16px; letter-spacing: 0.5px; box-shadow: none; }
+.badge.compact .ic { width: var(--fy-size-icon-xs); height: var(--fy-size-icon-xs); }
+
+/* StatusChip(label, tone, icon) / ProtocolChip(protocol) */
+.chip {
+  display: inline-flex; align-items: center; gap: var(--fy-space-xs);
+  padding: var(--fy-space-xs) var(--fy-space-sm);
+  border-radius: var(--fy-radius-sm);
+  background: color-mix(in srgb, var(--c) calc(var(--fy-opacity-tint) * 100%), var(--fy-surface));
+  color: var(--c);
+  font-size: 11px; line-height: 16px; font-weight: 700; letter-spacing: 0.5px; white-space: nowrap; flex: none;
+}
+.chip .ic { width: var(--fy-size-icon-xs); height: var(--fy-size-icon-xs); }
+.chip-dot { width: var(--fy-size-status-dot); height: var(--fy-size-status-dot); border-radius: var(--fy-radius-full); background: currentColor; flex: none; }
+
+/* Material FilterChip / AssistChip as used in FilterBottomSheet and QuickFiltersRow */
+.fchip {
+  display: inline-flex; align-items: center; gap: var(--fy-space-sm);
+  min-height: 32px; padding: 0 var(--fy-space-lg);
+  border-radius: var(--fy-radius-sm); border: 1px solid var(--fy-outline);
+  background: transparent; color: var(--fy-on-surface-variant);
+  font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: 0.1px; white-space: nowrap;
+}
+.fchip .ic { width: var(--fy-size-icon-sm); height: var(--fy-size-icon-sm); }
+.fchip.selected { background: var(--fy-secondary-container); color: var(--fy-on-secondary-container); border-color: transparent; padding-left: var(--fy-space-sm); }
+.fchip.disabled { opacity: var(--fy-opacity-disabled); }
+
+/* Card + DetectionCard / SwipeableDetectionCard / FindingCard */
+.card { background: var(--fy-surface); color: var(--fy-on-surface); border-radius: var(--fy-radius-md); overflow: hidden; }
+.card.pad { padding: var(--fy-space-lg); }
+.card.variant { background: var(--fy-surface-variant); }
+.finding { display: flex; }
+.finding > .stripe { width: var(--fy-size-severity-stripe); background: var(--sev-accent); flex: none; }
+.finding > .body { flex: 1 1 auto; min-width: 0; padding: var(--fy-space-md); }
+.finding .head { display: flex; align-items: center; gap: var(--fy-space-md); }
+.tile { width: var(--fy-size-avatar); height: var(--fy-size-avatar); border-radius: var(--fy-radius-md); background: var(--sev-container); color: var(--sev-on); display: grid; place-items: center; flex: none; }
+.tile .ic { width: 28px; height: 28px; }
+.finding .title { font-size: 14px; line-height: 20px; font-weight: 700; letter-spacing: 0.1px; }
+.finding .ident { display: flex; align-items: center; gap: var(--fy-space-xs); font-family: var(--fy-font-mono); font-size: 12px; line-height: 16px; color: var(--fy-on-surface-variant); margin-top: var(--fy-space-xs); min-width: 0; }
+.finding .side { display: flex; flex-direction: column; align-items: flex-end; gap: var(--fy-space-xs); flex: none; font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.5px; color: var(--fy-on-surface-variant); }
+.finding .meta { display: flex; align-items: center; gap: var(--fy-space-md); margin-top: var(--fy-space-sm); font-size: 11px; line-height: 16px; font-weight: 500; letter-spacing: 0.5px; color: var(--fy-on-surface-variant); }
+.finding .meta > span { display: inline-flex; align-items: center; gap: var(--fy-space-xxs); }
+.finding .meta .loc { color: var(--fy-primary); font-family: var(--fy-font-mono); }
+.signal { display: inline-flex; align-items: center; gap: var(--fy-space-xs); color: var(--c); font-size: 11px; line-height: 16px; font-weight: 500; letter-spacing: 0.5px; }
+.inset { background: color-mix(in srgb, var(--fy-surface-variant) 50%, var(--fy-surface)); border-radius: var(--fy-radius-sm); padding: var(--fy-space-sm); margin-top: var(--fy-space-sm); font-family: var(--fy-font-mono); font-size: 11px; line-height: 16px; color: var(--fy-on-surface-variant); }
+
+/* SectionHeader(title, icon, action) */
+.section-header { display: flex; align-items: center; gap: var(--fy-space-sm); padding: var(--fy-space-sm) 0; color: var(--fy-primary); font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; }
+.section-header .ic { width: var(--fy-size-icon-sm); height: var(--fy-size-icon-sm); }
+.section-header .action { margin-left: auto; text-transform: none; }
+
+/* SettingsGroup / SettingsRow / SettingsSwitchRow / SettingsDivider */
+.settings-group { background: var(--fy-surface); border-radius: var(--fy-radius-md); overflow: hidden; }
+.settings-row { display: flex; align-items: center; gap: var(--fy-space-lg); min-height: var(--fy-size-row-min-height); padding: var(--fy-space-md) var(--fy-space-lg); }
+.settings-row > .ic { color: var(--fy-primary); }
+.settings-row .title { font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: 0.1px; color: var(--fy-on-surface); }
+.settings-row .subtitle { font-size: 12px; line-height: 16px; letter-spacing: 0.4px; color: var(--fy-on-surface-variant); }
+.settings-row .trail { color: var(--fy-on-surface-variant); display: inline-flex; align-items: center; flex: none; }
+.settings-row.disabled > .ic, .settings-row.disabled > .grow { opacity: var(--fy-opacity-disabled); }
+.settings-divider { height: 1px; background: var(--fy-outline-variant); margin: 0 var(--fy-space-lg); }
+
+/* Material Switch */
+.switch { position: relative; width: 52px; height: 32px; border-radius: var(--fy-radius-full); border: 2px solid var(--fy-outline); background: var(--fy-surface-variant); flex: none; }
+.switch::after { content: ""; position: absolute; top: 6px; left: 6px; width: 16px; height: 16px; border-radius: var(--fy-radius-full); background: var(--fy-outline); }
+.switch.on { background: var(--fy-primary); border-color: var(--fy-primary); }
+.switch.on::after { top: 2px; left: 22px; width: 24px; height: 24px; background: var(--fy-on-primary); }
+.switch.disabled { opacity: var(--fy-opacity-disabled); }
+
+/* Material Slider (FriendlyThresholdSlider) */
+.slider { position: relative; height: var(--fy-size-touch-target); display: flex; align-items: center; }
+.slider .track { position: relative; width: 100%; height: 4px; border-radius: var(--fy-radius-full); background: var(--fy-surface-variant); }
+.slider .fill { position: absolute; inset: 0 auto 0 0; border-radius: var(--fy-radius-full); background: var(--fy-primary); }
+.slider .thumb { position: absolute; top: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: var(--fy-radius-full); background: var(--fy-primary); box-shadow: var(--fy-elevation-level1); }
+.slider.disabled { opacity: var(--fy-opacity-disabled); }
+.slider-labels { display: flex; justify-content: space-between; font-size: 11px; line-height: 16px; color: var(--fy-on-surface-variant); }
+
+/* Material buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--fy-space-sm); min-height: 40px; padding: 0 var(--fy-space-xl); border-radius: var(--fy-radius-full); border: 1px solid transparent; font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: 0.1px; white-space: nowrap; background: transparent; color: var(--fy-primary); }
+.btn .ic { width: var(--fy-size-icon-sm); height: var(--fy-size-icon-sm); }
+.btn.filled { background: var(--fy-primary); color: var(--fy-on-primary); }
+.btn.tonal { background: var(--fy-secondary-container); color: var(--fy-on-secondary-container); }
+.btn.outlined { border-color: var(--fy-outline); }
+.btn.text { padding: 0 var(--fy-space-md); }
+.btn.danger { color: var(--fy-error); }
+.btn.filled.danger { background: var(--fy-error); color: var(--fy-on-error); }
+.btn.safe { background: color-mix(in srgb, var(--fy-status-active) calc(var(--fy-opacity-tint) * 100%), var(--fy-surface)); color: var(--fy-status-active); }
+.btn.threat { background: color-mix(in srgb, var(--fy-status-error) calc(var(--fy-opacity-tint) * 100%), var(--fy-surface)); color: var(--fy-status-error); }
+.btn.disabled { background: color-mix(in srgb, var(--fy-on-surface) 12%, transparent); color: var(--fy-on-surface); opacity: var(--fy-opacity-disabled); border-color: transparent; }
+.icon-btn { width: var(--fy-size-touch-target); height: var(--fy-size-touch-target); display: inline-grid; place-items: center; border-radius: var(--fy-radius-full); color: var(--fy-on-surface-variant); flex: none; }
+.touch-outline { outline: 1px dashed var(--fy-outline); outline-offset: -1px; }
+.fab { display: inline-flex; align-items: center; gap: var(--fy-space-sm); height: 56px; padding: 0 var(--fy-space-lg); border-radius: var(--fy-radius-lg); background: var(--fy-primary-container); color: var(--fy-on-primary-container); font-size: 14px; font-weight: 500; box-shadow: var(--fy-elevation-level3); }
+
+/* EmptyStateView / ErrorState / LoadingState */
+.state { display: flex; flex-direction: column; align-items: center; text-align: center; padding: var(--fy-space-xxl); }
+.state > .ic { width: var(--fy-size-icon-xl); height: var(--fy-size-icon-xl); color: var(--fy-on-surface-variant); margin-bottom: var(--fy-space-lg); }
+.state.error > .ic { color: var(--fy-error); }
+.state .title { font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: 0.15px; color: var(--fy-on-surface); }
+.state .message { margin-top: var(--fy-space-xs); color: var(--fy-on-surface-variant); letter-spacing: 0.25px; max-width: 40ch; }
+.state .footnote { margin-top: var(--fy-space-sm); font-size: 11px; line-height: 16px; color: var(--fy-on-surface-variant); }
+.state .btn { margin-top: var(--fy-space-lg); }
+.spinner { width: var(--fy-size-icon-lg); height: var(--fy-size-icon-lg); border-radius: var(--fy-radius-full); border: 3px solid var(--fy-surface-variant); border-top-color: var(--fy-primary); animation: fy-spin 1s linear infinite; margin-bottom: var(--fy-space-lg); }
+@keyframes fy-spin { to { transform: rotate(360deg); } }
+.skeleton { height: 12px; border-radius: var(--fy-radius-xs); background: var(--fy-surface-variant); animation: fy-pulse var(--fy-motion-pulse) ease-in-out infinite alternate; }
+@keyframes fy-pulse { from { opacity: var(--fy-opacity-disabled); } to { opacity: 1; } }
+
+/* ConfirmDialog / AlertDialog */
+.scrim { background: color-mix(in srgb, var(--fy-background) 50%, transparent); border-radius: var(--fy-radius-md); padding: var(--fy-space-xl) var(--fy-space-lg); display: grid; place-items: center; }
+.dialog { width: 100%; max-width: 312px; background: var(--fy-surface); color: var(--fy-on-surface); border-radius: var(--fy-radius-xl); padding: var(--fy-space-xl); box-shadow: var(--fy-elevation-level3); display: flex; flex-direction: column; }
+.dialog > .ic { align-self: center; margin-bottom: var(--fy-space-lg); color: var(--fy-primary); }
+.dialog.destructive > .ic { color: var(--fy-error); }
+.dialog .title { font-size: 24px; line-height: 32px; font-weight: 600; margin-bottom: var(--fy-space-lg); }
+.dialog.has-icon .title { text-align: center; }
+.dialog .message { color: var(--fy-on-surface-variant); letter-spacing: 0.25px; }
+.dialog .actions { display: flex; justify-content: flex-end; gap: var(--fy-space-sm); margin-top: var(--fy-space-xl); }
+
+/* banners (PatternAlertBanner, FalsePositiveBanner, HeuristicRulesUnavailableNotice) */
+.banner { display: flex; gap: var(--fy-space-md); align-items: flex-start; padding: var(--fy-space-md) var(--fy-space-lg); border-radius: var(--fy-radius-md); background: var(--sev-container, var(--fy-surface-variant)); color: var(--fy-on-surface); }
+.banner > .ic { color: var(--sev-on, var(--fy-on-surface-variant)); }
+.banner .title { font-weight: 700; color: var(--sev-on, var(--fy-on-surface)); }
+.banner .text { font-size: 12px; line-height: 16px; }
+
+/* ThreatHeader */
+.threat-header { display: flex; flex-direction: column; align-items: center; gap: var(--fy-space-md); padding: 20px; text-align: center; background: linear-gradient(to bottom, color-mix(in srgb, var(--sev-accent) 40%, var(--fy-surface)), color-mix(in srgb, var(--sev-accent) 20%, var(--fy-surface)), var(--fy-surface)); }
+.threat-header .device { font-size: 16px; line-height: 24px; font-weight: 600; }
+.threat-header .orb { width: 80px; height: 80px; border-radius: var(--fy-radius-full); background: color-mix(in srgb, var(--sev-accent) 20%, var(--fy-surface)); display: grid; place-items: center; box-shadow: var(--fy-elevation-level2); }
+.threat-header .orb > span { width: 60px; height: 60px; border-radius: var(--fy-radius-full); background: color-mix(in srgb, var(--sev-accent) 30%, var(--fy-surface)); color: var(--sev-accent); display: grid; place-items: center; }
+.threat-header .score { font-size: 45px; line-height: 52px; font-weight: 700; color: var(--sev-text); }
+.threat-header .score small { display: inline; font-size: 22px; line-height: 28px; font-weight: 500; color: var(--fy-on-surface-variant); }
+.threat-header .context { font-weight: 500; color: var(--sev-text); }
+
+/* StatusCard / SubsystemIndicator / ScanningRadar */
+.subsystems { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: var(--fy-space-sm); }
+.subsystem { display: flex; flex-direction: column; align-items: center; gap: var(--fy-space-xs); padding: var(--fy-space-sm); border-radius: var(--fy-radius-sm); background: color-mix(in srgb, var(--c) calc(var(--fy-opacity-tint) * 100%), var(--fy-surface)); color: var(--c); font-size: 11px; line-height: 16px; font-weight: 500; text-align: center; }
+.subsystem small { color: var(--fy-on-surface-variant); }
+.radar { width: 80px; height: 80px; border-radius: var(--fy-radius-full); border: 2px solid var(--fy-primary); position: relative; flex: none; background: radial-gradient(circle, transparent 38%, color-mix(in srgb, var(--fy-primary) 30%, transparent) 39%, transparent 41%, transparent 68%, color-mix(in srgb, var(--fy-primary) 30%, transparent) 69%, transparent 71%); overflow: hidden; }
+.radar::after { content: ""; position: absolute; inset: 0; background: conic-gradient(from 0deg, transparent 0 75%, color-mix(in srgb, var(--fy-primary) 60%, transparent)); animation: fy-spin var(--fy-motion-sweep) linear infinite; }
+.radar.idle { border-color: var(--fy-outline); background: none; }
+.radar.idle::after { display: none; }
+.stat { display: flex; flex-direction: column; align-items: center; }
+.stat b { font-size: 22px; line-height: 28px; font-weight: 600; }
+.stat span { font-size: 11px; line-height: 16px; color: var(--fy-on-surface-variant); }
+
+/* screen-pattern frame */
+.phone { width: 100%; max-width: 380px; margin: 0 auto; border-radius: var(--fy-radius-xl); border: 1px solid var(--fy-outline-variant); background: var(--fy-background); overflow: hidden; }
+.appbar { display: flex; align-items: center; gap: var(--fy-space-xs); min-height: 64px; padding: 0 var(--fy-space-xs) 0 var(--fy-space-lg); background: var(--fy-background); font-size: 22px; line-height: 28px; font-weight: 600; }
+.appbar.nav { padding-left: var(--fy-space-xs); }
+.appbar .icon-btn { color: var(--fy-on-surface); }
+.tabs { display: flex; border-bottom: 1px solid var(--fy-outline-variant); }
+.tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: var(--fy-space-xxs); min-height: var(--fy-size-touch-target); padding: var(--fy-space-sm) 0; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--fy-on-surface-variant); border-bottom: 2px solid transparent; justify-content: center; }
+.tab.selected { color: var(--fy-primary); border-bottom-color: var(--fy-primary); }
+.screen { padding: var(--fy-space-lg); display: flex; flex-direction: column; gap: var(--fy-space-sm); }
+.sheet { background: var(--fy-surface); border-radius: var(--fy-radius-xl) var(--fy-radius-xl) 0 0; overflow: hidden; }
+.sheet .handle { width: 32px; height: 4px; border-radius: var(--fy-radius-full); background: var(--fy-on-surface-variant); opacity: 0.4; margin: var(--fy-space-md) auto; }
+.sheet .content { padding: var(--fy-space-lg); display: flex; flex-direction: column; gap: var(--fy-space-md); }
+.kv { display: flex; justify-content: space-between; gap: var(--fy-space-lg); padding: var(--fy-space-xs) 0; }
+.kv > span:first-child { color: var(--fy-on-surface-variant); }
+.kv > span:last-child { font-family: var(--fy-font-mono); font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.actionbar { display: flex; gap: var(--fy-space-sm); padding: var(--fy-space-md) var(--fy-space-lg); border-top: 1px solid var(--fy-outline-variant); background: var(--fy-surface); }
+.actionbar .btn { flex: 1; padding: 0 var(--fy-space-md); min-height: var(--fy-size-touch-target); }
+.pill-count { display: inline-block; padding: var(--fy-space-xxs) var(--fy-space-sm); border-radius: var(--fy-radius-full); background: var(--fy-primary-container); color: var(--fy-on-primary-container); font-size: 11px; line-height: 16px; font-weight: 500; }
+
+.do-dont { display: grid; grid-template-columns: 1fr 1fr; gap: var(--fy-space-md); }
+.do-dont > div { border-radius: var(--fy-radius-md); padding: var(--fy-space-md); background: var(--fy-surface); border-top: 3px solid var(--fy-status-active); }
+.do-dont > div.dont { border-top-color: var(--fy-status-error); }
+.do-dont h4 { margin: 0 0 var(--fy-space-xs); font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-dot, .spinner, .skeleton, .radar::after { animation: none; }
+}
+</style>
+</head>
+<body>
+<header class="ds-head">
+<p class="ds-group">Components</p>
+<h1>Status indicators</h1>
+<p class="ds-desc">StatusChip, SubsystemIndicator, ScanningRadar, SignalIndicator and StatItem (ui/components/SeverityComponents.kt, StatusComponents.kt, DetectionCard.kt).</p>
+</header>
+<main class="ds-pair">
+<section class="ds-panel theme-dark" aria-label="Dark theme">
+<h2 class="ds-mode">Dark (shipping theme)</h2>
+<p class="ds-label">StatusChip(label, tone) - dot or icon plus a word</p>
+<div class="row wrap">
+  <span class="chip tone-active"><span class="chip-dot"></span>ACTIVE</span>
+  <span class="chip tone-warning"><span class="chip-dot"></span>Degraded</span>
+  <span class="chip tone-error"><span class="chip-dot"></span>Failed</span>
+  <span class="chip tone-disabled"><span class="chip-dot"></span>Disabled</span>
+  <span class="chip tone-inactive"><span class="chip-dot"></span>Off</span>
+  <span class="chip tone-info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>Learning</span>
+</div>
+<p class="ds-label">SubsystemIndicator - one per scanner</p>
+<div class="subsystems">
+  <div class="subsystem tone-active"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17.71 7.71 12 2h-1v7.59L6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 11 14.41V22h1l5.71-5.71-4.3-4.29 4.3-4.29zM13 5.83l1.88 1.88L13 9.59V5.83zm1.88 10.46L13 18.17v-3.76l1.88 1.88z"/></svg>BLE<small>Active</small></div>
+  <div class="subsystem tone-active"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8 3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4 2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg>Wi-Fi<small>Active</small></div>
+  <div class="subsystem tone-warning"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 13h2v9h-2z"/><circle cx="12" cy="10" r="2"/><path d="M7.1 5.1 5.7 3.7a9 9 0 0 0 0 12.6l1.4-1.4a7 7 0 0 1 0-9.8zm9.8 0a7 7 0 0 1 0 9.8l1.4 1.4a9 9 0 0 0 0-12.6z"/></svg>Cellular<small>Limited</small></div>
+  <div class="subsystem tone-error"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3c-.46-4.17-3.77-7.48-7.94-7.94V1h-2v2.06C6.83 3.52 3.52 6.83 3.06 11H1v2h2.06c.46 4.17 3.77 7.48 7.94 7.94V23h2v-2.06c4.17-.46 7.48-3.77 7.94-7.94H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/></svg>GNSS<small>No permission</small></div>
+  <div class="subsystem tone-inactive"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 12h2v10h-2z"/><circle cx="12" cy="9" r="2"/><path d="M12 3a6 6 0 0 0-6 6h2a4 4 0 0 1 8 0h2a6 6 0 0 0-6-6z"/></svg>RF<small>Off</small></div>
+</div>
+<p class="ds-label">StatusCard - scanning and idle</p>
+<div class="stack">
+  <div class="card pad row" style="gap:var(--fy-space-lg)">
+    <div class="radar" role="img" aria-label="Scanning"></div>
+    <div class="grow"><div class="t-title-medium">Scanning</div><div class="t-body-small muted">7 subsystems, last sweep 4s ago</div></div>
+    <div class="stat"><b>12</b><span>Detections</span></div>
+    <div class="stat"><b class="sev-text sev-high">3</b><span>High+</span></div>
+  </div>
+  <div class="card pad row" style="gap:var(--fy-space-lg)">
+    <div class="radar idle" role="img" aria-label="Not scanning"></div>
+    <div class="grow"><div class="t-title-medium">Not scanning</div><div class="t-body-small muted">Last scan Dec 09, 21:14</div></div>
+    <span class="btn filled"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5v14l11-7z"/></svg>Start</span>
+  </div>
+</div>
+<p class="ds-label">SignalIndicator - label first, dBm for advanced mode</p>
+<div class="row wrap" style="gap:var(--fy-space-lg)">
+  <span class="signal sig-excellent"><svg class="ic xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17 4h3v16h-3zM5 14h3v6H5zm6-5h3v11h-3z"/></svg>Strong</span>
+  <span class="signal sig-medium"><svg class="ic xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17 4h3v16h-3zM5 14h3v6H5zm6-5h3v11h-3z"/></svg>Medium</span>
+  <span class="signal sig-weak"><svg class="ic xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17 4h3v16h-3zM5 14h3v6H5zm6-5h3v11h-3z"/></svg>Weak</span>
+  <span class="signal sig-very-weak"><svg class="ic xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17 4h3v16h-3zM5 14h3v6H5zm6-5h3v11h-3z"/></svg>Weak</span>
+  <span class="signal tone-inactive"><svg class="ic xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17 4h3v16h-3zM5 14h3v6H5zm6-5h3v11h-3z"/></svg>Unknown</span>
+</div>
+
+</section>
+<section class="ds-panel theme-light" aria-label="Light theme">
+<h2 class="ds-mode">Light</h2>
+<p class="ds-label">StatusChip(label, tone) - dot or icon plus a word</p>
+<div class="row wrap">
+  <span class="chip tone-active"><span class="chip-dot"></span>ACTIVE</span>
+  <span class="chip tone-warning"><span class="chip-dot"></span>Degraded</span>
+  <span class="chip tone-error"><span class="chip-dot"></span>Failed</span>
+  <span class="chip tone-disabled"><span class="chip-dot"></span>Disabled</span>
+  <span class="chip tone-inactive"><span class="chip-dot"></span>Off</span>
+  <span class="chip tone-info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>Learning</span>
+</div>
+<p class="ds-label">SubsystemIndicator - one per scanner</p>
+<div class="subsystems">
+  <div class="subsystem tone-active"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17.71 7.71 12 2h-1v7.59L6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 11 14.41V22h1l5.71-5.71-4.3-4.29 4.3-4.29zM13 5.83l1.88 1.88L13 9.59V5.83zm1.88 10.46L13 18.17v-3.76l1.88 1.88z"/></svg>BLE<small>Active</small></div>
+  <div class="subsystem tone-active"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8 3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4 2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg>Wi-Fi<small>Active</small></div>
+  <div class="subsystem tone-warning"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 13h2v9h-2z"/><circle cx="12" cy="10" r="2"/><path d="M7.1 5.1 5.7 3.7a9 9 0 0 0 0 12.6l1.4-1.4a7 7 0 0 1 0-9.8zm9.8 0a7 7 0 0 1 0 9.8l1.4 1.4a9 9 0 0 0 0-12.6z"/></svg>Cellular<small>Limited</small></div>
+  <div class="subsystem tone-error"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3c-.46-4.17-3.77-7.48-7.94-7.94V1h-2v2.06C6.83 3.52 3.52 6.83 3.06 11H1v2h2.06c.46 4.17 3.77 7.48 7.94 7.94V23h2v-2.06c4.17-.46 7.48-3.77 7.94-7.94H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/></svg>GNSS<small>No permission</small></div>
+  <div class="subsystem tone-inactive"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 12h2v10h-2z"/><circle cx="12" cy="9" r="2"/><path d="M12 3a6 6 0 0 0-6 6h2a4 4 0 0 1 8 0h2a6 6 0 0 0-6-6z"/></svg>RF<small>Off</small></div>
+</div>
+<p class="ds-label">StatusCard - scanning and idle</p>
+<div class="stack">
+  <div class="card pad row" style="gap:var(--fy-space-lg)">
+    <div class="radar" role="img" aria-label="Scanning"></div>
+    <div class="grow"><div class="t-title-medium">Scanning</div><div class="t-body-small muted">7 subsystems, last sweep 4s ago</div></div>
+    <div class="stat"><b>12</b><span>Detections</span></div>
+    <div class="stat"><b class="sev-text sev-high">3</b><span>High+</span></div>
+  </div>
+  <div class="card pad row" style="gap:var(--fy-space-lg)">
+    <div class="radar idle" role="img" aria-label="Not scanning"></div>
+    <div class="grow"><div class="t-title-medium">Not scanning</div><div class="t-body-small muted">Last scan Dec 09, 21:14</div></div>
+    <span class="btn filled"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5v14l11-7z"/></svg>Start</span>
+  </div>
+</div>
+<p class="ds-label">SignalIndicator - label first, dBm for advanced mode</p>
+<div class="row wrap" style="gap:var(--fy-space-lg)">
+  <span class="signal sig-excellent"><svg class="ic xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17 4h3v16h-3zM5 14h3v6H5zm6-5h3v11h-3z"/></svg>Strong</span>
+  <span class="signal sig-medium"><svg class="ic xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17 4h3v16h-3zM5 14h3v6H5zm6-5h3v11h-3z"/></svg>Medium</span>
+  <span class="signal sig-weak"><svg class="ic xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17 4h3v16h-3zM5 14h3v6H5zm6-5h3v11h-3z"/></svg>Weak</span>
+  <span class="signal sig-very-weak"><svg class="ic xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17 4h3v16h-3zM5 14h3v6H5zm6-5h3v11h-3z"/></svg>Weak</span>
+  <span class="signal tone-inactive"><svg class="ic xs" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17 4h3v16h-3zM5 14h3v6H5zm6-5h3v11h-3z"/></svg>Unknown</span>
+</div>
+
+</section>
+</main>
+</body>
+</html>

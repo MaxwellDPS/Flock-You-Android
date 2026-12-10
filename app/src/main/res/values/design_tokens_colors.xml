@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GENERATED FILE - DO NOT EDIT. Source: design-system/tokens/tokens.json -->
+<!-- Regenerate: python3 scripts/design_tokens.py -->
+<!-- Dark-theme design-token colours that are not declared in colors.xml. OEM builds may override them. -->
+<resources>
+    <color name="md_theme_dark_outlineVariant">#30363D</color>
+    <color name="threat_critical_text">#FF6E82</color>
+    <color name="threat_critical_container">#4E1A2A</color>
+    <color name="threat_critical_on_container">#FF8FA0</color>
+    <color name="threat_high_text">#FF8A65</color>
+    <color name="threat_high_container">#4E2922</color>
+    <color name="threat_high_on_container">#FFAB91</color>
+    <color name="threat_medium_text">#FFC233</color>
+    <color name="threat_medium_container">#4E3F1A</color>
+    <color name="threat_medium_on_container">#FFD166</color>
+    <color name="threat_low_text">#9CCC65</color>
+    <color name="threat_low_container">#32432C</color>
+    <color name="threat_low_on_container">#B5DB8A</color>
+    <color name="threat_info_text">#82C4F8</color>
+    <color name="threat_info_container">#294055</color>
+    <color name="threat_info_on_container">#A6D4FA</color>
+    <color name="protocol_wifi">#4DD0E1</color>
+    <color name="protocol_bluetooth_le">#82B1FF</color>
+    <color name="protocol_cellular">#FFB74D</color>
+    <color name="protocol_satellite">#B39DDB</color>
+    <color name="protocol_gnss">#4DB6AC</color>
+    <color name="protocol_audio">#F48FB1</color>
+    <color name="protocol_rf">#FF8A65</color>
+    <color name="signal_unknown">#9E9E9E</color>
+</resources>

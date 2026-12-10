@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -87,9 +88,9 @@ internal fun SatelliteMainConnectionCard(
                                 .clip(CircleShape)
                                 .background(
                                     when {
-                                        isConnected -> Color(0xFF4CAF50)
-                                        isScanning -> Color(0xFFFFC107)
-                                        else -> Color(0xFF9E9E9E)
+                                        isConnected -> FlockTheme.colors.statusActive
+                                        isScanning -> FlockTheme.colors.statusDisabled
+                                        else -> FlockTheme.colors.statusInactive
                                     }
                                 )
                         )
@@ -127,9 +128,9 @@ internal fun SatelliteMainConnectionCard(
                             contentDescription = null,
                             modifier = Modifier.size(32.dp),
                             tint = when {
-                                state.signalStrength >= 3 -> Color(0xFF4CAF50)
-                                state.signalStrength >= 2 -> Color(0xFFFFC107)
-                                else -> Color(0xFFF44336)
+                                state.signalStrength >= 3 -> FlockTheme.colors.statusActive
+                                state.signalStrength >= 2 -> FlockTheme.colors.statusDisabled
+                                else -> FlockTheme.colors.statusError
                             }
                         )
                         Text(
@@ -172,9 +173,9 @@ internal fun SatelliteMainConnectionCard(
                 shape = RoundedCornerShape(8.dp),
                 color = when (status) {
                     is com.flockyou.service.SubsystemStatus.Active ->
-                        Color(0xFF4CAF50).copy(alpha = 0.1f)
+                        FlockTheme.colors.statusActive.copy(alpha = 0.1f)
                     is com.flockyou.service.SubsystemStatus.PermissionDenied ->
-                        Color(0xFFF44336).copy(alpha = 0.1f)
+                        FlockTheme.colors.statusError.copy(alpha = 0.1f)
                     else -> MaterialTheme.colorScheme.surfaceVariant
                 }
             ) {
@@ -193,9 +194,9 @@ internal fun SatelliteMainConnectionCard(
                         contentDescription = null,
                         tint = when (status) {
                             is com.flockyou.service.SubsystemStatus.Active ->
-                                Color(0xFF4CAF50)
+                                FlockTheme.colors.statusActive
                             is com.flockyou.service.SubsystemStatus.PermissionDenied ->
-                                Color(0xFFF44336)
+                                FlockTheme.colors.statusError
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         modifier = Modifier.size(20.dp)
@@ -245,11 +246,11 @@ internal fun SatelliteFullTechnicalCard(state: SatelliteConnectionState) {
 
     // Get orbit color based on estimation
     val orbitColor = when (state.estimatedOrbit) {
-        SatelliteMonitor.OrbitType.LEO -> Color(0xFF4CAF50)
-        SatelliteMonitor.OrbitType.MEO -> Color(0xFF2196F3)
-        SatelliteMonitor.OrbitType.GEO -> Color(0xFFFF9800)
-        SatelliteMonitor.OrbitType.SPOOFED -> Color(0xFFF44336)
-        SatelliteMonitor.OrbitType.UNKNOWN -> Color(0xFF9E9E9E)
+        SatelliteMonitor.OrbitType.LEO -> FlockTheme.colors.statusActive
+        SatelliteMonitor.OrbitType.MEO -> FlockTheme.colors.threatInfo.accent
+        SatelliteMonitor.OrbitType.GEO -> FlockTheme.colors.statusWarning
+        SatelliteMonitor.OrbitType.SPOOFED -> FlockTheme.colors.statusError
+        SatelliteMonitor.OrbitType.UNKNOWN -> FlockTheme.colors.statusInactive
     }
 
     Card(
@@ -355,9 +356,9 @@ internal fun SatelliteFullTechnicalCard(state: SatelliteConnectionState) {
                             "NR ARFCN",
                             nrarfcn.toString(),
                             valueColor = if (SatelliteMonitor.Companion.NTNBands.isValidNtnArfcn(nrarfcn)) {
-                                Color(0xFF4CAF50)
+                                FlockTheme.colors.statusActive
                             } else {
-                                Color(0xFFFF9800)
+                                FlockTheme.colors.statusWarning
                             }
                         )
                         SatelliteMonitor.Companion.NTNBands.getNtnBandFromArfcn(nrarfcn)?.let { band ->
@@ -432,18 +433,18 @@ private fun RttOrbitValidationStatus(
 
     val (bgColor, textColor, message) = when {
         estimatedOrbit == SatelliteMonitor.OrbitType.SPOOFED -> Triple(
-            Color(0xFFF44336).copy(alpha = 0.1f),
-            Color(0xFFF44336),
+            FlockTheme.colors.statusError.copy(alpha = 0.1f),
+            FlockTheme.colors.statusError,
             "RTT too fast for satellite - possible spoofing"
         )
         !isValid -> Triple(
-            Color(0xFFFF9800).copy(alpha = 0.1f),
-            Color(0xFFFF9800),
+            FlockTheme.colors.statusWarning.copy(alpha = 0.1f),
+            FlockTheme.colors.statusWarning,
             "RTT mismatch: Expected ${expectedOrbit.displayName}, measured ${estimatedOrbit.displayName}"
         )
         else -> Triple(
-            Color(0xFF4CAF50).copy(alpha = 0.1f),
-            Color(0xFF4CAF50),
+            FlockTheme.colors.statusActive.copy(alpha = 0.1f),
+            FlockTheme.colors.statusActive,
             "RTT validates ${estimatedOrbit.displayName} (${measuredRttMs}ms)"
         )
     }
@@ -612,12 +613,12 @@ private fun SatelliteCapabilityChip(
         },
         colors = AssistChipDefaults.assistChipColors(
             containerColor = if (enabled) {
-                Color(0xFF4CAF50).copy(alpha = 0.1f)
+                FlockTheme.colors.statusActive.copy(alpha = 0.1f)
             } else {
                 MaterialTheme.colorScheme.surfaceVariant
             },
             leadingIconContentColor = if (enabled) {
-                Color(0xFF4CAF50)
+                FlockTheme.colors.statusActive
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             }
@@ -797,9 +798,9 @@ private fun ApiDataRow(label: String, value: String) {
             fontWeight = FontWeight.Medium,
             fontFamily = FontFamily.Monospace,
             color = when {
-                value == "null" -> Color(0xFF9E9E9E)
-                value == "true" -> Color(0xFF4CAF50)
-                value == "false" -> Color(0xFFF44336)
+                value == "null" -> FlockTheme.colors.statusInactive
+                value == "true" -> FlockTheme.colors.statusActive
+                value == "false" -> FlockTheme.colors.statusError
                 else -> MaterialTheme.colorScheme.onSurface
             }
         )

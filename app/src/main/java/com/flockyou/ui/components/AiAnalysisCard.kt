@@ -327,7 +327,7 @@ fun FalsePositiveBanner(
                 if (reasons.isNotEmpty()) {
                     IconButton(
                         onClick = { isExpanded = !isExpanded },
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(com.flockyou.ui.theme.FlockTheme.sizes.touchTarget)
                     ) {
                         Icon(
                             imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,

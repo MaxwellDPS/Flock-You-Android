@@ -514,7 +514,7 @@ fun MainViewModel.exportAllDebugInfo(): String {
         // Group by threat level
         val byThreatLevel = state.detections.groupBy { it.threatLevel }
         sb.appendLine("By Threat Level:")
-        byThreatLevel.entries.sortedByDescending { it.key.ordinal }.forEach { (level, detections) ->
+        byThreatLevel.entries.sortedByDescending { it.key.severity }.forEach { (level, detections) ->
             sb.appendLine("  $level: ${detections.size}")
         }
         sb.appendLine()

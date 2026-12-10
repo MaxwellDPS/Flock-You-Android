@@ -529,12 +529,9 @@ private fun CustomRuleCard(
                         text = "${rule.threatScore}",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = when {
-                            rule.threatScore >= 90 -> Color(0xFFD32F2F)
-                            rule.threatScore >= 70 -> Color(0xFFF57C00)
-                            rule.threatScore >= 50 -> Color(0xFFFBC02D)
-                            else -> Color(0xFF388E3C)
-                        }
+                        color = com.flockyou.ui.theme.FlockTheme.colors.threat(
+                            com.flockyou.data.model.scoreToThreatLevel(rule.threatScore)
+                        ).text
                     )
                 }
                 

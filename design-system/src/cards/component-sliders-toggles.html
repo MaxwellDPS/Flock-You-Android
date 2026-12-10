@@ -1,0 +1,30 @@
+<!-- card
+group: Components
+title: Sliders and toggles
+description: Material Switch and Slider as styled by the theme; FriendlyThresholdSlider (ui/components/settings) adds plain-language end labels.
+-->
+<p class="ds-label">Switch: off, on, disabled</p>
+<div class="row" style="gap:var(--fy-space-lg)">
+  <span class="switch" role="switch" aria-checked="false"></span>
+  <span class="switch on" role="switch" aria-checked="true"></span>
+  <span class="switch disabled" role="switch" aria-checked="false" aria-disabled="true"></span>
+  <span class="switch on disabled" role="switch" aria-checked="true" aria-disabled="true"></span>
+</div>
+<p class="ds-label">FriendlyThresholdSlider</p>
+<div class="card pad">
+  <div class="row between"><span class="t-title-small">Minimum signal strength</span><span class="t-data-small c" style="--c:var(--fy-primary)">-90 dBm</span></div>
+  <div class="t-body-small muted">Ignore devices weaker than this</div>
+  <div class="slider" role="slider" aria-valuemin="-100" aria-valuemax="-40" aria-valuenow="-90"><div class="track"><div class="fill" style="width:17%"></div><div class="thumb" style="left:17%"></div></div></div>
+  <div class="slider-labels"><span>More detections</span><span>Fewer, closer</span></div>
+</div>
+<p class="ds-label">Disabled (protocol off)</p>
+<div class="card pad">
+  <div class="row between"><span class="t-title-small muted">Proximity alert</span><span class="t-data-small muted">-50 dBm</span></div>
+  <div class="slider disabled"><div class="track"><div class="fill" style="width:66%"></div><div class="thumb" style="left:66%"></div></div></div>
+</div>
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Switch</td><td>Lives at the end of a SettingsSwitchRow; the row toggles. Never a bare switch with a separate label.</td></tr>
+  <tr><td>Slider</td><td>48dp tall touch area. Show the current value in <code>dataSmall</code> and say what each end means in words.</td></tr>
+  <tr><td>Defaults</td><td>A default slider position reproduces the built-in detection constant; offer "Reset" in the section header.</td></tr>
+</tbody></table>
