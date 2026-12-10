@@ -74,7 +74,9 @@ fun SatelliteConnectionBanner(
 @Composable
 fun AiAnalysisResultDialog(
     result: com.flockyou.data.AiAnalysisResult,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** Radio-supplied names that may occur in the text; drawn as plain text (see MarkdownLite.kt). */
+    literals: List<String> = emptyList()
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -102,10 +104,7 @@ fun AiAnalysisResultDialog(
                 if (result.success) {
                     // Main analysis
                     result.analysis?.let { analysis ->
-                        Text(
-                            text = analysis,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        MarkdownLiteText(text = analysis, literals = literals)
                     }
 
                     // Threat assessment

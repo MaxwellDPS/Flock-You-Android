@@ -23,6 +23,8 @@ import com.flockyou.ai.correlation.CorrelatedThreat
 import com.flockyou.ai.correlation.CorrelationType
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.ThreatLevel
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.util.CopyText
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -98,7 +100,7 @@ fun IncidentCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "${correlatedThreat.detections.size} detections | $timeSpan",
+                        text = "${CopyText.count(correlatedThreat.detections.size, "detection")} \u00b7 $timeSpan",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -122,12 +124,13 @@ fun IncidentCard(
             Spacer(modifier = Modifier.height(8.dp))
 
             // Analysis text
-            Text(
+            // Markdown subset (headings, bullets, bold); device names stay plain text.
+            val literals = remember(correlatedThreat) { correlatedThreat.attackerControlledText() }
+            MarkdownLiteText(
                 text = correlatedThreat.analysis,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
-                maxLines = if (expanded) Int.MAX_VALUE else 2,
-                overflow = TextOverflow.Ellipsis
+                literals = literals,
+                maxBlocks = if (expanded) Int.MAX_VALUE else 2,
+                maxLinesPerBlock = if (expanded) Int.MAX_VALUE else 2
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -154,12 +157,15 @@ fun IncidentCard(
                         }
                     }
                 }
-                Text(
-                    text = "${(correlatedThreat.correlationScore * 100).toInt()}% confidence",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
+
+            // The score is never shown without what it rests on.
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
+            Text(
+                text = correlatedThreat.scoreLabel(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             // Expanded section: constituent detections + recommendations
             AnimatedVisibility(
@@ -229,13 +235,13 @@ fun IncidentCard(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             meta.locationCount?.let {
-                                MetadataChip(label = "$it locations")
+                                MetadataChip(label = CopyText.count(it, "location"))
                             }
                             correlatedThreat.spatialProximity?.let {
                                 MetadataChip(label = "${it.toInt()}m radius")
                             }
                             meta.trackerCount?.let {
-                                MetadataChip(label = "$it trackers")
+                                MetadataChip(label = CopyText.count(it, "tracker"))
                             }
                         }
                     }
@@ -300,15 +306,13 @@ private fun CompactDetectionItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                detection.macAddress?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
+                Text(
+                    text = detectionIdentifierLine(detection),
+                    style = FlockTheme.typography.dataSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             // Score + time

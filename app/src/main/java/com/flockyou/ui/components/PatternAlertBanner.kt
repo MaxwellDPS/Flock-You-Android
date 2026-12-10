@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -16,6 +17,11 @@ import com.flockyou.ai.correlation.CorrelatedThreat
 import com.flockyou.ai.correlation.CorrelationType
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.ui.components.toColor
+import com.flockyou.ui.theme.FlockTheme
+
+/** Blocks and lines of the analysis shown before "Show more": its title and first paragraph. */
+private const val COLLAPSED_BLOCKS = 2
+private const val COLLAPSED_LINES = 3
 
 /**
  * Banner card shown at the top of the detection list when cross-detection
@@ -146,32 +152,44 @@ private fun PatternAlertCard(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                Text(
+                // The analysis is written in a small markdown subset (headings, bullets, bold).
+                // Collapsed: its title and first paragraph. Device names stay plain text.
+                var showAll by rememberSaveable(correlatedThreat.id) { mutableStateOf(false) }
+                val literals = remember(correlatedThreat) { correlatedThreat.attackerControlledText() }
+                val blockCount = remember(correlatedThreat.analysis, literals) {
+                    parseMarkdownLite(correlatedThreat.analysis, literals).size
+                }
+                MarkdownLiteText(
                     text = correlatedThreat.analysis,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
-                    maxLines = 2
+                    literals = literals,
+                    maxBlocks = if (showAll) Int.MAX_VALUE else COLLAPSED_BLOCKS,
+                    maxLinesPerBlock = if (showAll) Int.MAX_VALUE else COLLAPSED_LINES
                 )
+                if (blockCount > COLLAPSED_BLOCKS) {
+                    TextButton(
+                        onClick = { showAll = !showAll },
+                        contentPadding = PaddingValues(horizontal = FlockTheme.spacing.xs)
+                    ) {
+                        Text(
+                            text = if (showAll) "Show less" else "Show more",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
+                }
 
-                Spacer(modifier = Modifier.height(4.dp))
-
-                // Detection count and correlation score
+                // What the alert rests on. The score is never shown without its basis.
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.DeviceHub,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(FlockTheme.sizes.iconXs)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(FlockTheme.spacing.xs))
                     Text(
-                        text = "${correlatedThreat.detections.size} related detections",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "${(correlatedThreat.correlationScore * 100).toInt()}% confidence",
+                        text = correlatedThreat.scoreLabel(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
