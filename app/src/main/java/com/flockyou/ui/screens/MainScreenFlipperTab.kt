@@ -111,7 +111,9 @@ fun FlipperTabContent(
     onSchedulerCardExpandedChange: (Boolean) -> Unit = {},
     onStatsCardExpandedChange: (Boolean) -> Unit = {},
     onCapabilitiesCardExpandedChange: (Boolean) -> Unit = {},
-    onAdvancedCardExpandedChange: (Boolean) -> Unit = {}
+    onAdvancedCardExpandedChange: (Boolean) -> Unit = {},
+    /** Tyre sensor (TPMS) card, see TpmsSensorsCard.kt. Null hides it. */
+    tpmsContent: (@Composable () -> Unit)? = null
 ) {
     // Setup wizard: opened automatically on a first-time user's first visit (the
     // ViewModel checks hasCompletedSetupWizard / hasEverConnected), or explicitly
@@ -193,6 +195,11 @@ fun FlipperTabContent(
                         wipsAlertCount = wipsAlertCount,
                         flipperStatus = flipperStatus
                     )
+                }
+
+                // Tyre sensors seen by the Sub-GHz scanner, with "mark as mine"
+                if (tpmsContent != null) {
+                    item(key = "flipper_tpms") { tpmsContent() }
                 }
 
                 // Capabilities Card
@@ -294,6 +301,10 @@ fun FlipperTabContent(
                             onTroubleshooting()
                         }
                     )
+                }
+                // The sensor list and own-vehicle marks stay reachable without a connection
+                if (tpmsContent != null) {
+                    item(key = "flipper_tpms") { tpmsContent() }
                 }
             }
             FlipperConnectionState.CONNECTING,

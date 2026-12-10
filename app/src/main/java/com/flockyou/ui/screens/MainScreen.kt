@@ -992,6 +992,7 @@ fun MainScreen(
                             scanSchedulerStatus = uiState.flipperScanSchedulerStatus,
                             onboardingSettings = flipperOnboardingSettings,
                             showSetupWizard = showFlipperSetupWizard,
+                            tpmsContent = { TpmsSensorsSection(viewModel.flipperScannerManager.tpmsMonitor) },
                             onShowSetupWizard = { viewModel.openFlipperSetupWizard() },
                             onDismissSetupWizard = { viewModel.dismissFlipperSetupWizard() },
                             onCompleteSetupWizard = { viewModel.completeFlipperSetupWizard() },
