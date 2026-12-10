@@ -595,6 +595,12 @@ fun AppNavigation(
         }
         composable("all_detections") {
             AllDetectionsScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigateToSignaturePacks = { navController.navigateSingleTop("signature_packs") }
+            )
+        }
+        composable("signature_packs") {
+            com.flockyou.ui.screens.SignaturePacksScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
