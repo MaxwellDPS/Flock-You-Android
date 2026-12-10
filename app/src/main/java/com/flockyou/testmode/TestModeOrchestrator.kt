@@ -9,6 +9,7 @@ import com.flockyou.data.model.DetectionSource
 import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.rssiToSignalStrength
+import com.flockyou.data.model.scoreToThreatLevel
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.scanner.CellularAnomaly
 import com.flockyou.scanner.CellularAnomalyType
@@ -450,12 +451,13 @@ class TestModeOrchestrator @Inject constructor(
 
     private suspend fun processWifiResults(results: List<android.net.wifi.ScanResult>) {
         for (result in results) {
+            val match = TestModeClassifier.classifyWifi(result.SSID, result.BSSID ?: "")
             val detection = Detection(
                 id = UUID.randomUUID().toString(),
                 timestamp = System.currentTimeMillis(),
                 protocol = DetectionProtocol.WIFI,
-                detectionMethod = DetectionMethod.SSID_PATTERN,
-                deviceType = com.flockyou.data.model.DeviceType.UNKNOWN_SURVEILLANCE,
+                detectionMethod = match?.method ?: DetectionMethod.SSID_PATTERN,
+                deviceType = match?.deviceType ?: com.flockyou.data.model.DeviceType.UNKNOWN_SURVEILLANCE,
                 deviceName = result.SSID,
                 macAddress = result.BSSID,
                 ssid = result.SSID,
@@ -463,12 +465,12 @@ class TestModeOrchestrator @Inject constructor(
                 signalStrength = rssiToSignalStrength(result.level),
                 latitude = currentLatitude,
                 longitude = currentLongitude,
-                threatLevel = ThreatLevel.MEDIUM,
-                threatScore = 50,
-                manufacturer = null,
+                threatLevel = match?.let { scoreToThreatLevel(it.threatScore) } ?: ThreatLevel.MEDIUM,
+                threatScore = match?.threatScore ?: 50,
+                manufacturer = match?.manufacturer,
                 firmwareVersion = null,
                 serviceUuids = null,
-                matchedPatterns = "[TEST_MODE]",
+                matchedPatterns = "[TEST_MODE]" + (match?.let { " ${it.description}" } ?: ""),
                 rawData = null,
                 isActive = true,
                 seenCount = 1,
@@ -487,12 +489,15 @@ class TestModeOrchestrator @Inject constructor(
     }
 
     private suspend fun processBleResult(result: MockBleScanResult) {
+        val match = TestModeClassifier.classifyBle(
+            result.device.name, result.device.serviceUuids, result.device.manufacturerData, result.device.address
+        )
         val detection = Detection(
             id = UUID.randomUUID().toString(),
             timestamp = System.currentTimeMillis(),
             protocol = DetectionProtocol.BLUETOOTH_LE,
-            detectionMethod = DetectionMethod.BLE_SERVICE_UUID,
-            deviceType = com.flockyou.data.model.DeviceType.UNKNOWN_SURVEILLANCE,
+            detectionMethod = match?.method ?: DetectionMethod.BLE_SERVICE_UUID,
+            deviceType = match?.deviceType ?: com.flockyou.data.model.DeviceType.UNKNOWN_SURVEILLANCE,
             deviceName = result.device.name,
             macAddress = result.device.address,
             ssid = null,
@@ -500,12 +505,12 @@ class TestModeOrchestrator @Inject constructor(
             signalStrength = rssiToSignalStrength(result.rssi),
             latitude = currentLatitude,
             longitude = currentLongitude,
-            threatLevel = ThreatLevel.MEDIUM,
-            threatScore = 50,
-            manufacturer = null,
+            threatLevel = match?.let { scoreToThreatLevel(it.threatScore) } ?: ThreatLevel.MEDIUM,
+            threatScore = match?.threatScore ?: 50,
+            manufacturer = match?.manufacturer,
             firmwareVersion = null,
             serviceUuids = result.device.serviceUuids.joinToString(","),
-            matchedPatterns = "[TEST_MODE]",
+            matchedPatterns = "[TEST_MODE]" + (match?.let { " ${it.description}" } ?: ""),
             rawData = null,
             isActive = true,
             seenCount = 1,

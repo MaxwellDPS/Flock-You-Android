@@ -48,6 +48,46 @@ internal object BleNamePatterns {
             threatScore = 85,
             description = "Pigvision BLE Device"
         ),
+
+        // ==================== ALPR Vendors Other Than Flock ====================
+        // Brand / product-name matches. These words have no common consumer use; no field
+        // capture of these advertised names is on record, so they cost nothing if never seen.
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^vigilant[ _-]?(alpr|lpr|l5|reaper)([ _-].*)?$",
+            deviceType = DeviceType.LICENSE_PLATE_READER,
+            manufacturer = "Motorola Solutions (Vigilant)",
+            threatScore = 85,
+            description = "Motorola Solutions Vigilant ALPR camera (L5 / Reaper)",
+            sourceUrl = "https://www.motorolasolutions.com/en_us/products/command-center-software/analysis-and-investigation/vigilant-fixed-lpr.html"
+        ),
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^(genetec[ _-]?)?(autovu|sharpv)([ _-].*)?$",
+            deviceType = DeviceType.LICENSE_PLATE_READER,
+            manufacturer = "Genetec (AutoVu)",
+            threatScore = 80,
+            description = "Genetec AutoVu SharpV ALPR camera",
+            sourceUrl = "https://www.genetec.com/products/unified-security/autovu"
+        ),
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^rekor([ _-].*)?$",
+            deviceType = DeviceType.LICENSE_PLATE_READER,
+            manufacturer = "Rekor Systems",
+            threatScore = 80,
+            description = "Rekor ALPR device (Rekor Scout / Edge)",
+            sourceUrl = "https://www.rekor.ai/"
+        ),
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^elsag([ _-].*)?$",
+            deviceType = DeviceType.LICENSE_PLATE_READER,
+            manufacturer = "Leonardo (ELSAG)",
+            threatScore = 80,
+            description = "Leonardo ELSAG ALPR camera / processor",
+            sourceUrl = "https://www.leonardocompany-us.com/lpr"
+        ),
         
         // ==================== Police Technology BLE Patterns ====================
         
@@ -353,6 +393,37 @@ internal object BleNamePatterns {
             manufacturer = "Blink (Amazon)",
             threatScore = 40,
             description = "Blink camera"
+        ),
+
+        // ==================== Camera Smart Glasses ====================
+        // Product-name matches; the stronger signal is the Bluetooth SIG company ID / member
+        // UUID match in VendorBleSignatures.kt (Luxottica 0x0D53, Snapchat 0x03C2, Meta 0x01AB).
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^(ray-?ban[ _-]?(meta|stories)|meta[ _-]?ray-?ban|oakley[ _-]?meta)([ _-].*)?$",
+            deviceType = DeviceType.SMART_GLASSES,
+            manufacturer = "Meta / EssilorLuxottica",
+            threatScore = 80,
+            description = "Ray-Ban / Oakley Meta camera glasses - can photograph, film and livestream bystanders",
+            sourceUrl = "https://www.meta.com/ai-glasses/"
+        ),
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^spectacles([ _-]?[0-9a-f]{2,8})?$",
+            deviceType = DeviceType.SMART_GLASSES,
+            manufacturer = "Snap Inc.",
+            threatScore = 75,
+            description = "Snap Spectacles camera glasses",
+            sourceUrl = "https://www.spectacles.com/"
+        ),
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^vuzix[ _-]?(blade|m[0-9]{3}|shield)([ _-].*)?$",
+            deviceType = DeviceType.SMART_GLASSES,
+            manufacturer = "Vuzix",
+            threatScore = 65,
+            description = "Vuzix smart glasses with camera (Blade / M-series / Shield)",
+            sourceUrl = "https://www.vuzix.com/"
         ),
 
         // ==================== Retail Beacon Patterns ====================

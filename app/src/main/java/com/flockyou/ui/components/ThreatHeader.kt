@@ -81,6 +81,7 @@ private fun getThreatContextText(threatLevel: ThreatLevel, deviceType: DeviceTyp
         deviceType in listOf(
             DeviceType.DRONE,
             DeviceType.HIDDEN_CAMERA,
+            DeviceType.SMART_GLASSES,
             DeviceType.HIDDEN_TRANSMITTER
         ) -> "covert surveillance detected"
         deviceType in listOf(

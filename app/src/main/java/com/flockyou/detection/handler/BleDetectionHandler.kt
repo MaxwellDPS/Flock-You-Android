@@ -227,6 +227,9 @@ class BleDetectionHandler @Inject constructor(
         DeviceType.GRAYKEY_DEVICE,
         DeviceType.PENGUIN_SURVEILLANCE,
         DeviceType.PIGVISION_SYSTEM,
+        DeviceType.LICENSE_PLATE_READER,
+        DeviceType.CCTV_CAMERA,
+        DeviceType.SMART_GLASSES,
         // Flipper Zero and hacking tools
         DeviceType.FLIPPER_ZERO,
         DeviceType.FLIPPER_ZERO_SPAM,
@@ -598,7 +601,7 @@ class BleDetectionHandler @Inject constructor(
      * 2. Advertising rate spike (Axon Signal trigger activation)
      * 3. Raven service UUID matching
      * 4. BLE device name pattern matching (includes Flipper Zero)
-     * 5. BLE service UUID matching
+     * 5. BLE service UUID matching, then SIG company ID / member UUID vendor signatures
      * 6. MAC prefix matching
      * 7. Consumer tracker detection (AirTag, Tile, SmartTag)
      *
@@ -657,6 +660,13 @@ class BleDetectionHandler @Inject constructor(
 
         // Priority 5: Check service UUID patterns
         checkServiceUuidPatterns(context)?.let { result ->
+            lastDetectionTime[context.macAddress] = now
+            return result
+        }
+
+        // Priority 5b: Bluetooth SIG company ID / member UUID vendor signatures
+        // (smart glasses, Sidewalk endpoints, enterprise cameras) - BleVendorSignatureChecks.kt
+        checkVendorSignatures(context)?.let { result ->
             lastDetectionTime[context.macAddress] = now
             return result
         }

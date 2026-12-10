@@ -57,6 +57,8 @@ object ImpactFactors {
 
         // Moderate impact - privacy violations
         DeviceType.HIDDEN_CAMERA to 1.3,
+        // Wearable camera that can record bystanders without their knowledge
+        DeviceType.SMART_GLASSES to 1.3,
         DeviceType.HIDDEN_TRANSMITTER to 1.3,
         DeviceType.PACKET_SNIFFER to 1.3,
         DeviceType.FLOCK_SAFETY_CAMERA to 1.2,

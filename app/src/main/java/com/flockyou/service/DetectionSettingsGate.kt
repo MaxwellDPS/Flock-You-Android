@@ -71,6 +71,7 @@ object DetectionSettingsGate {
 
     fun blePattern(type: DeviceType): BlePattern? = when (type) {
         DeviceType.FLOCK_SAFETY_CAMERA -> BlePattern.FLOCK_SAFETY_ALPR
+        DeviceType.LICENSE_PLATE_READER -> BlePattern.OTHER_ALPR
         DeviceType.RAVEN_GUNSHOT_DETECTOR -> BlePattern.FLOCK_RAVEN
         DeviceType.SHOTSPOTTER -> BlePattern.SHOTSPOTTER
         DeviceType.AXON_POLICE_TECH -> BlePattern.AXON_DEVICES
@@ -79,6 +80,7 @@ object DetectionSettingsGate {
         DeviceType.L3HARRIS_SURVEILLANCE -> BlePattern.L3HARRIS
         DeviceType.CELLEBRITE_FORENSICS -> BlePattern.CELLEBRITE
         DeviceType.GRAYKEY_DEVICE -> BlePattern.GRAYKEY
+        DeviceType.SMART_GLASSES -> BlePattern.SMART_GLASSES
         DeviceType.UNKNOWN_SURVEILLANCE -> BlePattern.GENERIC_SURVEILLANCE
         else -> null
     }

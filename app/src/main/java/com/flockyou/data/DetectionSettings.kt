@@ -55,6 +55,7 @@ enum class SatellitePattern(val displayName: String, val description: String, va
  */
 enum class BlePattern(val displayName: String, val description: String, val defaultEnabled: Boolean = true) {
     FLOCK_SAFETY_ALPR("Flock Safety ALPR", "Flock Safety license plate reader cameras", true),
+    OTHER_ALPR("Other ALPR Vendors", "Motorola Vigilant, Genetec AutoVu, Rekor, ELSAG, Neology, Tattile plate readers", true),
     FLOCK_RAVEN("Flock Raven Audio", "Flock Raven gunshot/audio sensors", true),
     SHOTSPOTTER("ShotSpotter", "ShotSpotter acoustic detection devices", true),
     AXON_DEVICES("Axon/Taser Devices", "Axon body cameras and Taser devices", true),
@@ -63,6 +64,7 @@ enum class BlePattern(val displayName: String, val description: String, val defa
     L3HARRIS("L3Harris Equipment", "L3Harris surveillance equipment", true),
     CELLEBRITE("Cellebrite Devices", "Cellebrite mobile forensics equipment", true),
     GRAYKEY("GrayKey Devices", "GrayKey iPhone unlocking devices", true),
+    SMART_GLASSES("Camera Smart Glasses", "Ray-Ban/Oakley Meta, Snap Spectacles and other camera glasses", true),
     GENERIC_SURVEILLANCE("Generic Surveillance", "Other surveillance device patterns", true)
 }
 

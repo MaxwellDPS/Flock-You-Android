@@ -86,6 +86,15 @@ sealed class TestScenario(
         protocols = setOf(DetectionProtocol.WIFI, DetectionProtocol.BLUETOOTH_LE)
     )
 
+    /** Camera smart glasses, non-Flock ALPR, enterprise camera and Sidewalk endpoint */
+    data object CameraGlassesAndAlpr : TestScenario(
+        id = "camera_glasses_alpr",
+        name = "Camera Glasses & Other ALPR",
+        description = "Simulates Ray-Ban Meta / Spectacles glasses, a Genetec ALPR, a Hikvision camera and a Sidewalk endpoint",
+        threatLevel = ThreatLevel.HIGH,
+        protocols = setOf(DetectionProtocol.WIFI, DetectionProtocol.BLUETOOTH_LE)
+    )
+
     companion object {
         fun all(): List<TestScenario> = listOf(
             TrackerFollowing,
@@ -95,7 +104,8 @@ sealed class TestScenario(
             UltrasonicBeacon,
             HighThreatEnvironment,
             NormalEnvironment,
-            DroneSurveillance
+            DroneSurveillance,
+            CameraGlassesAndAlpr
         )
 
         fun fromId(id: String): TestScenario? = all().find { it.id == id }

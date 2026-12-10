@@ -1071,6 +1071,7 @@ abstract class BaseDetectionHandler<T : DetectionContext> : DetectionHandler<T> 
 
         // Privacy violations
         com.flockyou.data.model.DeviceType.HIDDEN_CAMERA -> 1.3
+        com.flockyou.data.model.DeviceType.SMART_GLASSES -> 1.3
         com.flockyou.data.model.DeviceType.HIDDEN_TRANSMITTER -> 1.3
         com.flockyou.data.model.DeviceType.PACKET_SNIFFER -> 1.3
         com.flockyou.data.model.DeviceType.FLOCK_SAFETY_CAMERA -> 1.2
