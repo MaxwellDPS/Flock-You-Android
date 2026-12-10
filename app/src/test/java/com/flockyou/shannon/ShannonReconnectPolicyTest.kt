@@ -108,4 +108,37 @@ class ShannonReconnectPolicyTest {
         assertTrue(ShannonReconnectTracker.eventRetryAllowed(DiagHealth.NO_WRITE_ACCESS, 5 * 60_000L))
         assertFalse(ShannonReconnectTracker.eventRetryAllowed(DiagHealth.ACCESS_DENIED, 60_000L))
     }
+
+    @Test
+    fun `silence on an open session is reported once and restarts only after the watch period`() {
+        val w = ShannonNoDataWatch
+        assertEquals(ShannonNoDataWatch.Action.NONE, w.action(silentForMs = 114L, announced = false))
+        assertEquals(ShannonNoDataWatch.Action.NONE, w.action(w.ANNOUNCE_AFTER_MS - 1, announced = false))
+        assertEquals(ShannonNoDataWatch.Action.ANNOUNCE, w.action(w.ANNOUNCE_AFTER_MS, announced = false))
+        assertEquals(ShannonNoDataWatch.Action.NONE, w.action(w.ANNOUNCE_AFTER_MS + 5_000L, announced = true))
+        assertEquals(ShannonNoDataWatch.Action.RESTART, w.action(w.RESTART_AFTER_MS, announced = true))
+    }
+
+    @Test
+    fun `a session closed for silence is one stable state, not a growing backoff`() {
+        val tracker = ShannonReconnectTracker()
+        val end = DiagSessionEnd.Ended(DiagAccess.READ_WRITE, sessionStarted = true, bytesRead = 0L, noData = true)
+        val first = tracker.onSessionEnd(end)
+        val second = tracker.onSessionEnd(end)
+        assertEquals(DiagHealth.NO_DATA, first.health)
+        assertTrue(first.announce)
+        assertFalse(second.announce)
+        assertEquals(ShannonReconnectTracker.BASE_DELAY_MS, second.delayMs)
+        assertEquals(0, tracker.failures)
+        assertTrue(first.reason.contains("no data"))
+    }
+
+    @Test
+    fun `a state announced while the session is open is not announced again when it ends`() {
+        val tracker = ShannonReconnectTracker()
+        assertTrue(tracker.announceOnce(DiagHealth.NO_DATA))
+        assertFalse(tracker.announceOnce(DiagHealth.NO_DATA))
+        val end = DiagSessionEnd.Ended(DiagAccess.READ_WRITE, sessionStarted = true, bytesRead = 0L, noData = true)
+        assertFalse(tracker.onSessionEnd(end).announce)
+    }
 }
