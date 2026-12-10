@@ -65,6 +65,7 @@ fun MainScreen(
     onNavigateToServiceHealth: () -> Unit = {},
     onNavigateToActiveProbes: () -> Unit = {},
     onNavigateToBugSweep: () -> Unit = {},
+    onNavigateToTrackerLocate: (com.flockyou.locate.LocateTarget) -> Unit = {},
     deepLink: com.flockyou.DeepLink? = null,
     onDeepLinkHandled: () -> Unit = {}
 ) {
@@ -1167,6 +1168,13 @@ fun MainScreen(
             enrichedData = viewModel.getEnrichedData(detection.id)
                 ?: selectedEnrichedData?.takeIf { it.first == detection.id }?.second,
             privilegeMode = viewModel.privilegeMode,
+            onLocate = com.flockyou.locate.TrackerLocate.targetFor(detection)?.let { target ->
+                {
+                    viewModel.clearRelatedDetections()
+                    selectedDetection = null
+                    onNavigateToTrackerLocate(target)
+                }
+            },
             onDismiss = {
                 viewModel.clearRelatedDetections()
                 selectedDetection = null

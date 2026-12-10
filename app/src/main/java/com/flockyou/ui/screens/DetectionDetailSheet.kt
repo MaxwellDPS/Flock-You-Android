@@ -51,7 +51,9 @@ fun DetectionDetailSheet(
     relatedDetections: List<Detection> = emptyList(),
     onRelatedDetectionClick: (Detection) -> Unit = {},
     onSeeAllRelatedClick: (() -> Unit)? = null,
-    privilegeMode: PrivilegeMode? = null
+    privilegeMode: PrivilegeMode? = null,
+    // Open "Locate tracker" for this detection; null when it is not a locatable BLE tracker
+    onLocate: (() -> Unit)? = null
 ) {
     val threatColor = detection.threatLevel.toColor()
     val deviceInfo = DetectionPatterns.getDeviceTypeInfo(detection.deviceType)
@@ -1217,6 +1219,19 @@ fun DetectionDetailSheet(
                     showSeeAll = onSeeAllRelatedClick != null
                 )
                 Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+
+        if (onLocate != null) {
+            Button(
+                onClick = onLocate,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Locate this tracker")
             }
         }
 

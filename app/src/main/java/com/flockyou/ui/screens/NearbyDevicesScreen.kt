@@ -38,7 +38,8 @@ import java.util.*
 @Composable
 fun NearbyDevicesScreen(
     viewModel: MainViewModel = hiltViewModel(),
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onLocateTracker: (com.flockyou.locate.LocateTarget) -> Unit = {}
 ) {
     // Collect UI state from ViewModel (data comes via IPC from service process)
     val uiState by viewModel.uiState.collectAsState()
@@ -280,7 +281,16 @@ fun NearbyDevicesScreen(
                                     items = devices.sortedByDescending { it.lastSeen },
                                     key = { it.id }
                                 ) { device ->
-                                    SeenDeviceCard(device = device, isBle = page == 0)
+                                    val locateTarget = if (page == 0) {
+                                        remember(device.id, device.manufacturerData, device.serviceUuids, device.name) {
+                                            com.flockyou.locate.TrackerLocate.targetFor(device)
+                                        }
+                                    } else null
+                                    SeenDeviceCard(
+                                        device = device,
+                                        isBle = page == 0,
+                                        onLocate = locateTarget?.let { target -> { onLocateTracker(target) } }
+                                    )
                                 }
 
                                 item {

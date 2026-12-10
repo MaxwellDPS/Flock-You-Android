@@ -59,7 +59,9 @@ fun StatBox(
 @Composable
 fun SeenDeviceCard(
     device: com.flockyou.service.SeenDevice,
-    isBle: Boolean
+    isBle: Boolean,
+    // Open "Locate tracker" for this device; null when it does not advertise like a tracker
+    onLocate: (() -> Unit)? = null
 ) {
     val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     var expanded by remember { mutableStateOf(false) }
@@ -140,6 +142,14 @@ fun SeenDeviceCard(
                             )
                         }
                     }
+                }
+            }
+
+            if (onLocate != null) {
+                TextButton(onClick = onLocate, modifier = Modifier.align(Alignment.End)) {
+                    Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Locate tracker")
                 }
             }
             
