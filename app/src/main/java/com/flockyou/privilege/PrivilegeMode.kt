@@ -206,7 +206,7 @@ object PrivilegeModeDetector {
             return PrivilegeMode.System(
                 hasPrivilegedPermissions = hasBluetoothPrivileged,
                 canDisableThrottling = hasNetworkSettings,
-                hasPeersMacPermission = hasPeersMac || hasLocalMac
+                hasPeersMacPermission = hasPeersMac // LOCAL_MAC_ADDRESS is only the device's own MAC
             )
         }
 
@@ -215,7 +215,7 @@ object PrivilegeModeDetector {
             return PrivilegeMode.System(
                 hasPrivilegedPermissions = hasBluetoothPrivileged,
                 canDisableThrottling = hasNetworkSettings,
-                hasPeersMacPermission = hasPeersMac || hasLocalMac
+                hasPeersMacPermission = hasPeersMac // LOCAL_MAC_ADDRESS is only the device's own MAC
             )
         }
 
