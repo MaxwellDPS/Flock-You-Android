@@ -282,4 +282,13 @@ class WifiIdleScanPolicyTest {
         assertEquals("1 min", WifiIdleStatusText.elapsedLabel(60_000L))
         assertEquals("2 h 5 min", WifiIdleStatusText.elapsedLabel(125 * 60_000L))
     }
+
+    @Test
+    fun `the WifiScanner request uses the only scan type allowed without NETWORK_STACK`() {
+        // Any other type is answered with REASON_INVALID_REQUEST (-3) by the WiFi scanning service
+        assertEquals(
+            "SCAN_TYPE_LOW_LATENCY",
+            com.flockyou.scanner.system.WifiScannerIdleBridge.SCAN_TYPE_CONSTANT
+        )
+    }
 }

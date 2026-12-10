@@ -33,8 +33,13 @@ internal interface IdleWifiScanStarter {
  * WifiServiceImpl.java lines 1236-1258, scanner/WifiScanningServiceImpl.java lines 384-411).
  * Details and the permission rule: [com.flockyou.service.WifiIdleScanPolicy].
  *
- * The request mirrors what `ScanRequestProxy.startScan()` builds for a NETWORK_SETTINGS caller
- * (ScanRequestProxy.java lines 536-565): high-accuracy single scan, reported after the scan.
+ * The request is a single scan reported after the scan, like the one
+ * `ScanRequestProxy.startScan()` builds (ScanRequestProxy.java lines 536-565), except for the
+ * scan type: the proxy runs inside the WiFi service and may ask for HIGH_ACCURACY, but
+ * `WifiScanningServiceImpl.validateScanRequest()` (lines 1461-1491) rejects every type other
+ * than SCAN_TYPE_LOW_LATENCY from a caller without NETWORK_STACK with REASON_INVALID_REQUEST
+ * (-3, "bad request"). v0.0.7 asked for HIGH_ACCURACY and got exactly that on a device.
+ * NETWORK_STACK is a signature permission the app does not hold, so the type is LOW_LATENCY.
  * The band is WIFI_BAND_24_5_WITH_DFS_6_GHZ (`@SystemApi`; the proxy's WIFI_BAND_ALL is
  * `@hide`), which `WifiScanner.isFullBandScan()` (framework WifiScanner.java lines 304-308)
  * counts as full band, so the results are cached and broadcast like those of a normal scan.
@@ -46,6 +51,8 @@ internal class WifiScannerIdleBridge(context: Context) : IdleWifiScanStarter {
 
     companion object {
         private const val TAG = "WifiScannerIdleBridge"
+        /** The only scan type a caller without NETWORK_STACK may request (see class comment). */
+        internal const val SCAN_TYPE_CONSTANT = "SCAN_TYPE_LOW_LATENCY"
 
         /** Value of the `@SystemApi` constant Context.WIFI_SCANNING_SERVICE. */
         private const val WIFI_SCANNING_SERVICE = "wifiscanner"
@@ -108,7 +115,7 @@ internal class WifiScannerIdleBridge(context: Context) : IdleWifiScanStarter {
                     startScan = startScan,
                     band = band,
                     reportEvents = reportEvents,
-                    scanType = intConstant(scannerClass, "SCAN_TYPE_HIGH_ACCURACY")
+                    scanType = intConstant(scannerClass, SCAN_TYPE_CONSTANT)
                 )
             }
         }
