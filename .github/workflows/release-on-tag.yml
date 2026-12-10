@@ -40,7 +40,7 @@ jobs:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
 
       - name: 🔧 Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
           packages: 'platform-tools'
@@ -71,44 +71,57 @@ jobs:
       - name: 📝 Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: 🔐 Determine signing and decode keystore
-        id: signing
+      - name: 🔐 Decode release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
-            echo "has_keystore=true" >> $GITHUB_OUTPUT
-            echo "Keystore decoded"
-          else
-            echo "has_keystore=false" >> $GITHUB_OUTPUT
-            echo "No keystore configured, will build with debug signing"
-          fi
-
-      - name: 🔨 Build Sideload Release APK
-        env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ "${{ steps.signing.outputs.has_keystore }}" == "true" ]; then
-            ./gradlew assembleSideloadRelease \
-              -Pandroid.injected.signing.store.file=${{ github.workspace }}/app/release-keystore.jks \
-              -Pandroid.injected.signing.store.password=$KEYSTORE_PASSWORD \
-              -Pandroid.injected.signing.key.alias=$KEY_ALIAS \
-              -Pandroid.injected.signing.key.password=$KEY_PASSWORD \
-              --build-cache
+          # A published release must be signed with the one long-lived release key, otherwise
+          # users cannot update in place. Never publish an unsigned or ad-hoc-signed APK.
+          missing=""
+          [ -n "$KEYSTORE_BASE64" ]   || missing="$missing KEYSTORE_BASE64"
+          [ -n "$KEYSTORE_PASSWORD" ] || missing="$missing KEYSTORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ]         || missing="$missing KEY_ALIAS"
+          [ -n "$KEY_PASSWORD" ]      || missing="$missing KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Release signing secrets missing:$missing. Refusing to publish an unsigned release."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release-keystore.jks"
+          echo "Keystore decoded"
+
+      - name: 🔨 Build Sideload Release APK
+        env:
+          # Read by the signingConfig in app/build.gradle.kts (not passed as -P arguments).
+          FLOCKYOU_RELEASE_STORE_FILE: ${{ runner.temp }}/release-keystore.jks
+          FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleSideloadRelease --build-cache
+          APK=app/build/outputs/apk/sideload/release/app-sideload-release.apk
+          if [ ! -f "$APK" ] || ls app/build/outputs/apk/sideload/release/*-unsigned.apk >/dev/null 2>&1; then
+            echo "::error::Signed APK not produced (unsigned output found or $APK missing)."
+            exit 1
+          fi
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ 2>/dev/null | sort -V | tail -1)apksigner"
+          if [ -x "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$APK"
           else
-            ./gradlew assembleSideloadRelease --build-cache
+            echo "::warning::apksigner not found; skipped signature verification"
           fi
 
       - name: 📝 Rename APK
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          APK_PATH=$(find app/build/outputs/apk/sideload/release -name "*.apk" | head -1)
-          mv "$APK_PATH" "app/build/outputs/apk/sideload/release/FlockYou-${{ steps.version.outputs.tag }}.apk"
+          mv app/build/outputs/apk/sideload/release/app-sideload-release.apk \
+            "app/build/outputs/apk/sideload/release/FlockYou-${TAG}.apk"
       
       - name: 🚀 Create Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           name: "Flock You ${{ steps.version.outputs.tag }}"
           draft: false
@@ -121,4 +134,4 @@ jobs:
       
       - name: 🧹 Cleanup
         if: always()
-        run: rm -f app/release-keystore.jks
+        run: rm -f "$RUNNER_TEMP/release-keystore.jks" app/release-keystore.jks

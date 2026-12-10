@@ -8,6 +8,16 @@ import org.junit.Assert.*
  * Comprehensive E2E unit tests for RfSignalAnalyzer.
  * Tests validate RF environment analysis including jammer detection,
  * drone detection, surveillance area detection, and spectrum anomalies.
+ *
+ * NOTE (audit 102): only the three RfAnomalyType tests at the top use production code
+ * (RfSignalAnalyzer.RfAnomalyType). Everything else - isJammerSuspected*, isDroneSsid,
+ * isDroneOui, isSurveillanceArea, isSurveillanceCameraOui, isSpectrumAnomaly,
+ * calculateHiddenNetworkRatio, calculateNoiseLevel, calculateChannelCongestion,
+ * calculateEnvironmentRisk, frequencyToChannel, rssiToDistance, rfAnomalyToDetection,
+ * droneToDetection and the local RfAnomaly / RfSnapshot / DroneInfo types - exercises LOCAL
+ * COPIES defined in this file. Production keeps that logic private inside the
+ * Android-dependent RfSignalAnalyzer (its rssiToDistance also differs from the top-level
+ * com.flockyou.data.model.rssiToDistance, so neither can stand in for the other).
  */
 class RfSignalAnalyzerTest {
 
@@ -15,7 +25,7 @@ class RfSignalAnalyzerTest {
 
     @Test
     fun `RfAnomalyType POSSIBLE_JAMMER has high base score`() {
-        val jammer = RfAnomalyType.POSSIBLE_JAMMER
+        val jammer = RfSignalAnalyzer.RfAnomalyType.POSSIBLE_JAMMER
         assertTrue(
             "Jammer should have base score >= 80",
             jammer.baseScore >= 80
@@ -24,7 +34,7 @@ class RfSignalAnalyzerTest {
 
     @Test
     fun `RfAnomalyType DRONE_DETECTED has high base score`() {
-        val drone = RfAnomalyType.DRONE_DETECTED
+        val drone = RfSignalAnalyzer.RfAnomalyType.DRONE_DETECTED
         assertTrue(
             "Drone detection should have base score >= 65",
             drone.baseScore >= 65
@@ -33,7 +43,7 @@ class RfSignalAnalyzerTest {
 
     @Test
     fun `RfAnomalyType has valid display names and emojis`() {
-        RfAnomalyType.entries.forEach { type ->
+        RfSignalAnalyzer.RfAnomalyType.entries.forEach { type ->
             assertTrue(
                 "RfAnomalyType ${type.name} should have display name",
                 type.displayName.isNotEmpty()

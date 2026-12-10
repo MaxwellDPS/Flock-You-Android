@@ -8,6 +8,13 @@ import org.junit.Assert.*
  * Comprehensive E2E unit tests for RogueWifiMonitor detection.
  * Tests validate WiFi threat detection including evil twins, deauth attacks,
  * hidden cameras, surveillance vans, and following network detection.
+ *
+ * NOTE (audit 102): only the three WifiAnomalyType tests at the top use production code
+ * (RogueWifiMonitor.WifiAnomalyType). Everything else - isEvilTwin*, isMeshNetwork,
+ * isDeauthAttack, isHiddenCamera*, isSurveillanceVanSsid, isFollowingNetwork,
+ * isSuspiciousOpenNetwork, wifiAnomalyToDetection and the local WifiAnomaly / NetworkHistory /
+ * WifiEnvironmentStatus types - exercises LOCAL COPIES defined in this file. Production keeps
+ * that logic private inside the Android-dependent RogueWifiMonitor.
  */
 class RogueWifiMonitorTest {
 
@@ -15,7 +22,7 @@ class RogueWifiMonitorTest {
 
     @Test
     fun `WifiAnomalyType EVIL_TWIN has high base score`() {
-        val evilTwin = WifiAnomalyType.EVIL_TWIN
+        val evilTwin = RogueWifiMonitor.WifiAnomalyType.EVIL_TWIN
         assertTrue(
             "Evil twin should have base score >= 80",
             evilTwin.baseScore >= 80
@@ -24,7 +31,7 @@ class RogueWifiMonitorTest {
 
     @Test
     fun `WifiAnomalyType DEAUTH_ATTACK has critical base score`() {
-        val deauth = WifiAnomalyType.DEAUTH_ATTACK
+        val deauth = RogueWifiMonitor.WifiAnomalyType.DEAUTH_ATTACK
         assertTrue(
             "Deauth attack should have base score >= 85",
             deauth.baseScore >= 85
@@ -33,7 +40,7 @@ class RogueWifiMonitorTest {
 
     @Test
     fun `WifiAnomalyType has valid display names and emojis`() {
-        WifiAnomalyType.entries.forEach { type ->
+        RogueWifiMonitor.WifiAnomalyType.entries.forEach { type ->
             assertTrue(
                 "WifiAnomalyType ${type.name} should have display name",
                 type.displayName.isNotEmpty()

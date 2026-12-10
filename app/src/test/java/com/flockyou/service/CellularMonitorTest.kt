@@ -9,6 +9,14 @@ import org.junit.Before
 /**
  * Comprehensive E2E unit tests for CellularMonitor anomaly detection.
  * Tests validate the complete detection pipeline from raw cell data to Detection objects.
+ *
+ * NOTE (audit 102): the enum/data-class tests use the production CellularMonitor types, but the
+ * rule tests (getNetworkGeneration*, isSuspiciousMccMnc, isSignalSpikeAnomaly,
+ * isEncryptionDowngrade, isRapidCellChange, isLacTacAnomaly) and the anomalyToDetection tests
+ * exercise LOCAL COPIES in the companion object below, not production code. The production
+ * equivalents are private members of the Android-dependent CellularMonitor (or, for
+ * anomalyToDetection, an instance method), so they pass regardless of what the app does until
+ * production exposes them as pure top-level/companion functions.
  */
 class CellularMonitorTest {
 

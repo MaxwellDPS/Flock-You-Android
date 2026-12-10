@@ -88,17 +88,18 @@ else
     BUILD_CMD="assembleSystemRelease"
 fi
 
-# The release build type has no signingConfig, so Gradle names the output
-# app-<flavor>-release-unsigned.apk. Accept either name, preferring a signed one.
+# The oem flavor (and sideload/system without FLOCKYOU_RELEASE_* signing env vars) is built
+# unsigned, so Gradle names the output app-<flavor>-release-unsigned.apk. Accept either name and
+# take the most recently built one, so a stale APK from an earlier build cannot win.
 find_apk() {
-    local candidate
-    for candidate in "$APK_DIR"/*-release.apk "$APK_DIR"/*-release-unsigned.apk "$APK_DIR"/*.apk; do
-        if [ -f "$candidate" ]; then
-            echo "$candidate"
-            return 0
+    local candidate newest=""
+    for candidate in "$APK_DIR"/*-release.apk "$APK_DIR"/*-release-unsigned.apk; do
+        [ -f "$candidate" ] || continue
+        if [ -z "$newest" ] || [ "$candidate" -nt "$newest" ]; then
+            newest="$candidate"
         fi
     done
-    return 0
+    echo "$newest"
 }
 
 APK_PATH="$(find_apk)"
@@ -148,19 +149,23 @@ PACKAGE_NAME="${PACKAGE_NAME:-$DEFAULT_PACKAGE}"
 
 PRIVAPP_XML="$SCRIPT_DIR/privapp-permissions-flockyou.xml"
 DEFAULT_PERMS_XML="$SCRIPT_DIR/default-permissions-flockyou.xml"
+SYSCONFIG_XML="$SCRIPT_DIR/sysconfig-flockyou.xml"
 
 if [ "$SIGNING_MODE" = "platform" ] && [ "$PACKAGE_NAME" != "$DEFAULT_PACKAGE" ]; then
     GENERATED_DIR="$PROJECT_ROOT/app/build/generated/oem"
     GENERATED_SUFFIX="${PACKAGE_NAME//./-}"
     PRIVAPP_XML="$GENERATED_DIR/privapp-permissions-$GENERATED_SUFFIX.xml"
     DEFAULT_PERMS_XML="$GENERATED_DIR/default-permissions-$GENERATED_SUFFIX.xml"
+    SYSCONFIG_XML="$GENERATED_DIR/sysconfig-$GENERATED_SUFFIX.xml"
     print_info "Custom OEM package name: $PACKAGE_NAME"
 
-    if [ ! -f "$PRIVAPP_XML" ] || [ ! -f "$DEFAULT_PERMS_XML" ]; then
-        print_info "Generating permission files with: ./gradlew generateOemSystemFiles"
-        (cd "$PROJECT_ROOT" && ./gradlew generateOemSystemFiles)
-    fi
-    if [ ! -f "$PRIVAPP_XML" ] || [ ! -f "$DEFAULT_PERMS_XML" ]; then
+    # Always regenerate: a stale allowlist that misses a privileged permission the manifest
+    # now requests makes an enforcing (user build) device fail to boot. The Gradle tasks are
+    # incremental on the templates and package name, so this is cheap when nothing changed.
+    print_info "Generating permission files with: ./gradlew generateOemSystemFiles"
+    rm -f "$PRIVAPP_XML" "$DEFAULT_PERMS_XML" "$SYSCONFIG_XML"
+    (cd "$PROJECT_ROOT" && ./gradlew generateOemSystemFiles -POEM_PACKAGE_NAME="$PACKAGE_NAME")
+    if [ ! -f "$PRIVAPP_XML" ] || [ ! -f "$DEFAULT_PERMS_XML" ] || [ ! -f "$SYSCONFIG_XML" ]; then
         print_error "Generated permission files not found in: $GENERATED_DIR"
         exit 1
     fi
@@ -183,11 +188,7 @@ cp "$SCRIPT_DIR/flockyou.mk" "$TARGET_DIR/"
 # Android.bp references all three XML files as module sources; a missing one fails the build.
 cp "$PRIVAPP_XML" "$TARGET_DIR/privapp-permissions-flockyou.xml"
 cp "$DEFAULT_PERMS_XML" "$TARGET_DIR/default-permissions-flockyou.xml"
-cp "$SCRIPT_DIR/sysconfig-flockyou.xml" "$TARGET_DIR/sysconfig-flockyou.xml"
-if [ "$PACKAGE_NAME" != "$DEFAULT_PACKAGE" ]; then
-    sed -i.bak "s/package=\"$DEFAULT_PACKAGE\"/package=\"$PACKAGE_NAME\"/" "$TARGET_DIR/sysconfig-flockyou.xml"
-    rm -f "$TARGET_DIR/sysconfig-flockyou.xml.bak"
-fi
+cp "$SYSCONFIG_XML" "$TARGET_DIR/sysconfig-flockyou.xml"
 cp "$APK_PATH" "$TARGET_DIR/FlockYou.apk"
 
 # Modify Android.bp for signing mode if presigned

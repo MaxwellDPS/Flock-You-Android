@@ -20,7 +20,17 @@
 
 # Define the device node type (may already exist in your device tree)
 # If umts_dm0_device is already defined, remove this line.
-type umts_dm0_device, dev_type, mlstrustedobject;
+#
+# Not mlstrustedobject: that attribute exempts the node from MLS checks for EVERY domain
+# (including write constraints). It is not needed for the read-only access below. App domains
+# such as platform_app run at s0 plus per-user categories (levelFrom=user), and the node is
+# labelled s0; AOSP's MLS constraints (system/sepolicy/private/mls) only require the subject
+# to dominate the object for chr_file read/getattr ("l1 dom l2"), which s0:cN,... over s0
+# satisfies, and do not constrain open on non-app-data types. Only write-type operations
+# require l1 eq l2 (or a trusted object), and none are granted here. If a device's policy
+# differs and reads are denied with an MLS reason in the audit log, add mlstrustedobject back
+# rather than widening the allow rule.
+type umts_dm0_device, dev_type;
 
 # Label the device node (add to file_contexts):
 # /dev/umts_dm0    u:object_r:umts_dm0_device:s0
