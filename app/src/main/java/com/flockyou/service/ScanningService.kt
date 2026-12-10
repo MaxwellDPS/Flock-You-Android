@@ -597,10 +597,14 @@ class ScanningService : Service() {
         acquireWakeLock()
 
         val notification = createNotification("Initializing...")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        if (!startForegroundSafely(notification)) {
+            // Could not become a foreground service (e.g. location revoked and FGS start from
+            // background disallowed). Don't crash: as an OEM app with START_STICKY plus watchdog
+            // restarts, an uncaught exception here turns into a crash loop.
+            Log.e(TAG, "Unable to enter foreground state; stopping service")
+            releaseWakeLock()
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
 
         // Mark service as enabled for boot receiver
@@ -612,6 +616,33 @@ class ScanningService : Service() {
         startScanning()
 
         return START_STICKY
+    }
+
+    /**
+     * Enter the foreground state. Prefers the location FGS type; if that is refused (location
+     * permission revoked by the user -> SecurityException on Android 14+), falls back to the
+     * specialUse type declared in the manifest so BLE/WiFi/cellular scanning continues.
+     * Returns false if the service could not be made foreground at all.
+     */
+    private fun startForegroundSafely(notification: Notification): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification)
+            return true
+        }
+        return try {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Location FGS type refused: ${e.message}")
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+            try {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                true
+            } catch (e2: Exception) {
+                Log.e(TAG, "specialUse FGS type refused: ${e2.message}")
+                false
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? {
@@ -636,6 +667,7 @@ class ScanningService : Service() {
         releaseWakeLock()
 
         stopScanning()
+        stopPlatformLocationUpdates()
         cellularMonitor?.destroy()
         cellularMonitor = null
         satelliteMonitor?.stopMonitoring()
@@ -1882,20 +1914,87 @@ class ScanningService : Service() {
             return
         }
 
-        fusedLocationClient.lastLocation
-            .addOnSuccessListener { location ->
-                currentLocation = location
-                locationStatus.value = if (location != null) {
-                    SubsystemStatus.Active
-                } else {
-                    SubsystemStatus.Error(-1, "No location available")
+        // Without Google Play services (e.g. GrapheneOS without sandboxed Play) the fused
+        // provider always fails, so go straight to the platform LocationManager.
+        if (usePlatformLocation) {
+            updatePlatformLocation()
+            return
+        }
+
+        try {
+            fusedLocationClient.lastLocation
+                .addOnSuccessListener { location ->
+                    if (location != null) {
+                        currentLocation = location
+                        locationStatus.value = SubsystemStatus.Active
+                    } else {
+                        updatePlatformLocation()
+                    }
                 }
+                .addOnFailureListener { e ->
+                    Log.w(TAG, "Fused location unavailable, using platform LocationManager: ${e.message}")
+                    usePlatformLocation = true
+                    updatePlatformLocation()
+                }
+        } catch (e: Exception) {
+            Log.w(TAG, "Fused location client failed, using platform LocationManager: ${e.message}")
+            usePlatformLocation = true
+            updatePlatformLocation()
+        }
+    }
+
+    // ---- Platform LocationManager fallback (no Google Play services) ----
+
+    @Volatile
+    private var usePlatformLocation = false
+    private var platformLocationListener: android.location.LocationListener? = null
+
+    @SuppressLint("MissingPermission")
+    private fun updatePlatformLocation() {
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+        if (lm == null) {
+            locationStatus.value = SubsystemStatus.Error(-1, "LocationManager unavailable")
+            return
+        }
+        try {
+            val providers = lm.getProviders(true)
+                .filter { it != android.location.LocationManager.PASSIVE_PROVIDER }
+            // Keep a low-rate listener registered so last-known locations stay fresh.
+            if (platformLocationListener == null && providers.isNotEmpty()) {
+                val listener = android.location.LocationListener { loc ->
+                    currentLocation = loc
+                    locationStatus.value = SubsystemStatus.Active
+                }
+                providers.forEach { provider ->
+                    lm.requestLocationUpdates(provider, 30_000L, 25f, listener, Looper.getMainLooper())
+                }
+                platformLocationListener = listener
             }
-            .addOnFailureListener { e ->
-                Log.e(TAG, "Failed to get location", e)
-                locationStatus.value = SubsystemStatus.Error(-1, e.message ?: "Location error")
-                logError("Location", -1, "Failed to get location: ${e.message}", recoverable = true)
+            val best = (providers + android.location.LocationManager.PASSIVE_PROVIDER)
+                .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+                .maxByOrNull { it.time }
+            if (best != null) {
+                currentLocation = best
+                locationStatus.value = SubsystemStatus.Active
+            } else if (currentLocation == null) {
+                locationStatus.value = SubsystemStatus.Error(-1, "No location available")
             }
+        } catch (e: Exception) {
+            Log.e(TAG, "Platform location failed", e)
+            locationStatus.value = SubsystemStatus.Error(-1, e.message ?: "Location error")
+            logError("Location", -1, "Failed to get location: ${e.message}", recoverable = true)
+        }
+    }
+
+    private fun stopPlatformLocationUpdates() {
+        val listener = platformLocationListener ?: return
+        platformLocationListener = null
+        try {
+            (getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager)
+                ?.removeUpdates(listener)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to remove platform location updates: ${e.message}")
+        }
     }
 
     // ==================== Detector Health Management ====================

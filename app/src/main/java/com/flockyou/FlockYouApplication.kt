@@ -21,6 +21,7 @@ import com.flockyou.worker.BackgroundAnalysisWorker
 import com.flockyou.worker.DeadManSwitchWorker
 import com.flockyou.worker.OuiUpdateWorker
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,7 +54,15 @@ class FlockYouApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var nukeSettingsRepository: NukeSettingsRepository
 
-    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // Startup work must never take the process down: an uncaught exception here (DataStore /
+    // database / WorkManager failure) would crash every process of this always-on OEM app on
+    // each start, and the service watchdog would keep restarting it.
+    private val startupExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Startup task failed", throwable)
+    }
+
+    private val applicationScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Default + startupExceptionHandler)
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
