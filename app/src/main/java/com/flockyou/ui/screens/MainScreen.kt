@@ -63,7 +63,9 @@ fun MainScreen(
     onNavigateToSatelliteDetection: () -> Unit = {},
     onNavigateToWifiSecurity: () -> Unit = {},
     onNavigateToServiceHealth: () -> Unit = {},
-    onNavigateToActiveProbes: () -> Unit = {}
+    onNavigateToActiveProbes: () -> Unit = {},
+    deepLink: com.flockyou.DeepLink? = null,
+    onDeepLinkHandled: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val prioritizedEnrichmentIds by viewModel.prioritizedEnrichmentIds.collectAsState()
@@ -92,6 +94,9 @@ fun MainScreen(
 
     // Snackbar host state for showing refresh completion toast
     val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(Unit) {
+        viewModel.userMessages.collect { snackbarHostState.showSnackbar(it) }
+    }
 
     // Pager state for swipe navigation between tabs
     // Use pagerState as single source of truth for tab position
@@ -132,6 +137,21 @@ fun MainScreen(
     // Track if we're currently animating from a programmatic navigation
     // This prevents the pager from fighting with the ViewModel during animations
     var isNavigatingProgrammatically by remember { mutableStateOf(false) }
+
+    // Notification deep link (already gated on the app lock by MainActivity)
+    LaunchedEffect(deepLink) {
+        when (val link = deepLink) {
+            is com.flockyou.DeepLink.Detection ->
+                viewModel.findDetectionForDeepLink(link.id)?.let { selectedDetection = it }
+            is com.flockyou.DeepLink.Correlation -> {
+                viewModel.showCorrelation(link.id)
+                isNavigatingProgrammatically = true
+                pagerState.animateScrollToPage(1)
+            }
+            null -> return@LaunchedEffect
+        }
+        onDeepLinkHandled()
+    }
 
     // Sync ViewModel state when pager settles after user swipe
     // Use snapshotFlow with settledPage to only trigger when page is fully settled
@@ -194,7 +214,7 @@ fun MainScreen(
                             contentDescription = "Nearby Devices"
                         )
                     }
-                    IconButton(onClick = onNavigateToMap) {
+                    if (com.flockyou.config.OemFeatureFlags.MAP_ENABLED) IconButton(onClick = onNavigateToMap) {
                         Icon(
                             imageVector = Icons.Default.Map,
                             contentDescription = "Map"
@@ -504,7 +524,10 @@ fun MainScreen(
                             groupDetectionsByTime(filteredDetections)
                         }
                         val visibleCorrelations = remember(uiState.correlatedThreats, uiState.dismissedCorrelationIds) {
-                            uiState.correlatedThreats.filter { it.id !in uiState.dismissedCorrelationIds }
+                            // distinctBy: ids key LazyColumn items and must be unique
+                            uiState.correlatedThreats
+                                .filter { it.id !in uiState.dismissedCorrelationIds }
+                                .distinctBy { it.id }
                         }
 
                         LazyColumn(
@@ -947,6 +970,14 @@ fun MainScreen(
                         )
                     }
                     3 -> {
+                        val flipperOnboardingSettings by viewModel.flipperOnboardingSettings.collectAsState()
+                        val showFlipperSetupWizard by viewModel.showFlipperSetupWizard.collectAsState()
+                        // Count one visit per settled entry into the Flipper tab
+                        // (not per recomposition, and not while merely swiping past).
+                        val flipperTabSettled = pagerState.settledPage == 3
+                        LaunchedEffect(flipperTabSettled) {
+                            if (flipperTabSettled) viewModel.onFlipperTabEntered()
+                        }
                         // Flipper Zero tab content
                         FlipperTabContent(
                             modifier = Modifier.fillMaxSize(),
@@ -959,6 +990,12 @@ fun MainScreen(
                             lastError = uiState.flipperLastError,
                             advancedMode = uiState.advancedMode,
                             scanSchedulerStatus = uiState.flipperScanSchedulerStatus,
+                            onboardingSettings = flipperOnboardingSettings,
+                            showSetupWizard = showFlipperSetupWizard,
+                            onShowSetupWizard = { viewModel.openFlipperSetupWizard() },
+                            onDismissSetupWizard = { viewModel.dismissFlipperSetupWizard() },
+                            onCompleteSetupWizard = { viewModel.completeFlipperSetupWizard() },
+                            onLearnMore = { viewModel.openFlipperSetupWizard() },
                             // UX improvement parameters
                             autoReconnectState = uiState.flipperAutoReconnectState,
                             discoveredDevices = uiState.flipperDiscoveredDevices,
@@ -1248,7 +1285,7 @@ private fun DetectionModulesGrid(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            DetectionModuleCard(
+            if (com.flockyou.config.OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) DetectionModuleCard(
                 modifier = Modifier.weight(1f),
                 title = "Ultrasonic",
                 description = "Audio tracking beacons",
@@ -1373,12 +1410,15 @@ private fun DetectionModuleCard(
 /**
  * Groups detections into time buckets for sticky headers.
  */
-internal fun groupDetectionsByTime(detections: List<Detection>): List<Pair<String, List<Detection>>> {
+internal fun groupDetectionsByTime(
+    detections: List<Detection>,
+    now: Long = System.currentTimeMillis()
+): List<Pair<String, List<Detection>>> {
     if (detections.isEmpty()) return emptyList()
-    val now = System.currentTimeMillis()
     val fiveMinAgo = now - 5 * 60_000
     val oneHourAgo = now - 60 * 60_000
     val todayStart = Calendar.getInstance().apply {
+        timeInMillis = now
         set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
     }.timeInMillis
     val yesterdayStart = todayStart - 86_400_000
@@ -1386,12 +1426,14 @@ internal fun groupDetectionsByTime(detections: List<Detection>): List<Pair<Strin
 
     val groups = linkedMapOf<String, MutableList<Detection>>()
     for (detection in detections) {
+        // Grouped by when the device was last seen, matching the list's sort order
+        val seen = detection.lastSeenAt()
         val key = when {
-            detection.timestamp >= fiveMinAgo -> "Just Now"
-            detection.timestamp >= oneHourAgo -> "Last Hour"
-            detection.timestamp >= todayStart -> "Today"
-            detection.timestamp >= yesterdayStart -> "Yesterday"
-            else -> dateFormat.format(Date(detection.timestamp))
+            seen >= fiveMinAgo -> "Just Now"
+            seen >= oneHourAgo -> "Last Hour"
+            seen >= todayStart -> "Today"
+            seen >= yesterdayStart -> "Yesterday"
+            else -> dateFormat.format(Date(seen))
         }
         groups.getOrPut(key) { mutableListOf() }.add(detection)
     }

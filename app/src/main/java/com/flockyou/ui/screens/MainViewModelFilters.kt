@@ -189,7 +189,21 @@ internal fun MainUiState.detectionFilterSignature(): List<Any?> = listOf(
     searchQuery
 )
 
-internal fun filterAndSortDetections(state: MainUiState): List<Detection> {
+/**
+ * When a detection was last seen. Re-sightings update only lastSeenTimestamp, so this (not the
+ * first-seen timestamp) is what "recent" means for sorting, time filters and grouping. Rows
+ * written before lastSeenTimestamp was maintained may hold a value older than timestamp.
+ */
+internal fun Detection.lastSeenAt(): Long = maxOf(timestamp, lastSeenTimestamp)
+
+/** True if the detection was seen at any time within [start, end] (inclusive). */
+internal fun Detection.seenWithin(start: Long, end: Long): Boolean =
+    timestamp <= end && lastSeenAt() >= start
+
+internal fun filterAndSortDetections(
+    state: MainUiState,
+    now: Long = System.currentTimeMillis()
+): List<Detection> {
     val filtered = state.detections.filter { detection ->
         // 1. FP filter - hide detections flagged as false positives
         val fpPass = if (state.hideFalsePositives) {
@@ -222,11 +236,11 @@ internal fun filterAndSortDetections(state: MainUiState): List<Detection> {
             TimeRange.CUSTOM -> {
                 val start = state.filterCustomStartTime ?: 0L
                 val end = state.filterCustomEndTime ?: Long.MAX_VALUE
-                detection.timestamp in start..end
+                detection.seenWithin(start, end)
             }
             else -> {
-                val cutoff = System.currentTimeMillis() - (state.filterTimeRange.durationMs ?: 0L)
-                detection.timestamp >= cutoff
+                val cutoff = now - (state.filterTimeRange.durationMs ?: 0L)
+                detection.lastSeenAt() >= cutoff
             }
         }
 
@@ -273,8 +287,8 @@ internal fun filterAndSortDetections(state: MainUiState): List<Detection> {
 
     // Apply sorting
     return when (state.sortOrder) {
-        SortOrder.NEWEST_FIRST -> filtered.sortedByDescending { it.timestamp }
-        SortOrder.OLDEST_FIRST -> filtered.sortedBy { it.timestamp }
+        SortOrder.NEWEST_FIRST -> filtered.sortedByDescending { it.lastSeenAt() }
+        SortOrder.OLDEST_FIRST -> filtered.sortedBy { it.lastSeenAt() }
         SortOrder.THREAT_SCORE_DESC -> filtered.sortedByDescending { it.threatScore }
         SortOrder.SIGNAL_STRENGTH_DESC -> filtered.sortedByDescending { it.rssi }
         SortOrder.SEEN_COUNT_DESC -> filtered.sortedByDescending { it.seenCount }
