@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.*
 /**
  * Check device satellite support using SatelliteManager and known device models
  */
-@SuppressLint("MissingPermission")
+@SuppressLint("MissingPermission", "PrivateApi") // SatelliteManager is reached by reflection on purpose
 internal fun SatelliteMonitor.checkDeviceSatelliteSupport() {
     val hasSatelliteFeature = context.packageManager.hasSystemFeature(
         "android.hardware.telephony.satellite"

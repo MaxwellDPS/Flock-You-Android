@@ -10,7 +10,6 @@ import android.telephony.CellInfoGsm
 import android.telephony.CellInfoLte
 import android.telephony.CellInfoNr
 import android.telephony.CellInfoWcdma
-import android.telephony.PhoneStateListener
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import android.util.Log
@@ -82,7 +81,7 @@ class StandardCellularScanner(
 
     // For pre-Android S
     @Suppress("DEPRECATION")
-    private var phoneStateListener: PhoneStateListener? = null
+    private var phoneStateListener: android.telephony.PhoneStateListener? = null
 
     @SuppressLint("MissingPermission")
     override fun start(): Boolean {
@@ -223,7 +222,7 @@ class StandardCellularScanner(
 
     @Suppress("DEPRECATION")
     private fun registerPhoneStateListener() {
-        phoneStateListener = object : PhoneStateListener() {
+        phoneStateListener = object : android.telephony.PhoneStateListener() {
             @Deprecated("Deprecated in Java")
             override fun onCellInfoChanged(cellInfo: MutableList<CellInfo>?) {
                 cellInfo?.let { handleCellInfoUpdate(it) }
@@ -231,7 +230,7 @@ class StandardCellularScanner(
         }
 
         try {
-            telephonyManager.listen(phoneStateListener, PhoneStateListener.LISTEN_CELL_INFO)
+            telephonyManager.listen(phoneStateListener, android.telephony.PhoneStateListener.LISTEN_CELL_INFO)
         } catch (e: SecurityException) {
             Log.e(TAG, "Failed to register phone state listener", e)
             _lastError.value = "Permission denied: ${e.message}"
@@ -252,7 +251,7 @@ class StandardCellularScanner(
             @Suppress("DEPRECATION")
             phoneStateListener?.let {
                 try {
-                    telephonyManager.listen(it, PhoneStateListener.LISTEN_NONE)
+                    telephonyManager.listen(it, android.telephony.PhoneStateListener.LISTEN_NONE)
                 } catch (e: Exception) {
                     Log.w(TAG, "Error unregistering phone state listener", e)
                 }

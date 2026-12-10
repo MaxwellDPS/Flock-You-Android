@@ -1,5 +1,6 @@
 package com.flockyou.scanner.system
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
@@ -88,6 +89,7 @@ internal class WifiScannerIdleBridge(context: Context) : IdleWifiScanStarter {
     override val isAvailable: Boolean
         get() = resolved != null
 
+    @SuppressLint("PrivateApi") // WifiScanner is a system API reached by reflection on purpose
     private fun resolve(): Resolved? = try {
         val scanner = appContext.getSystemService(WIFI_SCANNING_SERVICE)
         if (scanner == null) {

@@ -201,6 +201,7 @@ class FlipperBluetoothClient(private val context: Context) {
         }
 
         @Deprecated("Deprecated in API 33")
+        @Suppress("DEPRECATION") // pre-33 callback: the value is only available on the characteristic
         override fun onCharacteristicChanged(
             gatt: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic
@@ -307,11 +308,7 @@ class FlipperBluetoothClient(private val context: Context) {
 
             Log.i(TAG, "Connecting to Flipper at $deviceAddress${if (isLaunchingFap) " (reconnect after FAP launch)" else ""}")
 
-            gatt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-            } else {
-                device.connectGatt(context, false, gattCallback)
-            }
+            gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
 
             // Wait for connection - use longer timeout if launching FAP
             val timeout = if (isLaunchingFap) CONNECTION_TIMEOUT_MS * 2 else CONNECTION_TIMEOUT_MS

@@ -1,5 +1,9 @@
+// These constants are compile-time ints/strings that are only compared or passed on; inlining them is safe below their API level.
+@file:SuppressLint("InlinedApi")
+
 package com.flockyou.service
 
+import android.annotation.SuppressLint
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager

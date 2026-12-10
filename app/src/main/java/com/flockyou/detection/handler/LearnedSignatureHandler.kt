@@ -594,7 +594,7 @@ Location: ${formatLocation()}
 === Learned Signature Match ===
 Original Device ID: ${signature.id}
 Original Name: ${signature.name ?: "(none)"}
-Learned At: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(signature.learnedAt)}
+Learned At: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault(java.util.Locale.Category.FORMAT)).format(signature.learnedAt)}
 User Notes: ${signature.notes ?: "(none)"}
 
 Match Reasons:
@@ -635,7 +635,7 @@ Location: ${formatLocation()}
 === Learned Signature Match ===
 Original Network ID: ${signature.id}
 Original SSID: ${signature.ssid ?: signature.name ?: "(none)"}
-Learned At: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(signature.learnedAt)}
+Learned At: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault(java.util.Locale.Category.FORMAT)).format(signature.learnedAt)}
 User Notes: ${signature.notes ?: "(none)"}
 
 Match Reasons:

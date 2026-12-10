@@ -6,7 +6,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -195,7 +194,6 @@ private fun ensureLevelVibrationChannel(
     pattern: LongArray,
     settings: com.flockyou.data.NotificationSettings
 ) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     if (manager.getNotificationChannel(channelId) != null) return
 
     val channel = NotificationChannel(

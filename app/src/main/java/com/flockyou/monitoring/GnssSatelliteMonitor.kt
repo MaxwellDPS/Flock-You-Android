@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresPermission
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
@@ -880,13 +879,12 @@ class GnssSatelliteMonitor(
 
     @RequiresPermission(Manifest.permission.ACCESS_FINE_LOCATION)
     private fun registerGnssMeasurementsCallback() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
-
         gnssMeasurementsCallback = object : GnssMeasurementsEvent.Callback() {
             override fun onGnssMeasurementsReceived(event: GnssMeasurementsEvent) {
                 processGnssMeasurements(event)
             }
 
+            @Suppress("DEPRECATION") // deprecated status callback, still delivered on older Android versions
             override fun onStatusChanged(status: Int) {
                 val statusStr = when (status) {
                     GnssMeasurementsEvent.Callback.STATUS_NOT_SUPPORTED -> "NOT_SUPPORTED"
@@ -927,9 +925,7 @@ class GnssSatelliteMonitor(
             gnssStatusCallback = null
         }
         gnssMeasurementsCallback?.let {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                locationManager.unregisterGnssMeasurementsCallback(it)
-            }
+            locationManager.unregisterGnssMeasurementsCallback(it)
             gnssMeasurementsCallback = null
         }
     }
@@ -953,8 +949,7 @@ class GnssSatelliteMonitor(
                 hasEphemeris = status.hasEphemerisData(i),
                 hasAlmanac = status.hasAlmanacData(i),
                 usedInFix = status.usedInFix(i),
-                carrierFrequencyHz = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                    status.hasCarrierFrequencyHz(i)) status.getCarrierFrequencyHz(i) else null,
+                carrierFrequencyHz = if (status.hasCarrierFrequencyHz(i)) status.getCarrierFrequencyHz(i) else null,
                 basebandCn0DbHz = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                     status.hasBasebandCn0DbHz(i)) status.getBasebandCn0DbHz(i) else null
             )

@@ -272,6 +272,7 @@ class MockWifiScanner : IWifiScanner {
         // Set fields using reflection since ScanResult fields are public but
         // may have restricted access in some contexts
         try {
+            @Suppress("DEPRECATION") // the mock fills the public field the detectors read
             result.SSID = network.ssid
             result.BSSID = network.bssid
             result.level = rssiWithVariation

@@ -86,8 +86,8 @@ class SecureKeyManager @Inject constructor(
             false
         }
 
-        // TEE is available on most devices with Android 6.0+ (API 23)
-        val hasTEE = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+        // TEE is available on Android 6.0+ (API 23); minSdk is 26
+        val hasTEE = true
 
         val maxLevel = when {
             hasStrongBox -> SecurityLevel.STRONGBOX
@@ -100,7 +100,7 @@ class SecureKeyManager @Inject constructor(
             hasStrongBox = hasStrongBox,
             hasTEE = hasTEE,
             supportsBiometricBinding = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
-            supportsUserAuthentication = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+            supportsUserAuthentication = true
         )
 
         Log.d(TAG, "Device security capabilities: $caps")
@@ -220,18 +220,16 @@ class SecureKeyManager @Inject constructor(
                     config.authenticationValidityDurationSeconds,
                     authType
                 )
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                // API 24-29: Duration-based authentication
+            } else {
+                // API 26-29: Duration-based authentication
                 @Suppress("DEPRECATION")
                 builder.setUserAuthenticationValidityDurationSeconds(
                     config.authenticationValidityDurationSeconds
                 )
             }
 
-            // Invalidate key if biometrics change (API 24+)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                builder.setInvalidatedByBiometricEnrollment(config.invalidatedByBiometricEnrollment)
-            }
+            // Invalidate key if biometrics change
+            builder.setInvalidatedByBiometricEnrollment(config.invalidatedByBiometricEnrollment)
         }
 
         // Require device to be unlocked (API 28+)
