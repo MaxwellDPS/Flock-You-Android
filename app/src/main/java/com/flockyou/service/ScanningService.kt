@@ -290,11 +290,12 @@ class ScanningService : Service() {
     @Volatile internal var lastBleScanStartTime: Long = 0L
     // Serialises BLE scan start/stop between the scan loop, stopScanning() and the watchdog
     private val bleScanLock = Any()
-    // Scan filters (BleScanFilterPolicy): whether the running scan was started with the
-    // filter list, and the fallback to unfiltered scans after a filtered start failed.
+    // Screen-off scan filters (BleScanFilterPolicy): whether the running scan was started
+    // with filters, the fallback to unfiltered scans after a filtered start failed, and the
+    // screen on/off receiver that restarts the scan with the matching filter list.
     @Volatile internal var bleScanFiltered = false
-    @Volatile internal var bleFilterStateLogged = false
     internal val bleFilterFallback = com.flockyou.scanner.BleScanFilterPolicy.FilteredScanFallback()
+    internal var bleScreenStateReceiver: BroadcastReceiver? = null
 
     // WiFi
     internal lateinit var wifiManager: WifiManager
@@ -879,6 +880,7 @@ class ScanningService : Service() {
         }
 
         // Restart the BLE scan with the right filter list when the screen turns on/off
+        registerBleScreenStateReceiver()
 
         // Register nuke receiver for graceful database shutdown
         registerNukeReceiver()
@@ -1025,6 +1027,7 @@ class ScanningService : Service() {
         // Unregister battery receiver
         unregisterBatteryReceiver()
 
+        unregisterBleScreenStateReceiver()
 
         // Reset subsystem statuses
         bleStatus.value = SubsystemStatus.Idle
@@ -1090,21 +1093,14 @@ class ScanningService : Service() {
             .build()
 
         try {
-            // Always a filter list that passes every advertisement, so the Bluetooth stack does
-            // not suspend the scan while the screen is off (BleScanFilterPolicy explains the
-            // AOSP rules this relies on); unfiltered only after a filtered start failed.
+            // Unfiltered while the screen is on (unchanged); with the screen off a filter list
+            // that keeps the scan running and still passes every advertisement
+            // (BleScanFilterPolicy explains the AOSP rules this relies on).
             val filters = com.flockyou.scanner.BleScanFilterPolicy.scanFiltersFor(
+                screenInteractive = isScreenInteractive(),
                 filtersUsable = bleFilterFallback.filtersUsable()
             )
-            val filtered = filters != null
-            // Warning level on purpose: release builds strip debug logs, and whether the scan
-            // is filtered decides whether it survives screen-off.
-            if (filtered != bleScanFiltered || !bleFilterStateLogged) {
-                bleFilterStateLogged = true
-                Log.w(TAG, "[BLE] scan filters: ${filters?.size ?: 0} (" +
-                    (if (filtered) "runs with the screen off" else "unfiltered: suspended with the screen off") + ")")
-            }
-            bleScanFiltered = filtered
+            bleScanFiltered = filters != null
             bleScanner?.startScan(filters, scanSettings, bleScanCallback)
             isBleScanningActive = true
             bleStatus.value = SubsystemStatus.Active

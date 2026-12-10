@@ -290,25 +290,18 @@ class SystemBluetoothScanner(
         }
     }
 
-    // Scan filters (BleScanFilterPolicy): always a filter list that passes every advert, so the
-    // stack does not suspend the scan with the screen off; unfiltered for a while after a
-    // filtered start fails.
+    // Screen-off scan filters (BleScanFilterPolicy): unfiltered with the screen on, a filter
+    // list that keeps the scan alive and passes every advert with the screen off, and back to
+    // unfiltered for a while after a filtered start fails.
     private val filterFallback = BleScanFilterPolicy.FilteredScanFallback()
     @Volatile private var lastStartFiltered = false
-    @Volatile private var loggedFilterState = false
 
     private fun currentScanFilters(): List<android.bluetooth.le.ScanFilter>? {
-        return BleScanFilterPolicy.scanFiltersFor(filterFallback.filtersUsable())
-            .also {
-                val filtered = it != null
-                // Warning level on purpose: release builds strip debug logs, and whether the
-                // scan is filtered decides whether it survives screen-off.
-                if (filtered != lastStartFiltered || !loggedFilterState) {
-                    loggedFilterState = true
-                    Log.w(TAG, "BLE scan filters: ${it?.size ?: 0} (${if (filtered) "runs with the screen off" else "unfiltered: suspended with the screen off"})")
-                }
-                lastStartFiltered = filtered
-            }
+        val interactive = try {
+            (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive ?: true
+        } catch (e: Exception) { true }
+        return BleScanFilterPolicy.scanFiltersFor(interactive, filterFallback.filtersUsable())
+            .also { lastStartFiltered = it != null }
     }
 
     /** True when the failure was a filtered start; the filters are disabled for a while. */

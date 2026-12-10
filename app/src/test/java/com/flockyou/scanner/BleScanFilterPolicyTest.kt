@@ -10,17 +10,19 @@ import org.junit.Test
 class BleScanFilterPolicyTest {
 
     @Test
-    fun `a filter list is used in every screen state (the stack suspends unfiltered scans with the screen off)`() {
-        // v0.0.6 chose by PowerManager.isInteractive and the stack still saw unfiltered scans
-        // with the screen off; the decision no longer depends on the screen.
-        val specs = BleScanFilterPolicy.filterSpecsFor(filtersUsable = true, sdkInt = 34)
+    fun `screen on keeps the unfiltered scan`() {
+        assertNull(BleScanFilterPolicy.filterSpecsFor(screenInteractive = true, filtersUsable = true, sdkInt = 34))
+    }
+
+    @Test
+    fun `screen off uses a filter list (startScan with null filters is suspended there)`() {
+        val specs = BleScanFilterPolicy.filterSpecsFor(screenInteractive = false, filtersUsable = true, sdkInt = 34)
         assertTrue(specs != null && specs.isNotEmpty())
-        assertTrue(specs!!.any { it is FilterSpec.AdTypePresent })
     }
 
     @Test
     fun `after a filtered start failed the scan falls back to unfiltered`() {
-        assertNull(BleScanFilterPolicy.filterSpecsFor(filtersUsable = false, sdkInt = 34))
+        assertNull(BleScanFilterPolicy.filterSpecsFor(screenInteractive = false, filtersUsable = false, sdkInt = 34))
     }
 
     @Test

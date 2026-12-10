@@ -41,15 +41,8 @@ import android.os.Build
  *   `setAdvertisingDataTypeWithData` (API 33+).
  *
  * ## What is used
- * The same filter list for every scan start, whatever the screen state: [screenOffFilterSpecs].
- * v0.0.6 chose the list from `PowerManager.isInteractive()` (unfiltered while the screen is on)
- * and restarted the scan on screen changes. On a Pixel 9 Pro XL (Android 16 QPR2 stack) the
- * stack still logged "Cannot start unfiltered scan in screen-off" at every start and its scan
- * statistics showed no filters, i.e. the app-side screen check and the stack's own
- * (`ScanManager.isScreenOn()`: any display in `STATE_ON`) did not agree. The list passes every
- * advertisement, so nothing is gained by leaving it out while the screen is on, and a decision
- * that does not depend on the screen state cannot disagree with the stack.
- * The list:
+ * - Screen on: no filters (exactly the scan the app always ran).
+ * - Screen off: [screenOffFilterSpecs]:
  *   1. one empty filter: on 8.1-14 it alone makes the scan "filtered", and on every version it
  *      passes every advertisement (host match + all-pass controller filter);
  *   2. on API 33+, one filter per AD type the detectors read (flags, service UUID lists,
@@ -108,11 +101,11 @@ object BleScanFilterPolicy {
     }
 
     /**
-     * Filter specs for a scan start: [screenOffFilterSpecs] in every screen state, or null
-     * (unfiltered: suspended by the stack while the screen is off) after a filtered start failed.
+     * Filter specs for a scan start: null (unfiltered, today's behaviour) while the screen is
+     * on or after filtered scans failed, otherwise [screenOffFilterSpecs].
      */
-    fun filterSpecsFor(filtersUsable: Boolean, sdkInt: Int): List<FilterSpec>? =
-        if (!filtersUsable) null else screenOffFilterSpecs(sdkInt)
+    fun filterSpecsFor(screenInteractive: Boolean, filtersUsable: Boolean, sdkInt: Int): List<FilterSpec>? =
+        if (screenInteractive || !filtersUsable) null else screenOffFilterSpecs(sdkInt)
 
     /** Android [ScanFilter]s for [specs]; null stays null (unfiltered scan). */
     fun toScanFilters(specs: List<FilterSpec>?): List<ScanFilter>? = specs?.mapNotNull { spec ->
@@ -127,13 +120,13 @@ object BleScanFilterPolicy {
         }
     }
 
-    /** Filters to pass to startScan, or null for an unfiltered scan (filtered starts failing). */
-    fun scanFiltersFor(filtersUsable: Boolean): List<ScanFilter>? {
+    /** Filters to pass to startScan for the current screen state, or null for an unfiltered scan. */
+    fun scanFiltersFor(screenInteractive: Boolean, filtersUsable: Boolean): List<ScanFilter>? {
         // Should the literals ever disagree with the platform, leave the AD-type filters out
         // rather than filter on the wrong structures (the empty filter still applies).
         val sdk = if (adTypeConstantsMatchPlatform()) Build.VERSION.SDK_INT
         else minOf(Build.VERSION.SDK_INT, Build.VERSION_CODES.S_V2)
-        return toScanFilters(filterSpecsFor(filtersUsable, sdk))
+        return toScanFilters(filterSpecsFor(screenInteractive, filtersUsable, sdk))
     }
 
     /** True when the literal AD types equal the platform constants (API 33+ only; else true). */
