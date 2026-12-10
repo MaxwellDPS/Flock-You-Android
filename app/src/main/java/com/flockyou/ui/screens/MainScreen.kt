@@ -831,7 +831,7 @@ fun MainScreen(
                                         }
                                     )
                                 }
-                                QuietAirTagsHiddenRow(uiState.quietedAirTagCount(), uiState.showQuietedAirTags, viewModel::toggleShowQuietedAirTags) // quiet-airtags wiring
+                                QuietTrackersHiddenRow(uiState.quietedTrackerCount(), uiState.showQuietedTrackers, viewModel::toggleShowQuietedTrackers) // quiet-trackers wiring
                             }
                         }
 

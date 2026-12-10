@@ -913,15 +913,19 @@ class MainViewModelFilterTest {
         }
     }
 
-    // ---- Quiet AirTags (QuietAirTagPolicy through filterAndSortDetections) ----
+    // ---- Quiet trackers (QuietTrackerPolicy through filterAndSortDetections) ----
 
-    private fun quietTestAirTag(id: String, method: DetectionMethod = DetectionMethod.AIRTAG_DETECTED,
-                                level: ThreatLevel = ThreatLevel.MEDIUM) = Detection(
+    private fun quietTestTracker(
+        id: String,
+        type: DeviceType = DeviceType.AIRTAG,
+        method: DetectionMethod = DetectionMethod.AIRTAG_DETECTED,
+        level: ThreatLevel = ThreatLevel.MEDIUM
+    ) = Detection(
         id = id,
         timestamp = now - 60_000,
         protocol = DetectionProtocol.BLUETOOTH_LE,
         detectionMethod = method,
-        deviceType = DeviceType.AIRTAG,
+        deviceType = type,
         rssi = -70,
         signalStrength = SignalStrength.MEDIUM,
         threatLevel = level,
@@ -929,28 +933,37 @@ class MainViewModelFilterTest {
     )
 
     @Test
-    fun `quiet AirTags are hidden from the history list, counted, and come back on show`() {
+    fun `quiet trackers are hidden from the history list, counted, and come back on show`() {
         val rows = listOf(
-            quietTestAirTag("air-a"),
-            quietTestAirTag("air-b"),
-            quietTestAirTag("air-following", DetectionMethod.TRACKER_FOLLOWING, ThreatLevel.HIGH),
+            quietTestTracker("air-a"),
+            quietTestTracker("air-b"),
+            quietTestTracker("air-following", method = DetectionMethod.TRACKER_FOLLOWING, level = ThreatLevel.HIGH),
+            quietTestTracker("tile-a", DeviceType.TILE_TRACKER, DetectionMethod.TILE_DETECTED),
             highWifiDetection
         )
         val off = MainUiState(detections = rows, hideFalsePositives = false)
-        assertEquals(4, filterAndSortDetections(off, now).size)
-        assertEquals(0, off.quietedAirTagCount())
+        assertEquals(5, filterAndSortDetections(off, now).size)
+        assertEquals(0, off.quietedTrackerCount())
 
-        val on = off.copy(quietAirTags = true)
+        // AirTags quiet, Tile loud
+        val on = off.copy(quietedTrackerTypes = setOf(DeviceType.AIRTAG))
         assertEquals(
-            setOf("air-following", highWifiDetection.id),
+            setOf("air-following", "tile-a", highWifiDetection.id),
             filterAndSortDetections(on, now).map { it.id }.toSet()
         )
-        assertEquals(2, on.quietedAirTagCount())
+        assertEquals(2, on.quietedTrackerCount())
 
-        val shown = on.copy(showQuietedAirTags = true)
-        assertEquals(4, filterAndSortDetections(shown, now).size)
-        assertEquals("count stays while shown", 2, shown.quietedAirTagCount())
-        assertNotEquals(on.detectionFilterSignature(), shown.detectionFilterSignature())
+        val both = off.copy(quietedTrackerTypes = setOf(DeviceType.AIRTAG, DeviceType.TILE_TRACKER))
+        assertEquals(
+            setOf("air-following", highWifiDetection.id),
+            filterAndSortDetections(both, now).map { it.id }.toSet()
+        )
+        assertEquals(3, both.quietedTrackerCount())
+
+        val shown = both.copy(showQuietedTrackers = true)
+        assertEquals(5, filterAndSortDetections(shown, now).size)
+        assertEquals("count stays while shown", 3, shown.quietedTrackerCount())
+        assertNotEquals(both.detectionFilterSignature(), shown.detectionFilterSignature())
         assertNotEquals(off.detectionFilterSignature(), on.detectionFilterSignature())
     }
 }

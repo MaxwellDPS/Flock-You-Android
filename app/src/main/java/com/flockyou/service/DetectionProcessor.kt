@@ -204,8 +204,8 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
                 Log.i(TAG, "Own device, tracking alert not raised: ${stored.deviceType} ${stored.macAddress}")
             } else if (fpScore == null || fpScore < com.flockyou.ai.FalsePositiveAnalyzer.HIGH_CONFIDENCE_FP_THRESHOLD) {
                 // Widget / tiles: counted whether or not a notification is allowed
-                // (not a quieted AirTag: QuietAirTagGate.kt)
-                if (!isQuietedAirTagNow(stored)) com.flockyou.surface.SurfaceUpdater.onDetection(this, stored)
+                // (not a quieted tracker: QuietTrackerGate.kt)
+                if (!isQuietedTrackerNow(stored)) com.flockyou.surface.SurfaceUpdater.onDetection(this, stored)
                 // "This is my device" lowers alerting only (never for behavioural detections).
                 // Per-device-type alert overrides are applied inside alertUser().
                 // A detection that is baseline at the current place may be silenced or not
@@ -389,13 +389,14 @@ internal fun ScanningService.alertUser(
     // Automation broadcasts have their own settings and are independent of notifications
     sendDetectionBroadcast(detection)
 
-    // Quiet AirTags (QuietAirTagGate.kt): an ordinary nearby AirTag raises no alert at all.
+    // Quiet trackers (QuietTrackerGate.kt): an ordinary nearby tracker of a brand the user
+    // switched to quiet raises no alert at all.
     // Never a following / behavioural, HIGH+, correlated or user-confirmed one.
-    val quietedAirTag = isQuietedAirTagNow(detection)
-    if (quietedAirTag) {
-        QuietedAirTagLedger.markQuieted(detection.id)
+    val quietedTracker = isQuietedTrackerNow(detection)
+    if (quietedTracker) {
+        QuietedTrackerLedger.markQuieted(detection.id)
     } else {
-        QuietedAirTagLedger.takeIfQuieted(detection.id)
+        QuietedTrackerLedger.takeIfQuieted(detection.id)
     }
 
     // All notification settings (master switch, per-level toggles, per-device-type overrides,
@@ -415,12 +416,12 @@ internal fun ScanningService.alertUser(
     // Alert precision (AlertPrecisionPolicy): low-impact infrastructure matches and matches the
     // app itself rates as likely false positives are posted quietly instead of as a heads-up.
     // Never affects CRITICAL, behavioural, cellular/GNSS/RF/ultrasonic or high-impact types.
-    val decision = com.flockyou.data.QuietAirTagPolicy.gate(
+    val decision = com.flockyou.data.QuietTrackerPolicy.gate(
         AlertPrecisionPolicy.apply(
             policyDecision,
             AlertPrecisionPolicy.assess(detection, fpScore)
         ),
-        quieted = quietedAirTag
+        quieted = quietedTracker
     )
 
     if (!decision.notify) {

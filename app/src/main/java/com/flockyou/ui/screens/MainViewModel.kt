@@ -16,6 +16,7 @@ import com.flockyou.data.NetworkSettingsRepository
 import com.flockyou.data.OuiSettings
 import com.flockyou.data.OuiSettingsRepository
 import com.flockyou.data.PrivacySettings
+import com.flockyou.data.quietedTrackerTypes
 import com.flockyou.data.PrivacySettingsRepository
 import com.flockyou.data.model.*
 import com.flockyou.data.repository.EphemeralDetectionRepository
@@ -93,10 +94,11 @@ data class MainUiState(
     val hideBaseline: Boolean = false,
     // detection id -> where it stands at a saved place; only tagged detections are present
     val placeTags: Map<String, com.flockyou.baseline.BaselineAssessment> = emptyMap(),
-    // Quiet AirTags (MainViewModelQuietAirTags.kt): the persisted setting, and whether the
-    // hidden ones are shown right now (UI state only, hidden again after a restart)
-    val quietAirTags: Boolean = false,
-    val showQuietedAirTags: Boolean = false,
+    // Quiet trackers (MainViewModelQuietTrackers.kt): the brands switched to quiet (persisted
+    // in DetectionSettings), and whether the hidden ones are shown right now (UI state only,
+    // hidden again after a restart)
+    val quietedTrackerTypes: Set<DeviceType> = emptySet(),
+    val showQuietedTrackers: Boolean = false,
     // New unified filters
     val filterProtocols: Set<DetectionProtocol> = emptySet(), // Empty = all protocols
     val filterTimeRange: TimeRange = TimeRange.ALL_TIME,
@@ -712,7 +714,7 @@ class MainViewModel @Inject constructor(
         // Observe advanced mode setting
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
-                _uiState.update { it.copy(advancedMode = settings.advancedMode, quietAirTags = settings.quietAirTags) }
+                _uiState.update { it.copy(advancedMode = settings.advancedMode, quietedTrackerTypes = settings.quietedTrackerTypes()) }
             }
         }
 

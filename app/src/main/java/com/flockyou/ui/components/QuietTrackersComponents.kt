@@ -1,0 +1,115 @@
+package com.flockyou.ui.components
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import com.flockyou.data.model.DeviceType
+import com.flockyou.ui.theme.FlockTheme
+
+/*
+ * "Quiet trackers" UI pieces (rule: com.flockyou.data.QuietTrackerPolicy). Both take plain
+ * state and callbacks and hold no ViewModel, so a screen can place them anywhere.
+ */
+
+const val QUIET_TRACKERS_TITLE = "Quiet trackers"
+const val QUIET_TRACKERS_EXPLANATION =
+    "Hide trackers that are just nearby and don't alert for them. A tracker that follows you still alerts."
+const val QUIET_TRACKERS_TILE_NOTE = "Tile has no built-in anti-stalking alert."
+
+/** One switch row: the brand it quiets, its label and an optional note under it. */
+internal data class QuietTrackerRow(val type: DeviceType, val label: String, val note: String? = null)
+
+/** The three brands with a switch, in display order. */
+internal val quietTrackerRows: List<QuietTrackerRow> = listOf(
+    QuietTrackerRow(DeviceType.AIRTAG, "AirTags"),
+    QuietTrackerRow(DeviceType.TILE_TRACKER, "Tile trackers", QUIET_TRACKERS_TILE_NOTE),
+    QuietTrackerRow(DeviceType.SAMSUNG_SMARTTAG, "Samsung SmartTags")
+)
+
+/**
+ * The settings block: heading, one-line explanation and one switch per brand.
+ *
+ * @param quietedTypes brands switched to quiet right now
+ * @param onToggle a brand's switch was flipped
+ */
+@Composable
+fun QuietTrackersSwitchRows(
+    quietedTypes: Set<DeviceType>,
+    onToggle: (DeviceType, Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = QUIET_TRACKERS_TITLE.uppercase(),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = QUIET_TRACKERS_EXPLANATION,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = FlockTheme.spacing.xs, bottom = FlockTheme.spacing.sm)
+        )
+        SettingsGroup {
+            quietTrackerRows.forEachIndexed { index, row ->
+                if (index > 0) SettingsDivider()
+                SettingsSwitchRow(
+                    title = row.label,
+                    subtitle = row.note,
+                    checked = row.type in quietedTypes,
+                    onCheckedChange = { onToggle(row.type, it) }
+                )
+            }
+        }
+    }
+}
+
+/** "3 trackers hidden · Show" / "3 quiet trackers shown · Hide"; null when there is nothing to say. */
+internal fun quietTrackersRowLabel(count: Int, showing: Boolean): String? {
+    if (count <= 0) return null
+    val noun = if (count == 1) "tracker" else "trackers"
+    return if (showing) "$count quiet $noun shown · Hide" else "$count $noun hidden · Show"
+}
+
+/**
+ * The way back for rows the switches hide: how many are hidden, and a tap shows / hides them.
+ * Draws nothing when no tracker is quieted (all switches off, or none in the list).
+ *
+ * @param count number of quieted trackers (the same whether they are shown or not)
+ * @param showing the quieted rows are in the list right now
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuietTrackersHiddenRow(
+    count: Int,
+    showing: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val label = quietTrackersRowLabel(count, showing) ?: return
+    FilterChip(
+        selected = showing,
+        onClick = onToggle,
+        modifier = modifier,
+        label = { Text(text = label, style = MaterialTheme.typography.labelSmall) },
+        leadingIcon = {
+            Icon(
+                imageVector = if (showing) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                contentDescription = null,
+                modifier = Modifier.size(FlockTheme.sizes.iconSm)
+            )
+        }
+    )
+}

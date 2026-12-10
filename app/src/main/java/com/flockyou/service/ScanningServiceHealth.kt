@@ -120,8 +120,8 @@ internal fun ScanningService.startCorrelationAnalysisJob() {
                         }
 
                         broadcastCorrelationResults(result)
-                        // Quiet AirTags: one that joined a correlation gets its held-back alert
-                        alertQuietedAirTagsInCorrelations(result.correlatedThreats)
+                        // Quiet trackers: one that joined a correlation gets its held-back alert
+                        alertQuietedTrackersInCorrelations(result.correlatedThreats)
                     } else {
                         Log.d(TAG, "No cross-domain correlations detected")
                         // Tell clients too, so previously shown correlations clear
