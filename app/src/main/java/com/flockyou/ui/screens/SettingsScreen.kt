@@ -53,6 +53,7 @@ import java.util.*
 fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onNavigateToNotifications: () -> Unit = {},
+    onNavigateToSurfaces: () -> Unit = {},
     onNavigateToDetectionSettings: () -> Unit = {},
     onNavigateToSecurity: () -> Unit = {},
     onNavigateToPrivacy: () -> Unit = {},
@@ -600,6 +601,15 @@ fun SettingsScreen(
                         title = "Notifications",
                         subtitle = "Alert sounds, vibration, quiet hours",
                         onClick = onNavigateToNotifications
+                    )
+                }
+
+                item {
+                    SettingsItem(
+                        icon = Icons.Default.Widgets,
+                        title = "Widget, Tiles & Watch",
+                        subtitle = "Discreet mode, alerts on a paired watch",
+                        onClick = onNavigateToSurfaces
                     )
                 }
 

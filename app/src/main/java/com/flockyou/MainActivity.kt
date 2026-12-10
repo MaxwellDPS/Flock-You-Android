@@ -572,6 +572,7 @@ fun AppNavigation(
             SettingsScreen(
                 onNavigateBack = { navController.popBackGuarded() },
                 onNavigateToNotifications = { navController.navigateSingleTop("notifications") },
+                onNavigateToSurfaces = { navController.navigateSingleTop("surface_settings") },
                 onNavigateToDetectionSettings = { navController.navigateSingleTop("detection_settings") },
                 onNavigateToSecurity = { navController.navigateSingleTop("security") },
                 onNavigateToPrivacy = { navController.navigateSingleTop("privacy") },
@@ -590,6 +591,11 @@ fun AppNavigation(
         }
         composable("notifications") {
             NotificationSettingsScreen(
+                onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
+        composable("surface_settings") {
+            com.flockyou.ui.screens.SurfaceSettingsScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
