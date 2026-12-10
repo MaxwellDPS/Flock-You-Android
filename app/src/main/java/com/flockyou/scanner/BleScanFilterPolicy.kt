@@ -168,13 +168,21 @@ object BleScanFilterPolicy {
         /**
          * Whether a start failure with [errorCode] on a filtered scan should switch to the
          * unfiltered fallback. "Already started" means the scan runs and is not a failure.
+         * "Scanning too frequently" is the per-app start-rate limit (ScanController
+         * `registerScanner`: `isScanningTooFrequently()` for non-privileged callers); it says
+         * nothing about the filters, and falling back on it would leave the scan suspended
+         * with the screen off for the whole retry period.
          */
         fun shouldFallBack(errorCode: Int, wasFiltered: Boolean): Boolean =
-            wasFiltered && errorCode != SCAN_FAILED_ALREADY_STARTED
+            wasFiltered &&
+                errorCode != SCAN_FAILED_ALREADY_STARTED &&
+                errorCode != SCAN_FAILED_SCANNING_TOO_FREQUENTLY
 
         companion object {
             /** android.bluetooth.le.ScanCallback.SCAN_FAILED_ALREADY_STARTED */
             const val SCAN_FAILED_ALREADY_STARTED = 1
+            /** android.bluetooth.le.ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY */
+            const val SCAN_FAILED_SCANNING_TOO_FREQUENTLY = 6
         }
     }
 }

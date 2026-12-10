@@ -65,3 +65,23 @@ internal fun ScanningService.unregisterBleScreenStateReceiver() {
         Log.w(TAG, "BLE screen-state receiver was not registered: ${e.message}")
     }
 }
+
+/**
+ * Warning-level record (kept in release builds, no identifiers) of how the BLE scan is started
+ * while the screen is off: with the screen-off filter list, or unfiltered because a filtered
+ * start failed earlier. An unfiltered screen-off scan is suspended by the Bluetooth stack, so
+ * this line is what tells a silent scanner apart from a quiet neighbourhood. Written only when
+ * the state changes.
+ */
+internal fun ScanningService.logBleScreenOffScanState(filterCount: Int) {
+    val state = if (isScreenInteractive()) {
+        null
+    } else {
+        "filtered=$bleScanFiltered filters=$filterCount filtersUsable=${bleFilterFallback.filtersUsable()}"
+    }
+    if (state == lastLoggedScreenOffScanState) return
+    lastLoggedScreenOffScanState = state
+    if (state != null) {
+        Log.w(TAG, "BLE scan with screen off: $state")
+    }
+}
