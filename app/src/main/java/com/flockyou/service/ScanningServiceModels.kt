@@ -159,7 +159,11 @@ data class DetectorHealthStatus(
     val lastError: String? = null,
     val lastErrorTime: Long? = null,
     val restartCount: Int = 0,
-    val isHealthy: Boolean = true
+    val isHealthy: Boolean = true,
+    /** When the watchdog last restarted this detector (see DetectorRestartPolicy). */
+    val lastRestartTime: Long? = null,
+    /** The restart budget ran out and that was already logged (logged once per exhaustion). */
+    val restartBudgetExhaustedReported: Boolean = false
 ) {
     companion object {
         const val DETECTOR_ULTRASONIC = "Ultrasonic"
