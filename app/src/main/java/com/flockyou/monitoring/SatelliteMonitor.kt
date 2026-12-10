@@ -111,6 +111,9 @@ class SatelliteMonitor(
     
     companion object {
         private const val TAG = "SatelliteMonitor"
+
+        // Pre-API-35 fallback: NTN keywords as field *values* (after '='), not field names.
+        private val NTN_VALUE_PATTERN = Regex("=\\s*(NTN|NON[_-]TERRESTRIAL|SATELLITE)\\b")
         
         // T-Mobile Starlink Network Identifiers (launched July 2025)
         val STARLINK_NETWORK_NAMES = setOf(
@@ -1316,7 +1319,21 @@ class SatelliteMonitor(
             )
         }
     }
-    
+
+    /**
+     * NetworkRegistrationInfo.isNonTerrestrialNetwork() (API 35). Called reflectively because
+     * compileSdk is 34. Returns null below API 35 or if the call fails.
+     */
+    private fun nonTerrestrialFlag(regInfo: NetworkRegistrationInfo): Boolean? {
+        if (Build.VERSION.SDK_INT < 35) return null
+        return try {
+            regInfo.javaClass.getMethod("isNonTerrestrialNetwork").invoke(regInfo) as? Boolean
+        } catch (e: Exception) {
+            Log.w(TAG, "isNonTerrestrialNetwork() unavailable: ${e.message}")
+            null
+        }
+    }
+
     /**
      * Check network registration for satellite indicators
      */
@@ -1331,14 +1348,12 @@ class SatelliteMonitor(
 
         if (!isRegistered) return false
 
-        // Check if access network technology indicates NTN
-        // On Android 14+, NR-NTN may report as NETWORK_TYPE_NR with satellite indicators
-        // Check the registration info's string representation for NTN/satellite keywords
+        // Android 15+ (API 35) reports NTN directly via isNonTerrestrialNetwork(). Its toString()
+        // always contains the field names "isNonTerrestrialNetwork=" and "satelliteTechnology=",
+        // so substring-matching the whole string flags every terrestrial network as satellite.
         val regInfoStr = regInfo.toString().uppercase()
-        val isNtn = regInfoStr.contains("NTN") ||
-                regInfoStr.contains("SATELLITE") ||
-                regInfoStr.contains("NON_TERRESTRIAL") ||
-                regInfoStr.contains("NON-TERRESTRIAL")
+        val isNtn = nonTerrestrialFlag(regInfo)
+            ?: NTN_VALUE_PATTERN.containsMatchIn(regInfoStr) // pre-35: match values, never field names
 
         if (isNtn) {
             Log.i(TAG, "NTN detected in NetworkRegistrationInfo: $regInfoStr")
