@@ -278,6 +278,9 @@ fun MainViewModel.performQuickWipe() {
         // Clear persistent database
         repository.deleteAllDetections()
 
+        // Recorded scan captures (debug feature) hold raw scan data as well
+        com.flockyou.capture.CaptureControlRepository(application).wipeCaptures()
+
         // Clear ephemeral storage (this process and, over IPC, the scanning service's copy)
         ephemeralRepository.clearAll()
         serviceConnection.clearEphemeralDetections()

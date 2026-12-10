@@ -426,6 +426,9 @@ class NukeManager @Inject constructor(
      */
     private suspend fun wipeDatabase(secureWipe: Boolean, passes: Int): Boolean = withContext(Dispatchers.IO) {
         try {
+            // Scan captures are recorded scan data: they go with the detections
+            com.flockyou.capture.CaptureStore.wipeAll(context)
+
             // First, try to close the database properly with verification
             var closedSuccessfully = false
             val maxRetries = 5

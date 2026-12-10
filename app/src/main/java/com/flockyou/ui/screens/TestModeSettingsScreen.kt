@@ -116,6 +116,12 @@ fun TestModeSettingsScreen(
                 )
             }
 
+            // Replay capture: a recorded scan session as a test source, next to the scenarios
+            item {
+                Spacer(modifier = Modifier.height(16.dp))
+                ScanCaptureSection()
+            }
+
             // Advanced Settings Section
             item {
                 Spacer(modifier = Modifier.height(16.dp))
