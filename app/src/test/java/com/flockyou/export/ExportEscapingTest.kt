@@ -86,6 +86,50 @@ class ExportEscapingTest {
     }
 
     @Test
+    fun `redaction also removes positions held outside the coordinate fields`() {
+        val snapshot = com.flockyou.detection.remoteid.RemoteIdSnapshot(
+            droneLatitude = 40.123456, droneLongitude = -75.987654,
+            operatorLatitude = 40.111111, operatorLongitude = -75.999999,
+            distanceToDroneM = 120.0, distanceToOperatorM = 300.0, operatorId = "OP-1"
+        )
+        val drone = detection("02", lat = 40.12, lon = -75.98).copy(rawData = snapshot.toRawData())
+
+        val removed = com.flockyou.detection.remoteid.RemoteIdSnapshot.fromRawData(
+            ExportRedaction(LocationPrecision.REMOVED).apply(drone).rawData
+        )!!
+        assertNull(removed.droneLatitude)
+        assertNull(removed.operatorLongitude)
+        assertNull(removed.distanceToDroneM)
+        assertNull(removed.distanceToOperatorM)
+        assertEquals("OP-1", removed.operatorId)
+
+        val approx = com.flockyou.detection.remoteid.RemoteIdSnapshot.fromRawData(
+            ExportRedaction(LocationPrecision.APPROXIMATE).apply(drone).rawData
+        )!!
+        assertEquals(40.12, approx.droneLatitude!!, 1e-9)
+        assertEquals(-76.0, approx.operatorLongitude!!, 1e-9)
+        assertNull(approx.distanceToDroneM)
+
+        assertEquals(drone, ExportRedaction().apply(drone))
+
+        val advisory = detection("03", lat = 40.1, lon = -75.9).copy(
+            detectionMethod = com.flockyou.data.model.DetectionMethod.KNOWN_CAMERA_LOCATION,
+            manufacturer = "Flock Safety · ref node/123456"
+        )
+        assertEquals("Flock Safety", ExportRedaction(LocationPrecision.REMOVED).apply(advisory).manufacturer)
+        assertNull(
+            ExportRedaction(LocationPrecision.APPROXIMATE)
+                .apply(advisory.copy(manufacturer = "ref node/123456")).manufacturer
+        )
+
+        val corroborated = detection("04", lat = 40.1, lon = -75.9).copy(
+            matchedPatterns = "[\"SSID pattern\",\"Matches known camera location (imported dataset · 42 m away · node/123456 · Flock Safety)\"]"
+        )
+        val scrubbed = ExportRedaction(LocationPrecision.REMOVED).apply(corroborated).matchedPatterns!!
+        assertEquals("[\"SSID pattern\",\"Matches known camera location (imported dataset)\"]", scrubbed)
+    }
+
+    @Test
     fun `location storage switched off forces removal`() {
         assertEquals(LocationPrecision.REMOVED, ExportRedaction.allowedLocation(LocationPrecision.EXACT, false))
         assertEquals(LocationPrecision.APPROXIMATE, ExportRedaction.allowedLocation(LocationPrecision.APPROXIMATE, true))
