@@ -67,14 +67,21 @@ internal fun ScanningService.updateWifiMonitorCapture(
     wifiMonitorJob?.cancel()
     wifiMonitorJob = serviceScope.launch {
         launch {
+            var wasCapturing = false
             scanner.state.collect { state ->
-                WifiMonitorGate.ownsRadio = state is WifiMonitorState.Capturing
+                val capturing = state is WifiMonitorState.Capturing
+                WifiMonitorGate.ownsRadio = capturing
                 ScanningServiceState.wifiMonitorStatus.value = when (state) {
                     WifiMonitorState.Idle, WifiMonitorState.Connecting -> SubsystemStatus.Idle
                     is WifiMonitorState.Capturing -> SubsystemStatus.Active
                     is WifiMonitorState.Unavailable -> SubsystemStatus.Error(
                         if (state.health == MonitorHealth.RECONNECTING) -4 else -1, state.reason
                     )
+                }
+                // Say why WiFi dropped (and that it is back) at once, not a scan cycle later
+                if (capturing != wasCapturing) {
+                    wasCapturing = capturing
+                    refreshStatusNotification()
                 }
             }
         }
@@ -97,8 +104,11 @@ internal fun ScanningService.stopWifiMonitorCapture(): Unit = synchronized(WifiM
     wifiMonitorJob = null
     wifiMonitorScanner?.stop()
     wifiMonitorScanner = null
+    val wasCapturing = WifiMonitorGate.ownsRadio
     WifiMonitorGate.ownsRadio = false
     ScanningServiceState.wifiMonitorStatus.value = SubsystemStatus.Idle
+    // The state collector was cancelled above, so the notice is taken down here
+    if (wasCapturing) refreshStatusNotification()
 }
 
 private suspend fun ScanningService.processWifiMonitorBatch(batch: MonitorBatch, deauthDetector: DeauthFloodDetector) {

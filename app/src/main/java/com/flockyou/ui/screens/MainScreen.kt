@@ -831,6 +831,7 @@ fun MainScreen(
                                         }
                                     )
                                 }
+                                QuietTrackersHiddenRow(uiState.quietedTrackerCount(), uiState.showQuietedTrackers, viewModel::toggleShowQuietedTrackers) // quiet-trackers wiring
                             }
                         }
 

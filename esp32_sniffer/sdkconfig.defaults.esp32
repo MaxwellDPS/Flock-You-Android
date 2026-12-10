@@ -1,0 +1,14 @@
+# The data port is UART0 through the board's USB-to-UART bridge, so the
+# ESP-IDF console and the boot loader's log are switched off: nothing but
+# packets may be written there. (The ROM still prints a few lines at 115200
+# baud on reset; the host discards them as a bad packet.)
+CONFIG_ESP_CONSOLE_NONE=y
+CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y
+# BLE only: no Bluetooth Classic.
+CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y
+# WiFi and Bluetooth together do not fit in this chip's fast-code RAM (IRAM)
+# with the defaults. Move code that is not on the receive path to flash; the
+# WiFi receive path (ESP_WIFI_RX_IRAM_OPT) stays in RAM.
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_SPI_MASTER_ISR_IN_IRAM=n
+CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y
