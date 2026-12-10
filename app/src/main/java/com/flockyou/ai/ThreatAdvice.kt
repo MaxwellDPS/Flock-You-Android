@@ -142,6 +142,9 @@ internal object ThreatAdvice {
         DeviceType.TRAFFIC_SENSOR,
         DeviceType.PALANTIR_DEVICE -> Category.AWARENESS
 
+        // A vehicle near the user, not a device on the user: "search your belongings" does
+        // not apply, so it gets the threat-level wording (its own steps are in DeviceTypeInfo)
+        DeviceType.VEHICLE_TPMS,
         DeviceType.UNKNOWN_SURVEILLANCE -> Category.UNCLASSIFIED
     }
 

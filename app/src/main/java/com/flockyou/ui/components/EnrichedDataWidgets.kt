@@ -109,6 +109,7 @@ fun EnrichedDataSection(
                         is EnrichedDetectorData.RfEnvironment -> RfEnvironmentWidget(enrichedData)
                         is EnrichedDetectorData.WifiSsidMatch -> WifiSsidWidget(enrichedData)
                         is EnrichedDetectorData.Shannon -> ShannonWidget(enrichedData)
+                        is EnrichedDetectorData.TpmsFollowing -> TpmsFollowingWidget(enrichedData)
                     }
                 }
             }
@@ -479,6 +480,47 @@ private fun ShannonWidget(data: EnrichedDetectorData.Shannon) {
     }
 }
 
+@Composable
+private fun TpmsFollowingWidget(data: EnrichedDetectorData.TpmsFollowing) {
+    val a = data.analysis
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MetricRow(
+            icon = Icons.Default.DirectionsCar,
+            label = "Following Score",
+            value = "${a.score}/100",
+            color = when {
+                a.score >= 70 -> Color(0xFFE53935)
+                a.score >= 50 -> Color(0xFFFFA726)
+                else -> Color(0xFF66BB6A)
+            }
+        )
+        MetricRow(
+            icon = Icons.Default.Place,
+            label = "Seen",
+            value = "${a.sightings} times at ${a.distinctLocations} places, " +
+                "${a.episodes} encounter(s) on ${a.days} day(s)",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        MetricRow(
+            icon = Icons.Default.Sensors,
+            label = "Sensor",
+            value = "ID ${a.sensorId} (${a.protocol})",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (a.ownVehicleCandidate) {
+            MetricRow(
+                icon = Icons.Default.Info,
+                label = "Possibly your own vehicle",
+                value = "Heard when you set off. Mark it as mine in the Flipper tab if it is.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (a.reasons.isNotEmpty()) {
+            IndicatorList(label = "Evidence", items = a.reasons)
+        }
+    }
+}
+
 // ========== Shared Helper Composables ==========
 
 @Composable
@@ -659,4 +701,5 @@ private fun EnrichedDetectorData.protocolLabel(): String = when (this) {
     is EnrichedDetectorData.RfEnvironment -> "RF Environment"
     is EnrichedDetectorData.WifiSsidMatch -> "WiFi SSID"
     is EnrichedDetectorData.Shannon -> "Shannon SDM"
+    is EnrichedDetectorData.TpmsFollowing -> "Tyre Sensor Following"
 }

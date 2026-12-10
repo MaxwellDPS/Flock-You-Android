@@ -92,6 +92,7 @@ fun DeviceType.toIcon(): ImageVector = when (this) {
     DeviceType.RF_INTERFERENCE -> Icons.Default.SettingsInputAntenna
     DeviceType.RF_ANOMALY -> Icons.Default.Insights
     DeviceType.HIDDEN_TRANSMITTER -> Icons.Default.SpeakerPhone
+    DeviceType.VEHICLE_TPMS -> Icons.Default.DirectionsCar
     DeviceType.ULTRASONIC_BEACON -> Icons.Default.Hearing
     DeviceType.SATELLITE_NTN -> Icons.Default.SatelliteAlt
     DeviceType.GNSS_SPOOFER -> Icons.Default.GpsOff

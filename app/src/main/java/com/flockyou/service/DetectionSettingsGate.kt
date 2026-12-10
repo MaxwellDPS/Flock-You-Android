@@ -122,6 +122,7 @@ object DetectionSettingsGate {
         DetectionMethod.RF_SPECTRUM_ANOMALY -> RfPattern.SPECTRUM_ANOMALY
         DetectionMethod.RF_INTERFERENCE -> RfPattern.INTERFERENCE
         DetectionMethod.RF_HIDDEN_TRANSMITTER -> RfPattern.HIDDEN_TRANSMITTER
+        DetectionMethod.RF_TPMS_FOLLOWING, DetectionMethod.RF_TPMS_SIGHTING -> RfPattern.TPMS_FOLLOWING
         else -> null
     }
 

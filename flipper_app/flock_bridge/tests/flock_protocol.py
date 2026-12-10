@@ -66,6 +66,10 @@ class FlockMessageType(IntEnum):
     IR_CONFIG = 0x21
     NRF24_CONFIG = 0x22
 
+    # Scanner Status/Metadata Messages
+    SUBGHZ_SCAN_STATUS = 0x40
+    SUBGHZ_DECODED = 0x41
+
     ERROR = 0xFF
 
 
@@ -630,6 +634,20 @@ class FlockProtocol:
             detections.append(detection)
             offset += FlockSubGhzDetection.SIZE
         return timestamp, freq_start, freq_end, detections
+
+    @staticmethod
+    def parse_subghz_decoded(payload: bytes) -> Tuple[int, int, int, int, str, str]:
+        """Parse a decoded Sub-GHz frame payload (FlockSubGhzDecodedHeader + text).
+
+        Returns (timestamp, frequency, rssi, protocol_id, protocol_name, decoded_text).
+        """
+        header_size = 27  # 4 + 4 + 1 + 1 + 1 + 16
+        if len(payload) < header_size:
+            raise ValueError("SubGHz decoded payload too short")
+        timestamp, frequency, rssi, protocol_id, text_length = struct.unpack('<IIbBB', payload[:11])
+        protocol_name = payload[11:27].split(b'\x00')[0].decode('utf-8', errors='replace')
+        text = payload[header_size:header_size + text_length].decode('utf-8', errors='replace')
+        return timestamp, frequency, rssi, protocol_id, protocol_name, text
 
     @staticmethod
     def parse_ble_result(payload: bytes) -> Tuple[int, List[FlockBleDevice]]:

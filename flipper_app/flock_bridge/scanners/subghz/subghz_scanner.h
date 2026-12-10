@@ -76,6 +76,16 @@ typedef void (*SubGhzScanCallback)(
     SubGhzSignalType signal_type,
     void* context);
 
+/**
+ * Optional: called after SubGhzScanCallback for a decoded frame that is not a
+ * remote-control protocol, with the text the protocol decoder printed for it
+ * (key / ID / sensor values). decoded_text is only valid during the call.
+ */
+typedef void (*SubGhzDecodedCallback)(
+    const FlockSubGhzDetection* detection,
+    const char* decoded_text,
+    void* context);
+
 // ============================================================================
 // Configuration
 // ============================================================================
@@ -86,6 +96,7 @@ typedef struct {
     int8_t rssi_threshold;        // Minimum RSSI to report (default: -90 dBm)
     uint32_t min_signal_duration; // Minimum signal duration in us
     SubGhzScanCallback callback;
+    SubGhzDecodedCallback decoded_callback; // Optional (NULL = not reported)
     void* callback_context;
 } SubGhzScannerConfig;
 

@@ -838,6 +838,11 @@ private fun getComprehensiveDeviceInfoLegacy(deviceType: DeviceType): DeviceInfo
             category = "Mobile Surveillance",
             surveillanceType = "Multi-Modal Surveillance"
         )
+        DeviceType.VEHICLE_TPMS -> DeviceInfo(
+            description = "Tyre pressure sensor of a nearby vehicle. Each sensor broadcasts a fixed ID; the same ID received at several places along your route means the same vehicle was near you each time.",
+            category = "Vehicle",
+            surveillanceType = "Physical Following"
+        )
 
         // Misc Surveillance
         DeviceType.SURVEILLANCE_INFRASTRUCTURE -> DeviceInfo(

@@ -56,6 +56,7 @@ class TestScenarioProvider @Inject constructor() {
             "normal_environment" -> createNormalEnvironmentData()
             "drone_surveillance" -> createDroneSurveillanceData()
             "camera_glasses_alpr" -> createCameraGlassesAlprData()
+            "tpms_vehicle_tail" -> createTpmsVehicleTailData()
             else -> TestScenarioData()
         }
     }
@@ -424,6 +425,43 @@ class TestScenarioProvider @Inject constructor() {
                     manufacturerData = byteArrayOf(0x21, 0x13, 0x80.toByte(), 0xA0.toByte(), 0x01, 0x02, 0x03, 0x04),
                     deviceType = DeviceType.AMAZON_SIDEWALK
                 )
+            )
+        )
+    }
+
+    /**
+     * Creates mock data for the TPMS vehicle tail scenario: a 75 minute drive on which the
+     * user's own four sensors are heard throughout, several cars pass once, and one foreign
+     * sensor turns up at three places and then again after a 50 minute gap.
+     */
+    private fun createTpmsVehicleTailData(): TestScenarioData {
+        fun frame(id: String, minute: Int, meters: Int, rssi: Int, own: Boolean = false, bar: Double = 2.3) =
+            MockTpmsFrame(
+                protocolName = "Schrader GG4",
+                decoderText = "Schrader GG4\r\nId:0x$id\r\nTemp:24 C Bar:$bar",
+                frequencyHz = 433_920_000L,
+                rssi = rssi,
+                minutesIntoDrive = minute,
+                metersAlongRoute = meters,
+                ownVehicle = own
+            )
+
+        val own = listOf("0A11C0DE", "0A11C0DF", "0A11C0E0", "0A11C0E1")
+        val tail = "5E7A11C3"
+        return TestScenarioData(
+            tpmsFrames = listOf(
+                frame(own[0], 0, 0, -48, own = true),
+                frame(own[1], 1, 300, -50, own = true),
+                frame(tail, 2, 900, -74, bar = 2.6),
+                frame("71C4D210", 4, 2_000, -80),              // passing car
+                frame(own[2], 6, 3_500, -49, own = true),
+                frame(tail, 9, 5_000, -77, bar = 2.6),
+                frame("2B90F3A7", 11, 6_500, -83),             // passing car
+                frame(own[3], 13, 8_000, -51, own = true),
+                frame(tail, 17, 10_500, -72, bar = 2.6),       // third place: following
+                frame("9D03E5B8", 20, 12_000, -85),            // passing car
+                frame(own[0], 60, 13_000, -48, own = true),
+                frame(tail, 72, 16_000, -70, bar = 2.6)        // again after 55 minutes apart
             )
         )
     }

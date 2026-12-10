@@ -1067,6 +1067,7 @@ abstract class BaseDetectionHandler<T : DetectionContext> : DetectionHandler<T> 
         com.flockyou.data.model.DeviceType.GENERIC_BLE_TRACKER -> 1.5
         com.flockyou.data.model.DeviceType.TRACKING_DEVICE -> 1.5
         com.flockyou.data.model.DeviceType.SURVEILLANCE_VAN -> 1.5
+        com.flockyou.data.model.DeviceType.VEHICLE_TPMS -> 1.5
         com.flockyou.data.model.DeviceType.DRONE -> 1.4
 
         // Privacy violations

@@ -8,6 +8,7 @@ import com.flockyou.data.model.SurveillancePattern
 import com.flockyou.data.patterns.PatternUpdateService
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.data.repository.EphemeralDetectionRepository
+import com.flockyou.detection.tpms.TpmsMonitor
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -25,7 +26,9 @@ class FlipperScannerManager @Inject constructor(
     private val ephemeralRepository: EphemeralDetectionRepository,
     private val settingsRepository: FlipperSettingsRepository,
     private val alertManager: FlipperAlertManager,
-    private val patternUpdateService: PatternUpdateService
+    private val patternUpdateService: PatternUpdateService,
+    /** TPMS tail detection: fed with decoded Sub-GHz frames, also read by the Flipper tab. */
+    val tpmsMonitor: TpmsMonitor
 ) {
     companion object {
         private const val TAG = "FlipperScannerManager"
@@ -455,6 +458,7 @@ class FlipperScannerManager @Inject constructor(
         _wipsAlertCount.update { 0 }
 
         startScanLoops()
+        tpmsMonitor.setScanning(true)
         Log.i(TAG, "Flipper scanning started")
     }
 
@@ -469,6 +473,7 @@ class FlipperScannerManager @Inject constructor(
         // (they all exit while _isPaused is set) and resume would refuse to run.
         _isPaused.value = false
         cancelScanLoops()
+        tpmsMonitor.setScanning(false)
         Log.i(TAG, "Flipper scanning stopped")
     }
 
@@ -639,6 +644,17 @@ class FlipperScannerManager @Inject constructor(
                 _subGhzScanStatus.update { message.status }
             }
 
+            is FlipperMessage.SubGhzDecoded -> {
+                // Decoder text of a frame: tyre pressure sensors are tracked by their ID.
+                // Most frames produce no detection (own vehicle, or already counted).
+                tpmsMonitor.onDecodedFrame(message.frame, timestamp).forEach { output ->
+                    val stored = saveDetection(output.detection)
+                    if (stored != null && output.analysis != null) {
+                        tpmsMonitor.attachAnalysis(stored.id, output.analysis)
+                    }
+                }
+            }
+
             is FlipperMessage.BleScanResult -> {
                 message.result.devices.forEach { bleDevice ->
                     val detection = detectionAdapter.bleDeviceToDetection(
@@ -711,8 +727,9 @@ class FlipperScannerManager @Inject constructor(
         Log.w(TAG, "WIPS Alert: ${event.type.name} - ${event.description}")
     }
 
-    private suspend fun saveDetection(detection: Detection) {
-        try {
+    /** Stores [detection]; returns the row as stored (it keeps an existing row's id), null on failure. */
+    private suspend fun saveDetection(detection: Detection): Detection? {
+        return try {
             // Choose storage based on ephemeral mode
             val result = if (ephemeralModeEnabled) {
                 // Ephemeral mode: store in RAM only
@@ -728,8 +745,10 @@ class FlipperScannerManager @Inject constructor(
                 // Alert for new detections and for known devices that escalated (haptic, sound, notification)
                 alertManager.onDetection(result.detection, isNew = true)
             }
+            result.detection
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save detection", e)
+            null
         }
     }
 

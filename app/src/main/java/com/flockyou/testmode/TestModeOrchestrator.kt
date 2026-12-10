@@ -11,6 +11,11 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.rssiToSignalStrength
 import com.flockyou.data.model.scoreToThreatLevel
 import com.flockyou.data.repository.DetectionRepository
+import com.flockyou.detection.tpms.TpmsDetectionFactory
+import com.flockyou.detection.tpms.TpmsEngine
+import com.flockyou.detection.tpms.TpmsEvent
+import com.flockyou.detection.tpms.TpmsFrameParser
+import com.flockyou.detection.tpms.TpmsSighting
 import com.flockyou.scanner.CellularAnomaly
 import com.flockyou.scanner.CellularAnomalyType
 import com.flockyou.testmode.scanner.GnssAnomaly
@@ -30,6 +35,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -226,7 +232,7 @@ class TestModeOrchestrator @Inject constructor(
             startMockScanners(scenarioData)
 
             // Collect and process mock data continuously
-            collectAndProcessMockData()
+            collectAndProcessMockData(scenarioData.tpmsFrames)
         }
     }
 
@@ -381,7 +387,7 @@ class TestModeOrchestrator @Inject constructor(
         mockAudioScanner.reset()
     }
 
-    private suspend fun collectAndProcessMockData() = coroutineScope {
+    private suspend fun collectAndProcessMockData(tpmsFrames: List<MockTpmsFrame> = emptyList()) = coroutineScope {
         // Collectors are children of the calling coroutine (scenarioJob), so cancelling
         // or replacing the scenario stops them. Launching them on the orchestrator
         // scope left a live set behind on every scenario switch.
@@ -433,6 +439,18 @@ class TestModeOrchestrator @Inject constructor(
             }
         }
 
+        if (tpmsFrames.isNotEmpty()) {
+            launch {
+                try {
+                    playTpmsFrames(tpmsFrames)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error playing TPMS frames", e)
+                }
+            }
+        }
+
         launch {
             mockAudioScanner.detections.collect { detection ->
                 try {
@@ -447,6 +465,54 @@ class TestModeOrchestrator @Inject constructor(
 
         // coroutineScope suspends here until the collectors are cancelled
         Unit
+    }
+
+    /**
+     * Plays the scripted tyre sensor frames of a scenario through the real TPMS pipeline
+     * (frame parser, sensor log, following scorer, detection factory), one frame per
+     * emission interval. The drive is laid out northwards from the current position and
+     * dated so that it ends about now. It uses its own engine: the user's real sensor
+     * history and own-vehicle list are not touched.
+     */
+    private suspend fun playTpmsFrames(frames: List<MockTpmsFrame>) {
+        val engine = TpmsEngine()
+        engine.setOwnership(
+            manual = frames.filter { it.ownVehicle }
+                .mapNotNull { TpmsFrameParser.parse(0, it.protocolName, it.decoderText)?.sensorId }.toSet(),
+            learned = emptySet(),
+            rejected = emptySet()
+        )
+        val baseLat = currentLatitude ?: 0.0
+        val baseLon = currentLongitude ?: 0.0
+        val driveStart = System.currentTimeMillis() - (frames.maxOfOrNull { it.minutesIntoDrive } ?: 0) * 60_000L
+
+        for (frame in frames) {
+            delay(_config.value.dataEmissionIntervalMs)
+            val reading = TpmsFrameParser.parse(0, frame.protocolName, frame.decoderText) ?: continue
+            val latitude = baseLat + frame.metersAlongRoute / 111_320.0
+            val sighting = TpmsSighting(
+                sensorId = reading.sensorId,
+                protocol = reading.protocol,
+                pressureKpa = reading.pressureKpa,
+                temperatureC = reading.temperatureC,
+                frequencyHz = frame.frequencyHz,
+                rssi = frame.rssi,
+                timestamp = driveStart + frame.minutesIntoDrive * 60_000L,
+                latitude = latitude,
+                longitude = baseLon
+            )
+            val detection = when (val event = engine.onSighting(sighting)) {
+                is TpmsEvent.Following -> TpmsDetectionFactory.following(
+                    event.record, event.assessment, latitude, baseLon, testMode = true
+                ).also {
+                    Log.d(TAG, "TPMS test: ${reading.sensorId} following, score ${event.assessment.score}")
+                }
+                is TpmsEvent.Passing -> TpmsDetectionFactory.passing(event.record, testMode = true)
+                is TpmsEvent.Learned, null -> null
+            } ?: continue
+            detectionRepository.upsertDetection(detection)
+            incrementDetectionCount()
+        }
     }
 
     private suspend fun processWifiResults(results: List<android.net.wifi.ScanResult>) {

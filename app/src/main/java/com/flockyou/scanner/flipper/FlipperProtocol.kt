@@ -56,6 +56,7 @@ object FlipperProtocol {
 
     // Scanner Status/Metadata Messages
     const val MSG_SUBGHZ_SCAN_STATUS = 0x40   // Sub-GHz scanner status/metadata
+    const val MSG_SUBGHZ_DECODED = 0x41       // Decoded Sub-GHz frame: decoder name + decoder text
 
     const val MSG_ERROR = 0xFF
 
@@ -80,6 +81,8 @@ object FlipperProtocol {
     private const val NFC_RECORD_SIZE = 31        // uid 10 + uidLen 1 + type 1 + sak 1 + atqa 2 + name 16
     private const val MAX_WIFI_NETWORKS = 32
     private const val MAX_SUBGHZ_DETECTIONS = 16
+    // FlockSubGhzDecodedHeader: timestamp 4 + freq 4 + rssi 1 + proto 1 + text length 1 + name 16
+    private const val SUBGHZ_DECODED_HEADER = 27
     private const val MAX_BLE_DEVICES = 32
     private const val MAX_IR_DETECTIONS = 16
     private const val MAX_NFC_DETECTIONS = 8
@@ -423,6 +426,7 @@ object FlipperProtocol {
             MSG_WIFI_SCAN_RESULT -> parseWifiScanResult(buffer, payloadLength)
             MSG_SUBGHZ_SCAN_RESULT -> parseSubGhzScanResult(buffer, payloadLength)
             MSG_SUBGHZ_SCAN_STATUS -> parseSubGhzScanStatus(buffer)
+            MSG_SUBGHZ_DECODED -> parseSubGhzDecoded(buffer, payloadLength)
             MSG_STATUS_RESPONSE -> parseStatusResponse(buffer)
             MSG_WIPS_ALERT -> parseWipsAlert(buffer)
             MSG_BLE_SCAN_RESULT -> parseBleScanResult(buffer, payloadLength)
@@ -518,6 +522,29 @@ object FlipperProtocol {
         }
 
         return FlipperMessage.SubGhzScanResult(FlipperSubGhzScanResult(timestamp * 1000, frequencyStart, frequencyEnd, detections))
+    }
+
+    private fun parseSubGhzDecoded(buffer: ByteBuffer, payloadLength: Int): FlipperMessage {
+        if (payloadLength < SUBGHZ_DECODED_HEADER) return FlipperMessage.Error(-4, "Sub-GHz decoded frame too short")
+
+        val timestamp = buffer.int.toLong() and 0xFFFFFFFFL
+        val frequency = buffer.int.toLong() and 0xFFFFFFFFL
+        val rssi = buffer.get().toInt()
+        val protocolId = buffer.get().toInt() and 0xFF
+        val declaredTextLength = buffer.get().toInt() and 0xFF
+
+        val nameBytes = ByteArray(16)
+        buffer.get(nameBytes)
+        val protocolName = nameBytes.takeWhile { it != 0.toByte() }.toByteArray().toString(Charsets.UTF_8)
+
+        // Never more text than the payload holds
+        val textBytes = ByteArray(minOf(declaredTextLength, buffer.remaining()))
+        buffer.get(textBytes)
+        val text = textBytes.takeWhile { it != 0.toByte() }.toByteArray().toString(Charsets.UTF_8)
+
+        return FlipperMessage.SubGhzDecoded(
+            FlipperSubGhzDecodedFrame(timestamp * 1000, frequency, rssi, protocolId, protocolName, text)
+        )
     }
 
     private fun parseSubGhzScanStatus(buffer: ByteBuffer): FlipperMessage {

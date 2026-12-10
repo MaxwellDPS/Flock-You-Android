@@ -629,6 +629,49 @@ internal object DeviceTypeInfoEntries {
                     "Data exfiltration"
                 )
             )
+            DeviceType.VEHICLE_TPMS -> DetectionPatterns.DeviceTypeInfo(
+                name = "Vehicle Tyre Pressure Sensor (TPMS)",
+                shortDescription = "Tyre Sensor ID of a Nearby Vehicle",
+                fullDescription = "Cars with direct tyre pressure monitoring have a small radio sensor in " +
+                    "each wheel. Every sensor broadcasts its pressure together with a fixed, unencrypted " +
+                    "ID at 315 MHz or 433 MHz. The ID never changes, so it identifies a vehicle the way " +
+                    "a number plate does, and it can be read by anyone with a cheap receiver.\n\n" +
+                    "This app uses that the other way round: when the SAME foreign sensor ID is received " +
+                    "at several places along your route, the same vehicle was near you at each of them. " +
+                    "Meeting it again after a long gap, somewhere else, is the pattern of a tail.\n\n" +
+                    "LIMITS:\n" +
+                    "- Range is short, about 10-40 m\n" +
+                    "- Sensors transmit only every 30-90 seconds while the vehicle moves, and rarely or " +
+                    "not at all when parked\n" +
+                    "- A Flipper Zero must be connected and listening on the right band at that moment; " +
+                    "while it hops across bands most transmissions are missed\n" +
+                    "- The Flipper firmware must be able to decode the sensor's protocol\n" +
+                    "- A vehicle has four sensors with unrelated IDs; this app cannot tell that they " +
+                    "belong together\n" +
+                    "- Some cars have no radio sensors at all (indirect TPMS)\n" +
+                    "- Someone who commutes the same route at the same time produces the same pattern\n\n" +
+                    "A missing alert therefore proves nothing. Your own vehicle's sensors are learned from " +
+                    "the start of your trips, or can be marked as yours in the Flipper tab, and are " +
+                    "never reported.",
+                capabilities = listOf(
+                    "Broadcasts a fixed 28-32 bit sensor ID in the clear",
+                    "Reports tyre pressure and usually temperature",
+                    "Lets any receiver within range re-identify the vehicle",
+                    "Cannot be switched off by the driver"
+                ),
+                privacyConcerns = listOf(
+                    "A repeated foreign ID along your route may be a vehicle following you",
+                    "Your own sensors let others track your vehicle the same way",
+                    "Roadside receivers can log passing vehicles by sensor ID"
+                ),
+                recommendations = listOf(
+                    "IS IT YOURS? If you are in your own or a borrowed car, mark its sensors as mine in the Flipper tab",
+                    "VARY YOUR ROUTE: take a few unplanned turns and see whether the same ID is received again",
+                    "LOOK: note the vehicles around you when the alert repeats; four right turns reveal a tail",
+                    "DO NOT DRIVE HOME if you believe you are followed: go to a busy, well-lit public place or a police station",
+                    "DOCUMENT: keep the sensor ID, times and places from this detection"
+                )
+            )
             DeviceType.GNSS_SPOOFER -> DetectionPatterns.DeviceTypeInfo(
                 name = "GNSS Spoofer",
                 shortDescription = "GPS/GNSS Signal Spoofing Detected",

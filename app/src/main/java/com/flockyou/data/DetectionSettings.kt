@@ -108,6 +108,7 @@ enum class RfPattern(val displayName: String, val description: String, val defau
     SPECTRUM_ANOMALY("Spectrum Anomaly", "Detects unusual RF spectrum patterns", false),
     HIDDEN_NETWORK("Hidden Network", "Detects hidden wireless networks", false),
     HIDDEN_TRANSMITTER("Hidden Transmitter", "Detects covert RF transmitters", true),
+    TPMS_FOLLOWING("Vehicle Following (TPMS)", "Flags a vehicle whose tyre pressure sensor ID keeps reappearing along your route (needs Flipper Zero)", true),
     INTERFERENCE("RF Interference", "Detects suspicious RF interference patterns", false)
 }
 

@@ -258,9 +258,8 @@ void subghz_decoder_receiver_callback(
     // Copy callback info before releasing mutex to avoid deadlock
     // (user callback might call back into scanner API)
     SubGhzScanCallback callback = scanner->config.callback;
+    SubGhzDecodedCallback decoded_callback = scanner->config.decoded_callback;
     void* callback_context = scanner->config.callback_context;
-
-    furi_string_free(protocol_data);
 
     // Release mutex BEFORE invoking callback to prevent deadlock
     furi_mutex_release(scanner->mutex);
@@ -269,6 +268,15 @@ void subghz_decoder_receiver_callback(
     if (callback) {
         callback(&detection, signal_type, callback_context);
     }
+
+    // Pass the decoder's text on for sensor-type and unclassified protocols
+    // (e.g. tyre pressure sensors, whose ID is only in this text). Remote
+    // control protocols are left out: their codes are not needed by the phone.
+    if (decoded_callback && classify_signal_type(protocol_id) != SubGhzSignalRemote) {
+        decoded_callback(&detection, furi_string_get_cstr(protocol_data), callback_context);
+    }
+
+    furi_string_free(protocol_data);
 
     FURI_LOG_I(TAG, "Detection #%lu: %s @ %lu Hz (RSSI: %d, preset: active)",
         scanner->detection_count, detection.protocol_name, detection.frequency, detection.rssi);
