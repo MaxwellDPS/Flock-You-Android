@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -279,7 +280,7 @@ private fun SeenTowerItem(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = if (tower.isTrusted) {
-                Color(0xFF4CAF50).copy(alpha = 0.1f)
+                FlockTheme.colors.statusActive.copy(alpha = 0.1f)
             } else {
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
             }
@@ -305,7 +306,7 @@ private fun SeenTowerItem(
                         Icons.Default.CellTower,
                         contentDescription = null,
                         modifier = Modifier.size(24.dp),
-                        tint = if (tower.isTrusted) Color(0xFF4CAF50) else MaterialTheme.colorScheme.primary
+                        tint = if (tower.isTrusted) FlockTheme.colors.statusActive else MaterialTheme.colorScheme.primary
                     )
                     Column {
                         Text(
@@ -326,7 +327,7 @@ private fun SeenTowerItem(
                 if (tower.isTrusted) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFF4CAF50).copy(alpha = 0.2f)
+                        color = FlockTheme.colors.statusActive.copy(alpha = 0.2f)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -337,12 +338,12 @@ private fun SeenTowerItem(
                                 Icons.Default.VerifiedUser,
                                 contentDescription = null,
                                 modifier = Modifier.size(14.dp),
-                                tint = Color(0xFF4CAF50)
+                                tint = FlockTheme.colors.statusActive
                             )
                             Text(
                                 text = "Trusted",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF4CAF50),
+                                color = FlockTheme.colors.statusActive,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -381,10 +382,10 @@ private fun SeenTowerItem(
                     Surface(
                         shape = RoundedCornerShape(4.dp),
                         color = when (tower.networkGeneration) {
-                            "5G" -> Color(0xFF2196F3).copy(alpha = 0.2f)
-                            "4G" -> Color(0xFF4CAF50).copy(alpha = 0.2f)
-                            "3G" -> Color(0xFFFFC107).copy(alpha = 0.2f)
-                            else -> Color(0xFFF44336).copy(alpha = 0.2f)
+                            "5G" -> FlockTheme.colors.network5G.copy(alpha = 0.2f)
+                            "4G" -> FlockTheme.colors.network4G.copy(alpha = 0.2f)
+                            "3G" -> FlockTheme.colors.network3G.copy(alpha = 0.2f)
+                            else -> FlockTheme.colors.statusError.copy(alpha = 0.2f)
                         }
                     ) {
                         Text(
@@ -392,10 +393,10 @@ private fun SeenTowerItem(
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold,
                             color = when (tower.networkGeneration) {
-                                "5G" -> Color(0xFF2196F3)
-                                "4G" -> Color(0xFF4CAF50)
-                                "3G" -> Color(0xFFFFC107)
-                                else -> Color(0xFFF44336)
+                                "5G" -> FlockTheme.colors.network5G
+                                "4G" -> FlockTheme.colors.network4G
+                                "3G" -> FlockTheme.colors.network3G
+                                else -> FlockTheme.colors.statusError
                             },
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
@@ -530,13 +531,13 @@ private fun CellularStatusHeader(cellStatus: CellularMonitor.CellStatus?) {
                             Icon(
                                 Icons.Default.VerifiedUser,
                                 contentDescription = "Trusted",
-                                tint = Color(0xFF4CAF50),
+                                tint = FlockTheme.colors.statusActive,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = "Trusted",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF4CAF50)
+                                color = FlockTheme.colors.statusActive
                             )
                         } else {
                             Icon(
@@ -593,11 +594,11 @@ private fun SignalBarsIcon(bars: Int) {
         contentDescription = "$bars bars",
         modifier = Modifier.size(24.dp),
         tint = when (bars) {
-            4 -> Color(0xFF4CAF50)
+            4 -> FlockTheme.colors.statusActive
             3 -> Color(0xFF8BC34A)
-            2 -> Color(0xFFFFC107)
-            1 -> Color(0xFFFF9800)
-            else -> Color(0xFFF44336)
+            2 -> FlockTheme.colors.statusDisabled
+            1 -> FlockTheme.colors.statusWarning
+            else -> FlockTheme.colors.statusError
         }
     )
 }
@@ -640,7 +641,7 @@ private fun TimelineEventItem(
                     .background(
                         when {
                             event.isAnomaly -> event.threatLevel.toColor()
-                            event.type == CellularMonitor.CellularEventType.RETURNED_TO_TRUSTED -> Color(0xFF4CAF50)
+                            event.type == CellularMonitor.CellularEventType.RETURNED_TO_TRUSTED -> FlockTheme.colors.statusActive
                             event.type == CellularMonitor.CellularEventType.NEW_CELL_DISCOVERED -> MaterialTheme.colorScheme.tertiary
                             else -> MaterialTheme.colorScheme.outline
                         }
@@ -663,7 +664,7 @@ private fun TimelineEventItem(
                 containerColor = when {
                     event.isAnomaly -> event.threatLevel.toColor().copy(alpha = 0.1f)
                     event.type == CellularMonitor.CellularEventType.RETURNED_TO_TRUSTED -> 
-                        Color(0xFF4CAF50).copy(alpha = 0.1f)
+                        FlockTheme.colors.statusActive.copy(alpha = 0.1f)
                     else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                 }
             ),

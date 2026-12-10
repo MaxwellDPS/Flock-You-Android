@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -157,8 +158,8 @@ fun SatelliteConnectionCard(
                                 .size(12.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (state.isConnected) Color(0xFF4CAF50)
-                                    else Color(0xFF9E9E9E)
+                                    if (state.isConnected) FlockTheme.colors.statusActive
+                                    else FlockTheme.colors.statusInactive
                                 )
                         )
                     }
@@ -449,7 +450,7 @@ fun SatelliteTechnicalDetailsCard(state: SatelliteConnectionState) {
                             Text(
                                 text = "NTN Band Confirmed",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF4CAF50),
+                                color = FlockTheme.colors.statusActive,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -721,9 +722,9 @@ fun CarrierCoverageItem(
                 .clip(CircleShape)
                 .background(
                     when (status) {
-                        "Active" -> Color(0xFF4CAF50)
-                        "Testing" -> Color(0xFFFF9800)
-                        else -> Color(0xFF9E9E9E)
+                        "Active" -> FlockTheme.colors.statusActive
+                        "Testing" -> FlockTheme.colors.statusWarning
+                        else -> FlockTheme.colors.statusInactive
                     }
                 )
         )
@@ -792,7 +793,7 @@ fun DeviceCapabilitiesCard(statusSummary: SatelliteStatusSummary?) {
                     },
                     contentDescription = null,
                     tint = if (deviceSupported) {
-                        Color(0xFF4CAF50)
+                        FlockTheme.colors.statusActive
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     }
@@ -857,11 +858,11 @@ fun AnomaliesHeader(
 @Composable
 fun SatelliteAnomalyCard(anomaly: SatelliteAnomaly) {
     val severityColor = when (anomaly.severity) {
-        AnomalySeverity.CRITICAL -> Color(0xFFD32F2F)
-        AnomalySeverity.HIGH -> Color(0xFFF44336)
-        AnomalySeverity.MEDIUM -> Color(0xFFFF9800)
-        AnomalySeverity.LOW -> Color(0xFFFFC107)
-        AnomalySeverity.INFO -> Color(0xFF2196F3)
+        AnomalySeverity.CRITICAL -> FlockTheme.colors.statusError
+        AnomalySeverity.HIGH -> FlockTheme.colors.statusError
+        AnomalySeverity.MEDIUM -> FlockTheme.colors.statusWarning
+        AnomalySeverity.LOW -> FlockTheme.colors.statusDisabled
+        AnomalySeverity.INFO -> FlockTheme.colors.threatInfo.accent
     }
     
     var expanded by remember { mutableStateOf(false) }
@@ -1000,7 +1001,7 @@ fun NoAnomaliesCard() {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = Color(0xFF4CAF50).copy(alpha = 0.1f)
+            containerColor = FlockTheme.colors.statusActive.copy(alpha = 0.1f)
         )
     ) {
         Row(
@@ -1013,13 +1014,13 @@ fun NoAnomaliesCard() {
             Icon(
                 imageVector = Icons.Default.CheckCircle,
                 contentDescription = null,
-                tint = Color(0xFF4CAF50)
+                tint = FlockTheme.colors.statusActive
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "No satellite anomalies detected",
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color(0xFF4CAF50)
+                color = FlockTheme.colors.statusActive
             )
         }
     }
@@ -1143,10 +1144,10 @@ fun DetectionRulesCard() {
                             }
                             
                             val severityColor = when (rule.severity) {
-                                "CRITICAL" -> Color(0xFFD32F2F)
-                                "HIGH" -> Color(0xFFF44336)
-                                "MEDIUM" -> Color(0xFFFF9800)
-                                else -> Color(0xFF4CAF50)
+                                "CRITICAL" -> FlockTheme.colors.statusError
+                                "HIGH" -> FlockTheme.colors.statusError
+                                "MEDIUM" -> FlockTheme.colors.statusWarning
+                                else -> FlockTheme.colors.statusActive
                             }
                             
                             Box(

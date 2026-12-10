@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -66,13 +67,13 @@ internal fun SatelliteAnomaliesContent(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = null,
                             modifier = Modifier.size(64.dp),
-                            tint = Color(0xFF4CAF50)
+                            tint = FlockTheme.colors.statusActive
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
                             text = "No Satellite Anomalies",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color(0xFF4CAF50)
+                            color = FlockTheme.colors.statusActive
                         )
                         Text(
                             text = "Comprehensive NTN monitoring active",
@@ -291,11 +292,11 @@ private fun SatelliteAnomalyFullCard(
     dateFormat: SimpleDateFormat
 ) {
     val severityColor = when (anomaly.severity) {
-        AnomalySeverity.CRITICAL -> Color(0xFFD32F2F)
-        AnomalySeverity.HIGH -> Color(0xFFF44336)
-        AnomalySeverity.MEDIUM -> Color(0xFFFF9800)
-        AnomalySeverity.LOW -> Color(0xFFFFC107)
-        AnomalySeverity.INFO -> Color(0xFF2196F3)
+        AnomalySeverity.CRITICAL -> FlockTheme.colors.statusError
+        AnomalySeverity.HIGH -> FlockTheme.colors.statusError
+        AnomalySeverity.MEDIUM -> FlockTheme.colors.statusWarning
+        AnomalySeverity.LOW -> FlockTheme.colors.statusDisabled
+        AnomalySeverity.INFO -> FlockTheme.colors.threatInfo.accent
     }
 
     val category = getAnomalyCategory(anomaly.type)

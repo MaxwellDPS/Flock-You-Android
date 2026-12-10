@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -107,7 +108,7 @@ internal fun DiagnosticsContent(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(
-                        containerColor = Color(0xFF4CAF50).copy(alpha = 0.1f)
+                        containerColor = FlockTheme.colors.statusActive.copy(alpha = 0.1f)
                     )
                 ) {
                     Row(
@@ -119,7 +120,7 @@ internal fun DiagnosticsContent(
                         Icon(
                             Icons.Default.CheckCircle,
                             contentDescription = null,
-                            tint = Color(0xFF4CAF50)
+                            tint = FlockTheme.colors.statusActive
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
@@ -345,7 +346,7 @@ private fun ThreadingSystemCard(systemState: com.flockyou.monitoring.ScannerThre
                     icon = Icons.Default.CheckCircle,
                     value = String.format("%.0f%%", (systemState?.averageSuccessRate ?: 1.0) * 100),
                     label = "Success",
-                    color = Color(0xFF4CAF50)
+                    color = FlockTheme.colors.statusActive
                 )
             }
         }
@@ -355,8 +356,8 @@ private fun ThreadingSystemCard(systemState: com.flockyou.monitoring.ScannerThre
 @Composable
 private fun HealthScoreCard(healthScore: Float) {
     val scoreColor = when {
-        healthScore >= 80 -> Color(0xFF4CAF50)
-        healthScore >= 60 -> Color(0xFFFFC107)
+        healthScore >= 80 -> FlockTheme.colors.statusActive
+        healthScore >= 60 -> FlockTheme.colors.statusDisabled
         else -> MaterialTheme.colorScheme.error
     }
 
@@ -405,7 +406,7 @@ private fun ThreadingAlertCard(alert: com.flockyou.monitoring.ScannerThreadingMo
     val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     val alertColor = when (alert.severity) {
         com.flockyou.monitoring.ScannerThreadingMonitor.AlertSeverity.ERROR -> MaterialTheme.colorScheme.error
-        com.flockyou.monitoring.ScannerThreadingMonitor.AlertSeverity.WARNING -> Color(0xFFFFC107)
+        com.flockyou.monitoring.ScannerThreadingMonitor.AlertSeverity.WARNING -> FlockTheme.colors.statusDisabled
         com.flockyou.monitoring.ScannerThreadingMonitor.AlertSeverity.INFO -> MaterialTheme.colorScheme.primary
     }
 
@@ -471,7 +472,7 @@ private fun ScannerThreadCard(
         colors = CardDefaults.cardColors(
             containerColor = when {
                 state.isStalled -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)
-                state.successRate < 0.8 && state.totalExecutions > 10 -> Color(0xFFFFC107).copy(alpha = 0.15f)
+                state.successRate < 0.8 && state.totalExecutions > 10 -> FlockTheme.colors.statusDisabled.copy(alpha = 0.15f)
                 else -> MaterialTheme.colorScheme.surface
             }
         )
@@ -488,7 +489,7 @@ private fun ScannerThreadCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // Use pulsing indicator for active scanners
                     if (state.activeJobCount > 0 && !state.isStalled) {
-                        PulsingStatusIndicator(color = Color(0xFF4CAF50), size = 10)
+                        PulsingStatusIndicator(color = FlockTheme.colors.statusActive, size = 10)
                     } else {
                         Box(
                             modifier = Modifier
@@ -514,8 +515,8 @@ private fun ScannerThreadCard(
                     shape = RoundedCornerShape(8.dp),
                     color = when {
                         state.isStalled -> MaterialTheme.colorScheme.errorContainer
-                        state.successRate < 0.8 -> Color(0xFFFFC107).copy(alpha = 0.3f)
-                        else -> Color(0xFF4CAF50).copy(alpha = 0.2f)
+                        state.successRate < 0.8 -> FlockTheme.colors.statusDisabled.copy(alpha = 0.3f)
+                        else -> FlockTheme.colors.statusActive.copy(alpha = 0.2f)
                     }
                 ) {
                     Text(
@@ -528,7 +529,7 @@ private fun ScannerThreadCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = when {
                             state.isStalled -> MaterialTheme.colorScheme.error
-                            state.activeJobCount > 0 -> Color(0xFF4CAF50)
+                            state.activeJobCount > 0 -> FlockTheme.colors.statusActive
                             else -> MaterialTheme.colorScheme.outline
                         }
                     )
@@ -565,7 +566,7 @@ private fun ScannerThreadCard(
                         text = "${String.format("%.0f", state.successRate * 100)}%",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
-                        color = if (state.successRate < 0.8) MaterialTheme.colorScheme.error else Color(0xFF4CAF50)
+                        color = if (state.successRate < 0.8) MaterialTheme.colorScheme.error else FlockTheme.colors.statusActive
                     )
                 }
 

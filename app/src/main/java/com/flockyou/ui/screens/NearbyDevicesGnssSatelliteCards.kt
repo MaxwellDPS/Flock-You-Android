@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.animation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -53,9 +54,9 @@ internal fun GnssMetricItem(label: String, value: String) {
 @Composable
 internal fun GnssSatelliteListCard(satellite: SatelliteInfo) {
     val signalColor = when {
-        satellite.cn0DbHz >= 40 -> Color(0xFF4CAF50)
-        satellite.cn0DbHz >= 25 -> Color(0xFFFFC107)
-        else -> Color(0xFFF44336)
+        satellite.cn0DbHz >= 40 -> FlockTheme.colors.statusActive
+        satellite.cn0DbHz >= 25 -> FlockTheme.colors.statusDisabled
+        else -> FlockTheme.colors.statusError
     }
 
     Card(
@@ -105,13 +106,13 @@ internal fun GnssSatelliteListCard(satellite: SatelliteInfo) {
                     if (satellite.usedInFix) {
                         Surface(
                             shape = RoundedCornerShape(4.dp),
-                            color = Color(0xFF4CAF50).copy(alpha = 0.2f)
+                            color = FlockTheme.colors.statusActive.copy(alpha = 0.2f)
                         ) {
                             Text(
                                 text = "IN FIX",
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF4CAF50)
+                                color = FlockTheme.colors.statusActive
                             )
                         }
                     }
@@ -231,11 +232,11 @@ internal fun SatelliteAnomalyListCard(
     dateFormat: SimpleDateFormat
 ) {
     val severityColor = when (anomaly.severity) {
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.CRITICAL -> Color(0xFFD32F2F)
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.HIGH -> Color(0xFFF44336)
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.MEDIUM -> Color(0xFFFF9800)
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.LOW -> Color(0xFFFFC107)
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.INFO -> Color(0xFF2196F3)
+        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.CRITICAL -> FlockTheme.colors.statusError
+        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.HIGH -> FlockTheme.colors.statusError
+        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.MEDIUM -> FlockTheme.colors.statusWarning
+        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.LOW -> FlockTheme.colors.statusDisabled
+        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.INFO -> FlockTheme.colors.threatInfo.accent
     }
     
     var expanded by remember { mutableStateOf(false) }
