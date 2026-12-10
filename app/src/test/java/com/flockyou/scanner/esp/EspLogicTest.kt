@@ -125,12 +125,68 @@ class EspLogicTest {
     fun `a jammer already on at plug-in is not learned as normal`() {
         val d = EspRfEnergyDetector()
         var t = 0L
-        repeat(200) { assertNull(d.onSubGhzLevel(level(-45, t), t)); t += 500 }
+        var early = 0
+        var first: EspRfInterference? = null
+        repeat(200) { d.onSubGhzLevel(level(-45, t), t)?.let { early++; first = first ?: it }; t += 500 }
+        // Reported from the absolute level alone, once, with the normal level unknown
+        assertEquals(1, early)
+        assertNull(first!!.baselineDbm)
+        assertFalse("one frequency is medium", first!!.high)
         // Quiet readings teach the baseline; the carrier coming back is then reported
         repeat(EspRfEnergyDetector.BASELINE_SAMPLES) { d.onSubGhzLevel(level(-96, t), t); t += 500 }
         var hits = 0
-        repeat(40) { d.onSubGhzLevel(level(-45, t), t)?.let { hits++ }; t += 500 }
+        var later: EspRfInterference? = null
+        repeat(40) { d.onSubGhzLevel(level(-45, t), t)?.let { hits++; later = it }; t += 500 }
         assertEquals(1, hits)
+        assertEquals(-96, later!!.baselineDbm)
+    }
+
+    @Test
+    fun `a moderate signal there from the start is reported too`() {
+        val d = EspRfEnergyDetector()
+        var t = 0L
+        var hits = 0
+        repeat(60) { d.onSubGhzLevel(level(-60, t), t)?.let { hits++ }; t += 500 }
+        assertEquals(1, hits)
+    }
+
+    @Test
+    fun `the normal level follows slowly while readings are quiet`() {
+        val d = EspRfEnergyDetector()
+        var t = learn(d) // -95
+        // The user moves somewhere noisier but still quiet by the absolute floor
+        repeat(2000) { assertNull(d.onSubGhzLevel(level(-80, t), t)); t += 500 }
+        var seen: EspRfInterference? = null
+        repeat(40) { d.onSubGhzLevel(level(-55, t), t)?.let { seen = it }; t += 500 }
+        assertTrue("baseline moved towards -80, was ${seen!!.baselineDbm}", seen!!.baselineDbm!! in -82..-79)
+    }
+
+    @Test
+    fun `several frequencies held at once is high, the band sweep is high`() {
+        val d = EspRfEnergyDetector()
+        val f1 = 433_920_000L; val f2 = 915_000_000L
+        var t = 0L
+        repeat(EspRfEnergyDetector.BASELINE_SAMPLES) {
+            d.onSubGhzLevel(level(-95, t, f1), t); d.onSubGhzLevel(level(-95, t, f2), t); t += 500
+        }
+        val reports = ArrayList<EspRfInterference>()
+        repeat(60) {
+            d.onSubGhzLevel(level(-45, t, f1), t)?.let { reports += it }
+            d.onSubGhzLevel(level(-45, t, f2), t)?.let { reports += it }
+            t += 500
+        }
+        assertEquals(2, reports.size)
+        assertTrue(reports.all { it.frequenciesHeld == 2 && it.high })
+        assertTrue(EspRfInterference(null, null, null, 90, 10_000).high)
+    }
+
+    @Test
+    fun `only espressif devices or ones the user chose are asked`() {
+        assertTrue(EspUsbTransport.mayProbe(0x303A, "303a:1001", emptySet()))
+        // CP2102 bridge: Silicon Labs 10c4:ea60, found in countless unrelated products
+        assertFalse(EspUsbTransport.mayProbe(0x10C4, "10c4:ea60", emptySet()))
+        assertTrue(EspUsbTransport.mayProbe(0x10C4, "10c4:ea60", setOf("10c4:ea60")))
+        assertFalse(EspUsbTransport.mayProbe(0x1A86, "1a86:7523", setOf("10c4:ea60")))
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.flockyou.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -19,7 +20,12 @@ data class EspSnifferSettings(
     val ble: Boolean = true,
     val ieee154: Boolean = true,
     val subGhz: Boolean = true,
-    val nrf24: Boolean = true
+    val nrf24: Boolean = true,
+    /**
+     * USB devices behind a generic UART bridge that the user said are sniffer boards, as
+     * "vid:pid" (`EspUsbTransport.deviceKey`). Boards with Espressif's own USB id need no entry.
+     */
+    val chosenDevices: Set<String> = emptySet()
 )
 
 // Read by the UI process and the :scanning process: must be the multi-process store
@@ -35,6 +41,7 @@ class EspSnifferSettingsRepository(context: Context) {
         val IEEE154 = booleanPreferencesKey("esp_sniffer_ieee154")
         val SUBGHZ = booleanPreferencesKey("esp_sniffer_subghz")
         val NRF24 = booleanPreferencesKey("esp_sniffer_nrf24")
+        val CHOSEN_DEVICES = stringSetPreferencesKey("esp_sniffer_chosen_devices")
     }
 
     val settings: Flow<EspSnifferSettings> = store.data.map { prefs ->
@@ -44,7 +51,8 @@ class EspSnifferSettingsRepository(context: Context) {
             ble = prefs[Keys.BLE] ?: true,
             ieee154 = prefs[Keys.IEEE154] ?: true,
             subGhz = prefs[Keys.SUBGHZ] ?: true,
-            nrf24 = prefs[Keys.NRF24] ?: true
+            nrf24 = prefs[Keys.NRF24] ?: true,
+            chosenDevices = prefs[Keys.CHOSEN_DEVICES] ?: emptySet()
         )
     }
 
@@ -58,6 +66,7 @@ class EspSnifferSettingsRepository(context: Context) {
             it[Keys.IEEE154] = settings.ieee154
             it[Keys.SUBGHZ] = settings.subGhz
             it[Keys.NRF24] = settings.nrf24
+            it[Keys.CHOSEN_DEVICES] = settings.chosenDevices
         }
     }
 }

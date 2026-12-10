@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,9 +24,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.flockyou.data.EspSnifferSettings
 import com.flockyou.data.EspSnifferSettingsRepository
+import com.flockyou.scanner.esp.EspUsbTransport
 import com.flockyou.ui.components.SettingsDivider
 import com.flockyou.ui.components.SettingsSwitchRow
 import com.flockyou.ui.theme.FlockTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -51,6 +54,24 @@ fun EspSnifferSettingsEntry() {
 
     if (!open) return
     fun save(changed: EspSnifferSettings) { scope.launch { repository.update(changed) } }
+
+    // USB serial devices plugged in now that are not Espressif's own: the user says which is a board
+    var adapters by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
+    LaunchedEffect(Unit) {
+        val usb = context.getSystemService(android.content.Context.USB_SERVICE) as? android.hardware.usb.UsbManager
+        while (true) {
+            adapters = try {
+                usb?.deviceList?.values.orEmpty()
+                    .filter { it.vendorId != EspUsbTransport.ESPRESSIF_VENDOR_ID && EspUsbTransport.isSerialDevice(it) }
+                    .map { EspUsbTransport.deviceKey(it) to (it.productName ?: "USB serial device") }
+                    .distinctBy { it.first }
+            } catch (e: Exception) {
+                emptyList()
+            }
+            delay(2_000)
+        }
+    }
+    val unplugged = settings.chosenDevices - adapters.map { it.first }.toSet()
 
     AlertDialog(
         onDismissRequest = { open = false },
@@ -104,6 +125,32 @@ fun EspSnifferSettingsEntry() {
                     checked = settings.nrf24, enabled = settings.enabled,
                     onCheckedChange = { save(settings.copy(nrf24 = it)) }
                 )
+                SettingsDivider()
+                Text(
+                    text = "A board with its own USB port is found by itself. A board on a USB-serial " +
+                        "adapter chip looks like any other serial gadget, so the app does not talk to it " +
+                        "until you say it is a sniffer board. Plug it in and switch it on here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                for ((key, name) in adapters) {
+                    SettingsSwitchRow(
+                        title = "Use as a sniffer board: $name",
+                        subtitle = "USB id $key. Only switch on for an ESP32 board",
+                        checked = key in settings.chosenDevices, enabled = settings.enabled,
+                        onCheckedChange = { on ->
+                            save(settings.copy(chosenDevices = if (on) settings.chosenDevices + key else settings.chosenDevices - key))
+                        }
+                    )
+                }
+                for (key in unplugged) {
+                    SettingsSwitchRow(
+                        title = "Use as a sniffer board: USB id $key",
+                        subtitle = "Not plugged in. Switch off to forget it",
+                        checked = true, enabled = true,
+                        onCheckedChange = { save(settings.copy(chosenDevices = settings.chosenDevices - key)) }
+                    )
+                }
             }
         }
     )

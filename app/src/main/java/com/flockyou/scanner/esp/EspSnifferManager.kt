@@ -85,6 +85,8 @@ class EspSnifferManager(
     val status: StateFlow<EspSnifferStatus> = _status
 
     @Volatile private var wants = EspSnifferWants()
+    /** "vid:pid" of UART-bridge devices the user said are sniffer boards. */
+    @Volatile private var chosenDevices: Set<String> = emptySet()
     private var scope: CoroutineScope? = null
     private var receiverRegistered = false
 
@@ -113,8 +115,9 @@ class EspSnifferManager(
     val isRunning: Boolean get() = scope?.isActive == true
 
     @Synchronized
-    fun start(wants: EspSnifferWants) {
+    fun start(wants: EspSnifferWants, chosenDevices: Set<String> = emptySet()) {
         this.wants = wants
+        this.chosenDevices = chosenDevices
         if (isRunning) { reassignRoles(); return }
         if (usbManager == null) return
         if (!receiverRegistered) {
@@ -150,14 +153,15 @@ class EspSnifferManager(
                 val present = manager.deviceList.orEmpty()
                 // Unplugged boards: their sessions end by themselves on the read error
                 for (name in boards.keys.toList()) {
-                    if (name !in present) {
+                    // Gone, or the user took back their choice of this device
+                    if (name !in present || !EspUsbTransport.mayProbe(present.getValue(name), chosenDevices)) {
                         boards.remove(name)?.let { it.job?.cancel(); it.transport?.close() }
                         reassignRoles()
                     }
                 }
                 for ((name, device) in present) {
                     val board = boards[name] ?: run {
-                        if (!EspUsbTransport.isCandidate(device)) return@run null
+                        if (!EspUsbTransport.mayProbe(device, chosenDevices)) return@run null
                         Board(device).also { boards[name] = it }
                     } ?: continue
                     if (board.ignored || board.job?.isActive == true) continue

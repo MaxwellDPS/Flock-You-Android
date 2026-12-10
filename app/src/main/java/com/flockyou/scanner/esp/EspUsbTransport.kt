@@ -29,11 +29,39 @@ class EspUsbTransport private constructor(
         private const val FLIPPER_VENDOR_ID = 0x0483
         private const val FLIPPER_PRODUCT_ID = 0x5740
 
-        /** A USB serial device that is not the Flipper. */
-        fun isCandidate(device: UsbDevice): Boolean {
+        /**
+         * Espressif's USB vendor id: the chip's own USB Serial/JTAG port and Espressif's USB
+         * stack use it (ESP-IDF, `examples/peripherals/usb/host/usb_host_lib/README.md`:
+         * "idVendor 0x303a"; listed for Espressif in the USB-IF vendor id list).
+         */
+        const val ESPRESSIF_VENDOR_ID = 0x303A
+
+        /** "vid:pid" in lower-case hex, how the user's chosen devices are remembered. */
+        fun deviceKey(device: UsbDevice): String = "%04x:%04x".format(device.vendorId, device.productId)
+
+        /** A USB serial device that is not the Flipper: something the user could choose. */
+        fun isSerialDevice(device: UsbDevice): Boolean {
             if (device.vendorId == FLIPPER_VENDOR_ID && device.productId == FLIPPER_PRODUCT_ID) return false
             return findDriver(device) != null
         }
+
+        /**
+         * Whether the app may open this device and ask it whether it is a sniffer.
+         *
+         * Asking is not harmless: opening the port can reset a microcontroller board, and
+         * bytes written to a modem, GPS receiver, radio or instrument are commands to it. So
+         * only a device with Espressif's own vendor id is asked without the user's say-so. A
+         * board behind a generic UART bridge (CP210x, CH34x, FTDI: chips found in thousands
+         * of unrelated products) is asked only after the user has picked it in the settings.
+         */
+        fun mayProbe(device: UsbDevice, chosenByUser: Set<String>): Boolean {
+            if (!isSerialDevice(device)) return false
+            return mayProbe(device.vendorId, deviceKey(device), chosenByUser)
+        }
+
+        fun mayProbe(vendorId: Int, key: String, chosenByUser: Set<String>): Boolean =
+            vendorId == ESPRESSIF_VENDOR_ID || key in chosenByUser
+
 
         private fun findDriver(device: UsbDevice): UsbSerialDriver? = try {
             UsbSerialProber.getDefaultProber().probeDevice(device)

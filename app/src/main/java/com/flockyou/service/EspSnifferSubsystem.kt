@@ -92,8 +92,8 @@ internal fun ScanningService.startEspSnifferCollector() {
                     ieee154 = settings.ieee154,
                     subGhz = settings.subGhz,
                     nrf24 = settings.nrf24
-                )
-            }.distinctUntilChanged().collect { wants -> applyEspSnifferWants(wants) }
+                ) to settings.chosenDevices
+            }.distinctUntilChanged().collect { wanted -> applyEspSnifferWants(wanted?.first, wanted?.second.orEmpty()) }
         } finally {
             // A collector that was replaced must not stop what its successor started
             synchronized(EspSnifferRuntime) { if (EspSnifferRuntime.collectorJob === self) stopEspSniffer() }
@@ -101,12 +101,14 @@ internal fun ScanningService.startEspSnifferCollector() {
     }.also { it.start() }
 }
 
-private fun ScanningService.applyEspSnifferWants(wants: EspSnifferWants?): Unit = synchronized(EspSnifferRuntime) {
+private fun ScanningService.applyEspSnifferWants(
+    wants: EspSnifferWants?, chosenDevices: Set<String>
+): Unit = synchronized(EspSnifferRuntime) {
     if (wants == null) { stopEspSniffer(); return }
     EspSnifferRuntime.wants = wants
     // Workers die with the service scope; a manager without them would capture into nothing
     if (EspSnifferRuntime.manager != null && EspSnifferRuntime.workerJob?.isActive != true) stopEspSniffer()
-    EspSnifferRuntime.manager?.let { it.start(wants); return }
+    EspSnifferRuntime.manager?.let { it.start(wants, chosenDevices); return }
 
     val bleQueue = Channel<EspBleAdvert>(capacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val wifiQueue = Channel<MonitorBatch>(capacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -150,7 +152,7 @@ private fun ScanningService.applyEspSnifferWants(wants: EspSnifferWants?): Unit 
             for (event in rfQueue) guarded("RF level") { reportEspRfInterference(event) }
         }
     }
-    manager.start(wants)
+    manager.start(wants, chosenDevices)
     Log.i(ESP_TAG, "USB sniffer boards enabled: $wants")
 }
 
@@ -247,10 +249,11 @@ private suspend fun ScanningService.reportEspRfInterference(event: EspRfInterfer
             "esp-rf-$frequency",
             listOf(
                 "Average level ${event.levelDbm} dBm for $seconds seconds without a gap",
-                "Normal level on this frequency here: ${event.baselineDbm} dBm",
+                event.baselineDbm?.let { "Normal level on this frequency here: $it dBm" }
+                    ?: "The signal was there from the start, so the normal level here is not known",
                 "Remotes and sensors on this band send short bursts; a held carrier blocks them",
-                "Measured by the sub-GHz radio of the USB sniffer board"
-            )
+                "Measured by the sub-GHz radio of the USB sniffer board; the level is not calibrated"
+            ) + if (event.frequenciesHeld >= 2) listOf("${event.frequenciesHeld} sub-GHz frequencies are held at the same time") else emptyList()
         )
     } else {
         Triple(
@@ -278,8 +281,8 @@ private suspend fun ScanningService.reportEspRfInterference(event: EspRfInterfer
             signalStrength = rssiToSignalStrength(rssi),
             latitude = location?.latitude,
             longitude = location?.longitude,
-            threatLevel = ThreatLevel.HIGH,
-            threatScore = ESP_JAMMER_SCORE,
+            threatLevel = if (event.high) ThreatLevel.HIGH else ThreatLevel.MEDIUM,
+            threatScore = if (event.high) ESP_JAMMER_SCORE else ESP_HELD_CARRIER_SCORE,
             matchedPatterns = MatchedPatterns.toJson(factors)
         )
     )
@@ -287,6 +290,9 @@ private suspend fun ScanningService.reportEspRfInterference(event: EspRfInterfer
 
 /** Same base score as `RfSignalAnalyzer.RfAnomalyType.POSSIBLE_JAMMER`. */
 private const val ESP_JAMMER_SCORE = 85
+
+/** One held sub-GHz frequency: could be a legitimate continuous transmitter. Medium band (50-69). */
+private const val ESP_HELD_CARRIER_SCORE = 60
 
 /** Persist the master switch. Used by the settings screen and the OEM shell hook. */
 internal suspend fun setEspSnifferEnabled(context: android.content.Context, enabled: Boolean) {

@@ -5,11 +5,21 @@ data class EspRfInterference(
     /** Null for the 2.4 GHz band as a whole (nRF24 sweep). */
     val frequencyHz: Long?,
     val levelDbm: Int?,
+    /** Null when the normal level of the frequency is not known (signal there from the start). */
     val baselineDbm: Int?,
     /** For 2.4 GHz: share of the 1 MHz channels with a strong carrier, 0..100. */
     val occupiedPercent: Int?,
-    val sustainedMs: Long
-)
+    val sustainedMs: Long,
+    /** Sub-GHz frequencies held at the same time, this one included. */
+    val frequenciesHeld: Int = 1
+) {
+    /**
+     * One held sub-GHz frequency can be a legitimate continuous transmitter (an audio link, a
+     * busy gateway) and the level comes from an uncalibrated receiver: medium. Several
+     * frequencies at once, or the whole 2.4 GHz band, is what a jammer does: high.
+     */
+    val high: Boolean get() = frequencyHz == null || frequenciesHeld >= 2
+}
 
 /**
  * Looks for jammer-like signals in what the add-on radios measure. Pure Kotlin, unit tested.
@@ -26,6 +36,13 @@ data class EspRfInterference(
  *   a strong carrier. A wideband jammer fills nearly all of them. The test needs
  *   [NRF_OCCUPIED_PERCENT] of the channels to show a carrier in most sweeps, for [SUSTAIN_MS].
  *
+ * A signal that is already there when the board starts listening has no normal level to be
+ * compared with. It is judged on the absolute level alone ([SUBGHZ_MIN_DBM]) and reported
+ * with the normal level unknown; a jammer must not escape by being switched on first.
+ *
+ * The normal level follows slowly while readings are quiet, so it describes where the user
+ * is now and not where the board was plugged in.
+ *
  * One report per event: after reporting, a frequency has to fall back to normal before it
  * can be reported again.
  */
@@ -33,6 +50,8 @@ class EspRfEnergyDetector {
     companion object {
         const val SUBGHZ_RISE_DB = 20
         const val SUBGHZ_MIN_DBM = -65
+        /** Share of a quiet reading that moves the learned normal level (1/N). */
+        const val BASELINE_FOLLOW = 32
         const val SUSTAIN_MS = 10_000L
         /** Dwells used to learn the normal level of a frequency before anything is judged. */
         const val BASELINE_SAMPLES = 20
@@ -45,7 +64,10 @@ class EspRfEnergyDetector {
     }
 
     private class Track(var baselineSum: Long = 0, var samples: Int = 0, var highSince: Long = -1, var lastSeen: Long = 0, var reported: Boolean = false) {
-        val baseline: Int? get() = if (samples >= BASELINE_SAMPLES) (baselineSum / samples).toInt() else null
+        /** Learned normal level, times 16 for a little precision while it follows. */
+        var learned16: Int? = null
+        val baseline: Int? get() = learned16?.let { Math.floorDiv(it, 16) }
+        val held: Boolean get() = highSince >= 0
     }
 
     private val subGhz = LinkedHashMap<Long, Track>()
@@ -56,17 +78,36 @@ class EspRfEnergyDetector {
             if (subGhz.size >= MAX_FREQUENCIES) return null
             Track().also { subGhz[level.frequencyHz] = it }
         }
-        val baseline = track.baseline
+        val quiet = level.averageDbm < SUBGHZ_MIN_DBM
+        var baseline = track.baseline
         if (baseline == null) {
-            // Still learning. A jammer already on when the board is plugged in is not learned
-            // as normal: only quiet readings count towards the baseline.
-            if (level.averageDbm < SUBGHZ_MIN_DBM) { track.baselineSum += level.averageDbm; track.samples++ }
-            track.lastSeen = nowMs
-            return null
+            // Still learning. Only quiet readings count: a jammer already on when the board
+            // is plugged in is not learned as normal.
+            if (quiet) {
+                track.baselineSum += level.averageDbm
+                track.samples++
+                if (track.samples >= BASELINE_SAMPLES) track.learned16 = (track.baselineSum * 16 / track.samples).toInt()
+            }
+        } else if (quiet) {
+            val now16 = level.averageDbm * 16
+            track.learned16 = track.learned16!! + Math.floorDiv(now16 - track.learned16!!, BASELINE_FOLLOW)
+            baseline = track.baseline
         }
-        val high = level.averageDbm >= SUBGHZ_MIN_DBM && level.averageDbm >= baseline + SUBGHZ_RISE_DB
-        return step(track, high, nowMs) {
-            EspRfInterference(level.frequencyHz, level.averageDbm, baseline, null, it)
+        val high = if (baseline != null) {
+            level.averageDbm >= SUBGHZ_MIN_DBM && level.averageDbm >= baseline + SUBGHZ_RISE_DB
+        } else {
+            // Every reading is either quiet (and teaches the normal level) or judged here,
+            // so no level escapes both
+            !quiet
+        }
+        return step(track, high, nowMs) { sustained ->
+            EspRfInterference(
+                level.frequencyHz, level.averageDbm, baseline, null, sustained,
+                // A burst on another frequency does not make this "several at once"
+                frequenciesHeld = subGhz.values.count {
+                    it.held && nowMs - it.lastSeen <= MAX_GAP_MS && it.lastSeen - it.highSince >= SUSTAIN_MS / 2
+                }.coerceAtLeast(1)
+            )
         }
     }
 

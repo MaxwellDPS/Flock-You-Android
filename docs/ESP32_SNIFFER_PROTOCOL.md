@@ -37,7 +37,14 @@ One board shares its single 2.4 GHz radio between WiFi and BLE. Two boards may b
 ## Transport
 
 USB CDC serial: the chip's built-in USB Serial/JTAG port, or a UART bridge (CP210x, CH34x,
-FTDI) at 921600 baud 8N1. The app identifies a sniffer by a successful HELLO, not by USB ID.
+FTDI) at 921600 baud 8N1. The app identifies a sniffer by a successful HELLO.
+
+Asking a device is not harmless (opening the port can reset a board, and bytes written to a
+modem, GPS receiver or instrument are commands to it), so the app sends HELLO without being
+told to only to a device with Espressif's USB vendor id `0x303A` (the chip's own USB port).
+A board behind a generic UART bridge is asked only after the user has picked that device in
+the sniffer settings; it is remembered by vendor and product id. (The serial number is not
+used: Android does not let an app read it before the user has allowed the device.)
 
 ### Packets
 
@@ -213,7 +220,12 @@ anything else can be): deauthentication, disassociation, ACK, HELLO_RSP, STATS.
 ## App behaviour
 
 - Off by default; a setting switches it on. With the setting on, the app opens a board when
-  it is plugged in (Android asks the user to allow the USB device the first time).
+  it is plugged in (Android asks the user to allow the USB device the first time). Only
+  Espressif USB devices and devices the user picked are opened; see Transport.
+- Receive-only rests on the firmware's own report (`tx=0`) and on the firmware's build
+  checks. The app cannot verify what a board does with its radio.
+- A board is an untrusted input, like the air: whatever answers HELLO can make the app show
+  detections. Rows that come from a board alone say so ("Heard by the USB sniffer board").
 - One board: WiFi and BLE share it. Two boards: the one with the most WiFi bands does WiFi,
   the other does BLE and 802.15.4.
 - A board that stops answering is retried with bounded backoff; the app never gives up while
