@@ -85,6 +85,10 @@ fun MapScreen(
     var currentZoom by remember { mutableStateOf(4.0) }
     var showFilterSheet by remember { mutableStateOf(false) }
 
+    // Imported camera dataset layer (MapKnownCameraLayer.kt)
+    val knownCameraLayer: KnownCameraMapViewModel = hiltViewModel()
+    val knownCamerasVisible by knownCameraLayer.layerVisible.collectAsState()
+
     // GPS status state
     var gpsStatus by remember { mutableStateOf(GpsStatus.SEARCHING) }
     var gpsAccuracyMeters by remember { mutableStateOf<Float?>(null) }
@@ -304,6 +308,8 @@ fun MapScreen(
         }
     }
 
+    KnownCameraMapLayer(mapView = mapView, viewModel = knownCameraLayer)
+
     // Track zoom level changes
     LaunchedEffect(mapView) {
         mapView?.let { map ->
@@ -336,6 +342,9 @@ fun MapScreen(
                         filterCount = viewModel.getActiveFilterCount(),
                         onClick = { showFilterSheet = true }
                     )
+
+                    // Known cameras layer on/off (only once a dataset is imported)
+                    KnownCameraLayerToggle(knownCameraLayer)
 
                     // Reset View / Zoom to fit all markers - always works
                     IconButton(onClick = {
@@ -395,13 +404,14 @@ fun MapScreen(
             val filtersHideEverything = filteredDetections.isEmpty() &&
                 uiState.allDetectionsWithLocation.isNotEmpty()
 
-            if (!hasLocationData && filteredDetections.isNotEmpty()) {
+            // The known-camera layer needs the map even when there is no detection to show
+            if (!hasLocationData && filteredDetections.isNotEmpty() && !knownCamerasVisible) {
                 // Empty state - detections exist but no location data
                 MapEmptyState(
                     hasDetections = true,
                     onRequestPermissions = requestLocationPermissions
                 )
-            } else if (filteredDetections.isEmpty() && !filtersHideEverything) {
+            } else if (filteredDetections.isEmpty() && !filtersHideEverything && !knownCamerasVisible) {
                 // Empty state - no detections at all
                 MapEmptyState(
                     hasDetections = false,
@@ -493,7 +503,7 @@ fun MapScreen(
             }
 
             // Legend (bottom-start corner)
-            if (hasLocationData) {
+            if (hasLocationData || knownCamerasVisible) {
                 Card(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -510,6 +520,7 @@ fun MapScreen(
                         LegendItem("Medium", ThreatMedium)
                         LegendItem("Low", ThreatLow)
                         LegendItem("Info", ThreatInfo)
+                        if (knownCamerasVisible) KnownCameraLegend()
                     }
                 }
             }
