@@ -426,6 +426,7 @@ dependencies {
     androidTestImplementation("androidx.test:rules:1.5.0")
     androidTestImplementation("io.mockk:mockk-android:1.13.8")
     androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
+    androidTestImplementation("app.cash.turbine:turbine:1.0.0")
 
     // Hilt Testing
     androidTestImplementation("com.google.dagger:hilt-android-testing:2.54")
@@ -505,10 +506,8 @@ tasks.register("updateOuiDatabase") {
             }
 
             assetsDir.mkdirs()
-            java.nio.file.Files.move(
-                tmpFile.toPath(), ouiFile.toPath(),
-                java.nio.file.StandardCopyOption.REPLACE_EXISTING
-            )
+            tmpFile.copyTo(ouiFile, overwrite = true)
+            tmpFile.delete()
             println("Updated ${ouiFile.path}: ${size / 1024} KB, $rows OUI rows. Review and commit it.")
         } catch (e: Exception) {
             tmpFile.delete()
