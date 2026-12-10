@@ -66,9 +66,21 @@ internal object WifiRawFrameReports {
         val cooldownKey: String
     )
 
+    /**
+     * A network name as it may be written into a stored line. Names in probe requests,
+     * probe responses and beacons are whatever a transmitter chose to send: control and
+     * format characters (bidi overrides among them) and prompt markers are removed, and the
+     * length is capped. Empty when nothing printable is left.
+     */
+    internal fun shownName(name: String?): String = com.flockyou.ai.PromptSanitizer.clean(
+        com.flockyou.scanner.monitor.ProbeRequestMatcher.cleanName(name.orEmpty()),
+        com.flockyou.scanner.monitor.ProbeRequestMatcher.MAX_NAME_CHARS
+    )
+
     fun karma(responder: KarmaResponder): Anomaly {
         val names = CopyText.count(responder.ssids.size, "different network name")
-        val listed = responder.ssids.take(MAX_LISTED_SSIDS).joinToString(" / ") { "\"$it\"" }
+        val listed = responder.ssids.take(MAX_LISTED_SSIDS).map { shownName(it) }.filter { it.isNotEmpty() }
+            .joinToString(" / ") { "\"$it\"" }
         val more = responder.ssids.size - MAX_LISTED_SSIDS
         val seconds = DetectionConstants.Wifi.KARMA_WINDOW_MS / 1000
         return Anomaly(
@@ -94,7 +106,7 @@ internal object WifiRawFrameReports {
 
     fun inconsistency(finding: BeaconInconsistency): Anomaly {
         val seconds = DetectionConstants.Wifi.BEACON_CONFLICT_WINDOW_MS / 1000
-        val network = finding.ssid?.let { "\"$it\"" } ?: "a nearby network"
+        val network = shownName(finding.ssid).takeIf { it.isNotEmpty() }?.let { "\"$it\"" } ?: "a nearby network"
         val description: String
         val details: String
         val factor: String
@@ -110,7 +122,7 @@ internal object WifiRawFrameReports {
                 confidence = RogueWifiMonitor.AnomalyConfidence.HIGH
             }
             BeaconInconsistency.Kind.SSID -> {
-                val other = finding.otherSsid?.let { "\"$it\"" } ?: "another name"
+                val other = shownName(finding.otherSsid).takeIf { it.isNotEmpty() }?.let { "\"$it\"" } ?: "another name"
                 description = "One access point address is advertising $network and $other"
                 details = "BSSID ${finding.bssid} was heard under both names, each more than once within " +
                     "$seconds seconds. An access point with several networks gives each its own address, " +
@@ -190,7 +202,7 @@ internal object WifiRawFrameReports {
         val kind = match.deviceType.displayName
         // The names are whatever a transmitter chose to send: stripped of prompt markers here,
         // at the source, on top of the control-character cleaning of the matcher
-        val names = match.ssids.map { com.flockyou.ai.PromptSanitizer.clean(it, com.flockyou.scanner.monitor.ProbeRequestMatcher.MAX_NAME_CHARS) }
+        val names = match.ssids.map { shownName(it) }
             .filter { it.isNotEmpty() }.joinToString(" / ") { "\"$it\"" }
         val lines = buildList {
             add("A nearby device asked by name for a network that matches a $kind signature. It is a client that has joined such a network before - not the network itself")
