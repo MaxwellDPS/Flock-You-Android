@@ -142,7 +142,10 @@ data class DetectionListUiState(
     /** Ids of [items] the user marked as their own device. */
     val ownDeviceIds: Set<String> = emptySet(),
     val placeTags: Map<String, BaselineAssessment> = emptyMap(),
-    val relatedDetectionCounts: Map<String, Int> = emptyMap()
+    val relatedDetectionCounts: Map<String, Int> = emptyMap(),
+    // Quiet trackers: how many the brand switches hide right now, and whether they are shown
+    val quietedTrackerCount: Int = 0,
+    val showQuietedTrackers: Boolean = false
 )
 
 @Immutable

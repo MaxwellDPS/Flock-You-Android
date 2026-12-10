@@ -353,6 +353,13 @@ private fun DetectionDetailBody(
         if (model.hasUwb) detailItem("uwb") { DetectionUwbNote(detection.deviceType) }
         if (model.reliabilityNote != null) detailItem("reliability") { DetectionReliabilityNote(model.reliabilityNote) }
         actions.onLocate?.let { locate -> detailItem("locate") { DetectionLocateButton(onLocate = locate) } }
+        // active-confirm wiring: WiFi presence check. Draws nothing unless this is a WiFi
+        // detection and the scanning service reports the active-probe gate could open.
+        if (detection.protocol == com.flockyou.data.model.DetectionProtocol.WIFI &&
+            com.flockyou.config.OemFeatureFlags.WIFI_MONITOR_ENABLED
+        ) {
+            detailItem("active_confirm") { com.flockyou.ui.components.ActiveConfirmSection(detection = detection) }
+        }
 
         detailItem("more") { LocationTimelineRawSection(detection, state, actions, model, ouiVendor, advanced) }
 

@@ -1,0 +1,4 @@
+# BLE 5: extended and long-range (coded PHY) advertising can be scanned.
+CONFIG_BT_NIMBLE_EXT_ADV=y
+# 802.15.4 radio (receive only; see main/cap_154.c).
+CONFIG_IEEE802154_ENABLED=y

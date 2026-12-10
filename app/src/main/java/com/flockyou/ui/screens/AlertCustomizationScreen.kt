@@ -169,6 +169,8 @@ fun AlertCustomizationDialog(
                         )
                     }
 
+                    item(key = "quiet_trackers") { QuietTrackersSetting() } // quiet-trackers wiring
+
                     // ---- Per device type ----
                     item {
                         Row(

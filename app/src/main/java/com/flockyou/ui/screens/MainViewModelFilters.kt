@@ -200,6 +200,9 @@ internal fun MainUiState.detectionFilterSignature(): List<Any?> = listOf(
     fpFilterThreshold,
     hideBaseline,
     placeTags,
+    quietedTrackerTypes,
+    showQuietedTrackers,
+    correlatedThreats,
     filterThreatLevel,
     filterDeviceTypes,
     filterMatchAll,
@@ -225,7 +228,7 @@ internal fun filterAndSortDetections(
 ): List<Detection> {
     val hideFp = state.effectiveHideFalsePositives
     val minSeverity = state.filterMinThreatLevel?.severity
-    val filtered = state.detections.filter { detection ->
+    val filtered = state.detectionsWithoutQuietedTrackers().filter { detection ->
         // 1. FP filter - hide detections flagged as false positives
         val isHiddenFp = hideFp && (detection.fpScore ?: 0f) >= state.fpFilterThreshold
         val fpPass = !isHiddenFp

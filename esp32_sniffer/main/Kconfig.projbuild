@@ -1,0 +1,20 @@
+menu "Flock-You sniffer"
+
+    choice SNIFFER_TRANSPORT
+        prompt "Data port"
+        default SNIFFER_TRANSPORT_USB_SERIAL_JTAG if SOC_USB_SERIAL_JTAG_SUPPORTED
+        default SNIFFER_TRANSPORT_UART
+        help
+            Where the packet stream goes. Boards whose only USB port is a
+            USB-to-UART bridge need UART0; the ESP-IDF console must then be
+            set to "None" (CONFIG_ESP_CONSOLE_NONE) so that log text does not
+            land in the packet stream.
+
+        config SNIFFER_TRANSPORT_USB_SERIAL_JTAG
+            bool "Built-in USB Serial/JTAG"
+            depends on SOC_USB_SERIAL_JTAG_SUPPORTED
+        config SNIFFER_TRANSPORT_UART
+            bool "UART0 at 921600 baud (USB-to-UART bridge)"
+    endchoice
+
+endmenu

@@ -10,9 +10,27 @@ data class MonitorDaemonInfo(
     val interfaceName: String?,
     /** `2g`, `5g`, `6g` as listed by the daemon. */
     val bands: Set<String>,
-    /** Always false in protocol version 1; the app has no transmit command. */
-    val canInject: Boolean
+    /** Always false in protocol version 1: raw frame injection does not exist. */
+    val canInject: Boolean,
+    /** `action=1`: the daemon has the `ACTION` command (one public action frame, see [MonitorDaemonProtocol.action]). */
+    val canAction: Boolean = false
 )
+
+/** Reply to one `ACTION` command. Exactly one request was written, whatever the result. */
+sealed class MonitorActionReply {
+    /** `OK acked=0|1`: the frame went out; [acked] says whether the addressed device acknowledged it. */
+    data class Sent(val acked: Boolean) : MonitorActionReply()
+    /** `ERR <code> <text>`. With [CODE_INTERNAL] the frame may still have been transmitted. */
+    data class Refused(val code: String, val detail: String) : MonitorActionReply()
+
+    companion object {
+        const val CODE_UNAVAILABLE = "unavailable"
+        const val CODE_RATELIMIT = "ratelimit"
+        const val CODE_BADARG = "badarg"
+        const val CODE_BUSY = "busy"
+        const val CODE_INTERNAL = "internal"
+    }
+}
 
 /** The daemon answered `ERR <code> <text>`. */
 class MonitorDaemonException(val code: String, val detail: String) :
@@ -57,6 +75,10 @@ class MonitorDaemonProtocol(private val input: InputStream, private val output: 
     companion object {
         const val PROTOCOL_VERSION = 1
         const val MAX_LINE_BYTES = 512
+        /** Daemon limit on an `ACTION` body. The app's own bodies are a few bytes. */
+        const val MAX_ACTION_BODY_BYTES = 1024
+        const val MIN_FREQUENCY_MHZ = 2400
+        const val MAX_FREQUENCY_MHZ = 7200
     }
 
     fun hello(): MonitorDaemonInfo {
@@ -75,8 +97,39 @@ class MonitorDaemonProtocol(private val input: InputStream, private val output: 
             version = version,
             interfaceName = pairs["iface"]?.takeIf { it.isNotEmpty() },
             bands = pairs["bands"].orEmpty().split(',').filter { it.isNotEmpty() }.toSet(),
-            canInject = pairs["inject"] == "1"
+            canInject = pairs["inject"] == "1",
+            canAction = pairs["action"] == "1"
         )
+    }
+
+    /**
+     * Sends `ACTION` once and reads its one-line reply. The only transmit command there is:
+     * one unicast public action frame, acknowledged or not. Callers go through
+     * `ActiveConfirmController`, which holds the authorization gate; nothing else may call this.
+     *
+     * Arguments the daemon would reject are refused here without writing anything
+     * ([IllegalArgumentException]): a group or all-zero destination, a body that does not
+     * start with the public action category, an empty or oversized body. There is no retry
+     * here or in any caller.
+     */
+    fun action(frequencyMhz: Int, destination: UnicastMac, body: ByteArray): MonitorActionReply {
+        require(frequencyMhz in MIN_FREQUENCY_MHZ..MAX_FREQUENCY_MHZ) { "frequency out of range" }
+        require(body.size in 2..MAX_ACTION_BODY_BYTES) { "action body size" }
+        require(body[0] == PublicActionFrames.CATEGORY_PUBLIC) { "not a public action frame" }
+        val hex = body.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        writeLine("ACTION freq=$frequencyMhz dst=${destination.text} body=$hex")
+        val fields = readLine().split(' ').filter { it.isNotEmpty() }
+        return when (fields.firstOrNull()) {
+            "OK" -> when (fields.drop(1).firstOrNull { it.startsWith("acked=") }) {
+                "acked=1" -> MonitorActionReply.Sent(acked = true)
+                "acked=0" -> MonitorActionReply.Sent(acked = false)
+                else -> throw IOException("Monitor daemon sent no acknowledgement status")
+            }
+            "ERR" -> MonitorActionReply.Refused(
+                fields.getOrNull(1) ?: MonitorActionReply.CODE_INTERNAL, fields.drop(2).joinToString(" ")
+            )
+            else -> throw IOException("Unexpected reply from monitor daemon")
+        }
     }
 
     /** Sends `START`; on return the stream carries the pcap capture. */

@@ -195,6 +195,8 @@ internal suspend fun ScanningService.processBleScanResult(result: ScanResult) {
         captureBleAdvertisement(recorder, result, macAddress, deviceName, serviceUuids, manufacturerData)
     }
     if (com.flockyou.capture.CaptureTaps.replayActive) return
+    // What the phone itself heard is left to the phone (EspSourceArbiter)
+    com.flockyou.scanner.esp.EspSourceArbiter.phoneBle.mark(macAddress, System.currentTimeMillis())
 
     // Track packet rate for Signal trigger spike detection.
     // This is the ONLY trackPacket() call per advertisement: the rate is handed to
@@ -310,7 +312,11 @@ internal suspend fun ScanningService.processWifiScanResults() {
     // WiFi switched off: ignore a scan that was already in flight
     if (!ScanningServiceState.currentSettings.value.enableWifi) return
 
-    processWifiResults(wifiManager.scanResults)
+    val results = wifiManager.scanResults
+    // What the phone itself heard is left to the phone (EspSourceArbiter)
+    val now = System.currentTimeMillis()
+    for (result in results) result.BSSID?.let { com.flockyou.scanner.esp.EspSourceArbiter.phoneWifi.mark(it, now) }
+    processWifiResults(results)
 }
 
 /**
@@ -323,6 +329,8 @@ internal suspend fun ScanningService.processWifiResults(results: List<android.ne
     // Scan capture: record the scan when recording; ignore live scans during a replay
     com.flockyou.capture.CaptureTaps.recorder?.let { recorder -> captureWifiScan(recorder, results) }
     if (com.flockyou.capture.CaptureTaps.replayActive) return
+    // Where each access point was last heard, for the presence check (memory only)
+    for (result in results) WifiChannelMemory.note(result.BSSID, result.frequency)
 
     // Update scan stats. successfulWifiScans / lastWifiSuccessTime are counted once, in
     // WifiScanController.onScanSucceeded(); atomic update (several threads write scanStats).

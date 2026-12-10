@@ -1040,4 +1040,58 @@ class MainViewModelFilterTest {
             assertTrue("${range.name} should have a non-empty label", range.label.isNotEmpty())
         }
     }
+
+    // ---- Quiet trackers (QuietTrackerPolicy through filterAndSortDetections) ----
+
+    private fun quietTestTracker(
+        id: String,
+        type: DeviceType = DeviceType.AIRTAG,
+        method: DetectionMethod = DetectionMethod.AIRTAG_DETECTED,
+        level: ThreatLevel = ThreatLevel.MEDIUM
+    ) = Detection(
+        id = id,
+        timestamp = now - 60_000,
+        protocol = DetectionProtocol.BLUETOOTH_LE,
+        detectionMethod = method,
+        deviceType = type,
+        rssi = -70,
+        signalStrength = SignalStrength.MEDIUM,
+        threatLevel = level,
+        threatScore = 55
+    )
+
+    @Test
+    fun `quiet trackers are hidden from the history list, counted, and come back on show`() {
+        val rows = listOf(
+            quietTestTracker("air-a"),
+            quietTestTracker("air-b"),
+            quietTestTracker("air-following", method = DetectionMethod.TRACKER_FOLLOWING, level = ThreatLevel.HIGH),
+            quietTestTracker("tile-a", DeviceType.TILE_TRACKER, DetectionMethod.TILE_DETECTED),
+            highWifiDetection
+        )
+        val off = MainUiState(detections = rows, hideFalsePositives = false)
+        assertEquals(5, filterAndSortDetections(off, now).size)
+        assertEquals(0, off.quietedTrackerCount())
+
+        // AirTags quiet, Tile loud
+        val on = off.copy(quietedTrackerTypes = setOf(DeviceType.AIRTAG))
+        assertEquals(
+            setOf("air-following", "tile-a", highWifiDetection.id),
+            filterAndSortDetections(on, now).map { it.id }.toSet()
+        )
+        assertEquals(2, on.quietedTrackerCount())
+
+        val both = off.copy(quietedTrackerTypes = setOf(DeviceType.AIRTAG, DeviceType.TILE_TRACKER))
+        assertEquals(
+            setOf("air-following", highWifiDetection.id),
+            filterAndSortDetections(both, now).map { it.id }.toSet()
+        )
+        assertEquals(3, both.quietedTrackerCount())
+
+        val shown = both.copy(showQuietedTrackers = true)
+        assertEquals(5, filterAndSortDetections(shown, now).size)
+        assertEquals("count stays while shown", 3, shown.quietedTrackerCount())
+        assertNotEquals(both.detectionFilterSignature(), shown.detectionFilterSignature())
+        assertNotEquals(off.detectionFilterSignature(), on.detectionFilterSignature())
+    }
 }

@@ -99,6 +99,8 @@ internal fun ScanningService.createNotification(contentText: String): Notificati
     return NotificationCompat.Builder(this, CHANNEL_ID)
         .setContentTitle(getString(R.string.notification_scanning_title))
         .setContentText(contentText)
+        // The collapsed view cuts a long line off; expanded, every notice is readable
+        .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
         .setSmallIcon(R.drawable.ic_radar)
         .setContentIntent(pendingIntent)
         .setOngoing(true)
@@ -112,26 +114,28 @@ internal fun ScanningService.updateNotification(contentText: String) {
     notificationManager.notify(NOTIFICATION_ID, notification)
 }
 
-internal fun ScanningService.buildStatusText(): String {
-    val parts = mutableListOf<String>()
-    parts.add("Detections: ${detectionCount.value}")
+internal fun ScanningService.buildStatusText(): String = ScanningStatusText.build(
+    detectionCount = detectionCount.value,
+    ble = bleStatus.value,
+    wifi = wifiStatus.value,
+    monitorCapturing = ScanningStatusText.monitorCapturing(
+        ScanningServiceState.wifiMonitorStatus.value, WifiMonitorGate.ownsRadio
+    ),
+    snifferBoards = ScanningServiceState.espSnifferStatus.value.boards.count { it.capturing },
+    activeConfirmOn = ActiveConfirmState.gateOpen
+)
 
-    when (val ble = bleStatus.value) {
-        is SubsystemStatus.Error -> parts.add("BLE: Error ${ble.code}")
-        is SubsystemStatus.PermissionDenied -> parts.add("BLE: No permission")
-        is SubsystemStatus.Disabled -> parts.add("BLE: Disabled")
-        else -> {}
+/**
+ * Rewrites the foreground notification now instead of at the next scan cycle. Only while
+ * scanning: after a stop the notification is gone or about to be, and must not come back.
+ */
+internal fun ScanningService.refreshStatusNotification() {
+    if (!ScanningServiceState.isScanning.value) return
+    try {
+        updateNotification(buildStatusText())
+    } catch (e: Exception) {
+        Log.e(TAG, "Error updating notification", e)
     }
-
-    when (wifiStatus.value) {
-        is SubsystemStatus.Error -> parts.add("WiFi: Error")
-        is SubsystemStatus.PermissionDenied -> parts.add("WiFi: No permission")
-        is SubsystemStatus.Disabled -> parts.add("WiFi: Disabled")
-        is SubsystemStatus.Paused -> parts.add("WiFi: Paused (device idle)")
-        else -> {}
-    }
-
-    return parts.joinToString(" | ")
 }
 
 internal fun ScanningService.unregisterNukeReceiver() {

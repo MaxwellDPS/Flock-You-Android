@@ -111,6 +111,7 @@ internal fun deviceTypeChipLabel(type: DeviceType): String = type.name.replace("
  * @param falsePositiveCount detections hidden by the FP filter
  * @param baselineCount detections normal at a saved place (the baseline chip shows when > 0 or active)
  * @param onOpenAllFilters opens the full filter sheet (custom time range, "+N more" device types)
+ * @param quietedTrackerCount trackers hidden by the quiet-tracker switches (chip shows when > 0)
  */
 @Composable
 internal fun DetectionsFilterBar(
@@ -128,7 +129,10 @@ internal fun DetectionsFilterBar(
     onRemoveDeviceType: (DeviceType) -> Unit,
     onMatchAllChange: (Boolean) -> Unit,
     onOpenAllFilters: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    quietedTrackerCount: Int = 0,
+    showQuietedTrackers: Boolean = false,
+    onToggleShowQuietedTrackers: () -> Unit = {}
 ) {
     val advanced = LocalAdvancedMode.current
     val spacing = FlockTheme.spacing
@@ -195,6 +199,15 @@ internal fun DetectionsFilterBar(
                     selected = filters.hideBaseline,
                     onToggle = onToggleHideBaseline,
                     leadingIcon = Icons.Filled.Place
+                )
+            }
+            // Quiet trackers (QuietTrackerPolicy): the way back to the rows the brand switches hide
+            com.flockyou.ui.components.quietTrackersRowLabel(quietedTrackerCount, showQuietedTrackers)?.let { label ->
+                ToggleFilterChip(
+                    label = label,
+                    selected = showQuietedTrackers,
+                    onToggle = onToggleShowQuietedTrackers,
+                    leadingIcon = if (showQuietedTrackers) Icons.Filled.Visibility else Icons.Filled.VisibilityOff
                 )
             }
             // Filters set in the full sheet stay visible and removable here.

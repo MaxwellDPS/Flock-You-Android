@@ -249,6 +249,8 @@ class ScanningService : Service() {
     // WiFi monitor-mode capture (OEM images with the sniffer daemon): WifiMonitorSubsystem.kt
     internal var wifiMonitorScanner: com.flockyou.scanner.monitor.WifiMonitorModeScanner? = null
     internal var wifiMonitorJob: Job? = null
+    /** WiFi presence check ("active confirm"); OEM builds with the monitor daemon only. */
+    internal var activeConfirmController: ActiveConfirmController? = null
     // Place profiles / environment baselines (PlaceBaselineHooks.kt)
     @Inject
     lateinit var placeBaselineEngine: PlaceBaselineEngine

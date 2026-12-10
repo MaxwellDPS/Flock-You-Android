@@ -29,7 +29,9 @@ internal sealed class DiagSessionEnd {
         val access: DiagAccess,
         val sessionStarted: Boolean,
         val bytesRead: Long,
-        val error: String? = null
+        val error: String? = null,
+        /** Closed by the app because nothing arrived in [ShannonNoDataWatch.RESTART_AFTER_MS]. */
+        val noData: Boolean = false
     ) : DiagSessionEnd()
 }
 
@@ -37,6 +39,8 @@ internal sealed class DiagSessionEnd {
 internal enum class DiagHealth {
     /** Read access only and nobody else has a session running: nothing can be captured. */
     NO_WRITE_ACCESS,
+    /** The node is open and a session was requested, but the modem sends nothing. */
+    NO_DATA,
     /** No access to the node at all. */
     ACCESS_DENIED,
     /** A fault that is expected to pass; waiting to reconnect. */
@@ -80,7 +84,8 @@ internal class ShannonReconnectTracker(private val nodePath: String = "/dev/umts
         fun eventRetryAllowed(health: DiagHealth, sinceLastAttemptMs: Long): Boolean {
             val gap = when (health) {
                 DiagHealth.RECONNECTING -> EVENT_RETRY_MIN_INTERVAL_MS
-                DiagHealth.NO_WRITE_ACCESS, DiagHealth.ACCESS_DENIED -> EVENT_RETRY_MIN_INTERVAL_ACCESS_MS
+                DiagHealth.NO_WRITE_ACCESS, DiagHealth.ACCESS_DENIED, DiagHealth.NO_DATA ->
+                    EVENT_RETRY_MIN_INTERVAL_ACCESS_MS
             }
             return sinceLastAttemptMs >= gap
         }
@@ -96,6 +101,16 @@ internal class ShannonReconnectTracker(private val nodePath: String = "/dev/umts
     fun onDataReceived() {
         failures = 0
         lastHealth = null
+    }
+
+    /**
+     * A state noticed while a session is still open (no data yet). True when it has not been
+     * reported since the last change, so the caller logs and reports it once.
+     */
+    fun announceOnce(health: DiagHealth): Boolean {
+        val first = health != lastHealth
+        lastHealth = health
+        return first
     }
 
     fun onSessionEnd(end: DiagSessionEnd): DiagRetryDecision {
@@ -122,6 +137,13 @@ internal class ShannonReconnectTracker(private val nodePath: String = "/dev/umts
                 reason = "Diagnostic session cannot be started: no write access to $nodePath. " +
                     "The node opens read-only and no other client has a session running."
             }
+            end is DiagSessionEnd.Ended && end.noData -> {
+                // The node was open and readable for the whole watch period and nothing came.
+                // Not a fault of the connection: start a fresh session soon, say it once.
+                health = DiagHealth.NO_DATA
+                delayMs = BASE_DELAY_MS
+                reason = ShannonNoDataWatch.reason(end.access, end.sessionStarted, nodePath)
+            }
             else -> {
                 end as DiagSessionEnd.Ended
                 // A session that delivered data and then ended is a fresh fault, not one more
@@ -143,3 +165,77 @@ internal class ShannonReconnectTracker(private val nodePath: String = "/dev/umts
         return DiagRetryDecision(health, delayMs, reason, announce)
     }
 }
+
+/**
+ * What an open session that has received nothing should do.
+ *
+ * Why this exists: a `read()` on `/dev/umts_dm0` does not block until a frame arrives. The
+ * driver (kernel/google-modules/radio/samsung/s5300 `ipc_io_device.c`, `ipc_read()`, branch
+ * android-gs-caimito-6.1-android16, as read by the image maintainer) waits up to 100 ms for
+ * the receive queue and returns 0 when it is still empty. Java's stream classes report a
+ * 0-byte read as end of stream, so v0.0.7 to v0.0.10 closed every session about 100 ms after
+ * starting it (seen on a Pixel 9 Pro XL once the image granted write access). The reader now
+ * waits with poll() and treats an empty read as "no data yet"; this watch decides when
+ * silence is worth reporting and when to start a fresh session.
+ *
+ * The node has ONE receive queue shared by every process that has it open: each frame goes
+ * to whichever reader dequeues it first, and nothing is copied per opener. While the vendor
+ * DM daemon also reads the node, this app sees only the frames the daemon does not take. A
+ * poll() that reports data followed by an empty read is that race ("empty reads" in the log).
+ */
+internal object ShannonNoDataWatch {
+    /** Silence after which the state is reported (once). */
+    const val ANNOUNCE_AFTER_MS = 30_000L
+
+    /** Silence after which a session that never delivered anything is closed and started again. */
+    const val RESTART_AFTER_MS = 10 * 60_000L
+
+    enum class Action { NONE, ANNOUNCE, RESTART }
+
+    fun action(silentForMs: Long, announced: Boolean): Action = when {
+        silentForMs >= RESTART_AFTER_MS -> Action.RESTART
+        silentForMs >= ANNOUNCE_AFTER_MS && !announced -> Action.ANNOUNCE
+        else -> Action.NONE
+    }
+
+    fun reason(access: DiagAccess, sessionStarted: Boolean, nodePath: String): String = when {
+        access == DiagAccess.READ_ONLY ->
+            "Diagnostic session cannot be started: no write access to $nodePath. " +
+                "The node opens read-only and no other client has a session running."
+        !sessionStarted ->
+            "The modem did not accept the diagnostic session start commands; no data on $nodePath."
+        else ->
+            "Diagnostic session started but the modem sent no data on $nodePath. Another " +
+                "client of the node (for example the vendor DM daemon) may be consuming the stream."
+    }
+}
+
+/**
+ * Periodic progress line of an open diagnostic session, at warning level so release builds
+ * show it. Every minute for the first [FAST_LINES] lines after the monitor starts, then every
+ * [SLOW_INTERVAL_MS], so a long-running service does not fill the log.
+ */
+internal object ShannonHeartbeat {
+    const val FAST_INTERVAL_MS = 60_000L
+    const val SLOW_INTERVAL_MS = 15 * 60_000L
+    const val FAST_LINES = 10
+    private const val HEAD_BYTES = 16
+
+    fun intervalMs(linesLogged: Int): Long = if (linesLogged < FAST_LINES) FAST_INTERVAL_MS else SLOW_INTERVAL_MS
+
+    fun line(
+        openForMs: Long,
+        access: DiagAccess,
+        sessionStarted: Boolean,
+        bytes: Long,
+        framesDecoded: Long,
+        framesCorrupt: Long,
+        emptyReads: Long
+    ): String = "SDM session open ${openForMs / 1000}s: access=$access sessionStarted=$sessionStarted " +
+        "bytes=$bytes frames=$framesDecoded corrupt=$framesCorrupt emptyReads=$emptyReads"
+
+    /** The first bytes of a read as hex: a frame's header, never more than [HEAD_BYTES]. */
+    fun hexHead(buffer: ByteArray, length: Int): String =
+        buffer.take(length.coerceIn(0, HEAD_BYTES)).joinToString(" ") { "%02x".format(it.toInt() and 0xFF) }
+}
+

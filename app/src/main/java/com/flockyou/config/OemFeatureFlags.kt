@@ -48,6 +48,7 @@ import com.flockyou.BuildConfig
  * - MAP_ENABLED: Map display and geolocation features
  * - SHANNON_DIAG_ENABLED: Shannon modem diagnostic capture (OEM only)
  * - WIFI_MONITOR_ENABLED: WiFi monitor-mode frame capture (OEM only, needs the image's sniffer daemon)
+ * - ESP32_SNIFFER_ENABLED: ESP32 USB sniffer boards (all flavours)
  */
 object OemFeatureFlags {
 
@@ -127,6 +128,14 @@ object OemFeatureFlags {
         get() = BuildConfig.FEATURE_WIFI_MONITOR_ENABLED
 
     /**
+     * ESP32 USB sniffer boards (`docs/ESP32_SNIFFER_PROTOCOL.md`): raw WiFi frames, BLE
+     * advertisements and RF levels from a board on the USB port. Receive-only. In every
+     * flavour; does nothing until the user switches it on and plugs a board in.
+     */
+    val ESP32_SNIFFER_ENABLED: Boolean
+        get() = BuildConfig.FEATURE_ESP32_SNIFFER_ENABLED
+
+    /**
      * Pre-unlock (direct boot) observation capture. OEM builds only, default FALSE.
      *
      * When enabled, the OEM manifest overlay's direct-boot-aware receiver/service
@@ -168,6 +177,7 @@ object OemFeatureFlags {
         if (MAP_ENABLED) add("Map")
         if (SHANNON_DIAG_ENABLED) add("Shannon Diagnostics")
         if (WIFI_MONITOR_ENABLED) add("WiFi Monitor Mode")
+        if (ESP32_SNIFFER_ENABLED) add("ESP32 USB Sniffer")
         if (DIRECT_BOOT_SCAN_ENABLED) add("Direct Boot Capture")
     }
 
@@ -184,6 +194,7 @@ object OemFeatureFlags {
         if (!MAP_ENABLED) add("Map")
         if (!SHANNON_DIAG_ENABLED) add("Shannon Diagnostics")
         if (!WIFI_MONITOR_ENABLED) add("WiFi Monitor Mode")
+        if (!ESP32_SNIFFER_ENABLED) add("ESP32 USB Sniffer")
         if (!DIRECT_BOOT_SCAN_ENABLED) add("Direct Boot Capture")
     }
 
@@ -214,6 +225,7 @@ object OemFeatureFlags {
         appendLine("  Map: $MAP_ENABLED")
         appendLine("  Shannon Diagnostics: $SHANNON_DIAG_ENABLED")
         appendLine("  WiFi Monitor Mode: $WIFI_MONITOR_ENABLED")
+        appendLine("  ESP32 USB Sniffer: $ESP32_SNIFFER_ENABLED")
         appendLine("  Direct Boot Capture: $DIRECT_BOOT_SCAN_ENABLED")
     }
 }

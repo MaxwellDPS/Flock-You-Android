@@ -408,6 +408,28 @@ object ProbeCatalog {
         mechanism = "Demodulate wideband FM audio from unencrypted stage mics"
     )
 
+    /**
+     * The phone's own WiFi radio, not the Flipper: one unicast public action frame through
+     * the image's monitor daemon (OEM images that ship it), result "acknowledged" or not.
+     * Runs from a WiFi detection, never from the probe list, and only through
+     * `ActiveConfirmGate` in the scanning service.
+     */
+    val WIFI_PRESENCE_CHECK = ProbeDefinition(
+        id = "wifi_presence_check",
+        name = "WiFi Presence Check",
+        category = ProbeCategory.DIGITAL,
+        type = ProbeType.ACTIVE,
+        hardware = ProbeHardware.WIFI,
+        targetSystem = "One WiFi device you picked",
+        mechanism = "Send one WiFi frame to the device's address and see whether it acknowledges it",
+        requiresConsent = true,
+        consentWarning = "WARNING: This transmits a WiFi frame from this phone to a device that is not yours. " +
+            "The frame carries this phone's current randomized WiFi address (the one it uses on the " +
+            "connected network), not the factory address, and anyone listening on the channel can capture it. " +
+            "Whether the chip really sends that address has not been verified on a device yet. " +
+            "Sending it without the owner's authorization may be unlawful. Use only for authorized testing."
+    )
+
     // ========================================================================
     // Catalog Access
     // ========================================================================
@@ -423,7 +445,7 @@ object ProbeCatalog {
         // Physical Access
         VICINITY_TRACKER, BLIND_SPOTTER, SLEEP_DENIAL, WIRE_TAP, REPLAY_INJECTOR, MAGSPOOF, MASTER_KEY,
         // Digital
-        MOUSEJACKER, PROMISCUOUS_SCAN, MIC_CHECK
+        MOUSEJACKER, PROMISCUOUS_SCAN, MIC_CHECK, WIFI_PRESENCE_CHECK
     )
 
     val PASSIVE_PROBES = ALL_PROBES.filter { it.type == ProbeType.PASSIVE }

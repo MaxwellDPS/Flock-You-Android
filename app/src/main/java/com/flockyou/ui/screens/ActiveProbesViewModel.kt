@@ -178,6 +178,13 @@ class ActiveProbesViewModel @Inject constructor(
             return
         }
 
+        // The WiFi presence check is not a Flipper probe and has no target here: it runs from
+        // a WiFi detection, through the scanning service's own gate (ActiveConfirmController)
+        if (probe.id == ProbeCatalog.WIFI_PRESENCE_CHECK.id) {
+            viewModelScope.launch { _toastMessage.emit("Open a WiFi detection to check whether its device is present") }
+            return
+        }
+
         // Pass the current location so the geofence restriction is actually evaluated
         val currentSettings = settings.value
         val location = if (currentSettings.hasGeofence) currentLocation() else null

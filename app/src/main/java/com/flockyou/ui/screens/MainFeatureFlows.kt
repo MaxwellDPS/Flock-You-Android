@@ -197,7 +197,9 @@ internal class MainFeatureFlows(
             MainUiState(
                 isLoading = inputs.isLoading,
                 detections = inputs.detections,
-                placeTags = inputs.placeTags
+                placeTags = inputs.placeTags,
+                // QuietTrackerPolicy keeps trackers that are part of a correlation listed
+                correlatedThreats = inputs.correlatedThreats
             ),
             query
         )
@@ -244,7 +246,9 @@ internal class MainFeatureFlows(
             uncorrelatedRows = uncorrelated.map { rowOf(it) },
             ownDeviceIds = items.mapNotNullTo(HashSet()) { if (isOwnDevice(it, ownKeys)) it.id else null },
             placeTags = inputs.placeTags,
-            relatedDetectionCounts = inputs.relatedDetectionCounts
+            relatedDetectionCounts = inputs.relatedDetectionCounts,
+            quietedTrackerCount = effective.quietedTrackerCount(),
+            showQuietedTrackers = effective.showQuietedTrackers
         )
     }
 
@@ -313,7 +317,10 @@ internal data class ListFilterInputs(
     val filterActiveOnly: Boolean,
     val filterNeedsReview: Boolean,
     val filterMinThreatLevel: com.flockyou.data.model.ThreatLevel?,
-    val sortOrder: SortOrder
+    val sortOrder: SortOrder,
+    // Quiet trackers (QuietTrackerPolicy): brands switched to quiet, and the "show them" toggle
+    val quietedTrackerTypes: Set<com.flockyou.data.model.DeviceType> = emptySet(),
+    val showQuietedTrackers: Boolean = false
 ) {
     fun applyTo(base: MainUiState, searchQuery: String): MainUiState = base.copy(
         hideFalsePositivesOverride = hideFalsePositives,
@@ -331,6 +338,8 @@ internal data class ListFilterInputs(
         filterNeedsReview = filterNeedsReview,
         filterMinThreatLevel = filterMinThreatLevel,
         sortOrder = sortOrder,
+        quietedTrackerTypes = quietedTrackerTypes,
+        showQuietedTrackers = showQuietedTrackers,
         searchQuery = searchQuery
     )
 
@@ -350,7 +359,9 @@ internal data class ListFilterInputs(
             filterActiveOnly = s.filterActiveOnly,
             filterNeedsReview = s.filterNeedsReview,
             filterMinThreatLevel = s.filterMinThreatLevel,
-            sortOrder = s.sortOrder
+            sortOrder = s.sortOrder,
+            quietedTrackerTypes = s.quietedTrackerTypes,
+            showQuietedTrackers = s.showQuietedTrackers
         )
     }
 }

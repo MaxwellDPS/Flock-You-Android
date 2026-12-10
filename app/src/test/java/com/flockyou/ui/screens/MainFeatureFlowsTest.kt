@@ -179,6 +179,32 @@ class MainFeatureFlowsTest {
     }
 
     @Test
+    fun `quieted trackers are hidden from the list, counted and shown on request`() = runTest {
+        val tag = detection("tag", now - 1_000)
+        val loud = detection("loud", now - 2_000).copy(threatLevel = ThreatLevel.HIGH, threatScore = 80)
+        val state = MutableStateFlow(MainUiState(isLoading = false, detections = listOf(tag, loud)))
+        val flows = flows(state)
+        val seen = mutableListOf<DetectionListUiState>()
+        backgroundScope.launch { flows.detectionList.collect { seen += it } }
+        runCurrent()
+        assertEquals(listOf("tag", "loud"), seen.last().items.map { it.id })
+        assertEquals(0, seen.last().quietedTrackerCount)
+
+        state.value = state.value.copy(quietedTrackerTypes = setOf(DeviceType.AIRTAG))
+        runCurrent()
+        // Only the ordinary AirTag is hidden; a HIGH one stays listed
+        assertEquals(listOf("loud"), seen.last().items.map { it.id })
+        assertEquals(1, seen.last().quietedTrackerCount)
+        assertFalse(seen.last().showQuietedTrackers)
+
+        state.value = state.value.copy(showQuietedTrackers = true)
+        runCurrent()
+        assertEquals(listOf("tag", "loud"), seen.last().items.map { it.id })
+        assertEquals(1, seen.last().quietedTrackerCount)
+        assertTrue(seen.last().showQuietedTrackers)
+    }
+
+    @Test
     fun `list state carries groups, own devices, counts and reorder requests`() = runTest {
         val mine = detection("mine", now - 1_000)
         val fp = detection("fp", now - 2_000).copy(fpScore = 0.9f)

@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.SystemClock
 import android.system.ErrnoException
+import android.system.Os
+import android.system.StructPollfd
 import android.system.OsConstants
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -52,6 +54,9 @@ class ShannonDiagMonitor(
         private const val TAG = "ShannonDiagMonitor"
         private const val DIAG_DEVICE_PATH = "/dev/umts_dm0"
         private const val READ_BUFFER_SIZE = 4096
+        /** poll() timeout: also how quickly a cancelled reader notices */
+        private const val POLL_TIMEOUT_MS = 1_000
+        private const val EMPTY_READ_PAUSE_MS = 100L
         private const val MAX_ANOMALIES_RETAINED = 200
         private const val STATS_LOG_INTERVAL_MS = 15 * 60 * 1000L
         private const val DETECTOR_NAME = "Shannon Diagnostics"
@@ -94,6 +99,14 @@ class ShannonDiagMonitor(
     // Open diagnostic stream, kept so stopMonitoring() can close it and unblock read()
     @Volatile
     private var activeStream: RandomAccessFile? = null
+
+    // Progress lines written so far (they thin out after the first few; see ShannonHeartbeat)
+    @Volatile
+    private var heartbeatsLogged = 0
+
+    // Last session-end cause written to the log (one line per distinct cause)
+    @Volatile
+    private var lastLoggedEndCause: String? = null
 
     // True when the open stream accepted the session start commands
     @Volatile
@@ -251,6 +264,7 @@ class ShannonDiagMonitor(
     private fun publish(decision: DiagRetryDecision) {
         _status.value = when (decision.health) {
             DiagHealth.NO_WRITE_ACCESS -> ShannonDiagStatus.NO_WRITE_ACCESS
+            DiagHealth.NO_DATA -> ShannonDiagStatus.NO_DATA
             DiagHealth.ACCESS_DENIED -> ShannonDiagStatus.UNAVAILABLE
             DiagHealth.RECONNECTING -> ShannonDiagStatus.RECONNECTING
         }
@@ -284,26 +298,99 @@ class ShannonDiagMonitor(
             }
 
             val buffer = ByteArray(READ_BUFFER_SIZE)
+            val fd = stream.fd
+            val pollFd = StructPollfd().apply { this.fd = fd; events = OsConstants.POLLIN.toShort() }
+            val pollFds = arrayOf(pollFd)
+            var lastDataAt = SystemClock.elapsedRealtime()
+            var noDataAnnounced = false
+            var emptyReads = 0L
+            val sessionOpenedAt = SystemClock.elapsedRealtime()
+            var lastHeartbeatAt = sessionOpenedAt
             while (isActive) {
-                val bytesRead = try {
-                    stream.read(buffer)
-                } catch (e: IOException) {
-                    return DiagSessionEnd.Ended(access, sessionStarted, bytesTotal, error = e.message ?: "read error")
+                // Unconditional progress line: a release build has no other way to show
+                // whether bytes arrive, and whether they frame, without lucky log timing
+                val tickNow = SystemClock.elapsedRealtime()
+                if (tickNow - lastHeartbeatAt >= ShannonHeartbeat.intervalMs(heartbeatsLogged)) {
+                    lastHeartbeatAt = tickNow
+                    heartbeatsLogged++
+                    Log.w(TAG, ShannonHeartbeat.line(
+                        openForMs = tickNow - sessionOpenedAt,
+                        access = access,
+                        sessionStarted = sessionStarted,
+                        bytes = bytesTotal,
+                        framesDecoded = frameParser.framesDecoded,
+                        framesCorrupt = frameParser.framesCorrupt,
+                        emptyReads = emptyReads
+                    ))
                 }
-
-                // Cancelled while blocked in read(): do not feed the shared parser
+                // The node's read() does not block until data arrives: it returns 0 when no
+                // frame is queued, which Java's stream read() reports as end of stream. Wait
+                // with poll() and read through Os, where 0 simply means "nothing yet".
+                pollFd.revents = 0
+                val ready = try {
+                    Os.poll(pollFds, POLL_TIMEOUT_MS)
+                } catch (e: ErrnoException) {
+                    if (e.errno == OsConstants.EINTR) continue
+                    return endWithCause(access, bytesTotal, "poll failed: ${errnoText(e)}")
+                }
                 if (!isActive) break
 
-                if (bytesRead < 0) {
-                    // End of stream: the node will not deliver more data on this descriptor
-                    return DiagSessionEnd.Ended(access, sessionStarted, bytesTotal)
-                }
-                if (bytesRead == 0) {
-                    Thread.sleep(10) // Avoid busy-wait on empty reads
-                    continue
+                val revents = pollFd.revents.toInt()
+                val closedBits = OsConstants.POLLERR or OsConstants.POLLHUP or OsConstants.POLLNVAL
+                if (revents and closedBits != 0 && revents and OsConstants.POLLIN == 0) {
+                    return endWithCause(
+                        access, bytesTotal, "node closed by the driver (poll revents=0x${revents.toString(16)})"
+                    )
                 }
 
+                val bytesRead = if (ready > 0 && revents and OsConstants.POLLIN != 0) {
+                    try {
+                        Os.read(fd, buffer, 0, buffer.size)
+                    } catch (e: ErrnoException) {
+                        if (e.errno == OsConstants.EINTR || e.errno == OsConstants.EAGAIN) 0
+                        else return endWithCause(access, bytesTotal, "read failed: ${errnoText(e)}")
+                    } catch (e: IOException) {
+                        return endWithCause(access, bytesTotal, "read failed: ${e.message ?: "I/O error"}")
+                    }
+                } else 0
+
+                if (bytesRead <= 0) {
+                    // Readable but empty (for example another reader took the frame): no spin
+                    if (ready > 0) {
+                        emptyReads++
+                        Thread.sleep(EMPTY_READ_PAUSE_MS)
+                    }
+                    val silentFor = SystemClock.elapsedRealtime() - lastDataAt
+                    when (ShannonNoDataWatch.action(silentFor, noDataAnnounced || bytesTotal > 0L)) {
+                        ShannonNoDataWatch.Action.ANNOUNCE -> {
+                            noDataAnnounced = true
+                            val readOnly = access == DiagAccess.READ_ONLY
+                            val reason = ShannonNoDataWatch.reason(access, sessionStarted, DIAG_DEVICE_PATH)
+                            _status.value = if (readOnly) ShannonDiagStatus.NO_WRITE_ACCESS else ShannonDiagStatus.NO_DATA
+                            _statusDetail.value = reason
+                            if (reconnect.announceOnce(if (readOnly) DiagHealth.NO_WRITE_ACCESS else DiagHealth.NO_DATA)) {
+                                Log.w(TAG, "$reason No bytes in ${silentFor / 1000}s, empty reads=$emptyReads. Still listening.")
+                                errorCallback?.invoke(DETECTOR_NAME, reason)
+                            }
+                            updateStatistics()
+                        }
+                        ShannonNoDataWatch.Action.RESTART -> {
+                            // Only a session that never produced anything is restarted this
+                            // way; a quiet modem after real data is normal (idle radio)
+                            if (bytesTotal == 0L) {
+                                return DiagSessionEnd.Ended(access, sessionStarted, 0L, noData = true)
+                            }
+                        }
+                        ShannonNoDataWatch.Action.NONE -> Unit
+                    }
+                    continue
+                }
+                lastDataAt = SystemClock.elapsedRealtime()
+
                 if (bytesTotal == 0L) {
+                    // Frame header bytes only (sync, length, type): enough to check framing
+                    Log.w(TAG, "First modem data on this session: $bytesRead bytes, head=" +
+                        ShannonHeartbeat.hexHead(buffer, bytesRead))
                     reconnect.onDataReceived()
                     if (access == DiagAccess.READ_ONLY) {
                         _statusDetail.value = "Listening read-only to a session started by another client"
@@ -360,6 +447,17 @@ class ShannonDiagMonitor(
         }
         return stream to DiagAccess.READ_WRITE
     }
+
+    /** A session ended by an error: one warning line per distinct cause, visible in release builds. */
+    private fun endWithCause(access: DiagAccess, bytesTotal: Long, cause: String): DiagSessionEnd {
+        if (cause != lastLoggedEndCause) {
+            lastLoggedEndCause = cause
+            Log.w(TAG, "SDM session ended: $cause (access=$access, sessionStarted=$sessionStarted, bytes=$bytesTotal)")
+        }
+        return DiagSessionEnd.Ended(access, sessionStarted, bytesTotal, error = cause)
+    }
+
+    private fun errnoText(e: ErrnoException): String = "${OsConstants.errnoName(e.errno) ?: e.errno} (${e.message})"
 
     private fun isPermissionDenied(e: IOException): Boolean {
         if ((e.cause as? ErrnoException)?.errno == OsConstants.EACCES) return true
@@ -516,6 +614,8 @@ enum class ShannonDiagStatus(val displayName: String) {
     READ_ONLY("Listening read-only"),
     /** Read access only and no session running: a diagnostic session cannot be started */
     NO_WRITE_ACCESS("No write access"),
+    /** Node open and session requested, but the modem sends nothing */
+    NO_DATA("No data from modem"),
     RECONNECTING("Reconnecting"),
     UNAVAILABLE("Unavailable"),
     ERROR("Error")

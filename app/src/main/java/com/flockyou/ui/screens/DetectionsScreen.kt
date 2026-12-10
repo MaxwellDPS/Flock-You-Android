@@ -202,7 +202,10 @@ fun DetectionsScreen(
                 onRemoveDeviceType = { viewModel.removeDeviceTypeFilter(it) },
                 onMatchAllChange = { viewModel.setFilterMatchAll(it) },
                 onOpenAllFilters = { showFilterSheet = true },
-                modifier = Modifier.padding(bottom = FlockTheme.spacing.xs)
+                modifier = Modifier.padding(bottom = FlockTheme.spacing.xs),
+                quietedTrackerCount = listState.quietedTrackerCount,
+                showQuietedTrackers = listState.showQuietedTrackers,
+                onToggleShowQuietedTrackers = { viewModel.toggleShowQuietedTrackers() }
             )
             PullToRefreshBox(
                 isRefreshing = isRefreshing,

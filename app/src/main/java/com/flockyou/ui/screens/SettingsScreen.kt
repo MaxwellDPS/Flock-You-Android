@@ -954,6 +954,9 @@ fun SettingsScreen(
                     )
                 }
 
+                // esp-sniffer wiring: ESP32 USB sniffer boards (EspSnifferSettingsEntry.kt)
+                if (OemFeatureFlags.ESP32_SNIFFER_ENABLED) item(key = "esp_sniffer") { EspSnifferSettingsEntry() }
+
                 // OUI Database Section
                 item {
                     val ouiSettings by viewModel.ouiSettings.collectAsStateWithLifecycle()

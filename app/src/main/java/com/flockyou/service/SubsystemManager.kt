@@ -1050,6 +1050,7 @@ internal fun ScanningService.startShannonDiagMonitoring() {
                 // The monitor keeps retrying in these states; the message says why it is not capturing
                 com.flockyou.shannon.ShannonDiagStatus.RECONNECTING -> SubsystemStatus.Error(-4, detail ?: "Reconnecting")
                 com.flockyou.shannon.ShannonDiagStatus.NO_WRITE_ACCESS -> SubsystemStatus.Error(-3, detail ?: "No write access")
+                com.flockyou.shannon.ShannonDiagStatus.NO_DATA -> SubsystemStatus.Error(-5, detail ?: "No data from modem")
                 com.flockyou.shannon.ShannonDiagStatus.UNAVAILABLE -> SubsystemStatus.Error(-1, detail ?: "Unavailable")
                 com.flockyou.shannon.ShannonDiagStatus.ERROR -> SubsystemStatus.Error(-2, detail ?: "Error")
             }

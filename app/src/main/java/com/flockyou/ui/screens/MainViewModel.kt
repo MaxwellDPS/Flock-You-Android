@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.flockyou.data.DetectionSettingsRepository
 import com.flockyou.data.FlipperUiSettings
 import com.flockyou.data.FlipperUiSettingsRepository
+import com.flockyou.data.quietedTrackerTypes
 import com.flockyou.data.PrivacySettingsRepository
 import com.flockyou.data.model.*
 import com.flockyou.data.repository.EphemeralDetectionRepository
@@ -87,6 +88,11 @@ data class MainUiState(
     val hideBaseline: Boolean = false,
     // detection id -> where it stands at a saved place; only tagged detections are present
     val placeTags: Map<String, com.flockyou.baseline.BaselineAssessment> = emptyMap(),
+    // Quiet trackers (MainViewModelQuietTrackers.kt): the brands switched to quiet (persisted
+    // in DetectionSettings), and whether the hidden ones are shown right now (UI state only,
+    // hidden again after a restart)
+    val quietedTrackerTypes: Set<DeviceType> = emptySet(),
+    val showQuietedTrackers: Boolean = false,
     // New unified filters
     val filterProtocols: Set<DetectionProtocol> = emptySet(), // Empty = all protocols
     val filterTimeRange: TimeRange = TimeRange.ALL_TIME,
@@ -683,13 +689,14 @@ class MainViewModel @Inject constructor(
                 }
         }
 
-        // Observe advanced mode setting (only re-copy the state when the flag itself changes)
+        // Observe advanced mode and the quiet-tracker brands (only re-copy the state when
+        // one of them changes)
         viewModelScope.launch {
             settingsRepository.settings
-                .map { it.advancedMode }
+                .map { it.advancedMode to it.quietedTrackerTypes() }
                 .distinctUntilChanged()
-                .collect { advanced ->
-                    _uiState.update { it.copy(advancedMode = advanced) }
+                .collect { (advanced, quieted) ->
+                    _uiState.update { it.copy(advancedMode = advanced, quietedTrackerTypes = quieted) }
                 }
         }
 
