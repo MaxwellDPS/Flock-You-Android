@@ -99,35 +99,60 @@ internal fun ScanningService.stopWifiMonitorCapture(): Unit = synchronized(WifiM
     ScanningServiceState.wifiMonitorStatus.value = SubsystemStatus.Idle
 }
 
-private suspend fun ScanningService.processWifiMonitorBatch(batch: MonitorBatch, deauthDetector: DeauthFloodDetector) {
+/**
+ * Where a batch of raw-frame observations came from. Monitor mode replaces the phone's own
+ * WiFi scan; a USB sniffer board runs next to it.
+ */
+internal class RawFrameSource(
+    /** Shown in pattern lines and factors: "monitor mode", "USB sniffer board". */
+    val label: String,
+    /** True when this source stands in for the platform scan (stats, health watchdog). */
+    val replacesPlatformScan: Boolean,
+    /** Access points this source should leave alone because the phone reported them itself. */
+    val skipAccessPoint: (bssid: String, nowMs: Long) -> Boolean = { _, _ -> false }
+) {
+    val stationPattern: String get() = "Seen as a WiFi client device ($label)"
+
+    companion object {
+        val MONITOR_MODE = RawFrameSource("monitor mode", replacesPlatformScan = true)
+    }
+}
+
+internal suspend fun ScanningService.processWifiMonitorBatch(
+    batch: MonitorBatch,
+    deauthDetector: DeauthFloodDetector,
+    source: RawFrameSource = RawFrameSource.MONITOR_MODE
+) {
     if (!ScanningServiceState.currentSettings.value.enableWifi) return
     val now = System.currentTimeMillis()
 
-    // A batch counts as a successful WiFi scan for the stats and the health watchdog
-    ScanningServiceState.wifiStatus.value = SubsystemStatus.Active
-    ScanningServiceState.scanStats.update {
-        it.copy(successfulWifiScans = it.successfulWifiScans + 1, lastWifiSuccessTime = now)
+    if (source.replacesPlatformScan) {
+        // A batch counts as a successful WiFi scan for the stats and the health watchdog
+        ScanningServiceState.wifiStatus.value = SubsystemStatus.Active
+        ScanningServiceState.scanStats.update {
+            it.copy(successfulWifiScans = it.successfulWifiScans + 1, lastWifiSuccessTime = now)
+        }
+        detectorCallbackImpl.onScanSuccess(DetectorHealthStatus.DETECTOR_WIFI)
     }
-    detectorCallbackImpl.onScanSuccess(DetectorHealthStatus.DETECTOR_WIFI)
 
-    val aps = batch.accessPoints.map { toCaptureAp(it.ssid, it.bssid, it.frequencyMhz, it.signalDbm, it.capabilities, it.hidden) }
+    val aps = batch.accessPoints.filterNot { source.skipAccessPoint(it.bssid, now) }.map { toCaptureAp(it.ssid, it.bssid, it.frequencyMhz, it.signalDbm, it.capabilities, it.hidden) }
     val results = aps.mapNotNull { ReplayWifiScanResults.create(it) }
     if (results.isNotEmpty()) processWifiResults(results)
 
     val ssidByBssid = batch.accessPoints.associate { it.bssid to it.ssid }
     for (flood in deauthDetector.onBursts(batch.deauthBursts, now)) {
-        reportDeauthFlood(flood, ssidByBssid[flood.bssid]?.takeIf { it.isNotEmpty() })
+        reportDeauthFlood(flood, ssidByBssid[flood.bssid]?.takeIf { it.isNotEmpty() }, source)
     }
 
     if (com.flockyou.capture.CaptureTaps.replayActive) return
-    processMonitorStations(batch.stations, batch.accessPoints.size)
+    processMonitorStations(batch.stations, batch.accessPoints.size, source)
 }
 
 /** A missing signal reading is stored as 0 = unknown (`WifiRssi`), never as a value. */
 private fun toCaptureAp(ssid: String, bssid: String, frequency: Int, signal: Int?, capabilities: String, hidden: Boolean) =
     CaptureWifiAp(ssid, bssid, frequency, WifiRssi.storedValue(signal), capabilities, hidden)
 
-private fun ScanningService.reportDeauthFlood(flood: DeauthFlood, ssid: String?) {
+private fun ScanningService.reportDeauthFlood(flood: DeauthFlood, ssid: String?, source: RawFrameSource) {
     val monitor = rogueWifiMonitor ?: return
     val frames = CopyText.count(flood.frames, "deauthentication frame")
     val factors = buildList {
@@ -135,7 +160,7 @@ private fun ScanningService.reportDeauthFlood(flood: DeauthFlood, ssid: String?)
         if (flood.broadcastFrames > 0) add("${flood.broadcastFrames} addressed to every device on the network")
         if (flood.targets > 0) add("${CopyText.count(flood.targets, "device")} targeted individually")
         if (flood.reasonCodes.isNotEmpty()) add("Reason codes: ${flood.reasonCodes.sorted().joinToString()}")
-        add("Seen directly in raw frames (monitor mode)")
+        add("Seen directly in raw frames (${source.label})")
     }
     monitor.reportAnomaly(
         type = RogueWifiMonitor.WifiAnomalyType.DEAUTH_ATTACK,
@@ -156,7 +181,9 @@ private fun ScanningService.reportDeauthFlood(flood: DeauthFlood, ssid: String?)
  * OUI signature check for stations. Only vendor addresses: a private address says nothing
  * about the maker, and storing rows for every phone walking past is not what the app is for.
  */
-private suspend fun ScanningService.processMonitorStations(stations: List<MonitorStation>, nearbyApCount: Int) {
+private suspend fun ScanningService.processMonitorStations(
+    stations: List<MonitorStation>, nearbyApCount: Int, source: RawFrameSource
+) {
     val location = currentLocation
     for (station in stations) {
         if (station.randomized) continue
@@ -180,7 +207,7 @@ private suspend fun ScanningService.processMonitorStations(stations: List<Monito
         handleDetection(
             match.detection.copy(
                 matchedPatterns = MatchedPatterns.merge(
-                    match.detection.matchedPatterns, MatchedPatterns.toJson(listOf(MONITOR_STATION_PATTERN))
+                    match.detection.matchedPatterns, MatchedPatterns.toJson(listOf(source.stationPattern))
                 )
             )
         )

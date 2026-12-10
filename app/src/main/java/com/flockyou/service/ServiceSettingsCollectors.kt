@@ -36,6 +36,9 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
     // Place profiles: places, learned baselines and the alert-behaviour setting (PlaceBaselineHooks.kt)
     startPlaceBaseline()
 
+    // ESP32 USB sniffer boards follow their own settings store (EspSnifferSubsystem.kt)
+    startEspSnifferCollector()
+
     // Collect broadcast settings
     broadcastSettingsJob = serviceScope.launch {
         broadcastSettingsRepository.settings.collect { settings ->

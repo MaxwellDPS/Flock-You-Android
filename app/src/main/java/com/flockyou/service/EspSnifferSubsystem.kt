@@ -1,0 +1,281 @@
+package com.flockyou.service
+
+import android.util.Log
+import com.flockyou.config.OemFeatureFlags
+import com.flockyou.data.BlePattern
+import com.flockyou.data.EspSnifferSettingsRepository
+import com.flockyou.data.RfPattern
+import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionMethod
+import com.flockyou.data.model.DetectionProtocol
+import com.flockyou.data.model.DeviceType
+import com.flockyou.data.model.MatchedPatterns
+import com.flockyou.data.model.ThreatLevel
+import com.flockyou.data.model.rssiToSignalStrength
+import com.flockyou.detection.handler.BleDetectionContext
+import com.flockyou.detection.remoteid.RemoteIdParser
+import com.flockyou.detection.remoteid.RemoteIdTransport
+import com.flockyou.scanner.esp.EspAdvertRate
+import com.flockyou.scanner.esp.EspBleAdData
+import com.flockyou.scanner.esp.EspBleAdvert
+import com.flockyou.scanner.esp.EspIeee154Census
+import com.flockyou.scanner.esp.EspIeee154Frame
+import com.flockyou.scanner.esp.EspNrf24Energy
+import com.flockyou.scanner.esp.EspRfEnergyDetector
+import com.flockyou.scanner.esp.EspRfInterference
+import com.flockyou.scanner.esp.EspSnifferManager
+import com.flockyou.scanner.esp.EspSnifferSink
+import com.flockyou.scanner.esp.EspSnifferWants
+import com.flockyou.scanner.esp.EspSourceArbiter
+import com.flockyou.scanner.esp.EspSubGhzLevel
+import com.flockyou.scanner.monitor.DeauthFloodDetector
+import com.flockyou.scanner.monitor.MonitorBatch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+
+/**
+ * ESP32 USB sniffer boards in the scanning service (`docs/ESP32_SNIFFER_PROTOCOL.md`).
+ * Receive-only, any build flavour, no special OS image, and the phone keeps its WiFi.
+ *
+ * Where the data goes:
+ * - 802.11 frames: the same observations and detectors as monitor-mode capture
+ *   ([processWifiMonitorBatch]), except that access points the phone's own scan reported
+ *   recently are left to the phone ([EspSourceArbiter]).
+ * - BLE advertisements: drone Remote ID, then the BLE detection handler, custom rules and
+ *   learned signatures, for devices the phone's own scan has not just delivered.
+ * - Sub-GHz levels and 2.4 GHz channel energy: a continuous-carrier check
+ *   ([EspRfEnergyDetector]) reported as an RF jammer.
+ * - 802.15.4 frames: counted only.
+ */
+
+private const val ESP_TAG = "EspSnifferSubsystem"
+
+/** Pattern line on a detection that only the board heard. */
+internal const val ESP_BLE_PATTERN = "Heard by the USB sniffer board"
+
+private val ESP_SOURCE = RawFrameSource(
+    label = "USB sniffer board",
+    replacesPlatformScan = false,
+    skipAccessPoint = { bssid, now -> EspSourceArbiter.phoneWifi.seenRecently(bssid, now) }
+)
+
+/** The service is one per process; this keeps the board state out of ScanningService.kt. */
+private object EspSnifferRuntime {
+    var collectorJob: Job? = null
+    var workerJob: Job? = null
+    var manager: EspSnifferManager? = null
+    var wants: EspSnifferWants? = null
+}
+
+/** Follow the sniffer settings, the protocol switches and the scanning state. */
+internal fun ScanningService.startEspSnifferCollector() {
+    if (!OemFeatureFlags.ESP32_SNIFFER_ENABLED) return
+    EspSnifferRuntime.collectorJob?.cancel()
+    val repository = EspSnifferSettingsRepository(applicationContext)
+    EspSnifferRuntime.collectorJob = serviceScope.launch {
+        try {
+            combine(
+                repository.settings, ScanningServiceState.isScanning, ScanningServiceState.currentSettings
+            ) { settings, scanning, scan ->
+                if (!settings.enabled || !scanning) null
+                else EspSnifferWants(
+                    wifi = settings.wifi && scan.enableWifi,
+                    ble = settings.ble && scan.enableBle,
+                    ieee154 = settings.ieee154,
+                    subGhz = settings.subGhz,
+                    nrf24 = settings.nrf24
+                )
+            }.distinctUntilChanged().collect { wants -> applyEspSnifferWants(wants) }
+        } finally {
+            stopEspSniffer()
+        }
+    }
+}
+
+private fun ScanningService.applyEspSnifferWants(wants: EspSnifferWants?): Unit = synchronized(EspSnifferRuntime) {
+    if (wants == null) { stopEspSniffer(); return }
+    EspSnifferRuntime.wants = wants
+    EspSnifferRuntime.manager?.let { it.start(wants); return }
+
+    val bleQueue = Channel<EspBleAdvert>(capacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val wifiQueue = Channel<MonitorBatch>(capacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val rfQueue = Channel<EspRfInterference>(capacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val rfDetector = EspRfEnergyDetector()
+    val census = EspIeee154Census()
+
+    val manager = EspSnifferManager(applicationContext, object : EspSnifferSink {
+        override fun onWifiBatch(batch: MonitorBatch) { wifiQueue.trySend(batch) }
+        override fun onBleAdvert(advert: EspBleAdvert) { bleQueue.trySend(advert) }
+        override fun onIeee154Frame(frame: EspIeee154Frame) = census.onFrame(frame.frame)
+        override fun onSubGhzLevel(level: EspSubGhzLevel) {
+            synchronized(rfDetector) { rfDetector.onSubGhzLevel(level, System.currentTimeMillis()) }?.let { rfQueue.trySend(it) }
+        }
+        override fun onNrf24Energy(energy: EspNrf24Energy) {
+            synchronized(rfDetector) { rfDetector.onNrf24Energy(energy, System.currentTimeMillis()) }?.let { rfQueue.trySend(it) }
+        }
+    })
+    EspSnifferRuntime.manager = manager
+
+    EspSnifferRuntime.workerJob = serviceScope.launch {
+        launch {
+            manager.status.collect { status ->
+                ScanningServiceState.espSnifferStatus.value = status.copy(zigbeeThreadDevices = census.deviceCount)
+            }
+        }
+        launch {
+            val deauthDetector = DeauthFloodDetector()
+            for (batch in wifiQueue) guarded("WiFi batch") { processWifiMonitorBatch(batch, deauthDetector, ESP_SOURCE) }
+        }
+        launch {
+            val rates = EspAdvertRate()
+            for (advert in bleQueue) guarded("BLE advertisement") { processEspBleAdvert(advert, rates) }
+        }
+        launch {
+            for (event in rfQueue) guarded("RF level") { reportEspRfInterference(event) }
+        }
+    }
+    manager.start(wants)
+    Log.i(ESP_TAG, "USB sniffer boards enabled: $wants")
+}
+
+private fun stopEspSniffer(): Unit = synchronized(EspSnifferRuntime) {
+    EspSnifferRuntime.workerJob?.cancel()
+    EspSnifferRuntime.workerJob = null
+    EspSnifferRuntime.manager?.stop()
+    EspSnifferRuntime.manager = null
+    EspSnifferRuntime.wants = null
+    ScanningServiceState.espSnifferStatus.value = com.flockyou.scanner.esp.EspSnifferStatus()
+}
+
+private suspend inline fun guarded(what: String, block: () -> Unit) {
+    try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(ESP_TAG, "Error processing $what", e)
+    }
+}
+
+private suspend fun ScanningService.processEspBleAdvert(advert: EspBleAdvert, rates: EspAdvertRate) {
+    if (!ScanningServiceState.currentSettings.value.enableBle) return
+    if (com.flockyou.capture.CaptureTaps.replayActive) return
+    // The board's own rate is kept up to date even for adverts the phone also heard
+    val rate = rates.onAdvert(advert.address, advert.timestampMs, advert.heldBack)
+    val now = System.currentTimeMillis()
+    if (EspSourceArbiter.phoneBle.seenRecently(advert.address, now)) return
+
+    val ad = EspBleAdData.parse(advert.data)
+
+    // Drone Remote ID (ASTM F3411) service data, as in RemoteIdScanHooks.processRemoteIdBle
+    ad.serviceData16[RemoteIdParser.BLE_SERVICE_UUID_16]?.let { hex ->
+        if (BlePattern.DRONE_REMOTE_ID !in currentDetectionSettings.enabledBlePatterns) return
+        val frame = RemoteIdParser.parseBleServiceData(hexToBytes(hex)) ?: return@let
+        val transport = if (advert.legacy) RemoteIdTransport.BLUETOOTH_LEGACY else RemoteIdTransport.BLUETOOTH_EXTENDED
+        handleRemoteIdFrame(transport, advert.address, advert.rssiDbm, frame, ssid = null)
+        return
+    }
+
+    val location = currentLocation
+    val result = bleDetectionHandler.handleDetection(
+        BleDetectionContext(
+            macAddress = advert.address,
+            deviceName = ad.name,
+            rssi = advert.rssiDbm,
+            serviceUuids = ad.serviceUuids,
+            manufacturerData = ad.manufacturerData,
+            advertisingRate = rate,
+            timestamp = now,
+            latitude = location?.latitude,
+            longitude = location?.longitude,
+            fastPairServiceData = ad.serviceData16[FAST_PAIR_UUID_16]
+        )
+    )
+    if (result != null) {
+        handleDetection(
+            result.detection.copy(
+                matchedPatterns = MatchedPatterns.merge(
+                    result.detection.matchedPatterns, MatchedPatterns.toJson(listOf(ESP_BLE_PATTERN))
+                )
+            )
+        )
+        return
+    }
+
+    if (ScanningServiceState.currentSettings.value.trackSeenDevices) {
+        trackSeenBleDevice(advert.address, ad.name, advert.rssiDbm, ad.serviceUuids, ad.manufacturerData, rate)
+    }
+    if (checkUserRulesBle(advert.address, ad.name, advert.rssiDbm, ad.serviceUuids, ad.manufacturerData.keys)) return
+    if (learnedSignatureHandler.hasSignatures()) {
+        checkLearnedSignaturesViaHandler(advert.address, ad.name, advert.rssiDbm, ad.serviceUuids, ad.manufacturerData)
+    }
+}
+
+/** 16-bit form of `BleDetectionHandler.UUID_GOOGLE_FAST_PAIR` (0000FE2C-...). */
+private val FAST_PAIR_UUID_16: Int =
+    (com.flockyou.detection.handler.BleDetectionHandler.UUID_GOOGLE_FAST_PAIR.mostSignificantBits ushr 32).toInt() and 0xFFFF
+
+private fun hexToBytes(hex: String): ByteArray =
+    ByteArray(hex.length / 2) { ((Character.digit(hex[it * 2], 16) shl 4) or Character.digit(hex[it * 2 + 1], 16)).toByte() }
+
+private suspend fun ScanningService.reportEspRfInterference(event: EspRfInterference) {
+    if (!anomalyAllowed(RfPattern.JAMMER)) return
+    val seconds = event.sustainedMs / 1000
+    val frequency = event.frequencyHz
+    val (name, key, factors) = if (frequency != null) {
+        val mhz = "%.2f".format(java.util.Locale.US, frequency / 1_000_000.0)
+        Triple(
+            "Continuous signal on $mhz MHz",
+            "esp-rf-$frequency",
+            listOf(
+                "Average level ${event.levelDbm} dBm for $seconds seconds without a gap",
+                "Normal level on this frequency here: ${event.baselineDbm} dBm",
+                "Remotes and sensors on this band send short bursts; a held carrier blocks them",
+                "Measured by the sub-GHz radio of the USB sniffer board"
+            )
+        )
+    } else {
+        Triple(
+            "Strong signal across the 2.4 GHz band",
+            "esp-rf-2400",
+            listOf(
+                "${event.occupiedPercent}% of the 2.4 GHz channels showed a strong carrier for $seconds seconds",
+                "WiFi and Bluetooth normally leave most channels free at any moment",
+                "Measured by the 2.4 GHz energy sweep of the USB sniffer board"
+            )
+        )
+    }
+    val location = currentLocation
+    val rssi = event.levelDbm ?: -60
+    handleDetection(
+        Detection(
+            deviceType = DeviceType.RF_JAMMER,
+            protocol = DetectionProtocol.RF,
+            detectionMethod = DetectionMethod.RF_JAMMER,
+            deviceName = name,
+            // RF detections have no address: the band is the identity, as for other RF anomalies
+            macAddress = key,
+            ssid = null,
+            rssi = rssi,
+            signalStrength = rssiToSignalStrength(rssi),
+            latitude = location?.latitude,
+            longitude = location?.longitude,
+            threatLevel = ThreatLevel.HIGH,
+            threatScore = ESP_JAMMER_SCORE,
+            matchedPatterns = MatchedPatterns.toJson(factors)
+        )
+    )
+}
+
+/** Same base score as `RfSignalAnalyzer.RfAnomalyType.POSSIBLE_JAMMER`. */
+private const val ESP_JAMMER_SCORE = 85
+
+/** Persist the master switch. Used by the settings screen and the OEM shell hook. */
+internal suspend fun setEspSnifferEnabled(context: android.content.Context, enabled: Boolean) {
+    EspSnifferSettingsRepository(context).setEnabled(enabled)
+}
