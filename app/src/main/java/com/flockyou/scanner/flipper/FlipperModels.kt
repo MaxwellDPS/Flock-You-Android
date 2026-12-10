@@ -63,6 +63,21 @@ data class FlipperSubGhzDetection(
 )
 
 /**
+ * A decoded Sub-GHz frame with the text the Flipper's protocol decoder printed for it
+ * (firmware message `FlockMsgTypeSubGhzDecoded`). The text is the decoder's own output
+ * (key / ID / sensor values) and is parsed on the phone, e.g. by
+ * [com.flockyou.detection.tpms.TpmsFrameParser].
+ */
+data class FlipperSubGhzDecodedFrame(
+    val timestamp: Long,          // Flipper uptime in milliseconds
+    val frequency: Long,
+    val rssi: Int,
+    val protocolId: Int,          // Firmware SubGhzProtocolId (0 = not in its name table)
+    val protocolName: String,
+    val text: String
+)
+
+/**
  * Real-time Sub-GHz scanner status/metadata.
  * Sent periodically and on frequency hops to provide visibility into scanner state.
  */
@@ -335,6 +350,7 @@ sealed class FlipperMessage {
     data class WifiScanResult(val result: FlipperWifiScanResult) : FlipperMessage()
     data class SubGhzScanResult(val result: FlipperSubGhzScanResult) : FlipperMessage()
     data class SubGhzScanStatus(val status: FlipperSubGhzScanStatus) : FlipperMessage()
+    data class SubGhzDecoded(val frame: FlipperSubGhzDecodedFrame) : FlipperMessage()
     data class BleScanResult(val result: FlipperBleScanResult) : FlipperMessage()
     data class IrScanResult(val result: FlipperIrScanResult) : FlipperMessage()
     data class NfcScanResult(val result: FlipperNfcScanResult) : FlipperMessage()
