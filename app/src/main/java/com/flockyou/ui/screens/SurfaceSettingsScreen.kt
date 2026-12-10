@@ -4,15 +4,14 @@ import android.app.Application
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.Role
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -21,6 +20,12 @@ import com.flockyou.data.SurfaceSettings
 import com.flockyou.data.SurfaceSettingsRepository
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.surface.SurfaceSignals
+import com.flockyou.ui.components.SectionHeader
+import com.flockyou.ui.components.SettingsDivider
+import com.flockyou.ui.components.SettingsGroup
+import com.flockyou.ui.components.SettingsRow
+import com.flockyou.ui.components.SettingsSwitchRow
+import com.flockyou.ui.theme.FlockTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
@@ -96,184 +101,130 @@ fun SurfaceSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
-            item { SurfaceSectionTitle("WIDGET AND QUICK SETTINGS TILES") }
+            item { SectionHeader(title = "Widget and Quick Settings tiles") }
             item {
-                Text(
-                    text = "Add the widget from your launcher's widget list and the \"Scan\" and " +
+                SurfaceSectionNote(
+                    "Add the widget from your launcher's widget list and the \"Scan\" and " +
                         "\"Status\" tiles from the Quick Settings editor. They show whether " +
-                        "scanning is on and the highest threat level of the last hour.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                        "scanning is on and the highest threat level of the last hour."
                 )
             }
             item {
-                SurfaceToggleRow(
-                    icon = Icons.Default.VisibilityOff,
-                    title = "Discreet mode",
-                    subtitle = "Neutral label and icon, a plain level number, no device names " +
-                        "and no threat wording on the widget and tiles",
-                    checked = settings.discreetSurfaces,
-                    onCheckedChange = { on -> viewModel.update { it.copy(discreetSurfaces = on) } }
-                )
-            }
-            item {
-                SurfaceToggleRow(
-                    icon = Icons.Default.Lock,
-                    title = "Show details while app lock is on",
-                    subtitle = if (appLockEnabled) {
-                        "Off: the widget and alert notifications hide what was detected, and " +
-                            "alerts cannot be marked from a notification"
-                    } else {
-                        "Only matters with app lock enabled (Security settings)"
-                    },
-                    checked = settings.showDetailWhenAppLocked,
-                    onCheckedChange = { on -> viewModel.update { it.copy(showDetailWhenAppLocked = on) } }
-                )
-            }
-
-            item {
-                Spacer(modifier = Modifier.height(16.dp))
-                SurfaceSectionTitle("ALERTS ON A WATCH")
-            }
-            item {
-                Text(
-                    text = "A paired watch mirrors the phone's alert notifications. No watch app " +
-                        "and no Google Play services are involved. Which alerts are raised at " +
-                        "all is set under Notifications.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            item {
-                SurfaceToggleRow(
-                    icon = Icons.Default.Watch,
-                    title = "Send alerts to a paired watch",
-                    subtitle = "Off: alerts stay on the phone",
-                    checked = settings.bridgeToWearables,
-                    onCheckedChange = { on -> viewModel.update { it.copy(bridgeToWearables = on) } }
-                )
-            }
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { showLevelDialog = true },
-                    enabled = settings.bridgeToWearables
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.FilterList,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column {
-                            Text("Lowest level sent to the watch", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                text = if (settings.wearMinLevel == ThreatLevel.INFO) "All alerts"
-                                else "${settings.wearMinLevel.displayName} and above",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-            item {
-                SurfaceToggleRow(
-                    icon = Icons.Default.Vibration,
-                    title = "Vibration pattern per threat level",
-                    subtitle = "Alerts use notification channels that carry the pattern, so a " +
-                        "watch can tell the levels apart. The phone then vibrates through the " +
-                        "channel instead of the app. Needs Vibrate on under Notifications",
-                    checked = settings.levelVibrationChannels,
-                    onCheckedChange = { on -> viewModel.update { it.copy(levelVibrationChannels = on) } }
-                )
-            }
-
-            item {
-                Spacer(modifier = Modifier.height(16.dp))
-                SurfaceSectionTitle("ALERT NOTIFICATIONS (PHONE AND WATCH)")
-            }
-            item {
-                SurfaceToggleRow(
-                    icon = Icons.Default.VisibilityOff,
-                    title = "Discreet alert text",
-                    subtitle = "Alerts read \"New alert\" with a neutral icon; open the app to " +
-                        "see what was detected",
-                    checked = settings.discreetAlerts,
-                    onCheckedChange = { on -> viewModel.update { it.copy(discreetAlerts = on) } }
-                )
-            }
-            item {
-                SurfaceToggleRow(
-                    icon = Icons.Default.TouchApp,
-                    title = "Action buttons",
-                    subtitle = "\"Mark reviewed\" and \"Mark false positive\" on each alert",
-                    checked = settings.alertActionsEnabled,
-                    onCheckedChange = { on -> viewModel.update { it.copy(alertActionsEnabled = on) } }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SurfaceSectionTitle(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.Bold
-    )
-}
-
-@Composable
-private fun SurfaceToggleRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.width(16.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = title, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                SettingsGroup {
+                    SettingsSwitchRow(
+                        icon = Icons.Default.VisibilityOff,
+                        title = "Discreet mode",
+                        subtitle = "Neutral label and icon, a plain level number, no device names " +
+                            "and no threat wording on the widget and tiles",
+                        checked = settings.discreetSurfaces,
+                        onCheckedChange = { on -> viewModel.update { it.copy(discreetSurfaces = on) } }
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        icon = Icons.Default.Lock,
+                        title = "Show details while app lock is on",
+                        subtitle = if (appLockEnabled) {
+                            "Off: the widget and alert notifications hide what was detected, and " +
+                                "alerts cannot be marked from a notification"
+                        } else {
+                            "Only matters with app lock enabled (Security settings)"
+                        },
+                        checked = settings.showDetailWhenAppLocked,
+                        onCheckedChange = { on -> viewModel.update { it.copy(showDetailWhenAppLocked = on) } }
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
+
+            item {
+                SectionHeader(
+                    title = "Alerts on a watch",
+                    modifier = Modifier.padding(top = FlockTheme.spacing.lg)
+                )
+            }
+            item {
+                SurfaceSectionNote(
+                    "A paired watch mirrors the phone's alert notifications. No watch app " +
+                        "and no Google Play services are involved. Which alerts are raised at " +
+                        "all is set under Notifications."
+                )
+            }
+            item {
+                SettingsGroup {
+                    SettingsSwitchRow(
+                        icon = Icons.Default.Watch,
+                        title = "Send alerts to a paired watch",
+                        subtitle = "Off: alerts stay on the phone",
+                        checked = settings.bridgeToWearables,
+                        onCheckedChange = { on -> viewModel.update { it.copy(bridgeToWearables = on) } }
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Default.FilterList,
+                        title = "Lowest level sent to the watch",
+                        subtitle = when {
+                            !settings.bridgeToWearables -> "Turn on \"Send alerts to a paired watch\" to change this"
+                            else -> wearMinLevelLabel(settings.wearMinLevel)
+                        },
+                        enabled = settings.bridgeToWearables,
+                        onClick = { showLevelDialog = true },
+                        showChevron = true
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        icon = Icons.Default.Vibration,
+                        title = "Vibration pattern per threat level",
+                        subtitle = "Alerts use notification channels that carry the pattern, so a " +
+                            "watch can tell the levels apart. The phone then vibrates through the " +
+                            "channel instead of the app. Needs Vibrate on under Notifications",
+                        checked = settings.levelVibrationChannels,
+                        onCheckedChange = { on -> viewModel.update { it.copy(levelVibrationChannels = on) } }
+                    )
+                }
+            }
+
+            item {
+                SectionHeader(
+                    title = "Alert notifications (phone and watch)",
+                    modifier = Modifier.padding(top = FlockTheme.spacing.lg)
+                )
+            }
+            item {
+                SettingsGroup {
+                    SettingsSwitchRow(
+                        icon = Icons.Default.VisibilityOff,
+                        title = "Discreet alert text",
+                        subtitle = "Alerts read \"New alert\" with a neutral icon; open the app to " +
+                            "see what was detected",
+                        checked = settings.discreetAlerts,
+                        onCheckedChange = { on -> viewModel.update { it.copy(discreetAlerts = on) } }
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        icon = Icons.Default.TouchApp,
+                        title = "Action buttons",
+                        subtitle = "\"Mark reviewed\" and \"Mark false positive\" on each alert",
+                        checked = settings.alertActionsEnabled,
+                        onCheckedChange = { on -> viewModel.update { it.copy(alertActionsEnabled = on) } }
+                    )
+                }
+            }
         }
     }
+}
+
+private fun wearMinLevelLabel(level: ThreatLevel): String =
+    if (level == ThreatLevel.INFO) "All alerts" else "${level.displayName} and above"
+
+@Composable
+private fun SurfaceSectionNote(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 @Composable
@@ -286,25 +237,34 @@ private fun WearMinLevelDialog(
         onDismissRequest = onDismiss,
         title = { Text("Lowest level sent to the watch") },
         text = {
-            Column {
+            Column(modifier = Modifier.selectableGroup()) {
                 // Least severe first; severity, not ordinal (the enum is most-severe-first)
                 ThreatLevel.entries.sortedBy { it.severity }.forEach { level ->
+                    // The row is the one radio control: 48dp high, announced with its label
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .selectable(selected = level == current, onClick = { onSelect(level) })
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .heightIn(min = FlockTheme.sizes.touchTarget)
+                            .selectable(
+                                selected = level == current,
+                                role = Role.RadioButton,
+                                onClick = { onSelect(level) }
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
                     ) {
-                        RadioButton(selected = level == current, onClick = { onSelect(level) })
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (level == ThreatLevel.INFO) "All alerts" else "${level.displayName} and above")
+                        RadioButton(selected = level == current, onClick = null)
+                        Text(
+                            text = wearMinLevelLabel(level),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
 }

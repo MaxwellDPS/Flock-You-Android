@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Place
@@ -20,9 +19,9 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import com.flockyou.baseline.BaselineAssessment
 import com.flockyou.baseline.BaselineStatus
+import com.flockyou.ui.theme.FlockTheme
 
 /**
  * Where the detection shown in the detail sheet stands at a saved place, or null.
@@ -66,22 +65,22 @@ fun PlaceBaselineMarker(assessment: BaselineAssessment, modifier: Modifier = Mod
     val isNew = assessment.status == BaselineStatus.NEW_AT_PLACE
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(8.dp),
+        shape = FlockTheme.shapes.sm,
         color = if (isNew) MaterialTheme.colorScheme.tertiaryContainer
         else MaterialTheme.colorScheme.surfaceVariant,
         contentColor = if (isNew) MaterialTheme.colorScheme.onTertiaryContainer
         else MaterialTheme.colorScheme.onSurfaceVariant
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = FlockTheme.spacing.sm, vertical = FlockTheme.spacing.xxs),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = if (isNew) Icons.Default.NewReleases else Icons.Default.Place,
                 contentDescription = null,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(FlockTheme.sizes.iconXs)
             )
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(FlockTheme.spacing.xs))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
@@ -99,22 +98,22 @@ fun PlaceBaselineLine(assessment: BaselineAssessment, modifier: Modifier = Modif
     val isNew = assessment.status == BaselineStatus.NEW_AT_PLACE
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = FlockTheme.shapes.md,
         color = if (isNew) MaterialTheme.colorScheme.tertiaryContainer
         else MaterialTheme.colorScheme.surfaceVariant,
         contentColor = if (isNew) MaterialTheme.colorScheme.onTertiaryContainer
         else MaterialTheme.colorScheme.onSurfaceVariant
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(FlockTheme.spacing.md),
             verticalAlignment = Alignment.Top
         ) {
             Icon(
                 imageVector = if (isNew) Icons.Default.NewReleases else Icons.Default.Place,
                 contentDescription = null,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(FlockTheme.sizes.iconSm)
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
             Column {
                 Text(
                     text = label,

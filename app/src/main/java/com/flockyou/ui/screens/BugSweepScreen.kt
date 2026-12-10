@@ -3,11 +3,10 @@ package com.flockyou.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Explore
@@ -40,14 +39,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.flockyou.ui.theme.FlockTheme
 
 /**
  * Manual Bug Sweep: tools for physically sweeping a room, car or bag.
@@ -154,17 +156,32 @@ internal fun WhileResumed(key: Any?, onStart: () -> Unit, onStop: () -> Unit) {
 internal fun SweepInfoCard(title: String, points: List<String>) {
     Card(
         modifier = Modifier.fillMaxWidth(),
+        shape = FlockTheme.shapes.md,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row {
+        Column(
+            modifier = Modifier.padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+            ) {
                 Icon(
                     Icons.Filled.Info,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(FlockTheme.sizes.iconMd)
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() }
+                )
             }
             points.forEach { point ->
                 Text(
@@ -189,7 +206,7 @@ internal fun SaveFindingDialog(
         onDismissRequest = onDismiss,
         title = { Text("Save finding") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                 Text(summary, style = MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(
                     value = note,

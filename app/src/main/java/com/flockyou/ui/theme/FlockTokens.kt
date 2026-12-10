@@ -70,7 +70,16 @@ data class FlockColors(
     val network5G: Color,
     val network4G: Color,
     val network3G: Color,
-    val network2G: Color
+    val network2G: Color,
+    /**
+     * Map overlay categories (not severities). Drawn on the map tiles, which look the same in both themes,
+     * so dark and light share the values. Every marker is outlined with [mapMarkerOutline].
+     */
+    val mapKnownAlpr: Color,
+    val mapKnownCamera: Color,
+    val mapRemoteIdDrone: Color,
+    val mapRemoteIdOperator: Color,
+    val mapMarkerOutline: Color
 ) {
     fun threat(level: ThreatLevel): ThreatColorSet = when (level) {
         ThreatLevel.CRITICAL -> threatCritical
@@ -129,7 +138,12 @@ internal val DarkFlockColors: FlockColors = DesignTokens.DarkColors.run {
         network5G = Color(networkGen5),
         network4G = Color(networkGen4),
         network3G = Color(networkGen3),
-        network2G = Color(networkGen2)
+        network2G = Color(networkGen2),
+        mapKnownAlpr = Color(mapKnownAlpr),
+        mapKnownCamera = Color(mapKnownCamera),
+        mapRemoteIdDrone = Color(mapRemoteIdDrone),
+        mapRemoteIdOperator = Color(mapRemoteIdOperator),
+        mapMarkerOutline = Color(mapMarkerOutline)
     )
 }
 
@@ -162,7 +176,12 @@ internal val LightFlockColors: FlockColors = DesignTokens.LightColors.run {
         network5G = Color(networkGen5),
         network4G = Color(networkGen4),
         network3G = Color(networkGen3),
-        network2G = Color(networkGen2)
+        network2G = Color(networkGen2),
+        mapKnownAlpr = Color(mapKnownAlpr),
+        mapKnownCamera = Color(mapKnownCamera),
+        mapRemoteIdDrone = Color(mapRemoteIdDrone),
+        mapRemoteIdOperator = Color(mapRemoteIdOperator),
+        mapMarkerOutline = Color(mapMarkerOutline)
     )
 }
 

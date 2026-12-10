@@ -5,13 +5,13 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -20,12 +20,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.ThreatLevel
@@ -33,9 +32,16 @@ import com.flockyou.export.LocationPrecision
 import com.flockyou.export.evidence.EvidenceBundle
 import com.flockyou.export.evidence.EvidenceContainer
 import com.flockyou.export.sweep.RouteSweepGenerator
-import com.flockyou.ui.components.toColor
+import com.flockyou.ui.components.EmptyStateView
+import com.flockyou.ui.components.LoadingState
+import com.flockyou.ui.components.SectionHeader
+import com.flockyou.ui.components.SettingsGroup
+import com.flockyou.ui.components.SettingsSwitchRow
+import com.flockyou.ui.components.ThreatBadge
+import com.flockyou.ui.theme.FlockTheme
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.launch
 
 /**
  * Create an encrypted evidence bundle from selected detections, or open one and verify it.
@@ -55,6 +61,8 @@ fun EvidenceBundleScreen(
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     var tab by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val showMessage: (String) -> Unit = { text -> scope.launch { snackbarHostState.showSnackbar(text) } }
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { snackbarHostState.showSnackbar(it) }
@@ -88,14 +96,14 @@ fun EvidenceBundleScreen(
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Open and verify") })
             }
             if (uiState.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (tab == 0) CreateTab(uiState, viewModel) else OpenTab(uiState, viewModel)
+            if (tab == 0) CreateTab(uiState, viewModel) else OpenTab(uiState, viewModel, showMessage)
         }
     }
 }
 
 /** One list item whose children are stacked with consistent spacing. */
 private fun LazyListScope.section(content: @Composable ColumnScope.() -> Unit) {
-    item { Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = content) }
+    item { Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm), content = content) }
 }
 
 @Composable
@@ -116,7 +124,7 @@ private fun PassphraseField(value: String, onValueChange: (String) -> Unit, labe
 private fun ChipRow(content: @Composable RowScope.() -> Unit) {
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
         content = content
     )
 }
@@ -149,8 +157,8 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(FlockTheme.spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
         modifier = Modifier.fillMaxSize()
     ) {
         section {
@@ -163,16 +171,14 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
         }
         if (uiState.ephemeralMode) {
             section {
-                Text(
-                    "Ephemeral mode is on: only detections held in memory since scanning started can be included.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                WarningText(
+                    "Ephemeral mode is on: only detections held in memory since scanning started can be included."
                 )
             }
         }
 
         section {
-            Text("Which detections", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            SectionHeader(title = "Which detections")
             ChipRow {
                 EvidenceRange.values().forEach { range ->
                     FilterChip(selected = uiState.range == range, onClick = { viewModel.setRange(range) }, label = { Text(range.label) })
@@ -189,11 +195,17 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
                     FilterChip(selected = uiState.minThreat == level, onClick = { viewModel.setMinThreat(level) }, label = { Text(label) })
                 }
             }
-            SwitchRow("Only detections I confirmed as threats", uiState.confirmedOnly, viewModel::setConfirmedOnly)
+            SettingsGroup {
+                SettingsSwitchRow(
+                    title = "Only detections I confirmed as threats",
+                    checked = uiState.confirmedOnly,
+                    onCheckedChange = viewModel::setConfirmedOnly
+                )
+            }
         }
 
         section {
-            Text("Privacy", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            SectionHeader(title = "Privacy")
             ChipRow {
                 LocationPrecision.values().forEach { precision ->
                     FilterChip(
@@ -211,7 +223,13 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            SwitchRow("Include my notes on detections", uiState.includeNotes, viewModel::setIncludeNotes)
+            SettingsGroup {
+                SettingsSwitchRow(
+                    title = "Include my notes on detections",
+                    checked = uiState.includeNotes,
+                    onCheckedChange = viewModel::setIncludeNotes
+                )
+            }
             OutlinedTextField(
                 value = caseNote,
                 onValueChange = { caseNote = it.take(500) },
@@ -221,7 +239,7 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
         }
 
         section {
-            Text("Passphrase", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            SectionHeader(title = "Passphrase")
             Text(
                 "The recipient needs this passphrase to open the file. Give it to them separately from the file " +
                     "(in person or by phone). It cannot be recovered if lost.",
@@ -231,14 +249,16 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
             PassphraseField(passphrase, { passphrase = it }, "Passphrase")
             PassphraseField(confirmation, { confirmation = it }, "Repeat passphrase")
             if (passphraseProblem != null && (passphrase.isNotEmpty() || confirmation.isNotEmpty())) {
-                Text(passphraseProblem, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                WarningText(passphraseProblem)
             }
         }
 
         section {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Stacked full-width buttons: side by side they do not fit at large font sizes.
+            Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                 Button(
                     enabled = canCreate,
+                    modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         takePassphrase()
                         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -254,20 +274,35 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
                         }
                     }
                 ) {
-                    Icon(Icons.Default.Lock, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
+                    Spacer(Modifier.width(FlockTheme.spacing.sm))
                     Text("Save encrypted file")
                 }
                 OutlinedButton(
                     enabled = canCreate,
+                    modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         takePassphrase()
                         viewModel.finishCreate(null)
                     }
                 ) {
-                    Icon(Icons.Default.Share, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Share")
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
+                    Spacer(Modifier.width(FlockTheme.spacing.sm))
+                    Text("Share encrypted file")
+                }
+                // Say why the buttons are disabled instead of leaving them greyed out without a reason.
+                val blocker = when {
+                    uiState.busy || canCreate -> null
+                    uiState.selectedCount == 0 -> "Select at least one detection in the list below."
+                    passphraseProblem != null -> "Enter and repeat a passphrase above to continue."
+                    else -> null
+                }
+                if (blocker != null) {
+                    Text(
+                        blocker,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -277,21 +312,20 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
                 Text(
                     "${uiState.selectedCount} of ${uiState.candidates.size} selected",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(onClick = { viewModel.selectAll(true) }) { Text("All") }
-                TextButton(onClick = { viewModel.selectAll(false) }) { Text("None") }
+                TextButton(onClick = { viewModel.selectAll(true) }) { Text("Select all") }
+                TextButton(onClick = { viewModel.selectAll(false) }) { Text("Select none") }
             }
         }
         if (uiState.loading) {
-            item { CircularProgressIndicator() }
+            item { LoadingState(message = "Loading detections...") }
         } else if (uiState.candidates.isEmpty()) {
-            section {
-                Text(
-                    "No detections match these filters.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            item {
+                EmptyStateView(
+                    icon = Icons.Default.SearchOff,
+                    title = "No detections match these filters",
+                    message = "Widen the time range or lower the minimum threat level above."
                 )
             }
         }
@@ -302,26 +336,24 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-@Composable
 private fun SelectableDetectionRow(detection: Detection, selected: Boolean, onToggle: () -> Unit) {
     val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle),
-        verticalAlignment = Alignment.CenterVertically
+        // One control: the whole row is the checkbox, so there is a single focus target.
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = FlockTheme.sizes.rowMinHeight)
+            .toggleable(value = selected, role = Role.Checkbox, onValueChange = { onToggle() })
+            .padding(vertical = FlockTheme.spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
     ) {
-        Checkbox(checked = selected, onCheckedChange = { onToggle() })
+        Checkbox(checked = selected, onCheckedChange = null)
         Column(Modifier.weight(1f)) {
             Text(
                 RouteSweepGenerator.labelOf(detection),
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
@@ -329,16 +361,16 @@ private fun SelectableDetectionRow(detection: Detection, selected: Boolean, onTo
                     if (detection.confirmedThreat) " · confirmed" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Text(detection.threatLevel.displayName, style = MaterialTheme.typography.labelMedium, color = detection.threatLevel.toColor())
+        ThreatBadge(threatLevel = detection.threatLevel, compact = true)
     }
 }
 
 @Composable
-private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel) {
+private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel, onMessage: (String) -> Unit) {
     var passphrase by remember { mutableStateOf("") }
 
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -350,8 +382,8 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(FlockTheme.spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
         modifier = Modifier.fillMaxSize()
     ) {
         section {
@@ -370,11 +402,12 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
                         pickFile.launch(arrayOf("*/*"))
                     } catch (e: ActivityNotFoundException) {
                         // Nothing to fall back to: without a document picker no file can be chosen.
+                        onMessage("This device has no file picker, so a bundle cannot be chosen.")
                     }
                 }
             ) {
-                Icon(Icons.Default.FolderOpen, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
+                Spacer(Modifier.width(FlockTheme.spacing.sm))
                 Text(if (uiState.importFileSha256 == null) "Choose a bundle file" else "Choose another file")
             }
         }
@@ -382,12 +415,23 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
         val sha = uiState.importFileSha256
         if (sha != null) {
             section {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Encrypted file", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = FlockTheme.shapes.md,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(FlockTheme.spacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
+                    ) {
+                        Text("Encrypted file", style = MaterialTheme.typography.titleMedium)
                         Text("${uiState.importFileSize} bytes", style = MaterialTheme.typography.bodyMedium)
-                        Text("SHA-256 of the file", style = MaterialTheme.typography.labelMedium)
-                        Text(sha, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                        Text(
+                            "SHA-256 of the file (compare it with the sender's to confirm you received the same file)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(sha, style = FlockTheme.typography.dataSmall)
                     }
                 }
             }
@@ -410,19 +454,30 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
         if (opened != null) {
             item { OpenedCard(opened) }
             section {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Files in the bundle", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = FlockTheme.shapes.md,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(FlockTheme.spacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+                    ) {
+                        Text("Files in the bundle", style = MaterialTheme.typography.titleMedium)
                         opened.checks.forEach { check ->
                             val ok = check.status == EvidenceBundle.MemberStatus.OK
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+                            ) {
+                                // Decorative: the word at the end of the row carries the result.
                                 Icon(
                                     if (ok) Icons.Default.CheckCircle else Icons.Default.Error,
                                     contentDescription = null,
-                                    tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                    tint = if (ok) FlockTheme.colors.statusActive else MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(FlockTheme.sizes.iconSm)
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                Text(check.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                Text(check.name, style = FlockTheme.typography.dataSmall, modifier = Modifier.weight(1f))
                                 Text(
                                     when (check.status) {
                                         EvidenceBundle.MemberStatus.OK -> "matches"
@@ -444,7 +499,7 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                     OutlinedButton(onClick = {
                         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                             addCategory(Intent.CATEGORY_OPENABLE)
@@ -455,6 +510,7 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
                             saveZip.launch(intent)
                         } catch (e: ActivityNotFoundException) {
                             // No document picker: the decrypted content stays in the app.
+                            onMessage("This device has no file picker, so the archive cannot be saved.")
                         }
                     }) { Text("Save decrypted ZIP") }
                     TextButton(onClick = viewModel::closeImport) { Text("Close") }
@@ -468,17 +524,34 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
 private fun OpenedCard(opened: OpenedEvidence) {
     val good = opened.intact
     Card(
-        Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth(),
+        shape = FlockTheme.shapes.lg,
         colors = CardDefaults.cardColors(
-            containerColor = if (good) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer
+            containerColor = if (good) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
+            contentColor = if (good) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
         )
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                if (good) "Decrypted and verified" else "Decrypted, but the content does not match its manifest",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
+        Column(
+            modifier = Modifier.padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+            ) {
+                // Glyph + words: the result is not carried by the card colour alone.
+                Icon(
+                    imageVector = if (good) Icons.Default.CheckCircle else Icons.Default.Error,
+                    contentDescription = null,
+                    modifier = Modifier.size(FlockTheme.sizes.iconMd)
+                )
+                Text(
+                    if (good) "Decrypted and verified" else "Decrypted, but the content does not match its manifest",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+            }
             Text(
                 if (good) {
                     "The file is exactly what was encrypted with this passphrase, and every file inside matches its recorded hash."

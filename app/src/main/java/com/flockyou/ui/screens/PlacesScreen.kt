@@ -1,6 +1,5 @@
 package com.flockyou.ui.screens
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,12 +27,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -47,12 +45,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.flockyou.baseline.BaselineAlertMode
 import com.flockyou.baseline.DwellCandidate
 import com.flockyou.baseline.PlaceBaselinePolicy
 import com.flockyou.baseline.PlaceLearning
+import com.flockyou.data.PlaceBaselineRepository
+import com.flockyou.ui.components.EmptyStateView
+import com.flockyou.ui.components.SettingsGroup
+import com.flockyou.ui.components.SettingsSwitchRow
+import com.flockyou.ui.theme.FlockTheme
 
 /**
  * Places ("place profiles"): saved places, what was learned as normal at each, and how
@@ -102,8 +104,8 @@ fun PlacesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
         ) {
             item(key = "intro") {
                 Text(
@@ -121,18 +123,25 @@ fun PlacesScreen(
             if (autoPurge) {
                 item(key = "auto_purge_warning") {
                     Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = FlockTheme.shapes.md,
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer
                         )
                     ) {
-                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.padding(FlockTheme.spacing.md),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Icon(
                                 Icons.Default.Warning,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onErrorContainer
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(FlockTheme.sizes.iconMd)
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(FlockTheme.spacing.sm))
                             Text(
+                                modifier = Modifier.weight(1f),
                                 text = "\"Auto-purge on screen lock\" is on (Privacy settings). Places and what " +
                                     "was learned are erased together with the detections every time the screen locks.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -151,27 +160,43 @@ fun PlacesScreen(
             }
 
             item(key = "add_place") {
-                Button(
-                    onClick = {
-                        showAddDialog = true
-                        viewModel.resolveCurrentLocation()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = snapshot.places.size < com.flockyou.data.PlaceBaselineRepository.MAX_PLACES
-                ) {
-                    Icon(Icons.Default.AddLocationAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Add a place at the current location")
+                val atLimit = snapshot.places.size >= PlaceBaselineRepository.MAX_PLACES
+                Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)) {
+                    Button(
+                        onClick = {
+                            showAddDialog = true
+                            viewModel.resolveCurrentLocation()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !atLimit
+                    ) {
+                        Icon(
+                            Icons.Default.AddLocationAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                        )
+                        Spacer(Modifier.width(FlockTheme.spacing.sm))
+                        Text("Add a place at the current location")
+                    }
+                    // The button is disabled at the limit; say why instead of leaving it greyed out
+                    if (atLimit) {
+                        Text(
+                            text = "You have saved the maximum of ${PlaceBaselineRepository.MAX_PLACES} places. " +
+                                "Delete one to add another.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
             if (snapshot.places.isEmpty()) {
                 item(key = "empty") {
-                    Text(
-                        text = "No places yet.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp)
+                    EmptyStateView(
+                        icon = Icons.Default.Place,
+                        title = "No places yet",
+                        message = "Add one while you are at home, at work or anywhere else you spend time. " +
+                            "It needs a location fix, so do it where the phone knows where it is."
                     )
                 }
             }
@@ -191,48 +216,42 @@ fun PlacesScreen(
             }
 
             item(key = "suggest_toggle") {
-                Card {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Suggest places", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = "Offer to save a spot after you stayed there for at least " +
-                                    "${PlaceLearning.SUGGEST_MIN_DWELL_MINUTES / 60} hours on " +
-                                    "${PlaceLearning.SUGGEST_MIN_DAYS} different days. For this the app keeps an " +
-                                    "encrypted, on-device record of up to ${PlaceLearning.MAX_DWELL_CANDIDATES} " +
-                                    "spots where you stay. Switching it off deletes that record.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Switch(
-                            checked = snapshot.settings.suggestPlaces,
-                            onCheckedChange = viewModel::setSuggestPlaces
-                        )
-                    }
+                SettingsGroup {
+                    SettingsSwitchRow(
+                        title = "Suggest places",
+                        subtitle = "Offer to save a spot after you stayed there for at least " +
+                            "${PlaceLearning.SUGGEST_MIN_DWELL_MINUTES / 60} hours on " +
+                            "${PlaceLearning.SUGGEST_MIN_DAYS} different days. For this the app keeps an " +
+                            "encrypted, on-device record of up to ${PlaceLearning.MAX_DWELL_CANDIDATES} " +
+                            "spots where you stay. Switching it off deletes that record.",
+                        checked = snapshot.settings.suggestPlaces,
+                        onCheckedChange = viewModel::setSuggestPlaces
+                    )
                 }
             }
 
             items(suggestions, key = { "suggestion_${it.id}" }) { candidate ->
                 Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = FlockTheme.shapes.md,
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
+                    Column(modifier = Modifier.padding(FlockTheme.spacing.md)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Place, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                Icons.Default.Place,
+                                contentDescription = null,
+                                modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                            )
+                            Spacer(Modifier.width(FlockTheme.spacing.sm))
                             Text(
                                 text = "You spend a lot of time at one spot",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                         Text(
@@ -240,7 +259,7 @@ fun PlacesScreen(
                                 "Save it as a place?",
                             style = MaterialTheme.typography.bodySmall
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                             TextButton(onClick = { suggestionToSave = candidate }) { Text("Save as place") }
                             TextButton(onClick = { viewModel.dismissSuggestion(candidate) }) { Text("Not now") }
                         }
@@ -248,7 +267,7 @@ fun PlacesScreen(
                 }
             }
 
-            item(key = "bottom_spacer") { Spacer(Modifier.height(24.dp)) }
+            item(key = "bottom_spacer") { Spacer(Modifier.height(FlockTheme.spacing.xl)) }
         }
     }
 
@@ -288,8 +307,12 @@ private fun AlertBehaviourCard(
     selected: BaselineAlertMode,
     onSelect: (BaselineAlertMode) -> Unit
 ) {
-    Card {
-        Column(modifier = Modifier.padding(12.dp)) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = FlockTheme.shapes.md,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(modifier = Modifier.padding(FlockTheme.spacing.md)) {
             Text(
                 text = "Alerts for the normal environment",
                 style = MaterialTheme.typography.titleSmall,
@@ -300,7 +323,7 @@ private fun AlertBehaviourCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(FlockTheme.spacing.xs))
             BaselineAlertMode.entries.forEach { mode ->
                 Row(
                     modifier = Modifier
@@ -310,12 +333,13 @@ private fun AlertBehaviourCard(
                             role = Role.RadioButton,
                             onClick = { onSelect(mode) }
                         )
-                        .padding(vertical = 4.dp),
+                        .heightIn(min = FlockTheme.sizes.touchTarget)
+                        .padding(vertical = FlockTheme.spacing.xs),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     RadioButton(selected = mode == selected, onClick = null)
-                    Spacer(Modifier.width(8.dp))
-                    Column {
+                    Spacer(Modifier.width(FlockTheme.spacing.sm))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(mode.displayName, style = MaterialTheme.typography.bodyMedium)
                         Text(
                             mode.description,

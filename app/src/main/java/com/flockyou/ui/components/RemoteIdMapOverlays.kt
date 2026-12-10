@@ -1,8 +1,9 @@
 package com.flockyou.ui.components
 
-import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.drawable.GradientDrawable
+import androidx.core.content.ContextCompat
+import com.flockyou.R
 import com.flockyou.data.model.Detection
 import com.flockyou.detection.remoteid.RemoteIdSnapshot
 import org.osmdroid.util.GeoPoint
@@ -22,8 +23,12 @@ object RemoteIdMapOverlays {
     class OperatorMarker(map: MapView) : Marker(map)
     class DroneOperatorLine : Polyline()
 
-    private val DRONE_COLOR = Color.parseColor("#6A1B9A")
-    private val OPERATOR_COLOR = Color.parseColor("#00838F")
+    // Sizes are screen pixels at density 1 and are scaled by the display density below, so the
+    // markers are the same physical size on every screen (they were raw pixels before).
+    private const val DRONE_DOT_DP = 14f
+    private const val OPERATOR_DOT_DP = 12f
+    private const val RING_DP = 3f
+    private const val LINE_DP = 2f
 
     /**
      * Replace the Remote ID overlays of [map] with those of [detections].
@@ -49,13 +54,20 @@ object RemoteIdMapOverlays {
         val operator =
             if (snapshot.hasOperatorPosition) GeoPoint(snapshot.operatorLatitude!!, snapshot.operatorLongitude!!) else null
         val label = snapshot.uasId ?: "no ID received"
+        // Category colours from the design tokens (map.remoteId*), read as colour resources because
+        // osmdroid overlays are drawn outside Compose
+        val context = map.context
+        val density = context.resources.displayMetrics.density
+        val droneColor = ContextCompat.getColor(context, R.color.map_remote_id_drone)
+        val operatorColor = ContextCompat.getColor(context, R.color.map_remote_id_operator)
+        val fillColor = ContextCompat.getColor(context, R.color.map_marker_outline)
 
         if (drone != null && operator != null) {
             map.overlays.add(DroneOperatorLine().apply {
                 setPoints(listOf(operator, drone))
-                outlinePaint.color = DRONE_COLOR
-                outlinePaint.strokeWidth = 4f
-                outlinePaint.pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)
+                outlinePaint.color = droneColor
+                outlinePaint.strokeWidth = LINE_DP * density
+                outlinePaint.pathEffect = DashPathEffect(floatArrayOf(6f * density, 4f * density), 0f)
                 infoWindow = null
             })
         }
@@ -69,7 +81,7 @@ object RemoteIdMapOverlays {
                     snapshot.speedMps?.let { append("\nSpeed ${"%.1f".format(java.util.Locale.US, it)} m/s") }
                 }
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                icon = dot(DRONE_COLOR, 36)
+                icon = dot(droneColor, fillColor, DRONE_DOT_DP, density)
             })
         }
         if (operator != null) {
@@ -78,17 +90,19 @@ object RemoteIdMapOverlays {
                 title = "Drone operator (Remote ID)"
                 snippet = label + (snapshot.operatorLocationTypeEnum?.let { "\n${it.displayName}" } ?: "")
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                icon = dot(OPERATOR_COLOR, 30)
+                icon = dot(operatorColor, fillColor, OPERATOR_DOT_DP, density)
             })
         }
         return listOfNotNull(drone, operator)
     }
 
     /** Ring-shaped dot, visually distinct from the filled threat-level detection markers. */
-    private fun dot(color: Int, sizePx: Int): GradientDrawable = GradientDrawable().apply {
-        shape = GradientDrawable.OVAL
-        setColor(Color.WHITE)
-        setStroke(8, color)
-        setSize(sizePx, sizePx)
-    }
+    private fun dot(color: Int, fill: Int, sizeDp: Float, density: Float): GradientDrawable =
+        GradientDrawable().apply {
+            val sizePx = (sizeDp * density).toInt()
+            shape = GradientDrawable.OVAL
+            setColor(fill)
+            setStroke((RING_DP * density).toInt(), color)
+            setSize(sizePx, sizePx)
+        }
 }

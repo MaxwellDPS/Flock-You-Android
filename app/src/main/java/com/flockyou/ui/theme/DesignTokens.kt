@@ -80,6 +80,11 @@ object DesignTokens {
         const val networkGen4: Long = 0xFF4CAF50
         const val networkGen3: Long = 0xFFFFC107
         const val networkGen2: Long = 0xFFF8635A
+        const val mapKnownAlpr: Long = 0xFF5E35B1
+        const val mapKnownCamera: Long = 0xFF546E7A
+        const val mapRemoteIdDrone: Long = 0xFF6A1B9A
+        const val mapRemoteIdOperator: Long = 0xFF00838F
+        const val mapMarkerOutline: Long = 0xFFFFFFFF
     }
 
     object LightColors {
@@ -153,6 +158,11 @@ object DesignTokens {
         const val networkGen4: Long = 0xFF27702B
         const val networkGen3: Long = 0xFF805C00
         const val networkGen2: Long = 0xFFBF2626
+        const val mapKnownAlpr: Long = 0xFF5E35B1
+        const val mapKnownCamera: Long = 0xFF546E7A
+        const val mapRemoteIdDrone: Long = 0xFF6A1B9A
+        const val mapRemoteIdOperator: Long = 0xFF00838F
+        const val mapMarkerOutline: Long = 0xFFFFFFFF
     }
 
     object Spacing {

@@ -29,7 +29,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -44,12 +43,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.flockyou.data.cameras.KnownCameraDatasetInfo
 import com.flockyou.data.cameras.KnownCameraFileStore
 import com.flockyou.data.cameras.KnownCameraSettings
+import com.flockyou.ui.components.ConfirmDialog
 import com.flockyou.ui.components.SectionHeader
+import com.flockyou.ui.components.SettingsGroup
+import com.flockyou.ui.components.SettingsSwitchRow
+import com.flockyou.ui.theme.FlockTheme
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
@@ -100,8 +105,8 @@ fun KnownCamerasSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
             item { AboutCard() }
 
@@ -119,15 +124,26 @@ fun KnownCamerasSettingsScreen(
             }
             importState.message?.let { message ->
                 item {
+                    // Import result: announced when it appears, since it follows a system file picker
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        shape = FlockTheme.shapes.md,
                         colors = CardDefaults.cardColors(
                             containerColor = if (importState.isError) MaterialTheme.colorScheme.errorContainer
-                            else MaterialTheme.colorScheme.secondaryContainer
+                            else MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = if (importState.isError) MaterialTheme.colorScheme.onErrorContainer
+                            else MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     ) {
                         Row(
-                            modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+                            modifier = Modifier.padding(
+                                start = FlockTheme.spacing.lg,
+                                top = FlockTheme.spacing.xs,
+                                bottom = FlockTheme.spacing.xs,
+                                end = FlockTheme.spacing.xs
+                            ),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -135,7 +151,7 @@ fun KnownCamerasSettingsScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f)
                             )
-                            TextButton(onClick = { viewModel.dismissMessage() }) { Text("OK") }
+                            TextButton(onClick = { viewModel.dismissMessage() }) { Text("Dismiss") }
                         }
                     }
                 }
@@ -218,17 +234,17 @@ fun KnownCamerasSettingsScreen(
     }
 
     if (showClearDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            title = { Text("Remove camera dataset?") },
-            text = { Text("All imported camera locations are deleted from this device. Detections are not affected.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showClearDialog = false
-                    viewModel.clear()
-                }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+        ConfirmDialog(
+            title = "Remove camera dataset?",
+            message = "All imported camera locations are deleted from this device. Detections are not affected.",
+            confirmLabel = "Remove",
+            onConfirm = {
+                showClearDialog = false
+                viewModel.clear()
             },
-            dismissButton = { TextButton(onClick = { showClearDialog = false }) { Text("Cancel") } }
+            onDismiss = { showClearDialog = false },
+            destructive = true,
+            icon = Icons.Filled.Delete
         )
     }
 }
@@ -237,9 +253,13 @@ fun KnownCamerasSettingsScreen(
 private fun AboutCard() {
     Card(
         modifier = Modifier.fillMaxWidth(),
+        shape = FlockTheme.shapes.md,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            modifier = Modifier.padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
             Text(
                 text = "Community maps of fixed cameras",
                 style = MaterialTheme.typography.titleSmall,
@@ -276,10 +296,18 @@ private fun DatasetCard(
     onImport: () -> Unit,
     onClear: () -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
+        Column(
+            modifier = Modifier.padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
+        ) {
             if (info == null) {
-                Text("No camera dataset imported", style = MaterialTheme.typography.bodyMedium)
+                Text("No camera dataset imported", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "Map layer, proximity alerts and confirmation do nothing until a file is imported.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             } else {
                 val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
                 Text(
@@ -301,27 +329,27 @@ private fun DatasetCard(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = onImport, enabled = !importing) {
                     if (importing) {
                         CircularProgressIndicator(
                             modifier = Modifier
-                                .height(18.dp)
-                                .width(18.dp),
-                            strokeWidth = 2.dp
+                                .height(FlockTheme.sizes.iconSm)
+                                .width(FlockTheme.sizes.iconSm),
+                            strokeWidth = FlockTheme.spacing.xxs
                         )
                     } else {
                         Icon(Icons.Filled.FileOpen, contentDescription = null)
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                     Text(if (importing) "Importing" else "Import file")
                 }
                 if (info != null) {
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                     OutlinedButton(onClick = onClear, enabled = !importing) {
                         Icon(Icons.Filled.Delete, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                         Text("Clear")
                     }
                 }
@@ -337,24 +365,13 @@ private fun ToggleCard(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
-        }
+    SettingsGroup {
+        SettingsSwitchRow(
+            title = title,
+            subtitle = subtitle,
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
     }
 }
 
@@ -362,12 +379,15 @@ private fun ToggleCard(
 private fun RadiusCard(radiusMeters: Int, onRadiusChange: (Int) -> Unit) {
     // Local while dragging; written to the store when the finger lifts
     var dragging by remember(radiusMeters) { mutableFloatStateOf(radiusMeters.toFloat()) }
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = FlockTheme.shapes.md,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(modifier = Modifier.padding(FlockTheme.spacing.lg)) {
             Text(
                 text = "Alert radius: ${dragging.roundToInt()} m",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Medium
+                style = MaterialTheme.typography.titleSmall
             )
             Text(
                 text = "When driving, cameras further ahead on your heading are announced early.",

@@ -27,4 +27,9 @@
     <color name="protocol_audio">#F48FB1</color>
     <color name="protocol_rf">#FF8A65</color>
     <color name="signal_unknown">#9E9E9E</color>
+    <color name="map_known_alpr">#5E35B1</color>
+    <color name="map_known_camera">#546E7A</color>
+    <color name="map_remote_id_drone">#6A1B9A</color>
+    <color name="map_remote_id_operator">#00838F</color>
+    <color name="map_marker_outline">#FFFFFF</color>
 </resources>

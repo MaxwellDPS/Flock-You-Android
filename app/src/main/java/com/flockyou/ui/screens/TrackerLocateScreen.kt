@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -63,10 +65,14 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -77,6 +83,8 @@ import com.flockyou.locate.LocateGuidance
 import com.flockyou.locate.LocateReading
 import com.flockyou.locate.ProximityTrend
 import com.flockyou.locate.TrackerSoundState
+import com.flockyou.ui.components.ErrorState
+import com.flockyou.ui.theme.FlockTheme
 import kotlin.math.roundToInt
 
 /**
@@ -138,8 +146,8 @@ fun TrackerLocateScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.md),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
         ) {
             TargetHeader(state)
 
@@ -170,11 +178,10 @@ fun TrackerLocateScreen(
                         }
                     }
                 )
-                LocateStatus.SCAN_FAILED -> MessageCard(
+                LocateStatus.SCAN_FAILED -> ErrorState(
                     title = "Scan failed",
-                    body = state.scanError ?: "The Bluetooth scan could not start.",
-                    actionLabel = "Try again",
-                    onAction = { viewModel.start() }
+                    message = state.scanError ?: "The Bluetooth scan could not start.",
+                    onRetry = { viewModel.start() }
                 )
                 else -> {
                     ProximityGauge(state.status, state.reading)
@@ -212,7 +219,7 @@ fun TrackerLocateScreen(
                 title = "When you find it",
                 items = LocateGuidance.WHEN_FOUND + LocateGuidance.deviceRecommendations(state.target?.deviceType)
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(FlockTheme.spacing.lg))
         }
     }
 }
@@ -224,7 +231,7 @@ private fun TargetHeader(state: TrackerLocateUiState) {
         Text(
             text = target.name ?: target.deviceType?.displayName ?: "Bluetooth tracker",
             style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
+            modifier = Modifier.semantics { heading() }
         )
         if (target.name != null && target.deviceType != null) {
             Text(
@@ -235,8 +242,7 @@ private fun TargetHeader(state: TrackerLocateUiState) {
         }
         Text(
             text = state.currentAddress ?: target.address,
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
+            style = FlockTheme.typography.dataSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (state.currentAddress != null && state.currentAddress != target.address) {
@@ -277,17 +283,22 @@ private fun ProximityGauge(status: LocateStatus, reading: LocateReading?) {
     }
     val percent = (fraction * 100).roundToInt()
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.lg) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(FlockTheme.spacing.lg),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // One description for the whole gauge (arc + headline + dBm); the arc alone is colour and
+            // length, so the percentage and the band word carry the meaning. 240dp / 22dp are the
+            // gauge's own geometry, not layout spacing.
             Box(
                 modifier = Modifier
                     .size(240.dp)
-                    .semantics { contentDescription = "Proximity $percent percent. $headline" },
+                    .clearAndSetSemantics {
+                        contentDescription = if (live) "Proximity $percent percent. $headline" else headline
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -318,20 +329,23 @@ private fun ProximityGauge(status: LocateStatus, reading: LocateReading?) {
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     if (status == LocateStatus.SEARCHING) {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
-                        Spacer(Modifier.height(8.dp))
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(FlockTheme.sizes.iconMd),
+                            strokeWidth = 3.dp // stroke, not spacing
+                        )
+                        Spacer(Modifier.height(FlockTheme.spacing.sm))
                     }
                     Text(
                         text = headline,
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        // Stay inside the ring when the font is scaled up
+                        modifier = Modifier.padding(horizontal = FlockTheme.spacing.xxl)
                     )
                     if (live && reading?.smoothedRssi != null) {
                         Text(
                             text = "${reading.smoothedRssi.roundToInt()} dBm",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = FontFamily.Monospace,
+                            style = FlockTheme.typography.dataMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -344,7 +358,7 @@ private fun ProximityGauge(status: LocateStatus, reading: LocateReading?) {
                         text = it.hint,
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 4.dp)
+                        modifier = Modifier.padding(top = FlockTheme.spacing.xs)
                     )
                 }
             }
@@ -361,7 +375,7 @@ private fun TrendRow(trend: ProximityTrend) {
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, contentDescription = null, tint = tint)
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(FlockTheme.spacing.sm))
         Text(text = trend.label, style = MaterialTheme.typography.titleMedium, color = tint)
     }
 }
@@ -382,10 +396,12 @@ private fun StatusAdvice(state: TrackerLocateUiState) {
                 if (state.candidates.isEmpty()) "" else " If it changed address it may be one of the trackers below."
         else -> return
     }
+    // Changes on its own when the signal is lost or found again, so it is announced
     Text(
         text = text,
         style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
     )
 }
 
@@ -398,22 +414,43 @@ private fun FeedbackToggles(
     onHaptic: (Boolean) -> Unit,
     onAudio: (Boolean) -> Unit
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Ticks:", style = MaterialTheme.typography.labelLarge)
-        if (hasVibrator) {
+    Column {
+        Text(
+            text = "Proximity ticks (faster as you get closer)",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (hasVibrator) {
+                FilterChip(
+                    selected = hapticEnabled,
+                    onClick = { onHaptic(!hapticEnabled) },
+                    label = { Text("Vibrate") },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Filled.Vibration,
+                            contentDescription = null,
+                            modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                        )
+                    }
+                )
+            }
             FilterChip(
-                selected = hapticEnabled,
-                onClick = { onHaptic(!hapticEnabled) },
-                label = { Text("Vibrate") },
-                leadingIcon = { Icon(Icons.Filled.Vibration, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                selected = audioEnabled,
+                onClick = { onAudio(!audioEnabled) },
+                label = { Text("Beep") },
+                leadingIcon = {
+                    Icon(
+                        Icons.Filled.VolumeUp,
+                        contentDescription = null,
+                        modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                    )
+                }
             )
         }
-        FilterChip(
-            selected = audioEnabled,
-            onClick = { onAudio(!audioEnabled) },
-            label = { Text("Beep") },
-            leadingIcon = { Icon(Icons.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp)) }
-        )
     }
 }
 
@@ -427,13 +464,28 @@ private fun PlaySoundCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        shape = FlockTheme.shapes.md,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        )
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            modifier = Modifier.padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.NotificationsActive, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Make it play a sound", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Icon(
+                    Icons.Filled.NotificationsActive,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.width(FlockTheme.spacing.sm))
+                Text(
+                    text = "Make it play a sound",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() }
+                )
             }
             when (soundState) {
                 TrackerSoundState.Idle -> {
@@ -445,17 +497,28 @@ private fun PlaySoundCard(
                     Button(onClick = onPlay) { Text("Play sound") }
                 }
                 TrackerSoundState.Connecting, TrackerSoundState.Starting -> {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(FlockTheme.sizes.iconSm),
+                            strokeWidth = 2.dp // stroke, not spacing
+                        )
+                        Spacer(Modifier.width(FlockTheme.spacing.sm))
                         Text(
-                            if (soundState == TrackerSoundState.Connecting) "Connecting to the tracker" else "Sending the command"
+                            text = if (soundState == TrackerSoundState.Connecting) "Connecting to the tracker" else "Sending the command",
+                            style = MaterialTheme.typography.bodyMedium
                         )
                     }
                     OutlinedButton(onClick = onStop) { Text("Cancel") }
                 }
                 is TrackerSoundState.Playing -> {
-                    Text("The tracker accepted the command and should be sounding now. Listen for it.")
+                    Text(
+                        text = "The tracker accepted the command and should be sounding now. Listen for it.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    )
                     Text(
                         "Via ${soundState.protocol.displayName}. The gauge pauses while connected.",
                         style = MaterialTheme.typography.bodySmall
@@ -463,15 +526,35 @@ private fun PlaySoundCard(
                     OutlinedButton(onClick = onStop) { Text("Stop") }
                 }
                 TrackerSoundState.Completed -> {
-                    Text("Sound finished.")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Sound finished.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                         Button(onClick = onPlay) { Text("Play again") }
                         TextButton(onClick = onDismiss) { Text("Dismiss") }
                     }
                 }
                 is TrackerSoundState.Failed -> {
-                    Text(soundState.message, color = MaterialTheme.colorScheme.error)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    ) {
+                        Icon(
+                            Icons.Filled.ErrorOutline,
+                            contentDescription = "Error",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                        )
+                        Text(
+                            text = soundState.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                         Button(onClick = onPlay) { Text("Try again") }
                         TextButton(onClick = onDismiss) { Text("Dismiss") }
                     }
@@ -483,9 +566,16 @@ private fun PlaySoundCard(
 
 @Composable
 private fun CandidatesCard(candidates: List<LocateCandidate>, onSelect: (String) -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Trackers heard nearby", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
+        Column(
+            modifier = Modifier.padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
+            Text(
+                text = "Trackers heard nearby",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() }
+            )
             Text(
                 "Strongest first. Tap one to locate it instead.",
                 style = MaterialTheme.typography.bodySmall,
@@ -495,14 +585,19 @@ private fun CandidatesCard(candidates: List<LocateCandidate>, onSelect: (String)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onSelect(candidate.address) }
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .heightIn(min = FlockTheme.sizes.touchTarget)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Locate this tracker instead"
+                        ) { onSelect(candidate.address) }
+                        .padding(vertical = FlockTheme.spacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = candidate.deviceName ?: candidate.label,
-                            style = MaterialTheme.typography.bodyLarge
+                            style = MaterialTheme.typography.titleSmall
                         )
                         Text(
                             text = buildString {
@@ -516,8 +611,7 @@ private fun CandidatesCard(candidates: List<LocateCandidate>, onSelect: (String)
                     }
                     Text(
                         text = "${candidate.rssi} dBm",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontFamily = FontFamily.Monospace
+                        style = FlockTheme.typography.dataMedium
                     )
                 }
             }
@@ -528,32 +622,54 @@ private fun CandidatesCard(candidates: List<LocateCandidate>, onSelect: (String)
 @Composable
 private fun GuidanceSection(title: String, items: List<String>, initiallyExpanded: Boolean = false) {
     var expanded by rememberSaveable(title) { mutableStateOf(initiallyExpanded) }
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+    // Not CollapsibleCard: that one keeps its own (non-saveable) state and needs an icon; this keeps
+    // the expanded state across rotation as before.
+    Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
+        Column {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded }
-                    .padding(vertical = 8.dp),
+                    .heightIn(min = FlockTheme.sizes.touchTarget)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = if (expanded) "Collapse" else "Expand"
+                    ) { expanded = !expanded }
+                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                    .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.md),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() }
                 )
                 Icon(
                     imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = if (expanded) "Collapse" else "Expand"
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             AnimatedVisibility(visible = expanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
+                    modifier = Modifier.padding(
+                        start = FlockTheme.spacing.lg,
+                        end = FlockTheme.spacing.lg,
+                        bottom = FlockTheme.spacing.lg
+                    )
+                ) {
                     items.forEach { item ->
-                        Row {
-                            Text("•", modifier = Modifier.width(16.dp))
-                            Text(item, style = MaterialTheme.typography.bodyMedium)
+                        Row(modifier = Modifier.semantics(mergeDescendants = true) {}) {
+                            Text(
+                                text = "•",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier
+                                    .width(FlockTheme.spacing.lg)
+                                    .clearAndSetSemantics {}
+                            )
+                            Text(item, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -571,11 +687,22 @@ private fun MessageCard(
     secondaryLabel: String? = null,
     onSecondary: () -> Unit = {}
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(body, style = MaterialTheme.typography.bodyMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
+        Column(
+            modifier = Modifier.padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() }
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                 if (actionLabel != null) Button(onClick = onAction) { Text(actionLabel) }
                 if (secondaryLabel != null) OutlinedButton(onClick = onSecondary) { Text(secondaryLabel) }
             }

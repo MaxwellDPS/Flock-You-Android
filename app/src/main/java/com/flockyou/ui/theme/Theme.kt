@@ -230,7 +230,12 @@ private fun createDarkFlockColors(): FlockColors = FlockColors(
     network5G = colorResource(R.color.network_5g),
     network4G = colorResource(R.color.network_4g),
     network3G = colorResource(R.color.network_3g),
-    network2G = colorResource(R.color.network_2g)
+    network2G = colorResource(R.color.network_2g),
+    mapKnownAlpr = colorResource(R.color.map_known_alpr),
+    mapKnownCamera = colorResource(R.color.map_known_camera),
+    mapRemoteIdDrone = colorResource(R.color.map_remote_id_drone),
+    mapRemoteIdOperator = colorResource(R.color.map_remote_id_operator),
+    mapMarkerOutline = colorResource(R.color.map_marker_outline)
 )
 
 /** Material shapes from the radius tokens, so stock M3 components match [FlockTheme.shapes]. */
