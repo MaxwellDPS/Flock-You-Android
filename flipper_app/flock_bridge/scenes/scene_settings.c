@@ -11,6 +11,7 @@ enum SettingsMenuIndex {
     SettingsMenuWifi,
     SettingsMenuIr,
     SettingsMenuNfc,
+    SettingsMenuProbes,
     SettingsMenuSave,
 };
 
@@ -40,19 +41,25 @@ static void flock_bridge_settings_submenu_callback(void* context, uint32_t index
         app->radio_settings.enable_ble = !app->radio_settings.enable_ble;
         break;
     case SettingsMenuWifi:
-        // Only allow WiFi toggle if ESP32 is connected
-        if (is_esp32_connected(app)) {
-            app->radio_settings.enable_wifi = !app->radio_settings.enable_wifi;
-        } else {
-            // Show error - ESP32 required
-            notification_message(app->notifications, &sequence_error);
-        }
+        // The preference can be set before the ESP32 is detected; the WiFi
+        // scanner starts once an ESP32 with WiFi connects.
+        app->radio_settings.enable_wifi = !app->radio_settings.enable_wifi;
         break;
     case SettingsMenuIr:
         app->radio_settings.enable_ir = !app->radio_settings.enable_ir;
         break;
     case SettingsMenuNfc:
         app->radio_settings.enable_nfc = !app->radio_settings.enable_nfc;
+        break;
+    case SettingsMenuProbes:
+        // The only way to arm transmitting probes: on-device, with auto-timeout
+        if (flock_bridge_probes_armed(app)) {
+            flock_bridge_probes_disarm(app);
+            notification_message(app->notifications, &sequence_blink_green_100);
+        } else {
+            flock_bridge_probes_arm(app);
+            notification_message(app->notifications, &sequence_blink_red_100);
+        }
         break;
     case SettingsMenuSave:
         flock_bridge_save_settings(app);
@@ -86,13 +93,11 @@ void flock_bridge_scene_settings_on_enter(void* context) {
     submenu_add_item(app->submenu_settings, buf, SettingsMenuBle, flock_bridge_settings_submenu_callback, app);
 
     // WiFi toggle - show status and requirement
-    if (esp32_connected) {
-        snprintf(buf, sizeof(buf), "WiFi: %s", app->radio_settings.enable_wifi ? "ON" : "OFF");
-    } else {
-        snprintf(buf, sizeof(buf), "WiFi: -- (No ESP32)");
-        // Force WiFi off if ESP32 not connected
-        app->radio_settings.enable_wifi = false;
-    }
+    // (Do not force the saved preference off just because the ESP32 has not
+    // been detected yet - that would be auto-saved on exit.)
+    snprintf(buf, sizeof(buf), "WiFi: %s%s",
+        app->radio_settings.enable_wifi ? "ON" : "OFF",
+        esp32_connected ? "" : " (no ESP32)");
     submenu_add_item(app->submenu_settings, buf, SettingsMenuWifi, flock_bridge_settings_submenu_callback, app);
 
     // IR toggle
@@ -102,6 +107,15 @@ void flock_bridge_scene_settings_on_enter(void* context) {
     // NFC toggle
     snprintf(buf, sizeof(buf), "NFC: %s", app->radio_settings.enable_nfc ? "ON" : "OFF");
     submenu_add_item(app->submenu_settings, buf, SettingsMenuNfc, flock_bridge_settings_submenu_callback, app);
+
+    // Active probes arm/disarm (transmitting probes are refused unless armed)
+    if (flock_bridge_probes_armed(app)) {
+        uint32_t left_ms = (app->probes_armed_until - furi_get_tick()) * 1000 / furi_kernel_get_tick_frequency();
+        snprintf(buf, sizeof(buf), "Active Probes: ARMED %lum", (unsigned long)(left_ms / 60000 + 1));
+    } else {
+        snprintf(buf, sizeof(buf), "Active Probes: OFF");
+    }
+    submenu_add_item(app->submenu_settings, buf, SettingsMenuProbes, flock_bridge_settings_submenu_callback, app);
 
     // Save option
     submenu_add_item(app->submenu_settings, "Save Settings", SettingsMenuSave, flock_bridge_settings_submenu_callback, app);
