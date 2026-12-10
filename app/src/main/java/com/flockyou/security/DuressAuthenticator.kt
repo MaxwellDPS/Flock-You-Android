@@ -285,7 +285,7 @@ class DuressAuthenticator @Inject constructor(
         try {
             NukeWorker.scheduleDuressNuke(context)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to persist duress wipe request", e)
+            Log.e(TAG, "Failed to persist wipe request", e)
         }
 
         scope.launch {
@@ -294,9 +294,9 @@ class DuressAuthenticator @Inject constructor(
 
             if (BuildConfig.DEBUG) {
                 if (result.success) {
-                    Log.w(TAG, "Duress nuke completed")
+                    Log.d(TAG, "Duress nuke completed")
                 } else {
-                    Log.e(TAG, "Duress nuke failed: ${result.errorMessage}")
+                    Log.e(TAG, "Wipe incomplete")
                 }
             }
         }

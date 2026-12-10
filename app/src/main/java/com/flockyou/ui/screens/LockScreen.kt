@@ -46,6 +46,13 @@ fun LockScreen(
     var isLockedOut by remember { mutableStateOf(appLockManager.isLockedOut()) }
     var remainingLockoutTime by remember { mutableStateOf(0L) }
 
+    // Biometric-only lock whose biometrics can no longer be used (all fingerprints/faces
+    // removed, sensor gone): fall back to the app PIN if one is set, otherwise to the
+    // device screen lock, which is what biometric enrollment is protected by anyway.
+    val biometricUsable = remember(settings.lockMethod) { canUseBiometric(context) }
+    val biometricOnlyUnavailable = settings.lockMethod == LockMethod.BIOMETRIC && !biometricUsable
+    val pinFallback = biometricOnlyUnavailable && remember { appLockManager.isPinSet() }
+
     // Update lockout status. Keyed on isLockedOut so the countdown restarts whenever a
     // new lockout begins (previously the loop ended once and the card stayed at
     // "0 seconds" with the keypad hidden).
@@ -60,7 +67,7 @@ fun LockScreen(
 
     // Auto-trigger biometric if enabled
     LaunchedEffect(settings.lockMethod) {
-        if (settings.lockMethod == LockMethod.BIOMETRIC ||
+        if ((settings.lockMethod == LockMethod.BIOMETRIC && !biometricOnlyUnavailable) ||
             settings.lockMethod == LockMethod.PIN_OR_BIOMETRIC) {
             triggerBiometric(context, appLockManager, settings.lockMethod, onUnlocked) { errorMsg ->
                 error = errorMsg
@@ -130,7 +137,11 @@ fun LockScreen(
             Text(
                 text = when (settings.lockMethod) {
                     LockMethod.PIN -> "Enter your PIN to unlock"
-                    LockMethod.BIOMETRIC -> "Use biometrics to unlock"
+                    LockMethod.BIOMETRIC -> when {
+                        pinFallback -> "Biometrics unavailable - enter your PIN"
+                        biometricOnlyUnavailable -> "Biometrics unavailable - use your device screen lock"
+                        else -> "Use biometrics to unlock"
+                    }
                     LockMethod.PIN_OR_BIOMETRIC -> "Enter PIN or use biometrics"
                     else -> "Unlock to continue"
                 },
@@ -173,7 +184,7 @@ fun LockScreen(
                 }
             } else {
                 // PIN display
-                if (settings.lockMethod != LockMethod.BIOMETRIC) {
+                if (settings.lockMethod != LockMethod.BIOMETRIC || pinFallback) {
                     PinDisplay(
                         length = enteredPin.length,
                         maxLength = 8
@@ -231,6 +242,28 @@ fun LockScreen(
                         } else {
                             Text("Unlock")
                         }
+                    }
+                } else if (biometricOnlyUnavailable) {
+                    // Biometric only, but no usable biometrics and no app PIN
+                    Button(
+                        onClick = {
+                            triggerDeviceCredential(context, appLockManager, onUnlocked) { errorMsg ->
+                                error = errorMsg
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.Lock, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Unlock with device screen lock")
+                    }
+
+                    error?.let { errorMsg ->
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = errorMsg,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                 } else {
                     // Biometric only
@@ -432,4 +465,60 @@ private fun triggerBiometric(
             onError("Biometric authentication unavailable")
         }
     }
+}
+
+private fun canUseBiometric(context: android.content.Context): Boolean =
+    BiometricManager.from(context).canAuthenticate(
+        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK
+    ) == BiometricManager.BIOMETRIC_SUCCESS
+
+/**
+ * Authenticate with the device screen lock (PIN/pattern/password). Fallback for a
+ * biometric-only app lock when no biometric can be used any more.
+ */
+@Suppress("DEPRECATION")
+private fun triggerDeviceCredential(
+    context: android.content.Context,
+    appLockManager: AppLockManager,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit
+) {
+    val activity = context as? FragmentActivity
+    if (activity == null) {
+        onError("Device screen lock unavailable")
+        return
+    }
+    val keyguard = context.getSystemService(android.content.Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+    if (keyguard?.isDeviceSecure != true) {
+        onError("No device screen lock is set up. Set one up in device settings.")
+        return
+    }
+
+    val biometricPrompt = BiometricPrompt(
+        activity,
+        ContextCompat.getMainExecutor(context),
+        object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                appLockManager.onBiometricSuccess()
+                onSuccess()
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                    errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
+                    onError(errString.toString())
+                }
+            }
+        }
+    )
+
+    val builder = BiometricPrompt.PromptInfo.Builder()
+        .setTitle(context.getString(R.string.unlock_app_title))
+        .setSubtitle("Use your device screen lock")
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+        builder.setAllowedAuthenticators(BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+    } else {
+        builder.setDeviceCredentialAllowed(true)
+    }
+    biometricPrompt.authenticate(builder.build())
 }

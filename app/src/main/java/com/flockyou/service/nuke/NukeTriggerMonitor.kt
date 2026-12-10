@@ -18,6 +18,7 @@ import android.util.Log
  *   Android 7, so the network isolation trigger never fired)
  * - the device-side USB state (USB_STATE is only sent to registered receivers, so a
  *   connection to a computer that does not charge-notify was missed)
+ * - SIM state (sent by the telephony process; see [registerSimReceiver])
  *
  * Events are relayed as explicit in-app broadcasts to the existing receivers, which hold
  * all trigger logic and check the user's settings. Nothing leaves the device.
@@ -43,6 +44,7 @@ object NukeTriggerMonitor {
 
         val appContext = context.applicationContext
         registerSystemReceiver(appContext)
+        registerSimReceiver(appContext)
         registerNetworkCallback(appContext)
 
         // Evaluate the current state once: the device may already be isolated
@@ -78,6 +80,44 @@ object NukeTriggerMonitor {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to register trigger receiver", e)
+        }
+    }
+
+    /**
+     * SIM state changes. SIM_STATE_CHANGED is sent by the telephony process (not the
+     * system uid), so a non-exported receiver does not get it; it is a protected
+     * broadcast, so only the platform can send it and exporting this receiver is safe.
+     * Being sticky, the current state is delivered on registration as well; it is relayed
+     * flagged as an initial delivery, which records a SIM that is present and can only
+     * trigger for a SIM recorded as present before (removed while the app was dead).
+     */
+    private fun registerSimReceiver(context: Context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent) {
+                if (intent.action != SimStateReceiver.ACTION_SIM_STATE_CHANGED) return
+                try {
+                    val relay = Intent(context, SimStateReceiver::class.java)
+                        .setAction(SimStateReceiver.ACTION_CHECK_SIM)
+                    intent.extras?.let { relay.putExtras(it) }
+                    // The sticky delivery on registration reports the current state, not a
+                    // change: it may record a SIM, and may only trigger for a SIM recorded
+                    // as present before (SimRemovalPolicy)
+                    relay.putExtra(SimStateReceiver.EXTRA_INITIAL_DELIVERY, isInitialStickyBroadcast)
+                    context.sendBroadcast(relay)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to relay SIM state", e)
+                }
+            }
+        }
+        val filter = IntentFilter(SimStateReceiver.ACTION_SIM_STATE_CHANGED)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                context.registerReceiver(receiver, filter)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to register SIM receiver", e)
         }
     }
 

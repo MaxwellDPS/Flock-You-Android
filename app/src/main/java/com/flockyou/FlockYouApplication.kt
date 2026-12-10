@@ -13,12 +13,15 @@ import com.flockyou.ai.DetectionAnalyzer
 import com.flockyou.data.AiSettingsRepository
 import com.flockyou.data.NukeSettingsRepository
 import com.flockyou.data.OuiSettingsRepository
+import com.flockyou.data.PrivacySettingsRepository
 import com.flockyou.data.repository.OuiRepository
 import com.flockyou.service.BootReceiver
 import com.flockyou.service.ScanningService
 import com.flockyou.service.nuke.NukeTriggerMonitor
+import com.flockyou.security.SecureFileWiper
 import com.flockyou.util.NotificationChannelIds
 import com.flockyou.worker.BackgroundAnalysisWorker
+import com.flockyou.worker.DataRetentionWorker
 import com.flockyou.worker.DeadManSwitchWorker
 import com.flockyou.worker.OuiUpdateWorker
 import dagger.hilt.android.HiltAndroidApp
@@ -26,7 +29,9 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -54,6 +59,9 @@ class FlockYouApplication : Application(), Configuration.Provider {
 
     @Inject
     lateinit var nukeSettingsRepository: NukeSettingsRepository
+
+    @Inject
+    lateinit var privacySettingsRepository: PrivacySettingsRepository
 
     // Startup work must never take the process down: an uncaught exception here (DataStore /
     // database / WorkManager failure) would crash every process of this always-on OEM app on
@@ -105,6 +113,28 @@ class FlockYouApplication : Application(), Configuration.Provider {
         // Initialize dead man's switch if enabled
         applicationScope.launch {
             initializeDeadManSwitch()
+        }
+
+        // Move duress PIN hash and danger zones stored in plaintext by older versions
+        // into their Keystore-encrypted fields (one-time, idempotent)
+        applicationScope.launch {
+            nukeSettingsRepository.migrateSensitiveFields()
+        }
+
+        // Enforce the detection retention period: schedule the cleanup from the stored
+        // period now and reschedule whenever it changes, wherever it is written
+        applicationScope.launch {
+            privacySettingsRepository.settings
+                .map { it.retentionPeriod }
+                .distinctUntilChanged()
+                .collect { period ->
+                    DataRetentionWorker.schedulePeriodicCleanupHours(this@FlockYouApplication, period.hours)
+                }
+        }
+
+        // Builds before database encryption left an unencrypted copy of the history behind
+        applicationScope.launch(Dispatchers.IO) {
+            SecureFileWiper.deleteLegacyUnencryptedDatabase(this@FlockYouApplication)
         }
     }
 
@@ -284,10 +314,15 @@ class FlockYouApplication : Application(), Configuration.Provider {
 
         // Schedule or cancel the dead man's switch based on settings
         if (settings.nukeEnabled && settings.deadManSwitchEnabled) {
-            // Initialize the last auth time if this is the first run
-            DeadManSwitchWorker.initializeIfNeeded(this)
-            // Schedule periodic checks (every 30 minutes)
+            // Schedule periodic checks (every 30 minutes) first: a failure to open the
+            // encrypted prefs below must not leave the switch unscheduled
             DeadManSwitchWorker.schedule(this, checkIntervalMinutes = 30)
+            // Initialize the last auth time if this is the first run
+            try {
+                DeadManSwitchWorker.initializeIfNeeded(this)
+            } catch (e: Exception) {
+                Log.e(TAG, "Dead man's switch state unavailable", e)
+            }
         } else {
             // Cancel if disabled
             DeadManSwitchWorker.cancel(this)

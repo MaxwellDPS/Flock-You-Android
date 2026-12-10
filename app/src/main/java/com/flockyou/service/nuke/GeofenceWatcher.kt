@@ -86,7 +86,7 @@ class GeofenceWatcher @Inject constructor(
         for (zone in dangerZones) {
             if (isWithinZone(location, zone)) {
                 if (shouldTriggerForZone(zone)) {
-                    Log.w(TAG, "ENTERED DANGER ZONE: ${zone.name} at (${zone.latitude}, ${zone.longitude})")
+                    Log.d(TAG, "Entered a danger zone")
                     triggerNuke(zone, settings)
                     return
                 }
@@ -113,7 +113,7 @@ class GeofenceWatcher @Inject constructor(
         if (lastTriggeredZone == zone.id) {
             val elapsed = System.currentTimeMillis() - lastTriggerTime
             if (elapsed < MIN_TRIGGER_INTERVAL_MS) {
-                Log.d(TAG, "Skipping trigger for zone ${zone.name} - too soon since last trigger")
+                Log.d(TAG, "Skipping zone trigger - too soon since last trigger")
                 return false
             }
         }
@@ -132,10 +132,12 @@ class GeofenceWatcher @Inject constructor(
         val delaySeconds = settings.geofenceTriggerDelaySeconds
 
         if (delaySeconds > 0) {
-            Log.w(TAG, "Scheduling nuke in ${delaySeconds}s due to geofence trigger (${zone.name})")
             NukeWorker.scheduleGeofenceNuke(context, delaySeconds)
         } else {
-            Log.w(TAG, "Executing immediate nuke due to geofence trigger (${zone.name})")
+            // Persist the request first, as the SIM and USB triggers do: this runs in the
+            // :scanning process, whose service stops itself on NUKE_INITIATED and can then
+            // be killed mid-wipe. The worker (main process) finishes the wipe in that case.
+            NukeWorker.scheduleGeofenceNuke(context, 0)
             scope.launch {
                 nukeManager.executeNuke(NukeTriggerSource.GEOFENCE)
             }

@@ -159,6 +159,8 @@
         android:name=".FlockYouApplication"
         android:allowBackup="false"
         android:fullBackupOnly="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="${appLabel}"
@@ -344,6 +346,10 @@
             android:name=".service.nuke.SimStateReceiver"
             android:enabled="${featureNukeEnabled}"
             android:exported="false">
+            <!-- Not exported: SIM_STATE_CHANGED comes from the telephony process and is
+                 delivered through the exported runtime receiver in NukeTriggerMonitor, which
+                 relays it here as the in-app action com.flockyou.nuke.CHECK_SIM. Exporting
+                 this receiver would let any app inject CHECK_SIM deliveries. -->
             <intent-filter>
                 <action android:name="android.intent.action.SIM_STATE_CHANGED" />
             </intent-filter>

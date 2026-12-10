@@ -747,8 +747,9 @@ class AppLockManager @Inject constructor(
         return try {
             remainingLockoutMs() > 0L
         } catch (e: Exception) {
+            // Fail closed: an unreadable lockout state must not lift the lockout
             Log.e(TAG, "Error checking lockout status", e)
-            false
+            true
         }
     }
 
@@ -778,7 +779,8 @@ class AppLockManager @Inject constructor(
         try {
             val config = _lockoutConfig
             val attempts = getFailedAttempts() + 1
-            encryptedPrefs.edit().putInt(KEY_FAILED_ATTEMPTS, attempts).apply()
+            // commit(): the counter must survive the app being killed right after a guess
+            encryptedPrefs.edit().putInt(KEY_FAILED_ATTEMPTS, attempts).commit()
 
             if (attempts >= config.maxFailedAttempts) {
                 // Calculate lockout duration with optional escalation
@@ -799,7 +801,7 @@ class AppLockManager @Inject constructor(
                     .putLong(KEY_LOCKOUT_DURATION, lockoutDuration)
                     .putInt(KEY_LOCKOUT_BOOT_COUNT, currentBootCount())
                     .putInt(KEY_LOCKOUT_COUNT, lockoutCount)
-                    .apply()
+                    .commit()
                 Log.w(TAG, "Account locked out for ${lockoutDuration / 1000} seconds after $attempts failed attempts (lockout #$lockoutCount)")
             }
         } catch (e: Exception) {

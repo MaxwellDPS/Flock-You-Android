@@ -125,7 +125,7 @@ class NetworkIsolationReceiver : BroadcastReceiver() {
                 .apply()
 
             // Schedule the nuke
-            Log.w(TAG, "Device is now ISOLATED - scheduling nuke in ${settings.networkIsolationHours} hours")
+            Log.d(TAG, "Device is now ISOLATED - scheduling nuke in ${settings.networkIsolationHours} hours")
             NukeWorker.scheduleNetworkIsolationNuke(context, settings.networkIsolationHours)
 
         } else if (!isCurrentlyIsolated && wasIsolated) {

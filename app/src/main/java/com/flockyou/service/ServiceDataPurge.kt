@@ -1,0 +1,64 @@
+package com.flockyou.service
+
+/**
+ * Service-side helpers for wiping in-memory data held by the `:scanning` process and
+ * pushing the emptied state to IPC clients (UI process, Android Auto). Used by the
+ * screen-lock auto-purge, quick wipe (via IPC), the full nuke and retention enforcement.
+ */
+
+/**
+ * Clear the WiFi and RF anomaly / event lists. They carry SSIDs, BSSIDs and locations
+ * and are not stored in the database, so deleting detections does not remove them.
+ */
+internal fun ScanningService.clearWifiRfAnomalies() {
+    rogueWifiMonitor?.let { monitor ->
+        monitor.clearAnomalies()
+        monitor.clearHistory()
+    }
+    rfSignalAnalyzer?.let { analyzer ->
+        analyzer.clearAnomalies()
+        analyzer.clearHistory()
+    }
+    // The mirrored state is only refreshed by collectors while the subsystems run
+    ScanningServiceState.rogueWifiAnomalies.value = emptyList()
+    ScanningServiceState.rogueWifiEvents.value = emptyList()
+    ScanningServiceState.suspiciousNetworks.value = emptyList()
+    ScanningServiceState.rfAnomalies.value = emptyList()
+    ScanningServiceState.rfEvents.value = emptyList()
+    ScanningServiceState.detectedDrones.value = emptyList()
+    broadcastRogueWifiData()
+    broadcastRfData()
+}
+
+/**
+ * Push every refresh a client needs after the service-side data has been purged (the
+ * same set the individual MSG_CLEAR_* handlers send), so the UI and Android Auto stop
+ * showing purged detections.
+ */
+internal fun ScanningService.notifyClientsAfterPurge() {
+    enrichedDataCache.clear()
+    broadcastEphemeralDetections(force = true)
+    broadcastDetectionRefresh()
+    broadcastSeenBleDevices()
+    broadcastSeenWifiNetworks()
+    broadcastCellularData()
+    broadcastSatelliteData()
+    broadcastErrorLog()
+    broadcastLastDetection()
+    broadcastStateToClients()
+}
+
+/**
+ * Apply the user's retention period to the in-memory (ephemeral) detections. They live
+ * only in this process, so the WorkManager retention job in the UI process cannot reach
+ * them, and an always-on service would otherwise keep them for as long as it runs.
+ */
+internal suspend fun ScanningService.enforceEphemeralRetention(now: Long = System.currentTimeMillis()) {
+    val cutoff = now - currentPrivacySettings.retentionPeriod.hours * 3_600_000L
+    val expired = ephemeralRepository.getAllDetectionsSnapshot().filter { it.timestamp < cutoff }
+    if (expired.isEmpty()) return
+    ephemeralRepository.deleteOldDetections(cutoff)
+    expired.forEach { enrichedDataCache.remove(it.id) }
+    broadcastEphemeralDetections(force = true)
+    broadcastDetectionRefresh()
+}

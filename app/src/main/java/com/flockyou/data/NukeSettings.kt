@@ -208,6 +208,13 @@ class NukeSettingsRepository(
         val DURESS_PIN_SALT = stringPreferencesKey("duress_pin_salt")
         val DURESS_PIN_SHOW_FAKE_APP = booleanPreferencesKey("duress_pin_show_fake_app")
 
+        // Keystore-encrypted copies of the sensitive values above (SensitiveFieldCipher).
+        // The plaintext keys are only read for values stored by older versions, until
+        // migrateSensitiveFields() moves them over.
+        val DURESS_PIN_HASH_ENC = stringPreferencesKey("duress_pin_hash_enc")
+        val DURESS_PIN_SALT_ENC = stringPreferencesKey("duress_pin_salt_enc")
+        val DANGER_ZONES_ENC = stringPreferencesKey("danger_zones_enc")
+
         // Wipe options
         val WIPE_DATABASE = booleanPreferencesKey("wipe_database")
         val WIPE_SETTINGS = booleanPreferencesKey("wipe_settings")
@@ -254,13 +261,13 @@ class NukeSettingsRepository(
 
             // Geofence
             geofenceTriggerEnabled = preferences[PreferencesKeys.GEOFENCE_TRIGGER_ENABLED] ?: false,
-            dangerZonesJson = preferences[PreferencesKeys.DANGER_ZONES_JSON] ?: "[]",
+            dangerZonesJson = readProtected(preferences, PreferencesKeys.DANGER_ZONES_ENC, PreferencesKeys.DANGER_ZONES_JSON, "[]"),
             geofenceTriggerDelaySeconds = preferences[PreferencesKeys.GEOFENCE_TRIGGER_DELAY_SECONDS] ?: 30,
 
             // Duress PIN
             duressPinEnabled = preferences[PreferencesKeys.DURESS_PIN_ENABLED] ?: false,
-            duressPinHash = preferences[PreferencesKeys.DURESS_PIN_HASH] ?: "",
-            duressPinSalt = preferences[PreferencesKeys.DURESS_PIN_SALT] ?: "",
+            duressPinHash = readProtected(preferences, PreferencesKeys.DURESS_PIN_HASH_ENC, PreferencesKeys.DURESS_PIN_HASH, ""),
+            duressPinSalt = readProtected(preferences, PreferencesKeys.DURESS_PIN_SALT_ENC, PreferencesKeys.DURESS_PIN_SALT, ""),
             duressPinShowFakeApp = preferences[PreferencesKeys.DURESS_PIN_SHOW_FAKE_APP] ?: true,
 
             // Wipe options
@@ -273,15 +280,98 @@ class NukeSettingsRepository(
     }
 
     // ========================================
+    // Protected (Keystore-encrypted) values
+    // ========================================
+
+    private fun readProtected(
+        preferences: Preferences,
+        encryptedKey: Preferences.Key<String>,
+        legacyKey: Preferences.Key<String>,
+        default: String
+    ): String {
+        preferences[encryptedKey]?.let { stored ->
+            return SensitiveFieldCipher.decrypt(stored) ?: default
+        }
+        return preferences[legacyKey] ?: default
+    }
+
+    private fun writeProtected(
+        preferences: MutablePreferences,
+        encryptedKey: Preferences.Key<String>,
+        legacyKey: Preferences.Key<String>,
+        value: String
+    ) {
+        preferences[encryptedKey] = SensitiveFieldCipher.encrypt(value)
+        preferences.remove(legacyKey)
+    }
+
+    /**
+     * Danger zones are a wipe trigger: if the Keystore cannot encrypt, keep the zones in
+     * the legacy (plaintext) field rather than dropping the user's configuration.
+     */
+    private fun writeDangerZones(preferences: MutablePreferences, json: String) {
+        try {
+            writeProtected(preferences, PreferencesKeys.DANGER_ZONES_ENC, PreferencesKeys.DANGER_ZONES_JSON, json)
+        } catch (e: Exception) {
+            Log.e("NukeSettingsRepository", "Keystore unavailable - danger zones stored unprotected", e)
+            preferences.remove(PreferencesKeys.DANGER_ZONES_ENC)
+            preferences[PreferencesKeys.DANGER_ZONES_JSON] = json
+        }
+    }
+
+    /**
+     * One-time move of the duress PIN hash/salt and danger zones stored in plaintext by
+     * older versions into their encrypted fields. Runs in the main process at startup;
+     * values that cannot be encrypted are left where they are so nothing is lost.
+     */
+    suspend fun migrateSensitiveFields() {
+        try {
+            context.nukeSettingsDataStore.edit { preferences ->
+                val pairs = listOf(
+                    PreferencesKeys.DURESS_PIN_HASH to PreferencesKeys.DURESS_PIN_HASH_ENC,
+                    PreferencesKeys.DURESS_PIN_SALT to PreferencesKeys.DURESS_PIN_SALT_ENC,
+                    PreferencesKeys.DANGER_ZONES_JSON to PreferencesKeys.DANGER_ZONES_ENC
+                )
+                for ((legacy, encrypted) in pairs) {
+                    val plain = preferences[legacy] ?: continue
+                    if (preferences[encrypted] == null && plain.isNotEmpty()) {
+                        preferences[encrypted] = SensitiveFieldCipher.encrypt(plain)
+                    }
+                    preferences.remove(legacy)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("NukeSettingsRepository", "Could not protect stored nuke settings", e)
+        }
+    }
+
+    // ========================================
     // Master Enable
     // ========================================
 
     suspend fun setNukeEnabled(enabled: Boolean) {
         val wasArmed = isDeadManSwitchArmed()
+        val simWasArmed = isSimTriggerArmed()
         context.nukeSettingsDataStore.edit { preferences ->
             preferences[PreferencesKeys.NUKE_ENABLED] = enabled
         }
         syncDeadManSwitch(wasArmed)
+        syncSimBaseline(simWasArmed)
+    }
+
+    private suspend fun isSimTriggerArmed(): Boolean {
+        val current = settings.first()
+        return current.nukeEnabled && current.simRemovalTriggerEnabled
+    }
+
+    /**
+     * Arming the SIM-removal trigger records the current SIM state as the baseline, so
+     * arming itself can never wipe and only a later removal counts.
+     */
+    private suspend fun syncSimBaseline(wasArmed: Boolean) {
+        if (!wasArmed && isSimTriggerArmed()) {
+            com.flockyou.service.nuke.SimStateReceiver.recordBaseline(context)
+        }
     }
 
     private suspend fun isDeadManSwitchArmed(): Boolean {
@@ -428,9 +518,11 @@ class NukeSettingsRepository(
     // ========================================
 
     suspend fun setSimRemovalTriggerEnabled(enabled: Boolean) {
+        val wasArmed = isSimTriggerArmed()
         context.nukeSettingsDataStore.edit { preferences ->
             preferences[PreferencesKeys.SIM_REMOVAL_TRIGGER_ENABLED] = enabled
         }
+        syncSimBaseline(wasArmed)
     }
 
     suspend fun setSimRemovalDelaySeconds(seconds: Int) {
@@ -480,13 +572,13 @@ class NukeSettingsRepository(
     suspend fun setDangerZones(zones: List<DangerZone>) {
         val json = Gson().toJson(zones)
         context.nukeSettingsDataStore.edit { preferences ->
-            preferences[PreferencesKeys.DANGER_ZONES_JSON] = json
+            writeDangerZones(preferences, json)
         }
     }
 
     suspend fun addDangerZone(zone: DangerZone) {
         context.nukeSettingsDataStore.edit { preferences ->
-            val currentJson = preferences[PreferencesKeys.DANGER_ZONES_JSON] ?: "[]"
+            val currentJson = readProtected(preferences, PreferencesKeys.DANGER_ZONES_ENC, PreferencesKeys.DANGER_ZONES_JSON, "[]")
             val zones = try {
                 val type = object : TypeToken<List<DangerZone>>() {}.type
                 Gson().fromJson<List<DangerZone>>(currentJson, type)?.toMutableList() ?: mutableListOf()
@@ -494,13 +586,13 @@ class NukeSettingsRepository(
                 mutableListOf()
             }
             zones.add(zone)
-            preferences[PreferencesKeys.DANGER_ZONES_JSON] = Gson().toJson(zones)
+            writeDangerZones(preferences, Gson().toJson(zones))
         }
     }
 
     suspend fun removeDangerZone(zoneId: String) {
         context.nukeSettingsDataStore.edit { preferences ->
-            val currentJson = preferences[PreferencesKeys.DANGER_ZONES_JSON] ?: "[]"
+            val currentJson = readProtected(preferences, PreferencesKeys.DANGER_ZONES_ENC, PreferencesKeys.DANGER_ZONES_JSON, "[]")
             val zones = try {
                 val type = object : TypeToken<List<DangerZone>>() {}.type
                 Gson().fromJson<List<DangerZone>>(currentJson, type)?.toMutableList() ?: mutableListOf()
@@ -508,7 +600,7 @@ class NukeSettingsRepository(
                 mutableListOf()
             }
             zones.removeAll { it.id == zoneId }
-            preferences[PreferencesKeys.DANGER_ZONES_JSON] = Gson().toJson(zones)
+            writeDangerZones(preferences, Gson().toJson(zones))
         }
     }
 
@@ -530,15 +622,19 @@ class NukeSettingsRepository(
 
     suspend fun setDuressPinHash(hash: String, salt: String) {
         context.nukeSettingsDataStore.edit { preferences ->
-            preferences[PreferencesKeys.DURESS_PIN_HASH] = hash
-            preferences[PreferencesKeys.DURESS_PIN_SALT] = salt
+            // Throws if the Keystore is unusable: setting the duress PIN then fails
+            // (DuressAuthenticator reports it) instead of storing it unprotected
+            writeProtected(preferences, PreferencesKeys.DURESS_PIN_HASH_ENC, PreferencesKeys.DURESS_PIN_HASH, hash)
+            writeProtected(preferences, PreferencesKeys.DURESS_PIN_SALT_ENC, PreferencesKeys.DURESS_PIN_SALT, salt)
         }
     }
 
     suspend fun clearDuressPin() {
         context.nukeSettingsDataStore.edit { preferences ->
-            preferences[PreferencesKeys.DURESS_PIN_HASH] = ""
-            preferences[PreferencesKeys.DURESS_PIN_SALT] = ""
+            preferences.remove(PreferencesKeys.DURESS_PIN_HASH)
+            preferences.remove(PreferencesKeys.DURESS_PIN_SALT)
+            preferences.remove(PreferencesKeys.DURESS_PIN_HASH_ENC)
+            preferences.remove(PreferencesKeys.DURESS_PIN_SALT_ENC)
             preferences[PreferencesKeys.DURESS_PIN_ENABLED] = false
         }
     }

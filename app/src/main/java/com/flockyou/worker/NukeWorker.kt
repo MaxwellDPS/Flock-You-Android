@@ -43,6 +43,24 @@ class NukeWorker @AssistedInject constructor(
         // Input data keys
         const val KEY_TRIGGER_SOURCE = "trigger_source"
 
+        /** Suffix of the unique work holding an immediate (zero-delay) wipe for a trigger. */
+        private const val IMMEDIATE_SUFFIX = "_immediate"
+
+        /**
+         * Unique work name for a wipe request. Delayed and immediate requests are kept apart
+         * so that an immediate wipe never has to wait for, or replace, a pending delayed one.
+         */
+        internal fun uniqueWorkName(workName: String, delaySeconds: Int): String =
+            if (delaySeconds > 0) workName else workName + IMMEDIATE_SUFFIX
+
+        /**
+         * Policy for enqueueing a wipe. KEEP: a repeated trigger (every USB_STATE broadcast,
+         * every network change) must not restart the delay - the first deadline stands.
+         * A user cancellation ([cancelNuke]) removes the work, after which a new trigger
+         * starts a fresh timer.
+         */
+        internal val TRIGGER_WORK_POLICY = ExistingWorkPolicy.KEEP
+
         /**
          * Schedule a delayed nuke for USB trigger.
          */
@@ -171,19 +189,21 @@ class NukeWorker @AssistedInject constructor(
             }
 
             WorkManager.getInstance(context).enqueueUniqueWork(
-                workName,
-                ExistingWorkPolicy.REPLACE,
+                uniqueWorkName(workName, delaySeconds),
+                TRIGGER_WORK_POLICY,
                 workRequestBuilder.build()
             )
 
-            if (BuildConfig.DEBUG) Log.w(TAG, "Scheduled nuke from $triggerSource with ${delaySeconds}s delay")
+            if (BuildConfig.DEBUG) Log.d(TAG, "Scheduled nuke from $triggerSource with ${delaySeconds}s delay")
         }
 
         /**
          * Cancel a specific nuke trigger.
          */
         fun cancelNuke(context: Context, workName: String) {
-            WorkManager.getInstance(context).cancelUniqueWork(workName)
+            val workManager = WorkManager.getInstance(context)
+            workManager.cancelUniqueWork(workName)
+            workManager.cancelUniqueWork(workName + IMMEDIATE_SUFFIX)
             Log.d(TAG, "Cancelled nuke: $workName")
         }
 
@@ -199,9 +219,9 @@ class NukeWorker @AssistedInject constructor(
          * Check if a specific nuke is pending.
          */
         suspend fun isNukePending(context: Context, workName: String): Boolean {
-            val workInfo = WorkManager.getInstance(context)
-                .getWorkInfosForUniqueWork(workName)
-                .await()
+            val workManager = WorkManager.getInstance(context)
+            val workInfo = workManager.getWorkInfosForUniqueWork(workName).await() +
+                workManager.getWorkInfosForUniqueWork(workName + IMMEDIATE_SUFFIX).await()
 
             return workInfo.any { info -> info.state == WorkInfo.State.ENQUEUED || info.state == WorkInfo.State.RUNNING }
         }
@@ -217,7 +237,7 @@ class NukeWorker @AssistedInject constructor(
             NukeTriggerSource.MANUAL
         }
 
-        if (BuildConfig.DEBUG) Log.w(TAG, "Executing nuke from trigger: $triggerSource")
+        if (BuildConfig.DEBUG) Log.d(TAG, "Executing nuke from trigger: $triggerSource")
 
         // Verify that nuke is still enabled before executing
         val settings = nukeSettingsRepository.settings.first()
@@ -242,7 +262,7 @@ class NukeWorker @AssistedInject constructor(
         }
 
         if (!triggerStillEnabled) {
-            Log.w(TAG, "Nuke cancelled - trigger '$triggerSource' is no longer enabled")
+            Log.w(TAG, "Nuke cancelled - trigger no longer enabled")
             return@withContext Result.success()
         }
 
@@ -250,7 +270,7 @@ class NukeWorker @AssistedInject constructor(
         val result = nukeManager.executeNuke(triggerSource)
 
         if (result.success) {
-            if (BuildConfig.DEBUG) Log.w(TAG, "Nuke completed successfully: $result")
+            if (BuildConfig.DEBUG) Log.d(TAG, "Nuke completed successfully: $result")
             Result.success()
         } else {
             Log.e(TAG, "Nuke failed: ${result.errorMessage}")
