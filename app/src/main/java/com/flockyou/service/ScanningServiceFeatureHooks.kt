@@ -51,12 +51,16 @@ internal fun ScanningService.startServiceFeatureHooks() {
         broadcastDetectionRefresh()
     }
     captureController = com.flockyou.capture.ServiceCaptureController(this).also { it.start() }
+    // WiFi presence check: inert unless the build has monitor mode (ActiveConfirmController.kt)
+    activeConfirmController = ActiveConfirmController(this).also { it.start() }
 }
 
 /** First step of `onDestroy()`, before the wake lock is released and scanning stops. */
 internal fun ScanningService.stopCaptureFeatureHook() {
     captureController?.shutdown()
     captureController = null
+    activeConfirmController?.shutdown()
+    activeConfirmController = null
 }
 
 /** `onDestroy()`, after `stopScanning()`: release every detector. */

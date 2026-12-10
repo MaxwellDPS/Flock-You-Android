@@ -38,6 +38,19 @@ import kotlinx.coroutines.launch
 /** Read by `WifiScanController`: monitor-mode capture has the WiFi radio. */
 internal object WifiMonitorGate {
     @Volatile var ownsRadio: Boolean = false
+
+    /**
+     * Capture stays stopped until this wall-clock time: the daemon serves one client and
+     * cannot send while it streams, so the presence check (`ActiveConfirmController`) needs
+     * the connection for a moment. A deadline, not a switch: capture comes back by itself
+     * even if the holder never lets go.
+     */
+    @Volatile var heldForActionUntilMs: Long = 0L
+
+    const val ACTION_HOLD_MAX_MS = 30_000L
+
+    fun isHeldForAction(nowMs: Long = System.currentTimeMillis()): Boolean =
+        nowMs < heldForActionUntilMs && heldForActionUntilMs - nowMs <= ACTION_HOLD_MAX_MS
 }
 
 /** Text of the pattern line added to a detection that came from a station sighting. */
@@ -51,6 +64,8 @@ internal fun ScanningService.updateWifiMonitorCapture(
 ): Unit = synchronized(WifiMonitorGate) {
     // Called from the settings collector and from the WiFi scan loop: one at a time
     if (!OemFeatureFlags.WIFI_MONITOR_ENABLED) return
+    // The presence check has the daemon for a moment; the WiFi scan loop calls this again
+    if (WifiMonitorGate.isHeldForAction()) return
     val wanted = settings.enableWifiMonitorMode &&
         ScanningServiceState.currentSettings.value.enableWifi &&
         ScanningServiceState.isScanning.value
@@ -110,6 +125,36 @@ internal fun ScanningService.stopWifiMonitorCapture(): Unit = synchronized(WifiM
 }
 
 /**
+ * Stops capture and keeps it stopped for the presence check. Returns whether capture had a
+ * scanner (running or trying to connect). Always paired with
+ * [releaseWifiMonitorCaptureAfterAction] in a `finally`.
+ */
+internal fun ScanningService.holdWifiMonitorCaptureForAction(): Boolean = synchronized(WifiMonitorGate) {
+    WifiMonitorGate.heldForActionUntilMs = System.currentTimeMillis() + WifiMonitorGate.ACTION_HOLD_MAX_MS
+    val hadScanner = wifiMonitorScanner != null
+    stopWifiMonitorCapture()
+    hadScanner
+}
+
+/** Takes the hold only when capture has no connection of its own; false = leave the daemon alone. */
+internal fun ScanningService.tryHoldIdleWifiMonitorDaemon(): Boolean = synchronized(WifiMonitorGate) {
+    if (wifiMonitorScanner != null) return false
+    WifiMonitorGate.heldForActionUntilMs = System.currentTimeMillis() + WifiMonitorGate.ACTION_HOLD_MAX_MS
+    true
+}
+
+/** Ends the hold and lets capture resume at once if its switch is still on. */
+internal fun ScanningService.releaseWifiMonitorCaptureAfterAction() {
+    WifiMonitorGate.heldForActionUntilMs = 0L
+    try {
+        updateWifiMonitorCapture(currentDetectionSettings)
+    } catch (e: Exception) {
+        // The WiFi scan loop calls updateWifiMonitorCapture again on its next pass
+        Log.e(MONITOR_TAG, "Could not resume monitor capture after a presence check", e)
+    }
+}
+
+/**
  * Where a batch of raw-frame observations came from. Monitor mode replaces the phone's own
  * WiFi scan; a USB sniffer board runs next to it.
  */
@@ -145,13 +190,19 @@ internal suspend fun ScanningService.processWifiMonitorBatch(
         detectorCallbackImpl.onScanSuccess(DetectorHealthStatus.DETECTOR_WIFI)
     }
 
+    // Where each address was last heard, for the presence check (memory only)
+    batch.accessPoints.forEach { WifiChannelMemory.note(it.bssid, it.frequencyMhz) }
+    batch.stations.forEach { station ->
+        if (!station.randomized) station.frequencyMhz?.let { WifiChannelMemory.note(station.mac, it) }
+    }
+
     if (source.replacesPlatformScan) {
         val aps = batch.accessPoints.map { toCaptureAp(it.ssid, it.bssid, it.frequencyMhz, it.signalDbm, it.capabilities, it.hidden) }
         val results = aps.mapNotNull { ReplayWifiScanResults.create(it) }
         if (results.isNotEmpty()) processWifiResults(results)
     } else if (!com.flockyou.capture.CaptureTaps.replayActive) {
         processSupplementalAccessPoints(
-            batch.accessPoints.filterNot { source.skipAccessPoint(it.bssid, now) }, batch.accessPoints.size
+            batch.accessPoints.filterNot { source.skipAccessPoint(it.bssid, now) }, batch.accessPoints.size, source
         )
     }
 
@@ -172,8 +223,12 @@ internal suspend fun ScanningService.processWifiMonitorBatch(
  * vanished, so it is not fed from here.
  */
 private suspend fun ScanningService.processSupplementalAccessPoints(
-    accessPoints: List<com.flockyou.scanner.monitor.MonitorAccessPoint>, nearbyApCount: Int
+    accessPoints: List<com.flockyou.scanner.monitor.MonitorAccessPoint>, nearbyApCount: Int, source: RawFrameSource
 ) {
+    // A board is an input like the air is; its rows say where they came from
+    val label = MatchedPatterns.toJson(listOf("Heard by the ${source.label}"))
+    fun labelled(d: com.flockyou.data.model.Detection) =
+        d.copy(matchedPatterns = MatchedPatterns.merge(d.matchedPatterns, label))
     if (accessPoints.isEmpty()) return
     val location = currentLocation
     val matched = HashSet<String>()
@@ -181,7 +236,7 @@ private suspend fun ScanningService.processSupplementalAccessPoints(
         val rssi = WifiRssi.storedValue(ap.signalDbm)
         learnedSignatureHandler.takeIf { it.hasSignatures() }?.processWifiNetwork(
             com.flockyou.detection.handler.LearnedSignatureContext.Wifi(ap.bssid, ap.ssid.ifEmpty { null }, rssi)
-        )?.let { matched += ap.bssid; handleDetection(it) }
+        )?.let { matched += ap.bssid; handleDetection(labelled(it)) }
         val match = wifiDetectionHandler.handlePatternMatching(
             WifiDetectionContext(
                 ssid = ap.ssid,
@@ -199,7 +254,7 @@ private suspend fun ScanningService.processSupplementalAccessPoints(
         if (match != null) {
             matched += ap.bssid
             match.enrichedData?.let { enrichedDataCache.putWifiSsidMatch(match.detection.id, it) }
-            handleDetection(match.detection)
+            handleDetection(labelled(match.detection))
         } else if (ap.ssid.isNotEmpty() && ScanningServiceState.currentSettings.value.trackSeenDevices) {
             trackSeenWifiNetwork(ap.bssid, ap.ssid, rssi)
         }

@@ -1203,6 +1203,10 @@ fun DetectionDetailSheet(
             }
         }
 
+        // active-confirm wiring: WiFi presence check. Draws nothing unless this is a WiFi
+        // detection and the scanning service reports the active-probe gate could open.
+        com.flockyou.ui.components.ActiveConfirmSection(detection = detection)
+
         // Sticky Action Bar at the bottom
         DetectionActionBar(
             onMarkSafe = onMarkSafe,

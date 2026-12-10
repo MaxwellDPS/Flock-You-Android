@@ -282,6 +282,8 @@ internal suspend fun ScanningService.processWifiResults(results: List<android.ne
     // Scan capture: record the scan when recording; ignore live scans during a replay
     com.flockyou.capture.CaptureTaps.recorder?.let { recorder -> captureWifiScan(recorder, results) }
     if (com.flockyou.capture.CaptureTaps.replayActive) return
+    // Where each access point was last heard, for the presence check (memory only)
+    for (result in results) WifiChannelMemory.note(result.BSSID, result.frequency)
 
     // Update scan stats. successfulWifiScans / lastWifiSuccessTime are counted once, in
     // WifiScanController.onScanSucceeded(); atomic update (several threads write scanStats).
