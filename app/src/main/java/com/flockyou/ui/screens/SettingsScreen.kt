@@ -61,7 +61,8 @@ fun SettingsScreen(
     onNavigateToAiSettings: () -> Unit = {},
     onNavigateToServiceHealth: () -> Unit = {},
     onNavigateToTestMode: () -> Unit = {},
-    onNavigateToFlipperSettings: () -> Unit = {}
+    onNavigateToFlipperSettings: () -> Unit = {},
+    onNavigateToBugSweep: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -916,6 +917,16 @@ fun SettingsScreen(
                         title = "Service Health",
                         subtitle = "View detector status, errors, and restart counts",
                         onClick = onNavigateToServiceHealth
+                    )
+                }
+
+                // Manual bug sweep tools
+                item {
+                    SettingsItem(
+                        icon = Icons.Default.Explore,
+                        title = "Bug Sweep",
+                        subtitle = "Magnet sweep and infrared camera spotter for rooms, cars and bags",
+                        onClick = onNavigateToBugSweep
                     )
                 }
 

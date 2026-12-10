@@ -559,6 +559,7 @@ fun AppNavigation(
                 onNavigateToWifiSecurity = { navController.navigateSingleTop("wifi_security") },
                 onNavigateToServiceHealth = { navController.navigateSingleTop("service_health") },
                 onNavigateToActiveProbes = { navController.navigateSingleTop("active_probes") },
+                onNavigateToBugSweep = { navController.navigateSingleTop("bug_sweep") },
                 deepLink = deepLink,
                 onDeepLinkHandled = onDeepLinkHandled
             )
@@ -580,7 +581,8 @@ fun AppNavigation(
                 onNavigateToAiSettings = { navController.navigateSingleTop("ai_settings") },
                 onNavigateToServiceHealth = { navController.navigateSingleTop("service_health") },
                 onNavigateToTestMode = { navController.navigateSingleTop("test_mode") },
-                onNavigateToFlipperSettings = { navController.navigateSingleTop("flipper_settings") }
+                onNavigateToFlipperSettings = { navController.navigateSingleTop("flipper_settings") },
+                onNavigateToBugSweep = { navController.navigateSingleTop("bug_sweep") }
             )
         }
         composable("nearby") {
@@ -664,6 +666,12 @@ fun AppNavigation(
         }
         composable("active_probes") {
             ActiveProbesScreen(
+                onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
+        // Manual bug sweep (magnetometer + IR spotter); works in every privilege mode.
+        composable("bug_sweep") {
+            com.flockyou.ui.screens.BugSweepScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }

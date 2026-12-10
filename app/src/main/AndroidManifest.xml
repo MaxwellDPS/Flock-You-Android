@@ -34,6 +34,10 @@
     <!-- Vibration for alerts -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Camera for the manual Bug Sweep IR spotter only. Requested at runtime when the user
+         opens that tool; frames are analysed in memory and never stored or sent. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
     <!-- Audio recording for ultrasonic beacon detection -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
@@ -146,6 +150,12 @@
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
     <uses-feature android:name="android.hardware.wifi" android:required="true" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <!-- The CAMERA permission implies these features; the app must stay installable without them -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
 
     <!-- Android Auto is optional - app works without it -->
     <uses-feature android:name="android.hardware.type.automotive" android:required="false" />
