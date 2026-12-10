@@ -4,7 +4,12 @@ Flock-You can read raw 802.11 frames when the OS image ships a small sniffer dae
 side lives in `app/src/main/java/com/flockyou/scanner/monitor/`; this file is the contract
 the OS side has to meet. Nothing here is available on sideload or stock system installs.
 
-The app only receives. It never asks the daemon to transmit (v1 has no transmit command).
+The app only receives. The daemon also has one transmit command (`ACTION`, below); the app
+does not use it yet, and when it does it will sit behind the active-probe authorization gate.
+
+The daemon is `vendor/chaos/wifimon` in the ChaOS tree. First target is the Pixel 9 family
+(BCM4390, monitor mode through the stock firmware). Pixel 8 firmware appears to have no
+monitor mode and is expected to answer `ERR unsupported`.
 
 ## Why a daemon
 
@@ -31,17 +36,22 @@ ASCII lines, `\n` terminated, at most 512 bytes each. The client speaks first.
 
 ```
 C: HELLO 1
-S: OK 1 iface=<name> bands=2g,5g,6g inject=0
+S: OK 1 iface=<name> bands=2g,5g inject=0 action=1
 ```
 
-`bands` lists what the chip can tune in monitor mode. `inject` is `0` in v1. Unknown
+`bands` lists what the chip can tune in monitor mode (6 GHz is not offered at present; a
+6 GHz frequency in `START` / `HOP` gets `ERR badarg channels`). `inject` is `0` in v1.
+`action=1` means the `ACTION` command exists. Unknown
 `key=value` pairs must be ignored by both sides. Any failure is one line and then close:
 
 ```
 S: ERR <code> <free text>
 ```
 
-Codes: `busy`, `unsupported` (chip or firmware has no monitor mode), `version`, `internal`.
+Codes: `busy`, `unsupported` (chip or firmware has no monitor mode), `version`, `badarg`,
+`internal` (for example the WiFi framework could not be switched off). The app treats
+`unsupported` and `version` as permanent, `busy` as "ask again in a minute" and the rest as
+faults to retry with backoff.
 
 ## Start
 
@@ -52,11 +62,13 @@ S: <pcap stream, until the connection closes>
 ```
 
 - `channels`: centre frequencies in MHz, 20 MHz width. Empty (`channels=`) means the
-  daemon's default hop list for every band it supports.
+  daemon's default hop list: 2.4 GHz channels 1-13 and every 20 MHz 5 GHz channel 36-165.
+  The app sends the empty list.
 - `dwell_ms`: time per channel, 50..5000.
 - `snaplen`: bytes kept per frame including the radiotap header, 128..4096.
-- On `START` the daemon takes the chip from the WiFi framework and enters monitor mode.
-  WiFi connectivity is expected to stop; scanning has priority over WiFi data.
+- On `START` the daemon takes the chip from the WiFi framework and enters monitor mode: it
+  saves the WiFi and scan-always state, switches both off, and restores them later. The app
+  never toggles WiFi itself. WiFi connectivity stops; scanning has priority over WiFi data.
 
 ## Stream
 
@@ -91,8 +103,28 @@ restarted, the daemon must leave monitor mode and give the chip back to the WiFi
 in the state it was in before `START` (WiFi on stays on). A crashed app must never leave the
 phone without WiFi.
 
-## Not in v1
+## ACTION (transmits; not used by the app yet)
 
-Frame injection (unicast RTS, null-data probes). It will be a separate command behind the
-`inject=1` capability and the app's active-probe authorization gate. The stock Broadcom
-firmware is not expected to support it.
+Only when not streaming, and only with WiFi on:
+
+```
+C: ACTION freq=<MHz> dst=<unicast mac> body=<hex>
+S: OK acked=0|1
+```
+
+One public action frame (`body[0]` must be `0x04`, at most 1024 bytes) sent off-channel
+through the normal firmware, from the phone's current WiFi address. `acked` says whether the
+addressed device acknowledged it, which any powered WiFi device in range does. No reply
+signal strength is available. Limits enforced by the daemon: one frame per second
+(`ERR ratelimit`), `ERR unavailable` when WiFi is off or capture is running, and
+`ERR internal no tx status` when the driver reports nothing within 1.5 s. Every frame is
+logged by the daemon with the destination cut to its first three octets.
+
+App rule: nothing may call this without a valid active-probe authorization
+(`ActiveProbeSettings.hasGlobalConsent`, inside the geofence when one is set), and a banner
+must be visible for as long as the feature is switched on.
+
+## Not available
+
+Raw frame injection (unicast RTS, null-data probes): `inject=0`. The stock Broadcom firmware
+does not accept arbitrary frames from the host.
