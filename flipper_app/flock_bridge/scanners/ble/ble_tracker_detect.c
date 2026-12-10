@@ -80,15 +80,11 @@ BleTrackerType ble_scanner_identify_tracker(
         }
     }
 
-    // Samsung SmartTag
-    if (manufacturer_id == MANUFACTURER_SAMSUNG && data_len >= 4) {
-        // SmartTag has specific service data pattern
-        // Check for SmartThings Find service
-        return BleTrackerSmartTag;
-    }
+    // Samsung SmartTag is identified by its SmartThings Find service data
+    // (0xFD5A) in ble_scanner_process_advertisement(); Samsung manufacturer
+    // data alone is sent by every Galaxy phone/watch/earbud.
 
-    // Tile - uses service UUID 0xFEED
-    // This would need service data check, not manufacturer data
+    // Tile is identified by its 0xFEED/0xFEEC service UUID / service data
 
     // Chipolo - uses specific manufacturer data pattern
     // Check for Chipolo signature
@@ -110,38 +106,65 @@ BleSpamType ble_scanner_identify_spam(
 
     if (!manufacturer_data || data_len < 2) return BleSpamNone;
 
-    // Apple popup spam (fake AirPods, etc.)
+    // Apple popup payloads: proximity pairing (AirPods etc.) and nearby
+    // action (setup popups). Nearby Info (0x10) is sent by every iPhone and
+    // is not a popup.
     if (manufacturer_id == MANUFACTURER_APPLE) {
         uint8_t type = manufacturer_data[0];
-
-        // Proximity pairing spam
-        if (type == APPLE_TYPE_AIRPODS || type == APPLE_TYPE_NEARBY) {
-            // Check for known spam patterns
-            // Flipper BLE spam uses specific byte patterns
-            if (data_len >= 27) {
-                // Check for non-standard length or patterns
-                // Real AirPods have specific structure
-                // Spam often has randomized or invalid data
-
-                // Heuristic: rapid advertising with changing data = spam
-                return BleSpamApplePopup;
-            }
+        if (type == APPLE_TYPE_AIRPODS || type == APPLE_TYPE_NEARBY_ACTION) {
+            return BleSpamApplePopup;
         }
     }
 
-    // Google FastPair spam
-    if (manufacturer_id == MANUFACTURER_GOOGLE) {
-        // FastPair service data indicates pairing request
-        // Spam sends many different model IDs rapidly
-        return BleSpamAndroidPopup;
-    }
-
-    // Microsoft Swift Pair spam
-    if (manufacturer_id == MANUFACTURER_MICROSOFT) {
+    // Microsoft Swift Pair (beacon ID 0x03). Other Microsoft beacons (CDP,
+    // 0x01) come from ordinary Windows PCs.
+    if (manufacturer_id == MANUFACTURER_MICROSOFT &&
+        manufacturer_data[0] == MICROSOFT_BEACON_SWIFT_PAIR) {
         return BleSpamWindowsPopup;
     }
 
+    // Google Fast Pair is carried in service data (0xFE2C), handled by the caller.
     return BleSpamNone;
+}
+
+// ============================================================================
+// Popup Spam Rate Detection
+// ============================================================================
+
+// Returns true if `category` popups have come from at least
+// BLE_SPAM_NEW_ADDR_THRESHOLD distinct addresses within BLE_SPAM_WINDOW_MS.
+// Caller holds scanner->mutex.
+static bool ble_scanner_spam_rate_exceeded(
+    BleScanner* scanner,
+    BleSpamType category,
+    const uint8_t* mac) {
+
+    if (category <= BleSpamNone || category > BleSpamDenialOfService) return false;
+
+    BleSpamWindow* w = &scanner->spam_window[category];
+    uint32_t now = furi_get_tick();
+
+    if (w->new_addr_count == 0 || (now - w->window_start) > BLE_SPAM_WINDOW_MS) {
+        w->window_start = now;
+        w->new_addr_count = 0;
+    }
+
+    // Count an address only if not among the most recently seen ones, so one
+    // real device advertising repeatedly does not add up.
+    bool recent = false;
+    for (int i = 0; i < BLE_SPAM_RECENT_ADDRS; i++) {
+        if (memcmp(w->recent[i], mac, 6) == 0) {
+            recent = true;
+            break;
+        }
+    }
+    if (!recent) {
+        memcpy(w->recent[w->recent_head], mac, 6);
+        w->recent_head = (w->recent_head + 1) % BLE_SPAM_RECENT_ADDRS;
+        if (w->new_addr_count < UINT16_MAX) w->new_addr_count++;
+    }
+
+    return w->new_addr_count >= BLE_SPAM_NEW_ADDR_THRESHOLD;
 }
 
 // ============================================================================
@@ -233,9 +256,7 @@ void ble_scanner_process_advertisement(
     // Filter by RSSI threshold
     if (rssi < scanner->config.rssi_threshold) return;
 
-    furi_mutex_acquire(scanner->mutex, FuriWaitForever);
-
-    // Parse advertisement data
+    // Parse advertisement data (no scanner state needed yet)
     BleDeviceExtended device = {0};
     memcpy(device.base.mac_address, address, 6);
     device.base.rssi = rssi;
@@ -249,6 +270,8 @@ void ble_scanner_process_advertisement(
     size_t manufacturer_data_len = 0;
     bool has_tile_service = false;
     bool has_chipolo_service = false;
+    bool has_smarttag_service = false;
+    bool has_fastpair_service = false;
 
     while (adv_data && offset < adv_data_len) {
         uint8_t len = adv_data[offset];
@@ -293,6 +316,19 @@ void ble_scanner_process_advertisement(
             }
             break;
 
+        case 0x16:  // Service Data - 16-bit UUID
+            if (data_len >= 2) {
+                uint16_t uuid16 = data[0] | (data[1] << 8);
+                if (uuid16 == SERVICE_DATA_SMARTTAG) {
+                    has_smarttag_service = true;
+                } else if (uuid16 == SERVICE_DATA_TILE || uuid16 == TILE_SERVICE_UUID_FEEC) {
+                    has_tile_service = true;
+                } else if (uuid16 == SERVICE_DATA_FASTPAIR) {
+                    has_fastpair_service = true;
+                }
+            }
+            break;
+
         case 0x06:  // Incomplete 128-bit UUIDs
         case 0x07:  // Complete 128-bit UUIDs
             if (data_len >= 16 && device.base.service_uuid_count < 4) {
@@ -317,7 +353,10 @@ void ble_scanner_process_advertisement(
 
     // Also check service UUIDs for trackers that don't use manufacturer data
     if (device.tracker_type == BleTrackerNone) {
-        if (has_tile_service) {
+        if (has_smarttag_service) {
+            device.tracker_type = BleTrackerSmartTag;
+            FURI_LOG_D(TAG, "SmartTag detected via SmartThings Find service data");
+        } else if (has_tile_service) {
             device.tracker_type = BleTrackerTile;
             FURI_LOG_D(TAG, "Tile tracker detected via service UUID");
         } else if (has_chipolo_service) {
@@ -326,9 +365,20 @@ void ble_scanner_process_advertisement(
         }
     }
 
-    // Identify spam
-    device.spam_type = ble_scanner_identify_spam(
+    // Popup category of this advertisement (not spam by itself)
+    BleSpamType popup = ble_scanner_identify_spam(
         manufacturer_data, manufacturer_data_len, manufacturer_id);
+    if (popup == BleSpamNone && has_fastpair_service) {
+        popup = BleSpamAndroidPopup;
+    }
+
+    furi_mutex_acquire(scanner->mutex, FuriWaitForever);
+
+    // Spam only when the popup category floods from many addresses
+    device.spam_type = (popup != BleSpamNone &&
+                        ble_scanner_spam_rate_exceeded(scanner, popup, address)) ?
+                           popup :
+                           BleSpamNone;
 
     // Check for following
     device.is_following = ble_scanner_check_device_following(scanner, address);
@@ -342,9 +392,14 @@ void ble_scanner_process_advertisement(
         scanner->stats.spam_detected++;
     }
 
-    // Invoke callback
-    if (scanner->config.callback) {
-        scanner->config.callback(&device, scanner->config.callback_context);
+    BleScanCallback callback = scanner->config.callback;
+    void* callback_context = scanner->config.callback_context;
+
+    furi_mutex_release(scanner->mutex);
+
+    // Invoke callback without holding scanner->mutex (it takes scheduler locks)
+    if (callback) {
+        callback(&device, callback_context);
     }
 
     if (device.tracker_type != BleTrackerNone) {
@@ -355,6 +410,4 @@ void ble_scanner_process_advertisement(
         FURI_LOG_W(TAG, "BLE Spam detected: %s",
             ble_scanner_get_spam_name(device.spam_type));
     }
-
-    furi_mutex_release(scanner->mutex);
 }

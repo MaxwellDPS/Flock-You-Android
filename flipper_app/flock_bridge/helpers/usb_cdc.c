@@ -58,8 +58,13 @@ static void cdc_state_callback(void* context, CdcState state) {
     FlockUsbCdc* usb = context;
     if (!usb) return;
 
+    // Interrupt context: only update the flag and wake the RX thread, which
+    // reports the change to the app (see usb_cdc_report_state).
     usb->connected = (state == CdcStateConnected);
-    FURI_LOG_I(TAG, "CDC state: %s", usb->connected ? "Connected" : "Disconnected");
+    if (!usb->connected) usb->dtr_seen = false;
+    if (usb->rx_semaphore) {
+        furi_semaphore_release(usb->rx_semaphore);
+    }
 }
 
 static void cdc_ctrl_line_callback(void* context, CdcCtrlLine ctrl_lines) {
@@ -67,12 +72,37 @@ static void cdc_ctrl_line_callback(void* context, CdcCtrlLine ctrl_lines) {
     if (!usb) return;
 
     bool dtr = (ctrl_lines & CdcCtrlLineDTR) != 0;
-    bool rts = (ctrl_lines & CdcCtrlLineRTS) != 0;
-    FURI_LOG_I(TAG, "CDC ctrl lines: DTR=%d RTS=%d", dtr, rts);
 
-    // Consider connected if DTR is asserted
+    // Interrupt context: no logging here. Consider connected if DTR is
+    // asserted; a host that raised DTR and drops it has closed the port.
+    // (Hosts that never assert DTR are detected on first received data.)
     if (dtr) {
+        usb->dtr_seen = true;
         usb->connected = true;
+    } else if (usb->dtr_seen) {
+        usb->dtr_seen = false;
+        usb->connected = false;
+    }
+    if (usb->rx_semaphore) {
+        furi_semaphore_release(usb->rx_semaphore);
+    }
+}
+
+// Report link state changes to the app from thread context.
+static void usb_cdc_report_state(FlockUsbCdc* usb) {
+    bool connected = usb->connected;
+    if (connected == usb->reported_connected) return;
+    usb->reported_connected = connected;
+
+    FURI_LOG_I(TAG, "CDC link %s", connected ? "connected" : "disconnected");
+
+    furi_mutex_acquire(usb->mutex, FuriWaitForever);
+    void (*callback)(void*, bool) = usb->state_callback;
+    void* ctx = usb->state_context;
+    furi_mutex_release(usb->mutex);
+
+    if (callback) {
+        callback(ctx, connected);
     }
 }
 
@@ -94,6 +124,8 @@ static int32_t usb_cdc_rx_thread(void* context) {
 
         if (!usb->running) break;
 
+        usb_cdc_report_state(usb);
+
         // Log periodically (every ~5 seconds)
         if (poll_count % 50 == 0) {
             FURI_LOG_D(TAG, "RX poll #%lu, connected=%d", poll_count, usb->connected);
@@ -111,8 +143,10 @@ static int32_t usb_cdc_rx_thread(void* context) {
                 received > 2 ? buffer[2] : 0,
                 received > 3 ? buffer[3] : 0);
 
-            // Auto-set connected
+            // Auto-set connected (and tell the app before it handles the
+            // request, so the reply is routed over USB)
             usb->connected = true;
+            usb_cdc_report_state(usb);
 
             // Write to stream buffer
             furi_stream_buffer_send(usb->rx_stream, buffer, received, 0);
@@ -298,6 +332,11 @@ bool flock_usb_cdc_send(FlockUsbCdc* usb, const uint8_t* data, size_t length) {
         return false;
     }
 
+    // Channel 1 does not exist while paused (single CDC mode) or stopped
+    if (!usb->running || usb->paused) {
+        return false;
+    }
+
     // Send data via CDC channel 1
     // Note: furi_hal_cdc_send returns void in newer firmware
     // We need to copy to non-const buffer as the API requires non-const
@@ -349,6 +388,19 @@ void flock_usb_cdc_set_callback(
     furi_mutex_acquire(usb->mutex, FuriWaitForever);
     usb->data_callback = callback;
     usb->callback_context = context;
+    furi_mutex_release(usb->mutex);
+}
+
+void flock_usb_cdc_set_state_callback(
+    FlockUsbCdc* usb,
+    void (*callback)(void* context, bool connected),
+    void* context) {
+
+    if (!usb) return;
+
+    furi_mutex_acquire(usb->mutex, FuriWaitForever);
+    usb->state_callback = callback;
+    usb->state_context = context;
     furi_mutex_release(usb->mutex);
 }
 

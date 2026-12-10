@@ -310,6 +310,35 @@ bool external_radio_send_command_sync(
     size_t* response_len,
     uint32_t timeout_ms);
 
+typedef enum {
+    ExtRadioAckOk,          // ACK (or nRF24 TX done) received
+    ExtRadioAckNack,        // Radio answered NACK
+    ExtRadioAckTimeout,     // No answer within timeout
+    ExtRadioAckSendFailed,  // Not running / busy / UART error
+} ExtRadioAckResult;
+
+/**
+ * Send a command and wait for the radio's ACK / NACK (or nRF24 TX-done) reply.
+ * Other frames received meanwhile are dispatched normally.
+ * Must not be called from the external radio worker thread or its callbacks.
+ */
+ExtRadioAckResult external_radio_send_command_wait_ack(
+    ExternalRadioManager* manager,
+    ExtRadioCommand cmd,
+    const uint8_t* payload,
+    size_t payload_len,
+    uint32_t timeout_ms);
+
+/**
+ * Register the data callback for asynchronous frames (overrides config.on_data).
+ * The callback is invoked from the external radio worker thread, never from
+ * the UART ISR, so it may take mutexes. Register before external_radio_start().
+ */
+void external_radio_set_data_callback(
+    ExternalRadioManager* manager,
+    ExtRadioDataCallback callback,
+    void* context);
+
 /**
  * Get the radio type name.
  */

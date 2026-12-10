@@ -15,13 +15,12 @@
 // External Radio Data Callback
 // ============================================================================
 
-static void wifi_scanner_radio_callback(
+void wifi_scanner_handle_radio_data(
+    WifiScanner* scanner,
     uint8_t cmd,
     const uint8_t* data,
-    size_t len,
-    void* context) {
+    size_t len) {
 
-    WifiScanner* scanner = context;
     if (!scanner || !scanner->running) return;
 
     furi_mutex_acquire(scanner->mutex, FuriWaitForever);
@@ -203,11 +202,8 @@ bool wifi_scanner_start(WifiScanner* scanner) {
     scanner->running = true;
     scanner->should_stop = false;
 
-    // Register callback with external radio
-    ExternalRadioConfig radio_config;
-    radio_config.on_data = wifi_scanner_radio_callback;
-    radio_config.callback_context = scanner;
-    UNUSED(radio_config); // Callback registration handled elsewhere
+    // Frames from the ESP32 reach wifi_scanner_handle_radio_data() through the
+    // detection scheduler's external radio router (scheduler_external_radio_callback).
 
     furi_mutex_release(scanner->mutex);
 

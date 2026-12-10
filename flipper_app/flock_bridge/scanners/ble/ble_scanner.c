@@ -141,7 +141,6 @@ static int32_t ble_scanner_worker(void* context) {
 
         // Dwell on channel, taking RSSI samples
         uint32_t dwell_start = furi_get_tick();
-        uint32_t packets_before = furi_hal_bt_get_transmitted_packets();
 
         while (!scanner->should_stop &&
                (furi_get_tick() - dwell_start) < dwell_time_ms) {
@@ -158,15 +157,18 @@ static int32_t ble_scanner_worker(void* context) {
             furi_delay_ms(sample_interval_ms);
         }
 
-        // Stop packet RX
-        furi_hal_bt_stop_packet_test();
-
-        // Check how many packets were received
-        uint32_t packets_after = furi_hal_bt_get_transmitted_packets();
-        uint32_t packets_received = packets_after - packets_before;
+        // Stop packet RX. Its return value is the number of packets received
+        // during the RX test (furi_hal_bt_get_transmitted_packets() counts TX
+        // packets and was always 0 here).
+        uint32_t packets_received = furi_hal_bt_stop_packet_test();
 
         if (packets_received > 0 || current->rssi_max > scanner->config.rssi_threshold) {
             current->activity_count++;
+
+            bool report = false;
+            BleDeviceExtended activity_device = {0};
+            BleScanCallback callback = NULL;
+            void* callback_context = NULL;
 
             furi_mutex_acquire(scanner->mutex, FuriWaitForever);
 
@@ -185,7 +187,9 @@ static int32_t ble_scanner_worker(void* context) {
                 // If callback is set, report activity detection
                 // We create a "synthetic" device entry for the activity
                 if (scanner->config.callback) {
-                    BleDeviceExtended activity_device = {0};
+                    callback = scanner->config.callback;
+                    callback_context = scanner->config.callback_context;
+                    report = true;
                     activity_device.base.rssi = current->rssi_max;
                     activity_device.base.is_connectable = false;
                     activity_device.tracker_type = BleTrackerNone;
@@ -205,12 +209,16 @@ static int32_t ble_scanner_worker(void* context) {
                     activity_device.base.mac_address[3] = (now >> 16) & 0xFF;
                     activity_device.base.mac_address[4] = (now >> 8) & 0xFF;
                     activity_device.base.mac_address[5] = now & 0xFF;
-
-                    scanner->config.callback(&activity_device, scanner->config.callback_context);
                 }
             }
 
             furi_mutex_release(scanner->mutex);
+
+            // Invoke the callback without holding scanner->mutex: it takes the
+            // scheduler's locks, and ble_scanner_stop() takes scanner->mutex.
+            if (report && callback) {
+                callback(&activity_device, callback_context);
+            }
         }
 
         // Move to next channel
@@ -336,7 +344,7 @@ bool ble_scanner_start(BleScanner* scanner) {
 
     // Start worker thread
     scanner->worker_thread = furi_thread_alloc_ex(
-        "BleScanWorker", 1024, ble_scanner_worker, scanner);  // Reduced from 2048
+        "BleScanWorker", 2048, ble_scanner_worker, scanner);  // snprintf + logging need >1K
     furi_thread_start(scanner->worker_thread);
 
     FURI_LOG_I(TAG, "BLE scan started (RF test mode)");

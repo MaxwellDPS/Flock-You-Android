@@ -12,17 +12,15 @@
 #define TAG "ProbeWiFi"
 
 void handle_wifi_probe_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t length) {
+    // Authorisation gate: refuse before parsing unless armed on the Flipper
+    if (!flock_probe_check_armed(app)) return;
+
     notification_message(app->notifications, &sequence_blink_magenta_10);
     notification_message(app->notifications, &sequence_blink_magenta_10);
 
     FlockWifiProbePayload wifi_payload;
     if (!flock_protocol_parse_wifi_probe(buffer, length, &wifi_payload)) {
-        size_t len = flock_protocol_create_error(
-            FLOCK_ERR_INVALID_PARAM, "Invalid WiFi probe parameters",
-            app->tx_buffer, sizeof(app->tx_buffer));
-        if (len > 0) {
-            flock_bridge_send_data(app, app->tx_buffer, len);
-        }
+        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "Invalid WiFi probe parameters");
         return;
     }
 
@@ -32,12 +30,7 @@ void handle_wifi_probe_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t len
     // Check if external radio (ESP32) is available
     if (!app->external_radio || !external_radio_is_connected(app->external_radio)) {
         FURI_LOG_W(TAG, "WiFi Probe: External radio not available");
-        size_t len = flock_protocol_create_error(
-            FLOCK_ERR_HARDWARE_FAIL, "ESP32 radio not connected",
-            app->tx_buffer, sizeof(app->tx_buffer));
-        if (len > 0) {
-            flock_bridge_send_data(app, app->tx_buffer, len);
-        }
+        flock_probe_send_error(app, FLOCK_ERR_HARDWARE_FAIL, "ESP32 radio not connected");
         return;
     }
 
@@ -46,26 +39,14 @@ void handle_wifi_probe_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t len
     cmd_data[0] = wifi_payload.ssid_len;
     memcpy(&cmd_data[1], wifi_payload.ssid, wifi_payload.ssid_len);
 
-    // Send WiFi probe command to external radio
-    if (external_radio_send_command(
-            app->external_radio,
-            ExtRadioCmdWifiProbe,
-            cmd_data,
-            1 + wifi_payload.ssid_len)) {
-        FURI_LOG_I(TAG, "WiFi Probe TX: sent to ESP32");
-        notification_message(app->notifications, &sequence_blink_cyan_100);
-
-        size_t len = flock_protocol_create_heartbeat(app->tx_buffer, sizeof(app->tx_buffer));
-        if (len > 0) {
-            flock_bridge_send_data(app, app->tx_buffer, len);
-        }
-    } else {
-        FURI_LOG_E(TAG, "WiFi Probe TX: failed to send to ESP32");
-        size_t len = flock_protocol_create_error(
-            FLOCK_ERR_HARDWARE_FAIL, "Failed to send WiFi probe command",
-            app->tx_buffer, sizeof(app->tx_buffer));
-        if (len > 0) {
-            flock_bridge_send_data(app, app->tx_buffer, len);
-        }
+    // Send WiFi probe command to external radio and wait for its ACK/NACK
+    if (!flock_probe_ext_command(app, ExtRadioCmdWifiProbe, cmd_data,
+            1 + wifi_payload.ssid_len, FLOCK_PROBE_EXT_ACK_TIMEOUT_MS)) {
+        FURI_LOG_E(TAG, "WiFi Probe TX: ESP32 did not accept the command");
+        return;
     }
+
+    FURI_LOG_I(TAG, "WiFi Probe TX: accepted by ESP32");
+    notification_message(app->notifications, &sequence_blink_cyan_100);
+    flock_probe_send_ok(app);
 }

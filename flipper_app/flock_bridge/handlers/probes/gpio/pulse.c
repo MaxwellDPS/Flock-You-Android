@@ -11,17 +11,15 @@
 #define TAG "ProbeGPIO"
 
 void handle_gpio_pulse_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t length) {
+    // Authorisation gate: refuse before parsing unless armed on the Flipper
+    if (!flock_probe_check_armed(app)) return;
+
     notification_message(app->notifications, &sequence_blink_magenta_10);
     notification_message(app->notifications, &sequence_blink_magenta_10);
 
     FlockGpioPulsePayload gpio_payload;
     if (!flock_protocol_parse_gpio_pulse(buffer, length, &gpio_payload)) {
-        size_t len = flock_protocol_create_error(
-            FLOCK_ERR_INVALID_PARAM, "Invalid GPIO pulse parameters",
-            app->tx_buffer, sizeof(app->tx_buffer));
-        if (len > 0) {
-            flock_bridge_send_data(app, app->tx_buffer, len);
-        }
+        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "Invalid GPIO pulse parameters");
         return;
     }
 
@@ -30,14 +28,9 @@ void handle_gpio_pulse_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t len
 
     // Validate parameters for safety
     if (gpio_payload.frequency_hz < 1 || gpio_payload.frequency_hz > 500000 ||
-        gpio_payload.duration_ms < 10 || gpio_payload.duration_ms > 10000 ||
+        gpio_payload.duration_ms < 10 || gpio_payload.duration_ms > FLOCK_PROBE_MAX_AIRTIME_MS ||
         gpio_payload.pulse_count < 1 || gpio_payload.pulse_count > 1000) {
-        size_t len = flock_protocol_create_error(
-            FLOCK_ERR_INVALID_PARAM, "GPIO pulse params out of range",
-            app->tx_buffer, sizeof(app->tx_buffer));
-        if (len > 0) {
-            flock_bridge_send_data(app, app->tx_buffer, len);
-        }
+        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "GPIO pulse params out of range");
         return;
     }
 
@@ -67,8 +60,5 @@ void handle_gpio_pulse_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t len
     FURI_LOG_I(TAG, "GPIO Pulse TX complete");
 
     // Send success response
-    size_t len = flock_protocol_create_heartbeat(app->tx_buffer, sizeof(app->tx_buffer));
-    if (len > 0) {
-        flock_bridge_send_data(app, app->tx_buffer, len);
-    }
+    flock_probe_send_ok(app);
 }

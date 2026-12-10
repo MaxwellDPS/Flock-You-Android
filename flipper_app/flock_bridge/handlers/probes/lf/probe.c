@@ -11,30 +11,23 @@
 #define TAG "ProbeLF"
 
 void handle_lf_probe_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t length) {
+    // Authorisation gate: refuse before parsing unless armed on the Flipper
+    if (!flock_probe_check_armed(app)) return;
+
     notification_message(app->notifications, &sequence_blink_magenta_10);
     notification_message(app->notifications, &sequence_blink_magenta_10);
 
     FlockLfProbePayload lf_payload;
     if (!flock_protocol_parse_lf_probe(buffer, length, &lf_payload)) {
-        size_t len = flock_protocol_create_error(
-            FLOCK_ERR_INVALID_PARAM, "Invalid LF probe parameters",
-            app->tx_buffer, sizeof(app->tx_buffer));
-        if (len > 0) {
-            flock_bridge_send_data(app, app->tx_buffer, len);
-        }
+        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "Invalid LF probe parameters");
         return;
     }
 
     FURI_LOG_I(TAG, "LF Probe TX: %u ms", lf_payload.duration_ms);
 
-    // Validate duration (max 10 seconds for safety)
-    if (lf_payload.duration_ms < 10 || lf_payload.duration_ms > 10000) {
-        size_t len = flock_protocol_create_error(
-            FLOCK_ERR_INVALID_PARAM, "Duration must be 10-10000ms",
-            app->tx_buffer, sizeof(app->tx_buffer));
-        if (len > 0) {
-            flock_bridge_send_data(app, app->tx_buffer, len);
-        }
+    // Validate duration (capped at the per-command airtime limit)
+    if (lf_payload.duration_ms < 10 || lf_payload.duration_ms > FLOCK_PROBE_MAX_AIRTIME_MS) {
+        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "Duration must be 10-5000ms");
         return;
     }
 
@@ -61,8 +54,5 @@ void handle_lf_probe_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t lengt
     notification_message(app->notifications, &sequence_blink_cyan_100);
 
     // Send success response
-    size_t len = flock_protocol_create_heartbeat(app->tx_buffer, sizeof(app->tx_buffer));
-    if (len > 0) {
-        flock_bridge_send_data(app, app->tx_buffer, len);
-    }
+    flock_probe_send_ok(app);
 }

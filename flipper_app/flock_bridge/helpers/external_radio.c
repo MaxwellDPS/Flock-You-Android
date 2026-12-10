@@ -82,6 +82,11 @@ bool external_radio_start(ExternalRadioManager* manager) {
         return false;
     }
 
+    // ISR -> worker byte stream must exist before async RX starts
+    if (!manager->rx_stream) {
+        manager->rx_stream = furi_stream_buffer_alloc(EXT_RADIO_RX_STREAM_SIZE, 1);
+    }
+
     // Initialize serial
     furi_hal_serial_init(manager->serial, manager->config.baud_rate);
     furi_hal_serial_async_rx_start(
@@ -107,7 +112,7 @@ bool external_radio_start(ExternalRadioManager* manager) {
     manager->should_stop = false;
 
     manager->worker_thread = furi_thread_alloc_ex(
-        "ExtRadioWorker", 1024, external_radio_worker, manager);  // Reduced from 2048
+        "ExtRadioWorker", EXT_RADIO_WORKER_STACK_SIZE, external_radio_worker, manager);
     if (!manager->worker_thread) {
         FURI_LOG_E(TAG, "Failed to allocate worker thread");
         // Clean up serial
@@ -118,6 +123,8 @@ bool external_radio_start(ExternalRadioManager* manager) {
         manager->serial_active = false;
         manager->running = false;
         manager->state = ExternalRadioStateError;
+        furi_stream_buffer_free(manager->rx_stream);
+        manager->rx_stream = NULL;
         return false;
     }
 
@@ -163,6 +170,12 @@ void external_radio_stop(ExternalRadioManager* manager) {
         furi_hal_serial_control_release(manager->serial);
         manager->serial = NULL;
         manager->serial_active = false;
+    }
+
+    // RX ISR stopped and worker joined: nothing touches the stream now
+    if (manager->rx_stream) {
+        furi_stream_buffer_free(manager->rx_stream);
+        manager->rx_stream = NULL;
     }
 
     // Clear state

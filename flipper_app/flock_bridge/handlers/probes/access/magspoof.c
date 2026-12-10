@@ -10,15 +10,102 @@
 
 #define TAG "ProbeMagSpoof"
 
+// Bit cell half-period (~450 bit/s), same for both tracks
+#define MAGSPOOF_HALF_PERIOD_US 1111
+#define MAGSPOOF_LEADING_ZEROS  25
+#define MAGSPOOF_TRAILING_ZEROS 25
+
+typedef struct {
+    bool level;  // current coil drive level
+} MagSpoofCoil;
+
+// F2F (Aiken biphase): a flux transition at the start of every bit cell, and
+// an extra transition in the middle of the cell for a 1.
+static void magspoof_bit(MagSpoofCoil* coil, uint8_t bit) {
+    coil->level = !coil->level;
+    furi_hal_gpio_write(&gpio_ext_pc3, coil->level);
+    furi_delay_us(MAGSPOOF_HALF_PERIOD_US);
+    if (bit) {
+        coil->level = !coil->level;
+        furi_hal_gpio_write(&gpio_ext_pc3, coil->level);
+    }
+    furi_delay_us(MAGSPOOF_HALF_PERIOD_US);
+}
+
+// Send one character: `data_bits` bits LSB first, then odd parity
+static void magspoof_char(MagSpoofCoil* coil, uint8_t value, uint8_t data_bits) {
+    uint8_t parity = 1;
+    for (uint8_t b = 0; b < data_bits; b++) {
+        uint8_t bit = (value >> b) & 1;
+        magspoof_bit(coil, bit);
+        parity ^= bit;
+    }
+    magspoof_bit(coil, parity);
+}
+
+// Strip optional start/end sentinels the caller may have included.
+static void magspoof_trim(const char** data, uint8_t* len, char start, char end) {
+    if (*len > 0 && (*data)[0] == start) {
+        (*data)++;
+        (*len)--;
+    }
+    if (*len > 0 && (*data)[*len - 1] == end) {
+        (*len)--;
+    }
+}
+
+// Validate characters for a track: value = ch - base must fit in data_bits
+static bool magspoof_valid(const char* data, uint8_t len, uint8_t base, uint8_t data_bits) {
+    for (uint8_t i = 0; i < len; i++) {
+        uint8_t ch = (uint8_t)data[i];
+        if (ch < base || (uint8_t)(ch - base) >= (1U << data_bits)) return false;
+    }
+    return true;
+}
+
+// Send a complete track: zeros, start sentinel, data, end sentinel, LRC, zeros
+static void magspoof_track(
+    MagSpoofCoil* coil,
+    const char* data,
+    uint8_t len,
+    uint8_t base,
+    uint8_t data_bits,
+    uint8_t start_sentinel,
+    uint8_t end_sentinel) {
+
+    uint8_t mask = (uint8_t)((1U << data_bits) - 1);
+    uint8_t lrc = 0;
+
+    for (int i = 0; i < MAGSPOOF_LEADING_ZEROS; i++) magspoof_bit(coil, 0);
+
+    magspoof_char(coil, start_sentinel, data_bits);
+    lrc ^= start_sentinel;
+
+    for (uint8_t i = 0; i < len; i++) {
+        uint8_t value = (uint8_t)((uint8_t)data[i] - base) & mask;
+        magspoof_char(coil, value, data_bits);
+        lrc ^= value;
+    }
+
+    magspoof_char(coil, end_sentinel, data_bits);
+    lrc ^= end_sentinel;
+
+    // Longitudinal redundancy check (XOR of data bits, own odd parity)
+    magspoof_char(coil, lrc & mask, data_bits);
+
+    for (int i = 0; i < MAGSPOOF_TRAILING_ZEROS; i++) magspoof_bit(coil, 0);
+}
+
 void handle_magspoof_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t length) {
+    // Authorisation gate: refuse before parsing unless armed on the Flipper
+    if (!flock_probe_check_armed(app)) return;
+
     notification_message(app->notifications, &sequence_blink_magenta_10);
     notification_message(app->notifications, &sequence_blink_magenta_10);
 
     FlockMagSpoofPayload mag_payload;
     if (!flock_protocol_parse_magspoof(buffer, length, &mag_payload)) {
-        size_t len = flock_protocol_create_error(FLOCK_ERR_INVALID_PARAM,
-            "Invalid MagSpoof parameters", app->tx_buffer, sizeof(app->tx_buffer));
-        if (len > 0) flock_bridge_send_data(app, app->tx_buffer, len);
+        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "Invalid MagSpoof parameters");
         return;
     }
 
@@ -26,72 +113,45 @@ void handle_magspoof_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t lengt
 
     if ((mag_payload.track1_len == 0 && mag_payload.track2_len == 0) ||
         mag_payload.track1_len > 79 || mag_payload.track2_len > 40) {
-        size_t len = flock_protocol_create_error(FLOCK_ERR_INVALID_PARAM,
-            "MagSpoof track data invalid", app->tx_buffer, sizeof(app->tx_buffer));
-        if (len > 0) flock_bridge_send_data(app, app->tx_buffer, len);
+        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "MagSpoof track data invalid");
         return;
     }
 
-    // Track 2 timing: ~450 Hz F2F encoding
-    const uint32_t TRACK2_HALF_PERIOD_US = 1111;
+    // Track 1: 6-bit chars (0x20-0x5F), sentinels '%' / '?'
+    // Track 2: 4-bit chars (0x30-0x3F), sentinels ';' / '?'
+    const char* t1 = mag_payload.track1;
+    uint8_t t1_len = mag_payload.track1_len;
+    const char* t2 = mag_payload.track2;
+    uint8_t t2_len = mag_payload.track2_len;
+    magspoof_trim(&t1, &t1_len, '%', '?');
+    magspoof_trim(&t2, &t2_len, ';', '?');
+
+    if (!magspoof_valid(t1, t1_len, 0x20, 6) || !magspoof_valid(t2, t2_len, 0x30, 4)) {
+        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "MagSpoof track has invalid characters");
+        return;
+    }
+    if (t1_len == 0 && t2_len == 0) {
+        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "MagSpoof track data empty");
+        return;
+    }
 
     // Configure coil driver GPIO
     furi_hal_gpio_init(&gpio_ext_pc3, GpioModeOutputPushPull, GpioPullNo, GpioSpeedVeryHigh);
+    furi_hal_gpio_write(&gpio_ext_pc3, false);
+    MagSpoofCoil coil = {.level = false};
     FURI_LOG_I(TAG, "MagSpoof: starting transmission");
 
-    // Macro for F2F bit encoding
-    #define MAGSPOOF_BIT(hp, bv) do { \
-        if (bv) { \
-            furi_hal_gpio_write(&gpio_ext_pc3, true); furi_delay_us(hp); \
-            furi_hal_gpio_write(&gpio_ext_pc3, false); furi_delay_us(hp); \
-        } else { \
-            furi_hal_gpio_write(&gpio_ext_pc3, true); furi_delay_us(hp/2); \
-            furi_hal_gpio_write(&gpio_ext_pc3, false); furi_delay_us(hp/2); \
-            furi_hal_gpio_write(&gpio_ext_pc3, true); furi_delay_us(hp/2); \
-            furi_hal_gpio_write(&gpio_ext_pc3, false); furi_delay_us(hp/2); \
-        } \
-    } while(0)
-
-    // Leading zeros
-    for (int i = 0; i < 25; i++) MAGSPOOF_BIT(TRACK2_HALF_PERIOD_US, 0);
-
-    // Track 2 data
-    if (mag_payload.track2_len > 0) {
-        // Start sentinel: 11010 (;)
-        MAGSPOOF_BIT(TRACK2_HALF_PERIOD_US, 1);
-        MAGSPOOF_BIT(TRACK2_HALF_PERIOD_US, 0);
-        MAGSPOOF_BIT(TRACK2_HALF_PERIOD_US, 1);
-        MAGSPOOF_BIT(TRACK2_HALF_PERIOD_US, 1);
-        MAGSPOOF_BIT(TRACK2_HALF_PERIOD_US, 0);
-
-        // Data characters (5 bits each: 4 data + 1 parity)
-        for (uint8_t i = 0; i < mag_payload.track2_len; i++) {
-            uint8_t ch = (uint8_t)mag_payload.track2[i];
-            uint8_t parity = 1;
-            for (int bit = 0; bit < 4; bit++) {
-                uint8_t b = (ch >> bit) & 1;
-                MAGSPOOF_BIT(TRACK2_HALF_PERIOD_US, b);
-                parity ^= b;
-            }
-            MAGSPOOF_BIT(TRACK2_HALF_PERIOD_US, parity);
-        }
-
-        // End sentinel: 11111 (?)
-        for (int i = 0; i < 5; i++) MAGSPOOF_BIT(TRACK2_HALF_PERIOD_US, 1);
+    if (t1_len > 0) {
+        magspoof_track(&coil, t1, t1_len, 0x20, 6, '%' - 0x20, '?' - 0x20);
     }
-
-    #undef MAGSPOOF_BIT
-
-    // Trailing zeros
-    for (int i = 0; i < 25; i++) {
-        furi_hal_gpio_write(&gpio_ext_pc3, false);
-        furi_delay_us(TRACK2_HALF_PERIOD_US);
+    if (t2_len > 0) {
+        magspoof_track(&coil, t2, t2_len, 0x30, 4, ';' - 0x30, '?' - 0x30);
     }
 
     // Reset GPIO
+    furi_hal_gpio_write(&gpio_ext_pc3, false);
     furi_hal_gpio_init(&gpio_ext_pc3, GpioModeAnalog, GpioPullNo, GpioSpeedLow);
     FURI_LOG_I(TAG, "MagSpoof TX complete");
 
-    size_t len = flock_protocol_create_heartbeat(app->tx_buffer, sizeof(app->tx_buffer));
-    if (len > 0) flock_bridge_send_data(app, app->tx_buffer, len);
+    flock_probe_send_ok(app);
 }

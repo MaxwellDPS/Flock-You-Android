@@ -37,6 +37,14 @@ struct FlockNfcScanner {
     // State
     bool running;
 
+    // The SDK scanner sits in its "complete" state after a detection (and
+    // keeps re-reporting it) until stopped. A detection is reported once,
+    // then the scanner is restarted after UID_COOLDOWN_MS by
+    // flock_nfc_scanner_tick() from the owner's thread (it cannot be stopped
+    // from its own callback: stop joins the SDK worker thread).
+    volatile bool detected;
+    uint32_t detected_at;
+
     // UID history
     UidHistoryEntry uid_history[MAX_UID_HISTORY];
     uint8_t history_count;
@@ -193,7 +201,15 @@ static void nfc_scanner_callback(NfcScannerEvent event, void* context) {
     if (event.type == NfcScannerEventTypeDetected) {
         furi_mutex_acquire(scanner->mutex, FuriWaitForever);
 
+        if (scanner->detected) {
+            // Already reported; waiting for the restart
+            furi_mutex_release(scanner->mutex);
+            return;
+        }
+
         uint32_t now = furi_get_tick();
+        scanner->detected = true;
+        scanner->detected_at = now;
 
         // Process each detected protocol
         for (size_t i = 0; i < event.data.protocol_num; i++) {
@@ -309,6 +325,7 @@ bool flock_nfc_scanner_start(FlockNfcScanner* scanner) {
     furi_mutex_acquire(scanner->mutex, FuriWaitForever);
 
     scanner->running = true;
+    scanner->detected = false;
 
     // Start the SDK scanner with our callback
     nfc_scanner_start(scanner->sdk_scanner, nfc_scanner_callback, scanner);
@@ -331,6 +348,18 @@ void flock_nfc_scanner_stop(FlockNfcScanner* scanner) {
     furi_mutex_acquire(scanner->mutex, FuriWaitForever);
     scanner->running = false;
     furi_mutex_release(scanner->mutex);
+}
+
+void flock_nfc_scanner_tick(FlockNfcScanner* scanner) {
+    if (!scanner || !scanner->running || !scanner->detected) return;
+
+    if ((furi_get_tick() - scanner->detected_at) < furi_ms_to_ticks(UID_COOLDOWN_MS)) {
+        return;
+    }
+
+    FURI_LOG_D(TAG, "NFC cooldown over - restarting scanner");
+    flock_nfc_scanner_stop(scanner);
+    flock_nfc_scanner_start(scanner);  // clears `detected`
 }
 
 bool flock_nfc_scanner_is_running(FlockNfcScanner* scanner) {
