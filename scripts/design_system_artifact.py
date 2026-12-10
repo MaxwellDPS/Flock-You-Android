@@ -102,6 +102,16 @@ FAMILY_USAGE = {
                "`fy-surface`).",
 }
 
+# Map overlay categories (osmdroid overlays and their Compose legend). Drawn on map tiles, so
+# every marker also carries a shape and the white outline.
+MAP_USAGE = {
+    "knownAlpr": "Known-camera layer: marker and cluster fill for a licence plate reader from the imported dataset.",
+    "knownCamera": "Known-camera layer: marker and cluster fill for any other camera from the imported dataset.",
+    "remoteIdDrone": "Drone Remote ID: marker for the drone's reported position.",
+    "remoteIdOperator": "Drone Remote ID: marker for the operator's reported position and the line to the drone.",
+    "markerOutline": "Outline and glyph on every map marker, so it reads on light and dark tiles.",
+}
+
 SIZE_USAGE = {
     "touchTarget": "Minimum width and height of every interactive element.",
     "rowMinHeight": "Minimum height of a settings row.",
@@ -155,6 +165,8 @@ def color_usage(path) -> str:
                                             key=path[1])
     if family == "protocol":
         return FAMILY_USAGE[family].format(label=dt.PROTOCOL_META[path[1]][0])
+    if family == "map":
+        return MAP_USAGE[path[1]]
     return FAMILY_USAGE[family].format(label=dt.FAMILY_LABELS[family][path[1]])
 
 
