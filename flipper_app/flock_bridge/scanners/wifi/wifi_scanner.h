@@ -179,6 +179,18 @@ void wifi_scanner_stop(WifiScanner* scanner);
 bool wifi_scanner_is_running(WifiScanner* scanner);
 
 /**
+ * Handle an asynchronous WiFi frame from the external radio
+ * (ExtRadioRespWifiNetwork / Probe / Deauth / ScanDone).
+ * Called by the detection scheduler's external radio router from the
+ * external radio worker thread (never from the UART ISR).
+ */
+void wifi_scanner_handle_radio_data(
+    WifiScanner* scanner,
+    uint8_t cmd,
+    const uint8_t* data,
+    size_t len);
+
+/**
  * Set scan channel (0 = channel hop).
  */
 void wifi_scanner_set_channel(WifiScanner* scanner, uint8_t channel);

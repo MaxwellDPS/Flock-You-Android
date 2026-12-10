@@ -1,6 +1,7 @@
 #include "external_radio_internal.h"
 
-// Serial Callback - UART Protocol RX State Machine
+// Serial Callback - runs in the UART RX ISR.
+// Only copies bytes into rx_stream: no parsing, no logging, no callbacks.
 
 void external_radio_serial_callback(
     FuriHalSerialHandle* handle,
@@ -8,100 +9,144 @@ void external_radio_serial_callback(
     void* context) {
 
     ExternalRadioManager* manager = context;
-    UNUSED(handle);
 
     if (event == FuriHalSerialRxEventData) {
-        uint8_t byte = furi_hal_serial_async_rx(manager->serial);
+        uint8_t byte = furi_hal_serial_async_rx(handle);
         manager->last_rx_time = furi_get_tick();
+        FuriStreamBuffer* stream = manager->rx_stream;
+        if (stream) {
+            // Non-blocking; a dropped byte just fails the frame CRC
+            furi_stream_buffer_send(stream, &byte, 1, 0);
+        }
+    }
+}
 
-        // Parse incoming data using state machine
-        switch (manager->rx_state) {
-        case RxStateWaitStart:
-            if (byte == EXT_RADIO_START_BYTE) {
-                manager->rx_state = RxStateLenHigh;
-                manager->rx_crc = 0;
-            }
-            break;
+// Frame dispatch (worker thread)
 
-        case RxStateLenHigh:
-            manager->rx_payload_len = (uint16_t)byte << 8;
-            manager->rx_crc ^= byte;
-            manager->rx_state = RxStateLenLow;
-            break;
+static void external_radio_dispatch_frame(ExternalRadioManager* manager) {
+    // An ACK while we are probing means a radio answered our ping:
+    // this is the only place detection/reconnect can learn that.
+    if (manager->state == ExternalRadioStateConnecting &&
+        manager->rx_cmd == ExtRadioRespAck) {
+        manager->state = ExternalRadioStateConnected;
+    }
 
-        case RxStateLenLow:
-            manager->rx_payload_len |= byte;
-            manager->rx_crc ^= byte;
-            if (manager->rx_payload_len > EXT_RADIO_MAX_PAYLOAD) {
-                FURI_LOG_W(TAG, "Payload too large: %d", manager->rx_payload_len);
-                manager->rx_state = RxStateWaitStart;
-            } else {
-                manager->rx_state = RxStateCmd;
-            }
-            break;
+    bool consumed = false;
+    furi_mutex_acquire(manager->mutex, FuriWaitForever);
+    if (manager->sync_waiting && manager->sync_response_buf) {
+        // Copy response for sync command
+        size_t copy_len = manager->rx_payload_len;
+        if (copy_len > manager->sync_response_max) {
+            copy_len = manager->sync_response_max;
+        }
+        memcpy(manager->sync_response_buf, manager->rx_buffer, copy_len);
+        if (manager->sync_response_len) {
+            *manager->sync_response_len = copy_len;
+        }
+        manager->sync_waiting = false;
+        furi_semaphore_release(manager->response_sem);
+        consumed = true;
+    } else if (manager->ack_waiting &&
+               (manager->rx_cmd == ExtRadioRespAck ||
+                manager->rx_cmd == ExtRadioRespNack ||
+                manager->rx_cmd == ExtRadioRespNrf24TxDone)) {
+        manager->ack_cmd = manager->rx_cmd;
+        manager->ack_waiting = false;
+        furi_semaphore_release(manager->response_sem);
+        consumed = true;
+    }
+    furi_mutex_release(manager->mutex);
+    if (consumed) return;
 
-        case RxStateCmd:
-            manager->rx_cmd = byte;
-            manager->rx_crc ^= byte;
-            manager->rx_payload_idx = 0;
-            if (manager->rx_payload_len > 0) {
-                manager->rx_state = RxStatePayload;
-            } else {
-                manager->rx_state = RxStateCrc;
-            }
-            break;
+    // Async callback - thread context, so handlers may take mutexes
+    ExtRadioDataCallback cb = manager->data_callback;
+    void* cb_ctx = manager->data_callback_context;
+    if (!cb) {
+        cb = manager->config.on_data;
+        cb_ctx = manager->config.callback_context;
+    }
+    if (cb) {
+        cb(manager->rx_cmd, manager->rx_buffer, manager->rx_payload_len, cb_ctx);
+    }
+}
 
-        case RxStatePayload:
-            // Bounds check to prevent buffer overflow (defensive programming)
-            if (manager->rx_payload_idx >= EXT_RADIO_MAX_PAYLOAD) {
-                FURI_LOG_E(TAG, "Payload index overflow: %d", manager->rx_payload_idx);
-                manager->rx_state = RxStateWaitStart;
-                break;
-            }
-            manager->rx_buffer[manager->rx_payload_idx++] = byte;
-            manager->rx_crc ^= byte;
-            if (manager->rx_payload_idx >= manager->rx_payload_len) {
-                manager->rx_state = RxStateCrc;
-            }
-            break;
+static void external_radio_parse_byte(ExternalRadioManager* manager, uint8_t byte) {
+    switch (manager->rx_state) {
+    case RxStateWaitStart:
+        if (byte == EXT_RADIO_START_BYTE) {
+            manager->rx_state = RxStateLenHigh;
+            manager->rx_crc = 0;
+        }
+        break;
 
-        case RxStateCrc:
-            if (byte == manager->rx_crc) {
-                // Valid packet received.
-                // An ACK while we are probing means a radio answered our ping:
-                // this is the only place detection/reconnect can learn that.
-                if (manager->state == ExternalRadioStateConnecting &&
-                   manager->rx_cmd == ExtRadioRespAck) {
-                    manager->state = ExternalRadioStateConnected;
-                }
+    case RxStateLenHigh:
+        manager->rx_payload_len = (uint16_t)byte << 8;
+        manager->rx_crc ^= byte;
+        manager->rx_state = RxStateLenLow;
+        break;
 
-                // Handle in worker thread via flag/queue
-                if (manager->sync_waiting && manager->sync_response_buf) {
-                    // Copy response for sync command
-                    size_t copy_len = manager->rx_payload_len;
-                    if (copy_len > manager->sync_response_max) {
-                        copy_len = manager->sync_response_max;
-                    }
-                    memcpy(manager->sync_response_buf, manager->rx_buffer, copy_len);
-                    if (manager->sync_response_len) {
-                        *manager->sync_response_len = copy_len;
-                    }
-                    manager->sync_waiting = false;
-                    furi_semaphore_release(manager->response_sem);
-                } else if (manager->config.on_data) {
-                    // Async callback
-                    manager->config.on_data(
-                        manager->rx_cmd,
-                        manager->rx_buffer,
-                        manager->rx_payload_len,
-                        manager->config.callback_context);
-                }
-            } else {
-                FURI_LOG_W(TAG, "CRC mismatch: got 0x%02X, expected 0x%02X",
-                    byte, manager->rx_crc);
-            }
+    case RxStateLenLow:
+        manager->rx_payload_len |= byte;
+        manager->rx_crc ^= byte;
+        if (manager->rx_payload_len > EXT_RADIO_MAX_PAYLOAD) {
+            FURI_LOG_D(TAG, "Payload too large: %d", manager->rx_payload_len);
+            manager->rx_state = RxStateWaitStart;
+        } else {
+            manager->rx_state = RxStateCmd;
+        }
+        break;
+
+    case RxStateCmd:
+        manager->rx_cmd = byte;
+        manager->rx_crc ^= byte;
+        manager->rx_payload_idx = 0;
+        if (manager->rx_payload_len > 0) {
+            manager->rx_state = RxStatePayload;
+        } else {
+            manager->rx_state = RxStateCrc;
+        }
+        break;
+
+    case RxStatePayload:
+        // Bounds check to prevent buffer overflow (defensive programming)
+        if (manager->rx_payload_idx >= EXT_RADIO_MAX_PAYLOAD) {
             manager->rx_state = RxStateWaitStart;
             break;
+        }
+        manager->rx_buffer[manager->rx_payload_idx++] = byte;
+        manager->rx_crc ^= byte;
+        if (manager->rx_payload_idx >= manager->rx_payload_len) {
+            manager->rx_state = RxStateCrc;
+        }
+        break;
+
+    case RxStateCrc:
+        manager->rx_state = RxStateWaitStart;
+        if (byte == manager->rx_crc) {
+            external_radio_dispatch_frame(manager);
+        } else {
+            FURI_LOG_D(TAG, "CRC mismatch: got 0x%02X, expected 0x%02X",
+                byte, manager->rx_crc);
+        }
+        break;
+    }
+}
+
+void external_radio_process_rx(ExternalRadioManager* manager, uint32_t timeout_ms) {
+    if (!manager || !manager->rx_stream) {
+        if (timeout_ms) furi_delay_ms(timeout_ms);
+        return;
+    }
+
+    uint8_t chunk[32];
+    uint32_t wait = timeout_ms;
+    // Bounded so the worker keeps servicing heartbeats and stop requests
+    for (int i = 0; i < 64 && !manager->should_stop; i++) {
+        size_t got = furi_stream_buffer_receive(manager->rx_stream, chunk, sizeof(chunk), wait);
+        if (got == 0) break;
+        wait = 0;
+        for (size_t j = 0; j < got; j++) {
+            external_radio_parse_byte(manager, chunk[j]);
         }
     }
 }
@@ -113,8 +158,8 @@ int32_t external_radio_worker(void* context) {
 
     FURI_LOG_I(TAG, "External radio worker started");
 
-    // Allow radio to boot
-    furi_delay_ms(100);
+    // Allow radio to boot (keep draining RX meanwhile)
+    external_radio_process_rx(manager, 100);
 
     // Detection phase - try to ping the external radio
     bool detected = false;
@@ -127,14 +172,15 @@ int32_t external_radio_worker(void* context) {
         // Send ping command
         if (!external_radio_send_command(manager, ExtRadioCmdPing, NULL, 0)) {
             FURI_LOG_W(TAG, "Failed to send ping command on attempt %d", attempt + 1);
-            furi_delay_ms(100);  // Brief delay before retry
+            external_radio_process_rx(manager, 100);  // Brief delay before retry
             continue;
         }
 
         // Wait for response
         uint32_t ping_timeout = furi_get_tick() + ping_wait_ms;
         while (!manager->should_stop && furi_get_tick() < ping_timeout) {
-            furi_delay_ms(10);
+            // Parse RX here: the serial ISR no longer parses frames itself
+            external_radio_process_rx(manager, 10);
 
             // Check if we got a response (state changes in serial callback)
             if (manager->state == ExternalRadioStateConnected) {
@@ -211,8 +257,10 @@ int32_t external_radio_worker(void* context) {
 
         // Only send heartbeats if we're connected
         if (manager->state == ExternalRadioStateConnected) {
-            // Send periodic heartbeat
-            if ((now - manager->last_heartbeat) >= EXT_RADIO_HEARTBEAT_MS) {
+            // Send periodic heartbeat (deferred while a caller waits for an
+            // ACK, so the ping's ACK is not mistaken for theirs)
+            if ((now - manager->last_heartbeat) >= EXT_RADIO_HEARTBEAT_MS &&
+                !manager->ack_waiting && !manager->sync_waiting) {
                 if (external_radio_send_command(manager, ExtRadioCmdPing, NULL, 0)) {
                     manager->last_heartbeat = now;
                     FURI_LOG_D(TAG, "Sent heartbeat ping");
@@ -276,7 +324,8 @@ int32_t external_radio_worker(void* context) {
             }
         }
 
-        furi_delay_ms(100);
+        // Parse and dispatch any received frames (waits up to 100ms)
+        external_radio_process_rx(manager, 100);
     }
 
     FURI_LOG_I(TAG, "External radio worker stopped");
@@ -417,8 +466,23 @@ bool external_radio_send_command_sync(
         return false;
     }
 
-    // Wait for response with timeout
-    FuriStatus status = furi_semaphore_acquire(manager->response_sem, timeout_ms);
+    // Wait for response with timeout. Frames are parsed by the worker thread,
+    // so if we ARE the worker thread we must pump RX ourselves while waiting.
+    FuriStatus status;
+    if (manager->worker_thread &&
+        furi_thread_get_current_id() == furi_thread_get_id(manager->worker_thread)) {
+        status = FuriStatusErrorTimeout;
+        uint32_t wait_start = furi_get_tick();
+        while (!manager->should_stop && (furi_get_tick() - wait_start) < timeout_ms) {
+            external_radio_process_rx(manager, 10);
+            if (furi_semaphore_acquire(manager->response_sem, 0) == FuriStatusOk) {
+                status = FuriStatusOk;
+                break;
+            }
+        }
+    } else {
+        status = furi_semaphore_acquire(manager->response_sem, timeout_ms);
+    }
 
     // Clean up sync state
     furi_mutex_acquire(manager->mutex, FuriWaitForever);
@@ -448,7 +512,71 @@ bool external_radio_send_command_sync(
     return false;
 }
 
+ExtRadioAckResult external_radio_send_command_wait_ack(
+    ExternalRadioManager* manager,
+    ExtRadioCommand cmd,
+    const uint8_t* payload,
+    size_t payload_len,
+    uint32_t timeout_ms) {
+
+    if (!manager || !manager->running || !manager->response_sem) {
+        return ExtRadioAckSendFailed;
+    }
+    // The worker thread parses RX; waiting on it from itself would never complete
+    if (manager->worker_thread &&
+        furi_thread_get_current_id() == furi_thread_get_id(manager->worker_thread)) {
+        return ExtRadioAckSendFailed;
+    }
+
+    if (furi_mutex_acquire(manager->mutex, 500) != FuriStatusOk) {
+        return ExtRadioAckSendFailed;
+    }
+    if (manager->sync_waiting || manager->ack_waiting) {
+        furi_mutex_release(manager->mutex);
+        return ExtRadioAckSendFailed;
+    }
+    // Drop any stale release left over from an earlier timed-out wait
+    furi_semaphore_acquire(manager->response_sem, 0);
+    manager->ack_cmd = 0;
+    manager->ack_waiting = true;
+    furi_mutex_release(manager->mutex);
+
+    if (!external_radio_send_command(manager, cmd, payload, payload_len)) {
+        manager->ack_waiting = false;
+        return ExtRadioAckSendFailed;
+    }
+
+    FuriStatus status = furi_semaphore_acquire(manager->response_sem, timeout_ms);
+
+    furi_mutex_acquire(manager->mutex, FuriWaitForever);
+    manager->ack_waiting = false;
+    uint8_t reply = manager->ack_cmd;
+    furi_mutex_release(manager->mutex);
+
+    if (status != FuriStatusOk) {
+        if (reply == 0) {
+            FURI_LOG_W(TAG, "No ACK for command 0x%02X", cmd);
+            return ExtRadioAckTimeout;
+        }
+        // Reply landed between the timeout and clearing ack_waiting: consume
+        // the semaphore release it left behind.
+        furi_semaphore_acquire(manager->response_sem, 0);
+    }
+    return (reply == ExtRadioRespNack) ? ExtRadioAckNack : ExtRadioAckOk;
+}
+
 // Utility Functions
+
+void external_radio_set_data_callback(
+    ExternalRadioManager* manager,
+    ExtRadioDataCallback callback,
+    void* context) {
+    if (!manager) return;
+    furi_mutex_acquire(manager->mutex, FuriWaitForever);
+    manager->data_callback_context = context;
+    manager->data_callback = callback;
+    furi_mutex_release(manager->mutex);
+}
 
 const char* external_radio_get_type_name(ExternalRadioType type) {
     switch (type) {
