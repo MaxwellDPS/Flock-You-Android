@@ -244,6 +244,9 @@ class ScanningService : Service() {
 
     @Volatile
     internal var remoteIdNanScanner: com.flockyou.scanner.remoteid.RemoteIdNanScanner? = null
+    // Place profiles / environment baselines (PlaceBaselineHooks.kt)
+    @Inject
+    lateinit var placeBaselineEngine: PlaceBaselineEngine
 
     // ==================== Settings State ====================
 
@@ -308,6 +311,7 @@ class ScanningService : Service() {
     internal var scanSettingsJob: Job? = null
     internal var notificationSettingsJob: Job? = null
     internal var detectionSettingsJob: Job? = null
+    internal var placeBaselineJob: Job? = null
 
     // Location update jobs (for proper lifecycle management)
     internal var cellularLocationJob: Job? = null

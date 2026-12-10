@@ -57,6 +57,7 @@ import com.flockyou.ui.screens.MapScreen
 import com.flockyou.ui.screens.SettingsScreen
 import com.flockyou.ui.screens.NearbyDevicesScreen
 import com.flockyou.ui.screens.TrackerLocateScreen
+import com.flockyou.ui.screens.PlacesScreen
 import com.flockyou.ui.screens.NotificationSettingsScreen
 import com.flockyou.ui.screens.AllDetectionsScreen
 import com.flockyou.ui.screens.DetectionSettingsScreen
@@ -594,6 +595,7 @@ fun AppNavigation(
                 onNavigateBack = { navController.popBackGuarded() },
                 onNavigateToNotifications = { navController.navigateSingleTop("notifications") },
                 onNavigateToSurfaces = { navController.navigateSingleTop("surface_settings") },
+                onNavigateToPlaces = { navController.navigateSingleTop("places") },
                 onNavigateToDetectionSettings = { navController.navigateSingleTop("detection_settings") },
                 onNavigateToSecurity = { navController.navigateSingleTop("security") },
                 onNavigateToPrivacy = { navController.navigateSingleTop("privacy") },
@@ -638,6 +640,11 @@ fun AppNavigation(
         }
         composable("surface_settings") {
             com.flockyou.ui.screens.SurfaceSettingsScreen(
+                onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
+        composable("places") {
+            PlacesScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }

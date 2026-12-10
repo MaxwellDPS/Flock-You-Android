@@ -54,6 +54,7 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onNavigateToNotifications: () -> Unit = {},
     onNavigateToSurfaces: () -> Unit = {},
+    onNavigateToPlaces: () -> Unit = {},
     onNavigateToDetectionSettings: () -> Unit = {},
     onNavigateToSecurity: () -> Unit = {},
     onNavigateToPrivacy: () -> Unit = {},
@@ -623,6 +624,15 @@ fun SettingsScreen(
                         title = "Widget, Tiles & Watch",
                         subtitle = "Discreet mode, alerts on a paired watch",
                         onClick = onNavigateToSurfaces
+                    )
+                }
+
+                item {
+                    SettingsItem(
+                        icon = Icons.Default.Place,
+                        title = "Places",
+                        subtitle = "Quieter alerts for what is normal at home or work",
+                        onClick = onNavigateToPlaces
                     )
                 }
 

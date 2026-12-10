@@ -34,7 +34,9 @@ class FalsePositiveAnalyzer @Inject constructor(
     private val detectionRepository: dagger.Lazy<com.flockyou.data.repository.DetectionRepository>,
     // Lazy: read only before the LLM stage, which runs in the UI / WorkManager process,
     // so the scanning process (rule-based quick checks only) never opens the AI DataStore.
-    private val aiSettingsRepository: dagger.Lazy<com.flockyou.data.AiSettingsRepository>
+    private val aiSettingsRepository: dagger.Lazy<com.flockyou.data.AiSettingsRepository>,
+    // Lazy: place profiles are only read when context is built
+    private val placeBaselineRepository: dagger.Lazy<com.flockyou.data.PlaceBaselineRepository>
 ) {
     companion object {
         private const val TAG = "FalsePositiveAnalyzer"
@@ -140,14 +142,46 @@ class FalsePositiveAnalyzer @Inject constructor(
             emptyList()
         }
         return buildContextInfo(detection, marks, hour)
+            .copy(baselinePlaceName = baselinePlaceFor(detection))
+    }
+
+    /**
+     * Name of the saved place where this detection's identity is part of the learned normal
+     * environment, or null. Only answers for detections stored with coordinates inside the
+     * place, and never for anything the place baseline must not lower
+     * ([com.flockyou.baseline.PlaceBaselinePolicy.neverSuppressReason]).
+     */
+    private suspend fun baselinePlaceFor(detection: Detection): String? {
+        if (detection.latitude == null || detection.longitude == null) return null
+        return try {
+            val snapshot = placeBaselineRepository.get().currentSnapshot()
+            com.flockyou.baseline.PlaceBaselinePolicy
+                .describe(detection, snapshot, System.currentTimeMillis())
+                .takeIf { it.suppressible }?.placeName
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.d(TAG, "Could not read place baselines: ${e.message}")
+            null
+        }
     }
 
     /**
      * [quickRuleBasedCheck] with real context. Use this from the detection pipeline: a
      * check without context can never reach the alert-suppression threshold.
      */
-    suspend fun quickCheckWithContext(detection: Detection): QuickFpResult =
-        quickRuleBasedCheck(detection, contextFor(detection))
+    suspend fun quickCheckWithContext(
+        detection: Detection,
+        // Set by the scanning service, which knows the device's current position even when
+        // locations are not stored with detections
+        baselinePlaceName: String? = null
+    ): QuickFpResult {
+        val context = contextFor(detection)
+        return quickRuleBasedCheck(
+            detection,
+            if (baselinePlaceName != null) context.copy(baselinePlaceName = baselinePlaceName) else context
+        )
+    }
 
     private suspend fun loadSafeAreaMarks(): List<Detection> {
         val now = System.currentTimeMillis()
@@ -848,6 +882,20 @@ class FalsePositiveAnalyzer @Inject constructor(
             )
         }
 
+        // The device is part of the learned normal environment of a place the user saved.
+        // Deliberately NOT a corroborating category: sustained presence is something a
+        // planted device can achieve, so this alone can never reach the alert-suppression
+        // threshold. What happens to the notification is decided by the place baseline's own
+        // rules and the user's setting, not by this score.
+        context.baselinePlaceName?.let { placeName ->
+            return FpReason(
+                category = FpCategory.PLACE_BASELINE,
+                description = "Part of the normal environment at \"$placeName\" (seen there on several days)",
+                weight = 0.3f,
+                technicalDetail = "Identity is baseline at a saved place"
+            )
+        }
+
         // The user has repeatedly marked detections at this spot as false positives
         if (context.isKnownSafeArea) {
             return FpReason(
@@ -946,6 +994,7 @@ class FalsePositiveAnalyzer @Inject constructor(
 At Home: ${it.isAtHome}
 At Work: ${it.isAtWork}
 Known Safe Area: ${it.isKnownSafeArea}
+Normal at saved place: ${if (it.baselinePlaceName != null) "YES (seen there on several days)" else "NO"}
 Time: ${if (it.isNightTime) "Night" else "Day"}
 """
         } ?: ""
@@ -1173,6 +1222,7 @@ enum class FpCategory(val displayName: String) {
     HOME_LOCATION("Home Location"),
     WORK_LOCATION("Work Location"),
     MARKED_SAFE_AREA("Area You Marked Safe"),
+    PLACE_BASELINE("Normal at a Saved Place"),
     WEAK_SIGNAL("Weak Signal"),
     TRANSIENT("Transient Detection"),
     LOW_THREAT("Low Threat Profile"),
@@ -1208,6 +1258,8 @@ data class FpContextInfo(
     val workLatitude: Double? = null,
     val workLongitude: Double? = null,
     val isKnownSafeArea: Boolean = false,
+    /** Name of the saved place whose learned baseline contains this detection's identity. */
+    val baselinePlaceName: String? = null,
     val isNightTime: Boolean = false,
     val recentlyTraveled: Boolean = false
 )

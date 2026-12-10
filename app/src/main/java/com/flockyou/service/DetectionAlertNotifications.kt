@@ -60,7 +60,10 @@ internal fun ScanningService.postDetectionAlert(
     detection: Detection,
     silent: Boolean,
     alertLevel: ThreatLevel,
-    fullScreenIntent: PendingIntent?
+    fullScreenIntent: PendingIntent?,
+    // "new at Home" / "baseline at Home" (place profiles); never shown on a redacted alert,
+    // where it would name one of the user's places on the lock screen or a watch
+    placeTag: String? = null
 ) {
     val notifSettings = currentNotificationSettings
     val surface = alertSurfaceContext()
@@ -94,7 +97,7 @@ internal fun ScanningService.postDetectionAlert(
 
     val builder = NotificationCompat.Builder(this, alertChannelId(notificationManager, plan, alertLevel, notifSettings))
         .setContentTitle(plan.title)
-        .setContentText(plan.text)
+        .setContentText(if (plan.redacted || placeTag == null) plan.text else "${plan.text} ($placeTag)")
         .setSmallIcon(if (plan.redacted) R.drawable.ic_surface_neutral else R.drawable.ic_warning)
         .setContentIntent(openApp)
         .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)

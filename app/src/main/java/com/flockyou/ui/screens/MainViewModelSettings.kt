@@ -285,6 +285,9 @@ fun MainViewModel.performQuickWipe() {
         ephemeralRepository.clearAll()
         serviceConnection.clearEphemeralDetections()
 
+        // Saved places (coordinates) and their learned baselines
+        placeBaselineRepository.clearAll()
+
         // Clear service runtime data via IPC
         serviceConnection.clearSeenDevices()
         serviceConnection.clearCellularHistory()

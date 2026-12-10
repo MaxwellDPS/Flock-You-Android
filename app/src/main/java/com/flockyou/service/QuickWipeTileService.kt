@@ -43,6 +43,9 @@ class QuickWipeTileService : TileService() {
     lateinit var ownDeviceRepository: com.flockyou.data.repository.OwnDeviceRepository
 
     @Inject
+    lateinit var placeBaselineRepository: com.flockyou.data.PlaceBaselineRepository
+
+    @Inject
     lateinit var privacySettingsRepository: PrivacySettingsRepository
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -133,6 +136,8 @@ class QuickWipeTileService : TileService() {
             detectionRepository.deleteAllDetections()
             // The own-device list holds the user's own MACs/SSIDs: wipe it too
             ownDeviceRepository.clear()
+            // Saved places (coordinates) and their learned baselines
+            placeBaselineRepository.clearAll()
 
             // Recorded scan captures (debug feature) hold raw scan data as well
             com.flockyou.capture.CaptureControlRepository(applicationContext).wipeCaptures()

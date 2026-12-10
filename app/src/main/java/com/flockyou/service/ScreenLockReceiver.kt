@@ -70,6 +70,9 @@ class ScreenLockReceiver : BroadcastReceiver() {
     @Inject
     lateinit var ownDeviceRepository: com.flockyou.data.repository.OwnDeviceRepository
 
+    @Inject
+    lateinit var placeBaselineRepository: com.flockyou.data.PlaceBaselineRepository
+
     private val receiverScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private var service: java.lang.ref.WeakReference<ScanningService?>? = null
@@ -108,6 +111,8 @@ class ScreenLockReceiver : BroadcastReceiver() {
             detectionRepository.deleteAllDetections()
             // The own-device list holds the user's own MACs/SSIDs: wipe it too
             ownDeviceRepository.clear()
+            // Saved places (coordinates) and their learned baselines
+            placeBaselineRepository.clearAll()
 
             // Clear ephemeral storage
             ephemeralRepository.clearAll()

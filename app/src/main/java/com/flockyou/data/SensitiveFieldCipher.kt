@@ -42,6 +42,29 @@ internal object SensitiveFieldCipher {
     /** Encrypt [plain]; creates the key if needed. Throws if the Keystore is unusable. */
     fun encrypt(plain: String): String = encryptWith(getOrCreateKey(), plain)
 
+    /**
+     * Encrypt [plain] with the key if it already exists; null when it does not (or the
+     * Keystore fails). For writers outside the main process (`:scanning`), which must never
+     * create the key.
+     */
+    fun encryptWithExistingKey(plain: String): String? = try {
+        existingKey()?.let { encryptWith(it, plain) }
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to encrypt a protected value", e)
+        null
+    }
+
+    /**
+     * Decrypt without touching the single-value cache used by [decrypt]. For callers that
+     * hold several protected values and keep their own cache.
+     */
+    fun decryptUncached(stored: String): String? = try {
+        existingKey()?.let { decryptWith(it, stored) }
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to decrypt a protected value", e)
+        null
+    }
+
     /** Decrypt a value written by [encrypt], or null if it cannot be decrypted. */
     fun decrypt(stored: String): String? {
         if (stored == cachedCipherText) return cachedPlainText

@@ -105,8 +105,13 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         // stored at this time" and is left null so the pending-analysis worker (analyzedAt IS
         // NULL) picks the detection up. In-memory detections never reach that worker, so for
         // them the quick check is the only analysis and is stamped.
+        // Place profiles: is this identity part of the normal environment of the place the
+        // device is at right now? Only evidence for the FP check here; the alert decision is
+        // made again below on the stored row. Never changes the detection or its score.
+        val baselineEvidence = assessPlaceBaseline(privacyAwareDetection)
+            .takeIf { it.suppressible }?.placeName
         val detectionWithFp = try {
-            val quickFpResult = falsePositiveAnalyzer.quickCheckWithContext(privacyAwareDetection)
+            val quickFpResult = falsePositiveAnalyzer.quickCheckWithContext(privacyAwareDetection, baselineEvidence)
             privacyAwareDetection.copy(
                 fpScore = quickFpResult.confidence,
                 fpReason = quickFpResult.primaryReason,
@@ -137,6 +142,15 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         // Every real sighting feeds the per-device history used for following detection
         if (upsert.outcome != UpsertResult.Outcome.THROTTLED && !isTestData) {
             crossDomainAnalyzer.recordSighting(stored, detectionWithFp)
+        }
+        // Assess before learning from this sighting, so a device's first appearance at a
+        // mature place is still "new" for its own alert.
+        val baseline = assessPlaceBaseline(
+            stored,
+            isEscalation = upsert.outcome == UpsertResult.Outcome.ESCALATED
+        )
+        if (upsert.outcome != UpsertResult.Outcome.THROTTLED) {
+            observeForPlaceBaseline(stored)
         }
 
         if (upsert.shouldAlert) {
@@ -184,7 +198,9 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
                 com.flockyou.surface.SurfaceUpdater.onDetection(this, stored)
                 // "This is my device" lowers alerting only (never for behavioural detections).
                 // Per-device-type alert overrides are applied inside alertUser().
-                alertUser(stored, isOwnDevice = isOwnDeviceForAlerting(stored))
+                // A detection that is baseline at the current place may be silenced or not
+                // notified, per the user's setting (never CRITICAL, cellular, forensics, ...).
+                alertUser(stored, isOwnDevice = isOwnDeviceForAlerting(stored), baseline = baseline)
             } else {
                 Log.i(TAG, "Alert suppressed due to high FP confidence: ${detectionWithFp.deviceType} - " +
                         "${detectionWithFp.macAddress ?: detectionWithFp.ssid} " +
@@ -264,6 +280,8 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
     val privacyAware = applyPrivacySettings(detection)
     // Widget / tiles (memory only, so this is safe in ephemeral mode too)
     com.flockyou.surface.SurfaceUpdater.onDetection(this, privacyAware)
+    // Place profiles learn recurring sources (e.g. an ultrasonic carrier) from these too
+    observeForPlaceBaseline(detection)
 
     if (useEphemeralStorage) {
         ephemeralRepository.insertDetection(privacyAware)
@@ -309,9 +327,16 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
  * @param isOwnDevice the user marked the device behind this detection as their own. Only
  *   lowers alerting (silent notification, no popup); callers must not pass true for
  *   behavioural detections (see [com.flockyou.data.repository.OwnDeviceMatcher]).
+ * @param baseline where the detection stands at the current place; assessed here when the
+ *   caller did not (subsystem detections). See [com.flockyou.baseline.PlaceBaselinePolicy].
  */
-internal fun ScanningService.alertUser(detection: Detection, isOwnDevice: Boolean = false) {
+internal fun ScanningService.alertUser(
+    detection: Detection,
+    isOwnDevice: Boolean = false,
+    baseline: com.flockyou.baseline.BaselineAssessment? = null
+) {
     val notifSettings = currentNotificationSettings
+    val placeBaseline = baseline ?: assessPlaceBaseline(detection)
 
     // Automation broadcasts have their own settings and are independent of notifications
     sendDetectionBroadcast(detection)
@@ -327,7 +352,8 @@ internal fun ScanningService.alertUser(detection: Detection, isOwnDevice: Boolea
         isOwnDevice = isOwnDevice,
         inQuietHours = isInQuietHours(notifSettings),
         dndActive = isDoNotDisturbActive(),
-        canShowPopup = Settings.canDrawOverlays(this)
+        canShowPopup = Settings.canDrawOverlays(this),
+        baselineEffect = placeBaselineAlertEffect(detection, placeBaseline)
     )
 
     if (!decision.notify) {
@@ -357,7 +383,8 @@ internal fun ScanningService.alertUser(detection: Detection, isOwnDevice: Boolea
             detection,
             silent = launched,
             alertLevel = decision.alertLevel,
-            fullScreenIntent = emergencyPopupPendingIntent(detection)
+            fullScreenIntent = emergencyPopupPendingIntent(detection),
+            placeTag = placeBaseline.tag
         )
         return
     }
@@ -369,7 +396,11 @@ internal fun ScanningService.alertUser(detection: Detection, isOwnDevice: Boolea
     // Send notification. The standard alert channels have no vibration of their own (the app
     // vibrates above, honouring the setting and pattern). With per-level vibration channels on
     // the channel vibrates instead and the app does not, so it never vibrates twice.
-    sendDetectionNotification(detection, silent = decision.silent, alertLevel = decision.alertLevel)
+    sendDetectionNotification(
+        detection,
+        silent = decision.silent, alertLevel = decision.alertLevel,
+        placeTag = placeBaseline.tag
+    )
 }
 
 /** Vibrate once with [pattern]; never throws. */
@@ -493,10 +524,12 @@ internal fun ScanningService.sendDetectionNotification(
     silent: Boolean = false,
     alertLevel: ThreatLevel = detection.threatLevel,
     // Shown full screen only if USE_FULL_SCREEN_INTENT is granted; otherwise a heads-up
-    fullScreenIntent: PendingIntent? = null
+    fullScreenIntent: PendingIntent? = null,
+    // "new at Home" / "baseline at Home" (place profiles), appended to the text
+    placeTag: String? = null
 ) {
     // Text, channel, grouping, buttons and watch behaviour: DetectionAlertNotifications.kt
-    postDetectionAlert(detection, silent, alertLevel, fullScreenIntent)
+    postDetectionAlert(detection, silent, alertLevel, fullScreenIntent, placeTag)
 }
 
 // ==================== Automation Broadcasts ====================
