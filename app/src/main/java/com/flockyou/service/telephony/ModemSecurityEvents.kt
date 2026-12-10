@@ -60,6 +60,8 @@ object ModemSecurityEvents {
     private val RADIO_NULL = setOf("A50", "GEA0", "UEA0", "EEA0", "NEA0")
     /** IMS/SIP/media-layer "null": the call signalling or media is unprotected above the radio layer. */
     private val IMS_NULL = setOf("IMS_NULL", "SIP_NULL", "SRTP_NULL", "SIP_NO_IPSEC_CONFIG", "RTP")
+    /** Null integrity on 3G/LTE/NR; the HAL may report it with either enum family. */
+    private val INTEGRITY_NULL_3G_PLUS = setOf("UIA0", "EIA0", "NIA0", "UEA0", "EEA0", "NEA0")
     /** Export-grade ciphers that are broken in real time (A5/2, GEA1). */
     private val BROKEN = setOf("A52", "GEA1")
     /** Ciphers with practical attacks but still the norm on 2G networks (A5/1, GEA2). */
@@ -143,7 +145,20 @@ object ModemSecurityEvents {
         // Missing integrity protection matters independently of the cipher on 3G+.
         // (the HAL reports integrity with the same enum, so a null shows up as e.g. EEA0/NEA0)
         val integrityNull = integ in RADIO_NULL || integ in setOf("EIA0", "NIA0", "UIA0")
-        if (integrityNull && severity != null) factors += "No integrity protection"
+        if (integrityNull) {
+            factors += "No integrity protection"
+            // 2G has no integrity protection at all, so only 3G+ algorithms count here
+            if (severity == null && integ in INTEGRITY_NULL_3G_PLUS) {
+                // Null integrity on a normal (non-emergency) connection is its own finding:
+                // without it the network's signalling, including the security mode command,
+                // can be forged, which is how a fake base station switches ciphering off.
+                return AlgorithmAssessment(strength,
+                    if (corroborated) ThreatLevel.HIGH else ThreatLevel.MEDIUM,
+                    "The modem reports this connection has NO integrity protection ($integ) " +
+                        "although it is not an emergency connection. Network signalling on it can be forged.",
+                    factors + "Null integrity on a non-emergency connection")
+            }
+        }
 
         return AlgorithmAssessment(strength, severity, summary, factors)
     }
@@ -165,9 +180,13 @@ object ModemSecurityEvents {
         val factors: List<String>
     )
 
-    /** HAL `CellularIdentifier` fallback names by value. */
+    /**
+     * HAL `CellularIdentifier` fallback names by value. Checked against AOSP
+     * hardware/interfaces radio/aidl/android/hardware/radio/network/CellularIdentifier.aidl
+     * (main): UNKNOWN = 0, IMSI = 1, IMEI = 2, SUCI = 3. There is no IMEISV value.
+     */
     val FALLBACK_IDENTIFIER_NAMES: Map<Int, String> = mapOf(
-        0 to "UNKNOWN", 1 to "IMSI", 2 to "IMEI", 3 to "IMEISV", 4 to "SUCI"
+        0 to "UNKNOWN", 1 to "IMSI", 2 to "IMEI", 3 to "SUCI"
     )
 
     /** HAL `NasProtocolMessage` fallback names by value. */
