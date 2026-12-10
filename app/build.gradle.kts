@@ -308,7 +308,7 @@ android {
     // Ensure all build variants are visible in Android Studio
     // This creates: sideloadDebug, sideloadRelease, systemDebug, systemRelease, oemDebug, oemRelease
     androidComponents {
-        beforeVariants { variantBuilder ->
+        beforeVariants { _ ->
             // All variants are enabled by default - no filtering
             // Debug variants: oemDebug, sideloadDebug, systemDebug
             // Release variants: oemRelease, sideloadRelease, systemRelease
@@ -533,7 +533,7 @@ tasks.register("updateOuiDatabase") {
  * Set SKIP_FLIPPER_BUILD=true to skip Flipper-related tasks (e.g., in CI).
  */
 val flipperAppDir = file("${rootDir}/flipper_app/flock_bridge")
-val flipperBuildDir = file("${buildDir}/flipper")
+val flipperBuildDir = layout.buildDirectory.dir("flipper").get().asFile
 val fapOutputName = "flock_bridge.fap"
 
 // Check if Flipper build should be skipped (e.g., in CI without ufbt)
