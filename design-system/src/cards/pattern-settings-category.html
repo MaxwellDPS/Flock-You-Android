@@ -1,0 +1,34 @@
+<!-- card
+group: Patterns
+title: Screen pattern: settings category
+description: A settings screen section (DetectionSettingsScreen / DetectionCategoryCard): header, grouped rows, pattern toggles, threshold sliders.
+-->
+<div class="phone">
+  <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back">{{icon:arrow_back}}</span><span class="grow">Detection</span></div>
+  <div class="screen">
+    <div class="section-header">{{icon:bluetooth}}Bluetooth LE<span class="action"><span class="pill-count">5 of 12 patterns</span></span></div>
+    <div class="settings-group">
+      <div class="settings-row"><div class="grow"><div class="title">Bluetooth LE detection</div><div class="subtitle">Trackers, body cameras, hacking tools</div></div><span class="switch on" role="switch" aria-checked="true"></span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">AirTag</div><div class="subtitle">Apple Find My tracker</div></div><span class="switch on" role="switch" aria-checked="true"></span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Tile</div><div class="subtitle">No automatic anti-stalking alerts</div></div><span class="switch on" role="switch" aria-checked="true"></span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Retail beacons</div><div class="subtitle">Usually harmless; noisy in shops</div></div><span class="switch" role="switch" aria-checked="false"></span></div>
+    </div>
+    <div class="section-header" style="margin-top:var(--fy-space-lg)">Thresholds<span class="action btn text" style="min-height:var(--fy-size-touch-target)">Reset</span></div>
+    <div class="settings-group" style="padding:var(--fy-space-md) var(--fy-space-lg)">
+      <div class="row between"><span class="t-title-small">Minimum signal strength</span><span class="t-data-small c" style="--c:var(--fy-primary)">-90 dBm</span></div>
+      <div class="slider"><div class="track"><div class="fill" style="width:17%"></div><div class="thumb" style="left:17%"></div></div></div>
+      <div class="slider-labels"><span>More detections</span><span>Fewer, closer</span></div>
+    </div>
+    <div class="banner">{{icon:info_outline}}<div class="grow"><div class="text">Lowering sensitivity can hide real threats. Defaults match the built-in detection constants.</div></div></div>
+  </div>
+</div>
+<h3 class="ds-sub">Layout</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Structure</td><td>SectionHeader, then one SettingsGroup per topic; <code>spacing.xl</code> between sections</td></tr>
+  <tr><td>Master toggle</td><td>First row of the group; when off, the rows below are disabled, not hidden</td></tr>
+  <tr><td>Navigation rows</td><td>Chevron at the end; the subtitle shows the current value</td></tr>
+  <tr><td>Destructive settings</td><td>Their own group at the bottom, error-coloured title, ConfirmDialog before acting</td></tr>
+</tbody></table>

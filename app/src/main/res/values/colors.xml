@@ -26,7 +26,7 @@
     <!-- Error colors - Red for critical threats -->
     <color name="md_theme_dark_error">#FF5252</color>
     <color name="md_theme_dark_errorContainer">#93000A</color>
-    <color name="md_theme_dark_onError">#690005</color>
+    <color name="md_theme_dark_onError">#4D0003</color>
     <color name="md_theme_dark_onErrorContainer">#FFDAD6</color>
 
     <!-- Background and surface colors -->
@@ -67,7 +67,7 @@
     <!-- For subsystems and indicators                  -->
     <!-- ============================================== -->
     <color name="status_active">#4CAF50</color>
-    <color name="status_error">#F44336</color>
+    <color name="status_error">#F8635A</color>
     <color name="status_warning">#FF9800</color>
     <color name="status_disabled">#FFC107</color>
     <color name="status_inactive">#9E9E9E</color>
@@ -75,10 +75,10 @@
     <!-- ============================================== -->
     <!-- Network Generation Colors                      -->
     <!-- ============================================== -->
-    <color name="network_5g">#2196F3</color>
+    <color name="network_5g">#42A5F5</color>
     <color name="network_4g">#4CAF50</color>
     <color name="network_3g">#FFC107</color>
-    <color name="network_2g">#F44336</color>
+    <color name="network_2g">#F8635A</color>
 
     <!-- ============================================== -->
     <!-- Emergency Alert Colors                         -->

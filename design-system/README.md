@@ -1,0 +1,128 @@
+# Flock-You design system
+
+The local component library for the Flock-You Android app, in the shape `/design-sync` expects: design tokens,
+and one self-contained HTML preview card per token family, shared component and screen pattern.
+
+It is a **mirror of the Compose code, generated from one token file**. Nothing in this directory is shipped in
+the APK (it lives outside `app/`), and nothing here loads anything from the network.
+
+```
+design-system/
+  README.md            this file
+  ADOPTION.md          checklist for bringing a screen onto the design system
+  tokens/
+    tokens.json        SINGLE SOURCE OF TRUTH - edit this
+    tokens.css         generated: CSS custom properties, dark + light
+  src/                 hand-written inputs for the cards
+    base.css           component CSS; may only use --fy-* tokens
+    icons.json         inline SVG stand-ins for the Material icons the app uses
+    cards/*.html       card bodies (component and pattern cards)
+  preview/*.html       generated: the cards /design-sync indexes and uploads
+```
+
+## Syncing to claude.ai
+
+Run `/design-sync` in Claude Code from the repo root (it is a user-started skill; it cannot be run for you).
+Point it at this directory. What it needs from here:
+
+- `preview/*.html` - every file starts with `<!-- @dsCard group="..." -->` on its first line. That comment is
+  what the Design System pane builds its card index from. Groups in use: `Brand`, `Colors`, `Type`, `Spacing`,
+  `Shapes`, `Elevation`, `Motion`, `Iconography`, `Components`, `Patterns`.
+- `tokens/tokens.json` and `tokens/tokens.css` - the machine-readable tokens.
+- `README.md` and `ADOPTION.md` - usage guidance.
+
+`src/` is the input to the generator and does not need to be uploaded.
+
+Before syncing, make sure the library is current:
+
+```bash
+python3 scripts/design_tokens.py --check     # or: make design-check
+```
+
+The sync is incremental, so only cards whose content changed are uploaded again.
+
+## How tokens map to Kotlin
+
+`tokens.json` is the only place a colour, size, radius, duration or type size is written down.
+`scripts/design_tokens.py` generates everything else from it:
+
+| tokens.json | Generated Kotlin (`ui/theme/DesignTokens.kt`) | Use in Compose | CSS |
+|---|---|---|---|
+| `color.<mode>.scheme.primary` | `DesignTokens.DarkColors.primary` / `LightColors.primary` | `MaterialTheme.colorScheme.primary` | `--fy-primary` |
+| `color.<mode>.threat.critical.accent` | `...threatCriticalAccent` | `FlockTheme.colors.threat(level).accent`, `level.toColor()` | `--fy-threat-critical-accent` |
+| `color.<mode>.threat.critical.text` | `...threatCriticalText` | `FlockTheme.colors.threat(level).text`, `level.toTextColor()` | `--fy-threat-critical-text` |
+| `color.<mode>.threat.critical.container` / `onContainer` | `...threatCriticalContainer` / `OnContainer` | `level.toContainerColor()` / `level.toOnContainerColor()` | `--fy-threat-critical-container` / `-on-container` |
+| `color.<mode>.protocol.wifi` | `...protocolWifi` | `FlockTheme.colors.protocol(protocol)`, `protocol.toColor()` | `--fy-protocol-wifi` |
+| `color.<mode>.status.active` | `...statusActive` | `FlockTheme.colors.statusActive` | `--fy-status-active` |
+| `color.<mode>.signal.good` | `...signalGood` | `FlockTheme.colors.signal(strength)` | `--fy-signal-good` |
+| `color.<mode>.network.gen5` | `...networkGen5` | `FlockTheme.colors.network5G` | `--fy-network-gen5` |
+| `typography.titleSmall` | `DesignTokens.Type.titleSmallSize` ... | `MaterialTheme.typography.titleSmall` | `.t-title-small` |
+| `typography.dataSmall` | `DesignTokens.Type.dataSmallSize` ... | `FlockTheme.typography.dataSmall` | `.t-data-small` |
+| `spacing.lg` | `DesignTokens.Spacing.lg` | `FlockTheme.spacing.lg` | `--fy-space-lg` |
+| `radius.md` | `DesignTokens.Radius.md` | `FlockTheme.shapes.md`, `MaterialTheme.shapes.medium` | `--fy-radius-md` |
+| `elevation.level1` | `DesignTokens.Elevation.level1` | `FlockTheme.elevation.level1` | `--fy-elevation-level1` |
+| `size.touchTarget` | `DesignTokens.Size.touchTarget` | `FlockTheme.sizes.touchTarget` | `--fy-size-touch-target` |
+| `motion.standard` | `DesignTokens.Motion.standard` | `FlockTheme.motion.standard` | `--fy-motion-standard` |
+| `opacity.tint` | `DesignTokens.Opacity.tint` | `FlockTheme.opacity.tint`, `Color.tintedContainer()` | `--fy-opacity-tint` |
+
+Kotlin files:
+
+- `ui/theme/DesignTokens.kt` - **generated** raw constants. Never edited, never read directly by UI code.
+- `ui/theme/FlockTokens.kt` - typed tokens (`FlockColors`, `FlockSpacing`, `FlockShapes`, `FlockElevation`,
+  `FlockSizes`, `FlockMotion`, `FlockOpacity`, `FlockTypography`) and the `FlockTheme` accessor object.
+- `ui/theme/Theme.kt` - `FlockYouTheme` provides `MaterialTheme` and the `FlockTheme` locals.
+- `ui/theme/Type.kt` - `Typography`, built from the type tokens.
+- `ui/components/ThemeExtensions.kt` - `ThreatLevel.toColor()/toTextColor()/toContainerColor()/toOnContainerColor()/toIcon()`,
+  `DetectionProtocol.toColor()/toIcon()`, `SignalStrength.toColor()`, `DeviceType.toIcon()`.
+
+Dark and light:
+
+- The app ships **dark only**. `FlockYouTheme(darkTheme = true)` is the default and what every screen uses.
+- Dark colours are also written to Android colour resources (`res/values/colors.xml` for the names that were
+  already there, `res/values/design_tokens_colors.xml` for the rest) and the dark theme reads them through
+  `colorResource`, so an OEM build can still override a colour in its own `colors.xml`.
+- The light set is complete and contrast-checked. It is used by `@Preview`s and by the cards; passing
+  `darkTheme = false` to `FlockYouTheme` selects it. There is no user-facing switch yet.
+
+## Changing something
+
+1. Edit `tokens/tokens.json` (a value, a new token, a new contrast pair), or a card in `src/cards/`, or `src/base.css`.
+2. Run `python3 scripts/design_tokens.py` (or `make design-tokens`).
+3. A new token also needs a field in `ui/theme/FlockTokens.kt` (and, for a dark colour, a `colorResource` line
+   in `Theme.kt`) so Compose can reach it.
+4. Commit `tokens.json` together with everything the script rewrote.
+
+Adding a card: create `src/cards/<name>.html` starting with
+
+```html
+<!-- card
+group: Components
+title: My component
+description: MyComponent(...) in ui/components/MyComponent.kt. One sentence on when to use it.
+-->
+```
+
+followed by the card body. The body is rendered twice, inside a dark and a light panel, so it must take every
+colour from `--fy-*` variables (the `sev-*`, `proto-*`, `tone-*` and `sig-*` helper classes set them up).
+Icons are written `{{icon:name}}` or `{{icon:name sm}}` and come from `src/icons.json`.
+
+## What keeps code and library from drifting
+
+| Check | Where | Catches |
+|---|---|---|
+| `python3 scripts/design_tokens.py --check` | `.github/workflows/design-tokens.yml`, `make design-check` | any generated file (Kotlin, colour XML, CSS, cards) not matching `tokens.json`; orphaned cards; literal colours in `src/`; failed contrast pairs |
+| `DesignTokensParityTest` | `./gradlew testSideloadDebugUnitTest` (already in CI) | Kotlin constants, Android colour resources, `tokens.css` and the cards' embedded CSS differing from `tokens.json`; cards missing the `@dsCard` line or loading anything external. Written independently of the Python script. |
+| `DesignTokensContrastTest` | same | WCAG AA for every pair under `contrast.pairs`, light and dark, computed from the Kotlin constants |
+| `SeverityPresentationTest` | same | every threat level has its own glyph and label (severity is never colour alone) |
+
+Limits worth knowing: the token values cannot drift, but the cards' *structure* (padding, which type style a
+title uses) is hand-written in `src/base.css` and the fragments to mirror the composables. When a shared
+composable's layout changes, update its card in the same change; `ADOPTION.md` lists the pairs.
+
+## Accessibility baseline
+
+- Text contrast 4.5:1, non-text 3:1, in both themes, enforced by test.
+- Severity = colour + glyph + word. Status = colour + word.
+- Touch targets at least 48dp (`FlockTheme.sizes.touchTarget`); settings rows at least 56dp.
+- Type is sp and follows the system font scale; titles wrap or ellipsize, they do not push other content off.
+- Animation is decorative; nothing is conveyed by motion alone.

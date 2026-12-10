@@ -1,0 +1,41 @@
+<!-- card
+group: Patterns
+title: Screen pattern: detection detail sheet
+description: DetectionDetailSheet (ui/screens/DetectionDetailSheet.kt): threat header, what it is, why it was flagged, technical data, sticky actions.
+-->
+<div class="phone">
+  <div class="sheet">
+    <div class="handle"></div>
+    <div class="threat-header sev-high">
+      <div class="device">Flock Safety ALPR</div>
+      <div class="orb"><span>{{icon:videocam lg}}</span></div>
+      <span class="badge sev-high">{{icon:warning}}HIGH</span>
+      <div><div class="score">78<small>/100</small></div><div class="t-label-medium muted">Threat Score</div></div>
+      <div class="context">High severity - surveillance camera detected</div>
+    </div>
+    <div class="content">
+      <div><div class="section-header">What this is</div><div class="t-body-medium">An automated licence plate reader. It photographs passing vehicles and records plate, time and location.</div></div>
+      <div><div class="section-header">Why it was flagged</div>
+        <div class="stack">
+          <div class="row"><span class="chip proto-wifi">{{icon:wifi}}WiFi</span><span class="t-body-small">SSID matches a known Flock pattern</span></div>
+          <div class="row"><span class="chip tone-active"><span class="chip-dot"></span>ACTIVE</span><span class="t-body-small">Seen 4 times in the last 10 minutes</span></div>
+        </div>
+      </div>
+      <div><div class="section-header">Technical details</div>
+        <div class="kv"><span>MAC address</span><span>B4:1E:52:0A:9C:11</span></div>
+        <div class="kv"><span>Signal</span><span>-67 dBm</span></div>
+        <div class="kv"><span>First seen</span><span>21:02:14</span></div>
+        <div class="kv"><span>Location</span><span>37.7749, -122.4194</span></div>
+      </div>
+    </div>
+    <div class="actionbar"><span class="btn safe">{{icon:shield}}Safe</span><span class="btn threat">{{icon:warning}}Threat</span><span class="btn outlined">{{icon:share}}Share</span></div>
+  </div>
+</div>
+<h3 class="ds-sub">Reading order</h3>
+<table class="tok compact"><tbody>
+  <tr><td>1</td><td>How bad: ThreatHeader (level, score, one-line context)</td></tr>
+  <tr><td>2</td><td>What it is, in plain language</td></tr>
+  <tr><td>3</td><td>Why it was flagged: evidence, each with its protocol or status chip</td></tr>
+  <tr><td>4</td><td>Technical details: key-value rows, values in <code>dataMedium</code>, selectable</td></tr>
+  <tr><td>5</td><td>Actions: sticky bar, 48dp targets, safe / threat / neutral</td></tr>
+</tbody></table>

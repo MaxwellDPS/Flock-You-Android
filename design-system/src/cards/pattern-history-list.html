@@ -1,0 +1,27 @@
+<!-- card
+group: Patterns
+title: Screen pattern: history list
+description: Main screen History tab (ui/screens/MainScreen.kt): status card, quick filters, date-grouped SwipeableDetectionCard list.
+-->
+<div class="phone">
+  <div class="appbar"><span class="grow">Flock-You</span><span class="icon-btn" role="img" aria-label="Filter">{{icon:filter}}</span><span class="icon-btn" role="img" aria-label="Settings">{{icon:tune}}</span></div>
+  <div class="tabs"><div class="tab selected">{{icon:history sm}}History</div><div class="tab">{{icon:map sm}}Map</div><div class="tab">{{icon:radar sm}}Nearby</div></div>
+  <div class="screen">
+    <div class="card pad row" style="gap:var(--fy-space-lg)"><div class="radar" style="width:56px;height:56px" role="img" aria-label="Scanning"></div><div class="grow"><div class="t-title-medium">Scanning</div><div class="t-body-small muted">7 subsystems active</div></div><div class="stat"><b>12</b><span>Today</span></div></div>
+    <div class="row" style="overflow:hidden"><span class="fchip selected">{{icon:check_circle}}High+</span><span class="fchip">Active</span><span class="fchip">Last 24h</span></div>
+    <div class="section-header">Today<span class="action"><span class="pill-count">3</span></span></div>
+    <div class="card finding sev-critical"><div class="stripe"></div><div class="body"><div class="head"><div class="tile">{{icon:cell_tower}}</div><div class="grow"><div class="row"><span class="title clamp2">StingRay / IMSI Catcher</span><span class="badge compact sev-critical">{{icon:dangerous}}CRITICAL</span></div><div class="t-body-small muted ellipsis" style="margin-top:var(--fy-space-xs)">Fake cell tower may be intercepting calls</div></div><div class="side"><span class="sev-text">Just now</span><span class="signal sig-excellent">{{icon:signal xs}}Strong</span></div></div></div></div>
+    <div class="card finding sev-high"><div class="stripe"></div><div class="body"><div class="head"><div class="tile">{{icon:videocam}}</div><div class="grow"><div class="row"><span class="title clamp2">Flock Safety ALPR</span><span class="badge compact sev-high">{{icon:warning}}HIGH</span></div><div class="t-body-small muted ellipsis" style="margin-top:var(--fy-space-xs)">Licence plate camera nearby</div></div><div class="side"><span>12m ago</span><span class="signal sig-medium">{{icon:signal xs}}Medium</span></div></div></div></div>
+    <div class="card finding sev-low"><div class="stripe"></div><div class="body"><div class="head"><div class="tile">{{icon:hearing}}</div><div class="grow"><div class="row"><span class="title clamp2">Ultrasonic Beacon</span><span class="badge compact sev-low">{{icon:info}}LOW</span></div><div class="t-body-small muted ellipsis" style="margin-top:var(--fy-space-xs)">Ad-tracking tone at 19.4 kHz</div></div><div class="side"><span>2h ago</span><span class="signal sig-good">{{icon:signal xs}}Strong</span></div></div></div></div>
+    <div class="section-header">Yesterday<span class="action"><span class="pill-count">1</span></span></div>
+    <div class="card finding sev-info"><div class="stripe"></div><div class="body"><div class="head"><div class="tile">{{icon:videocam}}</div><div class="grow"><div class="row"><span class="title clamp2">Ring Doorbell</span><span class="badge compact sev-info">{{icon:info_outline}}INFO</span></div><div class="t-body-small muted ellipsis" style="margin-top:var(--fy-space-xs)">Smart doorbell camera</div></div><div class="side"><span>Dec 09</span><span class="signal sig-weak">{{icon:signal xs}}Weak</span></div></div></div></div>
+  </div>
+</div>
+<h3 class="ds-sub">Layout</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Screen edge</td><td><code>spacing.lg</code></td></tr>
+  <tr><td>Between cards</td><td><code>spacing.sm</code></td></tr>
+  <tr><td>Order</td><td>Newest first within a day; severity is shown, not used to reorder, so the list stays a timeline</td></tr>
+  <tr><td>Swipe</td><td>Right: mark reviewed. Left: mark false positive. Both also available from the detail sheet (swipe is never the only path)</td></tr>
+  <tr><td>States</td><td>EmptyStateView (first run / scanning / filtered), LoadingState, ErrorState</td></tr>
+</tbody></table>
