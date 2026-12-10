@@ -8,14 +8,14 @@
 <body>
 <x-dc>
 <helmet>
-<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
 <style>
 body{margin:0;background:#0d1117}
 a{color:#00e676;text-decoration:none}a:hover{color:#6aff94}
 svg{flex-shrink:0}
 </style>
 </helmet>
-<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: Roboto, system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
 
 <header style="height: 64px; padding: 0 4px 0 16px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0">
 <h1 style="margin: 0; font-size: 22px; font-weight: 500">Detections</h1>
@@ -25,7 +25,7 @@ svg{flex-shrink:0}
 <div style="padding: 0 16px 8px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0">
 <label style="height: 48px; border-radius: 999px; background: #1f2937; display: flex; align-items: center; gap: 12px; padding: 0 16px; color: #c0c8c4">
 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>
-<input type="search" placeholder="Search name, MAC, SSID" style="flex: 1; min-width: 0; background: transparent; border: 0; color: #e1e3e1; font: 400 16px Roboto, sans-serif; outline: none">
+<input type="search" placeholder="Search name, MAC, SSID" style="flex: 1; min-width: 0; background: transparent; border: 0; color: #e1e3e1; font: 400 16px 'IBM Plex Sans', sans-serif; outline: none">
 </label>
 <div style="display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px">
 <span style="height: 32px; padding: 0 12px; border-radius: 8px; background: #5e4100; color: #ffddb6; font-size: 14px; font-weight: 500; display: flex; align-items: center; gap: 6px; white-space: nowrap"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg>Needs review</span>
@@ -43,6 +43,7 @@ svg{flex-shrink:0}
 <span style="font-size: 14px; font-weight: 500">View</span>
 </a>
 
+<div style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 4px; color: #c0c8c4; font-size: 14px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A9.6 9.6 0 0 1 12 5c5 0 9 5 9 7a10 10 0 0 1-2.2 3.2M6.6 6.6C4.4 8 3 10.4 3 12c0 2 4 7 9 7 1.6 0 3.1-.4 4.4-1.1"></path></svg><span style="flex: 1">14 trackers hidden</span><button type="button" style="height: 40px; padding: 0 12px; border: 0; background: transparent; color: #00e676; font: 500 14px 'IBM Plex Sans', sans-serif">Show</button></div>
 <sc-for list="{{ groups }}" as="g" hint-placeholder-count="2">
 <h2 style="margin: 8px 0 0; font-size: 12px; font-weight: 500; letter-spacing: .5px; color: #c0c8c4">{{ g.label }}</h2>
 <div style="background: #161b22; border-radius: 12px; overflow: hidden">
@@ -67,7 +68,7 @@ svg{flex-shrink:0}
 <a href="Main.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500"><span style="width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9H15v-6H9v6H3z"></path></svg></span>Home</a>
 <a href="Detections.dc.html" aria-current="page" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #e1e3e1; font-size: 12px; font-weight: 600"><span style="width: 64px; height: 32px; border-radius: 999px; background: #005222; color: #6aff94; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg></span>Detections</a>
 <a href="Nearby.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500"><span style="width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4.5"></circle><path d="M12 12l6-6"></path></svg></span>Nearby</a>
-<a href="Main.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500"><span style="width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14"></path></svg></span>Map</a>
+<a href="Map.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500"><span style="width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14"></path></svg></span>Map</a>
 </nav>
 </div>
 </x-dc>

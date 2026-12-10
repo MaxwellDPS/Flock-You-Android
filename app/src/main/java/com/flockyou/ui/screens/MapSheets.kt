@@ -83,6 +83,18 @@ sealed interface MapSheetContent {
     /** A tapped detection marker. */
     data class Detection(val detection: com.flockyou.data.model.Detection) : MapSheetContent
 
+    /**
+     * A tapped group marker: the detections in it ([detections] already in sheet order, see [mapSheetOrder]),
+     * the group centre and the time span text, all resolved on tap.
+     */
+    data class Cluster(
+        val clusterId: String,
+        val latitude: Double,
+        val longitude: Double,
+        val detections: List<com.flockyou.data.model.Detection>,
+        val timeSpan: String
+    ) : MapSheetContent
+
     /** A tapped camera of the imported known-camera dataset. */
     data class Camera(val camera: KnownCamera) : MapSheetContent
 
@@ -134,6 +146,37 @@ internal fun mapSeenCountLabel(seenCount: Int): String =
 internal fun mapCoordinatesText(latitude: Double, longitude: Double): String =
     String.format(Locale.US, "%.6f, %.6f", latitude, longitude)
 
+/** Time range as a phrase for the floating title, e.g. "last 24h", "all time". */
+internal fun mapTimeRangePhrase(range: TimeRange): String = when (range) {
+    TimeRange.ALL_TIME -> "all time"
+    TimeRange.CUSTOM -> "custom range"
+    else -> range.label.replaceFirstChar { it.lowercase() }
+}
+
+/** Floating title of the map: "Map · last 24h". */
+internal fun mapTitleLabel(range: TimeRange): String = "Map · ${mapTimeRangePhrase(range)}"
+
+/** "N detection(s) here" (group sheet) / "on the map" (summary sheet). */
+internal fun mapDetectionCountLabel(count: Int, where: String): String =
+    "$count detection${if (count == 1) "" else "s"} $where"
+
+/**
+ * Time span of a group: "13:50–14:02" within one day, "Mar 3 13:50 – Mar 4 09:12" across days, a single time
+ * when start and end are equal.
+ */
+internal fun mapTimeSpanLabel(startMillis: Long, endMillis: Long, locale: Locale = Locale.getDefault()): String {
+    val time = SimpleDateFormat("HH:mm", locale)
+    val day = SimpleDateFormat("yyyyMMdd", locale)
+    val dayTime = SimpleDateFormat("MMM d HH:mm", locale)
+    val start = Date(minOf(startMillis, endMillis))
+    val end = Date(maxOf(startMillis, endMillis))
+    return when {
+        day.format(start) != day.format(end) -> "${dayTime.format(start)} – ${dayTime.format(end)}"
+        time.format(start) == time.format(end) -> dayTime.format(start)
+        else -> "${dayTime.format(start)}–${time.format(end)}"
+    }
+}
+
 /** Enum shown with its raw name, e.g. "Bluetooth LE (BLUETOOTH_LE)". */
 internal fun mapEnumLabel(displayName: String, rawName: String): String =
     if (displayName == rawName) rawName else "$displayName ($rawName)"
@@ -146,7 +189,9 @@ internal fun MapSheetHost(
     content: MapSheetContent?,
     viewModel: MapViewModel,
     onDismiss: () -> Unit,
-    onOpenDetection: (String) -> Unit
+    onOpenDetection: (String) -> Unit,
+    onOpenDetectionSheet: (com.flockyou.data.model.Detection) -> Unit = {},
+    onZoomToCluster: (MapSheetContent.Cluster) -> Unit = {}
 ) {
     val current = content ?: return
     // M3 1.3 pads sheet content with safeDrawing bottom (nav bar + IME): no manual inset here.
@@ -156,6 +201,15 @@ internal fun MapSheetHost(
                 detection = current.detection,
                 onDismiss = onDismiss,
                 onOpenDetection = onOpenDetection
+            )
+            is MapSheetContent.Cluster -> MapClusterSheetContent(
+                content = current,
+                onOpenDetectionSheet = onOpenDetectionSheet,
+                onZoomIn = {
+                    onZoomToCluster(current)
+                    onDismiss()
+                },
+                onDismiss = onDismiss
             )
             is MapSheetContent.Camera -> KnownCameraDetails(current.camera)
             MapSheetContent.Filters -> {
@@ -292,10 +346,10 @@ private fun MapDetectionSheetContent(
             }
         }
 
-        // Advanced mode: every field of the detection
+        // Every field of the detection: advanced mode only (manifest section 5: simple = NO)
         TechnicalDetailsSection(
-            visibleInSimpleMode = false,
-            modifier = Modifier.padding(top = FlockTheme.spacing.md)
+            modifier = Modifier.padding(top = FlockTheme.spacing.md),
+            visibleInSimpleMode = false
         ) {
             KeyValueRow("Threat score", "${detection.threatScore} / 100")
             KeyValueRow("Protocol", mapEnumLabel(detection.protocol.displayName, detection.protocol.name))
@@ -454,7 +508,7 @@ private fun MapFilterSheetContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Map Filters",
+                text = "Map filters",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.semantics { heading() }
@@ -466,7 +520,7 @@ private fun MapFilterSheetContent(
 
         Spacer(modifier = Modifier.height(FlockTheme.spacing.md))
         Text(
-            text = "Quick Filters",
+            text = "Quick filters",
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -480,7 +534,7 @@ private fun MapFilterSheetContent(
 
         FilterDivider()
         CollapsibleFilterSection(
-            title = "Time Range",
+            title = "Time range",
             selectedCount = if (uiState.filterTimeRange != TimeRange.ALL_TIME) 1 else 0,
             expanded = timeRangeExpanded,
             onExpandedChange = { timeRangeExpanded = it }
@@ -509,7 +563,7 @@ private fun MapFilterSheetContent(
 
         FilterDivider()
         CollapsibleFilterSection(
-            title = "Threat Level",
+            title = "Threat level",
             selectedCount = if (uiState.filterThreatLevel != null) 1 else 0,
             expanded = threatExpanded,
             onExpandedChange = { threatExpanded = it }
@@ -544,7 +598,7 @@ private fun MapFilterSheetContent(
 
         FilterDivider()
         CollapsibleFilterSection(
-            title = "Signal Strength",
+            title = "Signal strength",
             selectedCount = uiState.filterSignalStrength.size,
             expanded = signalExpanded,
             onExpandedChange = { signalExpanded = it }
@@ -557,7 +611,7 @@ private fun MapFilterSheetContent(
 
         FilterDivider()
         CollapsibleFilterSection(
-            title = "Device Type",
+            title = "Device type",
             selectedCount = uiState.filterDeviceTypes.size,
             expanded = deviceTypeExpanded,
             onExpandedChange = { deviceTypeExpanded = it }
@@ -585,7 +639,7 @@ private fun MapFilterSheetContent(
 
         Spacer(modifier = Modifier.height(FlockTheme.spacing.xl))
         Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
-            Text("Apply Filters")
+            Text("Apply filters")
         }
     }
 }

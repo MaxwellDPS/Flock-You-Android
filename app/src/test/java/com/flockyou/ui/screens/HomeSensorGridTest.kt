@@ -53,10 +53,10 @@ class HomeSensorGridTest {
     fun `tile routes match the plan`() {
         val routes = tiles(active).associate { it.key to it.route }
         assertEquals(Route.Cellular, routes["cellular"])
-        assertEquals(Route.Nearby, routes["ble"])
+        assertEquals(Route.Bluetooth, routes["ble"])
         assertEquals(Route.WifiSecurity, routes["wifi"])
         assertEquals(Route.SatelliteDetection, routes["satellite"])
-        assertEquals(Route.SatelliteDetection, routes["gnss"])
+        assertEquals(Route.Gnss, routes["gnss"])
         assertEquals(Route.UltrasonicDetection, routes["ultrasonic"])
         assertEquals(Route.RfDetection, routes["rf"])
         assertEquals(Route.ServiceHealth, routes["service"])

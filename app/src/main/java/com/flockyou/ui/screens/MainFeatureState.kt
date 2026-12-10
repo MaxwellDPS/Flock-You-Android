@@ -29,12 +29,19 @@ import com.flockyou.service.ScanStatus
 import com.flockyou.service.SeenDevice
 import com.flockyou.service.SubsystemStatus
 import com.flockyou.service.UltrasonicDetector
+import com.flockyou.service.cellinfo.CellInfoReport
+import com.flockyou.shannon.ShannonAnomaly
+import com.flockyou.shannon.ShannonDiagStatistics
 import com.flockyou.ui.components.DetectionRowModel
+import com.flockyou.ui.components.sensor.SensorHourBucket
 
 // Feature slices of MainUiState (see MainFeatureFlows.kt). Each screen collects only the slice
 // it shows, so an IPC tick for one sensor does not recompose the others. Every field has a
 // default so `X()` is a valid initial value. SubsystemStatus values (including Paused) pass
 // through unchanged.
+//
+// history24h (SensorHistory.kt): 24 hourly buckets, oldest first, ending with the current hour;
+// an empty list when the sensor has no data in the window (draw emptySensorHistory(now) then).
 
 /** Scan control and per-subsystem status (status hero, status card). */
 @Immutable
@@ -155,7 +162,22 @@ data class CellularUiState(
     /** = getFilteredCellularAnomalies */
     val anomalies: List<CellularMonitor.CellularAnomaly> = emptyList(),
     val seenCellTowers: List<CellularMonitor.SeenCellTower> = emptyList(),
-    val cellularEvents: List<CellularMonitor.CellularEvent> = emptyList()
+    val cellularEvents: List<CellularMonitor.CellularEvent> = emptyList(),
+    /** Full serving + neighbour cell report (advanced Technical details). */
+    val cellInfoReport: CellInfoReport? = null,
+    /** Shannon modem diag session status (OEM only; Idle elsewhere). Payload kept as is. */
+    val shannonDiagStatus: SubsystemStatus = SubsystemStatus.Idle,
+    val shannonStatistics: ShannonDiagStatistics? = null,
+    /** Every Shannon anomaly, unfiltered. */
+    val shannonAnomalies: List<ShannonAnomaly> = emptyList(),
+    /** 24 buckets, oldest first; label = lowest generation seen in the hour, severity = worst anomaly. */
+    val history24h: List<SensorHourBucket> = emptyList(),
+    /** On a satellite (NTN) link now, for the link row. */
+    val satelliteConnected: Boolean = false,
+    /** Cellular detections that need the user's attention (as on Home), for the alert banner. */
+    val detectionsOpenCount: Int = 0,
+    /** The most recently seen of those, null when there is none. */
+    val latestOpenDetectionId: String? = null
 )
 
 @Immutable
@@ -165,7 +187,16 @@ data class SatelliteUiState(
     val satelliteStatus: SubsystemStatus = SubsystemStatus.Idle,
     /** = getFilteredSatelliteAnomalies */
     val anomalies: List<SatelliteMonitor.SatelliteAnomaly> = emptyList(),
-    val history: List<SatelliteMonitor.SatelliteConnectionEvent> = emptyList()
+    val history: List<SatelliteMonitor.SatelliteConnectionEvent> = emptyList(),
+    /** 24 buckets of connection events, severity = worst anomaly in the hour. */
+    val history24h: List<SensorHourBucket> = emptyList(),
+    /** = SatelliteConnectionState.satelliteManagerSupported */
+    val deviceSupported: Boolean = false,
+    /**
+     * Unexpected satellite connections in the last hour (as SatelliteStatusSummary.recentAnomalyCount:
+     * connection events with wasExpected = false).
+     */
+    val recentUnexpectedCount: Int = 0
 )
 
 @Immutable
@@ -177,7 +208,11 @@ data class GnssUiState(
     /** = getFilteredGnssAnomalies */
     val anomalies: List<GnssSatelliteMonitor.GnssAnomaly> = emptyList(),
     val events: List<GnssSatelliteMonitor.GnssEvent> = emptyList(),
-    val measurements: GnssSatelliteMonitor.GnssMeasurementData? = null
+    val measurements: GnssSatelliteMonitor.GnssMeasurementData? = null,
+    /** GNSS monitor subsystem status (Disabled / PermissionDenied / Active / Idle...). */
+    val monitorStatus: SubsystemStatus = SubsystemStatus.Idle,
+    /** 24 buckets of GNSS events, severity = worst anomaly in the hour. */
+    val history24h: List<SensorHourBucket> = emptyList()
 )
 
 @Immutable
@@ -189,7 +224,11 @@ data class WifiSecurityUiState(
     val anomalies: List<RogueWifiMonitor.WifiAnomaly> = emptyList(),
     val suspiciousNetworks: List<RogueWifiMonitor.SuspiciousNetwork> = emptyList(),
     /** Read by WifiThrottleStatusSection. */
-    val scanStats: ScanStatistics = ScanStatistics()
+    val scanStats: ScanStatistics = ScanStatistics(),
+    /** Rogue-WiFi timeline, unfiltered. */
+    val events: List<RogueWifiMonitor.WifiEvent> = emptyList(),
+    /** 24 buckets of WiFi events, severity = worst anomaly in the hour. */
+    val history24h: List<SensorHourBucket> = emptyList()
 )
 
 @Immutable
@@ -200,7 +239,13 @@ data class RfUiState(
     val anomalies: List<RfSignalAnalyzer.RfAnomaly> = emptyList(),
     val detectedDrones: List<RfSignalAnalyzer.DroneInfo> = emptyList(),
     /** RfDetectionScreen reads the mode it filtered with. */
-    val advancedMode: Boolean = false
+    val advancedMode: Boolean = false,
+    /** Every RF anomaly, including isAdvancedOnly ones and FP-matched ones (advanced superset). */
+    val allAnomalies: List<RfSignalAnalyzer.RfAnomaly> = emptyList(),
+    /** RF timeline, unfiltered. */
+    val events: List<RfSignalAnalyzer.RfEvent> = emptyList(),
+    /** 24 buckets of RF events, severity = worst anomaly of [anomalies] in the hour. */
+    val history24h: List<SensorHourBucket> = emptyList()
 )
 
 @Immutable
@@ -209,7 +254,57 @@ data class UltrasonicUiState(
     val status: UltrasonicDetector.UltrasonicStatus? = null,
     /** = getFilteredUltrasonicAnomalies */
     val anomalies: List<UltrasonicDetector.UltrasonicAnomaly> = emptyList(),
-    val beacons: List<UltrasonicDetector.BeaconDetection> = emptyList()
+    val beacons: List<UltrasonicDetector.BeaconDetection> = emptyList(),
+    /** Ultrasonic timeline, unfiltered. */
+    val events: List<UltrasonicDetector.UltrasonicEvent> = emptyList(),
+    /** 24 buckets of ultrasonic events, severity = worst anomaly in the hour. */
+    val history24h: List<SensorHourBucket> = emptyList(),
+    /** The system refused the microphone foreground-service type (ServiceFlags). */
+    val microphoneRefused: Boolean = false
+)
+
+/**
+ * Everything the Bluetooth sensor screen reads. Throttled to 1 Hz.
+ *
+ * @param bleDetections24h BLUETOOTH_LE detections last seen in the last 24 h, newest first,
+ *   at most [BLE_DETECTIONS_24H_CAP]. Not filtered by FP or any list filter.
+ * @param trackerCount24h tracker detections among all of the last 24 h (before the cap).
+ * @param history24h 24 buckets of those detections, severity = worst threat level in the hour.
+ */
+@Immutable
+data class BluetoothSensorUiState(
+    val isScanning: Boolean = false,
+    val bleStatus: SubsystemStatus = SubsystemStatus.Idle,
+    val scanStats: ScanStatistics = ScanStatistics(),
+    val seenBleDevices: List<SeenDevice> = emptyList(),
+    val bleDetections24h: List<Detection> = emptyList(),
+    val trackerCount24h: Int = 0,
+    val history24h: List<SensorHourBucket> = emptyList()
+)
+
+/** Cap of [BluetoothSensorUiState.bleDetections24h]. */
+const val BLE_DETECTIONS_24H_CAP = 200
+
+/**
+ * Detector health, threading and every subsystem status, for the advanced Technical details of
+ * the sensor screens. Throttled to 1 Hz; collect it only inside those sections.
+ */
+@Immutable
+data class SensorHealthUiState(
+    val isScanning: Boolean = false,
+    val detectorHealth: Map<String, DetectorHealthStatus> = emptyMap(),
+    val threadingScannerStates: Map<String, ScannerThreadingMonitor.ScannerThreadState> = emptyMap(),
+    val threadingSystemState: ScannerThreadingMonitor.SystemThreadingState? = null,
+    val threadingAlerts: List<ScannerThreadingMonitor.ThreadingAlert> = emptyList(),
+    val scanStats: ScanStatistics = ScanStatistics(),
+    val recentErrors: List<ScanError> = emptyList(),
+    val bleStatus: SubsystemStatus = SubsystemStatus.Idle,
+    val wifiStatus: SubsystemStatus = SubsystemStatus.Idle,
+    val locationStatus: SubsystemStatus = SubsystemStatus.Idle,
+    val cellularStatus: SubsystemStatus = SubsystemStatus.Idle,
+    val satelliteStatus: SubsystemStatus = SubsystemStatus.Idle,
+    val gnssMonitorStatus: SubsystemStatus = SubsystemStatus.Idle,
+    val shannonDiagStatus: SubsystemStatus = SubsystemStatus.Idle
 )
 
 /** Everything NearbyDevicesScreen reads. Throttled to 1 Hz. */

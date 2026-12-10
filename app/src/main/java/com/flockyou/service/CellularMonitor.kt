@@ -41,7 +41,7 @@ import java.util.UUID
  * 7. LAC/TAC changes without cell change
  */
 class CellularMonitor(
-    private val context: Context,
+    internal val context: Context,
     private val errorCallback: DetectorCallback? = null
 ) {
     
@@ -285,9 +285,27 @@ class CellularMonitor(
     // Cellular event timeline
     private val _cellularEvents = MutableStateFlow<List<CellularEvent>>(emptyList())
     val cellularEvents: StateFlow<List<CellularEvent>> = _cellularEvents.asStateFlow()
+
+    // Per-SIM serving / neighbour cell report for the Cell info page (CellularMonitorCellInfoReport.kt)
+    internal val _cellInfoReport = MutableStateFlow<com.flockyou.service.cellinfo.CellInfoReport?>(null)
+    val cellInfoReport: StateFlow<com.flockyou.service.cellinfo.CellInfoReport?> = _cellInfoReport.asStateFlow()
     // Touched from the telephony callback (main thread) and the persistence scope (IO)
     internal val eventHistory = java.util.concurrent.CopyOnWriteArrayList<CellularEvent>()
     internal val maxEventHistory = 200
+    // Rows kept in cellular_events; older ones are also pruned by age (DataRetentionWorker)
+    internal val maxPersistedEvents = 10_000
+
+    // Radio details of the serving cell from the latest CellInfo list (CellularMonitorCellInfo.kt)
+    @Volatile internal var servingRadio: ServingRadio? = null
+    // Snapshot being processed: timeline events written during its analysis describe it
+    @Volatile internal var processingCell: CellSnapshot? = null
+    // Accuracy of the newest location fix, metres (null when the caller does not supply it)
+    @Volatile internal var currentLocationAccuracyM: Float? = null
+    // Last modem cipher report (MODEM_NULL_CIPHER, system / OEM builds only): cell id to text
+    @Volatile internal var lastModemCipherReport: Pair<Long?, String>? = null
+    // Last recorded sighting per cell, for CellSightingPolicy
+    internal val lastSightings = java.util.concurrent.ConcurrentHashMap<String, LastSighting>()
+    @Volatile internal var lastSightingCellId: String? = null
     
     private val detectedAnomalies = java.util.concurrent.CopyOnWriteArrayList<CellularAnomaly>()
     private val anomalyListLock = Any()
@@ -319,6 +337,9 @@ class CellularMonitor(
             }
 
         override fun publishAnomaly(anomaly: CellularAnomaly) {
+            if (anomaly.type == AnomalyType.MODEM_NULL_CIPHER) {
+                lastModemCipherReport = anomaly.cellId to anomaly.description
+            }
             addDetectedAnomaly(anomaly)
             addTimelineEvent(
                 type = CellularEventType.ANOMALY_DETECTED,
@@ -497,7 +518,10 @@ class CellularMonitor(
      */
     enum class CellularEventType(val displayName: String, val emoji: String) {
         CELL_HANDOFF("Cell Handoff", "🔄"),
+        // Generation went down, or the direction is unknown (one side reported no generation)
         NETWORK_CHANGE("Network Type Change", "📶"),
+        NETWORK_UPGRADE("Network Upgrade", "⏫"),
+        LAC_TAC_CHANGE("Location Area Change", "📍"),
         SIGNAL_CHANGE("Signal Change", "📊"),
         ENCRYPTION_DOWNGRADE("Encryption Downgrade", "🔓"),
         MONITORING_STARTED("Monitoring Started", "▶️"),
@@ -521,8 +545,24 @@ class CellularMonitor(
         val signalStrength: Int?,
         val isAnomaly: Boolean = false,
         val threatLevel: ThreatLevel = ThreatLevel.INFO,
+        // The user's location when the event happened (never a tower position)
         val latitude: Double? = null,
-        val longitude: Double? = null
+        val longitude: Double? = null,
+        // Serving cell at the time of the event. All nullable with defaults: events restored
+        // from older rows and Gson / IPC payloads of older builds simply leave them null.
+        val mcc: String? = null,
+        val mnc: String? = null,
+        val lac: Int? = null,
+        val tac: Int? = null,
+        val pci: Int? = null,
+        val arfcn: Int? = null,
+        val band: String? = null,
+        val operatorName: String? = null,
+        val networkGeneration: String? = null,
+        val previousCellId: String? = null,
+        val previousNetworkGeneration: String? = null,
+        val simSlot: Int? = null,
+        val locationAccuracyM: Float? = null
     )
     
     data class CellularAnomaly(
@@ -628,7 +668,20 @@ class CellularMonitor(
         val trustScore: Int, // 0-100
         val isRoaming: Boolean,
         val latitude: Double?,
-        val longitude: Double?
+        val longitude: Double?,
+        // Radio details of the serving cell (see ServingRadio); null when the modem does not report them
+        val pci: Int? = null,
+        val arfcn: Int? = null,
+        val arfcnKind: String? = null,
+        val bands: String? = null,
+        val bandwidthKhz: Int? = null,
+        val rsrp: Int? = null,
+        val rsrq: Int? = null,
+        val sinr: Int? = null,
+        val timingAdvance: Int? = null,
+        val asu: Int? = null,
+        val encryption: String? = null,
+        val simSlot: Int? = null
     )
     
     /**
@@ -651,7 +704,22 @@ class CellularMonitor(
         val lastSignal: Int,
         val latitude: Double?,
         val longitude: Double?,
-        val isTrusted: Boolean
+        val isTrusted: Boolean,
+        // Radio details of the last sighting (same columns as SeenCellTowerEntity v12)
+        val pci: Int? = null,
+        val psc: Int? = null,
+        val arfcn: Int? = null,
+        val arfcnKind: String? = null,
+        val bands: String? = null,
+        val bandwidthKhz: Int? = null,
+        val simSlot: Int? = null,
+        val subscriptionId: Int? = null,
+        val lastRsrp: Int? = null,
+        val lastRsrq: Int? = null,
+        val lastSinr: Int? = null,
+        val lastTimingAdvance: Int? = null,
+        val encryption: String? = null,
+        val rat: String? = null
     )
     
     // Cell tower history flow
@@ -665,6 +733,7 @@ class CellularMonitor(
 
         if (!hasPermissions()) {
             Log.w(TAG, "Missing required permissions for cellular monitoring")
+            publishPermissionMissingReport()
             errorCallback?.onError(
                 DetectorHealthStatus.DETECTOR_CELLULAR,
                 "Missing required cellular permissions (phone state and precise location)",
@@ -764,6 +833,10 @@ class CellularMonitor(
             description = "IMSI catcher detection paused"
         )
 
+        servingRadio = null
+        processingCell = null
+        _cellInfoReport.value = null
+
         errorCallback?.onDetectorStopped(DetectorHealthStatus.DETECTOR_CELLULAR)
         Log.d(TAG, "Stopped cellular monitoring")
     }
@@ -785,10 +858,11 @@ class CellularMonitor(
      *   (Location.elapsedRealtimeNanos / 1e6). The caller re-pushes its cached fix
      *   periodically; a re-push of the same fix does not make it fresh again.
      */
-    fun updateLocation(latitude: Double, longitude: Double, fixElapsedRealtimeMs: Long) {
+    fun updateLocation(latitude: Double, longitude: Double, fixElapsedRealtimeMs: Long, accuracyM: Float? = null) {
         locationFixes.update(latitude, longitude, fixElapsedRealtimeMs)
         currentLatitude = latitude
         currentLongitude = longitude
+        currentLocationAccuracyM = accuracyM
     }
 
     /**
@@ -875,10 +949,13 @@ class CellularMonitor(
         _cellularEvents.value = emptyList()
         downgradeHistory.clear()
         lastOperator = null
+        lastSightings.clear()
+        lastSightingCellId = null
         persistenceScope.launch {
             try {
                 cellularDao.deleteAllSeenCellTowers()
                 cellularDao.deleteAllCellularEvents()
+                deletePersistedSightings()
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to clear persisted cell tower history", e)
             }
@@ -937,8 +1014,15 @@ class CellularMonitor(
         // Clear stationary cell change tracking
         stationaryCellChanges.clear()
 
-        // Clear status
+        // Clear status and radio details
         _cellStatus.value = null
+        servingRadio = null
+        processingCell = null
+        _cellInfoReport.value = null
+        lastModemCipherReport = null
+        currentLocationAccuracyM = null
+        lastSightings.clear()
+        lastSightingCellId = null
 
         // Clear anomaly timestamps
         lastAnomalyTimes.clear()
@@ -1025,6 +1109,7 @@ class CellularMonitor(
     private fun processCellInfoChange(cellInfoList: List<CellInfo>) {
         if (!isMonitoring) return
 
+        publishCellInfoReport(cellInfoList)
         val snapshot = extractCellSnapshot(cellInfoList) ?: return
         // Scan capture tap (capture/ScanCaptureRecorder): one volatile read when not recording
         com.flockyou.capture.CaptureTaps.recorder?.record { t -> snapshot.toCaptureEvent(t) }
@@ -1050,6 +1135,7 @@ class CellularMonitor(
         // Not before the persisted baseline is loaded: held and replayed by openBaselineGate()
         if (!baselineGate.offer(snapshot)) return
         val previous = lastKnownCell
+        processingCell = snapshot
 
         // Always update history - synchronized for thread safety
         synchronized(cellHistoryLock) {
@@ -1094,12 +1180,21 @@ class CellularMonitor(
         // Update current status
         updateCellStatus(snapshot)
         
+        // Sighting history (user location per cell over time); nothing on disk in ephemeral mode
+        recordSightingIfDue(snapshot)
+
+        // Generation and location-area transitions (timeline only; scoring is unchanged)
+        if (previous != null) {
+            recordTransitionEvents(previous, snapshot)
+        }
+
         // Analyze for anomalies with improved heuristics
         if (previous != null) {
             analyzeForAnomaliesImproved(previous, snapshot)
         }
         
         lastKnownCell = snapshot
+        processingCell = null
     }
     
     internal fun addTimelineEvent(
@@ -1110,19 +1205,26 @@ class CellularMonitor(
         networkType: String? = null,
         signalStrength: Int? = null,
         isAnomaly: Boolean = false,
-        threatLevel: ThreatLevel = ThreatLevel.INFO
+        threatLevel: ThreatLevel = ThreatLevel.INFO,
+        previousCellId: String? = null,
+        previousNetworkGeneration: String? = null
     ) {
-        val event = CellularEvent(
-            type = type,
-            title = title,
-            description = description,
-            cellId = cellId,
-            networkType = networkType,
-            signalStrength = signalStrength,
-            isAnomaly = isAnomaly,
-            threatLevel = threatLevel,
-            latitude = currentLatitude,
-            longitude = currentLongitude
+        val event = withServingCellContext(
+            CellularEvent(
+                type = type,
+                title = title,
+                description = description,
+                cellId = cellId,
+                networkType = networkType,
+                signalStrength = signalStrength,
+                isAnomaly = isAnomaly,
+                threatLevel = threatLevel,
+                latitude = currentLatitude,
+                longitude = currentLongitude,
+                locationAccuracyM = currentLocationAccuracyM
+            ),
+            previousCellId,
+            previousNetworkGeneration
         )
         
         eventHistory.add(0, event) // Add to beginning
@@ -1143,7 +1245,7 @@ class CellularMonitor(
         return trustedCells.computeIfAbsent(cellId) { TrustedCellInfo(cellId = it) }
     }
     
-    private fun isCellTrusted(cellId: String?): Boolean {
+    internal fun isCellTrusted(cellId: String?): Boolean {
         if (cellId == null) return false
         val info = trustedCells[cellId] ?: return false
         return info.seenCount >= TRUSTED_CELL_THRESHOLD
@@ -1280,6 +1382,7 @@ class CellularMonitor(
                 cellularDao.deleteAllSeenCellTowers()
                 cellularDao.deleteAllTrustedCells()
                 cellularDao.deleteAllCellularEvents()
+                deletePersistedSightings()
                 Log.d(TAG, "Cleared all persisted cellular data")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to clear persisted cellular data", e)

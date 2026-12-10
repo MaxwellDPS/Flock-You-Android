@@ -30,11 +30,31 @@ sealed interface Route {
     /** Detections tab: the detection list (replaces the History page of the old pager). */
     @Serializable data object Detections : Route
 
-    /** Cellular screen (formerly a bottom-bar page of the main pager), pushed from Home. */
+    /**
+     * Cellular sensor screen, pushed from Home. It is a sensor screen of its own (sensor
+     * template), no longer an interim page of the old main pager.
+     */
     @Serializable data object Cellular : Route
 
-    /** Flipper Zero screen (formerly a bottom-bar page of the main pager), pushed from Home. */
+    /**
+     * Flipper Zero sensor screen, pushed from Home. It is a sensor screen of its own (sensor
+     * template), no longer an interim page of the old main pager.
+     */
     @Serializable data object Flipper : Route
+
+    /** Bluetooth LE sensor screen. */
+    @Serializable data object Bluetooth : Route
+
+    /** The Satellite + GNSS sensor screen, opened on its GNSS tab. */
+    @Serializable data object Gnss : Route
+
+    /** Full serving and neighbour cell details. */
+    @Serializable data object CellInfo : Route
+
+    /**
+     * Cell tower timeline with map and search; replaces the old CellularTimelineScreen sheet.
+     */
+    @Serializable data object CellTimeline : Route
 
     @Serializable data object Map : Route
     @Serializable data object RouteSweep : Route
@@ -82,6 +102,13 @@ sealed interface Route {
     @Serializable
     data class DetectionDetail(val id: String) : Route
 
+    /**
+     * Detail of one cell tower. [cellId] is the tower's identifier as the cellular screens
+     * show it; it must pass [isValidCellId] (not blank, at most [MAX_CELL_ID_LENGTH] chars).
+     */
+    @Serializable
+    data class CellTower(val cellId: String) : Route
+
     companion object {
         /** Prefix of the old string route of [TrackerLocate] (followed by an optional query). */
         const val TRACKER_LOCATE_NAME = "tracker_locate"
@@ -92,6 +119,19 @@ sealed interface Route {
         /** Query key of the detection id in the [DETECTION_DETAIL_NAME] string route. */
         internal const val DETECTION_DETAIL_ARG_ID = "id"
 
+        /** Prefix of the old-style string route of [CellTower] (followed by `?id=`). */
+        const val CELL_TOWER_NAME = "cell_tower"
+
+        /** Query key of the cell id in the [CELL_TOWER_NAME] string route. */
+        internal const val CELL_TOWER_ARG_ID = "id"
+
+        /** Longest cell id [CellTower] accepts. */
+        const val MAX_CELL_ID_LENGTH = 64
+
+        /** True when [cellId] can name a [CellTower]: not blank and not too long. */
+        fun isValidCellId(cellId: String?): Boolean =
+            cellId != null && cellId.isNotBlank() && cellId.length <= MAX_CELL_ID_LENGTH
+
         /** Every argument-less destination, in the order the old NavHost declared them. */
         val objects: List<Route> = listOf(
             Main, Map, RouteSweep, EvidenceBundle, Settings, KnownCameras, Nearby,
@@ -99,7 +139,8 @@ sealed interface Route {
             DetectionSettings, Security, DeviceIntegrity, Privacy, NukeSettings, RfDetection,
             UltrasonicDetection, SatelliteDetection, WifiSecurity, AiSettings, ServiceHealth,
             FlipperSettings, ActiveProbes, BugSweep, TestMode,
-            Home, Detections, Cellular, Flipper
+            Home, Detections, Cellular, Flipper,
+            Bluetooth, Gnss, CellInfo, CellTimeline
         )
 
         private val byLegacyName: kotlin.collections.Map<String, Route> by lazy {
@@ -114,7 +155,9 @@ sealed interface Route {
             val trimmed = name.trim()
             byLegacyName[trimmed]?.let { return it }
             val path = trimmed.substringBefore('?')
-            if (path != TRACKER_LOCATE_NAME && path != DETECTION_DETAIL_NAME) return null
+            if (path != TRACKER_LOCATE_NAME && path != DETECTION_DETAIL_NAME &&
+                path != CELL_TOWER_NAME
+            ) return null
             val query = trimmed.substringAfter('?', missingDelimiterValue = "")
             val params = query.split('&')
                 .filter { it.isNotEmpty() }
@@ -126,6 +169,10 @@ sealed interface Route {
             if (path == DETECTION_DETAIL_NAME) {
                 val id = params[DETECTION_DETAIL_ARG_ID]
                 return if (DeepLink.isValidId(id)) DetectionDetail(id!!) else null
+            }
+            if (path == CELL_TOWER_NAME) {
+                val id = params[CELL_TOWER_ARG_ID]
+                return if (isValidCellId(id)) CellTower(id!!) else null
             }
             return TrackerLocate(
                 mac = params[TrackerLocateArgs.ARG_ADDRESS].orEmpty(),
@@ -147,8 +194,8 @@ sealed interface Route {
 }
 
 /**
- * The old string route of this destination (with its query for [Route.TrackerLocate] and
- * [Route.DetectionDetail]).
+ * The old string route of this destination (with its query for [Route.TrackerLocate],
+ * [Route.DetectionDetail] and [Route.CellTower]).
  */
 val Route.legacyName: String
     get() = when (this) {
@@ -183,6 +230,12 @@ val Route.legacyName: String
         Route.Detections -> "detections"
         Route.Cellular -> "cellular"
         Route.Flipper -> "flipper"
+        Route.Bluetooth -> "bluetooth"
+        Route.Gnss -> "gnss"
+        Route.CellInfo -> "cell_info"
+        Route.CellTimeline -> "cell_timeline"
+        is Route.CellTower ->
+            "${Route.CELL_TOWER_NAME}?${Route.CELL_TOWER_ARG_ID}=${Route.encode(cellId)}"
         is Route.DetectionDetail ->
             "${Route.DETECTION_DETAIL_NAME}?${Route.DETECTION_DETAIL_ARG_ID}=${Route.encode(id)}"
         is Route.TrackerLocate ->
@@ -217,6 +270,9 @@ val Route.isTabDestination: Boolean
 /** The full-screen detail of the detection with this [id]. */
 fun Route.Companion.detectionDetail(id: String): Route.DetectionDetail =
     Route.DetectionDetail(id)
+
+/** The detail screen of the cell tower with this [cellId]. */
+fun Route.Companion.cellTower(cellId: String): Route.CellTower = Route.CellTower(cellId)
 
 /** The locate screen for [target]; same arguments as [TrackerLocateArgs.route]. */
 fun Route.Companion.trackerLocate(target: LocateTarget): Route.TrackerLocate =

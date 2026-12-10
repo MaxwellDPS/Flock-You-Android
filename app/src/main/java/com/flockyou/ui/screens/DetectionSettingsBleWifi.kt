@@ -12,7 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flockyou.data.*
@@ -297,7 +297,7 @@ private fun RssiExampleRow(
             Text(
                 text = rssi,
                 style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = FlockFonts.Mono,
                 fontWeight = FontWeight.Bold,
                 color = color,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -412,7 +412,7 @@ private fun ThresholdSliderWithRssiContext(
                 Text(
                     text = "${if (value == value.toInt().toFloat()) value.toInt() else "%.1f".format(value)} $unit",
                     style = MaterialTheme.typography.bodyMedium,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = FlockFonts.Mono,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )

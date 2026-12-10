@@ -2,7 +2,9 @@ package com.flockyou.ui.screens
 
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionProtocol
+import com.flockyou.data.model.ThreatLevel
 import com.flockyou.ui.components.DetectionRowModel
+import com.flockyou.ui.components.lastSeenAt
 import com.flockyou.ui.components.buildDetectionRowModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -72,12 +74,60 @@ internal class MainFeatureFlows(
         .distinctUntilChanged()
         .flowOn(defaultDispatcher)
         .stateIn(scope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AiAnalysisUiState())
-    val cellular: StateFlow<CellularUiState> = slice(CellularUiState()) { it.toCellularUiState() }
-    val satellite: StateFlow<SatelliteUiState> = slice(SatelliteUiState()) { it.toSatelliteUiState() }
-    val gnss: StateFlow<GnssUiState> = slice(GnssUiState()) { it.toGnssUiState() }
-    val wifiSecurity: StateFlow<WifiSecurityUiState> = slice(WifiSecurityUiState()) { it.toWifiSecurityUiState() }
-    val rf: StateFlow<RfUiState> = slice(RfUiState()) { it.toRfUiState() }
-    val ultrasonic: StateFlow<UltrasonicUiState> = slice(UltrasonicUiState()) { it.toUltrasonicUiState() }
+
+    // ---- Sensor slices (with a 24 h history, so they also re-derive at each hour boundary) ----
+
+    /** Emits at once, then just after each hour boundary of [now], so 24 h histories roll over. */
+    private val hourTick: Flow<Unit> = flow {
+        while (true) {
+            emit(Unit)
+            val clock = now()
+            delay(SENSOR_HOUR_MS - Math.floorMod(clock, SENSOR_HOUR_MS) + 1)
+        }
+    }
+
+    private fun <T> timedSlice(initial: T, transform: (MainUiState, Long) -> T): StateFlow<T> =
+        combine(state, hourTick) { s, _ -> transform(s, now()) }
+            .distinctUntilChanged()
+            .flowOn(defaultDispatcher)
+            .stateIn(scope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), initial)
+
+    private fun <T> throttledTimedSlice(initial: T, transform: (MainUiState, Long) -> T): StateFlow<T> =
+        combine(state.throttleLatest(THROTTLE_MS), hourTick) { s, _ -> transform(s, now()) }
+            .distinctUntilChanged()
+            .flowOn(defaultDispatcher)
+            .stateIn(scope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), initial)
+
+    // Open cellular detections walk every detection: keyed on their inputs, not on IPC ticks
+    private val openCellular: Flow<List<Detection>> = combine(
+        state.map { OpenInputs(it.detections, it.effectiveHideFalsePositives, it.fpFilterThreshold) }
+            .distinctUntilChanged(),
+        hourTick
+    ) { inputs, _ ->
+        openCellularDetections(
+            MainUiState(
+                detections = inputs.detections,
+                hideFalsePositivesOverride = inputs.hideFalsePositives,
+                fpFilterThreshold = inputs.fpFilterThreshold
+            ),
+            now()
+        )
+    }.distinctUntilChanged()
+
+    val cellular: StateFlow<CellularUiState> = combine(state, openCellular) { s, open ->
+        s.toCellularUiState(now(), open)
+    }
+        .distinctUntilChanged()
+        .flowOn(defaultDispatcher)
+        .stateIn(scope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), CellularUiState())
+    val satellite: StateFlow<SatelliteUiState> = timedSlice(SatelliteUiState()) { s, t -> s.toSatelliteUiState(t) }
+    val gnss: StateFlow<GnssUiState> = timedSlice(GnssUiState()) { s, t -> s.toGnssUiState(t) }
+    val wifiSecurity: StateFlow<WifiSecurityUiState> = timedSlice(WifiSecurityUiState()) { s, t -> s.toWifiSecurityUiState(t) }
+    val rf: StateFlow<RfUiState> = timedSlice(RfUiState()) { s, t -> s.toRfUiState(t) }
+    val ultrasonic: StateFlow<UltrasonicUiState> = timedSlice(UltrasonicUiState()) { s, t -> s.toUltrasonicUiState(t) }
+    val bluetooth: StateFlow<BluetoothSensorUiState> =
+        throttledTimedSlice(BluetoothSensorUiState()) { s, t -> s.toBluetoothSensorUiState(t) }
+    val sensorHealth: StateFlow<SensorHealthUiState> = throttledSlice(SensorHealthUiState()) { it.toSensorHealthUiState() }
     val flipper: StateFlow<FlipperUiState> = slice(FlipperUiState()) { it.toFlipperUiState() }
     val nearby: StateFlow<NearbyUiState> = throttledSlice(NearbyUiState()) { it.toNearbyUiState() }
     val serviceHealth: StateFlow<ServiceHealthUiState> = throttledSlice(ServiceHealthUiState()) { it.toServiceHealthUiState() }
@@ -216,6 +266,12 @@ internal class MainFeatureFlows(
         val correlatedThreats: List<com.flockyou.ai.correlation.CorrelatedThreat>,
         val dismissedCorrelationIds: Set<String>,
         val relatedDetectionCounts: Map<String, Int>
+    )
+
+    private data class OpenInputs(
+        val detections: List<Detection>,
+        val hideFalsePositives: Boolean,
+        val fpFilterThreshold: Float
     )
 
     private data class AiInputs(
@@ -381,22 +437,74 @@ internal fun MainUiState.toAiAnalysisUiState() = AiAnalysisUiState(
 internal fun radioNamesOf(detections: List<Detection>): List<String> =
     detections.flatMap { listOfNotNull(it.deviceName, it.ssid) }.distinct()
 
-internal fun MainUiState.toCellularUiState() = CellularUiState(
-    isScanning = isScanning,
-    cellStatus = cellStatus,
-    cellularStatus = cellularStatus,
-    anomalies = filteredCellularAnomalies(this),
-    seenCellTowers = seenCellTowers,
-    cellularEvents = cellularEvents
-)
+/**
+ * Cellular detections that need the user's attention, as on Home ([needsAttentionDetections]):
+ * MEDIUM or above, no user verdict, not a hidden false positive, seen in the last 24 h. Pure.
+ */
+internal fun openCellularDetections(state: MainUiState, now: Long): List<Detection> =
+    needsAttentionDetections(state, now).filter { it.protocol == DetectionProtocol.CELLULAR }
 
-internal fun MainUiState.toSatelliteUiState() = SatelliteUiState(
-    isScanning = isScanning,
-    satelliteState = satelliteState,
-    satelliteStatus = satelliteStatus,
-    anomalies = filteredSatelliteAnomalies(this),
-    history = satelliteHistory
-)
+internal fun MainUiState.toCellularUiState(
+    now: Long = System.currentTimeMillis(),
+    open: List<Detection> = openCellularDetections(this, now)
+): CellularUiState {
+    val anomalies = filteredCellularAnomalies(this)
+    return CellularUiState(
+        isScanning = isScanning,
+        cellStatus = cellStatus,
+        cellularStatus = cellularStatus,
+        anomalies = anomalies,
+        seenCellTowers = seenCellTowers,
+        cellularEvents = cellularEvents,
+        cellInfoReport = cellInfoReport,
+        shannonDiagStatus = serviceFlags.shannonDiagStatus,
+        shannonStatistics = shannonStatistics,
+        shannonAnomalies = shannonAnomalies,
+        history24h = sensorHistoryOrEmpty(overlaySeverity(
+            now,
+            cellularGenerationByHour(now, cellularEvents, seenCellTowers, cellStatus),
+            anomalies,
+            { it.timestamp },
+            { it.severity.severity }
+        )),
+        satelliteConnected = satelliteState?.isConnected == true,
+        detectionsOpenCount = open.size,
+        latestOpenDetectionId = open.maxWithOrNull(
+            compareBy<Detection> { it.lastSeenAt() }.thenBy { it.id }
+        )?.id
+    )
+}
+
+/** [SatelliteMonitor.AnomalySeverity] on the [ThreatLevel.severity] scale (INFO = 0 .. CRITICAL = 4). */
+internal fun satelliteSeveritySeverity(
+    severity: com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity
+): Int = when (severity) {
+    com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.INFO -> ThreatLevel.INFO.severity
+    com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.LOW -> ThreatLevel.LOW.severity
+    com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.MEDIUM -> ThreatLevel.MEDIUM.severity
+    com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.HIGH -> ThreatLevel.HIGH.severity
+    com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.CRITICAL -> ThreatLevel.CRITICAL.severity
+}
+
+internal fun MainUiState.toSatelliteUiState(now: Long = System.currentTimeMillis()): SatelliteUiState {
+    val anomalies = filteredSatelliteAnomalies(this)
+    return SatelliteUiState(
+        isScanning = isScanning,
+        satelliteState = satelliteState,
+        satelliteStatus = satelliteStatus,
+        anomalies = anomalies,
+        history = satelliteHistory,
+        history24h = sensorHistoryOrEmpty(overlaySeverity(
+            now,
+            bucketByHour(now, satelliteHistory, { it.timestamp }, { null }),
+            anomalies,
+            { it.timestamp },
+            { satelliteSeveritySeverity(it.severity) }
+        )),
+        deviceSupported = satelliteState?.satelliteManagerSupported == true,
+        recentUnexpectedCount = satelliteHistory.count { (now - it.timestamp) in 0L until SENSOR_HOUR_MS && !it.wasExpected }
+    )
+}
 
 /** GNSS rows in a fixed order (constellation, then svid) so they do not jump as C/N0 changes. */
 internal fun stableGnssOrder(
@@ -404,37 +512,126 @@ internal fun stableGnssOrder(
 ): List<com.flockyou.monitoring.GnssSatelliteMonitor.SatelliteInfo> =
     satellites.sortedWith(compareBy({ it.constellation.ordinal }, { it.svid }))
 
-internal fun MainUiState.toGnssUiState() = GnssUiState(
-    isScanning = isScanning,
-    gnssStatus = gnssStatus,
-    satellites = stableGnssOrder(gnssSatellites),
-    anomalies = filteredGnssAnomalies(this),
-    events = gnssEvents,
-    measurements = gnssMeasurements
-)
+internal fun MainUiState.toGnssUiState(now: Long = System.currentTimeMillis()): GnssUiState {
+    val anomalies = filteredGnssAnomalies(this)
+    return GnssUiState(
+        isScanning = isScanning,
+        gnssStatus = gnssStatus,
+        satellites = stableGnssOrder(gnssSatellites),
+        anomalies = anomalies,
+        events = gnssEvents,
+        measurements = gnssMeasurements,
+        monitorStatus = gnssMonitorStatus,
+        history24h = sensorHistoryOrEmpty(overlaySeverity(
+            now,
+            bucketByHour(now, gnssEvents, { it.timestamp }, { if (it.isAnomaly) it.threatLevel.severity else null }),
+            anomalies,
+            { it.timestamp },
+            { it.severity.severity }
+        ))
+    )
+}
 
-internal fun MainUiState.toWifiSecurityUiState() = WifiSecurityUiState(
+internal fun MainUiState.toWifiSecurityUiState(now: Long = System.currentTimeMillis()): WifiSecurityUiState {
+    val anomalies = filteredRogueWifiAnomalies(this)
+    return WifiSecurityUiState(
+        isScanning = isScanning,
+        wifiStatus = wifiStatus,
+        rogueWifiStatus = rogueWifiStatus,
+        anomalies = anomalies,
+        suspiciousNetworks = suspiciousNetworks,
+        scanStats = scanStats,
+        events = wifiEvents,
+        history24h = sensorHistoryOrEmpty(overlaySeverity(
+            now,
+            bucketByHour(now, wifiEvents, { it.timestamp }, { if (it.isAnomaly) it.threatLevel.severity else null }),
+            anomalies,
+            { it.timestamp },
+            { it.severity.severity }
+        ))
+    )
+}
+
+internal fun MainUiState.toRfUiState(now: Long = System.currentTimeMillis()): RfUiState {
+    val anomalies = filteredRfAnomaliesWithFp(this)
+    return RfUiState(
+        isScanning = isScanning,
+        rfStatus = rfStatus,
+        anomalies = anomalies,
+        detectedDrones = detectedDrones,
+        advancedMode = advancedMode,
+        allAnomalies = rfAnomalies,
+        events = rfEvents,
+        // Severity from the mode-aware list, so simple mode does not colour hours by hidden anomalies
+        history24h = sensorHistoryOrEmpty(overlaySeverity(
+            now,
+            bucketByHour(now, rfEvents, { it.timestamp }, { if (it.isAnomaly) it.threatLevel.severity else null }),
+            anomalies,
+            { it.timestamp },
+            { it.severity.severity }
+        ))
+    )
+}
+
+internal fun MainUiState.toUltrasonicUiState(now: Long = System.currentTimeMillis()): UltrasonicUiState {
+    val anomalies = filteredUltrasonicAnomalies(this)
+    return UltrasonicUiState(
+        isScanning = isScanning,
+        status = ultrasonicStatus,
+        anomalies = anomalies,
+        beacons = ultrasonicBeacons,
+        events = ultrasonicEvents,
+        history24h = sensorHistoryOrEmpty(overlaySeverity(
+            now,
+            bucketByHour(now, ultrasonicEvents, { it.timestamp }, { if (it.isAnomaly) it.threatLevel.severity else null }),
+            anomalies,
+            { it.timestamp },
+            { it.severity.severity }
+        )),
+        microphoneRefused = serviceFlags.microphoneForegroundRefused
+    )
+}
+
+/** A consumer tracker sighting or a tracker-following detection. Pure. */
+internal fun isTrackerDetection(d: Detection): Boolean =
+    d.deviceType in com.flockyou.data.repository.OwnDeviceMatcher.trackerDeviceTypes ||
+        d.detectionMethod == com.flockyou.data.model.DetectionMethod.TRACKER_FOLLOWING ||
+        d.detectionMethod == com.flockyou.data.model.DetectionMethod.UNKNOWN_TRACKER
+
+private const val SENSOR_DAY_MS = 24 * SENSOR_HOUR_MS
+
+internal fun MainUiState.toBluetoothSensorUiState(now: Long = System.currentTimeMillis()): BluetoothSensorUiState {
+    val cutoff = now - SENSOR_DAY_MS
+    val last24h = detections.filter { it.protocol == DetectionProtocol.BLUETOOTH_LE && it.lastSeenAt() >= cutoff }
+    val newestFirst = last24h.sortedWith(
+        compareByDescending<Detection> { it.lastSeenAt() }.thenBy { it.id }
+    )
+    return BluetoothSensorUiState(
+        isScanning = isScanning,
+        bleStatus = bleStatus,
+        scanStats = scanStats,
+        seenBleDevices = seenBleDevices,
+        bleDetections24h = newestFirst.take(BLE_DETECTIONS_24H_CAP),
+        trackerCount24h = last24h.count { isTrackerDetection(it) },
+        history24h = sensorHistoryOrEmpty(bucketByHour(now, last24h, { it.lastSeenAt() }, { it.threatLevel.severity }))
+    )
+}
+
+internal fun MainUiState.toSensorHealthUiState() = SensorHealthUiState(
     isScanning = isScanning,
+    detectorHealth = detectorHealth,
+    threadingScannerStates = threadingScannerStates,
+    threadingSystemState = threadingSystemState,
+    threadingAlerts = threadingAlerts,
+    scanStats = scanStats,
+    recentErrors = recentErrors,
+    bleStatus = bleStatus,
     wifiStatus = wifiStatus,
-    rogueWifiStatus = rogueWifiStatus,
-    anomalies = filteredRogueWifiAnomalies(this),
-    suspiciousNetworks = suspiciousNetworks,
-    scanStats = scanStats
-)
-
-internal fun MainUiState.toRfUiState() = RfUiState(
-    isScanning = isScanning,
-    rfStatus = rfStatus,
-    anomalies = filteredRfAnomaliesWithFp(this),
-    detectedDrones = detectedDrones,
-    advancedMode = advancedMode
-)
-
-internal fun MainUiState.toUltrasonicUiState() = UltrasonicUiState(
-    isScanning = isScanning,
-    status = ultrasonicStatus,
-    anomalies = filteredUltrasonicAnomalies(this),
-    beacons = ultrasonicBeacons
+    locationStatus = locationStatus,
+    cellularStatus = cellularStatus,
+    satelliteStatus = satelliteStatus,
+    gnssMonitorStatus = gnssMonitorStatus,
+    shannonDiagStatus = serviceFlags.shannonDiagStatus
 )
 
 internal fun MainUiState.toNearbyUiState() = NearbyUiState(

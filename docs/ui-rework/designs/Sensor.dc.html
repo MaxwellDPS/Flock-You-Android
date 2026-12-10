@@ -8,14 +8,14 @@
 <body>
 <x-dc>
 <helmet>
-<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
 <style>
 body{margin:0;background:#0d1117}
 a{color:#00e676;text-decoration:none}a:hover{color:#6aff94}
 svg{flex-shrink:0}
 </style>
 </helmet>
-<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: Roboto, system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
 
 <header style="height: 64px; padding: 0 16px 0 4px; display: flex; align-items: center; gap: 4px; flex-shrink: 0">
 <a href="Main.dc.html" aria-label="Back" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #e1e3e1"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg></a>
@@ -42,9 +42,9 @@ svg{flex-shrink:0}
 <span style="font-size: 14px; color: #c0c8c4">GSM · T-Mobile · was 5G 4 min ago</span>
 </div>
 <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
-<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #c0c8c4">Signal</span><span style="font-family: 'Roboto Mono', monospace; font-size: 14px">-61 dBm</span></div>
-<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #c0c8c4">Tower</span><span style="font-family: 'Roboto Mono', monospace; font-size: 14px">48211 · new</span></div>
-<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #c0c8c4">MCC-MNC</span><span style="font-family: 'Roboto Mono', monospace; font-size: 14px">310-260</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #c0c8c4">Signal</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 14px">-61 dBm</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #c0c8c4">Tower</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 14px">48211 · new</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #c0c8c4">MCC-MNC</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 14px">310-260</span></div>
 <div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #c0c8c4">Encryption</span><span style="font-size: 14px">Weak (A5/1)</span></div>
 </div>
 </div>
@@ -63,12 +63,25 @@ svg{flex-shrink:0}
 <span style="margin-left: auto">12 towers · 1 new</span>
 </div>
 </div>
-<a href="Sensor.dc.html" style="height: 48px; display: flex; align-items: center; font-size: 14px; font-weight: 500">See all towers</a>
+<a href="CellTimeline.dc.html" style="height: 48px; display: flex; align-items: center; font-size: 14px; font-weight: 500">Tower timeline and map</a>
 </section>
 
 <section style="display: flex; flex-direction: column; gap: 8px">
 <h2 style="margin: 0; font-size: 14px; font-weight: 500">What this sensor watches</h2>
 <p style="margin: 0; font-size: 14px; line-height: 20px; color: #c0c8c4">Fake cell towers (cell-site simulators) often push phones down to 2G, where calls and texts are easier to intercept. Flock You flags downgrades, unknown towers and sudden signal jumps while you are not moving.</p>
+</section>
+<section style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; align-items: center"><h2 style="margin: 0; font-size: 14px; font-weight: 500">Technical details</h2><span style="border-radius: 4px; padding: 2px 6px; font-size: 11px; font-weight: 600; background: #294055; color: #a6d4fa">ADVANCED</span></div>
+<div style="background: #161b22; border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Serving cell</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">GSM 1900 · ARFCN 661 · BSIC 23</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Neighbours</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">4 · strongest LTE B66 PCI 211 -92 dBm</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Timing advance</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">1 (≈550 m)</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Cipher</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">A5/1 (was 128-NEA2)</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Trust DB</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">211 towers · 1 new today</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Modem diag</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">Shannon NAS read-only · retry 10 min</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">SIM</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">1 of 2 · T-Mobile · not roaming</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Last poll</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">2 s ago · 5 s interval</span></div>
+</div>
 </section>
 </main>
 </div>

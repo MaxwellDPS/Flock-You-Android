@@ -34,8 +34,9 @@ Flock You is an Android app that detects nearby surveillance equipment, trackers
 
 ## Type
 
-- One family, the platform default (Roboto on Android), in the Material 3 scale: `t-display-*`, `t-headline-*`, `t-title-*`, `t-body-*`, `t-label-*`.
-- Set identifiers and measurements in `t-data-medium` or `t-data-small` (platform monospace).
+- One family, IBM Plex Sans, in the Material 3 scale: `t-display-*`, `t-headline-*`, `t-title-*`, `t-body-*`, `t-label-*`.
+- Set identifiers and measurements in `t-data-medium` or `t-data-small`, which use IBM Plex Mono.
+- Both fonts ship in the app as TTFs under `res/font` (SIL OFL 1.1). They are never downloaded at runtime.
 - Card titles are `t-title-small` or `t-title-medium`; default copy is `t-body-medium`; supporting text is `t-body-small`; badges and metadata are `t-label-small`.
 - Sizes follow the system font scale. Let titles wrap to two lines or ellipsize; never give a text container a fixed height.
 
@@ -103,5 +104,6 @@ Compare threat levels with `ThreatLevel.severity`, never with `ordinal`.
 
 - Motion durations are listed above only: the token format has no motion family.
 - Elevation is a dp value in the app. The `fy-elevation-*` shadows are its CSS rendition.
-- Icons and fonts are the platform's own and are not copied here.
+- Fonts are not copied here: the app bundles IBM Plex Sans and IBM Plex Mono, and the previews name them first in the font stack with system fallbacks. There is no web-font import.
+- Icons are Material Icons and are not copied here.
 - Components are static previews; the Compose source stays in the app repository.

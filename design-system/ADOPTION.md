@@ -40,6 +40,7 @@ Common literal to token map:
 ## 3. Type
 
 - [ ] Text uses a `MaterialTheme.typography` style. No `fontSize = n.sp`.
+- [ ] No `fontFamily = ...` override: the styles already carry IBM Plex Sans (`FlockFonts.Sans`) or IBM Plex Mono (`FlockFonts.Mono`), bundled in `res/font`. Never add a downloadable or platform font.
 - [ ] Identifiers and measurements (MAC, SSID, cell ID, UUID, dBm, Hz) use `FlockTheme.typography.dataMedium` / `dataSmall`, not `fontFamily = FontFamily.Monospace` on a body style.
 - [ ] Screen title `titleLarge`; card title `titleMedium`; row title `titleSmall`; body `bodyMedium`; supporting text `bodySmall` in `onSurfaceVariant`; section header via `SectionHeader`.
 - [ ] No fixed `height` on anything that contains text. Check the screen at font scale 1.5 (add a `@Preview(fontScale = 1.5f)`).
@@ -63,6 +64,14 @@ Common literal to token map:
 | Expand / collapse | `ExpandableSection(title, expanded, onExpandedChange)` | a local expand state + chevron |
 | Home sensor summary | `SensorTile(name, hue, status, onClick)` | a local tile; hiding `SubsystemStatus.Paused` or its reason |
 | App bar | `FlockTopBar(title, onBack, hue, actions)` | a raw `TopAppBar` with its own colours |
+| Sensor screen | `SensorScreen(title, onNavigateBack, status, enabled, hue, tabs) { sensorSection(key, contentType) { ... } }` | a screen-local `Scaffold` / top bar / `TabRow`; items without a key |
+| Sensor "Connected now" / alert | `SensorHeroCard(...)`, `SensorAlertBanner(level, title, body, actionLabel, onAction)` | a local hero card or coloured `Surface` |
+| Sensor 24 h history | `SensorHistoryStrip(buckets, ...)` with buckets from `SensorHistory.kt` (built off the main thread) | a `Canvas` per screen; bucketing in composition |
+| Sensor anomaly | `SensorAnomalyCard(icon, title, severity, ..., technicalDetails, rawObject)` | a per-sensor anomaly card; dropping `technicalDetails` keys |
+| Sensor explainer / link / empty / stats | `SensorExplainerCard`, `SensorLinkRow`, `SensorEmptyState`, `SensorStatGrid` | local copies |
+| Sensor diagnostics (advanced) | `SensorDiagnosticsSection(...)`, collecting the health flow inside the item | collecting 1 Hz health at screen level |
+| Where something was seen | `ObservationMap(points, selectedId)` (user positions only) | a raw `MapView`; an online tower lookup |
+| Event / anomaly type icon | `SensorIcons.kt` (`CellularEventType.icon()`, `WifiAnomalyType.icon()`, ...) | an emoji string |
 | Severity label | `ThreatBadge(level)` / `ThreatBadge(level, compact = true)` | a local `*Badge` |
 | A result with a severity | `FindingCard(level, title, subtitle, icon, meta) { ... }` | a `Card` with its own stripe / colours |
 | Status pill | `StatusChip(label, tone)` | a `Surface` + dot + text |
@@ -75,6 +84,10 @@ Common literal to token map:
 | Collapsible block (older screens) | `CollapsibleSection` / `CollapsibleCard`; new screens use `ExpandableSection` | a local expand state + chevron |
 
 Every list or data screen handles **empty, loading and error** explicitly.
+
+Sensor screens: one `SensorScreen` scaffold per sensor; Technical details expanded by default in advanced mode and
+ending in `RawFieldsSection` (the fallback for every field without a bespoke row); Material icons, never emojis;
+identifiers and measurements in the IBM Plex Mono data styles. See README "Sensor screens" and `pattern-sensor.html`.
 
 Advanced mode: read `LocalAdvancedMode.current` (one app-wide switch, `AdvancedMode.kt`). Simple mode shows the
 design; advanced mode must show everything simple mode shows plus the technical fields. Technical details sections

@@ -20,7 +20,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
+import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -127,7 +127,7 @@ fun StatusCard(
                         },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = FlockFonts.Mono,
                         color = when (scanStatus) {
                             is com.flockyou.service.ScanStatus.Active -> MaterialTheme.colorScheme.primary
                             is com.flockyou.service.ScanStatus.Error -> MaterialTheme.colorScheme.error
@@ -362,7 +362,7 @@ fun ErrorLogItem(
             Text(
                 text = dateFormat.format(Date(error.timestamp)),
                 style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = FlockFonts.Mono,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -412,7 +412,7 @@ fun StatItem(
             text = value,
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = FlockFonts.Mono,
             color = color
         )
         Text(

@@ -8,7 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
+import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flockyou.ui.theme.FlockTheme
@@ -79,7 +79,7 @@ fun StatRow(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = FlockFonts.Mono,
             color = valueColor
         )
     }
@@ -125,7 +125,7 @@ fun LogEntryCard(error: com.flockyou.service.ScanError) {
                 Text(
                     text = dateFormat.format(Date(error.timestamp)),
                     style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = FlockFonts.Mono,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

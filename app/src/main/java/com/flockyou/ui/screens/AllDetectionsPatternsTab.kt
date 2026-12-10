@@ -21,7 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
+import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalUriHandler
@@ -375,7 +375,7 @@ private fun UnifiedPatternCard(
                             text = pattern,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = FlockFonts.Mono,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -480,7 +480,7 @@ private fun UnifiedPatternCard(
                         Text(
                             text = fullPattern,
                             style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = FlockFonts.Mono,
                             modifier = Modifier.padding(8.dp)
                         )
                     }

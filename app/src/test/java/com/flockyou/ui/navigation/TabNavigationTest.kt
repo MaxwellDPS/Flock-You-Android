@@ -32,6 +32,15 @@ class TabNavigationTest {
         assertNull(mainTabFor(Route.Settings))
         assertNull(mainTabFor(Route.Cellular))
         assertNull(mainTabFor(Route.Flipper))
+        assertNull(mainTabFor(Route.Bluetooth))
+        assertNull(mainTabFor(Route.WifiSecurity))
+        assertNull(mainTabFor(Route.SatelliteDetection))
+        assertNull(mainTabFor(Route.Gnss))
+        assertNull(mainTabFor(Route.UltrasonicDetection))
+        assertNull(mainTabFor(Route.RfDetection))
+        assertNull(mainTabFor(Route.CellInfo))
+        assertNull(mainTabFor(Route.CellTimeline))
+        assertNull(mainTabFor(Route.CellTower("310-260-1")))
         assertNull(mainTabFor(Route.ServiceHealth))
         assertNull(mainTabFor(Route.DetectionDetail("abc")))
         assertNull(mainTabFor(Route.TrackerLocate(mac = "AA:BB:CC:DD:EE:FF")))
@@ -48,7 +57,7 @@ class TabNavigationTest {
 
     @Test
     fun `every route that mainTabFor maps is a tab destination`() {
-        (Route.objects + Route.DetectionDetail("abc")).forEach { route ->
+        (Route.objects + Route.DetectionDetail("abc") + Route.CellTower("310-260-1")).forEach { route ->
             val tab = mainTabFor(route)
             if (tab != null) {
                 assertTrue("$route maps to $tab but is not a tab destination", route.isTabDestination)
@@ -74,5 +83,17 @@ class TabNavigationTest {
             MainTab.entries.map { it.route }
         )
         assertFalse(Route.Main.isTabDestination)
+    }
+
+    @Test
+    fun `sensor screens are pushed destinations, not tabs`() {
+        listOf(
+            Route.Cellular, Route.CellInfo, Route.CellTimeline, Route.Bluetooth, Route.WifiSecurity,
+            Route.SatelliteDetection, Route.Gnss, Route.UltrasonicDetection, Route.RfDetection,
+            Route.Flipper
+        ).forEach { route ->
+            assertFalse("$route must not be a tab destination", route.isTabDestination)
+            assertTrue("$route must be listed in Route.objects", route in Route.objects)
+        }
     }
 }

@@ -9,14 +9,14 @@
 <x-dc>
 <helmet>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
 <style>
 body{margin:0;background:#0d1117}
 a{color:#00e676;text-decoration:none}a:hover{color:#6aff94}
 svg{flex-shrink:0}
 </style>
 </helmet>
-<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: Roboto, system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
 
 <header style="height: 64px; padding: 0 4px 0 16px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0">
 <h1 style="margin: 0; font-size: 22px; font-weight: 500">Flock You</h1>
@@ -47,7 +47,7 @@ svg{flex-shrink:0}
 </sc-if>
 <div style="display: flex; gap: 8px; padding-top: 4px">
 <a href="Detections.dc.html" style="flex: 1; height: 48px; border-radius: 999px; background: #00e676; color: #003915; font-size: 14px; font-weight: 500; display: flex; align-items: center; justify-content: center">Review detections</a>
-<button type="button" style="height: 48px; padding: 0 20px; border-radius: 999px; background: transparent; border: 1px solid #8a938e; color: #e1e3e1; font: 500 14px Roboto, sans-serif; cursor: pointer">Pause</button>
+<button type="button" style="height: 48px; padding: 0 20px; border-radius: 999px; background: transparent; border: 1px solid #8a938e; color: #e1e3e1; font: 500 14px 'IBM Plex Sans', sans-serif; cursor: pointer">Pause</button>
 </div>
 </section>
 
@@ -83,7 +83,7 @@ svg{flex-shrink:0}
 <h3 style="margin: 0; font-size: 14px; font-weight: 500">Sensors</h3>
 <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
 <sc-for list="{{ sensors }}" as="s" hint-placeholder-count="8">
-<a href="Sensor.dc.html" style="background: #161b22; border-radius: 12px; padding: 10px 12px; min-height: 56px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; color: #e1e3e1">
+<a href="{{ s.href }}" style="background: #161b22; border-radius: 12px; padding: 10px 12px; min-height: 56px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; color: #e1e3e1">
 <span style="width: 10px; height: 10px; border-radius: 3px; background: {{ s.hue }}; flex-shrink: 0"></span>
 <span style="display: flex; flex-direction: column; min-width: 0">
 <span style="font-size: 14px; font-weight: 500">{{ s.name }}</span>
@@ -102,7 +102,7 @@ svg{flex-shrink:0}
 <span style="position: relative; width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg><span style="position: absolute; top: 0; left: 36px; min-width: 16px; height: 16px; border-radius: 999px; background: #ff5722; color: #0d1117; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; padding: 0 4px; box-sizing: border-box">2</span></span>Detections</a>
 <a href="Nearby.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500">
 <span style="width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4.5"></circle><path d="M12 12l6-6"></path></svg></span>Nearby</a>
-<a href="Main.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500">
+<a href="Map.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500">
 <span style="width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14"></path></svg></span>Map</a>
 </nav>
 </div>
@@ -113,14 +113,14 @@ class Component extends DCLogic {
     const st = this.props.state ?? 'alert';
     const on = '#c0c8c4';
     const sensors = [
-      { name: 'Cellular', hue: '#ffb74d', state: '1 HIGH', stateColor: '#ff8a65' },
-      { name: 'Bluetooth LE', hue: '#82b1ff', state: '1 MEDIUM', stateColor: '#ffc233' },
-      { name: 'Wi-Fi', hue: '#4dd0e1', state: 'Clear · 41 networks', stateColor: on },
-      { name: 'Satellite', hue: '#b39ddb', state: 'Clear', stateColor: on },
-      { name: 'GNSS', hue: '#4db6ac', state: 'Off', stateColor: '#8a938e' },
-      { name: 'Ultrasonic', hue: '#f48fb1', state: 'Clear', stateColor: on },
-      { name: 'RF (Flipper)', hue: '#ff8a65', state: 'Not connected', stateColor: '#8a938e' },
-      { name: 'Service health', hue: '#4caf50', state: 'All running', stateColor: on }
+      { name: 'Cellular', href: 'Sensor.dc.html', hue: '#ffb74d', state: '1 HIGH', stateColor: '#ff8a65' },
+      { name: 'Bluetooth LE', href: 'Bluetooth.dc.html', hue: '#82b1ff', state: '1 MEDIUM', stateColor: '#ffc233' },
+      { name: 'Wi-Fi', href: 'Wifi.dc.html', hue: '#4dd0e1', state: 'Clear · 41 networks', stateColor: on },
+      { name: 'Satellite', href: 'Satellite.dc.html', hue: '#b39ddb', state: 'Clear', stateColor: on },
+      { name: 'GNSS', href: 'Satellite.dc.html', hue: '#4db6ac', state: 'Off', stateColor: '#8a938e' },
+      { name: 'Ultrasonic', href: 'Ultrasonic.dc.html', hue: '#f48fb1', state: 'Clear', stateColor: on },
+      { name: 'RF (Flipper)', href: 'Rf.dc.html', hue: '#ff8a65', state: 'Not connected', stateColor: '#8a938e' },
+      { name: 'Service health', href: 'Health.dc.html', hue: '#4caf50', state: 'All running', stateColor: on }
     ];
     if (st === 'calm') { sensors[0].state = 'Clear'; sensors[0].stateColor = on; sensors[1].state = 'Clear · 23 devices'; sensors[1].stateColor = on; }
     return { alert: st === 'alert', calm: st === 'calm', sensors };

@@ -105,6 +105,10 @@ class ScanningServiceConnection(private val context: Context) {
     private val _cellularEvents = MutableStateFlow<List<CellularMonitor.CellularEvent>>(emptyList())
     val cellularEvents: StateFlow<List<CellularMonitor.CellularEvent>> = _cellularEvents.asStateFlow()
 
+    /** Per-SIM cell info report (serving + neighbour cells); null until the service sends one. */
+    private val _cellInfoReport = MutableStateFlow<com.flockyou.service.cellinfo.CellInfoReport?>(null)
+    val cellInfoReport: StateFlow<com.flockyou.service.cellinfo.CellInfoReport?> = _cellInfoReport.asStateFlow()
+
     // Satellite monitoring data (mirrored from service process)
     private val _satelliteState = MutableStateFlow<com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState?>(null)
     val satelliteState: StateFlow<com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState?> = _satelliteState.asStateFlow()
@@ -125,6 +129,10 @@ class ScanningServiceConnection(private val context: Context) {
     private val _suspiciousNetworks = MutableStateFlow<List<RogueWifiMonitor.SuspiciousNetwork>>(emptyList())
     val suspiciousNetworks: StateFlow<List<RogueWifiMonitor.SuspiciousNetwork>> = _suspiciousNetworks.asStateFlow()
 
+    /** Rogue WiFi monitor timeline events, newest first (bounded to the most recent items). */
+    private val _rogueWifiEvents = MutableStateFlow<List<RogueWifiMonitor.WifiEvent>>(emptyList())
+    val rogueWifiEvents: StateFlow<List<RogueWifiMonitor.WifiEvent>> = _rogueWifiEvents.asStateFlow()
+
     // RF signal analysis data (mirrored from service process)
     private val _rfStatus = MutableStateFlow<RfSignalAnalyzer.RfEnvironmentStatus?>(null)
     val rfStatus: StateFlow<RfSignalAnalyzer.RfEnvironmentStatus?> = _rfStatus.asStateFlow()
@@ -135,6 +143,10 @@ class ScanningServiceConnection(private val context: Context) {
     private val _detectedDrones = MutableStateFlow<List<RfSignalAnalyzer.DroneInfo>>(emptyList())
     val detectedDrones: StateFlow<List<RfSignalAnalyzer.DroneInfo>> = _detectedDrones.asStateFlow()
 
+    /** RF analyzer timeline events, newest first (bounded to the most recent items). */
+    private val _rfEvents = MutableStateFlow<List<RfSignalAnalyzer.RfEvent>>(emptyList())
+    val rfEvents: StateFlow<List<RfSignalAnalyzer.RfEvent>> = _rfEvents.asStateFlow()
+
     // Ultrasonic detection data (mirrored from service process)
     private val _ultrasonicStatus = MutableStateFlow<UltrasonicDetector.UltrasonicStatus?>(null)
     val ultrasonicStatus: StateFlow<UltrasonicDetector.UltrasonicStatus?> = _ultrasonicStatus.asStateFlow()
@@ -144,6 +156,19 @@ class ScanningServiceConnection(private val context: Context) {
 
     private val _ultrasonicBeacons = MutableStateFlow<List<UltrasonicDetector.BeaconDetection>>(emptyList())
     val ultrasonicBeacons: StateFlow<List<UltrasonicDetector.BeaconDetection>> = _ultrasonicBeacons.asStateFlow()
+
+    /** Ultrasonic detector timeline events, newest first (bounded to the most recent items). */
+    private val _ultrasonicEvents = MutableStateFlow<List<UltrasonicDetector.UltrasonicEvent>>(emptyList())
+    val ultrasonicEvents: StateFlow<List<UltrasonicDetector.UltrasonicEvent>> = _ultrasonicEvents.asStateFlow()
+
+    // Shannon SDM diagnostics (OEM only; mirrored from service process)
+    /** Shannon SDM anomalies, newest first (bounded to the most recent items). */
+    private val _shannonAnomalies = MutableStateFlow<List<com.flockyou.shannon.ShannonAnomaly>>(emptyList())
+    val shannonAnomalies: StateFlow<List<com.flockyou.shannon.ShannonAnomaly>> = _shannonAnomalies.asStateFlow()
+
+    /** Shannon SDM decoder counters; null while the monitor is not running. */
+    private val _shannonStatistics = MutableStateFlow<com.flockyou.shannon.ShannonDiagStatistics?>(null)
+    val shannonStatistics: StateFlow<com.flockyou.shannon.ShannonDiagStatistics?> = _shannonStatistics.asStateFlow()
 
     // Last detection (mirrored from service process)
     private val _lastDetection = MutableStateFlow<com.flockyou.data.model.Detection?>(null)
@@ -168,6 +193,10 @@ class ScanningServiceConnection(private val context: Context) {
 
     private val _gnssMeasurements = MutableStateFlow<com.flockyou.monitoring.GnssSatelliteMonitor.GnssMeasurementData?>(null)
     val gnssMeasurements: StateFlow<com.flockyou.monitoring.GnssSatelliteMonitor.GnssMeasurementData?> = _gnssMeasurements.asStateFlow()
+
+    /** GNSS spoofing/jamming monitor status (Idle / Active / Disabled / PermissionDenied ...). */
+    private val _gnssMonitorStatus = MutableStateFlow<SubsystemStatus>(SubsystemStatus.Idle)
+    val gnssMonitorStatus: StateFlow<SubsystemStatus> = _gnssMonitorStatus.asStateFlow()
 
     // Detector health status (mirrored from service process)
     private val _detectorHealth = MutableStateFlow<Map<String, DetectorHealthStatus>>(emptyMap())
@@ -271,10 +300,27 @@ class ScanningServiceConnection(private val context: Context) {
             serviceMessenger = null
             _isBound.update { false }
             _lastConnectionError.update { "Service disconnected" }
+            // The service process is gone and its in-memory sensor streams with it
+            resetSensorStreams()
 
             // Attempt to reconnect automatically
             scheduleReconnect()
         }
+    }
+
+    /**
+     * Drop the sensor-page streams mirrored from the service (cell info report, WiFi / RF /
+     * ultrasonic events, Shannon anomalies + statistics, GNSS monitor status). They live only
+     * in the service's memory, so after a disconnect they are stale until the next full sync.
+     */
+    private fun resetSensorStreams() {
+        _cellInfoReport.value = null
+        _rogueWifiEvents.value = emptyList()
+        _rfEvents.value = emptyList()
+        _ultrasonicEvents.value = emptyList()
+        _shannonAnomalies.value = emptyList()
+        _shannonStatistics.value = null
+        _gnssMonitorStatus.value = SubsystemStatus.Idle
     }
 
     /**
@@ -380,6 +426,7 @@ class ScanningServiceConnection(private val context: Context) {
         }
         _isBound.update { false }
         serviceMessenger = null
+        resetSensorStreams()
 
         // Clean up the handler thread
         ipcHandlerThread.quitSafely()
@@ -555,6 +602,10 @@ class ScanningServiceConnection(private val context: Context) {
         _seenCellTowers.update { emptyList() }
         _cellularEvents.update { emptyList() }
         _cellularAnomalies.update { emptyList() }
+        // Service side clears these with the history (ScanningServiceState.clearCellularSnapshots)
+        _cellInfoReport.update { null }
+        _shannonAnomalies.update { emptyList() }
+        _shannonStatistics.update { null }
     }
 
     /**
@@ -711,6 +762,8 @@ class ScanningServiceConnection(private val context: Context) {
         _suspiciousNetworks.update { emptyList() }
         _rfAnomalies.update { emptyList() }
         _detectedDrones.update { emptyList() }
+        _rogueWifiEvents.update { emptyList() }
+        _rfEvents.update { emptyList() }
     }
 
     /** Replace one service-side in-memory detection (review / false-positive / note edits). */
@@ -854,7 +907,8 @@ class ScanningServiceConnection(private val context: Context) {
         wifiStatus: String,
         locationStatus: String,
         cellularStatus: String,
-        satelliteStatus: String
+        satelliteStatus: String,
+        gnssMonitorStatus: String? = null
     ) {
         _isScanning.update { isScanning }
         _detectionCount.update { detectionCount }
@@ -864,6 +918,7 @@ class ScanningServiceConnection(private val context: Context) {
         _locationStatus.update { locationStatus }
         _cellularStatus.update { cellularStatus }
         _satelliteStatus.update { satelliteStatus }
+        gnssMonitorStatus?.let { _gnssMonitorStatus.value = SubsystemStatus.fromIpcString(it) }
     }
 
     internal fun updateScanning(isScanning: Boolean) {
@@ -879,13 +934,15 @@ class ScanningServiceConnection(private val context: Context) {
         wifiStatus: String?,
         locationStatus: String?,
         cellularStatus: String?,
-        satelliteStatus: String?
+        satelliteStatus: String?,
+        gnssMonitorStatus: String? = null
     ) {
         bleStatus?.let { status -> _bleStatus.update { status } }
         wifiStatus?.let { status -> _wifiStatus.update { status } }
         locationStatus?.let { status -> _locationStatus.update { status } }
         cellularStatus?.let { status -> _cellularStatus.update { status } }
         satelliteStatus?.let { status -> _satelliteStatus.update { status } }
+        gnssMonitorStatus?.let { _gnssMonitorStatus.value = SubsystemStatus.fromIpcString(it) }
     }
 
     internal fun updateSeenBleDevices(json: String?) {
@@ -914,9 +971,15 @@ class ScanningServiceConnection(private val context: Context) {
         cellStatusJson: String?,
         seenTowersJson: String?,
         anomaliesJson: String?,
-        eventsJson: String?
+        eventsJson: String?,
+        cellInfoReportJson: String? = null
     ) {
         try {
+            cellInfoReportJson?.let {
+                // JSON "null" (no report / purged) parses to null and clears the copy
+                val report = ScanningServiceIpc.gson.fromJson(it, com.flockyou.service.cellinfo.CellInfoReport::class.java)
+                _cellInfoReport.value = report
+            }
             cellStatusJson?.let {
                 val status = ScanningServiceIpc.gson.fromJson(it, CellularMonitor.CellStatus::class.java)
                 _cellStatus.update { status }
@@ -969,7 +1032,8 @@ class ScanningServiceConnection(private val context: Context) {
     internal fun updateRogueWifiData(
         statusJson: String?,
         anomaliesJson: String?,
-        suspiciousJson: String?
+        suspiciousJson: String?,
+        eventsJson: String? = null
     ) {
         try {
             statusJson?.let {
@@ -986,6 +1050,11 @@ class ScanningServiceConnection(private val context: Context) {
                 val networks: List<RogueWifiMonitor.SuspiciousNetwork> = ScanningServiceIpc.gson.fromJson(it, type)
                 _suspiciousNetworks.update { networks }
             }
+            eventsJson?.let {
+                val type = object : TypeToken<List<RogueWifiMonitor.WifiEvent>>() {}.type
+                val events: List<RogueWifiMonitor.WifiEvent> = ScanningServiceIpc.gson.fromJson(it, type)
+                _rogueWifiEvents.update { events }
+            }
         } catch (e: Exception) {
             Log.e(tag, "Failed to parse rogue WiFi data JSON", e)
         }
@@ -994,7 +1063,8 @@ class ScanningServiceConnection(private val context: Context) {
     internal fun updateRfData(
         statusJson: String?,
         anomaliesJson: String?,
-        dronesJson: String?
+        dronesJson: String?,
+        eventsJson: String? = null
     ) {
         try {
             statusJson?.let {
@@ -1011,6 +1081,11 @@ class ScanningServiceConnection(private val context: Context) {
                 val drones: List<RfSignalAnalyzer.DroneInfo> = ScanningServiceIpc.gson.fromJson(it, type)
                 _detectedDrones.update { drones }
             }
+            eventsJson?.let {
+                val type = object : TypeToken<List<RfSignalAnalyzer.RfEvent>>() {}.type
+                val events: List<RfSignalAnalyzer.RfEvent> = ScanningServiceIpc.gson.fromJson(it, type)
+                _rfEvents.update { events }
+            }
         } catch (e: Exception) {
             Log.e(tag, "Failed to parse RF data JSON", e)
         }
@@ -1019,7 +1094,8 @@ class ScanningServiceConnection(private val context: Context) {
     internal fun updateUltrasonicData(
         statusJson: String?,
         anomaliesJson: String?,
-        beaconsJson: String?
+        beaconsJson: String?,
+        eventsJson: String? = null
     ) {
         try {
             statusJson?.let {
@@ -1036,8 +1112,30 @@ class ScanningServiceConnection(private val context: Context) {
                 val beacons: List<UltrasonicDetector.BeaconDetection> = ScanningServiceIpc.gson.fromJson(it, type)
                 _ultrasonicBeacons.update { beacons }
             }
+            eventsJson?.let {
+                val type = object : TypeToken<List<UltrasonicDetector.UltrasonicEvent>>() {}.type
+                val events: List<UltrasonicDetector.UltrasonicEvent> = ScanningServiceIpc.gson.fromJson(it, type)
+                _ultrasonicEvents.update { events }
+            }
         } catch (e: Exception) {
             Log.e(tag, "Failed to parse ultrasonic data JSON", e)
+        }
+    }
+
+    internal fun updateShannonData(anomaliesJson: String?, statisticsJson: String?) {
+        try {
+            anomaliesJson?.let {
+                val type = object : TypeToken<List<com.flockyou.shannon.ShannonAnomaly>>() {}.type
+                val anomalies: List<com.flockyou.shannon.ShannonAnomaly> = ScanningServiceIpc.gson.fromJson(it, type)
+                _shannonAnomalies.update { anomalies }
+            }
+            statisticsJson?.let {
+                // JSON "null" (monitor stopped / purged) parses to null and clears the copy
+                val stats = ScanningServiceIpc.gson.fromJson(it, com.flockyou.shannon.ShannonDiagStatistics::class.java)
+                _shannonStatistics.value = stats
+            }
+        } catch (e: Exception) {
+            Log.e(tag, "Failed to parse Shannon data JSON", e)
         }
     }
 

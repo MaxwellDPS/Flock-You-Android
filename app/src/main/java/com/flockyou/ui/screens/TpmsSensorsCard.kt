@@ -1,37 +1,36 @@
 package com.flockyou.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Divider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.model.ThreatLevel
-import com.flockyou.detection.tpms.TpmsMonitor
 import com.flockyou.detection.tpms.TpmsOwnership
 import com.flockyou.detection.tpms.TpmsSensorView
 import com.flockyou.detection.tpms.TpmsUiState
-import com.flockyou.ui.components.ConfirmDialog
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.SectionHeader
+import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.ThreatBadge
+import com.flockyou.ui.components.sensor.diagnosticsTime
 import com.flockyou.ui.components.toTextColor
 import com.flockyou.ui.theme.FlockTheme
 import java.time.Instant
@@ -40,62 +39,61 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 
-private const val COLLAPSED_ROWS = 6
-
-/** Tyre sensor (TPMS) card of the Flipper tab, bound to the [TpmsMonitor]. */
-@Composable
-fun TpmsSensorsSection(monitor: TpmsMonitor) {
-    val state by monitor.state.collectAsStateWithLifecycle()
-    TpmsSensorsCard(
-        state = state,
-        onMarkMine = monitor::markMine,
-        onMarkNotMine = monitor::markNotMine,
-        onClearAll = monitor::clearAll
-    )
-}
+// Tyre pressure sensors (TPMS) heard by the Flipper's Sub-GHz scanner, as lazy items of the Flipper section:
+// a summary item, one item per sensor (with "Mine" / "Not mine"), and a footer (show all, forget all).
 
 /**
- * Observed tyre pressure sensors with sighting counts, and the "mine" switch that keeps the
- * user's own vehicle out of following detection.
+ * TPMS items (keys "flipper-tpms-*").
+ *
+ * @param rows the sensors to show, in the monitor's order (already collapsed or not by the caller)
+ * @param advanced advanced mode: every sensor is listed and each row shows its technical details expanded
  */
-@Composable
-fun TpmsSensorsCard(
-    state: TpmsUiState,
+internal fun LazyListScope.tpmsSensorItems(
+    tpms: TpmsUiState,
+    rows: List<TpmsSensorView>,
+    advanced: Boolean,
+    showAll: Boolean,
+    collapsedRows: Int,
+    onToggleShowAll: () -> Unit,
     onMarkMine: (String) -> Unit,
     onMarkNotMine: (String) -> Unit,
-    onClearAll: () -> Unit
+    onRequestClear: () -> Unit
 ) {
-    var showAll by remember { mutableStateOf(false) }
-    var confirmClear by remember { mutableStateOf(false) }
-
-    if (confirmClear) {
-        ConfirmDialog(
-            title = "Forget tyre sensors?",
-            message = "Removes every observed sensor, the places it was seen, and your own-vehicle " +
-                "list. Detections already in history stay.",
-            confirmLabel = "Forget all",
-            onConfirm = {
-                confirmClear = false
-                onClearAll()
-            },
-            onDismiss = { confirmClear = false },
-            destructive = true
-        )
+    item(key = "flipper-tpms-summary", contentType = "flipper-tpms-summary") {
+        TpmsSummaryCard(tpms)
     }
+    items(rows, key = { "flipper-tpms-${it.record.sensorId}" }, contentType = { "flipper-tpms-row" }) { sensor ->
+        TpmsSensorRow(sensor, onMarkMine, onMarkNotMine)
+    }
+    if (tpms.sensors.isNotEmpty()) {
+        item(key = "flipper-tpms-footer", contentType = "flipper-tpms-footer") {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (!advanced && tpms.sensors.size > collapsedRows) {
+                    TextButton(onClick = onToggleShowAll) {
+                        Text(if (showAll) "Show fewer" else "Show all ${tpms.sensors.size}")
+                    }
+                }
+                Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onRequestClear) { Text("Forget all") }
+                }
+            }
+        }
+    }
+}
 
+/** What the list means, sensor and own-sensor counts, and (Technical details) trips, frames and location. */
+@Composable
+private fun TpmsSummaryCard(state: TpmsUiState) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = FlockTheme.shapes.md,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(FlockTheme.spacing.lg),
+            modifier = Modifier.fillMaxWidth().padding(FlockTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
-            SectionHeader(title = "Tyre sensors (TPMS)", icon = Icons.Default.DirectionsCar)
-
+            SectionHeader(title = "Tyre sensors (TPMS)", icon = Icons.Filled.DirectionsCar)
             Text(
                 text = when {
                     !state.enabled ->
@@ -109,13 +107,12 @@ fun TpmsSensorsCard(
                             "that decodes TPMS."
                     else ->
                         "${state.sensors.size} sensors seen, ${state.ownSensorCount} marked as your " +
-                            "vehicle, ${state.tripsObserved} trips observed. The same foreign sensor " +
-                            "at several places along your route is reported as a possible tail."
+                            "vehicle. The same foreign sensor at several places along your route is " +
+                            "reported as a possible tail."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-
             if (state.enabled && state.framesReceived > 0 && !state.hasLocation) {
                 Text(
                     text = "No current position: sensors are counted, but following cannot be judged " +
@@ -124,36 +121,22 @@ fun TpmsSensorsCard(
                     color = MaterialTheme.colorScheme.error
                 )
             }
-
             if (state.sensors.isNotEmpty()) {
-                // Order comes from the monitor's snapshot; only the collapsed slice is taken here.
-                val rows = remember(state.sensors, showAll) {
-                    if (showAll) state.sensors else state.sensors.take(COLLAPSED_ROWS)
-                }
+                KeyValueRow(label = "Sensors seen", value = state.sensors.size.toString())
+                KeyValueRow(label = "Marked as yours", value = state.ownSensorCount.toString())
                 Text(
                     text = "Mark your own vehicle's sensors as \"Mine\" so they are never reported as a tail.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                rows.forEach { sensor ->
-                    // Stable identity per sensor so rows keep their state when the list reorders.
-                    key(sensor.record.sensorId) {
-                        Divider(color = MaterialTheme.colorScheme.outlineVariant)
-                        TpmsSensorRow(sensor, onMarkMine, onMarkNotMine)
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (state.sensors.size > COLLAPSED_ROWS) {
-                        TextButton(onClick = { showAll = !showAll }) {
-                            Text(if (showAll) "Show fewer" else "Show all ${state.sensors.size}")
-                        }
-                    }
-                    Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { confirmClear = true }) { Text("Forget all") }
-                    }
+            }
+            TechnicalDetailsSection { advanced ->
+                KeyValueRow(label = "Trips observed", value = state.tripsObserved.toString())
+                KeyValueRow(label = "Frames received", value = state.framesReceived.toString())
+                KeyValueRow(label = "Has location", value = if (state.hasLocation) "Yes" else "No")
+                if (advanced) {
+                    KeyValueRow(label = "Detection enabled", value = if (state.enabled) "Yes" else "No")
+                    RawFieldsSection(obj = state, title = "All TPMS fields", excludeKeys = setOf("sensors"))
                 }
             }
         }
@@ -167,94 +150,102 @@ private fun TpmsSensorRow(
     onMarkNotMine: (String) -> Unit
 ) {
     val record = sensor.record
+    val assessment = sensor.assessment
     val isOwn = sensor.ownership == TpmsOwnership.OWN_MANUAL || sensor.ownership == TpmsOwnership.OWN_LEARNED
 
-    // A sensor reported as following (and not likely the user's own) carries a severity: it gets
-    // the threat badge (glyph + word) and the level's text colour instead of a local colour map.
+    // A sensor reported as following (and not likely the user's own) carries a severity: the threat badge (glyph +
+    // word) and the level's text colour.
     val followingLevel: ThreatLevel? =
-        if (!isOwn && sensor.assessment.isFollowing && !sensor.assessment.ownVehicleCandidate) {
-            sensor.assessment.threatLevel
-        } else {
-            null
-        }
+        if (!isOwn && assessment.isFollowing && !assessment.ownVehicleCandidate) assessment.threatLevel else null
     val (status, statusColor) = when {
         sensor.ownership == TpmsOwnership.OWN_MANUAL -> "Mine" to MaterialTheme.colorScheme.primary
         sensor.ownership == TpmsOwnership.OWN_LEARNED -> "Mine (learned)" to MaterialTheme.colorScheme.primary
-        sensor.assessment.isFollowing && sensor.assessment.ownVehicleCandidate ->
+        assessment.isFollowing && assessment.ownVehicleCandidate ->
             "Travelling with you - yours?" to FlockTheme.colors.statusWarning
-        sensor.assessment.isFollowing ->
-            "Following (${sensor.assessment.score}/100)" to sensor.assessment.threatLevel.toTextColor()
+        assessment.isFollowing -> "Following (${assessment.score}/100)" to assessment.threatLevel.toTextColor()
         sensor.ownership == TpmsOwnership.CANDIDATE ->
             "Heard when you set off" to MaterialTheme.colorScheme.onSurfaceVariant
         else -> "Passing" to MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    // Text built once per record change, not on every recomposition.
+    // Built once per record change, not on every recomposition.
     val sightingsText = remember(record) {
         "Seen ${record.sightingCount}x at ${record.places.size} " +
             (if (record.places.size == 1) "place" else "places") +
-            ", last ${formatTime(record.lastSeen)}"
-    }
-    val radioText = remember(record) {
-        listOfNotNull(
-            record.protocol,
-            "%.2f MHz".format(record.frequencyHz / 1_000_000.0),
-            record.lastPressureKpa?.let { "%.0f kPa".format(it) },
-            record.lastTemperatureC?.let { "%.0f °C".format(it) }
-        ).joinToString(" · ")
+            ", last ${formatTpmsTime(record.lastSeen)}"
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface, FlockTheme.shapes.md)
+            .padding(FlockTheme.spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
-            Text(
-                text = record.sensorId,
-                style = FlockTheme.typography.dataMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
             ) {
-                if (followingLevel != null) {
-                    ThreatBadge(threatLevel = followingLevel, compact = true)
+                Text(
+                    text = record.sensorId,
+                    style = FlockTheme.typography.dataMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+                ) {
+                    if (followingLevel != null) ThreatBadge(threatLevel = followingLevel, compact = true)
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = statusColor,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
                 }
                 Text(
-                    text = status,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = statusColor,
-                    modifier = Modifier.weight(1f, fill = false)
+                    text = sightingsText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Text(
-                text = sightingsText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = radioText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (isOwn) {
+                TextButton(onClick = { onMarkNotMine(record.sensorId) }) { Text("Not mine") }
+            } else {
+                OutlinedButton(onClick = { onMarkMine(record.sensorId) }) { Text("Mine") }
+            }
         }
-        if (isOwn) {
-            TextButton(onClick = { onMarkNotMine(record.sensorId) }) { Text("Not mine") }
-        } else {
-            OutlinedButton(onClick = { onMarkMine(record.sensorId) }) { Text("Mine") }
+
+        TechnicalDetailsSection { advanced ->
+            KeyValueRow(label = "Protocol", value = record.protocol)
+            KeyValueRow(label = "Frequency", value = "%.2f MHz".format(Locale.US, record.frequencyHz / 1_000_000.0))
+            KeyValueRow(label = "Last pressure", value = record.lastPressureKpa?.let { "%.0f kPa".format(Locale.US, it) })
+            KeyValueRow(label = "Last temperature", value = record.lastTemperatureC?.let { "%.0f °C".format(Locale.US, it) })
+            if (advanced) {
+                KeyValueRow(label = "Last RSSI", value = "${record.lastRssi} dBm")
+                KeyValueRow(label = "First seen", value = diagnosticsTime(record.firstSeen))
+                KeyValueRow(label = "Last seen", value = diagnosticsTime(record.lastSeen))
+                KeyValueRow(label = "Ownership", value = sensor.ownership.name)
+                KeyValueRow(label = "Score", value = "${assessment.score}/100")
+                KeyValueRow(label = "Threat level", value = assessment.threatLevel.name)
+                KeyValueRow(label = "Encounters", value = assessment.episodes.toString())
+                KeyValueRow(label = "Days heard", value = assessment.days.toString())
+                KeyValueRow(label = "Reasons", value = assessment.reasons.joinToString("\n"), mono = false)
+                RawFieldsSection(obj = sensor, title = "All sensor fields")
+            }
         }
     }
 }
 
-/** Locale short date + time, same style as the former DateFormat.SHORT; immutable and thread-safe. */
+/** Locale short date + time; immutable and thread-safe. */
 private val SHORT_DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
 
-private fun formatTime(timestamp: Long): String =
+private fun formatTpmsTime(timestamp: Long): String =
     SHORT_DATE_TIME.withLocale(Locale.getDefault())
         .format(Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()))

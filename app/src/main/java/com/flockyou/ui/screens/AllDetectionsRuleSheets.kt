@@ -21,7 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
+import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalUriHandler
@@ -579,13 +579,13 @@ internal fun AddEditHeuristicRuleBottomSheet(
                                             Text(
                                                 text = "${condition.operator.symbol} ${condition.value}",
                                                 style = MaterialTheme.typography.bodySmall,
-                                                fontFamily = FontFamily.Monospace
+                                                fontFamily = FlockFonts.Mono
                                             )
                                             if (condition.secondValue != null) {
                                                 Text(
                                                     text = " - ${condition.secondValue}",
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    fontFamily = FontFamily.Monospace
+                                                    fontFamily = FlockFonts.Mono
                                                 )
                                             }
                                             if (condition.field.unit.isNotEmpty()) {

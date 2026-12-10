@@ -8,14 +8,14 @@
 <body>
 <x-dc>
 <helmet>
-<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
 <style>
 body{margin:0;background:#0d1117}
 a{color:#00e676;text-decoration:none}a:hover{color:#6aff94}
 svg{flex-shrink:0}
 </style>
 </helmet>
-<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: Roboto, system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
 
 <header style="height: 64px; padding: 0 4px; display: flex; align-items: center; gap: 4px; flex-shrink: 0">
 <a href="Detections.dc.html" aria-label="Back" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #e1e3e1"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg></a>
@@ -32,7 +32,7 @@ svg{flex-shrink:0}
 </div>
 <h1 style="margin: 0; font-size: 24px; line-height: 32px; font-weight: 400">Possible cell-site simulator</h1>
 <p style="margin: 0; font-size: 14px; line-height: 20px; color: #c0c8c4">Your phone was moved from 5G to 2G while you were not moving. A tower your phone has never seen appeared one minute earlier.</p>
-<div style="display: flex; gap: 16px; font-size: 12px; color: #c0c8c4">
+<div style="display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: #c0c8c4">
 <span>First 13:58</span><span>Last 14:02</span><span>Seen 3×</span><span>Medium confidence</span>
 </div>
 </section>
@@ -61,17 +61,49 @@ svg{flex-shrink:0}
 <sc-for list="{{ facts }}" as="f" hint-placeholder-count="5">
 <div style="display: flex; justify-content: space-between; gap: 16px; font-size: 14px; min-height: 24px; align-items: center">
 <span style="color: #c0c8c4">{{ f.k }}</span>
-<span style="font-family: 'Roboto Mono', monospace; font-size: 13px">{{ f.v }}</span>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px">{{ f.v }}</span>
 </div>
 </sc-for>
 </section>
 
-<button type="button" aria-expanded="false" style="height: 56px; border-radius: 12px; border: 0; background: #161b22; color: #e1e3e1; font: 500 14px Roboto, sans-serif; display: flex; align-items: center; justify-content: space-between; padding: 0 16px">Location, timeline and raw data<span style="color: #c0c8c4">▾</span></button>
+<section style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; align-items: center"><h2 style="margin: 0; font-size: 14px; font-weight: 500">Technical details</h2><span style="border-radius: 4px; padding: 2px 6px; font-size: 11px; font-weight: 600; background: #294055; color: #a6d4fa">ADVANCED</span></div>
+<div style="background: #161b22; border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Detection ID</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">d3f1-8c22-4a9e-b1</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Protocol</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">CELLULAR</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Method</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">ENCRYPTION_DOWNGRADE</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Device type</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">STINGRAY_IMSI</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Threat level / score</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">HIGH / 78</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">False-positive score</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">0.12 (on-device AI)</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Signal</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">-61 dBm</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Location</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">47.6097, -122.3331 ±8 m</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">First / last seen</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">13:58:04 / 14:02:41</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Seen count</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">3</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Matched patterns</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">downgrade_2g, unknown_cell, signal_spike</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Score breakdown</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">likelihood 0.82 × impact 2.0 × conf 0.48</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Correlated with</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">#a91c (new tower) · 1 min</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">LLM analysed</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">yes · Gemma 2B · 1.4 s</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">User note</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">—</span></div>
+<div style="display: flex; justify-content: space-between; gap: 16px; font-size: 13px; min-height: 22px; align-items: center"><span style="color: #c0c8c4">Confirmed threat</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right">not set</span></div>
+</div>
+<div style="background: #161b22; border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 13px; font-weight: 500">Enriched cellular data</span>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; line-height: 18px; color: #c0c8c4; white-space: pre-line">imsiCatcherScore: 0.81
+downgradeChain: NR → LTE → GSM (41 s)
+cipher: A5/1 · previous: 128-NEA2
+neighbourCells: 4 · lacChange: true
+stationary: true (accel σ 0.02)</span>
+</div>
+<div style="background: #161b22; border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 13px; font-weight: 500">Raw data</span>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; line-height: 18px; color: #c0c8c4; word-break: break-all">{"mcc":310,"mnc":260,"lac":7731,"cid":48211,"rat":"GSM","arfcn":661,"bsic":23,"rssi":-61,"ta":1}</span>
+</div>
+</section>
 </main>
 
 <footer style="flex-shrink: 0; padding: 12px 16px 16px; background: #161b22; display: flex; gap: 8px">
-<button type="button" style="flex: 1; height: 48px; border-radius: 999px; border: 1px solid #8a938e; background: transparent; color: #e1e3e1; font: 500 14px Roboto, sans-serif">Safe</button>
-<button type="button" style="flex: 1; height: 48px; border-radius: 999px; border: 0; background: #00e676; color: #003915; font: 500 14px Roboto, sans-serif">Threat</button>
+<button type="button" style="flex: 1; height: 48px; border-radius: 999px; border: 1px solid #8a938e; background: transparent; color: #e1e3e1; font: 500 14px 'IBM Plex Sans', sans-serif">Safe</button>
+<button type="button" style="flex: 1; height: 48px; border-radius: 999px; border: 0; background: #00e676; color: #003915; font: 500 14px 'IBM Plex Sans', sans-serif">Threat</button>
 <button type="button" aria-label="Share" style="width: 48px; height: 48px; border-radius: 999px; border: 0; background: #1f2937; color: #e1e3e1; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"></path></svg></button>
 </footer>
 </div>

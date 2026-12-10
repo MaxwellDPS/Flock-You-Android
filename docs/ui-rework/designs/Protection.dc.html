@@ -8,14 +8,14 @@
 <body>
 <x-dc>
 <helmet>
-<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
 <style>
 body{margin:0;background:#0d1117}
 a{color:#00e676;text-decoration:none}a:hover{color:#6aff94}
 svg{flex-shrink:0}
 </style>
 </helmet>
-<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: Roboto, system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
 
 <header style="height: 64px; padding: 0 4px; display: flex; align-items: center; gap: 4px; flex-shrink: 0">
 <a href="Settings.dc.html" aria-label="Back" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #e1e3e1"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg></a>
@@ -51,6 +51,13 @@ svg{flex-shrink:0}
 <input type="range" min="0" max="100" value="55" style="width: 100%; accent-color: #00e676">
 <span style="display: flex; justify-content: space-between; font-size: 12px; color: #c0c8c4"><span>Fewer alerts</span><span>Default</span><span>More alerts</span></span>
 </label>
+<div style="display: flex; flex-direction: column; gap: 4px; padding-top: 4px; border-top: 1px solid #30363d">
+<span style="font-size: 15px; font-weight: 500; padding-top: 8px">Quiet trackers</span>
+<span style="font-size: 13px; line-height: 18px; color: #c0c8c4">Hide trackers that are just nearby and don't alert for them. A tracker that follows you still alerts.</span>
+<div style="display: flex; align-items: center; gap: 12px; min-height: 52px"><span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px">AirTags</span><span style="font-size: 12px; color: #c0c8c4">Includes other Apple Find My tags.</span></span><span role="switch" aria-checked="true" aria-label="Quiet AirTags" style="width: 52px; height: 32px; border-radius: 999px; background: #00e676; border: 2px solid #00e676; box-sizing: border-box; position: relative; flex-shrink: 0"><span style="position: absolute; top: 2px; left: 22px; width: 24px; height: 24px; border-radius: 999px; background: #003915"></span></span></div>
+<div style="display: flex; align-items: center; gap: 12px; min-height: 52px"><span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px">Tile trackers</span><span style="font-size: 12px; color: #c0c8c4">Tile has no built-in anti-stalking alert.</span></span><span role="switch" aria-checked="false" aria-label="Quiet Tile trackers" style="width: 52px; height: 32px; border-radius: 999px; background: #1f2937; border: 2px solid #8a938e; box-sizing: border-box; position: relative; flex-shrink: 0"><span style="position: absolute; top: 6px; left: 6px; width: 16px; height: 16px; border-radius: 999px; background: #8a938e"></span></span></div>
+<div style="display: flex; align-items: center; gap: 12px; min-height: 52px"><span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px">Samsung SmartTags</span></span><span role="switch" aria-checked="false" aria-label="Quiet Samsung SmartTags" style="width: 52px; height: 32px; border-radius: 999px; background: #1f2937; border: 2px solid #8a938e; box-sizing: border-box; position: relative; flex-shrink: 0"><span style="position: absolute; top: 6px; left: 6px; width: 16px; height: 16px; border-radius: 999px; background: #8a938e"></span></span></div>
+</div>
 <a href="Protection.dc.html" style="font-size: 14px; font-weight: 500; min-height: 40px; display: flex; align-items: center">Which devices to look for (24 of 31)</a>
 </div>
 

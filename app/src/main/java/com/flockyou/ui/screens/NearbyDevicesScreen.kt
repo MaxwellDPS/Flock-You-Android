@@ -2,6 +2,7 @@
 
 package com.flockyou.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,17 +12,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SatelliteAlt
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
@@ -44,6 +49,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -57,6 +64,7 @@ import com.flockyou.ui.components.CountSegmentedRow
 import com.flockyou.ui.components.FlockTopBar
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.OuiLookupViewModel
+import com.flockyou.ui.navigation.Route
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -65,23 +73,23 @@ import kotlinx.coroutines.withContext
 private const val SEG_BLE = "ble"
 private const val SEG_WIFI = "wifi"
 private const val SEG_CELL = "cell"
-private const val SEG_GNSS = "gnss"
-private const val SEG_AUDIO = "audio"
-private const val SEG_SAT = "sat"
 
 /**
  * Nearby (bottom-bar tab; design docs/ui-rework/designs/Nearby.dc.html): live Bluetooth / Wi-Fi /
- * Cell lists in first-seen order with a "Hold list" freeze. In advanced mode the GNSS, Audio and
- * Sat content stays reachable as extra segments until Phase 3 moves it to the sensor screens.
+ * Cell lists in first-seen order with a "Hold list" freeze. The GNSS, Audio and Sat segments moved
+ * to the Satellite and Ultrasonic sensor screens; in advanced mode a link row above the list points
+ * there.
  *
  * @param onNavigateBack shows a back arrow when not null (null as a tab)
+ * @param onNavigate opens another destination (the sensor screens the old segments moved to)
  */
 @Composable
 fun NearbyDevicesScreen(
     viewModel: MainViewModel = hiltViewModel(),
     onNavigateBack: (() -> Unit)? = null,
     onLocateTracker: (LocateTarget) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onNavigate: (Route) -> Unit = {}
 ) {
     // Only the Nearby slice, sampled to 1 Hz by the ViewModel, and the own-device keys for "Yours".
     val state by viewModel.nearbyState.collectAsStateWithLifecycle()
@@ -130,16 +138,10 @@ fun NearbyDevicesScreen(
         add(CountSegment(SEG_BLE, "Bluetooth", rows.bleRows.size))
         add(CountSegment(SEG_WIFI, "Wi-Fi", rows.wifiRows.size))
         add(CountSegment(SEG_CELL, "Cell", state.seenCellTowers.size))
-        if (advanced) {
-            add(CountSegment(SEG_GNSS, "GNSS", state.gnssSatellites.size))
-            if (OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) {
-                add(CountSegment(SEG_AUDIO, "Audio", state.ultrasonicBeacons.size))
-            }
-            add(CountSegment(SEG_SAT, "Sat", state.satelliteAnomalies.size))
-        }
     }
     var selectedSegment by rememberSaveable { mutableStateOf(SEG_BLE) }
-    // An advanced-only segment falls back to Bluetooth when advanced mode is switched off
+    // A key saved before the GNSS / Audio / Sat segments moved to the sensor screens (or any key that
+    // is no longer offered) falls back to Bluetooth.
     val segment = if (segments.any { it.key == selectedSegment }) selectedSegment else SEG_BLE
 
     Scaffold(
@@ -213,6 +215,10 @@ fun NearbyDevicesScreen(
 
             if (!state.isScanning) NotScanningBanner()
 
+            if (advanced) {
+                MovedSegmentLinks(onNavigate = onNavigate)
+            }
+
             when (segment) {
                 SEG_BLE, SEG_WIFI -> {
                     val isBle = segment == SEG_BLE
@@ -235,30 +241,6 @@ fun NearbyDevicesScreen(
                     cellularAnomalies = state.cellularAnomalies,
                     isScanning = state.isScanning,
                     onClearCellularHistory = { viewModel.clearCellularHistory() }
-                )
-                SEG_GNSS -> GnssStatusContent(
-                    gnssStatus = state.gnssStatus,
-                    gnssSatellites = state.gnssSatellites,
-                    gnssAnomalies = state.gnssAnomalies,
-                    satelliteRows = liveRows.gnssSatelliteRows,
-                    gnssAnomalyRows = liveRows.gnssAnomalyRows,
-                    isScanning = state.isScanning
-                )
-                SEG_AUDIO -> UltrasonicStatusContent(
-                    ultrasonicStatus = state.ultrasonicStatus,
-                    ultrasonicBeacons = state.ultrasonicBeacons,
-                    ultrasonicAnomalies = state.ultrasonicAnomalies,
-                    beaconRows = liveRows.beaconRows,
-                    anomalyRows = liveRows.ultrasonicAnomalyRows,
-                    isScanning = state.isScanning
-                )
-                SEG_SAT -> SatelliteStatusContent(
-                    satelliteState = state.satelliteState,
-                    satelliteStatus = state.satelliteStatus,
-                    satelliteAnomalies = state.satelliteAnomalies,
-                    satelliteAnomalyRows = liveRows.satelliteAnomalyRows,
-                    isScanning = state.isScanning,
-                    onClearSatelliteHistory = { viewModel.clearSatelliteHistory() }
                 )
             }
         }
@@ -314,6 +296,59 @@ private fun NearbyLiveSubtitle(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier
     )
+}
+
+/**
+ * Advanced mode: one link row per segment that moved off Nearby. Ultrasonic is offered only when
+ * the build includes it (OEM feature flag).
+ */
+@Composable
+private fun MovedSegmentLinks(onNavigate: (Route) -> Unit) {
+    Column(modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg)) {
+        MovedSegmentLink(
+            icon = Icons.Default.SatelliteAlt,
+            text = "GNSS and satellite moved to the Satellite sensor",
+            onClick = { onNavigate(Route.SatelliteDetection) }
+        )
+        if (OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) {
+            MovedSegmentLink(
+                icon = Icons.Default.GraphicEq,
+                text = "Ultrasonic moved to the Ultrasonic sensor",
+                onClick = { onNavigate(Route.UltrasonicDetection) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun MovedSegmentLink(icon: ImageVector, text: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = FlockTheme.sizes.touchTarget)
+            .clickable(role = Role.Button, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(FlockTheme.sizes.iconSm)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(FlockTheme.sizes.iconSm)
+        )
+    }
 }
 
 @Composable

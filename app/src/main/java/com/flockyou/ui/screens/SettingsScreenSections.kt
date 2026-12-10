@@ -14,7 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -238,7 +238,7 @@ private fun TorExitBadge(status: TorConnectionStatus) {
                     Text(
                         text = "Exit IP: ${status.exitIp}",
                         style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = FlockFonts.Mono,
                         color = contentColor
                     )
                 }
@@ -442,7 +442,7 @@ fun AutomationBroadcastSection(viewModel: SettingsViewModel) {
                             Text(
                                 text = "com.flockyou.DETECTION\ncom.flockyou.CELLULAR_ANOMALY\ncom.flockyou.SATELLITE_ANOMALY\ncom.flockyou.WIFI_ANOMALY\ncom.flockyou.RF_ANOMALY\ncom.flockyou.ULTRASONIC",
                                 style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = FlockFonts.Mono,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }

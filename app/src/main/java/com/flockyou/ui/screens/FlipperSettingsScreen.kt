@@ -15,7 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -668,7 +668,7 @@ private fun SubGhzScanStatusCard(status: FlipperSubGhzScanStatus) {
                         text = String.format("%.3f MHz", status.frequencyMhz),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = FlockFonts.Mono
                     )
                     Text(
                         text = status.presetName,
@@ -787,7 +787,7 @@ private fun StatItem(
             text = value,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace
+            fontFamily = FlockFonts.Mono
         )
         Text(
             text = label,
@@ -1010,12 +1010,12 @@ private fun FlipperAboutCard() {
                     Text(
                         text = "Version: 1.2",
                         style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = FlockFonts.Mono
                     )
                     Text(
                         text = "Protocol: Flock Bridge v1",
                         style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = FlockFonts.Mono
                     )
                 }
             }
@@ -1106,7 +1106,7 @@ private fun BluetoothDevicePickerDialog(
                                     Text(
                                         text = device.address,
                                         style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = FlockFonts.Mono,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }

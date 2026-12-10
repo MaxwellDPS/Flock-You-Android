@@ -181,7 +181,7 @@ Each phase ships on its own and keeps the app working.
 
 ## Constraints kept
 
-- No network calls added; fonts stay platform Roboto and monospace.
+- No network calls added; fonts: bundled IBM Plex Sans / IBM Plex Mono (OFL), no runtime downloads.
 - Every screen works in sideload, system and OEM modes. OEM feature flags hide whole destinations and tiles, never leave holes.
 - Threat levels are compared by `severity`, never `ordinal`.
 - No file over about 800 lines in the new UI.

@@ -117,6 +117,24 @@ private fun cap(truncated: Boolean, normal: Int = IpcPayloadLimits.MAX_LIST_ITEM
 private fun <T> boundedListJson(list: List<T>, truncated: Boolean, selector: IpcPayloadLimits.Selector<T>, normal: Int = IpcPayloadLimits.MAX_LIST_ITEMS): String =
     IpcPayloadLimits.boundedJson(list, cap(truncated, normal), selector) { toJson(it) }
 
+/**
+ * Pure (no Android types) encoders for the sensor streams added for the sensor pages, so the
+ * exact payloads can be unit tested (SensorIpcPayloadTest). Same Gson instance and the same
+ * IpcPayloadLimits caps as every other list payload.
+ */
+internal object SensorIpcPayloads {
+    /** Bounded JSON of a list ordered newest first; truncation keeps the newest items. */
+    fun <T> newestFirstListJson(list: List<T>, truncated: Boolean): String =
+        boundedListJson(list, truncated, IpcPayloadLimits.head())
+
+    /** JSON of a snapshot object; "null" for none, so the client clears its copy. */
+    fun snapshotJson(value: Any?): String = toJson(value)
+
+    fun cellInfoReportJson(report: com.flockyou.service.cellinfo.CellInfoReport?): String = snapshotJson(report)
+
+    fun shannonStatisticsJson(stats: com.flockyou.shannon.ShannonDiagStatistics?): String = snapshotJson(stats)
+}
+
 // Orders: monitor anomaly lists are appended (oldest first) except GNSS and satellite
 // (newest first); every event list and the error log are newest first.
 
@@ -138,6 +156,9 @@ private fun cellularBundle(truncated: Boolean) = Bundle().apply {
         boundedListJson(ScanningServiceState.cellularAnomalies.value, truncated, IpcPayloadLimits.tail()))
     putString(ScanningServiceIpc.KEY_CELLULAR_EVENTS_JSON,
         boundedListJson(ScanningServiceState.cellularEvents.value, truncated, IpcPayloadLimits.head()))
+    // Snapshot object, always sent (JSON "null" clears the client's copy after a purge)
+    putString(ScanningServiceIpc.KEY_CELL_INFO_REPORT_JSON,
+        SensorIpcPayloads.cellInfoReportJson(ScanningServiceState.cellInfoReport.value))
 }
 
 private fun satelliteBundle(truncated: Boolean) = Bundle().apply {
@@ -154,6 +175,8 @@ private fun rogueWifiBundle(truncated: Boolean) = Bundle().apply {
         boundedListJson(ScanningServiceState.rogueWifiAnomalies.value, truncated, IpcPayloadLimits.tail()))
     putString(ScanningServiceIpc.KEY_SUSPICIOUS_NETWORKS_JSON,
         boundedListJson(ScanningServiceState.suspiciousNetworks.value, truncated, IpcPayloadLimits.head()))
+    putString(ScanningServiceIpc.KEY_ROGUE_WIFI_EVENTS_JSON,
+        SensorIpcPayloads.newestFirstListJson(ScanningServiceState.rogueWifiEvents.value, truncated))
 }
 
 private fun rfBundle(truncated: Boolean) = Bundle().apply {
@@ -162,6 +185,8 @@ private fun rfBundle(truncated: Boolean) = Bundle().apply {
         boundedListJson(ScanningServiceState.rfAnomalies.value, truncated, IpcPayloadLimits.tail()))
     putString(ScanningServiceIpc.KEY_DETECTED_DRONES_JSON,
         boundedListJson(ScanningServiceState.detectedDrones.value, truncated, IpcPayloadLimits.head()))
+    putString(ScanningServiceIpc.KEY_RF_EVENTS_JSON,
+        SensorIpcPayloads.newestFirstListJson(ScanningServiceState.rfEvents.value, truncated))
 }
 
 private fun ultrasonicBundle(truncated: Boolean) = Bundle().apply {
@@ -170,6 +195,8 @@ private fun ultrasonicBundle(truncated: Boolean) = Bundle().apply {
         boundedListJson(ScanningServiceState.ultrasonicAnomalies.value, truncated, IpcPayloadLimits.tail()))
     putString(ScanningServiceIpc.KEY_ULTRASONIC_BEACONS_JSON,
         boundedListJson(ScanningServiceState.ultrasonicBeacons.value, truncated, IpcPayloadLimits.head()))
+    putString(ScanningServiceIpc.KEY_ULTRASONIC_EVENTS_JSON,
+        SensorIpcPayloads.newestFirstListJson(ScanningServiceState.ultrasonicEvents.value, truncated))
 }
 
 private fun gnssBundle(truncated: Boolean) = Bundle().apply {
@@ -184,6 +211,14 @@ private fun gnssBundle(truncated: Boolean) = Bundle().apply {
     if (!truncated) {
         ScanningServiceState.gnssMeasurements.value?.let { putString(ScanningServiceIpc.KEY_GNSS_MEASUREMENTS_JSON, toJson(it)) }
     }
+}
+
+private fun shannonBundle(truncated: Boolean) = Bundle().apply {
+    // ShannonDiagMonitor prepends anomalies: newest first
+    putString(ScanningServiceIpc.KEY_SHANNON_ANOMALIES_JSON,
+        SensorIpcPayloads.newestFirstListJson(ScanningServiceState.shannonAnomalies.value, truncated))
+    putString(ScanningServiceIpc.KEY_SHANNON_STATISTICS_JSON,
+        SensorIpcPayloads.shannonStatisticsJson(ScanningServiceState.shannonStatistics.value))
 }
 
 private fun errorLogBundle(truncated: Boolean) = Bundle().apply {
@@ -225,6 +260,7 @@ private fun sendBasicStateToClient(client: Messenger) {
         putString(ScanningServiceIpc.KEY_LOCATION_STATUS, ScanningServiceState.locationStatus.value.toIpcString())
         putString(ScanningServiceIpc.KEY_CELLULAR_STATUS, ScanningServiceState.cellularStatus.value.toIpcString())
         putString(ScanningServiceIpc.KEY_SATELLITE_STATUS, ScanningServiceState.satelliteStatus.value.toIpcString())
+        putString(ScanningServiceIpc.KEY_GNSS_MONITOR_STATUS, ScanningServiceState.gnssMonitorStatus.value.toIpcString())
     }
     client.send(msg)
 }
@@ -259,6 +295,7 @@ internal fun ScanningService.sendAllDataToClient(client: Messenger) {
             ScanningServiceIpc.MSG_RF_DATA to ::rfBundle,
             ScanningServiceIpc.MSG_ULTRASONIC_DATA to ::ultrasonicBundle,
             ScanningServiceIpc.MSG_GNSS_DATA to ::gnssBundle,
+            ScanningServiceIpc.MSG_SHANNON_DATA to ::shannonBundle,
             ScanningServiceIpc.MSG_ERROR_LOG to ::errorLogBundle
         )
         for ((what, build) in bounded) {
@@ -398,6 +435,31 @@ internal fun ScanningService.broadcastUltrasonicData() {
  */
 internal fun ScanningService.broadcastGnssData() {
     broadcastBounded(ScanningServiceIpc.MSG_GNSS_DATA, ::gnssBundle)
+}
+
+/**
+ * Broadcast Shannon SDM anomalies and decoder statistics to all registered IPC clients.
+ */
+internal fun ScanningService.broadcastShannonData() {
+    broadcastBounded(ScanningServiceIpc.MSG_SHANNON_DATA, ::shannonBundle)
+}
+
+/** Minimum spacing between pushes driven by Shannon statistics (they change on every read). */
+private const val SHANNON_STATS_BROADCAST_MIN_INTERVAL_MS = 1000L
+
+@Volatile
+private var lastShannonStatsBroadcastMs = 0L
+
+/**
+ * [broadcastShannonData] for a statistics change, at most once per second. The counters move
+ * on every chunk read from the diag node; the periodic refresh sends the latest value.
+ */
+internal fun ScanningService.broadcastShannonStatisticsThrottled() {
+    if (ipcClients.isEmpty()) return
+    val now = android.os.SystemClock.elapsedRealtime()
+    if (now - lastShannonStatsBroadcastMs < SHANNON_STATS_BROADCAST_MIN_INTERVAL_MS) return
+    lastShannonStatsBroadcastMs = now
+    broadcastShannonData()
 }
 
 /**
@@ -566,6 +628,7 @@ internal fun ScanningService.broadcastSubsystemStatus() {
                 putString(ScanningServiceIpc.KEY_LOCATION_STATUS, ScanningServiceState.locationStatus.value.toIpcString())
                 putString(ScanningServiceIpc.KEY_CELLULAR_STATUS, ScanningServiceState.cellularStatus.value.toIpcString())
                 putString(ScanningServiceIpc.KEY_SATELLITE_STATUS, ScanningServiceState.satelliteStatus.value.toIpcString())
+                putString(ScanningServiceIpc.KEY_GNSS_MONITOR_STATUS, ScanningServiceState.gnssMonitorStatus.value.toIpcString())
             }
         }
     }
@@ -656,6 +719,7 @@ internal fun ScanningService.broadcastAllDataToClients() {
     broadcastRfData()
     broadcastUltrasonicData()
     broadcastGnssData()
+    broadcastShannonData()
     broadcastLastDetection()
     broadcastActiveDetections()
     broadcastEphemeralDetections(force = true)
@@ -683,6 +747,7 @@ internal fun ScanningService.broadcastAllSubsystemData() {
     broadcastRfData()
     broadcastUltrasonicData()
     broadcastGnssData()
+    broadcastShannonData()
     broadcastThreadingData()
 }
 

@@ -17,15 +17,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Flight
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -178,36 +176,46 @@ fun rememberLiveDroneMapState(viewModel: LiveDroneMapViewModel = hiltViewModel()
     }
 }
 
-/** Top-bar control: shown only while drones are being received; the badge is their number. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * "Live drones" pill of the floating map bar (Map.dc.html): shown only while drones are being received. Pressed
+ * (tertiary container) while the layer is drawn; the number is how many drones are heard, with a warning glyph
+ * when one flies a pattern near you.
+ */
 @Composable
-fun LiveDroneMapToggle(state: LiveDroneMapState) {
+fun LiveDronePill(state: LiveDroneMapState, modifier: Modifier = Modifier) {
     if (!state.available) return
     val count = state.drones.size
     val alerting = state.drones.any { it.flightPattern != null }
-    IconButton(
-        onClick = { state.toggle() },
-        modifier = Modifier.semantics {
-            contentDescription = "Live drones, $count being received" + if (alerting) ", flight pattern alert" else ""
-            stateDescription = if (state.layerVisible) "Shown" else "Hidden"
-        }
+    val on = state.layerVisible
+    Surface(
+        checked = on,
+        onCheckedChange = { state.toggle() },
+        modifier = modifier
+            .heightIn(min = FlockTheme.sizes.touchTarget)
+            .semantics {
+                contentDescription = "Live drones, $count being received" +
+                    if (alerting) ", flight pattern alert" else ""
+                stateDescription = if (on) "Shown" else "Hidden"
+            },
+        shape = FlockTheme.shapes.full,
+        color = if (on) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
+        contentColor = if (on) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface,
+        shadowElevation = FlockTheme.elevation.level2
     ) {
-        BadgedBox(
-            badge = {
-                Badge(
-                    containerColor = if (alerting) FlockTheme.colors.threat(ThreatLevel.HIGH).container
-                    else MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = if (alerting) FlockTheme.colors.threat(ThreatLevel.HIGH).onContainer
-                    else MaterialTheme.colorScheme.onSecondaryContainer
-                ) { Text(count.toString()) }
-            }
+        Row(
+            modifier = Modifier
+                .heightIn(min = FlockTheme.sizes.touchTarget)
+                .padding(horizontal = FlockTheme.spacing.md),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Default.Flight,
+                imageVector = if (alerting) Icons.Default.Warning else Icons.Default.Flight,
                 contentDescription = null,
-                tint = if (state.layerVisible) MaterialTheme.colorScheme.primary
-                else LocalContentColor.current.copy(alpha = FlockTheme.opacity.disabled)
+                tint = if (alerting) FlockTheme.colors.threat(ThreatLevel.HIGH).accent else LocalContentColor.current,
+                modifier = Modifier.size(FlockTheme.sizes.iconSm)
             )
+            Spacer(modifier = Modifier.width(FlockTheme.spacing.xs))
+            Text(text = "Live drones · $count", style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -275,8 +283,6 @@ fun LiveDronePanel(state: LiveDroneMapState, modifier: Modifier = Modifier) {
     val alerting = state.drones.count { it.flightPattern != null }
     Card(
         modifier = modifier
-            // Below the GPS and count cards in the corners
-            .padding(top = 64.dp, start = FlockTheme.spacing.lg, end = FlockTheme.spacing.lg)
             .widthIn(max = 420.dp)
             .fillMaxWidth(),
         shape = FlockTheme.shapes.md,

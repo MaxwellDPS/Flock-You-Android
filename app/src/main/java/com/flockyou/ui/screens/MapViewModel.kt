@@ -55,10 +55,18 @@ data class MapLocationSummary(
     val latestLatitude: Double? = null,
     val latestLongitude: Double? = null,
     /** Rough accuracy estimated from the latest detection's signal strength (as before). */
-    val accuracyMeters: Float? = null
+    val accuracyMeters: Float? = null,
+    /** Most severe threat level among the placed detections (bottom sheet badge). */
+    val highestThreat: ThreatLevel? = null,
+    /** Most severe placed detection, latest first among equals (bottom sheet row). */
+    val topDetection: Detection? = null
 ) {
     val hasLocationData: Boolean get() = locationCount > 0
 }
+
+/** Sheet order: most severe first (by [ThreatLevel.severity]), then latest first. */
+internal val mapSheetOrder: Comparator<Detection> =
+    compareByDescending<Detection> { it.threatLevel.severity }.thenByDescending { it.timestamp }
 
 /** Initial map zoom (the whole USA); also the "not yet fitted" marker for the first auto-fit. */
 internal const val MAP_INITIAL_ZOOM = 4.0
@@ -146,6 +154,12 @@ class MapViewModel @Inject constructor(
             initialValue = emptyList()
         )
 
+    /** Selected time range (the floating title "Map · last 24h"). */
+    val timeRange: StateFlow<TimeRange> = _uiState
+        .map { it.filterTimeRange }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TimeRange.ALL_TIME)
+
     /** Number of active filters (top bar badge). */
     val activeFilterCount: StateFlow<Int> = _uiState
         .map { countActiveFilters(it) }
@@ -156,6 +170,20 @@ class MapViewModel @Inject constructor(
     fun findDetection(id: String): Detection? =
         detectionsWithLocation.value.firstOrNull { it.id == id }
             ?: _uiState.value.allDetectionsWithLocation.firstOrNull { it.id == id }
+
+    /**
+     * The detections behind a tapped cluster, most severe first and latest first among equals.
+     * One pass over the list, on tap only.
+     */
+    fun findDetections(ids: Collection<String>): List<Detection> {
+        val wanted = ids.toHashSet()
+        val found = LinkedHashMap<String, Detection>(wanted.size)
+        for (d in detectionsWithLocation.value) if (d.id in wanted) found[d.id] = d
+        if (found.size < wanted.size) {
+            for (d in _uiState.value.allDetectionsWithLocation) if (d.id in wanted) found.putIfAbsent(d.id, d)
+        }
+        return found.values.sortedWith(mapSheetOrder)
+    }
 
     init {
         viewModelScope.launch {
@@ -354,10 +382,12 @@ class MapViewModel @Inject constructor(
     private fun summarise(filtered: List<Detection>, unfilteredCount: Int): MapLocationSummary {
         var locationCount = 0
         var latest: Detection? = null
+        var top: Detection? = null
         for (d in filtered) {
             if (d.latitude != null && d.longitude != null) {
                 locationCount++
                 if (latest == null || d.timestamp > latest.timestamp) latest = d
+                if (top == null || mapSheetOrder.compare(d, top) < 0) top = d
             }
         }
         val status = when {
@@ -382,7 +412,9 @@ class MapViewModel @Inject constructor(
             gpsStatus = status,
             latestLatitude = latest?.latitude,
             latestLongitude = latest?.longitude,
-            accuracyMeters = accuracy
+            accuracyMeters = accuracy,
+            highestThreat = top?.threatLevel,
+            topDetection = top
         )
     }
 

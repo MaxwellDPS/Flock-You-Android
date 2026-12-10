@@ -97,7 +97,7 @@ internal fun homeSensorTiles(
         )
     }
 
-    // Bluetooth LE (interim route: Nearby, until the Phase 3 sensor screen)
+    // Bluetooth LE
     run {
         val s = resolveTileState(
             worst = state.worstByProtocol[DetectionProtocol.BLUETOOTH_LE],
@@ -116,7 +116,7 @@ internal fun homeSensorTiles(
             threatLevel = s.level,
             advancedDetail = "status ${state.bleStatus.presentation().oneLine()} · " +
                 "devices ${state.bleDeviceCount}",
-            route = Route.Nearby
+            route = Route.Bluetooth
         )
     }
 
@@ -191,7 +191,7 @@ internal fun homeSensorTiles(
             threatLevel = s.level,
             advancedDetail = "location ${state.locationStatus.presentation().oneLine()} · " +
                 "anomalies ${state.gnssAnomalyCount}",
-            route = Route.SatelliteDetection
+            route = Route.Gnss
         )
     }
 

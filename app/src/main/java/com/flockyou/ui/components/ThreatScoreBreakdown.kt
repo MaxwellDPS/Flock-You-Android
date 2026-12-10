@@ -13,7 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flockyou.data.model.Detection
@@ -87,7 +87,7 @@ fun ThreatScoreBreakdown(
                             text = "${detection.threatScore}/100",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = FlockFonts.Mono,
                             color = detection.threatLevel.toColor()
                         )
                     }
@@ -214,7 +214,7 @@ fun ThreatScoreBreakdown(
                     Text(
                         text = "score = likelihood x impact x confidence",
                         style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = FlockFonts.Mono,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                     )
                 }
@@ -257,7 +257,7 @@ private fun ScoreFactorRow(
                     text = value,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = FlockFonts.Mono,
                     color = color
                 )
             }

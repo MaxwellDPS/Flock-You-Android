@@ -139,6 +139,15 @@ data class MainUiState(
     val gnssAnomalies: List<com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomaly> = emptyList(),
     val gnssEvents: List<com.flockyou.monitoring.GnssSatelliteMonitor.GnssEvent> = emptyList(),
     val gnssMeasurements: com.flockyou.monitoring.GnssSatelliteMonitor.GnssMeasurementData? = null,
+    // Phase 3 sensor streams (collected in MainViewModelSensors.kt)
+    val gnssMonitorStatus: com.flockyou.service.SubsystemStatus = com.flockyou.service.SubsystemStatus.Idle,
+    val cellInfoReport: com.flockyou.service.cellinfo.CellInfoReport? = null,
+    val wifiEvents: List<com.flockyou.service.RogueWifiMonitor.WifiEvent> = emptyList(),
+    val rfEvents: List<com.flockyou.service.RfSignalAnalyzer.RfEvent> = emptyList(),
+    val ultrasonicEvents: List<com.flockyou.service.UltrasonicDetector.UltrasonicEvent> = emptyList(),
+    val shannonAnomalies: List<com.flockyou.shannon.ShannonAnomaly> = emptyList(),
+    val shannonStatistics: com.flockyou.shannon.ShannonDiagStatistics? = null,
+    val serviceFlags: com.flockyou.service.ServiceFlags = com.flockyou.service.ServiceFlags(),
     // Detector health status
     val detectorHealth: Map<String, com.flockyou.service.DetectorHealthStatus> = emptyMap(),
     // Scan statistics
@@ -238,6 +247,12 @@ class MainViewModel @Inject constructor(
     val nearbyState: StateFlow<NearbyUiState> get() = featureFlows.nearby
     val serviceHealthState: StateFlow<ServiceHealthUiState> get() = featureFlows.serviceHealth
     val flipperState: StateFlow<FlipperUiState> get() = featureFlows.flipper
+    val bluetoothState: StateFlow<BluetoothSensorUiState> get() = featureFlows.bluetooth
+    val sensorHealthState: StateFlow<SensorHealthUiState> get() = featureFlows.sensorHealth
+
+    /** Sensor on/off switches of the SensorScreen header (MainViewModelSensors.kt). */
+    internal val sensorSwitches = SensorSwitches(viewModelScope, application, settingsRepository, privacySettingsRepository)
+    val sensorEnabledState: StateFlow<Map<DetectionProtocol, Boolean>> get() = sensorSwitches.enabled
 
     /** Home screen state (HomeFeatureFlows.kt): 1 Hz, derived on Dispatchers.Default. */
     val homeState: StateFlow<HomeUiState> = homeUiStateFlow(
@@ -776,6 +791,9 @@ class MainViewModel @Inject constructor(
 
         // Flipper onboarding bookkeeping + one-time auto-connect (MainViewModelFlipper.kt)
         initFlipperIntegration()
+
+        // Phase 3 sensor streams: events, cell info report, Shannon, GNSS monitor status, flags
+        startSensorCollectors()
 
         // Request the current state after all collectors are set up
         // This ensures state updates will be properly received

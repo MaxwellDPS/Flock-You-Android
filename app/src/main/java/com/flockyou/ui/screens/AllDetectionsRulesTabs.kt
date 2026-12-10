@@ -21,7 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
+import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalUriHandler
@@ -236,7 +236,7 @@ private fun EnhancedCustomRuleCard(
                 Text(
                     text = rule.pattern,
                     style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = FlockFonts.Mono,
                     modifier = Modifier.padding(8.dp),
                     maxLines = if (expanded) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis
@@ -564,7 +564,7 @@ private fun HeuristicRuleCard(
                                 Text(
                                     text = condition.operator.symbol,
                                     style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = FlockFonts.Mono,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -573,7 +573,7 @@ private fun HeuristicRuleCard(
                                         "${condition.value} - ${condition.secondValue}"
                                     else condition.value,
                                     style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace
+                                    fontFamily = FlockFonts.Mono
                                 )
                                 if (condition.field.unit.isNotEmpty()) {
                                     Spacer(modifier = Modifier.width(4.dp))

@@ -9,7 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
+import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flockyou.data.*
@@ -66,7 +66,7 @@ internal fun GlobalToggleCard(
                     Text(
                         text = "$enabledCount of $totalCount patterns enabled",
                         style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = FlockFonts.Mono,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
@@ -294,7 +294,7 @@ internal fun ThresholdSlider(
             Text(
                 text = "${if (value == value.toInt().toFloat()) value.toInt() else "%.1f".format(value)} $unit",
                 style = MaterialTheme.typography.bodyMedium,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = FlockFonts.Mono,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )

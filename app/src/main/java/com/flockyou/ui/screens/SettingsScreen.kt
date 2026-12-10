@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -78,6 +77,7 @@ fun SettingsScreen(
     // The one app-wide Advanced mode switch (also reveals the developer options below)
     val advancedMode by viewModel.advancedMode.collectAsStateWithLifecycle()
     var showScanSettings by remember { mutableStateOf(false) }
+    var showLicenses by remember { mutableStateOf(false) }
     var batteryOptimizationIgnored by remember {
         mutableStateOf(isBatteryOptimizationIgnored(context))
     }
@@ -1083,9 +1083,22 @@ fun SettingsScreen(
             }
 
             item {
+                SettingsItem(
+                    icon = Icons.Default.Description,
+                    title = "Open source licenses",
+                    subtitle = "IBM Plex fonts (SIL Open Font License 1.1)",
+                    onClick = { showLicenses = true }
+                )
+            }
+
+            item {
                 Spacer(modifier = Modifier.height(32.dp))
             }
         }
+    }
+
+    if (showLicenses) {
+        OpenSourceLicensesDialog(onDismiss = { showLicenses = false })
     }
 }
 

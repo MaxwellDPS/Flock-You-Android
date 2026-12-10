@@ -251,6 +251,18 @@ def css_shadow(dp: int) -> str:
             f"0 {max(1, round(dp * 0.25))}px {max(1, dp)}px rgb(var(--fy-shadow-color) / 0.22)")
 
 
+# Fallbacks after the bundled family: the HTML previews have no bundled font files, so they fall back to the
+# system UI / monospace faces. No web-font import, ever.
+FONT_FALLBACKS = {
+    "default": 'system-ui, -apple-system, "Segoe UI", sans-serif',
+    "mono": 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
+}
+
+
+def font_stack(tokens: dict, key: str) -> str:
+    return f'"{tokens["fonts"][key]}", {FONT_FALLBACKS[key]}'
+
+
 def gen_css(tokens: dict) -> str:
     out = [
         "/* GENERATED FILE - DO NOT EDIT. Source: design-system/tokens/tokens.json */",
@@ -270,8 +282,8 @@ def gen_css(tokens: dict) -> str:
         out.append(f"  --fy-motion-{kebab(key)}: {value}ms;")
     for key, value in tokens["opacity"].items():
         out.append(f"  --fy-opacity-{kebab(key)}: {value};")
-    out.append('  --fy-font-default: Roboto, "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif;')
-    out.append('  --fy-font-mono: "Roboto Mono", "Droid Sans Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;')
+    out.append(f'  --fy-font-default: {font_stack(tokens, "default")};')
+    out.append(f'  --fy-font-mono: {font_stack(tokens, "mono")};')
     out.append("}")
     out.append(":root, .theme-dark {")
     out.append(css_color_block(tokens, "dark"))
@@ -468,7 +480,9 @@ TYPE_USE = {
 
 
 def card_type(tokens, mode, icons):
-    out = ['<p class="ds-note">Roboto (platform default). Sizes are sp and follow the system font scale; never '
+    fonts = tokens["fonts"]
+    out = [f'<p class="ds-note">{esc(fonts["default"])} for UI text, {esc(fonts["mono"])} for data styles; both are '
+           f'bundled with the app ({esc(fonts["license"])}). Sizes are sp and follow the system font scale; never '
            'set fixed heights on text containers.</p><div class="type-list">']
     for name, spec in tokens["typography"].items():
         sample = "A4:CF:12:8B:01:7E  -67 dBm" if spec["family"] == "mono" else "Watch the watchers"

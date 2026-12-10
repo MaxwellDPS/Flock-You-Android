@@ -1,0 +1,73 @@
+<!-- card
+group: Patterns
+title: Screen pattern: cell timeline
+description: CellTimelineScreen (ui/screens/cellhistory/CellTimelineScreen.kt, CellTimelineFilters.kt, CellTimelineList.kt, CellTimelineMapPane.kt), Route.CellTimeline, pushed from the Cellular sensor screen. Tower detail is CellTowerDetailScreen (Route.CellTower(cellId)). Design docs/ui-rework/designs/CellTimeline.dc.html.
+height: 1500
+-->
+<p class="ds-label">Simple mode - search, filter chips, map synced with a day-grouped list</p>
+<div class="phone">
+  <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back">{{icon:arrow_back}}</span><span class="proto-cellular" style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><span class="grow ellipsis">Tower timeline</span><span class="icon-btn" role="img" aria-label="Hide map">{{icon:map}}</span></div>
+  <div class="screen">
+    <div class="row" style="gap:var(--fy-space-sm);min-height:var(--fy-size-touch-target);padding:0 var(--fy-space-md);border:1px solid var(--fy-outline);border-radius:var(--fy-radius-full)"><span class="muted row">{{icon:search}}</span><span class="t-body-medium muted grow">Cell id, operator, LAC / TAC</span></div>
+    <div class="row" style="gap:var(--fy-space-sm);overflow:hidden;flex-wrap:nowrap">
+      <span class="fchip">Date range{{icon:expand_more}}</span>
+      <span class="fchip selected">{{icon:check_circle}}2G</span>
+      <span class="fchip selected">{{icon:check_circle}}5G</span>
+      <span class="fchip">New</span>
+      <span class="fchip">Anomalies</span>
+      <span class="fchip">SIM 1</span>
+    </div>
+    <div style="position:relative;height:180px;border-radius:var(--fy-radius-md);background:var(--fy-surface-variant);overflow:hidden" role="img" aria-label="Map: where your phone saw 4 towers">
+      <span class="sev-high" style="position:absolute;left:58%;top:36%;width:18px;height:18px;border-radius:var(--fy-radius-full);background:var(--sev-accent);border:2px solid var(--fy-on-surface)"></span>
+      <span class="tone-active" style="position:absolute;left:30%;top:60%;width:12px;height:12px;border-radius:var(--fy-radius-full);background:var(--c)"></span>
+      <span class="tone-info" style="position:absolute;left:72%;top:66%;width:12px;height:12px;border-radius:var(--fy-radius-full);background:var(--c)"></span>
+      <span class="sev-medium" style="position:absolute;left:20%;top:24%;width:12px;height:12px;border-radius:var(--fy-radius-full);background:var(--sev-accent)"></span>
+      <span class="t-label-small" style="position:absolute;left:var(--fy-space-sm);bottom:var(--fy-space-sm);padding:var(--fy-space-xxs) var(--fy-space-sm);border-radius:var(--fy-radius-xs);background:var(--fy-surface);color:var(--fy-on-surface-variant)">Where your phone saw each tower &middot; tiles stored on device</span>
+    </div>
+    <div class="t-label-small muted" style="letter-spacing:1px;text-transform:uppercase;margin-top:var(--fy-space-sm)">Today &middot; 6 of 41 events match</div>
+    <div class="card finding sev-high"><div class="stripe"></div><div class="body"><div class="row" style="gap:var(--fy-space-md)"><span class="t-data-small muted">14:02</span><div class="grow" style="min-width:0"><div class="t-title-small ellipsis">5G &rarr; 2G on a new tower</div><div class="t-body-small muted ellipsis">T-Mobile &middot; 5G &rarr; 2G</div></div><span class="badge compact sev-high">{{icon:warning}}HIGH</span></div></div></div>
+    <div class="card row" style="gap:var(--fy-space-md);padding:var(--fy-space-md) var(--fy-space-lg);background:var(--fy-secondary-container)"><span class="t-data-small">13:58</span><span class="proto-cellular c row">{{icon:cell_tower}}</span><div class="grow" style="min-width:0"><div class="t-title-small ellipsis" style="color:var(--fy-on-secondary-container)">New tower first seen</div><div class="t-body-small ellipsis" style="color:var(--fy-on-secondary-container)">T-Mobile &middot; 2G &middot; selected, centred on the map</div></div><span class="chip tone-info">New</span></div>
+    <div class="card row" style="gap:var(--fy-space-md);padding:var(--fy-space-md) var(--fy-space-lg)"><span class="t-data-small muted">13:41</span><span class="tone-active c row">{{icon:refresh}}</span><div class="grow" style="min-width:0"><div class="t-title-small ellipsis">Handover</div><div class="t-body-small muted ellipsis">T-Mobile &middot; 5G</div></div><span class="chip tone-active">Trusted</span></div>
+    <div class="card finding sev-medium"><div class="stripe"></div><div class="body"><div class="row" style="gap:var(--fy-space-md)"><span class="t-data-small muted">12:15</span><div class="grow" style="min-width:0"><div class="t-title-small ellipsis">Signal jump +27 dB</div><div class="t-body-small muted ellipsis">T-Mobile &middot; 4G</div></div><span class="badge compact sev-medium">{{icon:error}}MEDIUM</span></div></div></div>
+    <div class="t-body-small muted" style="text-align:center">Loading older events&hellip;</div>
+  </div>
+</div>
+<p class="ds-label">Advanced mode - identifier chips on every row, raw fields, list / map Technical details</p>
+<div class="phone">
+  <div class="screen">
+    <div class="card finding sev-high"><div class="stripe"></div><div class="body">
+      <div class="row" style="gap:var(--fy-space-md)"><span class="t-data-small muted">14:02:07</span><div class="grow" style="min-width:0"><div class="t-title-small">5G &rarr; 2G on a new tower</div></div><span class="badge compact sev-high">{{icon:warning}}HIGH</span></div>
+      <div class="row wrap" style="gap:var(--fy-space-xs);margin-top:var(--fy-space-xs)">
+        <span class="t-data-small" style="padding:var(--fy-space-xxs) var(--fy-space-xs);border-radius:var(--fy-radius-xs);background:var(--fy-surface-variant)">CID 48211</span>
+        <span class="t-data-small" style="padding:var(--fy-space-xxs) var(--fy-space-xs);border-radius:var(--fy-radius-xs);background:var(--fy-surface-variant)">prev CID 1029384</span>
+        <span class="t-data-small" style="padding:var(--fy-space-xxs) var(--fy-space-xs);border-radius:var(--fy-radius-xs);background:var(--fy-surface-variant)">310-260</span>
+        <span class="t-data-small" style="padding:var(--fy-space-xxs) var(--fy-space-xs);border-radius:var(--fy-radius-xs);background:var(--fy-surface-variant)">LAC 7731</span>
+        <span class="t-data-small" style="padding:var(--fy-space-xxs) var(--fy-space-xs);border-radius:var(--fy-radius-xs);background:var(--fy-surface-variant)">ARFCN 661</span>
+        <span class="t-data-small" style="padding:var(--fy-space-xxs) var(--fy-space-xs);border-radius:var(--fy-radius-xs);background:var(--fy-surface-variant)">-61 dBm</span>
+        <span class="t-data-small" style="padding:var(--fy-space-xxs) var(--fy-space-xs);border-radius:var(--fy-radius-xs);background:var(--fy-surface-variant)">SIM 1</span>
+        <span class="t-data-small" style="padding:var(--fy-space-xxs) var(--fy-space-xs);border-radius:var(--fy-radius-xs);background:var(--fy-surface-variant)">47.60621, -122.33207 &plusmn;12 m</span>
+      </div>
+    </div></div>
+    <div class="card"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:tune}}</span><div class="grow t-title-small">Technical details</div><span class="muted row" style="transform:rotate(180deg)">{{icon:expand_more}}</span></div>
+      <div style="padding:0 var(--fy-space-lg) var(--fy-space-md)">
+        <div class="kv t-body-small"><span>Events shown</span><span class="t-data-medium">6</span></div>
+        <div class="kv t-body-small"><span>Towers in list</span><span class="t-data-medium">4</span></div>
+        <div class="kv t-body-small"><span>Map points</span><span class="t-data-medium">4</span></div>
+        <div class="kv t-body-small"><span>Selected cell</span><span class="t-data-medium">48211</span></div>
+        <div class="kv t-body-small"><span>End of history reached</span><span class="t-data-medium">false</span></div>
+        <div class="kv t-body-small"><span>Private mode (not saved)</span><span class="t-data-medium">false</span></div>
+        <div class="kv t-body-small"><span>Active filter</span><span class="t-data-medium">RawFieldsSection &hellip;</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<h3 class="ds-sub">Layout</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Filters</td><td>search field (local text, debounced in the ViewModel) and one scrolling chip row: date range, generation 2G / 3G / 4G / 5G, trust New / Known / Trusted, anomalies only, SIM (only with two SIMs), event type, Clear</td></tr>
+  <tr><td>Map</td><td><code>ObservationMap</code> of where the phone was when it saw each tower (never a tower position, no online lookup); tapping a row selects it and centres its marker. Stacked under 600 dp, side by side from 600 dp. Absent without <code>MAP_ENABLED</code></td></tr>
+  <tr><td>List</td><td>day headers ("Today &middot; N of M events match"), stable keys and content types; filtering, grouping and paging in <code>CellHistoryViewModel</code>, next page within 10 rows of the end</td></tr>
+  <tr><td>Rows</td><td>stripe and icon: severity for anomalies, green for returned-to-trusted, neutral otherwise; trust chip word + colour. Long press or the tower action opens <code>Route.CellTower</code></td></tr>
+  <tr><td>Private mode</td><td>with ephemeral mode on, a banner says only this session's events are shown and nothing is saved</td></tr>
+  <tr><td>Advanced</td><td>time with seconds, full text, identifier chips (CID, previous CID, MCC-MNC, LAC / TAC, PCI, ARFCN, band, type, dBm, SIM, location &plusmn; accuracy), raw fields per row; Technical details of the list, map and active filter</td></tr>
+  <tr><td>Tower detail</td><td><code>CellTowerDetailScreen</code>: trust state with its explanation, sightings map (same "your position, not the tower's" note), overview, paged sightings and events of that cell</td></tr>
+</tbody></table>

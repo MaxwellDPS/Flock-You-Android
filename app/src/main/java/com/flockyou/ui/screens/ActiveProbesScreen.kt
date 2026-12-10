@@ -19,7 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -315,14 +315,14 @@ private fun MasterToggleCard(
                     Text(
                         text = "Recorded: ${authDateFormat.format(java.util.Date(authorizationTimestamp))}",
                         style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = FlockFonts.Mono,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     val expiresText = authDateFormat.format(java.util.Date(authorizationExpiresAt))
                     Text(
                         text = if (authorizationExpired) "Expired: $expiresText" else "Expires: $expiresText",
                         style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = FlockFonts.Mono,
                         color = if (authorizationExpired) MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.onSurfaceVariant
                     )

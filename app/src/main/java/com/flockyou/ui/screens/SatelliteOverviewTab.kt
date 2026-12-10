@@ -1,0 +1,500 @@
+package com.flockyou.ui.screens
+
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import com.flockyou.data.model.ThreatLevel
+import com.flockyou.monitoring.GnssSatelliteMonitor
+import com.flockyou.monitoring.GnssSatelliteMonitor.SatelliteInfo
+import com.flockyou.monitoring.GnssSatelliteMonitor.SpoofingRiskLevel
+import com.flockyou.monitoring.SatelliteMonitor
+import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionEvent
+import com.flockyou.service.SubsystemStatus
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.TechnicalDetailsSection
+import com.flockyou.ui.components.ThreatBadge
+import com.flockyou.ui.components.oneLine
+import com.flockyou.ui.components.presentation
+import com.flockyou.ui.components.sensor.sensorSection
+import com.flockyou.ui.theme.FlockTheme
+import java.util.Locale
+
+/*
+ * Overview tab of the Satellite + GNSS sensor screen, laid out as docs/ui-rework/designs/Satellite.dc.html:
+ *
+ * 1. Satellite link: two-column grid (Connection, Network, Satellite-capable, Unexpected handoffs; plus signal,
+ *    type and monitoring state when they carry information). Severity badge when a satellite anomaly of MEDIUM or
+ *    higher was seen in the last 24 hours.
+ * 2. Position (GNSS): fix headline, "N satellites · ±m · N systems", one C/N0 bar per constellation, the
+ *    plain-language verdict. Severity badge for spoofing / jamming.
+ * 3. What this sensor watches (paragraph).
+ * 4. Technical details: collapsed row in simple mode, expanded in advanced mode (NTN state, satellite API,
+ *    NR-ARFCN, C/N0 spread, clock, raw measurements, with links to the tabs holding every raw field).
+ *
+ * Every full list (connection history, raw API state, per-satellite table, raw measurements, anomalies) stays on
+ * the Satellite link, GNSS and Anomalies tabs.
+ */
+
+private const val DAY_MS = 24L * 60 * 60 * 1000
+
+/** C/N0 that fills a constellation bar (dB-Hz). Strong open-sky signals sit around 45-50. */
+private const val CN0_FULL_SCALE_DBHZ = 50.0
+
+/** At or above this font scale the link grid uses one column. */
+private const val NARROW_GRID_FONT_SCALE = 1.3f
+
+/** Values derived from both slices once per data change (call under `remember`). */
+@Immutable
+internal data class SatelliteOverviewModel(
+    val linkFields: List<Pair<String, String>>,
+    val linkSeverity: ThreatLevel?,
+    val fixHeadline: String,
+    val fixSupporting: String,
+    val constellations: List<GnssConstellationStat>,
+    val verdict: String,
+    val gnssSeverity: ThreatLevel?,
+    val gnssDisabled: Boolean,
+    val cn0Variance: Double?,
+    val unexpected24h: Int
+)
+
+/** Unexpected (wasExpected = false) satellite connection events in the last 24 hours. Pure, for tests. */
+internal fun satUnexpectedHandoffs24h(history: List<SatelliteConnectionEvent>, nowMs: Long): Int =
+    history.count { !it.wasExpected && nowMs - it.timestamp < DAY_MS }
+
+/** Population variance of the per-satellite C/N0, as the monitor computes it; null under two samples. */
+internal fun gnssCn0Variance(satellites: List<SatelliteInfo>): Double? {
+    if (satellites.size < 2) return null
+    val values = satellites.map { it.cn0DbHz.toDouble() }
+    val mean = values.average()
+    return values.map { (it - mean) * (it - mean) }.average()
+}
+
+/** Builds the overview model. Pure apart from no I/O; [nowMs] is passed in for tests. */
+internal fun satelliteOverviewModel(
+    sat: SatelliteUiState,
+    gnss: GnssUiState,
+    advanced: Boolean,
+    nowMs: Long
+): SatelliteOverviewModel {
+    val state = sat.satelliteState
+    val connected = state?.isConnected == true
+    val unexpected = satUnexpectedHandoffs24h(sat.history, nowMs)
+
+    val linkFields = buildList {
+        add("Connection" to if (connected) "Connected" else "Not connected")
+        add(
+            "Network" to when {
+                connected && state != null -> state.networkName ?: satConnectionTypeLabel(state.connectionType)
+                else -> "Terrestrial"
+            }
+        )
+        val providerSuffix = state?.provider
+            ?.takeIf { connected && it != SatelliteMonitor.SatelliteProvider.UNKNOWN }
+            ?.let { " · ${satProviderLabel(it)}" }
+            .orEmpty()
+        add("Satellite-capable" to (if (sat.deviceSupported) "Yes$providerSuffix" else "Not detected"))
+        add(
+            "Unexpected handoffs" to when (unexpected) {
+                0 -> "None in 24 h"
+                1 -> "1 in 24 h"
+                else -> "$unexpected in 24 h"
+            }
+        )
+        if (connected && state != null) {
+            add("Type" to satConnectionTypeLabel(state.connectionType))
+            add("Signal" to (state.signalStrength?.let { "Level $it of 4" } ?: "Not reported"))
+        }
+        if (advanced || sat.satelliteStatus !is SubsystemStatus.Active) {
+            add("Monitoring" to sat.satelliteStatus.presentation().oneLine())
+        }
+    }
+
+    val linkSeverity = sat.anomalies
+        .filter { nowMs - it.timestamp < DAY_MS }
+        .maxOfOrNull { satThreatLevel(it.severity).severity }
+        ?.takeIf { it >= ThreatLevel.MEDIUM.severity }
+        ?.let { threatLevelForSeverity(it) }
+
+    val status = gnss.gnssStatus
+    val stats = gnssConstellationStats(status, gnss.satellites)
+    val fixHeadline = when {
+        status == null -> if (gnss.isScanning) "Acquiring" else "No data"
+        status.hasFix && status.satellitesUsedInFix >= GnssSatelliteMonitor.MIN_SATELLITES_FOR_FIX -> "3D fix"
+        status.hasFix -> "Fix"
+        else -> "No fix"
+    }
+    val fixSupporting = if (status == null) {
+        if (gnss.isScanning) "Waiting for satellites" else "GNSS monitoring inactive"
+    } else {
+        buildList {
+            add("${status.totalSatellites} ${if (status.totalSatellites == 1) "satellite" else "satellites"}")
+            status.fixAccuracyMeters?.let { add(String.format(Locale.US, "±%.0f m", it)) }
+            add("${stats.size} ${if (stats.size == 1) "system" else "systems"}")
+        }.joinToString(" · ")
+    }
+
+    val riskSeverity: Int? = when {
+        status == null -> null
+        status.spoofingRiskLevel == SpoofingRiskLevel.CRITICAL -> ThreatLevel.CRITICAL.severity
+        status.jammingDetected || status.spoofingRiskLevel == SpoofingRiskLevel.HIGH -> ThreatLevel.HIGH.severity
+        status.spoofingRiskLevel == SpoofingRiskLevel.MEDIUM -> ThreatLevel.MEDIUM.severity
+        else -> null
+    }
+    val recentGnssSeverity = gnss.anomalies
+        .filter { nowMs - it.timestamp < DAY_MS }
+        .maxOfOrNull { it.severity.severity }
+        ?.takeIf { it >= ThreatLevel.MEDIUM.severity }
+    val gnssSeverity = listOfNotNull(riskSeverity, recentGnssSeverity).maxOrNull()?.let { threatLevelForSeverity(it) }
+
+    return SatelliteOverviewModel(
+        linkFields = linkFields,
+        linkSeverity = linkSeverity,
+        fixHeadline = fixHeadline,
+        fixSupporting = fixSupporting,
+        constellations = stats,
+        verdict = gnssVerdict(status, gnss.anomalies.size),
+        gnssSeverity = gnssSeverity,
+        gnssDisabled = gnss.monitorStatus is SubsystemStatus.Disabled,
+        cn0Variance = gnssCn0Variance(gnss.satellites),
+        unexpected24h = unexpected
+    )
+}
+
+/** Items of the Overview tab (keys prefixed "sat-ov-"). [onOpenTab] switches to another tab of the screen. */
+internal fun LazyListScope.satelliteOverviewItems(
+    sat: SatelliteUiState,
+    gnss: GnssUiState,
+    model: SatelliteOverviewModel,
+    onOpenTab: (String) -> Unit
+) {
+    if (!sat.isScanning && !gnss.isScanning) {
+        sensorSection(key = "sat-ov-not-scanning", contentType = "sat-note") {
+            SatelliteNote("Start scanning to monitor satellite connections and your GNSS position.")
+        }
+    }
+    sensorSection(key = "sat-ov-link", contentType = "sat-ov-link") {
+        OverviewSection(title = "Satellite link", severity = model.linkSeverity) {
+            LinkFieldGrid(model.linkFields)
+        }
+    }
+    sensorSection(key = "sat-ov-gnss", contentType = "sat-ov-gnss") {
+        OverviewSection(title = "Position (GNSS)", severity = model.gnssSeverity) {
+            PositionCardContent(model)
+        }
+    }
+    sensorSection(key = "sat-ov-watches", contentType = "sat-ov-watches") {
+        WatchesSection()
+    }
+    sensorSection(key = "sat-ov-technical", contentType = "sat-ov-technical") {
+        OverviewTechnicalDetails(sat = sat, gnss = gnss, model = model, onOpenTab = onOpenTab)
+    }
+}
+
+/** Section title outside the card (design `h2`), optional severity badge on the right, then the card. */
+@Composable
+private fun OverviewSection(
+    title: String,
+    severity: ThreatLevel?,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.semantics { heading() }
+            )
+            if (severity != null) ThreatBadge(threatLevel = severity, compact = true)
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(FlockTheme.spacing.lg),
+                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
+private fun LinkFieldGrid(fields: List<Pair<String, String>>) {
+    val columns = if (LocalDensity.current.fontScale >= NARROW_GRID_FONT_SCALE) 1 else 2
+    val rows = remember(fields, columns) { fields.chunked(columns) }
+    rows.forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
+            row.forEach { (label, value) ->
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics(mergeDescendants = true) {},
+                    verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = value,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            repeat(columns - row.size) { Box(modifier = Modifier.weight(1f)) }
+        }
+    }
+}
+
+@Composable
+private fun PositionCardContent(model: SatelliteOverviewModel) {
+    Row(
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
+        modifier = Modifier.semantics(mergeDescendants = true) {}
+    ) {
+        Text(
+            text = model.fixHeadline,
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = model.fixSupporting,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .weight(1f)
+                .padding(bottom = FlockTheme.spacing.xs)
+        )
+    }
+    if (model.constellations.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+            model.constellations.forEach { stat -> ConstellationBar(stat) }
+        }
+    }
+    Text(
+        text = model.verdict,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    if (model.gnssDisabled) {
+        Text(
+            text = "GNSS detection is off by default because busy streets and buildings cause false alarms. " +
+                "Turn it on in Detection settings, or choose the Paranoid preset.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/** "GPS ▬▬▬▬▬░░ 11 · 38 dB": bar length is mean C/N0 against [CN0_FULL_SCALE_DBHZ]. */
+@Composable
+private fun ConstellationBar(stat: GnssConstellationStat) {
+    val fraction = ((stat.avgCn0DbHz ?: 0.0) / CN0_FULL_SCALE_DBHZ).coerceIn(0.0, 1.0).toFloat()
+    val summary = stat.summary()
+    val spoken = if (stat.avgCn0DbHz == null) {
+        "${stat.constellation.displayName}: ${stat.count} satellites"
+    } else {
+        "${stat.constellation.displayName}: ${stat.count} satellites, average signal " +
+            String.format(Locale.US, "%.0f", stat.avgCn0DbHz) + " dB-Hz"
+    }
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    val fill = FlockTheme.colors.protocolGnss
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) { contentDescription = spoken },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+    ) {
+        Text(
+            text = stat.constellation.displayName,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            modifier = Modifier.width(FlockTheme.sizes.touchTarget + FlockTheme.spacing.lg)
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(FlockTheme.spacing.xs + FlockTheme.spacing.xxs)
+                .background(track, FlockTheme.shapes.full)
+        ) {
+            if (fraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction)
+                        .height(FlockTheme.spacing.xs + FlockTheme.spacing.xxs)
+                        .background(fill, FlockTheme.shapes.full)
+                )
+            }
+        }
+        Text(
+            text = summary,
+            style = FlockTheme.typography.dataSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
+private fun WatchesSection() {
+    Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+        Text(
+            text = "What this sensor watches",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.semantics { heading() }
+        )
+        Text(
+            text = "Unexpected switches to satellite networks, which can mean your mobile signal is being blocked, " +
+                "and GPS spoofing or jamming that fakes or hides your position.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/**
+ * The design's Technical details block: the kind of fields advanced mode adds. Collapsed in simple mode with the
+ * hint "Advanced mode shows all"; expanded in advanced mode with the ADVANCED badge. Every raw field lives on the
+ * Satellite link and GNSS tabs, linked at the bottom.
+ */
+@Composable
+private fun OverviewTechnicalDetails(
+    sat: SatelliteUiState,
+    gnss: GnssUiState,
+    model: SatelliteOverviewModel,
+    onOpenTab: (String) -> Unit
+) {
+    val state = sat.satelliteState
+    val status = gnss.gnssStatus
+    val measurements = gnss.measurements
+    val advancedMode = LocalAdvancedMode.current
+    TechnicalDetailsSection(
+        subtitle = if (advancedMode) null else "Advanced mode shows all",
+        badge = if (advancedMode) "ADVANCED" else null,
+        visibleInSimpleMode = true
+    ) { advanced ->
+        KeyValueRow(
+            label = "NTN state",
+            value = if (state == null) {
+                "Not reported"
+            } else {
+                "${state.modemState.name} · ${if (state.isConnected) "connected" else "not connected"}"
+            }
+        )
+        KeyValueRow(
+            label = "Satellite API",
+            value = "Android ${androidVersionName(Build.VERSION.SDK_INT)} SatelliteManager · " +
+                if (state?.satelliteManagerSupported == true) "supported" else "not reported"
+        )
+        val nrarfcn = state?.nrarfcn
+        KeyValueRow(
+            label = "NR-ARFCN",
+            value = if (nrarfcn == null) {
+                "Not reported"
+            } else {
+                val band = SatelliteMonitor.Companion.NTNBands.getNtnBandFromArfcn(nrarfcn)
+                val ntn = SatelliteMonitor.Companion.NTNBands.isValidNtnArfcn(nrarfcn)
+                listOfNotNull(nrarfcn.toString(), band, if (ntn) "NTN" else "terrestrial").joinToString(" · ")
+            }
+        )
+        KeyValueRow(label = "Frequency", value = state?.frequency?.let { "$it MHz" })
+        KeyValueRow(
+            label = "C/N0 spread",
+            value = model.cn0Variance?.let {
+                String.format(
+                    Locale.US,
+                    "variance %.2f (spoofing below %.2f)",
+                    it,
+                    GnssSatelliteMonitor.SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD
+                )
+            }
+        )
+        KeyValueRow(
+            label = "Avg C/N0",
+            value = status?.let { String.format(Locale.US, "%.1f dB-Hz", it.averageCn0DbHz) }
+        )
+        KeyValueRow(label = "Spoofing risk", value = status?.spoofingRiskLevel?.displayName)
+        KeyValueRow(label = "Jamming", value = status?.let { if (it.jammingDetected) "Detected" else "Not detected" })
+        KeyValueRow(
+            label = "Clock drift",
+            value = measurements?.clockDriftNsPerSec?.let { String.format(Locale.US, "%+.1f ns/s", it) }
+        )
+        KeyValueRow(
+            label = "Clock discontinuities",
+            value = measurements?.clockDiscontinuityCount?.toString()
+        )
+        if (advanced) {
+            KeyValueRow(label = "HDOP / VDOP / PDOP", value = status?.let { dopText(it) })
+            KeyValueRow(
+                label = "GNSS monitor",
+                value = gnss.monitorStatus.presentation().oneLine()
+            )
+            KeyValueRow(label = "Satellite monitor", value = sat.satelliteStatus.presentation().oneLine())
+            KeyValueRow(label = "Unexpected handoffs (24 h)", value = model.unexpected24h.toString())
+        }
+        KeyValueRow(label = "Raw measurements") {
+            TextButton(
+                onClick = { onOpenTab(SATELLITE_TAB_GNSS) },
+                modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
+            ) {
+                Text(
+                    text = measurements?.let { "${it.measurementCount} rows ▸" } ?: "None ▸",
+                    style = FlockTheme.typography.dataSmall
+                )
+            }
+        }
+        KeyValueRow(label = "Raw satellite API") {
+            TextButton(
+                onClick = { onOpenTab(SATELLITE_TAB_LINK) },
+                modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
+            ) {
+                Text(text = "All fields ▸", style = FlockTheme.typography.dataSmall)
+            }
+        }
+    }
+}
+
+private fun dopText(status: GnssSatelliteMonitor.GnssEnvironmentStatus): String? {
+    if (status.hdop == null && status.vdop == null && status.pdop == null) return null
+    fun f(v: Float?) = v?.let { String.format(Locale.US, "%.1f", it) } ?: "-"
+    return "${f(status.hdop)} / ${f(status.vdop)} / ${f(status.pdop)}"
+}

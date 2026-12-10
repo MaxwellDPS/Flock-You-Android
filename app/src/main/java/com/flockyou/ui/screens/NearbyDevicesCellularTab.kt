@@ -20,7 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -30,6 +30,7 @@ import com.flockyou.monitoring.GnssSatelliteMonitor.*
 import com.flockyou.service.CellularMonitor
 import com.flockyou.service.UltrasonicDetector
 import com.flockyou.service.UltrasonicDetector.*
+import com.flockyou.ui.components.sensor.icon
 import kotlinx.coroutines.launch
 import java.util.*
 
@@ -131,8 +132,9 @@ internal fun CellularStatusContent(
                     
                     if (cellularStatus is com.flockyou.service.SubsystemStatus.PermissionDenied) {
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "⚠️ READ_PHONE_STATE permission required for IMSI catcher detection",
+                        NearbyIconLabel(
+                            icon = Icons.Default.Warning,
+                            text = "READ_PHONE_STATE permission required for IMSI catcher detection",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -148,8 +150,9 @@ internal fun CellularStatusContent(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "📶 Current Cell Tower",
+                        NearbyIconLabel(
+                            icon = Icons.Default.SignalCellularAlt,
+                            text = "Current Cell Tower",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
@@ -199,7 +202,7 @@ internal fun CellularStatusContent(
                                 Text(
                                     text = "${cellStatus.signalStrength} dBm",
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = FlockFonts.Mono,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
@@ -250,10 +253,15 @@ internal fun CellularStatusContent(
                                     shape = RoundedCornerShape(4.dp),
                                     color = MaterialTheme.colorScheme.tertiaryContainer
                                 ) {
-                                    Text(
-                                        text = "🆕 New Tower",
+                                    NearbyIconLabel(
+                                        icon = Icons.Default.FiberNew,
+                                        text = "New Tower",
                                         style = MaterialTheme.typography.labelSmall,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(
+                                            horizontal = FlockTheme.spacing.sm,
+                                            vertical = FlockTheme.spacing.xs
+                                        )
                                     )
                                 }
                             }
@@ -262,10 +270,15 @@ internal fun CellularStatusContent(
                                     shape = RoundedCornerShape(4.dp),
                                     color = MaterialTheme.colorScheme.errorContainer
                                 ) {
-                                    Text(
-                                        text = "📍 Roaming",
+                                    NearbyIconLabel(
+                                        icon = Icons.Default.LocationOn,
+                                        text = "Roaming",
                                         style = MaterialTheme.typography.labelSmall,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(
+                                            horizontal = FlockTheme.spacing.sm,
+                                            vertical = FlockTheme.spacing.xs
+                                        )
                                     )
                                 }
                             }
@@ -355,12 +368,13 @@ internal fun CellularStatusContent(
         // Anomalies section
         if (cellularAnomalies.isNotEmpty()) {
             item {
-                Text(
-                    text = "⚠️ Detected Anomalies (${cellularAnomalies.size})",
+                NearbyIconLabel(
+                    icon = Icons.Default.Warning,
+                    text = "Detected Anomalies (${cellularAnomalies.size})",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 8.dp)
+                    modifier = Modifier.padding(top = FlockTheme.spacing.sm)
                 )
             }
             
@@ -394,8 +408,9 @@ internal fun CellularStatusContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "🗼 Cell Tower History (${seenCellTowers.size})",
+                    NearbyIconLabel(
+                        icon = Icons.Default.CellTower,
+                        text = "Cell Tower History (${seenCellTowers.size})",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -435,7 +450,7 @@ private fun CellInfoItem(
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = FlockFonts.Mono,
             fontWeight = FontWeight.Medium
         )
     }
@@ -460,9 +475,11 @@ private fun AnomalyCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = anomaly.type.emoji,
-                        style = MaterialTheme.typography.titleMedium
+                    Icon(
+                        imageVector = anomaly.type.icon(),
+                        contentDescription = null,
+                        tint = severityColor,
+                        modifier = Modifier.size(FlockTheme.sizes.iconSm)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -509,7 +526,7 @@ private fun AnomalyCard(
                 Text(
                     text = "${anomaly.signalStrength} dBm • ${anomaly.networkType}",
                     style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = FlockFonts.Mono,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -566,7 +583,7 @@ private fun SeenCellTowerCard(
                         Text(
                             text = "Cell ${tower.cellId}",
                             style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = FlockFonts.Mono,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -576,7 +593,7 @@ private fun SeenCellTowerCard(
                     Text(
                         text = "${tower.lastSignal} dBm",
                         style = MaterialTheme.typography.labelMedium,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = FlockFonts.Mono,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -600,25 +617,25 @@ private fun SeenCellTowerCard(
                         tower.mcc?.let {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("MCC", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                                Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FlockFonts.Mono)
                             }
                         }
                         tower.mnc?.let {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("MNC", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                                Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FlockFonts.Mono)
                             }
                         }
                         tower.lac?.let {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("LAC", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(it.toString(), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                                Text(it.toString(), style = MaterialTheme.typography.bodySmall, fontFamily = FlockFonts.Mono)
                             }
                         }
                         tower.tac?.let {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("TAC", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(it.toString(), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                                Text(it.toString(), style = MaterialTheme.typography.bodySmall, fontFamily = FlockFonts.Mono)
                             }
                         }
                     }
@@ -643,15 +660,43 @@ private fun SeenCellTowerCard(
                     
                     if (tower.latitude != null && tower.longitude != null) {
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "📍 ${String.format("%.6f", tower.latitude)}, ${String.format("%.6f", tower.longitude)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
+                        NearbyIconLabel(
+                            icon = Icons.Default.LocationOn,
+                            text = "${String.format("%.6f", tower.latitude)}, ${String.format("%.6f", tower.longitude)}",
+                            style = FlockTheme.typography.dataSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * A leading Material icon next to a label (replaces the emoji prefixes the Nearby cell content used).
+ * The icon is decorative: the text carries the meaning.
+ */
+@Composable
+private fun NearbyIconLabel(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+    style: androidx.compose.ui.text.TextStyle,
+    modifier: Modifier = Modifier,
+    color: Color = androidx.compose.ui.graphics.Color.Unspecified,
+    fontWeight: FontWeight? = null
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (color == Color.Unspecified) LocalContentColor.current else color,
+            modifier = Modifier.size(FlockTheme.sizes.iconXs)
+        )
+        Text(text = text, style = style, color = color, fontWeight = fontWeight)
     }
 }

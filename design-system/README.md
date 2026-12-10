@@ -93,6 +93,8 @@ spacing and radii from `tokens.json` itself). Elevation is published as CSS shad
 | `color.<mode>.network.gen5` | `...networkGen5` | `FlockTheme.colors.network5G` | `--fy-network-gen5` |
 | `typography.titleSmall` | `DesignTokens.Type.titleSmallSize` ... | `MaterialTheme.typography.titleSmall` | `.t-title-small` |
 | `typography.dataSmall` | `DesignTokens.Type.dataSmallSize` ... | `FlockTheme.typography.dataSmall` | `.t-data-small` |
+| `fonts.default` (IBM Plex Sans) | - | `FlockFonts.Sans` (`ui/theme/Fonts.kt`) | `--fy-font-default` |
+| `fonts.mono` (IBM Plex Mono) | - | `FlockFonts.Mono` (`ui/theme/Fonts.kt`) | `--fy-font-mono` |
 | `spacing.lg` | `DesignTokens.Spacing.lg` | `FlockTheme.spacing.lg` | `--fy-space-lg` |
 | `radius.md` | `DesignTokens.Radius.md` | `FlockTheme.shapes.md`, `MaterialTheme.shapes.medium` | `--fy-radius-md` |
 | `elevation.level1` | `DesignTokens.Elevation.level1` | `FlockTheme.elevation.level1` | `--fy-elevation-level1` |
@@ -107,6 +109,10 @@ Kotlin files:
   `FlockSizes`, `FlockMotion`, `FlockOpacity`, `FlockTypography`) and the `FlockTheme` accessor object.
 - `ui/theme/Theme.kt` - `FlockYouTheme` provides `MaterialTheme` and the `FlockTheme` locals.
 - `ui/theme/Type.kt` - `Typography`, built from the type tokens.
+- `ui/theme/Fonts.kt` - `FlockFonts.Sans` (IBM Plex Sans, every Material 3 style) and `FlockFonts.Mono`
+  (IBM Plex Mono, `dataMedium` / `dataSmall`), loaded from the bundled `res/font` TTFs (SIL OFL 1.1). The CSS
+  stacks `--fy-font-default` / `--fy-font-mono` name the same families first; the family names live in
+  `fonts` in `tokens.json`. No font is downloaded at runtime.
 - `ui/components/ThemeExtensions.kt` - `ThreatLevel.toColor()/toTextColor()/toContainerColor()/toOnContainerColor()/toIcon()`,
   `DetectionProtocol.toColor()/toIcon()`, `SignalStrength.toColor()`, `DeviceType.toIcon()`.
 
@@ -144,6 +150,14 @@ its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 te
 | `ToggleFilterChip(label, selected, onToggle)`, `DropdownFilterChip(label, selectedSummary, options, ...)` | `FilterChipMenu.kt` | `component-filter-chips.html` |
 | `CountSegmentedRow(segments, selectedKey, onSelect)`, `CountSegment(key, label, count, icon)` | `CountSegmentedRow.kt` | `component-segmented-row.html` |
 | `LocalAppSnackbarHostState`, `rememberAppSnackbarHostState()` | `AppSnackbar.kt` | - |
+| `SensorScreen(title, onNavigateBack, status, enabled, hue, tabs, ...) { sensorSection(...) }`, `SensorTab`, `SensorHeaderStatus` | `sensor/SensorScreen.kt` | `pattern-sensor.html` |
+| `SensorHeroCard(badge, badgeTone, headline, supporting, fields)`, `SensorAlertBanner(level, title, body, actionLabel)` | `sensor/SensorHeroCard.kt` | `pattern-sensor.html` |
+| `SensorHistoryStrip(buckets, legend, summary, colorFor, onSeeAll)`, `SensorHourBucket` | `sensor/SensorHistoryStrip.kt` (buckets from `ui/screens/SensorHistory.kt`) | `pattern-sensor.html` |
+| `SensorAnomalyCard(icon, title, severity, ..., technicalDetails, rawObject)` | `sensor/SensorAnomalyCard.kt` | `component-sensor-anomaly-card.html` |
+| `SensorExplainerCard`, `SensorLinkRow`, `SensorEmptyState`, `SensorStatGrid` / `SensorStat` | `sensor/SensorExplainer.kt` | `pattern-sensor.html` |
+| `SensorDiagnosticsSection` (advanced only: detector health, thread metrics) | `sensor/SensorDiagnosticsSection.kt` | `pattern-sensor.html` |
+| `ObservationMap(points, selectedId)`, `MapPoint` (user positions only, private tile gate) | `sensor/ObservationMap.kt` | `pattern-cell-timeline.html` |
+| Event / anomaly type -> Material icon (`CellularEventType.icon()`, `WifiAnomalyType.icon()`, ...) | `sensor/SensorIcons.kt` | `iconography.html` |
 
 - `FlockBottomBar`: M3 `NavigationBar` on `surface`; selected item `primaryContainer` indicator with `onPrimaryContainer`
   icon, label always shown. Tabs whose OEM flag is off are removed, never disabled. Only Detections carries a badge (count of
@@ -166,6 +180,9 @@ its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 te
 | Detections | `DetectionsScreen.kt`, `DetectionsFilterBar.kt`, `DetectionsList.kt` | `component-swipeable-detection-row.html`, `component-filter-chips.html` | `Detections.dc.html` |
 | Detection detail (full screen) | `DetectionDetailRoute.kt`, `DetectionDetailScreen.kt` + section files | `pattern-detection-detail.html` | `Detail.dc.html` |
 | Nearby | `NearbyDevicesScreen.kt`, `NearbyDeviceRow.kt` | `pattern-nearby.html` | `Nearby.dc.html` |
+| Sensor screens (Cellular, Wi-Fi, Bluetooth LE, Satellite + GNSS, Ultrasonic, RF + Flipper) | `ui/components/sensor/SensorScreen.kt` + each sensor's `*Sensor*.kt` / `*DetectionScreen.kt` files | `pattern-sensor.html`, `component-sensor-anomaly-card.html` | `Sensor.dc.html`, `Wifi.dc.html`, `Bluetooth.dc.html`, `Satellite.dc.html`, `Ultrasonic.dc.html`, `Rf.dc.html` |
+| Cell info | `CellInfoScreen.kt`, `CellInfoSections.kt`, `CellInfoFormat.kt` | `pattern-sensor.html` (same scaffold) | `Sensor.dc.html` |
+| Cell tower timeline, Tower detail | `ui/screens/cellhistory/` | `pattern-cell-timeline.html` | `CellTimeline.dc.html` |
 
 `pattern-detail-sheet.html` and `pattern-history-list.html` describe the retired bottom sheet and History tab and are kept
 only for reference (marked superseded).
@@ -173,6 +190,29 @@ only for reference (marked superseded).
 **The detail opens on the first tap**, in simple and advanced mode, from every list (Detections, Home "Needs attention",
 related detections, map sheet) and from notifications. No row expands in place first, and swipes are shortcuts, never the
 only path to an action (Safe / Threat are also on the detail's bottom bar).
+
+### Sensor screens
+
+Every sensor screen is one `SensorScreen` (`ui/components/sensor/SensorScreen.kt`). Rules:
+
+- **One scaffold.** A sensor screen never builds its own `Scaffold`, top bar or tab row. The header is `FlockTopBar` with
+  back, title, protocol hue, a `SensorHeaderStatus` chip (word + tone; `SubsystemStatus.Paused` keeps its reason) and the
+  On/Off switch when the sensor can be toggled. Screens with several views pass `SensorTab`s; each tab keeps its own scroll.
+- **One lazy list.** Content is a `LazyListScope` built with `sensorSection(key, contentType)` / `sensorSectionHeader`, so
+  every item has a stable key and a content type. Lists are sorted and de-duplicated off the main thread, never in composition.
+- **Order.** Alert banner (`SensorAlertBanner`), "Connected now" (`SensorHeroCard`), "Last 24 hours" (`SensorHistoryStrip`),
+  links (`SensorLinkRow`), lists and anomalies (`SensorAnomalyCard`), explainer (`SensorExplainerCard`), Technical details,
+  Sensor diagnostics.
+- **Technical details expanded in advanced mode.** Each screen's and each card's Technical details use
+  `TechnicalDetailsSection` (collapsed or absent in simple mode, expanded by default in advanced mode) and end with a
+  `RawFieldsSection` of the source object, so a field without a bespoke row is still shown. `SensorDiagnosticsSection`
+  is advanced only and collects the 1 Hz health flow only while composed.
+- **Icons, not emojis.** Event and anomaly types map to Material icons in `SensorIcons.kt`; no emoji in any sensor UI.
+- **Data in IBM Plex Mono.** Identifiers and measurements (cell id, MCC-MNC, ARFCN, PCI, MAC, BSSID, dBm, Hz, C/N0) use
+  `FlockTheme.typography.dataMedium` / `dataSmall` (IBM Plex Mono); everything else is IBM Plex Sans.
+- **Maps** are `ObservationMap`: the user's own positions at observation time, never an online tower lookup; absent
+  without `MAP_ENABLED`.
+- **OEM flags** drop whole screens or tabs (Ultrasonic, the RF screen's Flipper tab), never leave an empty section.
 
 ### Advanced mode
 
@@ -200,8 +240,11 @@ only by the debug screenshot automation (`pending_route`), `OemFeatureFlags.isRo
 flags remove whole destinations.
 
 - Tab graph `Route.Main`: `Home` (start), `Detections`, `Nearby`, `Map`, inside the tab scaffold with `FlockBottomBar`.
-- Pushed full screen (no bottom bar): `Route.DetectionDetail(id)`, `Route.Cellular`, `Route.Flipper` and every settings or
-  sensor screen. Notification deep links pass the detection id to `DetectionDetail`; details stack.
+- Pushed full screen (no bottom bar): `Route.DetectionDetail(id)` and every settings or sensor screen. Notification deep
+  links pass the detection id to `DetectionDetail`; details stack.
+- Sensor screens (all `SensorScreen`): `Route.Cellular`, `Route.WifiSecurity`, `Route.Bluetooth`, `Route.SatelliteDetection`
+  (`Route.Gnss` opens it on the GNSS tab), `Route.UltrasonicDetection`, `Route.RfDetection`; `Route.Flipper` opens the RF
+  screen on its Flipper tab. Cellular pushes `Route.CellInfo`, `Route.CellTimeline` and `Route.CellTower(cellId)`.
 - `MainViewModel` is scoped to the `Route.Main` entry and shared; never build one per destination or per list item.
 
 Dark and light:

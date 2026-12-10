@@ -16,12 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,6 +49,7 @@ fun MapScreen(
     val summary by viewModel.locationSummary.collectAsStateWithLifecycle()
     val remoteIdDetections by viewModel.remoteIdDetections.collectAsStateWithLifecycle()
     val activeFilterCount by viewModel.activeFilterCount.collectAsStateWithLifecycle()
+    val timeRange by viewModel.timeRange.collectAsStateWithLifecycle()
     var mapView by remember { mutableStateOf<MapView?>(null) }
     // The one bottom sheet: opening a content replaces the current one (never stacked)
     var sheet by remember { mutableStateOf<MapSheetContent?>(null) }
@@ -132,12 +128,22 @@ fun MapScreen(
                     viewModel.findDetection(point.id)?.let { sheet = MapSheetContent.Detection(it) }
                 },
                 onClusterClick = { cluster ->
-                    // Zoom in to show individual markers
-                    zoomToFitPoints(
-                        map,
-                        cluster.members.map { GeoPoint(it.latitude, it.longitude) },
-                        minZoom = 16.0
-                    )
+                    // The group sheet lists its detections; its "Zoom in" splits the markers (old tap behaviour)
+                    val members = viewModel.findDetections(cluster.members.map { it.id })
+                    if (members.isEmpty()) {
+                        zoomToCluster(map, cluster.members)
+                    } else {
+                        sheet = MapSheetContent.Cluster(
+                            clusterId = cluster.id,
+                            latitude = cluster.latitude,
+                            longitude = cluster.longitude,
+                            detections = members,
+                            timeSpan = mapTimeSpanLabel(
+                                members.minOf { it.timestamp },
+                                members.maxOf { it.lastSeenTimestamp }
+                            )
+                        )
+                    }
                 }
             )
         }
@@ -190,209 +196,163 @@ fun MapScreen(
     )
     LiveDroneMapSection(mapView = mapView, state = liveDrones) // drone-map wiring
 
-    Scaffold(
-        topBar = {
-            FlockTopBar(
-                title = "Map",
-                onBack = onNavigateBack,
-                actions = {
-                    // Filter button
-                    FilterButton(
-                        filterCount = activeFilterCount,
-                        onClick = { sheet = MapSheetContent.Filters }
-                    )
-
-                    // Known cameras layer on/off (only once a dataset is imported)
-                    KnownCameraLayerToggle(knownCameraLayer)
-                    LiveDroneMapToggle(liveDrones) // drone-map wiring
-                    // Route sweep report and exports for a trip / time window
-                    IconButton(onClick = onNavigateToRouteSweep) {
-                        Icon(Icons.Default.Route, contentDescription = "Route sweep report")
-                    }
-
-                    // Reset View / Zoom to fit all markers - always works
-                    IconButton(onClick = {
-                        mapView?.let { map ->
-                            val points = viewModel.detectionsWithLocation.value
-                                .filter { it.latitude != null && it.longitude != null }
-                                .map { GeoPoint(it.latitude!!, it.longitude!!) } +
-                                // drone-map wiring: drones in the air are part of "everything"
-                                (if (liveDrones.layerVisible) liveDroneMapPoints(liveDrones.drones) else emptyList())
-
-                            if (points.isNotEmpty()) {
-                                zoomToFitPoints(map, points)
-                            } else {
-                                // Reset to default view of USA
-                                map.controller.animateTo(
-                                    GeoPoint(39.8283, -98.5795),
-                                    MAP_INITIAL_ZOOM,
-                                    500L
-                                )
-                            }
-                        }
-                    }) {
-                        Icon(Icons.Default.ZoomOutMap, contentDescription = "Reset View")
-                    }
-
-                    // Center on user location (if available from detections)
-                    IconButton(onClick = {
-                        mapView?.let { map ->
-                            val lat = summary.latestLatitude
-                            val lon = summary.latestLongitude
-                            if (lat != null && lon != null) {
-                                map.controller.animateTo(GeoPoint(lat, lon), 16.0, 500L)
-                            }
-                        }
-                    }) {
-                        Icon(Icons.Default.MyLocation, contentDescription = "My Location")
-                    }
-                }
-            )
+    // Fit everything: detections with a position and, while shown, the live drones
+    val fitAll: () -> Unit = {
+        mapView?.let { map ->
+            val points = viewModel.detectionsWithLocation.value
+                .filter { it.latitude != null && it.longitude != null }
+                .map { GeoPoint(it.latitude!!, it.longitude!!) } +
+                // drone-map wiring: drones in the air are part of "everything"
+                (if (liveDrones.layerVisible) liveDroneMapPoints(liveDrones.drones) else emptyList())
+            if (points.isNotEmpty()) {
+                zoomToFitPoints(map, points)
+            } else {
+                // Reset to default view of USA
+                map.controller.animateTo(GeoPoint(39.8283, -98.5795), MAP_INITIAL_ZOOM, 500L)
+            }
         }
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-        ) {
-            val hasLocationData = summary.hasLocationData
-            val filteredEmpty = summary.filteredCount == 0
-            // Detections exist but the active filters match none of them. Keep the map on
-            // screen and say why it is empty.
-            val filtersHideEverything = filteredEmpty && summary.unfilteredCount > 0
+    }
 
-            // The known-camera layer needs the map even when there is no detection to show
-            val noLocationState = !hasLocationData && !filteredEmpty && !knownCamerasVisible &&
-                !liveDrones.layerVisible // drone-map wiring
-            val noDetectionsState = filteredEmpty && !filtersHideEverything && !knownCamerasVisible &&
-                !liveDrones.layerVisible // drone-map wiring
-            val showEmptyState = noLocationState || noDetectionsState
+    Box(modifier = Modifier.fillMaxSize()) {
+        val hasLocationData = summary.hasLocationData
+        val filteredEmpty = summary.filteredCount == 0
+        // Detections exist but the active filters match none of them. Keep the map on
+        // screen and say why it is empty.
+        val filtersHideEverything = filteredEmpty && summary.unfilteredCount > 0
 
-            // The map is composed the first time there is something to show and then stays in
-            // composition: an empty state is drawn over it instead of tearing it down.
-            // A plain latch, not Compose state: it is read right below in the same pass.
-            val mapLatch = remember { MapActivationLatch() }
-            if (!showEmptyState) mapLatch.activated = true
+        // The known-camera layer needs the map even when there is no detection to show
+        val noLocationState = !hasLocationData && !filteredEmpty && !knownCamerasVisible &&
+            !liveDrones.layerVisible // drone-map wiring
+        val noDetectionsState = filteredEmpty && !filtersHideEverything && !knownCamerasVisible &&
+            !liveDrones.layerVisible // drone-map wiring
+        val showEmptyState = noLocationState || noDetectionsState
 
-            if (mapLatch.activated) {
-                // OpenStreetMap View with HTTPS tile source. Tiles go through PrivateMapGate
-                // (one-time notice, Tor setting honoured, nothing loaded if Tor is unavailable).
-                PrivateMapGate(modifier = Modifier.fillMaxSize()) { client ->
-                    // A new tile client (Tor setting changed) needs a new MapView
-                    key(client) {
-                        DetectionMapView(
-                            client = client,
-                            onZoomChanged = viewModel::onZoomChanged,
-                            onMapView = { mapView = it }
-                        )
-                    }
-                }
+        // The map is composed the first time there is something to show and then stays in
+        // composition: an empty state is drawn over it instead of tearing it down.
+        // A plain latch, not Compose state: it is read right below in the same pass.
+        val mapLatch = remember { MapActivationLatch() }
+        if (!showEmptyState) mapLatch.activated = true
 
-                if (filtersHideEverything) {
-                    Card(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(FlockTheme.spacing.xxl)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(FlockTheme.spacing.lg),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = "No detections match the current filters",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            TextButton(onClick = { viewModel.clearFilters() }) {
-                                Text("Clear filters")
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (showEmptyState) {
-                // Opaque cover (the map was not visible in these states before) that also
-                // keeps touches from reaching the map underneath
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    awaitPointerEvent().changes.forEach { it.consume() }
-                                }
-                            }
-                        }
-                ) {
-                    MapEmptyState(
-                        hasDetections = noLocationState,
-                        onRequestPermissions = if (noLocationState) requestLocationPermissions else startScanning
+        if (mapLatch.activated) {
+            // OpenStreetMap View with HTTPS tile source. Tiles go through PrivateMapGate
+            // (one-time notice, Tor setting honoured, nothing loaded if Tor is unavailable).
+            PrivateMapGate(modifier = Modifier.fillMaxSize()) { client ->
+                // A new tile client (Tor setting changed) needs a new MapView
+                key(client) {
+                    DetectionMapView(
+                        client = client,
+                        onZoomChanged = viewModel::onZoomChanged,
+                        onMapView = { mapView = it }
                     )
                 }
             }
 
-            // GPS Status Indicator (top-start corner)
-            GpsStatusIndicator(
-                status = summary.gpsStatus,
-                accuracyMeters = summary.accuracyMeters,
+            if (filtersHideEverything) {
+                Card(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(FlockTheme.spacing.xxl)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(FlockTheme.spacing.lg),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "No detections match the current filters",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        TextButton(onClick = { viewModel.clearFilters() }) {
+                            Text("Clear filters")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showEmptyState) {
+            // Opaque cover (the map was not visible in these states before) that also
+            // keeps touches from reaching the map underneath
+            Box(
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(FlockTheme.spacing.lg)
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent().changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+            ) {
+                MapEmptyState(
+                    hasDetections = noLocationState,
+                    onRequestPermissions = if (noLocationState) requestLocationPermissions else startScanning
+                )
+            }
+        }
+
+        // Floating chrome (Map.dc.html): pill bar, then legend chip + GPS status, then the live drone list
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = FlockTheme.spacing.md, vertical = FlockTheme.spacing.md),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
+        ) {
+            MapFloatingTopBar(
+                timeRange = timeRange,
+                filterCount = activeFilterCount,
+                liveDrones = liveDrones, // drone-map wiring
+                knownCameraLayer = knownCameraLayer,
+                onBack = onNavigateBack,
+                onSelectTimeRange = viewModel::setTimeRange,
+                onCustomRange = { sheet = MapSheetContent.Filters },
+                onRouteSweep = onNavigateToRouteSweep,
+                onFilters = { sheet = MapSheetContent.Filters }
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
+                verticalAlignment = Alignment.Top
+            ) {
+                MapLegend(showKnownCameras = knownCamerasVisible)
+                GpsStatusIndicator(
+                    status = summary.gpsStatus,
+                    accuracyMeters = summary.accuracyMeters,
+                    modifier = Modifier.padding(top = FlockTheme.spacing.xs)
+                )
+            }
+            // Live drone list under the bar (drone-map wiring)
+            LiveDronePanel(liveDrones)
+        }
+
+        if (mapLatch.activated && !showEmptyState) {
+            MapControlsColumn(
+                onZoomIn = { mapView?.controller?.zoomIn() },
+                onZoomOut = { mapView?.controller?.zoomOut() },
+                onFitAll = fitAll,
+                onMyLocation = {
+                    mapView?.let { map ->
+                        val lat = summary.latestLatitude
+                        val lon = summary.latestLongitude
+                        if (lat != null && lon != null) {
+                            map.controller.animateTo(GeoPoint(lat, lon), 16.0, 500L)
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = FlockTheme.spacing.md)
             )
 
-            // Detection count (top-end corner)
-            Card(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(FlockTheme.spacing.lg)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.LocationOn,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "${summary.locationCount} locations",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-
-            // Live drone list under the corner cards (drone-map wiring)
-            LiveDronePanel(liveDrones, Modifier.align(Alignment.TopCenter))
-
-            // Legend chip (bottom-start corner); tapping it shows the legend card
-            if (hasLocationData || knownCamerasVisible) {
-                MapLegend(
-                    showKnownCameras = knownCamerasVisible,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(FlockTheme.spacing.lg)
-                )
-            }
-
-            // Attribution (bottom-end corner)
-            Card(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(FlockTheme.spacing.lg),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
-                )
-            ) {
-                Text(
-                    text = "(C) OpenStreetMap",
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
+            // The design's bottom sheet in its peek state; a tap on a marker or a row opens the full sheet
+            MapSummarySheet(
+                summary = summary,
+                timeRange = timeRange,
+                filterCount = activeFilterCount,
+                onOpenDetectionSheet = { sheet = MapSheetContent.Detection(it) },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
     }
 
@@ -400,9 +360,24 @@ fun MapScreen(
         content = sheet,
         viewModel = viewModel,
         onDismiss = { sheet = null },
-        onOpenDetection = onOpenDetection
+        onOpenDetection = onOpenDetection,
+        onOpenDetectionSheet = { sheet = MapSheetContent.Detection(it) },
+        onZoomToCluster = { cluster ->
+            mapView?.let { map ->
+                zoomToFitPoints(map, cluster.detections.mapNotNull { d ->
+                    val lat = d.latitude
+                    val lon = d.longitude
+                    if (lat != null && lon != null) GeoPoint(lat, lon) else null
+                }.ifEmpty { listOf(GeoPoint(cluster.latitude, cluster.longitude)) }, minZoom = 16.0)
+            }
+        }
     )
 }
+/** Zoom in on a group's markers until they split (the group-tap behaviour before the group sheet). */
+private fun zoomToCluster(map: MapView, members: List<MapPoint>) {
+    zoomToFitPoints(map, members.map { GeoPoint(it.latitude, it.longitude) }, minZoom = 16.0)
+}
+
 /** Set once the map has been shown; it then stays composed under any empty state. */
 private class MapActivationLatch {
     var activated: Boolean = false
@@ -425,8 +400,9 @@ private fun DetectionMapView(
             setMultiTouchControls(true)
             controller.setZoom(MAP_INITIAL_ZOOM)
             controller.setCenter(GeoPoint(39.8283, -98.5795))
+            // Zoom buttons are the floating map controls (the built-in ones sat under the summary sheet)
             zoomController.setVisibility(
-                org.osmdroid.views.CustomZoomButtonsController.Visibility.SHOW_AND_FADEOUT
+                org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER
             )
         }
     }
@@ -471,59 +447,4 @@ private fun DetectionMapView(
         modifier = Modifier.fillMaxSize(),
         factory = { map }
     )
-}
-
-/**
- * One "Legend" chip; tapping it toggles a small card with the five threat levels (severity glyph + word + accent
- * colour, never colour alone), most severe first, and the known-camera categories when that layer is shown.
- */
-@Composable
-private fun MapLegend(showKnownCameras: Boolean, modifier: Modifier = Modifier) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    val levels = remember { mapLegendLevels() }
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
-        if (expanded) {
-            Card {
-                Column(modifier = Modifier.padding(FlockTheme.spacing.md)) {
-                    Text(
-                        text = "Threat levels",
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.semantics { heading() }
-                    )
-                    Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
-                    levels.forEach { level ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(vertical = FlockTheme.spacing.xxs)
-                        ) {
-                            Icon(
-                                imageVector = level.toIcon(),
-                                contentDescription = null,
-                                tint = level.toColor(),
-                                modifier = Modifier.size(FlockTheme.sizes.iconSm)
-                            )
-                            Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
-                            Text(text = level.displayName, style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                    if (showKnownCameras) KnownCameraLegend()
-                }
-            }
-        }
-        AssistChip(
-            onClick = { expanded = !expanded },
-            label = { Text("Legend") },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Layers,
-                    contentDescription = null,
-                    modifier = Modifier.size(AssistChipDefaults.IconSize)
-                )
-            },
-            colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.semantics {
-                stateDescription = if (expanded) "Expanded" else "Collapsed"
-            }
-        )
-    }
 }

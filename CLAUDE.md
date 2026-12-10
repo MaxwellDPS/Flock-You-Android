@@ -42,7 +42,7 @@ make sideload                            # Build + install + launch debug APK
 | `Components.kt` | `ThemeExtensions.kt`, `StatusComponents.kt`, `DetectionCard.kt` (since replaced by `DetectionRow.kt`), `CommonComponents.kt`, `SwipeableDetectionCard.kt` (since replaced by `SwipeableDetectionRow.kt`) | Visual concern (theme helpers, status widgets, card types, generic composables) |
 | `PromptTemplates.kt` | `PromptTemplates.kt`, `EnrichedPromptTemplates.kt`, `DescriptionGenerator.kt`, `BatchPromptTemplates.kt` | Prompt audience (single detection, enriched heuristic, rule-based fallback, multi-detection batch) |
 | `DetectionPatterns.kt` | `DetectionPatterns.kt`, `SsidPatterns.kt`, `BleNamePatterns.kt`, `DeviceTypeInfoEntries.kt` | Pattern type (core + OUI + UUIDs, SSID regex list, BLE name regex list, device info entries) |
-| `MainScreen.kt` (pager, retired in Phase 2) | `ui/navigation/AppNavHost.kt` + `MainTabsScaffold.kt` + `FlockBottomBar.kt`, `HomeScreen.kt`, `DetectionsScreen.kt`, `NearbyDevicesScreen.kt`, `MapScreen.kt`, `SensorPushScreens.kt` (Cellular, Flipper), `FilterBottomSheet.kt`, `MainScreenDialogs.kt` | One destination per tab / pushed screen; the scaffold only hosts the bar and snackbar |
+| `MainScreen.kt` (pager, retired in Phase 2) | `ui/navigation/AppNavHost.kt` + `MainTabsScaffold.kt` + `FlockBottomBar.kt`, `HomeScreen.kt`, `DetectionsScreen.kt`, `NearbyDevicesScreen.kt`, `MapScreen.kt`, the sensor screens (`SensorScreen` template, Phase 3), `FilterBottomSheet.kt`, `MainScreenDialogs.kt` | One destination per tab / pushed screen; the scaffold only hosts the bar and snackbar |
 | `DetectionDetailSheet.kt` (retired in Phase 2) | `DetectionDetailRoute.kt`, `DetectionDetailScreen.kt`, `DetectionDetailHeader.kt`, `DetectionDetailBottomBar.kt`, `DetectionFlagReasons.kt`, `DetectionEvidence.kt`, `DetectionHeuristicsSection.kt`, `DetectionLocationSection.kt`, `DetectionDeviceInfoSections.kt`, `DetectionAnalysisSection.kt`, `DetectionRawTechnicalSection.kt`, `DetectionShareExport.kt` | Full-screen detail: route (state, dialogs, intents) vs stateless screen vs one file per section |
 | `MainViewModel.kt` | `MainViewModel.kt`, `MainViewModelFilters.kt`, `MainViewModelSettings.kt`, `MainViewModelFlipper.kt`, `MainViewModelDebug.kt` | Domain (core VM, filter/sort logic, settings mutations, Flipper connection, AI/debug actions) |
 | `ScanningService.kt` | `ScanningService.kt`, `ScanningServiceBroadcaster.kt`, `SubsystemManager.kt`, `DetectionProcessor.kt` + `ScanningServiceState.kt`, `ScanningServiceModels.kt` | Lifecycle vs IPC broadcast vs subsystem start/stop vs detection handling vs shared state vs data classes |
@@ -61,6 +61,7 @@ make sideload                            # Build + install + launch debug APK
 | `CellularDetectionHandler.kt` | + `CellularDetectionContext.kt`, `CellularDetectionHandlerDescriptions.kt` | Context types, mapping and wording |
 | `DetectionPatterns.kt` (second split) | + `DetectionPatternsIdentityTables.kt`, `...RfProfiles.kt`, `...EquipmentProfiles.kt` | Data tables; the object delegates to them |
 | `DeviceTypeProfile.kt` | + `InfrastructureAndConsumerProfiles.kt`, `NetworkAndCommercialProfiles.kt` | Profile groups |
+| Sensor screens (Phase 3) | `ui/components/sensor/*` (scaffold + shared sensor cards), per sensor `*SensorScreen.kt` / `*DetectionScreen.kt` + `*SensorSections.kt` + `*SensorTechnical.kt`, `ui/screens/cellhistory/*` | Shared template vs per-sensor simple cards vs advanced Technical details |
 | UI screens | `SatelliteDetection*.kt`, `MainScreenFlipper*.kt`, `AllDetections*.kt`, `NearbyDevices*.kt` + `Nearby*.kt`, `Home*.kt`, `Detections*.kt`, `Detection*Section.kt`, `DetectionSettings*.kt`, `AiSettings*Cards.kt`, `ServiceHealthDashboard.kt`, `ServiceHealthDiagnostics.kt`, `SettingsScreenSections.kt`, `SettingsComponents.kt` | One file per tab / card group |
 
 Line counts in the File Map below predate these splits; no source file is over 1,500 lines. `@Synchronized` members, lifecycle overrides, callbacks named in `proguard-rules.pro` and members mocked in tests stay in the class.
@@ -86,17 +87,21 @@ The service is split across 6 files: `ScanningService.kt` (lifecycle, scan loop)
 
 Small service-process flags the Home screen shows (microphone foreground type refused, database available, high-activity BLE devices, Shannon diag status) travel as one `MSG_SERVICE_FLAGS` message (`service/ServiceFlags.kt`, `ServiceFlagsCodec`; decoding never throws, garbage gives defaults). `SeenDevice` lists carry the raw advertisement / scan fields that advanced Nearby shows (`txPowerLevel`, `isConnectable`, `addressType`, `frequencyMhz`, `capabilities`, `channelWidth`).
 
+Sensor-screen streams (Phase 3, advanced-data manifest 15e-15i) ride in the existing per-sensor messages, bounded by `IpcPayloadLimits` and newest first: `KEY_CELL_INFO_REPORT_JSON` (per-SIM `CellInfoReport`, JSON `null` when cleared) in `MSG_CELLULAR_DATA`, `KEY_ROGUE_WIFI_EVENTS_JSON` in `MSG_ROGUE_WIFI_DATA`, `KEY_RF_EVENTS_JSON` in `MSG_RF_DATA`, `KEY_ULTRASONIC_EVENTS_JSON` in `MSG_ULTRASONIC_DATA`, `KEY_GNSS_MONITOR_STATUS` in `MSG_STATE_UPDATE` / `MSG_SUBSYSTEM_STATUS`; plus `MSG_SHANNON_DATA` (139: Shannon SDM anomalies + decoder statistics). `ScanningService.clearCellularSnapshots()` (`ServiceDataPurge.kt`) empties the cell info report and Shannon data on every purge path and on an ephemeral-mode toggle, and broadcasts the cleared state.
+
 ### Navigation
 
-Type-safe navigation-compose 2.8. Destinations are the sealed `Route` in `ui/navigation/Route.kt` (`@Serializable` objects, plus `Route.TrackerLocate(mac, name, type)` and `Route.DetectionDetail(id)`); the graph is `AppNavHost()` in `ui/navigation/AppNavHost.kt`, transitions in `NavTransitions.kt`. Navigate with `navController.navigate(Route.Settings)`. Each route keeps its old string as `legacyName` (`main`, `settings`, `detection_settings`, `tracker_locate`, `detection_detail?id=`, ...), used only by the debug screenshot automation (`pending_route`), `OemFeatureFlags.isRouteEnabled` and logs. OEM feature flags remove whole destinations (`Route.isEnabled()`; `known_cameras` and the Map tab only with `MAP_ENABLED`, `flipper` only with `FLIPPER_ZERO_ENABLED`).
+Type-safe navigation-compose 2.8. Destinations are the sealed `Route` in `ui/navigation/Route.kt` (`@Serializable` objects, plus `Route.TrackerLocate(mac, name, type)`, `Route.DetectionDetail(id)` and `Route.CellTower(cellId)`); the graph is `AppNavHost()` in `ui/navigation/AppNavHost.kt`, transitions in `NavTransitions.kt`. Navigate with `navController.navigate(Route.Settings)`. Each route keeps its old string as `legacyName` (`main`, `settings`, `detection_settings`, `tracker_locate`, `detection_detail?id=`, `cell_tower?id=`, ...), used only by the debug screenshot automation (`pending_route`), `OemFeatureFlags.isRouteEnabled` and logs. OEM feature flags remove whole destinations (`Route.isEnabled()`; `known_cameras` and the Map tab only with `MAP_ENABLED`, `flipper` only with `FLIPPER_ZERO_ENABLED`).
 
 | Graph part | Routes | Notes |
 |---|---|---|
 | Tab graph `Route.Main` (legacy `main`) | `Home` (start), `Detections`, `Nearby`, `Map` | Nested graph, drawn inside `MainTabsScaffold` with `FlockBottomBar` (`MainTab` enum, `enabledMainTabs()`); `Route.isTabDestination` is true for the four tabs only. Tab switches save and restore each tab's state (`popUpTo<Route.Home> { saveState = true }`); Detections carries the "needs review" badge (`MainViewModel.detectionsBadgeCount`) |
-| Pushed | `DetectionDetail(id)`, `Cellular`, `Flipper`, every settings / sensor screen | Full screen above the tabs, no bottom bar. `Cellular` / `Flipper` (`SensorPushScreens.kt`) are interim until the Phase 3 sensor template |
+| Pushed | `DetectionDetail(id)`, every settings / sensor screen | Full screen above the tabs, no bottom bar |
+| Sensor screens (`SensorScreen` template) | `Cellular`, `WifiSecurity`, `Bluetooth`, `SatelliteDetection` + `Gnss` (same screen, opened on its GNSS tab), `UltrasonicDetection` (`ULTRASONIC_DETECTION_ENABLED`), `RfDetection`; `Flipper` (`FLIPPER_ZERO_ENABLED`) opens the RF screen on its Flipper tab | Pushed from the Home sensor tiles. All share `MainViewModel` and collect only their slice |
+| Cell history | `CellInfo` (serving + neighbour cells per SIM, Shannon modem diag), `CellTimeline` (search, filter chips, map synced with a paged day-grouped list), `CellTower(cellId)` (tower detail; `cellId` must pass `Route.isValidCellId`, max 64 chars) | Pushed from the Cellular screen; `CellTimeline` / `CellTower` have their own Hilt ViewModels (`CellHistoryViewModel`, `CellTowerDetailViewModel`), not `MainViewModel` |
 | Deep links | `DeepLink.Detection(id)` -> pop to `Route.Home`, push `Route.DetectionDetail(id)`; `DeepLink.Correlation(id)` -> Detections in Incidents view | Handled in `AppNavHost` once the tab graph's `MainViewModel` exists. `id` must pass `DeepLink.isValidId`; the detail resolves Room or the ephemeral store (`findDetectionForDeepLink`) and shows "no longer available" when gone. Details stack (a related detection opens above); a second tap on the showing detail is ignored |
 
-`MainViewModel` is scoped to the `Route.Main` back-stack entry (`hiltViewModel(navController.getBackStackEntry<Route.Main>())`): the four tabs and the pushed detail / Cellular / Flipper screens share that one instance. Never `hiltViewModel<MainViewModel>()` in a destination's own entry (it would start a second set of IPC collectors). The detail opens on the **first tap** in every mode; swipes on list rows are shortcuts, never the only path. One app-wide snackbar host (`LocalAppSnackbarHostState`, `ui/components/AppSnackbar.kt`) is provided by the scaffold and survives tab switches.
+`MainViewModel` is scoped to the `Route.Main` back-stack entry (`hiltViewModel(navController.getBackStackEntry<Route.Main>())`): the four tabs and the pushed detail and sensor screens share that one instance. Never `hiltViewModel<MainViewModel>()` in a destination's own entry (it would start a second set of IPC collectors). The detail opens on the **first tap** in every mode; swipes on list rows are shortcuts, never the only path. One app-wide snackbar host (`LocalAppSnackbarHostState`, `ui/components/AppSnackbar.kt`) is provided by the scaffold and survives tab switches.
 
 ### Key Dependencies
 
@@ -107,6 +112,7 @@ Type-safe navigation-compose 2.8. Destinations are the sealed `Route` in `ui/nav
 - MediaPipe 0.10.22 + LiteRT 1.0.1 for on-device LLM
 - OSMDroid 6.1.18 for maps (no API key needed)
 - USB Serial 3.7.0 for Flipper Zero integration
+- Fonts: bundled IBM Plex Sans (all UI text) and IBM Plex Mono (data styles: identifiers, measurements) as static TTFs in `res/font` (weights 400/500/600/700), SIL OFL 1.1 (`assets/licenses/IBM-Plex-OFL.txt`, `IBM-Plex-NOTICE.txt`, shown in Settings, "Open source licenses" dialog, `OpenSourceLicensesDialog.kt`). Exposed as `FlockFonts.Sans` / `FlockFonts.Mono` in `ui/theme/Fonts.kt` and used by `Type.kt`. No downloadable fonts, no runtime font requests
 
 ## File Map (files >300 lines)
 
@@ -147,7 +153,8 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `data/model/BleNamePatterns.kt` | ~700 | BLE name regex patterns: body cameras, vehicle systems, trackers, Flipper, Hak5, SDR, RFID tools |
 | `data/model/DeviceTypeInfoEntries.kt` | 1,240 | Per-device-type descriptions, capabilities, privacy concerns, recommendations, source URLs |
 | `data/DetectionSettings.kt` | 935 | User-facing detection settings: per-protocol pattern enums, threshold configs, DataStore persistence |
-| `data/repository/Database.kt` | 798 | Room database with SQLCipher encryption, DAOs, migrations |
+| `data/repository/Database.kt` | 798 | Room database with SQLCipher encryption, DAOs, migrations (schema version 12: `MIGRATION_11_12` adds `cell_tower_sightings` and the cell event / seen-tower metadata columns) |
+| `data/repository/CellHistoryRepository.kt` | - | Cell history for the timeline and tower detail: paged, filtered cell events and per-cell sightings (`cell_tower_sightings`), live ephemeral events in private mode |
 
 ### AI & Analysis
 
@@ -180,6 +187,9 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `service/ScanningServiceModels.kt` | ~150 | Data classes: ScanConfig, SeenDevice, ScanStatus (extracted for testability). `SeenDevice` carries nullable raw fields for advanced Nearby: `txPowerLevel`, `isConnectable`, `addressType` (`bleAddressTypeOf`), `frequencyMhz`, `capabilities`, `channelWidth` (missing in old JSON = null) |
 | `service/ServiceFlags.kt` | ~100 | `ServiceFlags` (mic foreground refused, database available, high-activity devices, `shannonDiagStatus`) + `ServiceFlagsCodec`; sent service -> UI as `ScanningServiceIpc.MSG_SERVICE_FLAGS` (138), read by Home via `ScanningServiceConnection.serviceFlags` |
 | `service/CellularMonitor.kt` | 2,794 | Cell tower monitoring: IMSI catcher scoring, encryption tracking, anomaly analysis |
+| `service/CellularMonitorCellInfo.kt` | ~330 | `ServingRadio` (PCI/PSC, ARFCN + kind, bands, bandwidth, RSRP/RSRQ/SINR, TA, SIM slot), event context (`withServingCellContext`), generation / LAC-TAC transition events, per-cell sighting history (`CellSighting`, `recordSightingIfDue`, `MAX_SIGHTINGS_PER_CELL` 500; nothing written in ephemeral mode) |
+| `service/CellSightingPolicy.kt` | ~65 | When a sighting is recorded: new cell, same cell after 15 min, or moved 200 m; pure, unit tested |
+| `service/IpcPayloadLimits.kt` | ~60 | Caps of the IPC JSON lists (item count, payload size) used by the broadcaster |
 | `service/UltrasonicDetector.kt` | 2,533 | Audio capture and ultrasonic beacon detection (spectrum maths in `UltrasonicSpectrum.kt`) |
 | `service/UltrasonicSpectrum.kt` | ~140 | Hann-windowed spectrum of the ultrasonic band: dBFS peaks per 100 Hz bucket, median noise floor |
 | `service/ServiceSettingsCollectors.kt` | ~190 | Settings collectors of the scanning service; applies detection settings and threshold sliders to detectors |
@@ -202,7 +212,7 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 |------|------:|-------------|
 | `ui/screens/HomeScreen.kt` | ~270 | Home tab: hero, "Needs attention", sensor grid, "More" group, technical details; collects only `homeState` |
 | `ui/screens/HomeStatusHero.kt` | ~440 | Status hero: headline, severity chips, last pass, system items (scan error, mic, DB, battery, Shannon, high activity), scan control |
-| `ui/screens/HomeSensorGrid.kt` | ~490 | `homeSensorTiles()` (design order, OEM flags drop tiles, Paused kept) + grid; Bluetooth LE tile opens Nearby (interim) |
+| `ui/screens/HomeSensorGrid.kt` | ~490 | `homeSensorTiles()` (design order, OEM flags drop tiles, Paused kept) + grid; each tile pushes its sensor route |
 | `ui/screens/HomeTechnicalDetails.kt` | ~160 | Advanced Home: scan status, every subsystem status + raw fields, recent errors, battery, `ServiceFlags`, raw `HomeUiState` fallback |
 | `ui/screens/HomeFeatureState.kt` + `HomeFeatureFlows.kt` | ~130 + ~210 | `HomeUiState` and its off-main-thread builder (`homeUiStateFlow`, `detectionsBadgeCountFlow`) |
 | `ui/screens/DetectionsScreen.kt` | ~450 | Detections tab: top bar search, sort/group and overflow menus, swipe marks with undo snackbar, empty states |
@@ -221,15 +231,13 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `ui/screens/DetectionRawTechnicalSection.kt` | ~140 | Every raw `Detection` column (nulls shown) + raw hex dump |
 | `ui/screens/DetectionShareExport.kt` | ~125 | Share text and JSON export of a detection |
 | `ui/screens/NearbyRows.kt` + `NearbyDeviceRow.kt` | ~300 + ~320 | Nearby row models (unique stable keys, tags, random-address shortening, hold-list snapshot) and the row (advanced raw fields) |
-| `ui/screens/NearbyLegacySensorContent.kt` | ~570 | GNSS and Satellite content shown as advanced-only Nearby segments until Phase 3 |
 | `ui/screens/MapSheets.kt` | ~600 | Map bottom sheets: detection (advanced: every field), known camera, filters |
-| `ui/screens/SensorPushScreens.kt` | ~145 | `CellularSensorScreen`, `FlipperSensorScreen`: pushed wrappers over the old tab routes |
-| `ui/screens/MainScreenFlipperTab.kt` | 2,668 | Flipper Zero content: RF scan display, sub-GHz analysis, signal visualization |
+| `ui/screens/MainScreenFlipperTab.kt` | ~105 | Flipper section empty state (disconnected) and the Flock Bridge FAP install card; connection / status / scan controls in `MainScreenFlipperConnection.kt` (~625), `MainScreenFlipperStatus.kt` (~190), `MainScreenFlipperScanControls.kt` (~255) |
 | `ui/screens/FilterBottomSheet.kt` | ~500 | "All filters" sheet from the Detections overflow: threat level, device type, protocol, time range, signal strength, FP threshold |
 | `ui/screens/MainScreenDialogs.kt` | ~400 | Dialogs: clear history confirmation, satellite banner, test mode indicator |
 | `ui/screens/AllDetectionsScreen.kt` | 2,484 | All detections list with advanced filtering and sorting |
-| `ui/screens/NearbyDevicesScreen.kt` | ~425 | Nearby tab: live count line, "Hold list", `CountSegmentedRow` (Bluetooth / Wi-Fi / Cell; advanced adds GNSS / Audio / Sat), first-seen order |
-| `ui/screens/SatelliteDetectionScreen.kt` | 3,139 | Satellite detection detail view with orbital visualization |
+| `ui/screens/NearbyDevicesScreen.kt` | ~460 | Nearby tab: live count line, "Hold list", `CountSegmentedRow` Bluetooth / Wi-Fi / Cell (GNSS / Audio / Sat moved to the sensor screens; an old saved segment key falls back to Bluetooth), first-seen order |
+| `ui/screens/SatelliteDetectionScreen.kt` | ~180 | Satellite + GNSS sensor screen (`Route.SatelliteDetection`, `Route.Gnss` opens the GNSS tab): tabs Connection, GNSS, Anomalies, Coverage & rules; cards in `SatelliteDetection*.kt` |
 | `ui/screens/DetectionSettingsScreen.kt` | 2,070 | Detection settings: 7-category tabs, pattern toggles, threshold sliders |
 | `ui/screens/AiSettingsScreen.kt` | 1,898 | AI settings: engine selection, model download, analysis configuration |
 | `ui/screens/SettingsScreen.kt` | 1,872 | Main settings screen: app preferences, privilege info, about |
@@ -237,18 +245,33 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `ui/screens/MapScreen.kt` | ~515 | Map tab: clustered detection markers, marker titles follow advanced mode, sheets in `MapSheets.kt` |
 | `ui/screens/FlipperSettingsScreen.kt` | 1,141 | Flipper Zero settings: connection, FAP management, RF bands |
 | `ui/screens/NukeSettingsScreen.kt` | 1,079 | Nuke settings: duress PIN, dead man's switch, geofence, SIM removal |
-| `ui/screens/UltrasonicDetectionScreen.kt` | 1,077 | Ultrasonic detection detail with spectrogram |
-| `ui/screens/WifiSecurityScreen.kt` | 1,074 | WiFi security analysis detail view |
+| `ui/screens/UltrasonicDetectionScreen.kt` | ~215 | Ultrasonic sensor screen: banners (mic refused, not scanning), hero, 18-22 kHz band card, 24 h strip, beacons, anomalies, events (old Nearby Audio segment) |
+| `ui/screens/WifiSecurityScreen.kt` | ~280 | Wi-Fi sensor screen: tabs Now / Threats / Networks / Events, Paused (device idle) kept; lists prepared off the main thread (`prepareWifiScreenModel`) |
 | `ui/screens/PermissionSetupWizard.kt` | 1,067 | Permission onboarding wizard |
-| `ui/screens/RfDetectionScreen.kt` | 1,174 | RF detection detail with spectrum visualization |
+| `ui/screens/RfDetectionScreen.kt` | ~300 | RF sensor screen: tabs RF analysis and Flipper Zero (`FLIPPER_ZERO_ENABLED`, also `Route.Flipper`); advanced overflow "Export debug info" |
 | `ui/screens/SecuritySettingsScreen.kt` | 825 | Security settings: app lock, biometrics, encryption |
 | `ui/screens/ActiveProbesScreen.kt` | 823 | Active probe configuration and status |
 | `ui/screens/FlipperSetupWizard.kt` | 796 | Flipper Zero setup wizard |
 | `ui/screens/FlipperOnboardingComponents.kt` | 783 | Flipper onboarding UI components |
-| `ui/screens/CellularTimelineScreen.kt` | 761 | Cellular event timeline visualization |
 | `ui/screens/PrivacySettingsScreen.kt` | 937 | Privacy settings: data retention, ephemeral mode, export |
 | `ui/screens/NotificationSettingsScreen.kt` | 722 | Notification settings per threat level and protocol |
-| `ui/screens/MainScreenTabRoutes.kt` | ~300 | `CellularTabRoute`, `FlipperTabRoute` and small hosts that each collect only their slice |
+| `ui/screens/MainScreenTabRoutes.kt` | ~90 | `FlipperTabRoute` (Flipper tab state host used by the RF screen), `FilterSheetHost`, `AiAnalysisResultHost` |
+| `ui/screens/CellularSensorScreen.kt` | ~290 | Cellular sensor screen (`Route.Cellular`): alert banner, Connected now (opens Cell info), 24 h strip, recent towers (open Tower detail), timeline link, anomalies, explainer |
+| `ui/screens/CellularSensorSections.kt` + `CellularSensorTechnical.kt` | ~430 + ~150 | Cellular cards and pure text helpers; advanced Technical details (serving cell, cell info report, Shannon diag status with payload, export counts, sensor diagnostics) |
+| `ui/screens/CellInfoScreen.kt` + `CellInfoSections.kt` + `CellInfoFormat.kt` | ~215 + ~280 + ~505 | Cell info page (`Route.CellInfo`): serving cell(s) per SIM, every neighbour, Shannon modem diag; UI model built off the main thread from property maps (missing values read "Unknown") |
+| `ui/screens/cellhistory/CellTimelineScreen.kt` | ~330 | Tower timeline (`Route.CellTimeline`): search + chips, `ObservationMap` synced with the list (stacked / side by side from 600 dp), paging, private-mode banner, advanced list/map Technical details |
+| `ui/screens/cellhistory/CellTimelineFilters.kt` + `CellTimelineList.kt` + `CellTimelineMapPane.kt` | ~255 + ~355 + ~60 | Chip row (date, generation, trust, anomalies, SIM, event type, Clear); day-grouped event rows (advanced: identifier chips + raw fields); map pane |
+| `ui/screens/cellhistory/CellTowerDetailScreen.kt` + `CellTowerDetailSections.kt` | ~465 + ~515 | Tower detail (`Route.CellTower(cellId)`): trust state, sightings map (user positions only), overview, paged sightings and events |
+| `ui/screens/BluetoothSensorScreen.kt` + `BluetoothSensorSections.kt` + `BluetoothSensorSettingsViewModel.kt` | ~220 + ~365 + ~110 | Bluetooth LE sensor screen (`Route.Bluetooth`): hero, 24 h detections, nearby preview ("See all in Nearby"), read-only scan settings per privilege mode |
+| `ui/screens/WifiSensorSections.kt` + `WifiSensorTechnical.kt` | ~410 + ~240 | Wi-Fi hero / anomaly / network cards; network details and advanced environment + scan statistics + rogue-WiFi export summary |
+| `ui/screens/GnssSensorTab.kt` + `GnssSensorTechnical.kt` | ~280 + ~275 | GNSS tab items of the Satellite + GNSS screen (hero, constellations, events, anomalies); raw measurements, per-satellite C/N0, analyses in Technical details |
+| `ui/screens/SatelliteSensorTechnical.kt` | ~345 | Satellite link Technical details: connection parameters, NR-ARFCN analysis, RTT / orbit (never measured), raw API state, satellite cell info, API support, data-collection matrix, diagnostics |
+| `ui/screens/UltrasonicSensorSections.kt` + `UltrasonicSensorTechnical.kt` | ~415 + ~205 | Ultrasonic banners, hero, band card, event rows, anomaly cards, explainers; beacon cards and advanced Technical details |
+| `ui/screens/RfSensorSections.kt` + `RfSensorTechnical.kt` | ~365 + ~175 | RF analysis lists (`rfAnalysisLists`), risk hero, drone cards; noise / congestion / band distribution details, RF diagnostics, debug export share |
+| `ui/screens/FlipperSensorTab.kt` + `FlipperSensorTechnical.kt` | ~415 + ~105 | Flipper tab items of the RF screen (connection, status, scheduler, FAP, TPMS); every Flipper state field through `RawFieldsSection` |
+| `ui/screens/SensorHistory.kt` | ~180 | Pure 24 h hourly bucketing for `SensorHistoryStrip` (called from `MainFeatureFlows.kt` off the main thread) |
+| `ui/screens/MainViewModelSensors.kt` | ~150 | Collectors of the Phase 3 IPC streams into `MainUiState`; per-sensor On/Off switch of the sensor header (ultrasonic needs consent) |
+| `ui/screens/OpenSourceLicensesDialog.kt` | ~90 | Settings dialog showing bundled licence texts (IBM Plex OFL) from `assets/licenses/` |
 | `ui/screens/MapMarkerClustering.kt` | ~140 | Pure-Kotlin grid clustering of map markers; runs on `Dispatchers.Default` and in unit tests |
 | `ui/screens/MapMarkerLayer.kt` | ~710 | MapView side of the map: marker layer diffed in place, GPS accuracy circle, view fitting, tile source, marker sheet |
 
@@ -286,7 +309,7 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `ui/components/FlockTopBar.kt` | ~155 | App bar: title, optional back, protocol hue, actions |
 | `ui/components/SettingsRows.kt` + `SliderRow.kt` | ~355 + ~160 | `SettingsGroup(title)`, `SettingsRow`, `SwitchRow`, `SettingsDivider`; `SliderRow` saves once on release |
 | `ui/components/ConfirmDialog.kt` | ~100 | Confirmation dialog, destructive variant |
-| `ui/navigation/Route.kt`, `AppNavHost.kt`, `NavTransitions.kt` | ~230 + ~480 | Typed routes (tab graph `Route.Main`, `DetectionDetail(id)`), NavHost, shared-axis transitions |
+| `ui/navigation/Route.kt`, `AppNavHost.kt`, `NavTransitions.kt` | ~285 + ~555 | Typed routes (tab graph `Route.Main`, `DetectionDetail(id)`, sensor routes, `CellInfo`, `CellTimeline`, `CellTower(cellId)`), NavHost, shared-axis transitions |
 | `ui/navigation/MainTabsScaffold.kt` | ~155 | App scaffold around the NavHost: bottom bar only on tab destinations (`mainTabFor`), the app snackbar host, `userMessages` relay, bar insets; hands the tab graph's `MainViewModel` to the NavHost |
 | `ui/navigation/FlockBottomBar.kt` | ~195 | `FlockBottomBar(selected, onSelect, detectionsBadgeCount)`, `MainTab`, `enabledMainTabs()` (OEM flags remove tabs) |
 | `ui/components/SwipeableDetectionRow.kt` | ~290 | `DetectionRow` with swipe right = reviewed, left = false positive; snaps back, off once a verdict exists; tap opens detail |
@@ -294,6 +317,15 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `ui/components/CountSegmentedRow.kt` | ~195 | `CountSegmentedRow(segments, selectedKey, onSelect)`: single-choice segments with counts; scrolls above 4 |
 | `ui/components/AppSnackbar.kt` | ~25 | `LocalAppSnackbarHostState`, `rememberAppSnackbarHostState()` |
 | `ui/components/EnrichedDataAdvanced.kt` | ~410 | Enriched detector data in advanced mode: every key of every `EnrichedDetectorData` subtype |
+| `ui/components/sensor/SensorScreen.kt` | ~350 | `SensorScreen` scaffold of every sensor screen: `FlockTopBar` + `SensorHeaderStatus` chip + On/Off switch, optional `SensorTab`s (per-tab saved scroll), one `LazyColumn` built with `sensorSection(key, contentType)` / `sensorSectionHeader` |
+| `ui/components/sensor/SensorHeroCard.kt` | ~300 | "Connected now" hero (badge, headline, two-column `KeyValueRow` grid) and `SensorAlertBanner` (level container, live region, action) |
+| `ui/components/sensor/SensorHistoryStrip.kt` | ~290 | "Last 24 hours" bar strip drawn in `drawBehind`; no-data ticks, legend, summary, "See all" |
+| `ui/components/sensor/SensorAnomalyCard.kt` | ~275 | Anomaly card of every sensor (on `FindingCard`); Technical details with every `technicalDetails` key, advanced adds `RawFieldsSection(rawObject)` |
+| `ui/components/sensor/SensorExplainer.kt` | ~320 | `SensorExplainerCard`, `SensorLinkRow`, `SensorEmptyState`, `SensorStatGrid` / `SensorStat` |
+| `ui/components/sensor/SensorDiagnosticsSection.kt` | ~240 | Advanced-only per-sensor slice of service health (detector health, thread metrics) |
+| `ui/components/sensor/ObservationMap.kt` | ~385 | OSMDroid map of user positions at observation time (`MapPoint`, markers diffed by id, private tile gate); "not available" without `MAP_ENABLED` |
+| `ui/components/sensor/SensorIcons.kt` | ~380 | Material icon per cellular / Wi-Fi / RF / ultrasonic / GNSS / satellite event and anomaly type (no emojis) |
+| `ui/theme/Fonts.kt` | ~35 | `FlockFonts.Sans` / `FlockFonts.Mono`: bundled IBM Plex families |
 | `ui/components/StatusComponents.kt` | ~400 | Scanning status indicators: radar animation, scan progress, connection status |
 | `ui/components/CommonComponents.kt` | ~115 | Shared composables: empty state, `SectionHeader` |
 | `ui/components/ThemeExtensions.kt` | ~300 | Theme extension functions: ThreatLevel.toColor(), DeviceType.toIcon(), protocol colors |
@@ -339,7 +371,7 @@ One row per feature; each package has small, single-purpose files (none over ~60
 | Scan capture & replay | `capture/`, `service/ServiceCaptureHooks.kt`, `ui/screens/ScanCaptureSection.kt` | See Debug & Test Mode |
 | Glanceable surfaces | `surface/`, `service/DetectionAlertNotifications.kt`, `data/SurfaceSettings.kt`, `ui/screens/SurfaceSettingsScreen.kt` | Home-screen widget, Quick Settings tiles, watch-bridged alerts; all run in `:scanning` |
 | WiFi monitor mode | `scanner/monitor/` (pcap, radiotap and 802.11 header parsers, aggregator, deauth flood detector, daemon protocol, scanner), `service/WifiMonitorSubsystem.kt`, `docs/WIFI_MONITOR_DAEMON.md` | Raw 802.11 frame capture from an OS-side sniffer daemon over a local socket (OEM images that ship it). Receive-only. Access points enter the normal WiFi path through `processWifiResults`; adds real deauth-flood detection and OUI checks of client stations |
-| Design system | `design-system/` (not in the APK), `scripts/design_tokens.py`, `ui/theme/FlockTokens.kt`, generated `ui/theme/DesignTokens.kt`, `ui/components/SeverityComponents.kt`, `FeedbackStates.kt`, `SettingsRows.kt`, `ConfirmDialog.kt` and the components listed under UI Components | Tokens, shared components, preview cards for `/design-sync`; `design-system/ADOPTION.md` is the checklist for a new screen; `ComponentContrastTest` checks each component's colour pairs |
+| Design system | `design-system/` (not in the APK), `scripts/design_tokens.py`, `ui/theme/FlockTokens.kt`, generated `ui/theme/DesignTokens.kt`, `ui/components/SeverityComponents.kt`, `FeedbackStates.kt`, `SettingsRows.kt`, `ConfirmDialog.kt` and the components listed under UI Components | Tokens, shared components, preview cards for `/design-sync` (incl. `pattern-sensor`, `component-sensor-anomaly-card`, `pattern-cell-timeline`); fonts are the bundled IBM Plex stacks; `design-system/ADOPTION.md` is the checklist for a new screen; `ComponentContrastTest` checks each component's colour pairs |
 
 ## Sideload vs System vs OEM Variants
 
@@ -502,9 +534,10 @@ Additional pattern types in `DetectionPatterns.kt`:
 | Home | `HomeScreen.kt`, `HomeStatusHero.kt`, `HomeSensorGrid.kt`, `HomeTechnicalDetails.kt`, state `HomeFeatureState.kt` / `HomeFeatureFlows.kt` | Status hero (the only scan control, severity chips, system items such as mic refused / DB unavailable / Shannon), "Needs attention" (24 h, cap 5), sensor tiles (`SensorTile`, Paused shown), "More" (Flipper, Bug sweep, Route sweep); advanced: Technical details with every subsystem status, recent errors, battery, `ServiceFlags`, raw `HomeUiState` fallback. Collects only `MainViewModel.homeState` |
 | Detections | `DetectionsScreen.kt`, `DetectionsFilterBar.kt`, `DetectionsList.kt` | Search, chip filters (`ToggleFilterChip` / `DropdownFilterChip`: needs review, min threat, sensor, time range, FP / baseline hiding, device types), sort/group menu, overflow "All filters" (`FilterBottomSheet.kt`), date-grouped `SwipeableDetectionRow` list (swipe right = reviewed, left = safe, snackbar undo); list order stays stable (`StableListOrder.kt`) |
 | Detection detail | `DetectionDetailRoute.kt` (state, dialogs, share/export intents) + `DetectionDetailScreen.kt` (stateless) + section files | Header (level, score, plain explanation, chips), "Why it was flagged" (`DetectionFlagReasons.kt`), "What you can do", "Evidence", analysis and tips, Remote ID / UWB / reliability / Locate, "Location, timeline and raw data" (collapsed in simple, expanded in advanced), Technical details (every `Detection` column, raw hex, heuristics, score breakdown, enriched data with every key via `EnrichedDataAdvanced.kt`, all related detections up to `DETAIL_RELATED_LIMIT`), sticky Safe / Threat bar. Per-id state: `MainViewModel.detectionDetailState(id)` (`MainViewModelDetail.kt`) |
-| Nearby | `NearbyDevicesScreen.kt`, `NearbyRows.kt`, `NearbyDeviceRow.kt`, `NearbyLegacySensorContent.kt` | `CountSegmentedRow` Bluetooth / Wi-Fi / Cell in first-seen order with "Hold list"; advanced adds GNSS / Audio / Sat segments and per-row raw fields (UUIDs, manufacturer data hex, tx power, connectable, address type, Wi-Fi frequency / width / capabilities) |
+| Nearby | `NearbyDevicesScreen.kt`, `NearbyRows.kt`, `NearbyDeviceRow.kt` | `CountSegmentedRow` Bluetooth / Wi-Fi / Cell in first-seen order with "Hold list"; advanced adds per-row raw fields (UUIDs, manufacturer data hex, tx power, connectable, address type, Wi-Fi frequency / width / capabilities). GNSS / Audio / Sat content lives on the sensor screens |
 | Map | `MapScreen.kt`, `MapSheets.kt`, `MapMarkerLayer.kt` | Clustered markers by threat level (OSMDroid); marker sheet opens the detail; advanced adds raw enum names to titles and every detection field in the sheet |
-| Pushed sensors | `SensorPushScreens.kt` (`CellularSensorScreen`, `FlipperSensorScreen`) over `MainScreenTabRoutes.kt` (`CellularTabRoute`, `FlipperTabRoute`) | Former pager pages, opened from the Home Cellular tile and "More > Flipper Zero" |
+| Sensor screens | `ui/components/sensor/SensorScreen.kt` + `CellularSensorScreen.kt`, `WifiSecurityScreen.kt`, `BluetoothSensorScreen.kt`, `SatelliteDetectionScreen.kt` (+ `GnssSensorTab.kt`), `UltrasonicDetectionScreen.kt`, `RfDetectionScreen.kt` (+ `FlipperSensorTab.kt`) | One template: header status + On/Off, alert banner, Connected now, Last 24 hours, lists / `SensorAnomalyCard`s, explainer; advanced: Technical details expanded (ending in `RawFieldsSection`) and Sensor diagnostics. Opened from the Home sensor tiles |
+| Cell history | `CellInfoScreen.kt`, `ui/screens/cellhistory/` | Cell info (serving + neighbours per SIM), Tower timeline (search, chips, map synced with a paged list), Tower detail |
 
 **Broadcast intents** for automation (Tasker/Automate integration):
 - `com.flockyou.DETECTION` - BLE/WiFi device
@@ -657,10 +690,20 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 - Home tab: `ui/screens/HomeScreen.kt` (+ `HomeStatusHero.kt`, `HomeSensorGrid.kt`, `HomeTechnicalDetails.kt`; state in `HomeFeatureState.kt` / `HomeFeatureFlows.kt`)
 - Detections tab: `ui/screens/DetectionsScreen.kt` (+ `DetectionsFilterBar.kt`, `DetectionsList.kt`, group header / order pill in `MainScreenHistoryList.kt`); full filter sheet: `FilterBottomSheet.kt`
 - Detection detail (full screen): `ui/screens/DetectionDetailRoute.kt` (state, dialogs, intents) + `DetectionDetailScreen.kt` (layout) + `Detection*Section.kt` / `DetectionFlagReasons.kt` / `DetectionEvidence.kt`; per-id state in `MainViewModelDetail.kt`
-- Nearby tab: `ui/screens/NearbyDevicesScreen.kt` (+ `NearbyRows.kt`, `NearbyDeviceRow.kt`, `NearbyLegacySensorContent.kt`)
+- Nearby tab: `ui/screens/NearbyDevicesScreen.kt` (+ `NearbyRows.kt`, `NearbyDeviceRow.kt`)
 - Map tab: `ui/screens/MapScreen.kt`, sheets in `MapSheets.kt`
-- Cellular / Flipper pushed screens: `ui/screens/SensorPushScreens.kt` (Flipper content in `MainScreenFlipper*.kt`)
+- Sensor screens: scaffold and shared sensor cards in `ui/components/sensor/`; per sensor the `*SensorScreen.kt` / `*DetectionScreen.kt`, `*SensorSections.kt` and `*SensorTechnical.kt` files (Flipper content: `FlipperSensorTab.kt` + `MainScreenFlipper*.kt`)
 - Dialogs: `ui/screens/MainScreenDialogs.kt`
+
+**Adding a sensor screen section?**
+- Reuse `ui/components/sensor/` (`sensorSection(key, contentType)`, `SensorHeroCard`, `SensorHistoryStrip`, `SensorAnomalyCard`, `SensorExplainerCard`, `SensorDiagnosticsSection`, `ObservationMap`, icons in `SensorIcons.kt`)
+- Simple-mode card in the sensor's `*SensorSections.kt`; advanced-only rows in its `*SensorTechnical.kt` inside a `TechnicalDetailsSection` ending in `RawFieldsSection`
+- New data: add it to the sensor's slice in `MainFeatureState.kt` / `MainFeatureFlows.kt` (built off the main thread); a new service stream needs an IPC key (`ScanningServiceIpc.kt`, `ScanningServiceBroadcaster.kt`, `ScanningServiceConnection.kt`) and a collector in `MainViewModelSensors.kt`
+- Design card: `design-system/src/cards/pattern-sensor.html` / `component-sensor-anomaly-card.html`
+
+**Cell history (timeline, tower detail, sightings)?**
+- Data: `data/repository/CellHistoryRepository.kt`, `CellularDao.kt`, migration in `Database.kt`; recording in `service/CellularMonitorCellInfo.kt` (+ `CellSightingPolicy.kt`)
+- UI: `ui/screens/cellhistory/` (timeline, filters, list, map pane, tower detail); Cell info page `CellInfoScreen.kt` + `CellInfoFormat.kt`
 
 **Changing ViewModel logic?**
 - Core state/lifecycle: `ui/screens/MainViewModel.kt`
@@ -697,7 +740,7 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 - **Privacy invariant**: Never add code that sends data off-device. No telemetry, no cloud APIs, no analytics.
 - **Privilege awareness**: Code must handle all three privilege modes (sideload/system/OEM). Use `ScannerFactory` and `PrivilegeMode` for capability branching.
 - **ProGuard rules** (`app/proguard-rules.pro`): Uses conservative `keepnames` for entire app package. Add keep rules for any new classes involved in serialization, reflection, or IPC.
-- **Database migrations**: Room DB is SQLCipher-encrypted. Schema changes require proper migration handling.
+- **Database migrations**: Room DB is SQLCipher-encrypted. Schema changes require proper migration handling. Current schema: version 12 (`MIGRATION_11_12`: `cell_tower_sightings` table plus cell event / seen-tower metadata columns). Sightings hold the user's position, never a tower position; at most 500 per cell, nothing is written in ephemeral mode, and `DataRetentionWorker` prunes by the retention cutoff (`cellular_events`, `seen_cell_towers`; `cell_tower_sightings` carries location and time and must be pruned with them). Apart from retention the newest 10,000 cell events are kept (`maxPersistedEvents`). Clearing cellular history and every purge path delete the sightings too (`deletePersistedSightings`).
 - **ThreatLevel comparisons**: the enum is declared `CRITICAL, HIGH, MEDIUM, LOW, INFO`, so `ordinal` and `compareTo` run backwards. Always compare and sort with `ThreatLevel.severity` (INFO = 0 … CRITICAL = 4), e.g. `a.severity >= ThreatLevel.HIGH.severity`, `sortedByDescending { it.threatLevel.severity }`.
 - **DataStore is multi-process**: the UI and the `:scanning` service are separate processes. Declare every preferences store with `by multiProcessPreferencesDataStore(name = "...")` (`data/MultiProcessDataStore.kt`), never the stock `preferencesDataStore`; a single-process store caches per process and the other process never sees the change.
 - **UI performance rules**: use `collectAsStateWithLifecycle` only (never `collectAsState`). Screens collect only their feature slice (`MainViewModel.scanStatusState`, `detectionListState`, `cellularState`, ...), not the whole `uiState`. No filtering or sorting in composition: do it in the ViewModel on `Dispatchers.Default` (`MainFeatureFlows.kt`). Every lazy list item gets a stable `key` and a `contentType`; no `hiltViewModel()` inside a lazy item. Infinite animations run only while active (`rememberPulse` / `rememberSweepDegrees` in `ui/components/Motion.kt`) and are read only in `graphicsLayer {}` / `drawBehind {}`. Sliders keep local state and persist in `onValueChangeFinished`. There is a single Advanced mode setting: read it with `LocalAdvancedMode.current` in composables, stored as `DetectionSettingsRepository.advancedMode`.

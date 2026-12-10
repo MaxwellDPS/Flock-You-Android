@@ -22,7 +22,9 @@ class RouteTest {
         "ai_settings", "service_health", "flipper_settings", "active_probes", "bug_sweep",
         "test_mode",
         // Phase 2 destinations
-        "home", "detections", "cellular", "flipper"
+        "home", "detections", "cellular", "flipper",
+        // Phase 3 sensor destinations
+        "bluetooth", "gnss", "cell_info", "cell_timeline"
     )
 
     /** Routes in scripts/capture_screenshots.sh (SCREENS map), kept in sync below. */
@@ -118,11 +120,14 @@ class RouteTest {
     }
 
     @Test
-    fun `objects lists every argument-less destination with Phase 2 routes appended`() {
-        assertEquals(31, Route.objects.size)
+    fun `objects lists every argument-less destination with Phase 2 and 3 routes appended`() {
+        assertEquals(35, Route.objects.size)
         assertEquals(
-            listOf(Route.Home, Route.Detections, Route.Cellular, Route.Flipper),
-            Route.objects.takeLast(4)
+            listOf(
+                Route.Home, Route.Detections, Route.Cellular, Route.Flipper,
+                Route.Bluetooth, Route.Gnss, Route.CellInfo, Route.CellTimeline
+            ),
+            Route.objects.takeLast(8)
         )
         assertEquals(Route.Main, Route.objects.first())
         assertEquals(Route.TestMode, Route.objects[26])
@@ -163,6 +168,64 @@ class RouteTest {
     }
 
     @Test
+    fun `Phase 3 sensor routes have their legacy names`() {
+        assertEquals("bluetooth", Route.Bluetooth.legacyName)
+        assertEquals("gnss", Route.Gnss.legacyName)
+        assertEquals("cell_info", Route.CellInfo.legacyName)
+        assertEquals("cell_timeline", Route.CellTimeline.legacyName)
+        for (route in listOf(Route.Bluetooth, Route.Gnss, Route.CellInfo, Route.CellTimeline)) {
+            assertTrue(route in Route.objects)
+            assertEquals(route, Route.fromLegacyName(route.legacyName))
+            assertFalse(route.isTabDestination)
+            assertTrue(route.isEnabled())
+        }
+    }
+
+    @Test
+    fun `CellTower round-trips through its legacy name`() {
+        val ids = listOf(
+            "310-260-1234-5678",
+            "a",
+            "LTE:310/260 tac=1234 & ci=99+1",
+            "100% ?id=x#frag",
+            " padded ",
+            "\u00fcml\u00e4ut-\u5854",
+            "x".repeat(Route.MAX_CELL_ID_LENGTH)
+        )
+        for (id in ids) {
+            val route = Route.cellTower(id)
+            assertEquals(id, route.cellId)
+            assertEquals(Route.CellTower(id), route)
+            assertTrue(route.legacyName.startsWith("${Route.CELL_TOWER_NAME}?id="))
+            assertFalse(route.legacyName.substringAfter("?id=").contains(' '))
+            assertEquals(route, Route.fromLegacyName(route.legacyName))
+            assertFalse(route.isTabDestination)
+            assertTrue(route.isEnabled())
+            assertFalse(route in Route.objects)
+        }
+        assertEquals("cell_tower?id=a%20b%2Bc", Route.CellTower("a b+c").legacyName)
+        assertEquals(Route.CellTower("1234"), Route.fromLegacyName("cell_tower?id=1234"))
+    }
+
+    @Test
+    fun `CellTower with a missing, blank or too long id maps to null`() {
+        assertNull(Route.fromLegacyName("cell_tower"))
+        assertNull(Route.fromLegacyName("cell_tower?"))
+        assertNull(Route.fromLegacyName("cell_tower?id="))
+        assertNull(Route.fromLegacyName("cell_tower?id=%20%20"))
+        assertNull(Route.fromLegacyName("cell_tower?other=abc"))
+        assertNull(
+            Route.fromLegacyName("cell_tower?id=" + "x".repeat(Route.MAX_CELL_ID_LENGTH + 1))
+        )
+        assertNull(Route.fromLegacyName("cell_towerx?id=abc"))
+        assertFalse(Route.isValidCellId(null))
+        assertFalse(Route.isValidCellId(""))
+        assertFalse(Route.isValidCellId(" \t"))
+        assertTrue(Route.isValidCellId("x".repeat(64)))
+        assertFalse(Route.isValidCellId("x".repeat(65)))
+    }
+
+    @Test
     fun `isTabDestination is true only for the four tabs`() {
         val tabs = setOf<Route>(Route.Home, Route.Detections, Route.Nearby, Route.Map)
         for (route in Route.objects) {
@@ -175,6 +238,7 @@ class RouteTest {
         assertFalse(Route.Main.isTabDestination)
         assertFalse(Route.DetectionDetail("abc").isTabDestination)
         assertFalse(Route.TrackerLocate("AA:BB:CC:DD:EE:FF").isTabDestination)
+        assertFalse(Route.CellTower("1234").isTabDestination)
     }
 
     @Test

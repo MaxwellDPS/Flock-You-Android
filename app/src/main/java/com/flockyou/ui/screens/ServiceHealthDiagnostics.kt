@@ -1,616 +1,339 @@
 package com.flockyou.ui.screens
 
-import com.flockyou.ui.theme.FlockTheme
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import com.flockyou.monitoring.ScannerThreadingMonitor
-import com.flockyou.service.DetectorHealthStatus
-import com.flockyou.service.ScanError
+import com.flockyou.service.ScanStatus
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.RawField
+import com.flockyou.ui.components.RawFieldsSection
+import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.UiTimeFormat
+import com.flockyou.ui.components.color
+import com.flockyou.ui.components.flattenRawFields
+import com.flockyou.ui.components.oneLine
+import com.flockyou.ui.components.presentation
+import com.flockyou.ui.theme.FlockTheme
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-// ============================================================================
-// DIAGNOSTICS TAB (merged Threading + Errors)
-// ============================================================================
+// Technical details of the Service health screen (Health.dc.html, "advanced" tweak).
+// Simple mode: one collapsed row ("Advanced mode shows all") holding the figures the old dashboard kept in
+// collapsed sections (IPC, scan status, seen devices, threading, scanners). Advanced mode: expanded, plus heap,
+// IPC traffic, restart times, stalled scanners, error codes and every raw field of every object.
+
+private const val TIME_PATTERN = "HH:mm:ss"
+private const val ACTIVE_WINDOW_MS = 60_000L
+private const val HEALTHY_SCORE = 80f
+private const val FAIR_SCORE = 60f
 
 @Composable
-internal fun DiagnosticsContent(
-    detectorHealth: Map<String, DetectorHealthStatus>,
-    recentErrors: List<ScanError>,
-    threadingSystemState: ScannerThreadingMonitor.SystemThreadingState?,
-    threadingScannerStates: Map<String, ScannerThreadingMonitor.ScannerThreadState>,
-    threadingAlerts: List<ScannerThreadingMonitor.ThreadingAlert>,
-    onNavigateToDetector: (String) -> Unit
+internal fun ServiceHealthTechnicalDetails(
+    health: ServiceHealthUiState,
+    extra: HealthExtraStatus,
+    isBound: Boolean,
+    errorItems: List<HealthErrorItem>,
+    oemBuild: Boolean,
+    modifier: Modifier = Modifier
 ) {
-    // Detector id -> health for detectors with an error, newest first. Filtered/sorted only when
-    // the health map changes, not on every recomposition.
-    val detectorErrors = remember(detectorHealth) {
-        detectorHealth.entries
-            .filter { it.value.lastError != null }
-            .sortedByDescending { it.value.lastErrorTime }
-            .map { it.key to it.value }
-    }
-    // Stable, unique keys for service errors (identical entries get an occurrence suffix).
-    val keyedErrors = remember(recentErrors) { keyServiceErrors(recentErrors) }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // ERRORS SECTION (prioritized first)
-        item(key = "errors_header", contentType = "section_header") {
-            Text(
-                text = "Errors",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        // Detector errors
-        if (detectorErrors.isNotEmpty()) {
-            item(key = "detector_errors_header", contentType = "sub_header") {
-                Text(
-                    text = "Detector Errors",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-
-            items(
-                items = detectorErrors,
-                key = { (detectorId, _) -> "detector_error:$detectorId" },
-                contentType = { "error_card" }
-            ) { (detectorId, health) ->
-                ErrorCard(
-                    source = health.name,
-                    message = health.lastError ?: "",
-                    timestamp = health.lastErrorTime,
-                    isRecoverable = health.consecutiveFailures < 5,
-                    onNavigateToSource = { onNavigateToDetector(detectorId) }
-                )
-            }
-        }
-
-        // Recent service errors
-        if (recentErrors.isNotEmpty()) {
-            item(key = "service_errors_header", contentType = "sub_header") {
-                Text(
-                    text = "Service Errors",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-
-            items(
-                items = keyedErrors,
-                key = { it.first },
-                contentType = { "error_card" }
-            ) { (_, error) ->
-                ErrorCard(
-                    source = error.subsystem,
-                    message = error.message,
-                    timestamp = error.timestamp,
-                    isRecoverable = error.recoverable,
-                    onNavigateToSource = null
-                )
-            }
-        }
-
-        // Empty state for errors
-        if (detectorErrors.isEmpty() && recentErrors.isEmpty()) {
-            item(key = "no_errors", contentType = "empty") {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = FlockTheme.colors.statusActive.copy(alpha = 0.1f)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .padding(16.dp)
-                            .fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = FlockTheme.colors.statusActive
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "No Errors",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "All systems operating normally",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // THREADING SECTION (collapsible)
-        item(key = "threading_spacer", contentType = "spacer") {
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-
-        item(key = "threading_monitor", contentType = "collapsible") {
-            CollapsibleSection(
-                title = "Threading Monitor",
-                icon = Icons.Default.Memory,
-                initiallyExpanded = false
-            ) {
-                ThreadingContent(
-                    systemState = threadingSystemState,
-                    scannerStates = threadingScannerStates,
-                    alerts = threadingAlerts
-                )
-            }
-        }
+    val advanced = LocalAdvancedMode.current
+    TechnicalDetailsSection(
+        modifier = modifier,
+        title = "Technical details",
+        subtitle = if (advanced) null else "Advanced mode shows all",
+        badge = if (advanced) "ADVANCED" else null,
+        visibleInSimpleMode = true
+    ) { adv ->
+        // Reflective flattening runs on Dispatchers.Default and only while the advanced content is composed.
+        val raw = if (adv) rememberRawGroups(health, extra) else RawGroups.EMPTY
+        ServiceBlock(health, extra, isBound, errorItems, oemBuild, adv)
+        SeenDevicesBlock(health)
+        ThreadingBlock(health.threadingSystemState, adv)
+        ThreadingAlertsBlock(health.threadingAlerts, adv)
+        ScannersBlock(health.threadingScannerStates, raw.scanners, adv)
+        if (adv) RawBlocks(raw)
     }
 }
 
-/** Pairs each service error with a unique, content-derived lazy-list key. */
-private fun keyServiceErrors(errors: List<ScanError>): List<Pair<String, ScanError>> {
-    val seen = HashMap<String, Int>()
-    return errors.map { error ->
-        val base = "service_error:${error.timestamp}:${error.subsystem}:${error.code}:${error.message.hashCode()}"
-        val n = seen.getOrDefault(base, 0)
-        seen[base] = n + 1
-        (if (n == 0) base else "$base#$n") to error
+@Composable
+private fun ServiceBlock(
+    health: ServiceHealthUiState,
+    extra: HealthExtraStatus,
+    isBound: Boolean,
+    errorItems: List<HealthErrorItem>,
+    oemBuild: Boolean,
+    advanced: Boolean
+) {
+    val stats = health.scanStats
+    val sys = health.threadingSystemState
+    val restarts = remember(health.detectorHealth) {
+        val total = health.detectorHealth.values.sumOf { it.restartCount }
+        val last = health.detectorHealth.values.mapNotNull { it.lastRestartTime }.maxOrNull()
+        total to last
+    }
+    val errors24h = remember(errorItems) { errorsLast24h(errorItems, System.currentTimeMillis()) }
+
+    TechHeading("Service")
+    KeyValueRow(
+        label = "Process",
+        value = ":scanning · " + if (isBound) "connected" else "not connected",
+        emphasis = if (isBound) null else StatusTone.ERROR.color()
+    )
+    KeyValueRow(label = "Scan status", value = scanStatusText(health.scanStatus))
+    KeyValueRow(label = "Scanning active", value = if (health.isScanning) "Yes" else "No")
+    KeyValueRow(
+        label = "Watchdog",
+        value = buildString {
+            append("${restarts.first} restart${if (restarts.first == 1) "" else "s"}")
+            if (advanced) restarts.second?.let { append(" · last ${UiTimeFormat.format(it, TIME_PATTERN)}") }
+        }
+    )
+    KeyValueRow(
+        label = "Device idle",
+        value = stats.wifiDeviceIdleSinceMs?.let { "since ${UiTimeFormat.format(it, TIME_PATTERN)}" } ?: "No"
+    )
+    KeyValueRow(
+        label = "Scan loop",
+        value = "Wi-Fi ${wifiScanIntervalLabel(stats.wifiScanIntervalMs)} · ${stats.throttledWifiScans} throttled"
+    )
+    if (sys != null) {
+        KeyValueRow(
+            label = "Threads",
+            value = "${sys.processThreadCount} · ${sys.stalledScanners.size} stalled",
+            emphasis = if (sys.stalledScanners.isNotEmpty()) StatusTone.ERROR.color() else null
+        )
+        if (advanced) {
+            KeyValueRow(label = "Heap", value = "${sys.heapUsedMb} / ${sys.heapMaxMb} MB · native ${sys.nativeHeapMb} MB")
+        }
+    }
+    KeyValueRow(label = "Shannon", value = shannonStatusPresentation(extra.shannonDiagStatus, oemBuild).oneLine())
+    KeyValueRow(label = "GNSS monitor", value = extra.gnssMonitorStatus.presentation().oneLine())
+    if (advanced && sys != null) {
+        KeyValueRow(
+            label = "IPC clients",
+            value = "${sys.ipcConnectedClients} · sent ${fmt1(sys.ipcMessagesSentPerMinute)}/min · " +
+                "received ${fmt1(sys.ipcMessagesReceivedPerMinute)}/min · ${fmt1(sys.ipcAverageLatencyMs)} ms"
+        )
+    }
+    KeyValueRow(label = "Errors (24 h)", value = errors24h.toString())
+    KeyValueRow(label = "Last Bluetooth success", value = stats.lastBleSuccessTime?.let { UiTimeFormat.format(it, TIME_PATTERN) })
+    KeyValueRow(label = "Last Wi-Fi success", value = stats.lastWifiSuccessTime?.let { UiTimeFormat.format(it, TIME_PATTERN) })
+    KeyValueRow(label = "Detections created", value = stats.detectionsCreated.toString())
+}
+
+private fun scanStatusText(status: ScanStatus): String = when (status) {
+    is ScanStatus.Error -> "Error · ${status.message}" + if (status.recoverable) " (recoverable)" else ""
+    else -> status.javaClass.simpleName
+}
+
+@Composable
+private fun SeenDevicesBlock(health: ServiceHealthUiState) {
+    // Counted when the lists change (the slice is sampled at 1 Hz), not on every recomposition.
+    val active = remember(health.seenBleDevices, health.seenWifiNetworks, health.seenCellTowers) {
+        val now = System.currentTimeMillis()
+        Triple(
+            health.seenBleDevices.count { now - it.lastSeen < ACTIVE_WINDOW_MS },
+            health.seenWifiNetworks.count { now - it.lastSeen < ACTIVE_WINDOW_MS },
+            health.seenCellTowers.count { now - it.lastSeen < ACTIVE_WINDOW_MS }
+        )
+    }
+    TechHeading("Seen devices")
+    KeyValueRow(label = "Bluetooth devices", value = "${health.seenBleDevices.size} total · ${active.first} active")
+    KeyValueRow(label = "Wi-Fi networks", value = "${health.seenWifiNetworks.size} total · ${active.second} active")
+    KeyValueRow(label = "Cell towers", value = "${health.seenCellTowers.size} total · ${active.third} active")
+}
+
+@Composable
+private fun ThreadingBlock(sys: ScannerThreadingMonitor.SystemThreadingState?, advanced: Boolean) {
+    TechHeading("Threading")
+    if (sys == null) {
+        Text(
+            text = "Start scanning to see threading metrics",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        return
+    }
+    val scoreTone = when {
+        sys.healthScore >= HEALTHY_SCORE -> null
+        sys.healthScore >= FAIR_SCORE -> StatusTone.WARNING.color()
+        else -> StatusTone.ERROR.color()
+    }
+    KeyValueRow(label = "Health score", value = "${sys.healthScore.toInt()}%", emphasis = scoreTone)
+    KeyValueRow(label = "Threads", value = sys.processThreadCount.toString())
+    KeyValueRow(label = "Active jobs", value = sys.totalActiveJobs.toString())
+    KeyValueRow(label = "Executions / min", value = String.format(Locale.US, "%.0f", sys.totalExecutionsPerMinute))
+    KeyValueRow(label = "Average success", value = String.format(Locale.US, "%.0f%%", sys.averageSuccessRate * 100))
+    if (advanced) {
+        KeyValueRow(label = "Active scanner threads", value = sys.totalActiveThreads.toString())
+        KeyValueRow(
+            label = "Stalled scanners",
+            value = sys.stalledScanners.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "None",
+            emphasis = if (sys.stalledScanners.isNotEmpty()) StatusTone.ERROR.color() else null
+        )
+        KeyValueRow(
+            label = "Sampled at",
+            value = sys.timestamp.takeIf { it > 0 }?.let { UiTimeFormat.format(it, TIME_PATTERN) }
+        )
+    }
+}
+
+@Composable
+private fun ThreadingAlertsBlock(alerts: List<ScannerThreadingMonitor.ThreadingAlert>, advanced: Boolean) {
+    if (alerts.isEmpty()) return
+    TechHeading("Threading alerts")
+    alerts.forEach { alert ->
+        val tone = when (alert.severity) {
+            ScannerThreadingMonitor.AlertSeverity.ERROR -> StatusTone.ERROR
+            ScannerThreadingMonitor.AlertSeverity.WARNING -> StatusTone.WARNING
+            ScannerThreadingMonitor.AlertSeverity.INFO -> StatusTone.INFO
+        }
+        KeyValueRow(
+            label = "${alert.severity.name.lowercase().replaceFirstChar { it.uppercase() }} · ${alert.title}",
+            value = buildString {
+                append(UiTimeFormat.format(alert.timestamp, TIME_PATTERN))
+                if (advanced) append(" · ${alert.scannerId}")
+                append(" · ")
+                append(alert.message)
+            },
+            mono = false,
+            emphasis = if (tone == StatusTone.INFO) null else tone.color()
+        )
+    }
+}
+
+@Composable
+private fun ScannersBlock(
+    states: Map<String, ScannerThreadingMonitor.ScannerThreadState>,
+    rawScanners: List<RawGroup>,
+    advanced: Boolean
+) {
+    if (states.isEmpty()) return
+    val sorted = remember(states) { states.entries.sortedBy { it.key }.map { it.toPair() } }
+    TechHeading("Scanners")
+    sorted.forEach { (id, state) ->
+        val word = when {
+            state.isStalled -> "Stalled"
+            state.activeJobCount > 0 -> "Active"
+            else -> "Idle"
+        }
+        KeyValueRow(
+            label = scannerDisplayName(id),
+            value = "$word · ${state.totalExecutions} runs (${fmt1(state.executionsPerMinute)}/min) · " +
+                "${String.format(Locale.US, "%.0f", state.successRate * 100)}% ok · ${state.avgExecutionTimeMs.toLong()} ms",
+            emphasis = when {
+                state.isStalled -> StatusTone.ERROR.color()
+                state.successRate < 0.8 && state.totalExecutions > 10 -> StatusTone.WARNING.color()
+                else -> null
+            }
+        )
+    }
+    if (advanced) {
+        rawScanners.forEach { group -> RawFieldsSection(fields = group.fields, title = group.title) }
+    }
+}
+
+private fun scannerDisplayName(id: String): String =
+    id.replace("_", " ").split(" ").joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
+
+/** One titled "all fields" block, flattened off the main thread. */
+@Immutable
+private data class RawGroup(val title: String, val fields: List<RawField>)
+
+@Immutable
+private data class RawGroups(val scanners: List<RawGroup>, val all: List<RawGroup>) {
+    companion object {
+        val EMPTY = RawGroups(emptyList(), emptyList())
     }
 }
 
 /**
- * Threading Content - For collapsible section in diagnostics
+ * Flattens every raw object of the health slice on [Dispatchers.Default]. The slice changes at 1 Hz and scanStats on
+ * every scan, so reflective flattening must not run in composition on the main thread. The previous result stays
+ * shown while a new one is computed.
  */
 @Composable
-private fun ThreadingContent(
-    systemState: ScannerThreadingMonitor.SystemThreadingState?,
-    scannerStates: Map<String, ScannerThreadingMonitor.ScannerThreadState>,
-    alerts: List<ScannerThreadingMonitor.ThreadingAlert>
-) {
-    val sortedScannerStates = remember(scannerStates) { scannerStates.entries.sortedBy { it.key } }
-
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // System overview
-        if (systemState != null) {
-            ThreadingSystemCard(systemState = systemState)
-            HealthScoreCard(healthScore = systemState.healthScore)
-        }
-
-        // Threading alerts
-        if (alerts.isNotEmpty()) {
-            Text(
-                text = "Alerts",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            alerts.forEach { alert ->
-                ThreadingAlertCard(alert = alert)
-            }
-        }
-
-        // Scanner states summary
-        if (scannerStates.isNotEmpty()) {
-            Text(
-                text = "Scanner Performance",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            sortedScannerStates.forEach { (scannerId, state) ->
-                ScannerThreadCard(scannerId = scannerId, state = state)
-            }
-        }
-
-        // Empty state
-        if (systemState == null) {
-            Text(
-                text = "Start scanning to see threading metrics",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+private fun rememberRawGroups(health: ServiceHealthUiState, extra: HealthExtraStatus): RawGroups {
+    val groups by produceState(
+        initialValue = RawGroups.EMPTY,
+        health.detectorHealth, health.scanStats, health.threadingSystemState, health.threadingAlerts,
+        health.recentErrors, health.threadingScannerStates, health.scanStatus, health.bleStatus,
+        health.wifiStatus, health.locationStatus, health.cellularStatus, health.satelliteStatus, extra
+    ) {
+        value = withContext(Dispatchers.Default) { buildRawGroups(health, extra) }
     }
+    return groups
 }
 
-@Composable
-private fun ErrorCard(
-    source: String,
-    message: String,
-    timestamp: Long?,
-    isRecoverable: Boolean,
-    onNavigateToSource: (() -> Unit)?
-) {
+private fun buildRawGroups(health: ServiceHealthUiState, extra: HealthExtraStatus): RawGroups {
+    val scanners = health.threadingScannerStates.entries.sortedBy { it.key }.map { (id, state) ->
+        RawGroup("Scanner · $id · all fields", flattenRawFields(state))
+    }
+    val subsystems = listOf(
+        "bluetooth" to health.bleStatus,
+        "wifi" to health.wifiStatus,
+        "location" to health.locationStatus,
+        "cellular" to health.cellularStatus,
+        "satellite" to health.satelliteStatus,
+        "gnssMonitor" to extra.gnssMonitorStatus,
+        "shannonDiag" to extra.shannonDiagStatus
+    ).flatMap { (name, status) ->
+        val p = status.presentation()
+        listOf(
+            RawField("$name.type", status.javaClass.simpleName),
+            RawField("$name.ipc", status.toIpcString()),
+            RawField("$name.detail", p.detail ?: "")
+        )
+    } + RawField("scanStatus", health.scanStatus.toIpcString())
 
-    Card(
+    val all = buildList {
+        add(RawGroup("Subsystems · all fields", subsystems))
+        health.detectorHealth.entries.sortedBy { it.key }.forEach { (id, h) ->
+            add(RawGroup("Detector · $id · all fields", flattenRawFields(h)))
+        }
+        add(RawGroup("Scan statistics · all fields", flattenRawFields(health.scanStats)))
+        health.threadingSystemState?.let { add(RawGroup("Threading · all fields", flattenRawFields(it))) }
+        if (health.threadingAlerts.isNotEmpty()) {
+            add(RawGroup("Threading alerts · all fields", flattenRawFields(health.threadingAlerts)))
+        }
+        if (health.recentErrors.isNotEmpty()) {
+            add(RawGroup("Service errors · all fields", flattenRawFields(health.recentErrors)))
+        }
+    }
+    return RawGroups(scanners, all)
+}
+
+/** Every field of every object, so nothing without a bespoke row above is lost. */
+@Composable
+private fun RawBlocks(raw: RawGroups) {
+    TechHeading("All fields")
+    raw.all.forEach { group -> RawFieldsSection(fields = group.fields, title = group.title) }
+}
+
+private fun fmt1(value: Double): String = String.format(Locale.US, "%.1f", value)
+
+@Composable
+private fun TechHeading(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier
-            .fillMaxWidth()
-            .then(if (onNavigateToSource != null) Modifier.clickable { onNavigateToSource() } else Modifier),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)
-        )
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Icon(
-                imageVector = if (isRecoverable) Icons.Default.Warning else Icons.Default.Error,
-                contentDescription = null,
-                tint = if (isRecoverable) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = source,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    timestamp?.let {
-                        Text(
-                            text = UiTimeFormat.format(it, "HH:mm:ss"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = if (isRecoverable) "Auto-recovery enabled" else "Manual restart may be required",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isRecoverable) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error
-                )
-            }
-            if (onNavigateToSource != null) {
-                Icon(
-                    Icons.Default.ChevronRight,
-                    contentDescription = "View detector",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatItem(
-    icon: ImageVector,
-    value: String,
-    label: String,
-    color: Color
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = color,
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = color
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
-private fun ThreadingSystemCard(systemState: com.flockyou.monitoring.ScannerThreadingMonitor.SystemThreadingState?) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                StatItem(
-                    icon = Icons.Default.Memory,
-                    value = systemState?.processThreadCount?.toString() ?: "--",
-                    label = "Threads",
-                    color = MaterialTheme.colorScheme.primary
-                )
-                StatItem(
-                    icon = Icons.Default.Pending,
-                    value = systemState?.totalActiveJobs?.toString() ?: "--",
-                    label = "Jobs",
-                    color = MaterialTheme.colorScheme.secondary
-                )
-                StatItem(
-                    icon = Icons.Default.Speed,
-                    value = String.format("%.0f", systemState?.totalExecutionsPerMinute ?: 0.0),
-                    label = "/min",
-                    color = MaterialTheme.colorScheme.tertiary
-                )
-                StatItem(
-                    icon = Icons.Default.CheckCircle,
-                    value = String.format("%.0f%%", (systemState?.averageSuccessRate ?: 1.0) * 100),
-                    label = "Success",
-                    color = FlockTheme.colors.statusActive
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HealthScoreCard(healthScore: Float) {
-    val scoreColor = when {
-        healthScore >= 80 -> FlockTheme.colors.statusActive
-        healthScore >= 60 -> FlockTheme.colors.statusDisabled
-        else -> MaterialTheme.colorScheme.error
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = scoreColor.copy(alpha = 0.15f)
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .padding(12.dp)
-                .fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = when {
-                        healthScore >= 80 -> Icons.Default.CheckCircle
-                        healthScore >= 60 -> Icons.Default.Warning
-                        else -> Icons.Default.Error
-                    },
-                    contentDescription = null,
-                    tint = scoreColor
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Health Score",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Text(
-                text = "${healthScore.toInt()}%",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = scoreColor
-            )
-        }
-    }
-}
-
-@Composable
-private fun ThreadingAlertCard(alert: com.flockyou.monitoring.ScannerThreadingMonitor.ThreadingAlert) {
-    val alertColor = when (alert.severity) {
-        com.flockyou.monitoring.ScannerThreadingMonitor.AlertSeverity.ERROR -> MaterialTheme.colorScheme.error
-        com.flockyou.monitoring.ScannerThreadingMonitor.AlertSeverity.WARNING -> FlockTheme.colors.statusDisabled
-        com.flockyou.monitoring.ScannerThreadingMonitor.AlertSeverity.INFO -> MaterialTheme.colorScheme.primary
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = alertColor.copy(alpha = 0.15f)
-        )
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Icon(
-                imageVector = when (alert.severity) {
-                    com.flockyou.monitoring.ScannerThreadingMonitor.AlertSeverity.ERROR -> Icons.Default.Error
-                    com.flockyou.monitoring.ScannerThreadingMonitor.AlertSeverity.WARNING -> Icons.Default.Warning
-                    com.flockyou.monitoring.ScannerThreadingMonitor.AlertSeverity.INFO -> Icons.Default.Info
-                },
-                contentDescription = null,
-                tint = alertColor,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = alert.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = UiTimeFormat.format(alert.timestamp, "HH:mm:ss"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = alert.message,
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ScannerThreadCard(
-    scannerId: String,
-    state: com.flockyou.monitoring.ScannerThreadingMonitor.ScannerThreadState
-) {
-    val displayName = scannerId.replace("_", " ")
-        .split(" ")
-        .joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = when {
-                state.isStalled -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)
-                state.successRate < 0.8 && state.totalExecutions > 10 -> FlockTheme.colors.statusDisabled.copy(alpha = 0.15f)
-                else -> MaterialTheme.colorScheme.surface
-            }
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp)
-        ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Use pulsing indicator for active scanners
-                    if (state.activeJobCount > 0 && !state.isStalled) {
-                        PulsingStatusIndicator(color = FlockTheme.colors.statusActive, size = 10)
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when {
-                                        state.isStalled -> MaterialTheme.colorScheme.error
-                                        else -> MaterialTheme.colorScheme.outline
-                                    }
-                                )
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = displayName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = when {
-                        state.isStalled -> MaterialTheme.colorScheme.errorContainer
-                        state.successRate < 0.8 -> FlockTheme.colors.statusDisabled.copy(alpha = 0.3f)
-                        else -> FlockTheme.colors.statusActive.copy(alpha = 0.2f)
-                    }
-                ) {
-                    Text(
-                        text = when {
-                            state.isStalled -> "Stalled"
-                            state.activeJobCount > 0 -> "Active"
-                            else -> "Idle"
-                        },
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = when {
-                            state.isStalled -> MaterialTheme.colorScheme.error
-                            state.activeJobCount > 0 -> FlockTheme.colors.statusActive
-                            else -> MaterialTheme.colorScheme.outline
-                        }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Metrics row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text(
-                        text = "Executions",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "${state.totalExecutions} (${String.format("%.1f", state.executionsPerMinute)}/m)",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "Success",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "${String.format("%.0f", state.successRate * 100)}%",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = if (state.successRate < 0.8) MaterialTheme.colorScheme.error else FlockTheme.colors.statusActive
-                    )
-                }
-
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "Avg Time",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "${state.avgExecutionTimeMs.toLong()}ms",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-        }
-    }
+            .padding(top = FlockTheme.spacing.sm)
+            .semantics { heading() }
+    )
 }

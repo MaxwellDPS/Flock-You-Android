@@ -1,764 +1,424 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.flockyou.ui.screens
 
-import com.flockyou.ui.theme.FlockTheme
-import androidx.compose.animation.*
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Emergency
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.SatelliteAlt
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SignalCellular4Bar
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SyncAlt
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import com.flockyou.monitoring.GnssSatelliteMonitor
-import com.flockyou.monitoring.GnssSatelliteMonitor.*
-import com.flockyou.monitoring.SatelliteDetectionHeuristics
-import com.flockyou.monitoring.SatelliteMonitor
-import com.flockyou.monitoring.SatelliteMonitor.*
-import kotlinx.coroutines.launch
+import com.flockyou.data.model.ThreatLevel
+import com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity
+import com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly
+import com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType
+import com.flockyou.ui.components.StatusChip
+import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.UiTimeFormat
-import java.text.SimpleDateFormat
-import java.util.*
+import com.flockyou.ui.components.sensor.SensorAnomalyCard
+import com.flockyou.ui.components.sensor.SensorEmptyState
+import com.flockyou.ui.components.sensor.icon
+import com.flockyou.ui.components.sensor.sensorSection
+import com.flockyou.ui.components.sensor.sensorSectionHeader
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.tintedContainer
+
+/** One satellite anomaly, with its category and wording computed once per list change. */
+@Immutable
+internal data class SatelliteAnomalyRow(
+    val key: String,
+    val anomaly: SatelliteAnomaly,
+    val category: SatelliteAnomalyCategory,
+    val title: String,
+    val subtitle: String,
+    val level: ThreatLevel
+)
+
+/** Anomalies of one category: [count] in total, [highCount] of them HIGH or CRITICAL. */
+@Immutable
+internal data class SatelliteCategoryCount(val category: SatelliteAnomalyCategory, val count: Int, val highCount: Int)
+
+/**
+ * Rows newest first. type + timestamp alone collides (two checks can fire the same type in the same
+ * millisecond), so the description hash is part of the key; exact repeats keep every occurrence.
+ */
+internal fun satelliteAnomalyRows(anomalies: List<SatelliteAnomaly>): List<SatelliteAnomalyRow> {
+    if (anomalies.isEmpty()) return emptyList()
+    val sorted = anomalies.sortedByDescending { it.timestamp }
+    return uniqueSatelliteScreenKeys(sorted) { "${it.type}-${it.timestamp}-${it.description.hashCode()}" }
+        .map { (key, anomaly) ->
+            val category = satelliteAnomalyCategory(anomaly.type)
+            SatelliteAnomalyRow(
+                key = key,
+                anomaly = anomaly,
+                category = category,
+                title = satelliteAnomalyTypeLabel(anomaly.type),
+                subtitle = "${category.displayName} · ${UiTimeFormat.format(anomaly.timestamp, "HH:mm:ss")}",
+                level = satThreatLevel(anomaly.severity)
+            )
+        }
+}
+
+/** Per-category counts, largest first. */
+internal fun satelliteCategorySummary(anomalies: List<SatelliteAnomaly>): List<SatelliteCategoryCount> =
+    anomalies.groupBy { satelliteAnomalyCategory(it.type) }
+        .map { (category, list) ->
+            SatelliteCategoryCount(
+                category = category,
+                count = list.size,
+                highCount = list.count {
+                    it.severity == AnomalySeverity.CRITICAL || it.severity == AnomalySeverity.HIGH
+                }
+            )
+        }
+        .sortedByDescending { it.count }
+
+internal fun satThreatLevel(severity: AnomalySeverity): ThreatLevel = when (severity) {
+    AnomalySeverity.CRITICAL -> ThreatLevel.CRITICAL
+    AnomalySeverity.HIGH -> ThreatLevel.HIGH
+    AnomalySeverity.MEDIUM -> ThreatLevel.MEDIUM
+    AnomalySeverity.LOW -> ThreatLevel.LOW
+    AnomalySeverity.INFO -> ThreatLevel.INFO
+}
+
+/** Items of the Anomalies tab. */
+internal fun LazyListScope.satelliteAnomalyItems(
+    rows: List<SatelliteAnomalyRow>,
+    summary: List<SatelliteCategoryCount>,
+    onClearAll: () -> Unit
+) {
+    if (rows.isEmpty()) {
+        sensorSection(key = "sat-anomalies-empty", contentType = "sat-anomalies-empty") {
+            SensorEmptyState(
+                icon = Icons.Filled.VerifiedUser,
+                title = "No satellite anomalies",
+                body = "Monitoring 70+ anomaly types across ${SatelliteAnomalyCategory.entries.size} categories."
+            )
+        }
+        sensorSection(key = "sat-anomaly-categories", contentType = "sat-card") { DetectionCategoriesCard() }
+        return
+    }
+
+    sensorSectionHeader(
+        key = "sat-anomalies-header",
+        title = "Satellite anomalies (${rows.size})",
+        action = "Clear all" to onClearAll
+    )
+    sensorSection(key = "sat-category-summary", contentType = "sat-card") { CategorySummaryCard(summary) }
+    items(
+        items = rows,
+        key = { "sat-anomaly-" + it.key },
+        contentType = { "sat-anomaly" }
+    ) { row ->
+        val anomaly = row.anomaly
+        SensorAnomalyCard(
+            icon = anomaly.type.icon(),
+            title = row.title,
+            subtitle = row.subtitle,
+            severity = row.level,
+            confidence = null,
+            timestamp = anomaly.timestamp,
+            description = anomaly.description,
+            recommendations = anomaly.recommendations,
+            technicalDetails = anomaly.technicalDetails,
+            rawObject = anomaly
+        )
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun SatelliteAnomaliesContent(
-    anomalies: List<SatelliteAnomaly>,
-    onClear: (() -> Unit)? = null
-) {
-    // Group anomalies by category
-    val anomaliesByCategory = remember(anomalies) {
-        anomalies.groupBy { getAnomalyCategory(it.type) }
-    }
-
-    // Newest first, sorted once per list change. type-timestamp alone collides (two checks can
-    // fire the same type in the same millisecond), so the description hash is part of the key;
-    // exact repeats keep every occurrence with a suffix (see uniqueSatelliteScreenKeys).
-    val keyedAnomalies = remember(anomalies) {
-        uniqueSatelliteScreenKeys(anomalies.sortedByDescending { it.timestamp }) {
-            "${it.type}-${it.timestamp}-${it.description.hashCode()}"
+private fun DetectionCategoriesCard() {
+    SatelliteCard(title = "Detection categories") {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
+            SatelliteAnomalyCategory.entries.forEach { category ->
+                StatusChip(label = category.displayName, tone = StatusTone.INFO, icon = category.icon)
+            }
         }
+        Text(
+            text = "Detection includes Doppler shift analysis, orbital (TLE) tracking, signal strength analysis, " +
+                "protocol validation, encryption monitoring, location correlation, behavioural patterns, and more.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = FlockTheme.spacing.sm)
+        )
     }
+}
 
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (anomalies.isEmpty()) {
-            item(key = "sat-anomalies-empty", contentType = "sat-anomalies-empty") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp),
-                            tint = FlockTheme.colors.statusActive
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "No Satellite Anomalies",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = FlockTheme.colors.statusActive
-                        )
-                        Text(
-                            text = "Comprehensive NTN monitoring active",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "Monitoring 70+ anomaly types across 12 categories",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            // Show detection capabilities even when no anomalies
-            item(key = "sat-capabilities", contentType = "sat-capabilities") {
-                DetectionCapabilitiesCard()
-            }
-        } else {
-            // Header with count
-            item(key = "sat-anomalies-header", contentType = "sat-anomalies-header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CategorySummaryCard(summary: List<SatelliteCategoryCount>) {
+    SatelliteCard(title = "Anomalies by category") {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
+            summary.forEach { entry ->
+                val accent = if (entry.highCount > 0) FlockTheme.colors.statusError else FlockTheme.colors.protocolSatellite
+                Surface(shape = FlockTheme.shapes.sm, color = accent.tintedContainer()) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.padding(horizontal = FlockTheme.spacing.md, vertical = FlockTheme.spacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Warning,
+                            imageVector = entry.category.icon,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(20.dp)
+                            tint = accent,
+                            modifier = Modifier.size(FlockTheme.sizes.iconSm)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Satellite Anomalies (${anomalies.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    onClear?.let { clearAction ->
-                        TextButton(onClick = clearAction) {
-                            Text("Clear All")
-                        }
-                    }
-                }
-            }
-
-            // Category summary card
-            item(key = "sat-category-summary", contentType = "sat-category-summary") {
-                AnomalyCategorySummaryCard(anomaliesByCategory = anomaliesByCategory)
-            }
-
-            // Individual anomaly cards
-            items(
-                items = keyedAnomalies,
-                key = { "sat-anomaly-" + it.first },
-                contentType = { "sat-anomaly" }
-            ) { (_, anomaly) ->
-                SatelliteAnomalyFullCard(anomaly = anomaly)
-            }
-        }
-
-        item(key = "sat-anomalies-bottom-spacer", contentType = "sat-anomalies-bottom-spacer") {
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-    }
-}
-
-/**
- * Card showing detection capabilities when no anomalies are present
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DetectionCapabilitiesCard() {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Security,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "Detection Categories",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AnomalyCategory.entries.forEach { category ->
-                    AssistChip(
-                        onClick = { },
-                        label = { Text(category.displayName, style = MaterialTheme.typography.labelSmall) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = category.icon,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = category.color
-                            )
-                        },
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = category.color.copy(alpha = 0.1f)
-                        )
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            Divider()
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = "Detection includes: Doppler shift analysis, TLE orbital tracking, signal strength analysis, protocol validation, encryption monitoring, location correlation, behavioral patterns, and more.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-/**
- * Summary card showing anomaly counts by category
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AnomalyCategorySummaryCard(
-    anomaliesByCategory: Map<AnomalyCategory, List<SatelliteAnomaly>>
-) {
-    val sortedCategories = remember(anomaliesByCategory) {
-        anomaliesByCategory.entries.sortedByDescending { it.value.size }
-    }
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Analytics,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "Anomalies by Category",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                sortedCategories.forEach { (category, categoryAnomalies) ->
-                        val highSeverityCount = categoryAnomalies.count {
-                            it.severity == AnomalySeverity.CRITICAL || it.severity == AnomalySeverity.HIGH
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = category.color.copy(alpha = 0.15f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = category.icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = category.color
-                                )
-                                Column {
-                                    Text(
-                                        text = category.displayName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = category.color
-                                    )
-                                    Text(
-                                        text = "${categoryAnomalies.size} detected" +
-                                            if (highSeverityCount > 0) " ($highSeverityCount critical)" else "",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SatelliteAnomalyFullCard(
-    anomaly: SatelliteAnomaly
-) {
-    val severityColor = when (anomaly.severity) {
-        AnomalySeverity.CRITICAL -> FlockTheme.colors.statusError
-        AnomalySeverity.HIGH -> FlockTheme.colors.statusError
-        AnomalySeverity.MEDIUM -> FlockTheme.colors.statusWarning
-        AnomalySeverity.LOW -> FlockTheme.colors.statusDisabled
-        AnomalySeverity.INFO -> FlockTheme.colors.threatInfo.accent
-    }
-
-    val category = getAnomalyCategory(anomaly.type)
-    var expanded by remember { mutableStateOf(false) }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = severityColor.copy(alpha = 0.1f)
-        ),
-        onClick = { expanded = !expanded }
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    // Category icon with severity indicator
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = category.icon,
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = category.color
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(severityColor)
-                        )
-                    }
-
-                    Column {
-                        Text(
-                            text = formatAnomalyType(anomaly.type),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
+                        Column {
                             Text(
-                                text = category.displayName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = category.color
+                                text = entry.category.displayName,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "•",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = UiTimeFormat.format(anomaly.timestamp, "HH:mm:ss"),
+                                text = "${entry.count} detected" +
+                                    if (entry.highCount > 0) " (${entry.highCount} high or critical)" else "",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
-
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = severityColor.copy(alpha = 0.2f)
-                ) {
-                    Text(
-                        text = anomaly.severity.name,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = severityColor
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = anomaly.description,
-                style = MaterialTheme.typography.bodyMedium
-            )
-
-            AnimatedVisibility(visible = expanded) {
-                Column {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Divider()
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    if (anomaly.technicalDetails.isNotEmpty()) {
-                        Text(
-                            text = "Technical Details:",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        anomaly.technicalDetails.forEach { (key, value) ->
-                            Text(
-                                text = "• $key: $value",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    if (anomaly.recommendations.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "Recommendations:",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        anomaly.recommendations.forEach { rec ->
-                            Text(
-                                text = "• $rec",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
     }
 }
 
-/**
- * Anomaly detection categories for grouping and display
- */
-enum class AnomalyCategory(
-    val displayName: String,
-    val icon: ImageVector,
-    val color: Color
-) {
-    TIMING(
-        "Timing & Latency",
-        Icons.Default.Speed,
-        Color(0xFF2196F3)
-    ),
-    ORBITAL(
-        "Orbital & Ephemeris",
-        Icons.Default.Public,
-        Color(0xFF9C27B0)
-    ),
-    SIGNAL(
-        "Signal & RF",
-        Icons.Default.SignalCellular4Bar,
-        Color(0xFF4CAF50)
-    ),
-    PROTOCOL(
-        "Protocol & Network",
-        Icons.Default.Router,
-        Color(0xFF00BCD4)
-    ),
-    SECURITY(
-        "Security",
-        Icons.Default.Security,
-        Color(0xFFF44336)
-    ),
-    COVERAGE(
-        "Coverage & Location",
-        Icons.Default.Map,
-        Color(0xFFFF9800)
-    ),
-    CORRELATION(
-        "Cross-System",
-        Icons.Default.CompareArrows,
-        Color(0xFF795548)
-    ),
-    BEHAVIORAL(
-        "Behavioral",
-        Icons.Default.Psychology,
-        Color(0xFFE91E63)
-    ),
-    HARDWARE(
-        "Hardware/Modem",
-        Icons.Default.Memory,
-        Color(0xFF607D8B)
-    ),
-    PROVIDER(
-        "Provider-Specific",
-        Icons.Outlined.Satellite,
-        Color(0xFF3F51B5)
-    ),
-    MESSAGE(
-        "Message/Data",
-        Icons.Default.Sms,
-        Color(0xFF009688)
-    ),
-    EMERGENCY(
-        "Emergency Services",
-        Icons.Default.Emergency,
-        Color(0xFFD32F2F)
-    ),
-    CORE(
-        "Core Detection",
-        Icons.Default.Warning,
-        Color(0xFFFF5722)
-    )
+/** Satellite anomaly categories, for grouping and the empty state. Icons only; colour comes from severity. */
+internal enum class SatelliteAnomalyCategory(val displayName: String, val icon: ImageVector) {
+    TIMING("Timing & latency", Icons.Filled.Speed),
+    ORBITAL("Orbital & ephemeris", Icons.Filled.Public),
+    SIGNAL("Signal & RF", Icons.Filled.SignalCellular4Bar),
+    PROTOCOL("Protocol & network", Icons.Filled.Router),
+    SECURITY("Security", Icons.Filled.Security),
+    COVERAGE("Coverage & location", Icons.Filled.Map),
+    CORRELATION("Cross-system", Icons.Filled.SyncAlt),
+    BEHAVIORAL("Behavioural", Icons.Filled.Psychology),
+    HARDWARE("Hardware / modem", Icons.Filled.Memory),
+    PROVIDER("Provider-specific", Icons.Filled.SatelliteAlt),
+    MESSAGE("Message / data", Icons.Filled.Sms),
+    EMERGENCY("Emergency services", Icons.Filled.Emergency),
+    CORE("Core detection", Icons.Filled.Warning)
 }
 
-private fun getAnomalyCategory(type: SatelliteAnomalyType): AnomalyCategory {
-    return when (type) {
-        // Informational
-        SatelliteAnomalyType.SATELLITE_SWITCHOVER -> AnomalyCategory.CORE
+internal fun satelliteAnomalyCategory(type: SatelliteAnomalyType): SatelliteAnomalyCategory = when (type) {
+    SatelliteAnomalyType.SATELLITE_SWITCHOVER -> SatelliteAnomalyCategory.CORE
 
-        // Timing & Latency
-        SatelliteAnomalyType.RTT_ORBIT_MISMATCH,
-        SatelliteAnomalyType.DOPPLER_SHIFT_MISMATCH,
-        SatelliteAnomalyType.PROPAGATION_DELAY_VARIANCE_WRONG,
-        SatelliteAnomalyType.TIMING_ADVANCE_TOO_SMALL,
-        SatelliteAnomalyType.HARQ_RETRANSMISSION_TIMING_WRONG,
-        SatelliteAnomalyType.HANDOVER_TIMING_IMPOSSIBLE,
-        SatelliteAnomalyType.MESSAGE_LATENCY_WRONG,
-        SatelliteAnomalyType.ACK_TIMING_TERRESTRIAL,
-        SatelliteAnomalyType.TIMING_ADVANCE_ANOMALY -> AnomalyCategory.TIMING
+    SatelliteAnomalyType.RTT_ORBIT_MISMATCH,
+    SatelliteAnomalyType.DOPPLER_SHIFT_MISMATCH,
+    SatelliteAnomalyType.PROPAGATION_DELAY_VARIANCE_WRONG,
+    SatelliteAnomalyType.TIMING_ADVANCE_TOO_SMALL,
+    SatelliteAnomalyType.HARQ_RETRANSMISSION_TIMING_WRONG,
+    SatelliteAnomalyType.HANDOVER_TIMING_IMPOSSIBLE,
+    SatelliteAnomalyType.MESSAGE_LATENCY_WRONG,
+    SatelliteAnomalyType.ACK_TIMING_TERRESTRIAL,
+    SatelliteAnomalyType.TIMING_ADVANCE_ANOMALY -> SatelliteAnomalyCategory.TIMING
 
-        // Orbital & Ephemeris
-        SatelliteAnomalyType.EPHEMERIS_MISMATCH,
-        SatelliteAnomalyType.SATELLITE_BELOW_HORIZON,
-        SatelliteAnomalyType.WRONG_ORBITAL_PLANE,
-        SatelliteAnomalyType.PASS_DURATION_EXCEEDED,
-        SatelliteAnomalyType.ELEVATION_ANGLE_IMPOSSIBLE,
-        SatelliteAnomalyType.TLE_POSITION_MISMATCH,
-        SatelliteAnomalyType.CARRIER_FREQUENCY_DRIFT_WRONG,
-        SatelliteAnomalyType.GNSS_NTN_TIME_CONFLICT,
-        SatelliteAnomalyType.TIME_OF_DAY_VISIBILITY_ANOMALY -> AnomalyCategory.ORBITAL
+    SatelliteAnomalyType.EPHEMERIS_MISMATCH,
+    SatelliteAnomalyType.SATELLITE_BELOW_HORIZON,
+    SatelliteAnomalyType.WRONG_ORBITAL_PLANE,
+    SatelliteAnomalyType.PASS_DURATION_EXCEEDED,
+    SatelliteAnomalyType.ELEVATION_ANGLE_IMPOSSIBLE,
+    SatelliteAnomalyType.TLE_POSITION_MISMATCH,
+    SatelliteAnomalyType.CARRIER_FREQUENCY_DRIFT_WRONG,
+    SatelliteAnomalyType.GNSS_NTN_TIME_CONFLICT,
+    SatelliteAnomalyType.TIME_OF_DAY_VISIBILITY_ANOMALY -> SatelliteAnomalyCategory.ORBITAL
 
-        // Signal & RF
-        SatelliteAnomalyType.SIGNAL_TOO_STRONG,
-        SatelliteAnomalyType.WRONG_POLARIZATION,
-        SatelliteAnomalyType.BANDWIDTH_MISMATCH,
-        SatelliteAnomalyType.MULTIPATH_IN_CLEAR_SKY,
-        SatelliteAnomalyType.SUBCARRIER_SPACING_WRONG,
-        SatelliteAnomalyType.NTN_BAND_MISMATCH,
-        SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> AnomalyCategory.SIGNAL
+    SatelliteAnomalyType.SIGNAL_TOO_STRONG,
+    SatelliteAnomalyType.WRONG_POLARIZATION,
+    SatelliteAnomalyType.BANDWIDTH_MISMATCH,
+    SatelliteAnomalyType.MULTIPATH_IN_CLEAR_SKY,
+    SatelliteAnomalyType.SUBCARRIER_SPACING_WRONG,
+    SatelliteAnomalyType.NTN_BAND_MISMATCH,
+    SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> SatelliteAnomalyCategory.SIGNAL
 
-        // Protocol & Network
-        SatelliteAnomalyType.SUSPICIOUS_NTN_PARAMETERS,
-        SatelliteAnomalyType.MIB_SIB_INCONSISTENT,
-        SatelliteAnomalyType.PLMN_NOT_NTN_REGISTERED,
-        SatelliteAnomalyType.CELL_ID_FORMAT_WRONG,
-        SatelliteAnomalyType.PAGING_CYCLE_TERRESTRIAL,
-        SatelliteAnomalyType.DRX_TOO_SHORT,
-        SatelliteAnomalyType.RACH_PROCEDURE_WRONG,
-        SatelliteAnomalyType.MEASUREMENT_GAP_MISSING,
-        SatelliteAnomalyType.GNSS_ASSISTANCE_REJECTED -> AnomalyCategory.PROTOCOL
+    SatelliteAnomalyType.SUSPICIOUS_NTN_PARAMETERS,
+    SatelliteAnomalyType.MIB_SIB_INCONSISTENT,
+    SatelliteAnomalyType.PLMN_NOT_NTN_REGISTERED,
+    SatelliteAnomalyType.CELL_ID_FORMAT_WRONG,
+    SatelliteAnomalyType.PAGING_CYCLE_TERRESTRIAL,
+    SatelliteAnomalyType.DRX_TOO_SHORT,
+    SatelliteAnomalyType.RACH_PROCEDURE_WRONG,
+    SatelliteAnomalyType.MEASUREMENT_GAP_MISSING,
+    SatelliteAnomalyType.GNSS_ASSISTANCE_REJECTED -> SatelliteAnomalyCategory.PROTOCOL
 
-        // Security
-        SatelliteAnomalyType.ENCRYPTION_DOWNGRADE,
-        SatelliteAnomalyType.IDENTITY_REQUEST_FLOOD,
-        SatelliteAnomalyType.REPLAY_ATTACK_DETECTED,
-        SatelliteAnomalyType.CERTIFICATE_MISMATCH,
-        SatelliteAnomalyType.NULL_CIPHER_OFFERED,
-        SatelliteAnomalyType.AUTH_REJECT_LOOP,
-        SatelliteAnomalyType.SUPI_CONCEALMENT_DISABLED -> AnomalyCategory.SECURITY
+    SatelliteAnomalyType.ENCRYPTION_DOWNGRADE,
+    SatelliteAnomalyType.IDENTITY_REQUEST_FLOOD,
+    SatelliteAnomalyType.REPLAY_ATTACK_DETECTED,
+    SatelliteAnomalyType.CERTIFICATE_MISMATCH,
+    SatelliteAnomalyType.NULL_CIPHER_OFFERED,
+    SatelliteAnomalyType.AUTH_REJECT_LOOP,
+    SatelliteAnomalyType.SUPI_CONCEALMENT_DISABLED -> SatelliteAnomalyCategory.SECURITY
 
-        // Coverage & Location
-        SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA,
-        SatelliteAnomalyType.NTN_IN_FULL_TERRESTRIAL_COVERAGE,
-        SatelliteAnomalyType.COVERAGE_HOLE_IMPOSSIBLE,
-        SatelliteAnomalyType.GEOFENCE_VIOLATION,
-        SatelliteAnomalyType.INDOOR_SATELLITE_CONNECTION,
-        SatelliteAnomalyType.ALTITUDE_INCOMPATIBLE,
-        SatelliteAnomalyType.URBAN_CANYON_SATELLITE,
-        SatelliteAnomalyType.GNSS_POSITION_COVERAGE_MISMATCH -> AnomalyCategory.COVERAGE
+    SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA,
+    SatelliteAnomalyType.NTN_IN_FULL_TERRESTRIAL_COVERAGE,
+    SatelliteAnomalyType.COVERAGE_HOLE_IMPOSSIBLE,
+    SatelliteAnomalyType.GEOFENCE_VIOLATION,
+    SatelliteAnomalyType.INDOOR_SATELLITE_CONNECTION,
+    SatelliteAnomalyType.ALTITUDE_INCOMPATIBLE,
+    SatelliteAnomalyType.URBAN_CANYON_SATELLITE,
+    SatelliteAnomalyType.GNSS_POSITION_COVERAGE_MISMATCH -> SatelliteAnomalyCategory.COVERAGE
 
-        // Cross-System Correlation
-        SatelliteAnomalyType.SIMULTANEOUS_GNSS_JAMMING,
-        SatelliteAnomalyType.CELLULAR_NTN_GEOMETRY_IMPOSSIBLE,
-        SatelliteAnomalyType.WIFI_SATELLITE_CONFLICT -> AnomalyCategory.CORRELATION
+    SatelliteAnomalyType.SIMULTANEOUS_GNSS_JAMMING,
+    SatelliteAnomalyType.CELLULAR_NTN_GEOMETRY_IMPOSSIBLE,
+    SatelliteAnomalyType.WIFI_SATELLITE_CONFLICT -> SatelliteAnomalyCategory.CORRELATION
 
-        // Behavioral
-        SatelliteAnomalyType.NTN_CAMPING_PERSISTENT,
-        SatelliteAnomalyType.FORCED_NTN_AFTER_CALL,
-        SatelliteAnomalyType.HANDOVER_BACK_BLOCKED,
-        SatelliteAnomalyType.NTN_TRACKING_PATTERN,
-        SatelliteAnomalyType.SELECTIVE_NTN_ROUTING,
-        SatelliteAnomalyType.PEER_DEVICE_DIVERGENCE,
-        SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> AnomalyCategory.BEHAVIORAL
+    SatelliteAnomalyType.NTN_CAMPING_PERSISTENT,
+    SatelliteAnomalyType.FORCED_NTN_AFTER_CALL,
+    SatelliteAnomalyType.HANDOVER_BACK_BLOCKED,
+    SatelliteAnomalyType.NTN_TRACKING_PATTERN,
+    SatelliteAnomalyType.SELECTIVE_NTN_ROUTING,
+    SatelliteAnomalyType.PEER_DEVICE_DIVERGENCE,
+    SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> SatelliteAnomalyCategory.BEHAVIORAL
 
-        // Hardware/Modem
-        SatelliteAnomalyType.UNEXPECTED_MODEM_STATE,
-        SatelliteAnomalyType.MODEM_STATE_TRANSITION_IMPOSSIBLE,
-        SatelliteAnomalyType.CAPABILITY_ANNOUNCEMENT_WRONG,
-        SatelliteAnomalyType.BASEBAND_FIRMWARE_TAMPERED,
-        SatelliteAnomalyType.ANTENNA_CONFIGURATION_WRONG,
-        SatelliteAnomalyType.POWER_CLASS_MISMATCH,
-        SatelliteAnomalyType.SIMULTANEOUS_BAND_CONFLICT,
-        SatelliteAnomalyType.CAPABILITY_MISMATCH -> AnomalyCategory.HARDWARE
+    SatelliteAnomalyType.UNEXPECTED_MODEM_STATE,
+    SatelliteAnomalyType.MODEM_STATE_TRANSITION_IMPOSSIBLE,
+    SatelliteAnomalyType.CAPABILITY_ANNOUNCEMENT_WRONG,
+    SatelliteAnomalyType.BASEBAND_FIRMWARE_TAMPERED,
+    SatelliteAnomalyType.ANTENNA_CONFIGURATION_WRONG,
+    SatelliteAnomalyType.POWER_CLASS_MISMATCH,
+    SatelliteAnomalyType.SIMULTANEOUS_BAND_CONFLICT,
+    SatelliteAnomalyType.CAPABILITY_MISMATCH -> SatelliteAnomalyCategory.HARDWARE
 
-        // Provider-Specific
-        SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK,
-        SatelliteAnomalyType.STARLINK_ORBITAL_PARAMS_WRONG,
-        SatelliteAnomalyType.SKYLO_MODEM_MISSING,
-        SatelliteAnomalyType.IRIDIUM_CONSTELLATION_MISMATCH,
-        SatelliteAnomalyType.GLOBALSTAR_BAND_WRONG,
-        SatelliteAnomalyType.AST_SPACEMOBILE_PREMATURE,
-        SatelliteAnomalyType.PROVIDER_CAPABILITY_MISMATCH -> AnomalyCategory.PROVIDER
+    SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK,
+    SatelliteAnomalyType.STARLINK_ORBITAL_PARAMS_WRONG,
+    SatelliteAnomalyType.SKYLO_MODEM_MISSING,
+    SatelliteAnomalyType.IRIDIUM_CONSTELLATION_MISMATCH,
+    SatelliteAnomalyType.GLOBALSTAR_BAND_WRONG,
+    SatelliteAnomalyType.AST_SPACEMOBILE_PREMATURE,
+    SatelliteAnomalyType.PROVIDER_CAPABILITY_MISMATCH -> SatelliteAnomalyCategory.PROVIDER
 
-        // Message/Data
-        SatelliteAnomalyType.SMS_ROUTING_SUSPICIOUS,
-        SatelliteAnomalyType.DATAGRAM_SIZE_EXCEEDED,
-        SatelliteAnomalyType.STORE_FORWARD_MISSING,
-        SatelliteAnomalyType.SATELLITE_ID_REUSE -> AnomalyCategory.MESSAGE
+    SatelliteAnomalyType.SMS_ROUTING_SUSPICIOUS,
+    SatelliteAnomalyType.DATAGRAM_SIZE_EXCEEDED,
+    SatelliteAnomalyType.STORE_FORWARD_MISSING,
+    SatelliteAnomalyType.SATELLITE_ID_REUSE -> SatelliteAnomalyCategory.MESSAGE
 
-        // Emergency Services
-        SatelliteAnomalyType.SOS_REDIRECT_SUSPICIOUS,
-        SatelliteAnomalyType.E911_LOCATION_INJECTION,
-        SatelliteAnomalyType.EMERGENCY_CALL_BLOCKED,
-        SatelliteAnomalyType.FAKE_EMERGENCY_ALERT -> AnomalyCategory.EMERGENCY
+    SatelliteAnomalyType.SOS_REDIRECT_SUSPICIOUS,
+    SatelliteAnomalyType.E911_LOCATION_INJECTION,
+    SatelliteAnomalyType.EMERGENCY_CALL_BLOCKED,
+    SatelliteAnomalyType.FAKE_EMERGENCY_ALERT -> SatelliteAnomalyCategory.EMERGENCY
 
-        // Core Detection
-        SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION,
-        SatelliteAnomalyType.FORCED_SATELLITE_HANDOFF,
-        SatelliteAnomalyType.DOWNGRADE_TO_SATELLITE -> AnomalyCategory.CORE
-    }
+    SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION,
+    SatelliteAnomalyType.FORCED_SATELLITE_HANDOFF,
+    SatelliteAnomalyType.DOWNGRADE_TO_SATELLITE -> SatelliteAnomalyCategory.CORE
 }
 
-private fun formatAnomalyType(type: SatelliteAnomalyType): String {
-    return when (type) {
-        // Informational
-        SatelliteAnomalyType.SATELLITE_SWITCHOVER -> "Satellite Switchover"
-
-        // Core anomaly types
-        SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION -> "Unexpected Satellite"
-        SatelliteAnomalyType.FORCED_SATELLITE_HANDOFF -> "Forced Handoff"
-        SatelliteAnomalyType.SUSPICIOUS_NTN_PARAMETERS -> "Suspicious Parameters"
-        SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK -> "Unknown Network"
-        SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA -> "Satellite in Coverage"
-        SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> "Rapid Switching"
-        SatelliteAnomalyType.NTN_BAND_MISMATCH -> "Band Mismatch"
-        SatelliteAnomalyType.TIMING_ADVANCE_ANOMALY -> "Timing Anomaly"
-        SatelliteAnomalyType.EPHEMERIS_MISMATCH -> "Ephemeris Mismatch"
-        SatelliteAnomalyType.DOWNGRADE_TO_SATELLITE -> "Network Downgrade"
-        SatelliteAnomalyType.RTT_ORBIT_MISMATCH -> "RTT/Orbit Mismatch"
-        SatelliteAnomalyType.UNEXPECTED_MODEM_STATE -> "Modem State Anomaly"
-        SatelliteAnomalyType.CAPABILITY_MISMATCH -> "Capability Mismatch"
-        SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> "Invalid NTN Band"
-
-        // Timing & Latency anomalies
-        SatelliteAnomalyType.DOPPLER_SHIFT_MISMATCH -> "Doppler Mismatch"
-        SatelliteAnomalyType.PROPAGATION_DELAY_VARIANCE_WRONG -> "Propagation Delay"
-        SatelliteAnomalyType.TIMING_ADVANCE_TOO_SMALL -> "TA Too Small"
-        SatelliteAnomalyType.HARQ_RETRANSMISSION_TIMING_WRONG -> "HARQ Timing"
-        SatelliteAnomalyType.HANDOVER_TIMING_IMPOSSIBLE -> "Handover Timing"
-        SatelliteAnomalyType.MESSAGE_LATENCY_WRONG -> "Message Latency"
-        SatelliteAnomalyType.ACK_TIMING_TERRESTRIAL -> "ACK Timing"
-
-        // Orbital & Ephemeris anomalies
-        SatelliteAnomalyType.SATELLITE_BELOW_HORIZON -> "Below Horizon"
-        SatelliteAnomalyType.WRONG_ORBITAL_PLANE -> "Orbital Plane"
-        SatelliteAnomalyType.PASS_DURATION_EXCEEDED -> "Pass Duration"
-        SatelliteAnomalyType.ELEVATION_ANGLE_IMPOSSIBLE -> "Elevation Angle"
-        SatelliteAnomalyType.TLE_POSITION_MISMATCH -> "TLE Position"
-        SatelliteAnomalyType.CARRIER_FREQUENCY_DRIFT_WRONG -> "Frequency Drift"
-        SatelliteAnomalyType.GNSS_NTN_TIME_CONFLICT -> "Time Conflict"
-        SatelliteAnomalyType.TIME_OF_DAY_VISIBILITY_ANOMALY -> "Visibility"
-
-        // Signal & RF anomalies
-        SatelliteAnomalyType.SIGNAL_TOO_STRONG -> "Signal Too Strong"
-        SatelliteAnomalyType.WRONG_POLARIZATION -> "Polarization"
-        SatelliteAnomalyType.BANDWIDTH_MISMATCH -> "Bandwidth"
-        SatelliteAnomalyType.MULTIPATH_IN_CLEAR_SKY -> "Multipath"
-        SatelliteAnomalyType.SUBCARRIER_SPACING_WRONG -> "Subcarrier Spacing"
-
-        // Protocol & Network anomalies
-        SatelliteAnomalyType.MIB_SIB_INCONSISTENT -> "MIB/SIB"
-        SatelliteAnomalyType.PLMN_NOT_NTN_REGISTERED -> "PLMN Invalid"
-        SatelliteAnomalyType.CELL_ID_FORMAT_WRONG -> "Cell ID Format"
-        SatelliteAnomalyType.PAGING_CYCLE_TERRESTRIAL -> "Paging Cycle"
-        SatelliteAnomalyType.DRX_TOO_SHORT -> "DRX Too Short"
-        SatelliteAnomalyType.RACH_PROCEDURE_WRONG -> "RACH Procedure"
-        SatelliteAnomalyType.MEASUREMENT_GAP_MISSING -> "Measurement Gap"
-        SatelliteAnomalyType.GNSS_ASSISTANCE_REJECTED -> "GNSS Rejected"
-
-        // Security anomalies
-        SatelliteAnomalyType.ENCRYPTION_DOWNGRADE -> "Encryption Downgrade"
-        SatelliteAnomalyType.IDENTITY_REQUEST_FLOOD -> "Identity Flood"
-        SatelliteAnomalyType.REPLAY_ATTACK_DETECTED -> "Replay Attack"
-        SatelliteAnomalyType.CERTIFICATE_MISMATCH -> "Certificate"
-        SatelliteAnomalyType.NULL_CIPHER_OFFERED -> "Null Cipher"
-        SatelliteAnomalyType.AUTH_REJECT_LOOP -> "Auth Reject Loop"
-        SatelliteAnomalyType.SUPI_CONCEALMENT_DISABLED -> "SUPI Exposed"
-
-        // Coverage & Location anomalies
-        SatelliteAnomalyType.NTN_IN_FULL_TERRESTRIAL_COVERAGE -> "NTN in Coverage"
-        SatelliteAnomalyType.COVERAGE_HOLE_IMPOSSIBLE -> "Coverage Hole"
-        SatelliteAnomalyType.GEOFENCE_VIOLATION -> "Geofence"
-        SatelliteAnomalyType.INDOOR_SATELLITE_CONNECTION -> "Indoor Connection"
-        SatelliteAnomalyType.ALTITUDE_INCOMPATIBLE -> "Altitude"
-        SatelliteAnomalyType.URBAN_CANYON_SATELLITE -> "Urban Canyon"
-        SatelliteAnomalyType.GNSS_POSITION_COVERAGE_MISMATCH -> "Position Mismatch"
-
-        // Cross-system anomalies
-        SatelliteAnomalyType.SIMULTANEOUS_GNSS_JAMMING -> "GNSS Jamming"
-        SatelliteAnomalyType.CELLULAR_NTN_GEOMETRY_IMPOSSIBLE -> "Cell Geometry"
-        SatelliteAnomalyType.WIFI_SATELLITE_CONFLICT -> "WiFi Conflict"
-
-        // Behavioral anomalies
-        SatelliteAnomalyType.NTN_CAMPING_PERSISTENT -> "Persistent Camping"
-        SatelliteAnomalyType.FORCED_NTN_AFTER_CALL -> "Forced After Call"
-        SatelliteAnomalyType.HANDOVER_BACK_BLOCKED -> "Handover Blocked"
-        SatelliteAnomalyType.NTN_TRACKING_PATTERN -> "Tracking Pattern"
-        SatelliteAnomalyType.SELECTIVE_NTN_ROUTING -> "Selective Routing"
-        SatelliteAnomalyType.PEER_DEVICE_DIVERGENCE -> "Peer Divergence"
-
-        // Hardware/Modem anomalies
-        SatelliteAnomalyType.MODEM_STATE_TRANSITION_IMPOSSIBLE -> "Modem Transition"
-        SatelliteAnomalyType.CAPABILITY_ANNOUNCEMENT_WRONG -> "Capability Wrong"
-        SatelliteAnomalyType.BASEBAND_FIRMWARE_TAMPERED -> "Firmware Tampered"
-        SatelliteAnomalyType.ANTENNA_CONFIGURATION_WRONG -> "Antenna Config"
-        SatelliteAnomalyType.POWER_CLASS_MISMATCH -> "Power Class"
-        SatelliteAnomalyType.SIMULTANEOUS_BAND_CONFLICT -> "Band Conflict"
-
-        // Provider-specific anomalies
-        SatelliteAnomalyType.STARLINK_ORBITAL_PARAMS_WRONG -> "Starlink Params"
-        SatelliteAnomalyType.SKYLO_MODEM_MISSING -> "Skylo Missing"
-        SatelliteAnomalyType.IRIDIUM_CONSTELLATION_MISMATCH -> "Iridium Mismatch"
-        SatelliteAnomalyType.GLOBALSTAR_BAND_WRONG -> "Globalstar Band"
-        SatelliteAnomalyType.AST_SPACEMOBILE_PREMATURE -> "AST Premature"
-        SatelliteAnomalyType.PROVIDER_CAPABILITY_MISMATCH -> "Provider Capability"
-
-        // Message/Data anomalies
-        SatelliteAnomalyType.SMS_ROUTING_SUSPICIOUS -> "SMS Routing"
-        SatelliteAnomalyType.DATAGRAM_SIZE_EXCEEDED -> "Datagram Size"
-        SatelliteAnomalyType.STORE_FORWARD_MISSING -> "Store/Forward"
-        SatelliteAnomalyType.SATELLITE_ID_REUSE -> "Satellite ID Reuse"
-
-        // Emergency anomalies
-        SatelliteAnomalyType.SOS_REDIRECT_SUSPICIOUS -> "SOS Redirect"
-        SatelliteAnomalyType.E911_LOCATION_INJECTION -> "E911 Injection"
-        SatelliteAnomalyType.EMERGENCY_CALL_BLOCKED -> "Emergency Blocked"
-        SatelliteAnomalyType.FAKE_EMERGENCY_ALERT -> "Fake Alert"
-    }
+internal fun satelliteAnomalyTypeLabel(type: SatelliteAnomalyType): String = when (type) {
+    SatelliteAnomalyType.SATELLITE_SWITCHOVER -> "Satellite switchover"
+    SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION -> "Unexpected satellite"
+    SatelliteAnomalyType.FORCED_SATELLITE_HANDOFF -> "Forced handoff"
+    SatelliteAnomalyType.SUSPICIOUS_NTN_PARAMETERS -> "Suspicious parameters"
+    SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK -> "Unknown network"
+    SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA -> "Satellite in coverage"
+    SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> "Rapid switching"
+    SatelliteAnomalyType.NTN_BAND_MISMATCH -> "Band mismatch"
+    SatelliteAnomalyType.TIMING_ADVANCE_ANOMALY -> "Timing anomaly"
+    SatelliteAnomalyType.EPHEMERIS_MISMATCH -> "Ephemeris mismatch"
+    SatelliteAnomalyType.DOWNGRADE_TO_SATELLITE -> "Network downgrade"
+    SatelliteAnomalyType.RTT_ORBIT_MISMATCH -> "RTT / orbit mismatch"
+    SatelliteAnomalyType.UNEXPECTED_MODEM_STATE -> "Modem state anomaly"
+    SatelliteAnomalyType.CAPABILITY_MISMATCH -> "Capability mismatch"
+    SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> "Invalid NTN band"
+    SatelliteAnomalyType.DOPPLER_SHIFT_MISMATCH -> "Doppler mismatch"
+    SatelliteAnomalyType.PROPAGATION_DELAY_VARIANCE_WRONG -> "Propagation delay"
+    SatelliteAnomalyType.TIMING_ADVANCE_TOO_SMALL -> "Timing advance too small"
+    SatelliteAnomalyType.HARQ_RETRANSMISSION_TIMING_WRONG -> "HARQ timing"
+    SatelliteAnomalyType.HANDOVER_TIMING_IMPOSSIBLE -> "Handover timing"
+    SatelliteAnomalyType.MESSAGE_LATENCY_WRONG -> "Message latency"
+    SatelliteAnomalyType.ACK_TIMING_TERRESTRIAL -> "ACK timing"
+    SatelliteAnomalyType.SATELLITE_BELOW_HORIZON -> "Below horizon"
+    SatelliteAnomalyType.WRONG_ORBITAL_PLANE -> "Orbital plane"
+    SatelliteAnomalyType.PASS_DURATION_EXCEEDED -> "Pass duration"
+    SatelliteAnomalyType.ELEVATION_ANGLE_IMPOSSIBLE -> "Elevation angle"
+    SatelliteAnomalyType.TLE_POSITION_MISMATCH -> "TLE position"
+    SatelliteAnomalyType.CARRIER_FREQUENCY_DRIFT_WRONG -> "Frequency drift"
+    SatelliteAnomalyType.GNSS_NTN_TIME_CONFLICT -> "Time conflict"
+    SatelliteAnomalyType.TIME_OF_DAY_VISIBILITY_ANOMALY -> "Visibility"
+    SatelliteAnomalyType.SIGNAL_TOO_STRONG -> "Signal too strong"
+    SatelliteAnomalyType.WRONG_POLARIZATION -> "Polarization"
+    SatelliteAnomalyType.BANDWIDTH_MISMATCH -> "Bandwidth"
+    SatelliteAnomalyType.MULTIPATH_IN_CLEAR_SKY -> "Multipath"
+    SatelliteAnomalyType.SUBCARRIER_SPACING_WRONG -> "Subcarrier spacing"
+    SatelliteAnomalyType.MIB_SIB_INCONSISTENT -> "MIB / SIB"
+    SatelliteAnomalyType.PLMN_NOT_NTN_REGISTERED -> "PLMN invalid"
+    SatelliteAnomalyType.CELL_ID_FORMAT_WRONG -> "Cell ID format"
+    SatelliteAnomalyType.PAGING_CYCLE_TERRESTRIAL -> "Paging cycle"
+    SatelliteAnomalyType.DRX_TOO_SHORT -> "DRX too short"
+    SatelliteAnomalyType.RACH_PROCEDURE_WRONG -> "RACH procedure"
+    SatelliteAnomalyType.MEASUREMENT_GAP_MISSING -> "Measurement gap"
+    SatelliteAnomalyType.GNSS_ASSISTANCE_REJECTED -> "GNSS rejected"
+    SatelliteAnomalyType.ENCRYPTION_DOWNGRADE -> "Encryption downgrade"
+    SatelliteAnomalyType.IDENTITY_REQUEST_FLOOD -> "Identity flood"
+    SatelliteAnomalyType.REPLAY_ATTACK_DETECTED -> "Replay attack"
+    SatelliteAnomalyType.CERTIFICATE_MISMATCH -> "Certificate"
+    SatelliteAnomalyType.NULL_CIPHER_OFFERED -> "Null cipher"
+    SatelliteAnomalyType.AUTH_REJECT_LOOP -> "Auth reject loop"
+    SatelliteAnomalyType.SUPI_CONCEALMENT_DISABLED -> "SUPI exposed"
+    SatelliteAnomalyType.NTN_IN_FULL_TERRESTRIAL_COVERAGE -> "NTN in coverage"
+    SatelliteAnomalyType.COVERAGE_HOLE_IMPOSSIBLE -> "Coverage hole"
+    SatelliteAnomalyType.GEOFENCE_VIOLATION -> "Geofence"
+    SatelliteAnomalyType.INDOOR_SATELLITE_CONNECTION -> "Indoor connection"
+    SatelliteAnomalyType.ALTITUDE_INCOMPATIBLE -> "Altitude"
+    SatelliteAnomalyType.URBAN_CANYON_SATELLITE -> "Urban canyon"
+    SatelliteAnomalyType.GNSS_POSITION_COVERAGE_MISMATCH -> "Position mismatch"
+    SatelliteAnomalyType.SIMULTANEOUS_GNSS_JAMMING -> "GNSS jamming"
+    SatelliteAnomalyType.CELLULAR_NTN_GEOMETRY_IMPOSSIBLE -> "Cell geometry"
+    SatelliteAnomalyType.WIFI_SATELLITE_CONFLICT -> "Wi-Fi conflict"
+    SatelliteAnomalyType.NTN_CAMPING_PERSISTENT -> "Persistent camping"
+    SatelliteAnomalyType.FORCED_NTN_AFTER_CALL -> "Forced after call"
+    SatelliteAnomalyType.HANDOVER_BACK_BLOCKED -> "Handover blocked"
+    SatelliteAnomalyType.NTN_TRACKING_PATTERN -> "Tracking pattern"
+    SatelliteAnomalyType.SELECTIVE_NTN_ROUTING -> "Selective routing"
+    SatelliteAnomalyType.PEER_DEVICE_DIVERGENCE -> "Peer divergence"
+    SatelliteAnomalyType.MODEM_STATE_TRANSITION_IMPOSSIBLE -> "Modem transition"
+    SatelliteAnomalyType.CAPABILITY_ANNOUNCEMENT_WRONG -> "Capability wrong"
+    SatelliteAnomalyType.BASEBAND_FIRMWARE_TAMPERED -> "Firmware tampered"
+    SatelliteAnomalyType.ANTENNA_CONFIGURATION_WRONG -> "Antenna config"
+    SatelliteAnomalyType.POWER_CLASS_MISMATCH -> "Power class"
+    SatelliteAnomalyType.SIMULTANEOUS_BAND_CONFLICT -> "Band conflict"
+    SatelliteAnomalyType.STARLINK_ORBITAL_PARAMS_WRONG -> "Starlink parameters"
+    SatelliteAnomalyType.SKYLO_MODEM_MISSING -> "Skylo modem missing"
+    SatelliteAnomalyType.IRIDIUM_CONSTELLATION_MISMATCH -> "Iridium mismatch"
+    SatelliteAnomalyType.GLOBALSTAR_BAND_WRONG -> "Globalstar band"
+    SatelliteAnomalyType.AST_SPACEMOBILE_PREMATURE -> "AST premature"
+    SatelliteAnomalyType.PROVIDER_CAPABILITY_MISMATCH -> "Provider capability"
+    SatelliteAnomalyType.SMS_ROUTING_SUSPICIOUS -> "SMS routing"
+    SatelliteAnomalyType.DATAGRAM_SIZE_EXCEEDED -> "Datagram size"
+    SatelliteAnomalyType.STORE_FORWARD_MISSING -> "Store and forward"
+    SatelliteAnomalyType.SATELLITE_ID_REUSE -> "Satellite ID reuse"
+    SatelliteAnomalyType.SOS_REDIRECT_SUSPICIOUS -> "SOS redirect"
+    SatelliteAnomalyType.E911_LOCATION_INJECTION -> "E911 injection"
+    SatelliteAnomalyType.EMERGENCY_CALL_BLOCKED -> "Emergency blocked"
+    SatelliteAnomalyType.FAKE_EMERGENCY_ALERT -> "Fake alert"
 }

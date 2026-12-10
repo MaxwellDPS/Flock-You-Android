@@ -136,3 +136,96 @@ Interim choices (until Phase 3):
 - Design system: cards `component-bottom-bar`, `component-swipeable-detection-row`, `component-filter-chips`,
   `component-segmented-row`, `pattern-home`, `pattern-detection-detail`, `pattern-nearby`; `pattern-detail-sheet` and
   `pattern-history-list` marked superseded. CLAUDE.md navigation, file map and decision tree updated.
+
+## Phase 3 (ui-rework branch)
+
+- Fonts: the app switched from the platform font to bundled **IBM Plex Sans** (all UI text) and **IBM Plex Mono** (data
+  styles: identifiers and measurements). Static TTFs in `res/font` (400/500/600/700, no italics, no synthesised weights),
+  `FlockFonts.Sans` / `FlockFonts.Mono` in `ui/theme/Fonts.kt`, used by `Type.kt` (`TypographyFontTest`). SIL OFL 1.1 texts in
+  `assets/licenses/` (`IBM-Plex-OFL.txt`, `IBM-Plex-NOTICE.txt` with tags and SHA-256), shown by
+  `OpenSourceLicensesDialog.kt` from Settings. No runtime font download. Design tokens name the same families first in
+  `--fy-font-default` / `--fy-font-mono`; `scripts/design_system_artifact.py` refuses any other family.
+- Sensor template, `ui/components/sensor/` (previews and `ComponentContrastTest` pairs for each):
+  - `SensorScreen.kt`: the one scaffold. `FlockTopBar` with back, protocol hue, `SensorHeaderStatus` chip (Paused kept) and an
+    On/Off switch (`MainViewModelSensors.kt` applies it; ultrasonic asks for consent), optional `SensorTab`s with a saved scroll
+    per tab, one `LazyColumn` built with `sensorSection(key, contentType)` / `sensorSectionHeader`.
+  - `SensorHeroCard.kt` ("Connected now" + `SensorAlertBanner`), `SensorHistoryStrip.kt` (24 h bars drawn in `drawBehind`;
+    buckets from `ui/screens/SensorHistory.kt`, built off the main thread), `SensorAnomalyCard.kt`, `SensorExplainer.kt`
+    (`SensorExplainerCard`, `SensorLinkRow`, `SensorEmptyState`, `SensorStatGrid`), `SensorDiagnosticsSection.kt` (advanced
+    only, collects the 1 Hz health flow only while composed), `ObservationMap.kt` (user positions only, private tiles, absent
+    without `MAP_ENABLED`), `SensorIcons.kt` (Material icon per event / anomaly type; the emojis are gone).
+- Sensor screens (all `SensorScreen`, all sharing the `Route.Main` `MainViewModel` and collecting only their slice):
+  - Cellular (`CellularSensorScreen.kt`, `CellularSensorSections.kt`, `CellularSensorTechnical.kt`): alert banner, Connected now
+    (generation badge, operator, last generation change, signal, tower with new / known / trusted, MCC-MNC, encryption, roaming,
+    LAC / TAC; opens Cell info), 24 h strip, recent towers (open Tower detail), "Tower timeline and map", anomalies (simple shows 10,
+    advanced all), explainer; Technical details with the serving cell, cell info report, Shannon diag status (always a row, with
+    its payload), export counts and diagnostics.
+  - Wi-Fi (`WifiSecurityScreen.kt`, `WifiSensorSections.kt`, `WifiSensorTechnical.kt`): tabs Now / Threats / Networks / Events;
+    `SubsystemStatus.Paused` (device idle) and the throttle section kept; 24 h strip from the new Wi-Fi event stream.
+  - Bluetooth LE (`BluetoothSensorScreen.kt`, `BluetoothSensorSections.kt`, `BluetoothSensorSettingsViewModel.kt`): new
+    `Route.Bluetooth`; hero, 24 h detections, nearby preview (10, "See all in Nearby"), read-only scan settings per privilege mode.
+  - Satellite + GNSS (`SatelliteDetectionScreen.kt` + `SatelliteDetection*.kt`, `SatelliteSensorTechnical.kt`, `GnssSensorTab.kt`,
+    `GnssSensorTechnical.kt`): tabs Connection, GNSS, Anomalies, Coverage & rules; `Route.Gnss` opens the GNSS tab. The satellite
+    cards of the old Cellular page and the old Nearby GNSS / Sat segments live here.
+  - Ultrasonic (`UltrasonicDetectionScreen.kt`, `UltrasonicSensorSections.kt`, `UltrasonicSensorTechnical.kt`): microphone refused
+    / not scanning banners, hero, band card, 24 h strip, beacons, anomalies, events (the old Nearby Audio segment).
+  - RF (`RfDetectionScreen.kt`, `RfSensorSections.kt`, `RfSensorTechnical.kt`, `FlipperSensorTab.kt`, `FlipperSensorTechnical.kt`):
+    tabs RF analysis (risk hero, jammer banner, 24 h strip, events, anomalies, drones) and Flipper Zero (`FLIPPER_ZERO_ENABLED`:
+    connection, status, scheduler, FAP install, TPMS); `Route.Flipper` opens the RF screen on the Flipper tab. Only the selected
+    tab's state is collected.
+- Cell history:
+  - Cell info (`Route.CellInfo`; `CellInfoScreen.kt`, `CellInfoSections.kt`, `CellInfoFormat.kt`): serving cell(s) per SIM, every
+    neighbour, Shannon modem diagnostics. Models read as property maps off the main thread, so a missing property reads
+    "Unknown" and advanced mode lists every other property (`CellInfoFormatTest`).
+  - Tower timeline (`Route.CellTimeline`; `cellhistory/CellTimelineScreen.kt`, `CellTimelineFilters.kt`, `CellTimelineList.kt`,
+    `CellTimelineMapPane.kt`; replaces `CellularTimelineScreen.kt`): debounced search, chips (date range, 2G-5G, New / Known /
+    Trusted, anomalies only, SIM with two SIMs, event type, Clear), `ObservationMap` synced with the list (tap selects and centres;
+    stacked, side by side from 600 dp, can be hidden), day-grouped list paged by `CellHistoryViewModel` (next page within 10
+    rows), private-mode banner in ephemeral mode.
+  - Tower detail (`Route.CellTower(cellId)`, `Route.isValidCellId`; `cellhistory/CellTowerDetailScreen.kt`,
+    `CellTowerDetailSections.kt`, `CellTowerDetailViewModel`): trust state with its explanation, sightings map ("where your phone
+    was, not where the tower stands"), overview, paged sightings and events.
+- Data layer:
+  - Room schema 11 -> 12 (`MIGRATION_11_12` in `Database.kt`): `cell_tower_sightings` (user position, accuracy, dBm, RSRP / RSRQ /
+    SINR, TA, type / generation, SIM slot, PCI, ARFCN per sighting) and metadata columns on cell events and seen towers (cell ids,
+    MCC / MNC, LAC / TAC, PCI, ARFCN, band, network type / generation and previous generation, operator, SIM slot, location
+    accuracy). `data/repository/CellHistoryRepository.kt` serves the timeline and tower detail.
+  - Recording (`service/CellularMonitorCellInfo.kt`, `CellSightingPolicy.kt`): `ServingRadio` from the registered `CellInfo`,
+    events carry the serving-cell context, generation and LAC / TAC transition events, a sighting on a new cell / after 15 min on
+    the same cell / after moving 200 m, at most 500 per cell (`CellSightingPolicyTest`). Scoring is unchanged.
+  - Retention / ephemeral: no sighting is written in ephemeral mode; clearing cellular history and every purge path delete
+    sightings; the newest 10,000 cell events are kept and `DataRetentionWorker` prunes by age. `clearCellularSnapshots()`
+    (`ServiceDataPurge.kt`) drops the cell info report and Shannon data on purge and on an ephemeral toggle. Unknown stored enum
+    names fall back (handoff / INFO) instead of failing the load.
+- IPC (`ScanningServiceIpc.kt`, `ScanningServiceBroadcaster.kt`, `ScanningServiceConnection.kt`, bounded by `IpcPayloadLimits`,
+  newest first; `SensorIpcPayloadTest`): `KEY_CELL_INFO_REPORT_JSON` (per-SIM `CellInfoReport`), `KEY_ROGUE_WIFI_EVENTS_JSON`,
+  `KEY_RF_EVENTS_JSON`, `KEY_ULTRASONIC_EVENTS_JSON` in the existing sensor messages, `KEY_GNSS_MONITOR_STATUS` in state /
+  subsystem messages, and `MSG_SHANNON_DATA` (139: Shannon anomalies + statistics). Collected in `MainViewModelSensors.kt`,
+  sliced in `MainFeatureFlows.kt` (`SensorFeatureSlicesTest`).
+- Home: every sensor tile pushes its sensor route (Bluetooth LE -> `Route.Bluetooth`, GNSS -> `Route.Gnss`).
+- Design system: cards `pattern-sensor` (Sensor.dc.html, simple + advanced with Technical details expanded, tab variant and a
+  table of the six sensor screens), `component-sensor-anomaly-card`, `pattern-cell-timeline` (list + map + chips, advanced
+  identifier chips); `design_system_artifact.py` now fails if a required pattern card is missing. README / ADOPTION document
+  the sensor screen rules; CLAUDE.md navigation, file map, database and decision tree updated.
+
+Advanced-mode coverage added in Phase 3 (all behind `LocalAdvancedMode`, in Technical details sections expanded by default and
+ending in `RawFieldsSection`):
+
+| Screen | Manifest sections | Advanced adds |
+|---|---|---|
+| Cellular | 6, 15e, 15g (Shannon) | Every serving-cell field, current cell location, anomaly cell / previous cell / previous signal / previous network / MCC-MNC / location / analysis object (via `SensorAnomalyCard` raw object), event locations, seen-tower LAC / MCC / MNC, Shannon diag status + statistics + anomaly stream, export counts, sensor diagnostics |
+| Cell info | 6, 15e | Every property of each serving and neighbour cell per SIM (ARFCN kind, bands, bandwidth, RSRP / RSRQ / SINR, TA, ASU, subscription), raw `CellInfoReport` |
+| Tower timeline / detail | 6, 15e | Seconds, identifier chips (CID, previous CID, MCC-MNC, LAC / TAC, PCI, ARFCN, band, type, dBm, SIM, location +- accuracy), raw fields per event and sighting, list / map / filter state |
+| Wi-Fi | 7, 15f | Anomaly location, following analysis, threat score; Wi-Fi event stream (every field); environment status and scan statistics; rogue-WiFi export summary; diagnostics |
+| Bluetooth LE | 8 | Every `Detection` column of the 24 h rows, raw `SeenDevice` fields of the nearby preview, scan window / gap per privilege mode |
+| Satellite + GNSS | 9a-9c, 15g | Satellite cell info (PLMN, NCI, TAC, PCI, NR-ARFCN + band, NTN band, RSRP / RSRQ / SINR, SS-* / CSI-*, timestamp), status summary, typical (not measured) provider values, connection history, raw API state, data-collection matrix; GNSS status / measurement timestamps, baseband C/N0, per-satellite C/N0, anomaly and event locations / analysis, GNSS monitor status, confirmation / cross-constellation / drift / targeting / environment / health analyses |
+| Ultrasonic | 10, 15h, 4 (Audio) | Exact Hz and ids, anomaly location / analysis, beacon amplitude / location / frequency histories, environment / home / other locations / reported, event stream, frequency bins, signature details |
+| RF + Flipper | 11a-11c, 15i | RF anomaly id / location, RF event stream and snapshot status, noise / congestion / band distribution, debug export (overflow), Flipper status level and quick summary, auto-reconnect timing, discovered / recent device times, TPMS last RSSI, every Flipper state field |
+
+Retired interim choices from Phase 2:
+
+- The Home Bluetooth LE tile no longer opens Nearby; it opens the Bluetooth sensor screen (`Route.Bluetooth`).
+- Nearby's advanced-only GNSS, Audio and Sat segments (`NearbyLegacySensorContent.kt`, `NearbyDevicesGnssSatelliteCards.kt`)
+  are deleted; their content is on the Satellite + GNSS and Ultrasonic screens. A saved old segment key falls back to Bluetooth.
+- `SensorPushScreens.kt` (pushed wrappers over the old pager pages) is deleted, together with `MainScreenCellularTab.kt`,
+  `CellStatusExtras.kt` and `CellularTimelineScreen.kt`; `MainScreenTabRoutes.kt` keeps `FlipperTabRoute` (used by the RF screen) and the filter-sheet / AI-result hosts; `CellularTabRoute` is gone.

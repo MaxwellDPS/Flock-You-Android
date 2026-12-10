@@ -45,7 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.ui.text.font.FontFamily
+import com.flockyou.ui.theme.FlockFonts
 import com.flockyou.DeepLink
 import com.flockyou.MainActivity
 import com.flockyou.R
@@ -581,7 +581,7 @@ private fun EmergencyAlertScreen(
                     Text(
                         text = "ID $detectionId",
                         fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = FlockFonts.Mono,
                         color = Color.White.copy(alpha = 0.5f),
                         textAlign = TextAlign.Center
                     )

@@ -16,7 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -385,18 +385,29 @@ fun KnownCameraMapLayer(
 }
 
 /** Top bar toggle for the layer; nothing is shown until a dataset has been imported. */
+/**
+ * Known cameras on/off, as an entry of the map title menu (only once a dataset is imported). Calls [onDone] after
+ * toggling so the menu closes.
+ */
 @Composable
-fun KnownCameraLayerToggle(viewModel: KnownCameraMapViewModel) {
+fun KnownCameraMenuItem(viewModel: KnownCameraMapViewModel, onDone: () -> Unit) {
     val hasData by viewModel.hasData.collectAsStateWithLifecycle()
     val show by viewModel.showOnMap.collectAsStateWithLifecycle()
     if (!hasData || !OemFeatureFlags.MAP_ENABLED) return
-    IconButton(onClick = { viewModel.toggleShowOnMap() }) {
-        Icon(
-            imageVector = if (show) Icons.Default.Videocam else Icons.Default.VideocamOff,
-            contentDescription = if (show) "Hide known cameras" else "Show known cameras",
-            tint = if (show) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
+    DropdownMenuItem(
+        text = { Text(if (show) "Hide known cameras" else "Show known cameras") },
+        leadingIcon = {
+            Icon(
+                imageVector = if (show) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                contentDescription = null,
+                tint = if (show) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        onClick = {
+            viewModel.toggleShowOnMap()
+            onDone()
+        }
+    )
 }
 
 /** Legend rows for the layer (same layout as MapScreen's threat-level legend rows). */

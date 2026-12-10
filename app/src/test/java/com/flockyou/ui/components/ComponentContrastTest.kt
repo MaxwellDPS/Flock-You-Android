@@ -61,7 +61,9 @@ class ComponentContrastTest(
         val protocol: Map<String, Long>,
         /** StatusTone name to colour (see StatusTone.color() in SeverityComponents.kt). */
         val status: Map<String, Long>,
-        val signal: Map<String, Long>
+        val signal: Map<String, Long>,
+        /** Network generation colours (fy-network-*), e.g. the sensor history strip bars. */
+        val network: Map<String, Long>
     )
 
     companion object {
@@ -102,7 +104,8 @@ class ComponentContrastTest(
                 signal = mapOf(
                     "EXCELLENT" to signalExcellent, "GOOD" to signalGood, "MEDIUM" to signalMedium,
                     "WEAK" to signalWeak, "VERY_WEAK" to signalVeryWeak, "UNKNOWN" to signalUnknown
-                )
+                ),
+                network = mapOf("5G" to networkGen5, "4G" to networkGen4, "3G" to networkGen3, "2G" to networkGen2)
             )
         }
 
@@ -140,7 +143,8 @@ class ComponentContrastTest(
                 signal = mapOf(
                     "EXCELLENT" to signalExcellent, "GOOD" to signalGood, "MEDIUM" to signalMedium,
                     "WEAK" to signalWeak, "VERY_WEAK" to signalVeryWeak, "UNKNOWN" to signalUnknown
-                )
+                ),
+                network = mapOf("5G" to networkGen5, "4G" to networkGen4, "3G" to networkGen3, "2G" to networkGen2)
             )
         }
 
@@ -292,6 +296,57 @@ class ComponentContrastTest(
             add("CountSegmentedRow: unselected label onSurface on background", p.onSurface, p.background, TEXT)
             add("CountSegmentedRow: unselected icon onSurface on background", p.onSurface, p.background, NON_TEXT)
             add("CountSegmentedRow: border outline on background", p.outline, p.background, NON_TEXT)
+
+            // sensor/SensorScreen.kt: status pill is a StatusChip (tone on its tint); tabs and the On/Off label sit on
+            // the background.
+            p.status.forEach { (tone, color) ->
+                add("SensorScreen: $tone status pill on tinted container", color, tint(color, p), TEXT)
+            }
+            add("SensorScreen: selected tab primary on background", p.primary, p.background, TEXT)
+            add("SensorScreen: unselected tab onSurfaceVariant on background", p.onSurfaceVariant, p.background, TEXT)
+            add("SensorScreen: switch state label onSurfaceVariant on background", p.onSurfaceVariant, p.background, TEXT)
+            add("SensorScreen: section header onBackground on background", p.onBackground, p.background, TEXT)
+
+            // sensor/SensorHeroCard.kt SensorAlertBanner: glyph, title, body and action in onContainer on container.
+            p.threat.forEach { (level, c) ->
+                add("SensorAlertBanner: $level text onContainer on container", c[3], c[2], TEXT)
+                add("SensorAlertBanner: $level icon onContainer on container", c[3], c[2], NON_TEXT)
+            }
+            // SensorHeroCard: badge in the tone colour on its tint (or onSurfaceVariant on surfaceVariant), text on surface.
+            p.status.forEach { (tone, color) ->
+                add("SensorHeroCard: $tone badge on tinted container", color, tint(color, p), TEXT)
+            }
+            add("SensorHeroCard: neutral badge onSurfaceVariant on surfaceVariant", p.onSurfaceVariant, p.surfaceVariant, TEXT)
+            add("SensorHeroCard: headline onSurface on surface", p.onSurface, p.surface, TEXT)
+            add("SensorHeroCard: title/supporting onSurfaceVariant on surface", p.onSurfaceVariant, p.surface, TEXT)
+
+            // sensor/SensorHistoryStrip.kt: bars and legend dots on surface; no-data tick in outline.
+            p.network.forEach { (gen, color) ->
+                add("SensorHistoryStrip: $gen bar on surface", color, p.surface, NON_TEXT)
+            }
+            p.threat.forEach { (level, c) ->
+                add("SensorHistoryStrip: $level severity bar accent on surface", c[0], p.surface, NON_TEXT)
+            }
+            add("SensorHistoryStrip: no-data tick outline on surface", p.outline, p.surface, NON_TEXT)
+            add("SensorHistoryStrip: legend/summary onSurfaceVariant on surface", p.onSurfaceVariant, p.surface, TEXT)
+            add("SensorHistoryStrip: see all link primary on surface", p.primary, p.surface, TEXT)
+
+            // sensor/SensorExplainer.kt SensorStatGrid: values in a status tone (or onSurface) on surface.
+            p.status.forEach { (tone, color) ->
+                add("SensorStatGrid: $tone value on surface", color, p.surface, TEXT)
+            }
+            add("SensorStatGrid: label onSurfaceVariant on surface", p.onSurfaceVariant, p.surface, TEXT)
+            add("SensorLinkRow: icon/chevron onSurfaceVariant on surface", p.onSurfaceVariant, p.surface, NON_TEXT)
+            add("SensorEmptyState: title onBackground on background", p.onBackground, p.background, TEXT)
+            add("SensorEmptyState: body onSurfaceVariant on background", p.onSurfaceVariant, p.background, TEXT)
+
+            // sensor/SensorAnomalyCard.kt: recommendation check primary on surface; DiagnosticsSection error emphasis.
+            add("SensorAnomalyCard: recommendation icon primary on surface", p.primary, p.surface, NON_TEXT)
+            add("SensorDiagnostics: error emphasis on surface", p.status.getValue("ERROR"), p.surface, TEXT)
+            add("SensorDiagnostics: paused emphasis on surface", p.status.getValue("PAUSED"), p.surface, TEXT)
+
+            // sensor/ObservationMap.kt: placeholder notice on surfaceVariant.
+            add("ObservationMap: notice onSurfaceVariant on surfaceVariant", p.onSurfaceVariant, p.surfaceVariant, TEXT)
         }
 
         @JvmStatic
@@ -316,7 +371,8 @@ class ComponentContrastMathTest {
         for (component in listOf(
             "ThreatBadge", "DetectionRow", "KeyValueRow", "ExpandableSection", "StatusChip",
             "SensorTile", "FlockTopBar", "SliderRow", "FlockBottomBar", "SwipeableDetectionRow",
-            "FilterChipMenu", "CountSegmentedRow"
+            "FilterChipMenu", "CountSegmentedRow", "SensorScreen", "SensorAlertBanner", "SensorHeroCard",
+            "SensorHistoryStrip", "SensorStatGrid", "ObservationMap"
         )) {
             for (mode in listOf("dark", "light")) {
                 assertTrue("no $component case in $mode", names.any { it.startsWith("$component:") && it.endsWith("($mode)") })

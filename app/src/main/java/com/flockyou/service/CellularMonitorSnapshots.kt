@@ -123,6 +123,9 @@ internal fun CellularMonitor.extractCellSnapshot(cellInfoList: List<CellInfo>): 
         signalDbm = lastKnownCell?.signalStrength ?: -100
     }
 
+    // PCI / ARFCN / band / RSRP etc. of the same cell, for the status, tower and event records
+    servingRadio = extractServingRadio(registeredCell, cellId)
+
     return CellSnapshot(
         timestamp = elapsedClock(), // interval math only (speed, switching rate); never displayed
         cellId = cellId,
@@ -188,6 +191,7 @@ internal fun CellularMonitor.updateCellStatus(snapshot: CellSnapshot) {
     
     val trusted = trustedCells[cellIdStr]
     val trustScore = CellTrust.score(trusted?.seenCount)
+    val radio = radioFor(snapshot)
     
     _cellStatus.value = CellStatus(
         cellId = cellIdStr,
@@ -204,7 +208,19 @@ internal fun CellularMonitor.updateCellStatus(snapshot: CellSnapshot) {
         trustScore = trustScore,
         isRoaming = telephonyManager.isNetworkRoaming,
         latitude = snapshot.latitude,
-        longitude = snapshot.longitude
+        longitude = snapshot.longitude,
+        pci = radio?.pci ?: radio?.psc,
+        arfcn = radio?.arfcn,
+        arfcnKind = radio?.arfcnKind,
+        bands = radio?.bands,
+        bandwidthKhz = radio?.bandwidthKhz,
+        rsrp = radio?.rsrp,
+        rsrq = radio?.rsrq,
+        sinr = radio?.sinr,
+        timingAdvance = radio?.timingAdvance,
+        asu = radio?.asu,
+        encryption = encryptionLabel(networkGen, snapshot.cellId),
+        simSlot = radio?.simSlot
     )
 }
 
@@ -235,6 +251,8 @@ internal fun CellularMonitor.updateSeenCellTower(snapshot: CellSnapshot) {
     
     val existing = seenCellTowerMap[cellId]
     val trusted = trustedCells[cellId]
+    val radio = radioFor(snapshot)
+    val encryption = encryptionLabel(networkGen, snapshot.cellId)
     
     if (existing != null) {
         val updatedTower = existing.copy(
@@ -245,7 +263,22 @@ internal fun CellularMonitor.updateSeenCellTower(snapshot: CellSnapshot) {
             lastSignal = snapshot.signalStrength,
             latitude = snapshot.latitude ?: existing.latitude,
             longitude = snapshot.longitude ?: existing.longitude,
-            isTrusted = trusted?.seenCount ?: 0 >= TRUSTED_CELL_THRESHOLD
+            isTrusted = trusted?.seenCount ?: 0 >= TRUSTED_CELL_THRESHOLD,
+            // Radio details of this sighting; kept from earlier ones when not reported now
+            pci = radio?.pci ?: existing.pci,
+            psc = radio?.psc ?: existing.psc,
+            arfcn = radio?.arfcn ?: existing.arfcn,
+            arfcnKind = radio?.arfcnKind ?: existing.arfcnKind,
+            bands = radio?.bands ?: existing.bands,
+            bandwidthKhz = radio?.bandwidthKhz ?: existing.bandwidthKhz,
+            simSlot = radio?.simSlot ?: existing.simSlot,
+            subscriptionId = radio?.subscriptionId ?: existing.subscriptionId,
+            lastRsrp = radio?.rsrp ?: existing.lastRsrp,
+            lastRsrq = radio?.rsrq ?: existing.lastRsrq,
+            lastSinr = radio?.sinr ?: existing.lastSinr,
+            lastTimingAdvance = radio?.timingAdvance ?: existing.lastTimingAdvance,
+            encryption = encryption ?: existing.encryption,
+            rat = radio?.rat ?: existing.rat
         )
         seenCellTowerMap[cellId] = updatedTower
         persistSeenCellTower(updatedTower)
@@ -277,7 +310,21 @@ internal fun CellularMonitor.updateSeenCellTower(snapshot: CellSnapshot) {
             lastSignal = snapshot.signalStrength,
             latitude = snapshot.latitude,
             longitude = snapshot.longitude,
-            isTrusted = false
+            isTrusted = false,
+            pci = radio?.pci,
+            psc = radio?.psc,
+            arfcn = radio?.arfcn,
+            arfcnKind = radio?.arfcnKind,
+            bands = radio?.bands,
+            bandwidthKhz = radio?.bandwidthKhz,
+            simSlot = radio?.simSlot,
+            subscriptionId = radio?.subscriptionId,
+            lastRsrp = radio?.rsrp,
+            lastRsrq = radio?.rsrq,
+            lastSinr = radio?.sinr,
+            lastTimingAdvance = radio?.timingAdvance,
+            encryption = encryption,
+            rat = radio?.rat
         )
         seenCellTowerMap[cellId] = newTower
         persistSeenCellTower(newTower)

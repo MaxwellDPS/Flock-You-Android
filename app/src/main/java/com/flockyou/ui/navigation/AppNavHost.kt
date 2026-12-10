@@ -37,11 +37,12 @@ import com.flockyou.ui.screens.DeviceIntegrityScreen
 import com.flockyou.ui.screens.EvidenceBundleScreen
 import com.flockyou.ui.screens.FlipperSettingsScreen
 import com.flockyou.ui.screens.KnownCamerasSettingsScreen
+import com.flockyou.ui.screens.BluetoothSensorScreen
+import com.flockyou.ui.screens.CellInfoScreen
 import com.flockyou.ui.screens.CellularSensorScreen
 import com.flockyou.ui.screens.DetectionDetailRoute
 import com.flockyou.ui.screens.DetectionViewMode
 import com.flockyou.ui.screens.DetectionsScreen
-import com.flockyou.ui.screens.FlipperSensorScreen
 import com.flockyou.ui.screens.HomeScreen
 import com.flockyou.ui.screens.MainViewModel
 import com.flockyou.ui.screens.MapScreen
@@ -62,10 +63,18 @@ import com.flockyou.ui.screens.TestModeSettingsScreen
 import com.flockyou.ui.screens.TrackerLocateScreen
 import com.flockyou.ui.screens.UltrasonicDetectionScreen
 import com.flockyou.ui.screens.WifiSecurityScreen
+import com.flockyou.ui.screens.SATELLITE_TAB_CONNECTION
+import com.flockyou.ui.screens.SATELLITE_TAB_GNSS
+import com.flockyou.ui.screens.cellhistory.CellTimelineScreen
+import com.flockyou.ui.screens.cellhistory.CellTowerDetailScreen
 import com.flockyou.ui.screens.showCorrelation
 import kotlinx.coroutines.delay
 
 private const val TAG = "AppNavHost"
+
+/** Tab ids of [RfDetectionScreen] (its own constants are private to that file). */
+private const val RF_TAB_ANALYSIS = "analysis"
+private const val RF_TAB_FLIPPER = "flipper"
 
 /** Navigate without stacking a duplicate when the button is tapped twice. */
 private fun NavController.navigateSingleTop(route: Route) {
@@ -118,6 +127,22 @@ private fun NavController.openDetection(id: String) {
         top.toRoute<Route.DetectionDetail>().id == id
     ) return
     navigate(Route.detectionDetail(id))
+}
+
+/**
+ * Open the detail of the cell tower [cellId]; invalid ids are ignored, and a second tap on the
+ * tower already showing does not stack a duplicate.
+ */
+private fun NavController.openCellTower(cellId: String) {
+    if (!Route.isValidCellId(cellId)) {
+        Log.w(TAG, "Ignoring invalid cell id")
+        return
+    }
+    val top = currentBackStackEntry
+    if (top != null && top.destination.hasRoute(Route.CellTower::class) &&
+        top.toRoute<Route.CellTower>().cellId == cellId
+    ) return
+    navigate(Route.cellTower(cellId))
 }
 
 /** Pop only when there is something above the start destination (guards double-tap on back). */
@@ -281,7 +306,8 @@ private fun AppNavGraph(
                 NearbyDevicesScreen(
                     viewModel = navController.mainViewModel(it),
                     onNavigateBack = null,
-                    onLocateTracker = { target -> navController.navigateSingleTop(Route.trackerLocate(target)) }
+                    onLocateTracker = { target -> navController.navigateSingleTop(Route.trackerLocate(target)) },
+                    onNavigate = onNavigate
                 )
             }
             if (OemFeatureFlags.MAP_ENABLED) composable<Route.Map> {
@@ -301,17 +327,93 @@ private fun AppNavGraph(
                 onNavigate = onNavigate
             )
         }
+        // ---- Sensor screens (sensor template), pushed from the Home sensor tiles ----
         composable<Route.Cellular> {
             CellularSensorScreen(
                 viewModel = navController.mainViewModel(it),
-                onNavigateBack = { navController.popBackGuarded() }
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigate = onNavigate
             )
         }
-        if (OemFeatureFlags.FLIPPER_ZERO_ENABLED) composable<Route.Flipper> {
-            FlipperSensorScreen(
+        composable<Route.CellInfo> {
+            CellInfoScreen(
                 viewModel = navController.mainViewModel(it),
                 onNavigateBack = { navController.popBackGuarded() },
-                onNavigateToActiveProbes = { navController.navigateSingleTop(Route.ActiveProbes) }
+                onNavigate = onNavigate
+            )
+        }
+        composable<Route.CellTimeline> {
+            CellTimelineScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onOpenTower = { cellId -> navController.openCellTower(cellId) }
+            )
+        }
+        // The cell id lands in CellTowerDetailViewModel's SavedStateHandle (Route.CellTower.cellId).
+        composable<Route.CellTower> {
+            CellTowerDetailScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onOpenTower = { cellId -> navController.openCellTower(cellId) }
+            )
+        }
+        composable<Route.Bluetooth> {
+            BluetoothSensorScreen(
+                viewModel = navController.mainViewModel(it),
+                onNavigateBack = { navController.popBackGuarded() },
+                onOpenDetection = onOpenDetection,
+                // The Nearby tab opens on its Bluetooth segment (its default).
+                onOpenNearby = { navController.navigateToTab(Route.Nearby) },
+                onLocateTracker = { target -> navController.navigateSingleTop(Route.trackerLocate(target)) }
+            )
+        }
+        composable<Route.WifiSecurity> {
+            WifiSecurityScreen(
+                viewModel = navController.mainViewModel(it),
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigate = onNavigate
+            )
+        }
+        composable<Route.SatelliteDetection> {
+            SatelliteDetectionScreen(
+                viewModel = navController.mainViewModel(it),
+                onNavigateBack = { navController.popBackGuarded() },
+                initialTab = SATELLITE_TAB_CONNECTION,
+                onNavigate = onNavigate
+            )
+        }
+        composable<Route.Gnss> {
+            SatelliteDetectionScreen(
+                viewModel = navController.mainViewModel(it),
+                onNavigateBack = { navController.popBackGuarded() },
+                initialTab = SATELLITE_TAB_GNSS,
+                onNavigate = onNavigate
+            )
+        }
+        if (OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) composable<Route.UltrasonicDetection> {
+            UltrasonicDetectionScreen(
+                viewModel = navController.mainViewModel(it),
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigate = onNavigate
+            )
+        }
+        composable<Route.RfDetection> {
+            RfDetectionScreen(
+                viewModel = navController.mainViewModel(it),
+                onNavigateBack = { navController.popBackGuarded() },
+                initialTab = RF_TAB_ANALYSIS,
+                onNavigate = onNavigate,
+                onNavigateToActiveProbes = { navController.navigateSingleTop(Route.ActiveProbes) },
+                onNavigateToFlipperSettings = { navController.navigateSingleTop(Route.FlipperSettings) }
+            )
+        }
+        // Flipper Zero: the RF screen opened on its Flipper tab (Home "More > Flipper Zero").
+        if (OemFeatureFlags.FLIPPER_ZERO_ENABLED) composable<Route.Flipper> {
+            RfDetectionScreen(
+                viewModel = navController.mainViewModel(it),
+                onNavigateBack = { navController.popBackGuarded() },
+                initialTab = RF_TAB_FLIPPER,
+                onNavigate = onNavigate,
+                onNavigateToActiveProbes = { navController.navigateSingleTop(Route.ActiveProbes) },
+                onNavigateToFlipperSettings = { navController.navigateSingleTop(Route.FlipperSettings) }
             )
         }
         composable<Route.RouteSweep> {
@@ -412,30 +514,6 @@ private fun AppNavGraph(
                 nukeSettingsRepository = nukeSettingsRepository,
                 appLockManager = appLockManager,
                 duressAuthenticator = duressAuthenticator,
-                onNavigateBack = { navController.popBackGuarded() }
-            )
-        }
-        composable<Route.RfDetection> {
-            RfDetectionScreen(
-                viewModel = navController.mainViewModel(it),
-                onNavigateBack = { navController.popBackGuarded() }
-            )
-        }
-        if (OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) composable<Route.UltrasonicDetection> {
-            UltrasonicDetectionScreen(
-                viewModel = navController.mainViewModel(it),
-                onNavigateBack = { navController.popBackGuarded() }
-            )
-        }
-        composable<Route.SatelliteDetection> {
-            SatelliteDetectionScreen(
-                viewModel = navController.mainViewModel(it),
-                onNavigateBack = { navController.popBackGuarded() }
-            )
-        }
-        composable<Route.WifiSecurity> {
-            WifiSecurityScreen(
-                viewModel = navController.mainViewModel(it),
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }

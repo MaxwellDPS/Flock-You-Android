@@ -73,7 +73,6 @@ class ThemeAliasRemovalTest {
         "screens/RfDetectionScreen.kt",
         "screens/MainScreenFlipperStatus.kt",
         "screens/SatelliteDetectionGnssCards.kt",
-        "screens/WifiSecurityScreen.kt",
         "screens/SatelliteDetectionAnomaliesTab.kt",
         "screens/MainScreenFlipperConnection.kt",
         "components/ThreatScoreBreakdown.kt",
