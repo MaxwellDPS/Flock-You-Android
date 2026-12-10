@@ -59,3 +59,15 @@ Gemini Nano support uses Google's ML Kit GenAI / AICore client libraries, which 
 distributed under Google's own terms and are not free software. Anyone redistributing a build
 should check those terms; the feature can be compiled out with
 `-POEM_FEATURE_AI_ENABLED=false`.
+
+## Firmware built from this repository
+
+The repository and its releases contain firmware *sources* only (`esp32_sniffer/`,
+`flipper_app/`), written for this project; no firmware binary is shipped.
+
+A binary built from `esp32_sniffer/` links ESP-IDF and NimBLE (Apache License 2.0) and
+Espressif's WiFi, Bluetooth and 802.15.4 radio libraries, which are distributed in binary form
+under Espressif's terms and are not free software. The build tool fetches them; they are not
+part of this repository. Whether such a binary may be distributed under the GNU General Public
+License has not been settled for this project: check before attaching firmware binaries to a
+release or passing them on.
