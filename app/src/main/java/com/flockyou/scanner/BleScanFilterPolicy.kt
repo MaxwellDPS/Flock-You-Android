@@ -40,18 +40,31 @@ import android.os.Build
  *   dereference, so the data is always given as an empty array via
  *   `setAdvertisingDataTypeWithData` (API 33+).
  *
+ * ## Strict rule (Android 17)
+ * Reported from a device on Android 17 (GrapheneOS 2026120600) by reading its Bluetooth module
+ * source and from its logs, 2026-12-10; not yet checked against a public AOSP tag:
+ * `ScanClient.isFiltered` is, behind `Flags.anyEmptyFilterMeansUnfiltered()` (b/507764599),
+ * `filters.isNotEmpty() && filters.none { it.isAllFieldsEmpty }`: one empty filter anywhere in
+ * the list makes the whole scan unfiltered. v0.0.6 passed an empty filter plus the AD-type
+ * filters and every screen-off scan on that device was suspended ("Cannot start unfiltered
+ * scan in screen-off", about 78 s suspended per 78 s scan). So a list must never mix an empty
+ * filter with real ones.
+ *
  * ## What is used
  * - Screen on: no filters (exactly the scan the app always ran).
  * - Screen off: [screenOffFilterSpecs]:
- *   1. one empty filter: on 8.1-14 it alone makes the scan "filtered", and on every version it
- *      passes every advertisement (host match + all-pass controller filter);
- *   2. on API 33+, one filter per AD type the detectors read (flags, service UUID lists,
- *      local name, service data, manufacturer data). These make the scan "filtered" on the
- *      current stack, where the empty filter no longer counts, and they still cover every
- *      advertisement the app can match on: the app matches names, service UUIDs, service data
- *      and manufacturer data, and judges behaviour (rate, rotation) from those same adverts.
- *      The constants are the Bluetooth SIG "Common Data Types" values as exposed by
- *      `android.bluetooth.le.ScanRecord.DATA_TYPE_*`.
+ *   - before API 33: one empty filter. On 8.1-14 stacks it alone makes the scan "filtered",
+ *     and it passes every advertisement (host match + all-pass controller filter). AD-type
+ *     filters do not exist there.
+ *   - API 33+: one filter per AD type the detectors read (flags, service UUID lists, local
+ *     name, service data, manufacturer data) and no empty filter. That is "filtered" under
+ *     both the any-non-empty rule (15, 16) and the strict rule (17). It covers every
+ *     advertisement the app can match on: the app matches names, service UUIDs, service data
+ *     and manufacturer data, and judges behaviour (rate, rotation) from those same adverts.
+ *     An advert carrying none of these structures (for example TX power alone) is not
+ *     delivered with the screen off; no detector can match such an advert.
+ *     The constants are the Bluetooth SIG "Common Data Types" values as exposed by
+ *     `android.bluetooth.le.ScanRecord.DATA_TYPE_*`.
  * - If a filtered start fails (offload resources, unsupported feature), the caller records it
  *   in [FilteredScanFallback] and restarts with null filters: today's behaviour, suspended with
  *   the screen off but never worse than before.
@@ -93,12 +106,13 @@ object BleScanFilterPolicy {
     )
 
     /** Filters for a scan started while the screen is off, on [sdkInt]. Never empty. */
-    fun screenOffFilterSpecs(sdkInt: Int): List<FilterSpec> = buildList {
-        add(FilterSpec.MatchAll)
+    fun screenOffFilterSpecs(sdkInt: Int): List<FilterSpec> =
         if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
-            SCREEN_OFF_AD_TYPES.forEach { add(FilterSpec.AdTypePresent(it)) }
+            // No empty filter here: see "Strict rule" in the class comment
+            SCREEN_OFF_AD_TYPES.map { FilterSpec.AdTypePresent(it) }
+        } else {
+            listOf(FilterSpec.MatchAll)
         }
-    }
 
     /**
      * Filter specs for a scan start: null (unfiltered, today's behaviour) while the screen is
@@ -123,7 +137,7 @@ object BleScanFilterPolicy {
     /** Filters to pass to startScan for the current screen state, or null for an unfiltered scan. */
     fun scanFiltersFor(screenInteractive: Boolean, filtersUsable: Boolean): List<ScanFilter>? {
         // Should the literals ever disagree with the platform, leave the AD-type filters out
-        // rather than filter on the wrong structures (the empty filter still applies).
+        // rather than filter on the wrong structures (the empty filter is used instead).
         val sdk = if (adTypeConstantsMatchPlatform()) Build.VERSION.SDK_INT
         else minOf(Build.VERSION.SDK_INT, Build.VERSION_CODES.S_V2)
         return toScanFilters(filterSpecsFor(screenInteractive, filtersUsable, sdk))

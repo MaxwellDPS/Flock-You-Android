@@ -26,11 +26,11 @@ class BleScanFilterPolicyTest {
     }
 
     @Test
-    fun `every screen-off list starts with a match-all filter so no advert is dropped`() {
-        for (sdk in listOf(26, 27, 30, 32, 33, 34, 35, 36)) {
+    fun `API 33 and later never mix an empty filter into the list (Android 17 treats that as unfiltered)`() {
+        for (sdk in listOf(33, 34, 35, 36, 37)) {
             val specs = BleScanFilterPolicy.screenOffFilterSpecs(sdk)
-            assertEquals("sdk $sdk", FilterSpec.MatchAll, specs.first())
-            assertEquals("sdk $sdk: one match-all only", 1, specs.count { it == FilterSpec.MatchAll })
+            assertTrue("sdk $sdk", specs.isNotEmpty())
+            assertTrue("sdk $sdk", specs.none { it == FilterSpec.MatchAll })
         }
     }
 
