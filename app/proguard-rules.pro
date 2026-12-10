@@ -761,6 +761,13 @@
 -keep class com.flockyou.data.patterns.PatternUpdateService$PatternDto { *; }
 -keep class com.flockyou.data.patterns.PatternUpdateService$* { *; }
 
+# Place profiles / baselines: stored as Gson JSON (PlaceBaselineCodec); Gson needs the field
+# names and the synthetic no-arg constructors that keep defaults for missing fields
+-keep class com.flockyou.baseline.Place { *; }
+-keep class com.flockyou.baseline.BaselineEntry { *; }
+-keep class com.flockyou.baseline.PlaceBaseline { *; }
+-keep class com.flockyou.baseline.DwellCandidate { *; }
+
 # Enums inside the classes above are written by name
 -keepclassmembers enum com.flockyou.** { *; }
 
