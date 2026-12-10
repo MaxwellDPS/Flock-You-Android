@@ -97,9 +97,7 @@ fun SatelliteDetectionScreen(
                         Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
-                actions = {
-                    // Clear button removed - no clear function in viewModel
-                }
+                actions = {}
             )
         }
     ) { paddingValues ->
@@ -205,7 +203,7 @@ fun SatelliteDetectionScreen(
                     )
                     2 -> SatelliteAnomaliesContent(
                         anomalies = satelliteAnomalies,
-                        onClear = null
+                        onClear = { viewModel.clearSatelliteHistory() }
                     )
                     3 -> SatelliteCoverageContent()
                     4 -> SatelliteRulesContent()
@@ -1853,7 +1851,7 @@ private fun SatelliteApiSupportCard(
                 "Operator Name" to (state?.operatorName != null),
                 "Frequency" to (state?.frequency != null),
                 "NRARFCN" to (state?.nrarfcn != null),
-                "Modem State" to (state?.modemState != SatelliteMonitor.SatelliteModemState.UNKNOWN),
+                "Modem State" to (state != null && state.modemState != SatelliteMonitor.SatelliteModemState.UNKNOWN),
                 "NTN Signal" to (state?.ntnSignalStrength != null)
             )
 
