@@ -75,6 +75,7 @@ enum class WifiPattern(val displayName: String, val description: String, val def
     STINGRAY_WIFI("StingRay WiFi", "Cell site simulator WiFi signatures", true),
     BODY_CAM_WIFI("Body Camera WiFi", "Body-worn camera WiFi hotspots", true),
     DRONE_WIFI("Drone WiFi", "Police/surveillance drone WiFi patterns", true),
+    JOINED_NETWORK_MITM("Joined Network Interception", "Gateway, DNS, captive-portal, proxy and security changes on the WiFi network you are connected to", true),
     GENERIC_SUSPECT("Generic Suspicious", "Other suspicious WiFi patterns", false)
 }
 

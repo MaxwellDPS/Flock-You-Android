@@ -316,6 +316,9 @@ class ScanningService : Service() {
     // Rogue WiFi monitor
     internal var rogueWifiMonitor: RogueWifiMonitor? = null
 
+    // Joined-network (network-layer MITM) monitor; created in startJoinedNetworkMonitoring()
+    internal var joinedNetworkMonitor: JoinedNetworkMonitor? = null
+
     // RF signal analyzer
     internal var rfSignalAnalyzer: RfSignalAnalyzer? = null
 
@@ -805,6 +808,8 @@ class ScanningService : Service() {
         cellularMonitor = null
         satelliteMonitor?.stopMonitoring()
         satelliteMonitor = null
+        joinedNetworkMonitor?.stop()
+        joinedNetworkMonitor = null
         rogueWifiMonitor?.destroy()
         rogueWifiMonitor = null
         rfSignalAnalyzer?.destroy()

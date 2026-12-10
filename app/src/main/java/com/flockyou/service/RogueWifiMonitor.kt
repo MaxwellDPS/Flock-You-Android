@@ -569,7 +569,9 @@ class RogueWifiMonitor(
         val contributingFactors: List<String> = emptyList(),
         val relatedNetworks: List<String> = emptyList(), // Related BSSIDs
         // Full heuristics analysis for LLM processing (for following network anomalies)
-        val followingAnalysis: FollowingNetworkAnalysis? = null
+        val followingAnalysis: FollowingNetworkAnalysis? = null,
+        /** Threat score computed by the reporter; null uses the type's [WifiAnomalyType.baseScore]. */
+        val threatScore: Int? = null
     )
 
     enum class AnomalyConfidence(val displayName: String) {
@@ -592,7 +594,13 @@ class RogueWifiMonitor(
         FOLLOWING_NETWORK("Network Following You", 80, "🚐"),
         SURVEILLANCE_VAN("Possible Surveillance Van", 85, "🚙"),
         ROGUE_AP("Rogue Access Point", 70, "🏴"),
-        KARMA_ATTACK("Possible Karma Attack", 80, "🎭")
+        KARMA_ATTACK("Possible Karma Attack", 80, "🎭"),
+        // Joined-network (network-layer) findings, reported by JoinedNetworkMonitor
+        NETWORK_MITM("Network Interception Indicators", 85, "🔀"),
+        GATEWAY_CHANGE("Gateway Identity Change", 60, "🚪"),
+        DNS_TAMPERING("DNS Change on Joined Network", 45, "🧭"),
+        SECURITY_DOWNGRADE("WiFi Security Downgrade", 75, "🔓"),
+        LINK_STATE_ANOMALY("Connectivity State Anomaly", 40, "🌐")
     }
 
     enum class WifiEventType(val displayName: String, val emoji: String) {
@@ -962,7 +970,8 @@ class RogueWifiMonitor(
         // The cooldown is per anomaly type AND per source: one network's report must not
         // silence a different network of the same type. Evil twins are keyed on the SSID
         // (the suspect BSSID can change between scans); the rest on the BSSID.
-        cooldownKey: String? = if (type == WifiAnomalyType.EVIL_TWIN) ssid ?: bssid else bssid ?: ssid
+        cooldownKey: String? = if (type == WifiAnomalyType.EVIL_TWIN) ssid ?: bssid else bssid ?: ssid,
+        threatScore: Int? = null
     ): Boolean {
         val now = System.currentTimeMillis()
         // Check-and-set is atomic (KeyedCooldown is synchronized): the disconnect receiver and
@@ -991,7 +1000,8 @@ class RogueWifiMonitor(
             longitude = currentLongitude,
             contributingFactors = contributingFactors,
             relatedNetworks = relatedNetworks,
-            followingAnalysis = followingAnalysis
+            followingAnalysis = followingAnalysis,
+            threatScore = threatScore
         )
 
         synchronized(anomalyReportLock) {
@@ -1228,13 +1238,16 @@ class RogueWifiMonitor(
             WifiAnomalyType.SURVEILLANCE_VAN -> DetectionMethod.WIFI_SURVEILLANCE_VAN
             WifiAnomalyType.ROGUE_AP -> DetectionMethod.WIFI_ROGUE_AP
             WifiAnomalyType.KARMA_ATTACK -> DetectionMethod.WIFI_KARMA_ATTACK
+            WifiAnomalyType.NETWORK_MITM, WifiAnomalyType.GATEWAY_CHANGE, WifiAnomalyType.DNS_TAMPERING,
+            WifiAnomalyType.SECURITY_DOWNGRADE, WifiAnomalyType.LINK_STATE_ANOMALY ->
+                JoinedNetworkReport.detectionMethod(anomaly.type) ?: DetectionMethod.WIFI_ROGUE_AP
         }
 
         val deviceType = when (anomaly.type) {
             WifiAnomalyType.HIDDEN_CAMERA -> DeviceType.HIDDEN_CAMERA
             WifiAnomalyType.SURVEILLANCE_VAN -> DeviceType.SURVEILLANCE_VAN
             WifiAnomalyType.FOLLOWING_NETWORK -> DeviceType.TRACKING_DEVICE
-            else -> DeviceType.ROGUE_AP
+            else -> JoinedNetworkReport.deviceType(anomaly.type) ?: DeviceType.ROGUE_AP
         }
 
         return Detection(
@@ -1253,7 +1266,7 @@ class RogueWifiMonitor(
             latitude = anomaly.latitude,
             longitude = anomaly.longitude,
             threatLevel = anomaly.severity,
-            threatScore = anomaly.type.baseScore,
+            threatScore = anomaly.threatScore ?: anomaly.type.baseScore,
             manufacturer = anomaly.bssid?.let { getManufacturerFromOui(it.take(8)) },
             matchedPatterns = anomaly.contributingFactors.joinToString(", ")
         )

@@ -914,9 +914,29 @@ internal object DeviceTypeInfoEntries {
             DeviceType.MAN_IN_MIDDLE -> DetectionPatterns.DeviceTypeInfo(
                 name = "MITM Device",
                 shortDescription = "Man-in-the-Middle Attack Device",
-                fullDescription = "Device positioned between user and network to intercept communications.",
-                capabilities = listOf("Traffic interception", "SSL stripping"),
-                privacyConcerns = listOf("All traffic exposed", "Identity theft risk")
+                fullDescription = "Device positioned between user and network to intercept communications.\n\n" +
+                    "On the WiFi network you are connected to, this is reported from changes the phone can " +
+                    "observe without sending anything: the default gateway's IP or hardware address changing " +
+                    "(ARP/NDP spoofing, rogue DHCP or router advertisement), DNS servers being replaced or " +
+                    "encrypted DNS no longer being used, a captive portal or loss of validation on an " +
+                    "established connection, an HTTP proxy appearing, or the same network name coming back " +
+                    "with weaker encryption. One change alone is usually routine (DHCP renewal, router " +
+                    "restart); several different ones close together are not.",
+                capabilities = listOf(
+                    "Traffic interception", "SSL stripping",
+                    "Redirecting DNS lookups to attacker-controlled answers",
+                    "Impersonating the gateway to read or alter unencrypted traffic"
+                ),
+                privacyConcerns = listOf(
+                    "All traffic exposed", "Identity theft risk",
+                    "Visited sites and app endpoints visible even when content is encrypted"
+                ),
+                recommendations = listOf(
+                    "Stop using this network for anything sensitive; switch to mobile data",
+                    "Use a VPN and keep Private DNS on a strict host name",
+                    "Do not accept certificate warnings or sign in to a portal that appeared mid-session",
+                    "On your own network: check the router's DHCP/DNS settings and connected devices"
+                )
             )
             // ==================== Flipper Zero and Hacking Tools ====================
             DeviceType.FLIPPER_ZERO -> DetectionPatterns.DeviceTypeInfo(

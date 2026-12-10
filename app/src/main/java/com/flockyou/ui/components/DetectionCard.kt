@@ -1036,6 +1036,10 @@ private fun getHighThreatSummary(detection: Detection): String {
 private fun getMediumThreatSummary(detection: Detection): String {
     return when (detection.detectionMethod) {
         DetectionMethod.WIFI_EVIL_TWIN -> "Possible fake WiFi network mimicking a legitimate one. Don't connect."
+        DetectionMethod.WIFI_NETWORK_MITM -> "The WiFi network you are on changed in several ways that match traffic interception."
+        DetectionMethod.WIFI_GATEWAY_CHANGE -> "The router address of your WiFi network changed while you were connected."
+        DetectionMethod.WIFI_DNS_TAMPERING -> "The DNS servers of your WiFi network changed while you were connected."
+        DetectionMethod.WIFI_SECURITY_DOWNGRADE -> "Your WiFi network name came back with weaker or no encryption."
         DetectionMethod.WIFI_FOLLOWING -> "This network has appeared at multiple locations you've visited."
         DetectionMethod.TRACKER_FOLLOWING -> "Bluetooth tracker detected multiple times - may be following you."
         DetectionMethod.CELL_ENCRYPTION_DOWNGRADE -> "Your phone was forced to weaker encryption - potential interception."

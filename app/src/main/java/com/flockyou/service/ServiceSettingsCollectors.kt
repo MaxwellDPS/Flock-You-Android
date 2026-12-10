@@ -69,6 +69,7 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
 
             // Update cellular monitor ephemeral mode
             cellularMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
+            joinedNetworkMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
 
             // Handle ultrasonic detection opt-in/opt-out changes
             // On first emission, start if enabled (handles service restart with ultrasonic already enabled)
@@ -187,6 +188,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             bleDetectionHandler.applyThresholds(settings.bleThresholds)
             wifiDetectionHandler.applyThresholds(settings.wifiThresholds)
             rogueWifiMonitor?.applyThresholds(settings.wifiThresholds)
+            joinedNetworkMonitor?.enabled =
+                com.flockyou.data.WifiPattern.JOINED_NETWORK_MITM in settings.enabledWifiPatterns
             gnssSatelliteMonitor?.applyThresholds(settings.gnssThresholds)
             rfSignalAnalyzer?.applyThresholds(settings.rfThresholds)
             ultrasonicDetector?.applyThresholds(settings.ultrasonicThresholds)
