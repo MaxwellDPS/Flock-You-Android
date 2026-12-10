@@ -37,7 +37,7 @@ class RogueWifiMonitor(
 
     /** Thresholds derived from the user's WiFi sliders; defaults equal the built-in constants. */
     @Volatile
-    private var effectiveThresholds: com.flockyou.detection.config.ThresholdMapping.WifiEffective =
+    internal var effectiveThresholds: com.flockyou.detection.config.ThresholdMapping.WifiEffective =
         com.flockyou.detection.config.ThresholdMapping.wifi(com.flockyou.data.WifiThresholds())
 
     /**
@@ -54,7 +54,7 @@ class RogueWifiMonitor(
         private const val TAG = "RogueWifiMonitor"
 
         // Thresholds
-        private const val EVIL_TWIN_SIGNAL_DIFF_THRESHOLD = 15 // dBm difference to flag
+        internal const val EVIL_TWIN_SIGNAL_DIFF_THRESHOLD = 15 // dBm difference to flag
         // "Suspiciously close" signal (-40 dBm) and the 5 minute tracking duration are
         // user-tunable: see applyThresholds() / ThresholdMapping.wifi().
         private const val NETWORK_HISTORY_SIZE = 500
@@ -72,12 +72,12 @@ class RogueWifiMonitor(
         private const val HISTORY_PRUNE_INTERVAL_MS = 5 * 60_000L
         private const val HISTORY_MAX_AGE_MS = 24 * 60 * 60_000L // forget networks unseen for a day
         private const val HISTORY_HARD_CAP = NETWORK_HISTORY_SIZE * 4
-        private const val EVIL_TWIN_NEW_AP_AGE_MS = 15 * 60_000L
+        internal const val EVIL_TWIN_NEW_AP_AGE_MS = 15 * 60_000L
         private const val FOLLOWING_LOCATION_THRESHOLD = 0.001 // ~100m in lat/lon
 
         // Hidden camera OUI prefixes (common IoT camera manufacturers)
         // Based on FCC filings, security research, and real-world detections
-        private val HIDDEN_CAMERA_OUIS = setOf(
+        internal val HIDDEN_CAMERA_OUIS = setOf(
             // === Hikvision (world's largest surveillance camera maker) ===
             "B4:A3:82", // Hangzhou Hikvision
             "44:19:B6", // Hangzhou Hikvision
@@ -142,7 +142,7 @@ class RogueWifiMonitor(
 
         // Suspicious SSID patterns for hidden cameras/surveillance
         // Based on real-world camera default SSIDs and common naming conventions
-        private val HIDDEN_CAMERA_SSID_PATTERNS = listOf(
+        internal val HIDDEN_CAMERA_SSID_PATTERNS = listOf(
             // === Generic camera naming patterns ===
             Regex("(?i)^(hd|ip|wifi)?[-_]?cam(era)?[-_]?[0-9a-f]*$"),
             Regex("(?i)^(spy|nanny|hidden|covert|mini|pinhole)[-_]?cam.*"),
@@ -192,7 +192,7 @@ class RogueWifiMonitor(
         // These SSIDs are 100% JOKES - real surveillance would NEVER use obvious names.
         // Alerting on these creates annoying false positives and makes users distrust the app.
         // Pattern: If it sounds like a movie/TV joke, it IS a joke.
-        private val JOKE_SURVEILLANCE_SSID_PATTERNS = listOf(
+        internal val JOKE_SURVEILLANCE_SSID_PATTERNS = listOf(
             // === Classic "FBI Van" jokes ===
             Regex("(?i).*fbi[-_\\s]*(surveillance[-_\\s]*)?(van|truck|mobile).*"),
             Regex("(?i).*cia[-_\\s]*(surveillance[-_\\s]*)?(van|truck|mobile).*"),
@@ -244,7 +244,7 @@ class RogueWifiMonitor(
         // These patterns catch legitimate indicators:
         // - Fleet vehicle router defaults (Sierra Wireless, Cradlepoint)
         // - Mobile hotspot naming conventions used by field operations
-        private val SURVEILLANCE_VAN_PATTERNS = listOf(
+        internal val SURVEILLANCE_VAN_PATTERNS = listOf(
             // === Fleet vehicle patterns (Sierra Wireless, Cradlepoint defaults) ===
             // These are the ACTUAL indicators - equipment used in real surveillance
             Regex("(?i)^mp70[-_]?[0-9a-f]+$"),              // Sierra Wireless MP70 fleet router
@@ -273,7 +273,7 @@ class RogueWifiMonitor(
 
         // Common legitimate networks to reduce false positives
         // These are known public WiFi networks that should NOT trigger alerts
-        private val COMMON_LEGITIMATE_SSIDS = setOf(
+        internal val COMMON_LEGITIMATE_SSIDS = setOf(
             // === ISP/Carrier hotspots ===
             // These appear from EVERY subscriber's router - expect many in any neighborhood
             "xfinitywifi", "xfinity", "attwifi", "att wifi",
@@ -334,7 +334,7 @@ class RogueWifiMonitor(
         // - "HOME-XXXX" pattern from ISP-provided routers
         // - Popular names people choose: "FBI Van", "Pretty Fly for a WiFi", etc.
         // - Mesh network names from different households: "Eero", "Google Wifi"
-        private val NEIGHBORHOOD_COMMON_SSID_PATTERNS = listOf(
+        internal val NEIGHBORHOOD_COMMON_SSID_PATTERNS = listOf(
             // === ISP default patterns ===
             // ISP routers often use default SSIDs - every customer has the same one
             Regex("(?i)^xfinitywifi$"),                      // Comcast/Xfinity community hotspot
@@ -402,15 +402,15 @@ class RogueWifiMonitor(
 
     // Monitoring state
     @Volatile private var isMonitoring = false
-    @Volatile private var currentLatitude: Double? = null
-    @Volatile private var currentLongitude: Double? = null
+    @Volatile internal var currentLatitude: Double? = null
+    @Volatile internal var currentLongitude: Double? = null
     /** Fix time of [currentLatitude]/[currentLongitude]; null if the caller gave none. */
     @Volatile private var currentFixTimeMs: Long? = null
     private val locationFixTracker = LocationFixTracker(stalenessThresholdMs = 120_000L)
 
     // Network history for pattern detection - use concurrent collections for thread safety
-    private val networkHistory = java.util.concurrent.ConcurrentHashMap<String, NetworkHistory>() // BSSID -> history
-    private val ssidToBssids = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>() // SSID -> set of BSSIDs
+    internal val networkHistory = java.util.concurrent.ConcurrentHashMap<String, NetworkHistory>() // BSSID -> history
+    internal val ssidToBssids = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>() // SSID -> set of BSSIDs
     private val disconnectHistory = java.util.concurrent.CopyOnWriteArrayList<Long>() // Timestamps of disconnects
     private val anomalyCooldown = KeyedCooldown<Pair<WifiAnomalyType, String?>>(ANOMALY_COOLDOWN_MS)
     /** Anomaly ids the service has processed; only these may be trimmed from the list. */
@@ -438,7 +438,7 @@ class RogueWifiMonitor(
     }
 
     // Tracking networks that appear to be following - use concurrent map
-    private val followingNetworks = java.util.concurrent.ConcurrentHashMap<String, MutableList<NetworkSighting>>()
+    internal val followingNetworks = java.util.concurrent.ConcurrentHashMap<String, MutableList<NetworkSighting>>()
 
     // State flows
     private val _anomalies = MutableStateFlow<List<WifiAnomaly>>(emptyList())
@@ -882,570 +882,17 @@ class RogueWifiMonitor(
         checkDeauthIndicators()
     }
 
-    private fun analyzeNetwork(result: ScanResult, history: NetworkHistory): SuspiciousNetwork? {
-        val bssid = result.BSSID?.uppercase() ?: return null
-        @Suppress("DEPRECATION")
-        val ssid = result.SSID ?: ""
-        val oui = bssid.take(8)
-
-        var suspicionReason: String? = null
-        var threatLevel = ThreatLevel.INFO
-
-        // Check for hidden camera OUIs
-        if (oui in HIDDEN_CAMERA_OUIS) {
-            suspicionReason = "Known hidden camera manufacturer (${getManufacturerFromOui(oui)})"
-            threatLevel = ThreatLevel.MEDIUM
-        }
-
-        // Check for hidden camera SSID patterns
-        if (ssid.isNotEmpty()) {
-            for (pattern in HIDDEN_CAMERA_SSID_PATTERNS) {
-                if (pattern.matches(ssid)) {
-                    suspicionReason = "Hidden camera SSID pattern: $ssid"
-                    threatLevel = ThreatLevel.MEDIUM
-                    break
-                }
-            }
-
-            // Check for surveillance van patterns
-            // FIRST: Check if this is an obvious JOKE SSID (e.g., "FBI Van", "CIA Surveillance")
-            // Real surveillance uses BLAND names, not movie references. Skip jokes entirely.
-            val isJokeSsid = JOKE_SURVEILLANCE_SSID_PATTERNS.any { it.matches(ssid) }
-
-            if (!isJokeSsid) {
-                for (pattern in SURVEILLANCE_VAN_PATTERNS) {
-                    if (pattern.matches(ssid)) {
-                        suspicionReason = "Possible surveillance van: $ssid"
-                        threatLevel = ThreatLevel.HIGH
-
-                        reportAnomaly(
-                            type = WifiAnomalyType.SURVEILLANCE_VAN,
-                            description = "Network matches surveillance vehicle pattern",
-                            technicalDetails = "SSID '$ssid' matches known fleet/surveillance router naming patterns. " +
-                                "Real surveillance uses bland names like this - not obvious 'FBI Van' jokes.",
-                            ssid = ssid,
-                            bssid = bssid,
-                            rssi = result.level,
-                            confidence = AnomalyConfidence.MEDIUM,
-                            contributingFactors = listOf(
-                                "SSID matches fleet router pattern",
-                                "Manufacturer: ${getManufacturerFromOui(oui)}",
-                                "Note: Joke SSIDs like 'FBI Van' are filtered out"
-                            )
-                        )
-                        break
-                    }
-                }
-            } else {
-                // Log that we skipped a joke SSID (useful for debugging)
-                Log.d(TAG, "Skipping joke SSID '$ssid' - not real surveillance")
-            }
-        }
-
-        // Check for suspiciously strong signals from unknown networks
-        if (result.level > effectiveThresholds.suspiciouslyStrongRssi && history.seenCount <= 2) {
-            val isLegitimate = COMMON_LEGITIMATE_SSIDS.any {
-                ssid.lowercase().contains(it)
-            }
-            if (!isLegitimate && history.isOpen) {
-                suspicionReason = "Very strong signal from unknown open network"
-                threatLevel = ThreatLevel.MEDIUM
-            }
-        }
-
-        // Check for open networks that shouldn't be open
-        if (history.isOpen && ssid.isNotEmpty()) {
-            val isCommonOpen = COMMON_LEGITIMATE_SSIDS.any {
-                ssid.lowercase().contains(it)
-            }
-            if (!isCommonOpen && !ssid.lowercase().contains("guest") &&
-                !ssid.lowercase().contains("free") && !ssid.lowercase().contains("public")) {
-                // Open network with non-public name
-                if (suspicionReason == null) {
-                    suspicionReason = "Unexpected open network"
-                    threatLevel = ThreatLevel.LOW
-                }
-            }
-        }
-
-        if (suspicionReason != null) {
-            return SuspiciousNetwork(
-                bssid = bssid,
-                ssid = ssid,
-                rssi = result.level,
-                reason = suspicionReason,
-                threatLevel = threatLevel,
-                firstSeen = history.firstSeen,
-                lastSeen = history.lastSeen,
-                seenCount = history.seenCount,
-                isOpen = history.isOpen,
-                frequency = result.frequency,
-                latitude = currentLatitude,
-                longitude = currentLongitude
-            )
-        }
-
-        return null
-    }
-
-    @Suppress("DEPRECATION")
-    private fun checkForEvilTwins(results: List<ScanResult>) {
-        for ((ssid, bssids) in ssidToBssids) {
-            if (bssids.size < 2) continue
-
-            // Skip SSIDs that are in the common legitimate list
-            if (COMMON_LEGITIMATE_SSIDS.any { ssid.lowercase().contains(it) }) continue
-
-            // ==================== NEIGHBORHOOD WALKING FALSE POSITIVE CHECK ====================
-            // Walking through a suburb, you'll see the SAME SSID from DIFFERENT homes.
-            // This is NOT an evil twin attack - it's just common names (ISP defaults, router
-            // manufacturer defaults, popular names multiple people choose).
-            //
-            // An evil twin attack requires:
-            // 1. Attacker spoofing YOUR specific network's SSID
-            // 2. Attacker's AP being in close proximity to trick YOUR device
-            //
-            // Walking past "xfinitywifi" from 10 different Comcast routers is NOT this.
-            // Walking past "NETGEAR" from 5 homes with default SSIDs is NOT this.
-            //
-            // Skip SSIDs that match neighborhood-common patterns.
-            val isNeighborhoodCommonSsid = NEIGHBORHOOD_COMMON_SSID_PATTERNS.any { pattern ->
-                pattern.matches(ssid)
-            }
-            if (isNeighborhoodCommonSsid) {
-                Log.d(TAG, "SSID '$ssid' matches neighborhood-common pattern - skipping evil twin check")
-                continue
-            }
-
-            // Get all APs with this SSID including their frequencies
-            val apDetails = results
-                .filter { it.SSID == ssid && it.BSSID != null }
-                .map { ApDetails(it.BSSID!!.uppercase(), it.level, it.frequency) }
-
-            if (apDetails.size >= 2) {
-                // ==================== OUI DIVERSITY CHECK ====================
-                // Evil twin: Attacker spoofs SSID with their own hardware = SAME OUI ecosystem
-                // Neighborhood walking: Different homes' routers = DIVERSE OUIs from different vendors
-                //
-                // If we see completely different OUI prefixes (different manufacturers),
-                // this is almost certainly different homes, not an attack.
-                val uniqueOuis = apDetails.map { it.bssid.take(8) }.toSet()
-                val ouiDiversity = uniqueOuis.size.toFloat() / apDetails.size
-
-                // ==================== SAME OUI = SAME HOUSEHOLD ====================
-                // If ALL APs have the EXACT same OUI prefix, this is almost certainly:
-                // - A mesh network (e.g., Google WiFi, Eero, Orbi)
-                // - A multi-AP setup from the same router (dual/tri-band)
-                // - Multiple routers from the same manufacturer in one household
-                //
-                // Real evil twin attacks use DIFFERENT hardware than the target!
-                // An attacker wouldn't use the exact same manufacturer OUI.
-                if (uniqueOuis.size == 1 && apDetails.size >= 2) {
-                    Log.d(TAG, "SSID '$ssid' has ${apDetails.size} APs all with same OUI (${uniqueOuis.first()}) - clearly same household, not evil twin")
-                    continue
-                }
-
-                // High OUI diversity (many different manufacturers) = neighborhood, not attack
-                // A real evil twin would use the same or similar OUI to avoid detection
-                if (ouiDiversity > 0.7f && uniqueOuis.size >= 3) {
-                    Log.d(TAG, "SSID '$ssid' has high OUI diversity (${uniqueOuis.size} different vendors) - likely different homes, not evil twin")
-                    continue
-                }
-
-                // Group BSSIDs that likely belong to the same physical device
-                // (dual-band/tri-band routers broadcasting on 2.4GHz, 5GHz, and/or 6GHz)
-                val deviceGroups = groupBssidsByDevice(apDetails)
-
-                // If all BSSIDs belong to the same device group, this is likely a dual/tri-band router
-                if (deviceGroups.size <= 1) {
-                    Log.d(TAG, "SSID '$ssid' has ${apDetails.size} BSSIDs but they appear to be from same dual/tri-band device")
-                    continue
-                }
-
-                // ==================== SAME OUI CHECK FOR 2 APs ====================
-                // For exactly 2 APs with the same OUI prefix, this is almost certainly:
-                // 1. A dual-band router (2.4GHz + 5GHz) that wasn't grouped by device
-                // 2. A 2-node mesh network (e.g., main router + satellite)
-                // 3. Two APs from the same manufacturer in the same household
-                //
-                // Evil twins typically use DIFFERENT hardware than the target network.
-                // Same OUI with only 2 APs is very unlikely to be an attack.
-                if (apDetails.size == 2 && uniqueOuis.size == 1) {
-                    // Both APs have the same OUI - likely same manufacturer/household
-                    // Check if they've both been seen consistently (not new/suspicious)
-                    val bothEstablished = apDetails.all { ap ->
-                        val history = networkHistory[ap.bssid]
-                        (history?.seenCount ?: 0) >= 2
-                    }
-                    if (bothEstablished) {
-                        Log.d(TAG, "SSID '$ssid' has 2 APs with same OUI (${uniqueOuis.first()}) - likely dual-band or small mesh, not evil twin")
-                        continue
-                    }
-                }
-
-                // Check if this looks like a mesh network (multiple nodes from same ecosystem)
-                // Mesh networks have:
-                // 1. Similar OUI prefixes (often differ only slightly)
-                // 2. Multiple APs with consistent presence over time
-                // 3. All BSSIDs seen frequently (not a new/suspicious AP)
-                val isMeshNetwork = isLikelyMeshNetwork(ssid, apDetails)
-                if (isMeshNetwork) {
-                    Log.d(TAG, "SSID '$ssid' appears to be a mesh network with ${apDetails.size} nodes - not flagging as evil twin")
-                    continue
-                }
-
-                // ==================== BRIEF SIGHTING CHECK ====================
-                // If ALL the APs were only seen 1-2 times, we're likely walking past them
-                // Evil twin attacks require sustained presence to capture credentials
-                val allBriefSightings = apDetails.all { ap ->
-                    val history = networkHistory[ap.bssid]
-                    (history?.seenCount ?: 0) <= 2
-                }
-                if (allBriefSightings && apDetails.size >= 3) {
-                    Log.d(TAG, "SSID '$ssid' - all ${apDetails.size} APs seen briefly (<=2 times) - likely walking past different homes")
-                    continue
-                }
-
-                // We have multiple distinct devices that don't appear to be a mesh - check for evil twin
-                val signals = apDetails.map { it.rssi }
-                val maxDiff = (signals.maxOrNull() ?: 0) - (signals.minOrNull() ?: 0)
-
-                // Increase threshold to reduce false positives - multiple legitimate APs in a building
-                // can have 15-20 dBm variance. True evil twins typically have larger differences
-                // because they're trying to overpower the legitimate AP from a different location.
-                val adjustedThreshold = if (deviceGroups.size >= 3) {
-                    // 3+ device groups is likely a mesh or enterprise deployment
-                    EVIL_TWIN_SIGNAL_DIFF_THRESHOLD + 15 // 30 dBm
-                } else {
-                    EVIL_TWIN_SIGNAL_DIFF_THRESHOLD + 5 // 20 dBm
-                }
-
-                if (maxDiff > adjustedThreshold) {
-                    // Different signal strengths from different devices - possible evil twin
-                    val strongestAp = apDetails.maxByOrNull { it.rssi }
-
-                    // The suspect is whichever AP is the newcomer, not necessarily the strongest:
-                    // a rogue twin that is weaker than the real AP must still be reported.
-                    // "New" = rarely seen, or first seen recently while a sibling AP with the
-                    // same SSID has been around much longer.
-                    val now = System.currentTimeMillis()
-                    val histories = apDetails.mapNotNull { networkHistory[it.bssid] }
-                    val oldestFirstSeen = histories.minOfOrNull { it.firstSeen } ?: now
-                    val hasNewcomer = apDetails.any { ap ->
-                        val h = networkHistory[ap.bssid]
-                        h == null || h.seenCount < 5 ||
-                            (now - h.firstSeen < EVIL_TWIN_NEW_AP_AGE_MS &&
-                                h.firstSeen - oldestFirstSeen > EVIL_TWIN_NEW_AP_AGE_MS)
-                    }
-
-                    // Report the newest AP as the suspect
-                    val suspectAp = apDetails.maxByOrNull { networkHistory[it.bssid]?.firstSeen ?: Long.MAX_VALUE }
-                        ?: strongestAp
-
-                    // Only report if a suspicious AP is new/rarely seen
-                    if (hasNewcomer) {
-                        reportAnomaly(
-                            type = WifiAnomalyType.EVIL_TWIN,
-                            description = "Multiple APs advertising same SSID with different signal strengths",
-                            technicalDetails = "SSID '$ssid' seen from ${deviceGroups.size} different devices " +
-                                "(${apDetails.size} total BSSIDs). Signal variance: ${maxDiff}dBm suggests " +
-                                "different physical locations/devices. Mesh networks and dual-band APs were excluded.",
-                            ssid = ssid,
-                            bssid = suspectAp?.bssid,
-                            rssi = suspectAp?.rssi,
-                            confidence = AnomalyConfidence.MEDIUM,
-                            contributingFactors = listOf(
-                                "${deviceGroups.size} distinct devices with same SSID",
-                                "Signal difference: ${maxDiff}dBm",
-                                "BSSIDs: ${bssids.take(3).joinToString(", ")}"
-                            ),
-                            relatedNetworks = bssids.toList()
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * Determine if an SSID with multiple BSSIDs is likely a mesh network.
-     *
-     * Mesh networks are characterized by:
-     * 1. Multiple APs with the same SSID (by design)
-     * 2. APs that have been seen consistently over time (not new/suspicious)
-     * 3. OUIs that are similar or from known mesh router manufacturers
-     * 4. Presence on multiple frequency bands
-     */
-    private fun isLikelyMeshNetwork(ssid: String, apDetails: List<ApDetails>): Boolean {
-        if (apDetails.size < 3) return false  // Mesh typically has 3+ nodes
-
-        // Check if most APs have been seen multiple times (established network)
-        val allEstablished = apDetails.all { ap ->
-            val history = networkHistory[ap.bssid]
-            (history?.seenCount ?: 0) >= 3
-        }
-
-        // Check OUI similarity - mesh networks often have similar OUIs
-        val ouis = apDetails.map { it.bssid.take(8) }.toSet()
-        val uniqueOuiCount = ouis.size
-
-        // Check if OUIs are "related" (differ in specific ways that suggest same manufacturer line)
-        val hasRelatedOuis = areOuisRelated(ouis.toList())
-
-        // Check frequency band coverage - mesh networks typically cover multiple bands
-        val bands = apDetails.map { getFrequencyBand(it.frequency) }.toSet()
-        val hasMultipleBands = bands.size >= 2
-
-        // Heuristic: Likely mesh if:
-        // - All APs established (seen 3+ times each) OR
-        // - OUIs are related (from same manufacturer family) OR
-        // - Has multiple bands AND 3+ APs with related OUIs
-        return allEstablished ||
-               (hasRelatedOuis && apDetails.size >= 3) ||
-               (hasMultipleBands && uniqueOuiCount <= 2)
-    }
-
-    /**
-     * Check if a set of OUIs appear to be from related devices (same manufacturer family).
-     * Mesh router systems sometimes use slightly different OUI prefixes for different model years
-     * or different components, but they're all from the same vendor ecosystem.
-     */
-    private fun areOuisRelated(ouis: List<String>): Boolean {
-        if (ouis.size < 2) return true
-
-        // Extract the first 4 characters (vendor-like prefix)
-        val vendorPrefixes = ouis.map { it.take(5) }.toSet()
-
-        // If vendor prefixes are very similar (only 1-2 unique), likely same manufacturer
-        if (vendorPrefixes.size <= 2) return true
-
-        // Check for known mesh router OUI patterns
-        // Many mesh systems have OUIs that share the first 4-6 hex characters
-        val normalizedOuis = ouis.map { it.replace(":", "").uppercase() }
-
-        // Count how many OUIs share the first 4 hex digits
-        val firstFourGroups = normalizedOuis.groupBy { it.take(4) }
-        val largestGroup = firstFourGroups.values.maxOfOrNull { it.size } ?: 0
-
-        // If most OUIs share first 4 digits, they're likely related
-        return largestGroup >= (ouis.size * 0.6)
-    }
-
-    private data class ApDetails(
+    internal data class ApDetails(
         val bssid: String,
         val rssi: Int,
         val frequency: Int
     )
 
-    /**
-     * Groups BSSIDs that likely belong to the same physical device.
-     * Dual-band and tri-band routers broadcast the same SSID on multiple frequencies
-     * (2.4GHz, 5GHz, 6GHz) with different BSSIDs that typically share the same OUI
-     * and have similar/sequential MAC addresses.
-     *
-     * @return List of device groups, where each group contains BSSIDs from the same physical device
-     */
-    private fun groupBssidsByDevice(apDetails: List<ApDetails>): List<List<ApDetails>> {
-        if (apDetails.isEmpty()) return emptyList()
-        if (apDetails.size == 1) return listOf(apDetails)
-
-        // Get the frequency bands for each AP
-        val withBands = apDetails.map { ap ->
-            ap to getFrequencyBand(ap.frequency)
-        }
-
-        // Group by OUI (first 8 characters of BSSID, e.g., "AA:BB:CC")
-        val ouiGroups = withBands.groupBy { it.first.bssid.take(8) }
-
-        val deviceGroups = mutableListOf<List<ApDetails>>()
-
-        for ((_, apsInOui) in ouiGroups) {
-            // Within the same OUI, check if BSSIDs are on different bands
-            // If they're on different bands, they're likely from the same dual/tri-band device
-            val bandsCovered = apsInOui.map { it.second }.toSet()
-
-            if (bandsCovered.size > 1 && areBssidsFromSameDevice(apsInOui.map { it.first })) {
-                // Multiple bands from same OUI with similar BSSIDs = same device
-                deviceGroups.add(apsInOui.map { it.first })
-            } else {
-                // Either single band or BSSIDs too different - treat each as separate
-                // But still group truly identical devices (same band could be mesh nodes)
-                val subGroups = groupBySimilarBssid(apsInOui.map { it.first })
-                deviceGroups.addAll(subGroups.map { group -> group })
-            }
-        }
-
-        return deviceGroups
-    }
-
-    private enum class FrequencyBand {
+    internal enum class FrequencyBand {
         BAND_2_4GHZ,
         BAND_5GHZ,
         BAND_6GHZ,
         UNKNOWN
-    }
-
-    private fun getFrequencyBand(frequency: Int): FrequencyBand {
-        return when {
-            frequency in 2400..2500 -> FrequencyBand.BAND_2_4GHZ
-            frequency in 5150..5900 -> FrequencyBand.BAND_5GHZ
-            frequency in 5925..7125 -> FrequencyBand.BAND_6GHZ
-            else -> FrequencyBand.UNKNOWN
-        }
-    }
-
-    /**
-     * Checks if BSSIDs are likely from the same physical device.
-     * Dual-band routers often have sequential or very similar MAC addresses
-     * that differ only in the last few characters.
-     */
-    private fun areBssidsFromSameDevice(aps: List<ApDetails>): Boolean {
-        if (aps.size < 2) return true
-
-        // Extract the MAC addresses without colons for easier comparison
-        val macs = aps.map { it.bssid.replace(":", "") }
-
-        // Check if MACs share the first 10 characters (differ only in last 2 hex digits)
-        // This is common for dual-band routers: AA:BB:CC:DD:EE:F0 and AA:BB:CC:DD:EE:F1
-        val prefixes10 = macs.map { it.take(10) }.toSet()
-        if (prefixes10.size == 1) return true
-
-        // Check if the numeric difference between MACs is small (e.g., <= 16)
-        // This handles cases where the last octet differs by a small amount
-        val macValues = macs.mapNotNull { mac ->
-            try {
-                mac.takeLast(4).toLong(16)
-            } catch (e: NumberFormatException) {
-                null
-            }
-        }
-
-        if (macValues.size == macs.size && macValues.isNotEmpty()) {
-            val minVal = macValues.minOrNull() ?: return false
-            val maxVal = macValues.maxOrNull() ?: return false
-            // If the last 2 bytes differ by 16 or less, likely same device
-            // (covers dual-band and tri-band with some margin)
-            if (maxVal - minVal <= 16) return true
-        }
-
-        return false
-    }
-
-    /**
-     * Groups APs by similar BSSID (for mesh networks or APs with very close MACs)
-     */
-    private fun groupBySimilarBssid(aps: List<ApDetails>): List<List<ApDetails>> {
-        if (aps.isEmpty()) return emptyList()
-        if (aps.size == 1) return listOf(aps)
-
-        val groups = mutableListOf<MutableList<ApDetails>>()
-        val assigned = mutableSetOf<String>()
-
-        for (ap in aps) {
-            if (ap.bssid in assigned) continue
-
-            val group = mutableListOf(ap)
-            assigned.add(ap.bssid)
-
-            for (other in aps) {
-                if (other.bssid in assigned) continue
-                if (areBssidsFromSameDevice(listOf(ap, other))) {
-                    group.add(other)
-                    assigned.add(other.bssid)
-                }
-            }
-
-            groups.add(group)
-        }
-
-        return groups
-    }
-
-    private fun checkForFollowingNetworks() {
-        val now = System.currentTimeMillis()
-
-        // Take a defensive copy of entries to avoid concurrent modification
-        // ConcurrentHashMap iteration is weakly consistent, but modifying values during
-        // iteration can cause issues, so we collect BSSIDs to clear afterwards
-        val bssidsToClear = mutableListOf<String>()
-
-        for ((bssid, sightings) in followingNetworks) {
-            // Take a defensive copy of sightings for analysis
-            val sightingsSnapshot = synchronized(sightings) { sightings.toList() }
-            if (sightingsSnapshot.size < effectiveThresholds.minSightingsForTracking) continue
-
-            // Build enriched following analysis using the snapshot
-            val analysis = buildFollowingAnalysis(sightingsSnapshot)
-
-            // Reporting thresholds (distance, confidence, distinct locations, FP suppression)
-            // live in WifiFollowingScorer.shouldReport so they can be unit tested.
-            val shouldReport = WifiFollowingScorer.shouldReport(analysis, minTrackingDistanceMeters)
-
-            if (shouldReport) {
-                val history = networkHistory[bssid]
-
-                // Determine confidence level based on enriched analysis
-                // TUNED: Raised thresholds - CRITICAL should be rare
-                val confidence = when {
-                    analysis.followingConfidence >= 85 -> AnomalyConfidence.CRITICAL  // Raised from 80
-                    analysis.followingConfidence >= 70 -> AnomalyConfidence.HIGH      // Raised from 60
-                    analysis.followingConfidence >= 55 -> AnomalyConfidence.MEDIUM    // Raised from 40
-                    else -> AnomalyConfidence.LOW
-                }
-
-                // Build enriched description including FP context if relevant
-                val distanceMiles = analysis.totalDistanceTraveledMeters / 1609.0
-                val description = buildString {
-                    append("Network appears to be following your movement")
-                    if (analysis.vehicleMounted) {
-                        append(" (vehicle-mounted)")
-                    } else if (analysis.possibleFootSurveillance) {
-                        append(" (possible foot surveillance)")
-                    }
-                    append(" for ${String.format("%.1f", distanceMiles)} mi")
-                    append(" - confidence: ${String.format("%.0f", analysis.followingConfidence)}%")
-
-                    // Add FP context for transparency
-                    if (analysis.falsePositiveLikelihood > 30f) {
-                        append(" (FP likelihood: ${String.format("%.0f", analysis.falsePositiveLikelihood)}%)")
-                    }
-                }
-
-                val reported = reportAnomaly(
-                    type = WifiAnomalyType.FOLLOWING_NETWORK,
-                    description = description,
-                    technicalDetails = buildFollowingTechnicalDetails(analysis),
-                    ssid = history?.ssid,
-                    bssid = bssid,
-                    rssi = sightingsSnapshot.lastOrNull()?.rssi,
-                    confidence = confidence,
-                    contributingFactors = buildFollowingContributingFactors(analysis),
-                    followingAnalysis = analysis
-                )
-
-                // Clear the evidence only when a report actually went out. A report held back
-                // by the cooldown must keep this network's sightings, or its evidence was
-                // deleted and it was never alerted.
-                if (reported) bssidsToClear.add(bssid)
-            } else if (analysis.falsePositiveLikelihood > 50f) {
-                // Log suppressed detection for debugging
-                Log.d(TAG, "FOLLOWING_NETWORK suppressed for $bssid: " +
-                    "confidence=${analysis.followingConfidence}%, " +
-                    "fpLikelihood=${analysis.falsePositiveLikelihood}%, " +
-                    "indicators=${analysis.fpIndicators.joinToString()}")
-                // Keep the sightings: clearing them here reset every candidate after three
-                // sightings, so nothing could ever build up enough evidence to be reported.
-            }
-        }
-
-        // Clear sightings after iteration to avoid ConcurrentModificationException
-        for (bssid in bssidsToClear) {
-            followingNetworks[bssid]?.let { sightings ->
-                synchronized(sightings) {
-                    sightings.clear()
-                }
-            }
-        }
     }
 
     private fun checkDeauthIndicators() {
@@ -1501,7 +948,7 @@ class RogueWifiMonitor(
         return detectedAnomalies.count { it.type == WifiAnomalyType.EVIL_TWIN }
     }
 
-    private fun reportAnomaly(
+    internal fun reportAnomaly(
         type: WifiAnomalyType,
         description: String,
         technicalDetails: String,
@@ -1689,65 +1136,6 @@ class RogueWifiMonitor(
         }
     }
 
-    private fun getManufacturerFromOui(oui: String): String {
-        return when (oui.uppercase()) {
-            // === Hikvision (Chinese state-linked, world's largest) ===
-            "B4:A3:82", "44:19:B6", "54:C4:15", "28:57:BE",
-            "C0:56:E3", "4C:BD:8F", "18:68:CB", "C4:2F:90" -> "Hikvision"
-
-            // === Dahua (Chinese state-linked, second largest) ===
-            "E0:50:8B", "3C:EF:8C", "4C:11:BF", "A0:BD:1D",
-            "90:02:A9", "B0:A7:32" -> "Dahua"
-
-            // === Known spy/covert camera manufacturers ===
-            "00:18:AE" -> "Shenzhen TVT (Hidden Cameras)"
-            "7C:DD:90" -> "Shenzhen Ogemray (Spy Cameras)"
-            "D4:D2:52" -> "Shenzhen Bilian (Mini Cameras)"
-            "E8:AB:FA" -> "Shenzhen Reecam (Nanny Cams)"
-            "AC:B7:4D" -> "LIFI Labs (Covert Cameras)"
-            "EC:71:DB" -> "Shenzhen iComm (IP Cameras)"
-            "48:02:2A" -> "Shenzhen B-Link (Mini Cameras)"
-
-            // === Espressif (IoT chipsets - common in cheap cameras) ===
-            "5C:CF:7F", "60:01:94", "A4:7B:9D", "24:0A:C4", "84:F3:EB" -> "Espressif (IoT Chip)"
-
-            // === Common consumer camera brands ===
-            "2C:AA:8E", "D0:3F:27" -> "Wyze Labs"
-            "78:8B:2A", "64:09:80", "F8:A4:5F" -> "Xiaomi/YI Camera"
-            "9C:8E:CD", "C0:25:67" -> "Amcrest/Foscam"
-            "00:62:6E" -> "Foscam"
-
-            // === Fleet/Surveillance vehicle equipment ===
-            "00:0E:8E", "00:11:75", "00:14:3E", "00:A0:D5" -> "Sierra Wireless (Fleet Router)"
-            "00:30:44", "00:10:8B", "EC:F4:51" -> "Cradlepoint (Fleet Router)"
-            "00:40:9D" -> "Digi International (Fleet)"
-            "00:0A:99" -> "CalAmp (Vehicle Tracking)" // IEEE oui.csv; 00:07:F9 is Sensaphone
-
-            // === LTE/Cellular modems (common in surveillance) ===
-            // 86:25:19 removed: locally-administered form of Samsung's 84:25:19, not Quectel
-            "50:29:4D" -> "Nanjing IoT Sensor (LTE Module)" // IEEE oui.csv; not Quectel
-            "B4:1E:52" -> "Flock Safety"
-            // IEEE oui.csv: these are Telit; 00:14:2D is Toradex and D8:C7:71 Huawei
-            "00:21:7E", "48:02:AF", "9C:BA:C9" -> "Telit (LTE Modem)"
-            "00:14:2D" -> "Toradex (Embedded Module)"
-            "D4:CA:6E" -> "u-blox (GPS/Cellular)"
-
-            // === Nordic Semiconductor (used in body cameras, trackers) ===
-            "C0:A5:3E", "F0:5C:D5" -> "Nordic Semiconductor (BLE)"
-
-            // === Common consumer electronics ===
-            "B0:B9:8A" -> "Netgear"
-            "00:E0:64" -> "Samsung"
-            "00:12:17" -> "Cisco-Linksys"
-            "00:1C:B3" -> "Apple"
-
-            // === Raspberry Pi (DIY surveillance) ===
-            "B8:27:EB", "DC:A6:32", "E4:5F:01" -> "Raspberry Pi (DIY Device)"
-
-            else -> "Unknown"
-        }
-    }
-
     fun clearAnomalies() {
         synchronized(anomalyReportLock) {
             detectedAnomalies.clear()
@@ -1825,67 +1213,6 @@ class RogueWifiMonitor(
     }
 
     // ==================== ENRICHMENT ANALYSIS FUNCTIONS ====================
-
-    /** Following-network scoring lives in [WifiFollowingScorer] so it can be unit tested. */
-    private fun buildFollowingAnalysis(sightings: List<NetworkSighting>): FollowingNetworkAnalysis =
-        WifiFollowingScorer.analyze(sightings, effectiveThresholds.trackingDurationMs)
-
-    /**
-     * Build enriched technical details from following analysis
-     */
-    private fun buildFollowingTechnicalDetails(analysis: FollowingNetworkAnalysis): String {
-        val parts = mutableListOf<String>()
-
-        parts.add("Following Confidence: ${String.format("%.0f", analysis.followingConfidence)}%")
-        parts.add("Sightings: ${analysis.sightingCount} at ${analysis.distinctLocations} distinct locations")
-        parts.add("Tracking Duration: ${analysis.trackingDurationMs / 1000}s")
-        parts.add("Distance Traveled: ${String.format("%.2f", analysis.totalDistanceTraveledMeters / 1609.0)} mi")
-
-        // Movement classification
-        val deviceType = when {
-            analysis.vehicleMounted -> "Vehicle-mounted"
-            analysis.possibleFootSurveillance -> "Foot surveillance"
-            analysis.likelyMobile -> "Mobile device"
-            else -> "Stationary/Unknown"
-        }
-        parts.add("Device Classification: $deviceType")
-
-        // Path correlation
-        parts.add("Path Correlation: ${String.format("%.0f", analysis.pathCorrelation * 100)}%")
-
-        // Signal info
-        parts.add("Avg Signal: ${analysis.avgSignalStrength} dBm (${analysis.signalTrend.displayName})")
-        parts.add("Signal Consistency: ${String.format("%.0f", analysis.signalConsistency * 100)}%")
-
-        // Time pattern
-        parts.add("Time Pattern: ${analysis.timePattern.displayName}")
-
-        // False positive analysis (for transparency)
-        if (analysis.falsePositiveLikelihood > 0f) {
-            parts.add("")
-            parts.add("=== False Positive Analysis ===")
-            parts.add("FP Likelihood: ${String.format("%.0f", analysis.falsePositiveLikelihood)}%")
-            if (analysis.fpIndicators.isNotEmpty()) {
-                parts.add("FP Indicators:")
-                analysis.fpIndicators.forEach { indicator ->
-                    parts.add("  - $indicator")
-                }
-            }
-            if (analysis.isLikelyNeighborNetwork) parts.add("Likely neighbor/local network: Yes")
-            if (analysis.isLikelyMobileHotspot) parts.add("Likely mobile hotspot: Yes")
-            if (analysis.isLikelyCommuterDevice) parts.add("Likely commuter pattern: Yes")
-            if (analysis.isLikelyPublicTransit) parts.add("Likely public transit: Yes")
-        }
-
-        return parts.joinToString("\n")
-    }
-
-    /**
-     * Build contributing factors from following analysis
-     */
-    private fun buildFollowingContributingFactors(analysis: FollowingNetworkAnalysis): List<String> {
-        return analysis.riskIndicators
-    }
 
     /**
      * Convert WiFi anomaly to Detection for storage
