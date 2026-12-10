@@ -53,6 +53,9 @@ object ImpactFactors {
         DeviceType.GENERIC_BLE_TRACKER to 1.5,
         DeviceType.TRACKING_DEVICE to 1.5,
         DeviceType.SURVEILLANCE_VAN to 1.5,
+        // A vehicle that keeps reappearing along the user's route: physical following,
+        // the same concern as a tracker or surveillance van (not interception, 2.0)
+        DeviceType.VEHICLE_TPMS to 1.5,
         DeviceType.DRONE to 1.4,
 
         // Moderate impact - privacy violations

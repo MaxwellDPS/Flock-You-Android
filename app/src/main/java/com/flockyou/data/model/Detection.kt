@@ -134,6 +134,8 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     RF_UNUSUAL_ACTIVITY("Unusual RF Activity", "Abnormal wireless activity patterns"),
     RF_INTERFERENCE("RF Interference", "Significant change in RF environment"),
     RF_HIDDEN_TRANSMITTER("Hidden Transmitter", "Possible covert RF transmission detected"),
+    RF_TPMS_FOLLOWING("Vehicle Following (TPMS)", "Same tyre pressure sensor ID seen at several places along your route"),
+    RF_TPMS_SIGHTING("Tyre Sensor Sighting", "Tyre pressure sensor of a nearby vehicle received"),
     // Ultrasonic detection methods
     ULTRASONIC_TRACKING_BEACON("Tracking Beacon", "Ultrasonic beacon for cross-device tracking"),
     ULTRASONIC_AD_BEACON("Ad Beacon", "Advertising/TV tracking ultrasonic signal"),
@@ -211,6 +213,7 @@ enum class DeviceType(val displayName: String, val emoji: String) {
     RF_INTERFERENCE("RF Interference", "⚡"),
     RF_ANOMALY("RF Anomaly", "📊"),
     HIDDEN_TRANSMITTER("Hidden Transmitter", "📻"),
+    VEHICLE_TPMS("Vehicle Tyre Sensor (TPMS)", "🚗"),
     // Audio device types
     ULTRASONIC_BEACON("Ultrasonic Beacon", "🔊"),
     // Satellite device types

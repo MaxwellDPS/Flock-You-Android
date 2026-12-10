@@ -47,6 +47,13 @@
     **[] $VALUES;
     public *;
 }
+# TPMS sensor history, written to files/tpms/sensors.json with Gson (TpmsStateStore)
+-keep class com.flockyou.detection.tpms.TpmsEngineState { *; }
+-keep class com.flockyou.detection.tpms.TpmsSensorRecord { *; }
+-keep class com.flockyou.detection.tpms.TpmsPlace { *; }
+-keep class com.flockyou.detection.tpms.TpmsBaselineState { *; }
+-keep class com.flockyou.detection.tpms.TpmsBaselineStats { *; }
+-keep class com.flockyou.detection.tpms.TpmsLatLon { *; }
 # Keep sealed class subclasses
 -keep class * extends com.flockyou.service.ScanningService$ScanStatus { *; }
 -keep class * extends com.flockyou.service.ScanningService$SubsystemStatus { *; }

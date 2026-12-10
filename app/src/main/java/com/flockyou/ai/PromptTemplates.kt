@@ -551,6 +551,7 @@ Pattern Match: ${data.matchedPatternDescription}
 Pattern Manufacturer: ${data.patternManufacturer ?: "Unknown"}
 Nearby AP Count: ${data.nearbyApCount} (environment density)"""
             }
+            is EnrichedDetectorData.TpmsFollowing -> data.analysis.toPromptSection()
             is EnrichedDetectorData.Shannon -> {
                 val a = data.anomaly
                 """
@@ -924,6 +925,11 @@ sealed class EnrichedDetectorData {
     ) : EnrichedDetectorData()
 
     data class Ble(val analysis: BleAnalysisData) : EnrichedDetectorData()
+
+    /** A vehicle's tyre pressure sensor seen repeatedly along the user's route (Flipper Sub-GHz). */
+    data class TpmsFollowing(
+        val analysis: com.flockyou.detection.tpms.TpmsFollowingAnalysis
+    ) : EnrichedDetectorData()
 
     /**
      * Enriched data from Shannon modem SDM diagnostic capture.
