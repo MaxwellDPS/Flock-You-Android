@@ -1,0 +1,234 @@
+package com.flockyou.export
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.util.Log
+import androidx.core.content.FileProvider
+import com.flockyou.BuildConfig
+import com.flockyou.R
+import com.flockyou.config.OemFeatureFlags
+import com.flockyou.data.PrivacySettingsRepository
+import com.flockyou.data.model.Detection
+import com.flockyou.data.repository.DetectionRepository
+import com.flockyou.data.repository.FlockYouDatabase
+import com.flockyou.data.repository.OwnDeviceMatcher
+import com.flockyou.data.repository.OwnDeviceRepository
+import com.flockyou.export.evidence.EvidenceMetadata
+import com.flockyou.privilege.PrivilegeMode
+import com.flockyou.security.SecureFileWiper
+import com.flockyou.service.ScanningServiceConnection
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Android side of the report/export features: where the detections come from, and how bytes
+ * leave the app. The writers themselves are pure Kotlin in this package.
+ *
+ * Output goes only where the user sends it: a document they create with the system file picker
+ * (written straight to that stream, no temporary copy), or the share sheet. Nothing here opens a
+ * network connection.
+ */
+@Singleton
+class ExportManager @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val repository: DetectionRepository,
+    private val privacySettingsRepository: PrivacySettingsRepository,
+    private val serviceConnection: ScanningServiceConnection,
+    private val ownDeviceRepository: OwnDeviceRepository,
+    private val database: FlockYouDatabase,
+    private val privilegeMode: PrivilegeMode
+) {
+    companion object {
+        private const val TAG = "ExportManager"
+
+        /** Same directory the FileProvider already exposes (res/xml/file_paths.xml). */
+        private const val SHARE_DIR = "exports"
+
+        /** A shared file is kept just long enough for the receiving app to read it. */
+        const val SHARE_FILE_LIFETIME_MS = 10 * 60_000L
+
+        /** Upper bound for a bundle picked for import, so a wrong file cannot exhaust memory. */
+        const val MAX_IMPORT_BYTES = 160L * 1024 * 1024
+    }
+
+    data class Snapshot(
+        val detections: List<Detection>,
+        val ephemeralMode: Boolean,
+        val storeLocation: Boolean
+    )
+
+    val appName: String get() = context.getString(R.string.app_name)
+    val appVersion: String get() = BuildConfig.VERSION_NAME
+
+    /**
+     * All detections, from wherever they currently live. In ephemeral mode Room is empty by
+     * design and the list is held in the scanning service's memory, mirrored over IPC.
+     */
+    suspend fun loadDetections(): Snapshot = withContext(Dispatchers.IO) {
+        val privacy = privacySettingsRepository.settings.first()
+        val detections = if (privacy.ephemeralModeEnabled) {
+            serviceConnection.ephemeralDetections.value
+        } else {
+            repository.getAllDetectionsSnapshot()
+        }
+        Snapshot(detections, privacy.ephemeralModeEnabled, privacy.storeLocationWithDetections)
+    }
+
+    /** Matches devices the user registered as their own (they travel with the user by design). */
+    suspend fun ownDeviceMatcher(): (Detection) -> Boolean = withContext(Dispatchers.IO) {
+        val keys = try {
+            ownDeviceRepository.ownKeys()
+        } catch (e: Exception) {
+            Log.w(TAG, "Own-device list unavailable", e)
+            emptySet()
+        }
+        if (keys.isEmpty()) ({ false }) else ({ d: Detection -> OwnDeviceMatcher.matchesDevice(d, keys) })
+    }
+
+    /**
+     * Cell towers last seen inside [startMs]..[endMs], for the WiGLE export. In ephemeral mode
+     * nothing is to be taken from disk, so no cell rows are produced.
+     */
+    suspend fun cellObservations(
+        startMs: Long,
+        endMs: Long,
+        redaction: ExportRedaction,
+        ephemeralMode: Boolean
+    ): List<WigleCsvWriter.CellObservation> = withContext(Dispatchers.IO) {
+        if (ephemeralMode || redaction.location == LocationPrecision.REMOVED) return@withContext emptyList()
+        try {
+            database.cellularDao().getAllSeenCellTowersSnapshot()
+                .filter { it.lastSeen in startMs..endMs }
+                .map { tower ->
+                    val approximate = redaction.location == LocationPrecision.APPROXIMATE
+                    WigleCsvWriter.CellObservation(
+                        mcc = tower.mcc,
+                        mnc = tower.mnc,
+                        areaCode = tower.tac ?: tower.lac,
+                        cellId = tower.cellId,
+                        networkType = tower.networkType,
+                        operatorName = tower.operator,
+                        timeMs = tower.lastSeen,
+                        signalDbm = tower.lastSignal,
+                        latitude = tower.latitude?.let { if (approximate) ExportRedaction.roundCoordinate(it) else it },
+                        longitude = tower.longitude?.let { if (approximate) ExportRedaction.roundCoordinate(it) else it }
+                    )
+                }
+        } catch (e: Exception) {
+            Log.w(TAG, "Seen cell towers unavailable", e)
+            emptyList()
+        }
+    }
+
+    fun wigleDeviceInfo(): WigleCsvWriter.DeviceInfo = WigleCsvWriter.DeviceInfo(
+        appRelease = "$appName ${BuildConfig.VERSION_NAME}",
+        model = Build.MODEL.orEmpty(),
+        release = Build.VERSION.RELEASE.orEmpty(),
+        device = Build.DEVICE.orEmpty(),
+        display = Build.DISPLAY.orEmpty(),
+        board = Build.BOARD.orEmpty(),
+        brand = Build.BRAND.orEmpty()
+    )
+
+    fun evidenceMetadata(
+        nowMs: Long,
+        selectionDescription: String,
+        redaction: ExportRedaction,
+        ephemeralMode: Boolean,
+        caseNote: String?
+    ): EvidenceMetadata = EvidenceMetadata(
+        appName = appName,
+        appVersion = BuildConfig.VERSION_NAME,
+        appVersionCode = BuildConfig.VERSION_CODE,
+        buildMode = BuildConfig.BUILD_MODE,
+        privilegeMode = when (privilegeMode) {
+            is PrivilegeMode.Sideload -> "Sideload"
+            is PrivilegeMode.System -> "System"
+            is PrivilegeMode.OEM -> "OEM"
+        },
+        capabilities = linkedMapOf(
+            "privileged" to privilegeMode.isPrivileged,
+            "realMacAddresses" to privilegeMode.hasRealMacAccess,
+            "wifiScanThrottlingDisabled" to privilegeMode.canDisableWifiThrottling,
+            "continuousBleScan" to privilegeMode.hasContinuousBleScan,
+            "privilegedPhoneState" to privilegeMode.hasPrivilegedPhoneAccess
+        ),
+        enabledFeatures = OemFeatureFlags.getEnabledFeatures(),
+        deviceManufacturer = Build.MANUFACTURER.orEmpty(),
+        deviceModel = Build.MODEL.orEmpty(),
+        androidRelease = Build.VERSION.RELEASE.orEmpty(),
+        androidSdk = Build.VERSION.SDK_INT,
+        createdAtMs = nowMs,
+        selectionDescription = selectionDescription,
+        locationPrecision = redaction.location,
+        userNotesIncluded = redaction.includeUserNotes,
+        ephemeralMode = ephemeralMode,
+        caseNote = caseNote?.takeIf { it.isNotBlank() }
+    )
+
+    /** Write to a document the user created with ACTION_CREATE_DOCUMENT. */
+    suspend fun writeTo(uri: Uri, bytes: ByteArray) = withContext(Dispatchers.IO) {
+        val stream = context.contentResolver.openOutputStream(uri, "wt")
+            ?: throw IOException("Could not open the chosen file for writing")
+        stream.use { it.write(bytes) }
+    }
+
+    /** Read a document the user picked with ACTION_OPEN_DOCUMENT, up to [MAX_IMPORT_BYTES]. */
+    suspend fun readFrom(uri: Uri): ByteArray = withContext(Dispatchers.IO) {
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: throw IOException("Could not open the chosen file")
+        stream.use { input ->
+            val out = ByteArrayOutputStream()
+            val chunk = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val n = input.read(chunk)
+                if (n < 0) break
+                total += n
+                if (total > MAX_IMPORT_BYTES) throw IOException("The file is too large to be an evidence bundle")
+                out.write(chunk, 0, n)
+            }
+            out.toByteArray()
+        }
+    }
+
+    /**
+     * Put [bytes] in the app's private cache and return a share intent for it. The file is
+     * overwritten and deleted with [SecureFileWiper] once it is older than
+     * [SHARE_FILE_LIFETIME_MS] (checked on every export and when an export screen opens), and the
+     * cache directory is part of what the nuke wipes.
+     */
+    suspend fun shareIntent(fileName: String, mimeType: String, bytes: ByteArray): Intent = withContext(Dispatchers.IO) {
+        wipeStaleShareFiles()
+        val dir = File(context.cacheDir, SHARE_DIR).apply { mkdirs() }
+        val file = File(dir, fileName.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+        file.writeBytes(bytes)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    /** Securely delete share copies older than [olderThanMs]. */
+    suspend fun wipeStaleShareFiles(olderThanMs: Long = SHARE_FILE_LIFETIME_MS) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        File(context.cacheDir, SHARE_DIR).listFiles()?.forEach { file ->
+            if (file.isFile && now - file.lastModified() >= olderThanMs) {
+                if (!SecureFileWiper.secureDeleteFile(file, passes = 1)) {
+                    Log.w(TAG, "Could not wipe a stale export copy")
+                }
+            }
+        }
+    }
+}
