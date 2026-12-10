@@ -37,9 +37,17 @@ import kotlin.math.abs
  *
  * Detects:
  * - GNSS spoofing (inconsistent C/N0, impossible satellite positions)
- * - GNSS jamming (sudden signal loss across all satellites)
+ * - GNSS jamming (sudden signal loss across all satellites; graded by AGC evidence and
+ *   persistence so that entering a tunnel or car park is not reported as confirmed jamming,
+ *   see com.flockyou.detection.gnss.GnssSignalLossClassifier)
  * - Constellation anomalies (unexpected satellite configurations)
  * - Multipath interference
+ *
+ * Not run as live detections: the Kremlin-circle (GPS-vs-GLONASS), gradual position drift
+ * and constellation-targeting analysers further down ([detectKremlinPattern],
+ * [detectGradualDrift], [detectConstellationTargeting]) are not called. As written they would
+ * raise false alarms (see each function's KDoc), so the knowledge base below describes those
+ * attacks as background for LLM analysis, not as checks this monitor performs.
  *
  * ===================================================================================
  * ANDROID GNSS API FEASIBILITY AND CHIPSET CONSIDERATIONS
@@ -73,15 +81,15 @@ import kotlin.math.abs
  *
  * AGC (Automatic Gain Control) for Jamming Detection:
  * ----------------------------------------------------
- * - AGC level is the primary hardware indicator for RF jamming detection.
- * - NOT available via standard Android GNSS APIs as of Android 14 (API 34).
- * - Some chipsets expose AGC via vendor-specific HAL extensions or
- *   GnssMeasurement.getAutomaticGainControlLevelDb() (added experimentally).
+ * - AGC level is the primary hardware indicator for RF jamming detection: strong in-band
+ *   interference makes the level fall, while blocked sky (tunnel, building) makes it rise.
+ * - Reported, where the chipset supports it, by GnssMeasurement.getAutomaticGainControlLevelDb()
+ *   (API 26) and GnssMeasurementsEvent.getGnssAutomaticGainControls() (API 33); both are used.
  * - Qualcomm: May expose via QMI/DIAG interface (requires system/root access).
  * - Without AGC, jamming detection relies on indirect indicators: satellite
- *   count drop, C/N0 degradation, and loss of fix.
- * - Our jamming detection uses these indirect methods which work across all
- *   chipsets but have higher false positive rates than AGC-based detection.
+ *   count drop, C/N0 degradation, and loss of fix. Those cannot tell jamming from a
+ *   tunnel, so without AGC evidence a loss is reported as possibly environmental and only
+ *   escalated if it persists.
  *
  * HDOP/PDOP (Dilution of Precision):
  * ------------------------------------
@@ -170,7 +178,7 @@ import kotlin.math.abs
  *
  * JAMMING VS SPOOFING DIFFERENTIATION:
  * ------------------------------------
- * - JAMMING: Total signal loss, no fix possible, AGC increases dramatically
+ * - JAMMING: Total signal loss, no fix possible, AGC level drops sharply (gain reduced)
  *   - Noise floor rises across all frequencies
  *   - Receiver reports "no satellites" or very weak signals
  *   - Recovery is immediate when jamming stops
@@ -191,8 +199,8 @@ import kotlin.math.abs
  * - GLONASS (Russia): FDMA-based, harder to spoof all frequencies simultaneously
  * - Galileo (EU): Has OSNMA authentication (since 2023) - detect auth failures!
  * - BeiDou (China): Primarily Asia-Pacific coverage; suspicious if strong elsewhere
- * - QZSS (Japan): Japan region only; suspicious if strong signal outside coverage
- * - IRNSS/NavIC (India): India region focused; geostationary component
+ * - QZSS (Japan): Asia-Oceania service area (Japan, East/South-East Asia, Australia)
+ * - IRNSS/NavIC (India): India and about 1500 km around it; geostationary component
  *
  * ENVIRONMENTAL FALSE POSITIVE AWARENESS:
  * ---------------------------------------
@@ -306,7 +314,7 @@ class GnssSatelliteMonitor(
 
     // Configurable timing
     private var anomalyCooldownMs: Long = DEFAULT_ANOMALY_COOLDOWN_MS
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     // Current satellite status
     private val _gnssStatus = MutableStateFlow<GnssEnvironmentStatus?>(null)
@@ -494,6 +502,21 @@ class GnssSatelliteMonitor(
 
     // Anomaly rate limiting
     private val lastAnomalyTimes = mutableMapOf<GnssAnomalyType, Long>()
+    private val lastAnomalySeverities = mutableMapOf<GnssAnomalyType, ThreatLevel>()
+
+    // Receiver automatic gain control (see GnssSignalLossClassifier): baseline during healthy
+    // reception, latest sample and its time.
+    @Volatile private var agcBaselineDb: Double? = null
+    @Volatile private var lastAgcDb: Double? = null
+    @Volatile private var lastAgcTimeMs: Long = 0L
+
+    // Start of the current sudden-signal-loss episode, null when signals are not lost
+    private var signalLossOnsetMs: Long? = null
+
+    // Every constellation this receiver has listed (tracked or not). A chipset capability,
+    // not session state, so it survives restarts. See GnssConstellationMatcher.match.
+    private val reportedConstellations: MutableSet<ConstellationType> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     // Location tracking
     private var currentLatitude: Double? = null
@@ -723,6 +746,7 @@ class GnssSatelliteMonitor(
         }
 
         Log.i(TAG, "Starting GNSS Satellite Monitor")
+        resetSessionState()
         isMonitoring = true
 
         try {
@@ -774,6 +798,11 @@ class GnssSatelliteMonitor(
         coroutineScope.cancel()
         coroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
+        // This instance outlives scan stop/start and health-check restarts. Comparisons made
+        // by the next session must not reach back into this one (e.g. an outdoor C/N0 history
+        // followed by an indoor restart looked like sudden total signal loss).
+        resetSessionState()
+
         addTimelineEvent(
             type = GnssEventType.MONITORING_STOPPED,
             title = "GNSS Monitoring Stopped",
@@ -781,6 +810,39 @@ class GnssSatelliteMonitor(
         )
 
         errorCallback?.onDetectorStopped(com.flockyou.service.DetectorHealthStatus.DETECTOR_GNSS)
+    }
+
+    /**
+     * Clear everything one monitoring session derives from the signals it saw: histories,
+     * baselines, environment/attack tracking, pending confirmations and cooldowns. The
+     * user-visible anomaly list and timeline are kept.
+     */
+    private fun resetSessionState() {
+        synchronized(cn0History) { cn0History.clear() }
+        synchronized(satelliteCountHistory) { satelliteCountHistory.clear() }
+        synchronized(clockDriftHistory) { clockDriftHistory.clear() }
+        lastClockBiasNs = null
+        lastDiscontinuityCount = null
+        cumulativeClockDriftNs = 0L
+        constellationHistory.clear()
+        cn0BaselineMean = 0.0
+        cn0BaselineStdDev = 0.0
+        cn0BaselineCalculated = false
+        positionHistory.clear()
+        constellationSignalHistory.clear()
+        lastIndoorDetectionTime = 0L
+        likelyIndoorEnvironment = false
+        likelyUrbanEnvironment = false
+        lastEnvironmentAssessmentTime = 0L
+        suspectedAttackType = null
+        attackPatternConfidence = 0f
+        pendingConfirmations.clear()
+        lastAnomalyTimes.clear()
+        lastAnomalySeverities.clear()
+        agcBaselineDb = null
+        lastAgcDb = null
+        lastAgcTimeMs = 0L
+        signalLossOnsetMs = null
     }
 
     fun updateLocation(latitude: Double, longitude: Double) {
@@ -947,6 +1009,16 @@ class GnssSatelliteMonitor(
             if (status.usedInFix(i)) usedInFix++
         }
 
+        processSatelliteFrame(satelliteList, usedInFix)
+    }
+
+    /**
+     * Analyse one GnssStatus frame (already converted from the platform object).
+     */
+    @androidx.annotation.VisibleForTesting
+    internal fun processSatelliteFrame(satelliteList: List<SatelliteInfo>, usedInFix: Int) {
+        satelliteList.forEach { if (it.constellation != ConstellationType.UNKNOWN) reportedConstellations.add(it.constellation) }
+
         // Statistics use only satellites the receiver is actually tracking (C/N0 > 0).
         // Many chipsets keep listing almanac-predicted satellites with C/N0 = 0; counting
         // them dragged the average C/N0 down (suppressing spoofing reports as "indoor") and
@@ -1014,6 +1086,8 @@ class GnssSatelliteMonitor(
             }
             multipathIndicators.add(m.multipathIndicator)
         }
+
+        recordAgcFromEvent(event)
 
         // Track clock drift accumulation for enriched analysis
         // The receiver clock bias is fullBiasNanos (+ the sub-nanosecond biasNanos). biasNanos
@@ -1184,6 +1258,45 @@ class GnssSatelliteMonitor(
                 )
             )
         }
+    }
+
+    /**
+     * Read the receiver AGC level from a measurements event: the per-band list on API 33+
+     * (reported even when no satellite is tracked), else the per-measurement value (API 26+).
+     */
+    @RequiresApi(Build.VERSION_CODES.N)
+    @Suppress("DEPRECATION")
+    private fun recordAgcFromEvent(event: GnssMeasurementsEvent) {
+        val levels: List<Double> = try {
+            val perBand = if (Build.VERSION.SDK_INT >= 33) {
+                event.gnssAutomaticGainControls.map { it.levelDb }
+            } else emptyList()
+            perBand.ifEmpty {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    event.measurements.filter { it.hasAutomaticGainControlLevelDb() }
+                        .map { it.automaticGainControlLevelDb }
+                } else emptyList()
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "AGC unavailable: ${e.message}")
+            emptyList()
+        }
+        if (levels.isEmpty()) return
+        recordAgcSample(levels.average(), System.currentTimeMillis(), _gnssStatus.value?.hasFix == true)
+    }
+
+    /**
+     * Record an AGC level. The baseline follows the level slowly, and only while reception is
+     * healthy (a fix is held), so a jammer cannot drag it down with it.
+     */
+    @androidx.annotation.VisibleForTesting
+    internal fun recordAgcSample(levelDb: Double, nowMs: Long, receptionHealthy: Boolean) {
+        if (!levelDb.isFinite()) return
+        if (receptionHealthy) {
+            agcBaselineDb = agcBaselineDb?.let { it * 0.95 + levelDb * 0.05 } ?: levelDb
+        }
+        lastAgcDb = levelDb
+        lastAgcTimeMs = nowMs
     }
 
     // ==================== Anomaly Detection ====================
@@ -1369,24 +1482,29 @@ class GnssSatelliteMonitor(
             status.satellitesUsedInFix < GOOD_FIX_SATELLITES &&
             !(status.hasFix && status.averageCn0DbHz > 30.0)
 
-        if (canReportJamming && (status.jammingDetected && analysis.jammingLikelihood >= 80)) {
-            val enrichedFactors = buildGnssContributingFactors(analysis)
+        // A sudden total loss starts an episode that lasts while the signals stay lost. The
+        // loss alone is graded MEDIUM (a tunnel, car park or lift produces exactly the same
+        // picture); AGC evidence or persistence raises it (see GnssSignalLossClassifier).
+        val now = System.currentTimeMillis()
+        val lossOnsetNow = canReportJamming && status.jammingDetected && analysis.jammingLikelihood >= 80
+        val lossOngoing = !status.hasFix && status.totalSatellites < minSatellitesForFix
+        if (lossOnsetNow && signalLossOnsetMs == null) signalLossOnsetMs = now
+        if (!lossOnsetNow && !lossOngoing) signalLossOnsetMs = null
+        val lossOnset = signalLossOnsetMs
 
-            val confidence = when {
-                analysis.jammingLikelihood >= 80 && !status.hasFix -> AnomalyConfidence.CRITICAL
-                analysis.jammingLikelihood >= 60 && status.totalSatellites < minSatellitesForFix -> AnomalyConfidence.HIGH
-                analysis.jammingLikelihood >= 40 -> AnomalyConfidence.MEDIUM
-                else -> AnomalyConfidence.LOW
-            }
+        if (lossOnset != null) {
+            val enrichedFactors = buildGnssContributingFactors(analysis)
+            val agcDrop = com.flockyou.detection.gnss.GnssSignalLossClassifier.agcDropDb(
+                agcBaselineDb, lastAgcDb, now - lastAgcTimeMs
+            )
+            val lossAssessment = com.flockyou.detection.gnss.GnssSignalLossClassifier.assess(
+                agcDropDb = agcDrop,
+                lossDurationMs = now - lossOnset
+            )
+            val confidence = lossAssessment.confidence
 
             val jammingDescription = buildString {
-                append("GNSS jamming indicators detected")
-                if (!status.hasFix) {
-                    append(" - position fix lost")
-                }
-                if (status.totalSatellites < minSatellitesForFix) {
-                    append(" - satellite visibility degraded")
-                }
+                append(lossAssessment.description)
                 append(" (likelihood: ${String.format("%.0f", analysis.jammingLikelihood)}%)")
             }
 
@@ -1401,6 +1519,8 @@ class GnssSatelliteMonitor(
                     appendLine("Satellites used in fix: ${status.satellitesUsedInFix}")
                     appendLine("Has position fix: ${status.hasFix}")
                     appendLine("Average signal strength: ${String.format("%.1f", status.averageCn0DbHz)} dB-Hz")
+                    appendLine("Signal lost for: ${(now - lossOnset) / 1000}s")
+                    appendLine("Receiver gain change: ${agcDrop?.let { String.format("%.1f dB", -it) } ?: "not reported"}")
                     if (satelliteCountHistory.size >= 5) {
                         val recentCount = satelliteCountHistory.takeLast(3).average()
                         val previousCount = satelliteCountHistory.dropLast(3).takeLast(3).let {
@@ -1410,7 +1530,7 @@ class GnssSatelliteMonitor(
                     }
                 },
                 confidence = confidence,
-                contributingFactors = enrichedFactors + listOfNotNull(
+                contributingFactors = lossAssessment.factors + enrichedFactors + listOfNotNull(
                     if (!status.hasFix) "Position fix lost" else null,
                     if (status.totalSatellites < minSatellitesForFix) "Very few satellites visible (${status.totalSatellites})" else null,
                     "Recommendation: Move to open sky area if possible"
@@ -1557,12 +1677,13 @@ class GnssSatelliteMonitor(
      *   - CONSTELLATION_DROPOUT: 8 detections in 5 minutes
      *   - CN0_SPIKE:             6 detections in 2 minutes
      *   - ELEVATION_ANOMALY:     8 detections in 5 minutes
-     * Exception: CRITICAL confidence bypasses confirmation entirely.
+     * CRITICAL confidence needs only [CRITICAL_CONFIRMATION_COUNT] detections in the window.
      *
      * STAGE 2 - Rate Limiting (Cooldown):
      * After confirmation, a per-type cooldown prevents duplicate alerts.
      * Default cooldown: [DEFAULT_ANOMALY_COOLDOWN_MS] = 5 minutes (300,000 ms).
-     * This cooldown applies uniformly across ALL anomaly types.
+     * This cooldown applies uniformly across ALL anomaly types; a report more severe than
+     * the last one of its type is let through.
      * The cooldown can be adjusted via [updateScanTiming] but should not be set
      * below 60 seconds to avoid alert flooding.
      */
@@ -1581,19 +1702,23 @@ class GnssSatelliteMonitor(
             return  // Not yet confirmed - waiting for more detections
         }
 
-        // STAGE 2: Rate limiting cooldown (after confirmation)
-        // Prevents the same anomaly type from generating alerts more than once per cooldown period
-        val now = System.currentTimeMillis()
-        val lastTime = lastAnomalyTimes[type] ?: 0L
-        if (now - lastTime < anomalyCooldownMs) return
-        lastAnomalyTimes[type] = now
-
         val severity = when (confidence) {
             AnomalyConfidence.CRITICAL -> ThreatLevel.CRITICAL
             AnomalyConfidence.HIGH -> ThreatLevel.HIGH
             AnomalyConfidence.MEDIUM -> ThreatLevel.MEDIUM
             AnomalyConfidence.LOW -> ThreatLevel.LOW
         }
+
+        // STAGE 2: Rate limiting cooldown (after confirmation)
+        // Prevents the same anomaly type from generating alerts more than once per cooldown
+        // period, unless the new report is more severe (e.g. a signal loss first graded as
+        // possibly environmental that later shows jamming evidence).
+        val now = System.currentTimeMillis()
+        val lastTime = lastAnomalyTimes[type] ?: 0L
+        val escalation = lastAnomalySeverities[type]?.let { severity.severity > it.severity } ?: false
+        if (now - lastTime < anomalyCooldownMs && !escalation) return
+        lastAnomalyTimes[type] = now
+        lastAnomalySeverities[type] = severity
 
         val anomaly = GnssAnomaly(
             type = type,
@@ -1951,6 +2076,10 @@ class GnssSatelliteMonitor(
         val confidence: Float
     )
 
+    // NOT CALLED. Unsound as written: the elevation checks do not require almanac/ephemeris,
+    // so GPS satellites still reporting elevation 0 at a cold start score as "clustered" and
+    // "low elevation, high signal" while GLONASS looks healthy, which would report a
+    // state-level spoofing pattern. Fix that before wiring it into runAnomalyDetection.
     private fun detectKremlinPattern(satellites: List<SatelliteInfo>): KremlinPatternAnalysis {
         val gpsSatellites = satellites.filter { it.constellation == ConstellationType.GPS }
         val glonassSatellites = satellites.filter { it.constellation == ConstellationType.GLONASS }
@@ -2100,6 +2229,7 @@ class GnssSatelliteMonitor(
      * Update position history for drift detection.
      * Call this whenever a new position is obtained.
      */
+    // No caller at present (see detectGradualDrift).
     fun updatePositionForDriftDetection(latitude: Double, longitude: Double, accuracy: Float?) {
         val now = System.currentTimeMillis()
         positionHistory.add(PositionSample(now, latitude, longitude, accuracy))
@@ -2114,6 +2244,9 @@ class GnssSatelliteMonitor(
         currentLongitude = longitude
     }
 
+    // NOT CALLED. Unsound as written: it has no independent motion reference, so walking or
+    // driving in a straight line (steady rate, consistent bearing, >100 m) is indistinguishable
+    // from a lead-away attack. It would need inertial or cell/Wi-Fi position cross-checks.
     private fun detectGradualDrift(): GradualDriftAnalysis {
         if (positionHistory.size < POSITION_DRIFT_WINDOW_SIZE) {
             return GradualDriftAnalysis(
@@ -2315,6 +2448,9 @@ class GnssSatelliteMonitor(
         val description: String
     )
 
+    // NOT CALLED. Unsound as written: "used in fix = 0" marks a constellation as degraded, and
+    // SBAS, a lone QZSS satellite or a constellation the chipset does not use in its fix are
+    // never used, and SBAS is always weaker; it would flag targeting on ordinary receivers.
     private fun detectConstellationTargeting(satellites: List<SatelliteInfo>): ConstellationTargetingAnalysis {
         val byConstellation = satellites.groupBy { it.constellation }
             .filter { it.key != ConstellationType.UNKNOWN }
@@ -2513,7 +2649,8 @@ class GnssSatelliteMonitor(
             observedConstellations = satellites.map { it.constellation },
             trackedSatelliteCount = satellites.size,
             lat = currentLatitude,
-            lon = currentLongitude
+            lon = currentLongitude,
+            deviceReportedConstellations = reportedConstellations.toSet()
         )
         val observed = constellationMatch.observed
         val expected = constellationMatch.expected

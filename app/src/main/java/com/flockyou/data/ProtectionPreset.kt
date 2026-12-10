@@ -135,8 +135,12 @@ enum class ProtectionPreset(
      * For thresholds where LOWER = more sensitive (e.g., signal spike threshold):
      * - Apply multiplier directly: threshold * multiplier
      *
-     * For thresholds where HIGHER = more sensitive (e.g., min RSSI):
-     * - Use inverse relationship appropriately
+     * For thresholds where HIGHER = more sensitive (e.g., a "within this many ms" window
+     * that an event must fall inside, or sightings required before something is trusted):
+     * - Divide by the multiplier: threshold / multiplier
+     *
+     * Which case applies depends on how the consumer compares the value; see
+     * ProtectionPresetDirectionTest, which pins the direction of every scaled threshold.
      */
     fun getThresholdMultiplier(): Float = when (this) {
         ESSENTIAL -> 1.5f   // Conservative: 50% higher thresholds = fewer alerts
@@ -155,7 +159,8 @@ enum class ProtectionPreset(
             signalSpikeThreshold = (default.signalSpikeThreshold * multiplier).toInt(),
             rapidSwitchCountStationary = (default.rapidSwitchCountStationary * multiplier).toInt().coerceAtLeast(1),
             rapidSwitchCountMoving = (default.rapidSwitchCountMoving * multiplier).toInt().coerceAtLeast(2),
-            trustedCellThreshold = (default.trustedCellThreshold * multiplier).toInt().coerceAtLeast(1),
+            // Sightings before a cell is trusted: MORE sightings = more sensitive, so divide
+            trustedCellThreshold = (default.trustedCellThreshold / multiplier).toInt().coerceAtLeast(1),
             minAnomalyIntervalMs = (default.minAnomalyIntervalMs * multiplier).toLong(),
             movementSpeedThreshold = default.movementSpeedThreshold // Keep same
         )
@@ -168,10 +173,13 @@ enum class ProtectionPreset(
         val multiplier = getThresholdMultiplier()
         val default = SatelliteThresholds()
         return SatelliteThresholds(
-            unexpectedSatelliteThresholdMs = (default.unexpectedSatelliteThresholdMs * multiplier).toLong(),
-            rapidHandoffThresholdMs = (default.rapidHandoffThresholdMs * multiplier).toLong(),
+            // These are windows an event must fall inside (SatelliteDetectionHandler passes an
+            // anomaly when timeSinceGoodTerrestrialMs < threshold; the switching window counts
+            // events within it): a LONGER window is more sensitive, so divide.
+            unexpectedSatelliteThresholdMs = (default.unexpectedSatelliteThresholdMs / multiplier).toLong(),
+            rapidHandoffThresholdMs = (default.rapidHandoffThresholdMs / multiplier).toLong(),
             minSignalForTerrestrial = default.minSignalForTerrestrial, // Keep same
-            rapidSwitchingWindowMs = (default.rapidSwitchingWindowMs * multiplier).toLong(),
+            rapidSwitchingWindowMs = (default.rapidSwitchingWindowMs / multiplier).toLong(),
             rapidSwitchingCount = (default.rapidSwitchingCount * multiplier).toInt().coerceAtLeast(1)
         )
     }

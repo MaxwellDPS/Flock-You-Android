@@ -11,6 +11,9 @@ import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
+import com.flockyou.data.model.scoreToThreatLevel
+import com.flockyou.monitoring.SatelliteAnomalyKeys
+import com.flockyou.monitoring.SatelliteClassification
 import com.flockyou.monitoring.SatelliteDetectionHeuristics
 import com.flockyou.monitoring.SatelliteMonitor
 import com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity
@@ -270,8 +273,8 @@ class SatelliteDetectionHandler @Inject constructor(
          *        AND time < unexpectedSatelliteThresholdMs
          *      * FORCED_HANDOFF: requires time < rapidHandoffThresholdMs
          *      * RAPID_SWITCHING: requires count >= rapidSwitchingCount
-         *    - LOW and INFO anomalies are dropped (except SATELLITE_SWITCHOVER)
-         *    - SATELLITE_SWITCHOVER always passes (informational)
+         *    - LOW and INFO anomalies are dropped
+         *    - SATELLITE_SWITCHOVER is never stored (informational)
          *
          * 4. Detection pipeline level:
          *    - DetectionDeduplicator applies 5-second rapid detection throttle
@@ -399,10 +402,16 @@ class SatelliteDetectionHandler @Inject constructor(
             (details["eventCount"] as? Number)?.toInt() ?: 0
         }
 
+        // SATELLITE_SWITCHOVER fires on every satellite connection, legitimate ones included.
+        // It is informational only (see the class documentation) and is not stored as a
+        // detection; any suspicious aspect of the connection raises its own anomaly.
+        if (anomaly.type == SatelliteAnomalyType.SATELLITE_SWITCHOVER) {
+            Log.d(TAG, "Satellite switchover is informational; not stored as a detection")
+            return null
+        }
+
         // Check severity threshold - only HIGH and CRITICAL generate detections by default
-        // SATELLITE_SWITCHOVER is always allowed through as an informational alert
-        if (anomaly.type != SatelliteAnomalyType.SATELLITE_SWITCHOVER &&
-            anomaly.severity !in listOf(AnomalySeverity.HIGH, AnomalySeverity.CRITICAL)) {
+        if (anomaly.severity !in listOf(AnomalySeverity.HIGH, AnomalySeverity.CRITICAL)) {
             // For MEDIUM severity, check if it meets threshold criteria
             if (anomaly.severity == AnomalySeverity.MEDIUM) {
                 if (!meetsThresholds(
@@ -881,15 +890,25 @@ class SatelliteDetectionHandler @Inject constructor(
     private fun determineDeviceType(context: SatelliteDetectionContext): DeviceType {
         val anomaly = context.anomaly
 
+        // Ground-level round trip on a claimed satellite link: no satellite is that close.
+        val groundLevelRtt = context.ntnParameters?.measuredRttMs?.let { it < 10 } == true
+        val orbitEstimatedSpoofed = anomaly.technicalDetails[SatelliteAnomalyKeys.ESTIMATED_ORBIT_TYPE]
+            ?.toString() == SatelliteMonitor.OrbitType.SPOOFED.name
+        // Evidence a real satellite cannot produce, independent of how the link is named
+        val groundBasedEvidence = groundLevelRtt || !context.isValidNtnBand
+
         // Indicators of cell site simulator activity via satellite
         val stingrayIndicators = listOf(
-            // Unknown satellite network could be a fake satellite
-            anomaly.type == SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK,
-            // NTN band mismatch suggests spoofing
+            // An unrecognised name alone is not evidence of a fake satellite (most are just
+            // providers we cannot name); require timing or band evidence as well
+            anomaly.type == SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK && groundBasedEvidence,
+            // NTN band mismatch suggests spoofing (the monitor reports it as NRARFCN_NTN_BAND_INVALID)
             anomaly.type == SatelliteAnomalyType.NTN_BAND_MISMATCH,
+            anomaly.type == SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID,
             // Timing anomaly with ground-level RTT suggests ground-based spoofing
-            anomaly.type == SatelliteAnomalyType.TIMING_ADVANCE_ANOMALY &&
-                context.ntnParameters?.measuredRttMs?.let { it < 10 } == true,
+            anomaly.type == SatelliteAnomalyType.TIMING_ADVANCE_ANOMALY && groundLevelRtt,
+            anomaly.type == SatelliteAnomalyType.RTT_ORBIT_MISMATCH &&
+                (groundLevelRtt || orbitEstimatedSpoofed),
             // Critical severity with forced handoff
             anomaly.severity == AnomalySeverity.CRITICAL &&
                 anomaly.type == SatelliteAnomalyType.FORCED_SATELLITE_HANDOFF,
@@ -907,9 +926,16 @@ class SatelliteDetectionHandler @Inject constructor(
     }
 
     /**
-     * Calculate threat level based on anomaly severity and context.
+     * Calculate threat level based on anomaly severity and context: the higher of the
+     * severity-derived level and the level of the context-boosted [calculateThreatScore].
      */
     private fun calculateThreatLevel(context: SatelliteDetectionContext): ThreatLevel {
+        val severityLevel = severityThreatLevel(context)
+        val scoreLevel = scoreToThreatLevel(calculateThreatScore(context))
+        return if (scoreLevel.severity > severityLevel.severity) scoreLevel else severityLevel
+    }
+
+    private fun severityThreatLevel(context: SatelliteDetectionContext): ThreatLevel {
         val severity = context.anomaly.severity
         val deviceType = determineDeviceType(context)
 
@@ -1226,31 +1252,49 @@ class SatelliteDetectionHandler @Inject constructor(
         }
 
         return data.entries.joinToString(",\n  ", "{\n  ", "\n}") { (k, v) ->
-            "\"$k\": ${formatJsonValue(v)}"
+            "${jsonString(k)}: ${formatJsonValue(v)}"
         }
     }
 
     /**
      * Format a value for JSON output.
      */
-    @Suppress("UNCHECKED_CAST")
     private fun formatJsonValue(value: Any?): String {
         return when (value) {
             null -> "null"
-            is String -> "\"$value\""
+            is String -> jsonString(value)
+            is Double -> if (value.isFinite()) value.toString() else jsonString(value.toString())
+            is Float -> if (value.isFinite()) value.toString() else jsonString(value.toString())
             is Number -> value.toString()
             is Boolean -> value.toString()
             is Map<*, *> -> {
-                val map = value as Map<String, Any?>
-                map.entries.joinToString(", ", "{", "}") { (k, v) ->
-                    "\"$k\": ${formatJsonValue(v)}"
+                value.entries.joinToString(", ", "{", "}") { (k, v) ->
+                    "${jsonString(k.toString())}: ${formatJsonValue(v)}"
                 }
             }
             is List<*> -> {
                 value.joinToString(", ", "[", "]") { formatJsonValue(it) }
             }
-            else -> "\"$value\""
+            else -> jsonString(value.toString())
         }
+    }
+
+    /** A JSON string literal: quotes, backslashes and control characters escaped. */
+    private fun jsonString(value: String): String {
+        val sb = StringBuilder(value.length + 2).append('"')
+        for (c in value) {
+            when (c) {
+                '"' -> sb.append("\\\"")
+                '\\' -> sb.append("\\\\")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                '\b' -> sb.append("\\b")
+                '\u000C' -> sb.append("\\f")
+                else -> if (c < ' ') sb.append(String.format("\\u%04x", c.code)) else sb.append(c)
+            }
+        }
+        return sb.append('"').toString()
     }
 
     /**
@@ -1301,9 +1345,10 @@ class SatelliteDetectionHandler @Inject constructor(
         longitude: Double? = null,
         isUrbanArea: Boolean = false
     ): SatelliteDetectionContext {
-        // Extract frequency from technical details if available
-        val frequencyMHz = anomaly.technicalDetails["frequency"]?.toString()?.toIntOrNull()
-            ?: anomaly.technicalDetails["frequencyMHz"]?.toString()?.toIntOrNull()
+        // Frequency: reported directly, or derived from the NR-ARFCN the monitor records
+        val nrarfcn = anomaly.technicalDetails[SatelliteAnomalyKeys.NRARFCN]?.toString()?.toIntOrNull()
+        val frequencyMHz = anomaly.technicalDetails[SatelliteAnomalyKeys.FREQUENCY_MHZ]?.toString()?.toIntOrNull()
+            ?: nrarfcn?.let { SatelliteClassification.nrArfcnToMHz(it)?.let { mhz -> kotlin.math.round(mhz).toInt() } }
 
         // Determine orbital type from provider
         val orbitalType = when (connectionState.provider) {
@@ -1318,8 +1363,7 @@ class SatelliteDetectionHandler @Inject constructor(
         }
 
         // Extract RTT if available
-        val measuredRttMs = anomaly.technicalDetails["rttMs"]?.toString()?.toLongOrNull()
-            ?: anomaly.technicalDetails["measuredRtt"]?.toString()?.toLongOrNull()
+        val measuredRttMs = anomaly.technicalDetails[SatelliteAnomalyKeys.MEASURED_RTT_MS]?.toString()?.toLongOrNull()
 
         val ntnParameters = NtnParameters(
             radioTechnology = connectionState.radioTechnology,
@@ -1333,10 +1377,15 @@ class SatelliteDetectionHandler @Inject constructor(
             measuredRttMs = measuredRttMs,
             harqProcessCount = SatelliteMonitor.Companion.StarlinkDTC.MAX_HARQ_PROCESSES,
             beamformingActive = orbitalType == OrbitalType.LEO, // LEO typically uses beamforming
-            ntnBand = frequencyMHz?.let { SatelliteDetectionHeuristics.NTNBands.getBandForFrequency(it) }
+            ntnBand = nrarfcn?.let { SatelliteMonitor.Companion.NTNBands.getNtnBandFromArfcn(it) }
+                ?: frequencyMHz?.let { SatelliteDetectionHeuristics.NTNBands.getBandForFrequency(it) }
         )
 
-        val isValidNtnBand = frequencyMHz?.let { SatelliteDetectionHeuristics.NTNBands.isNTNFrequency(it) } ?: true
+        // The ARFCN check is exact (it is what the monitor itself validates); the MHz table
+        // is only used when no ARFCN was reported.
+        val isValidNtnBand = nrarfcn?.let { SatelliteMonitor.Companion.NTNBands.isValidNtnArfcn(it) }
+            ?: frequencyMHz?.let { SatelliteDetectionHeuristics.NTNBands.isNTNFrequency(it) }
+            ?: true
 
         return SatelliteDetectionContext(
             id = UUID.randomUUID().toString(),
