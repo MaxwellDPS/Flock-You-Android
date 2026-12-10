@@ -55,8 +55,36 @@ data class RemoteIdSnapshot(
     val ssid: String? = null,
     val protocolVersion: Int? = null,
     val firstSeenAt: Long = 0L,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+
+    /**
+     * Recent flight track of the drone ([RemoteIdTrackCodec] text; the drone's own positions
+     * only, never the phone's). Read it with [trackPoints].
+     */
+    val track: String? = null,
+    /** [DroneFlightAssessment.Status] name of the latest flight-pattern analysis; null when none was made. */
+    val flightStatus: String? = null,
+    /** [DroneFlightPattern] name of the pattern the drone is flying now, if any. */
+    val flightPattern: String? = null,
+    /** Numbers of [flightPattern] ("240 m, closing at 12 m/s"); null when distances are not stored. */
+    val flightDetail: String? = null
 ) {
+    val flightStatusEnum: DroneFlightAssessment.Status? get() = DroneFlightAssessment.Status.fromName(flightStatus)
+    val flightPatternEnum: DroneFlightPattern? get() = DroneFlightPattern.fromName(flightPattern)
+
+    /** The stored flight track, oldest point first; empty when there is none. */
+    fun trackPoints(): List<RemoteIdTrackPoint> = RemoteIdTrackCodec.decode(track)
+
+    /** One line on what the drone is doing relative to the phone, or null when never analysed. */
+    val flightSummary: String?
+        get() {
+            val pattern = flightPatternEnum
+            return when {
+                pattern != null -> pattern.shortLabel + (flightDetail?.let { ": $it" } ?: "")
+                else -> flightStatusEnum?.displayText
+            }
+        }
+
     val hasDronePosition: Boolean get() = droneLatitude != null && droneLongitude != null
     val hasOperatorPosition: Boolean get() = operatorLatitude != null && operatorLongitude != null
 
@@ -96,6 +124,7 @@ data class RemoteIdSnapshot(
         operatorId?.takeIf { it.isNotBlank() }?.let { add("Operator ID: ${clean(it)}") }
         selfId?.takeIf { it.isNotBlank() }?.let { add("Operator's description: ${clean(it)}") }
         if (transports.isNotEmpty()) add("Received via: ${transportEnums.joinToString { it.displayName }}")
+        flightPatternEnum?.let { add("Flight pattern relative to the user: ${it.headline}" + (flightDetail?.let { d -> " ($d)" } ?: "")) }
     }
 
     companion object {

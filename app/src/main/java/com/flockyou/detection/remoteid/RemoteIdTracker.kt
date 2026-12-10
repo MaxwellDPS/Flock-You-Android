@@ -50,6 +50,15 @@ class RemoteIdTracker @Inject constructor() {
         /** True for the first update of this record. */
         val isFirst: Boolean,
         /**
+         * The drone's flight track, oldest point first, with the phone's own position at each
+         * point where it was known. In memory only: the stored form is `snapshot.track`.
+         */
+        val track: List<RemoteIdTrackPoint> = emptyList(),
+        /** Flight-pattern analysis of [track]; null when no pattern was asked for. */
+        val flight: DroneFlightAssessment? = null,
+        /** Patterns whose alert is due now: at most one per pattern episode ([DroneFlightEpisodes]). */
+        val flightAlerts: List<DroneFlightFinding> = emptyList(),
+        /**
          * True on the first update that carries a UAS ID: the caller should look for a row
          * already stored for that ID and call [adoptCanonicalAddress] with its address.
          */
@@ -80,6 +89,10 @@ class RemoteIdTracker @Inject constructor() {
         var emitted = false
         var storedRowChecked = false
         var rssi: Int? = null
+        /** Position history; lives on the record so it survives a merge of two addresses. */
+        val track = RemoteIdTrack()
+        val episodes = DroneFlightEpisodes()
+        var flight: DroneFlightAssessment? = null
     }
 
     private val lock = Any()
@@ -94,6 +107,8 @@ class RemoteIdTracker @Inject constructor() {
      *
      * @param address transmitter address (BLE address, WiFi BSSID, or a NAN peer token)
      * @param phoneLatitude / [phoneLongitude] the phone's own fix, for distances; may be null
+     * @param flightPatterns flight patterns to look for in the drone's track (the user's
+     *   toggles for this transport); empty = no flight-pattern analysis
      * @return an update when one is due, else null
      */
     fun onFrame(
@@ -104,7 +119,8 @@ class RemoteIdTracker @Inject constructor() {
         now: Long = System.currentTimeMillis(),
         phoneLatitude: Double? = null,
         phoneLongitude: Double? = null,
-        ssid: String? = null
+        ssid: String? = null,
+        flightPatterns: Set<DroneFlightPattern> = emptySet()
     ): Update? = synchronized(lock) {
         if (messages.isEmpty() || address.isBlank()) return null
         prune(now)
@@ -137,7 +153,24 @@ class RemoteIdTracker @Inject constructor() {
         drone.lastEmitAt = now
         val checkStoredRow = identified && !drone.storedRowChecked
         if (identified) drone.storedRowChecked = true
-        Update(snapshot(drone, now), drone.canonicalAddress, drone.firstTransport, drone.rssi, isFirst, checkStoredRow)
+
+        // Flight pattern relative to the phone, judged at the update rate (every few seconds)
+        drone.track.prune(now)
+        val track = drone.track.points()
+        val flight = if (flightPatterns.isEmpty()) null else DroneFlightPatternAnalyzer.assess(
+            points = track,
+            now = now,
+            enabled = flightPatterns,
+            airborne = drone.location?.status != RemoteIdStatus.GROUND
+        )
+        drone.flight = flight
+        val flightAlerts = flight?.let { drone.episodes.onAssessment(it, now) } ?: emptyList()
+
+        Update(
+            snapshot(drone, now), drone.canonicalAddress, drone.firstTransport, drone.rssi,
+            isFirst = isFirst, checkStoredRow = checkStoredRow,
+            track = track, flight = flight, flightAlerts = flightAlerts
+        )
     }
 
     /**
@@ -173,6 +206,19 @@ class RemoteIdTracker @Inject constructor() {
                     d.lastPosition = m
                     d.positionUpdatedAt = now
                     d.distanceToDroneM = distance(phoneLat, phoneLon, m.latitude, m.longitude) ?: d.distanceToDroneM
+                    d.track.add(
+                        RemoteIdTrackPoint(
+                            timeMs = now,
+                            latitude = m.latitude!!,
+                            longitude = m.longitude!!,
+                            altitudeM = m.altitudeGeoM ?: m.altitudeBaroM,
+                            heightM = m.heightM,
+                            speedMps = m.speedHorizontalMps,
+                            directionDeg = m.directionDeg,
+                            phoneLatitude = phoneLat.takeIf { phoneLon != null },
+                            phoneLongitude = phoneLon.takeIf { phoneLat != null }
+                        )
+                    )
                 }
             }
             is RemoteIdMessage.System -> {
@@ -223,6 +269,9 @@ class RemoteIdTracker @Inject constructor() {
         into.lastSeenAt = maxOf(into.lastSeenAt, from.lastSeenAt)
         from.rssi?.let { into.rssi = it }
         into.storedRowChecked = into.storedRowChecked || from.storedRowChecked
+        // One drone, one track and one alert history, whichever address each part was heard on
+        into.track.mergeFrom(from.track)
+        into.episodes.mergeFrom(from.episodes)
         // An already reported record keeps its row; otherwise keep the earlier one's
         if (!into.emitted && from.emitted) {
             into.canonicalAddress = from.canonicalAddress
@@ -265,7 +314,11 @@ class RemoteIdTracker @Inject constructor() {
             ssid = d.ssid,
             protocolVersion = d.protocolVersion,
             firstSeenAt = d.firstSeenAt,
-            updatedAt = now
+            updatedAt = now,
+            track = RemoteIdTrackCodec.encode(d.track.points()),
+            flightStatus = d.flight?.status?.name,
+            flightPattern = d.flight?.primary?.pattern?.name,
+            flightDetail = d.flight?.primary?.detail
         )
     }
 

@@ -55,6 +55,13 @@ internal fun alertSurfaceContext(): SurfaceContext =
     SurfaceUpdater.cachedContext()
         ?: SurfaceContext(SurfaceSettings(discreetAlerts = true), appLockEnabled = false)
 
+/**
+ * Title and text for an alert whose meaning is an event rather than a device type, e.g.
+ * "Drone approaching your position" / "240 m, closing at 12 m/s". Used only when the alert
+ * is not redacted (discreet alerts, app lock).
+ */
+internal data class AlertTextOverride(val title: String, val text: String)
+
 /** Post (or replace) the notification for [detection]. */
 internal fun ScanningService.postDetectionAlert(
     detection: Detection,
@@ -63,7 +70,8 @@ internal fun ScanningService.postDetectionAlert(
     fullScreenIntent: PendingIntent?,
     // "new at Home" / "baseline at Home" (place profiles); never shown on a redacted alert,
     // where it would name one of the user's places on the lock screen or a watch
-    placeTag: String? = null
+    placeTag: String? = null,
+    alertText: AlertTextOverride? = null
 ) {
     val notifSettings = currentNotificationSettings
     val surface = alertSurfaceContext()
@@ -96,8 +104,15 @@ internal fun ScanningService.postDetectionAlert(
     else NotificationCompat.VISIBILITY_SECRET
 
     val builder = NotificationCompat.Builder(this, alertChannelId(notificationManager, plan, alertLevel, notifSettings))
-        .setContentTitle(plan.title)
-        .setContentText(if (plan.redacted || placeTag == null) plan.text else "${plan.text} ($placeTag)")
+        .setContentTitle(if (plan.redacted || alertText == null) plan.title else alertText.title)
+        .setContentText(
+            when {
+                plan.redacted -> plan.text
+                alertText != null -> alertText.text
+                placeTag == null -> plan.text
+                else -> "${plan.text} ($placeTag)"
+            }
+        )
         .setSmallIcon(if (plan.redacted) R.drawable.ic_surface_neutral else R.drawable.ic_warning)
         .setContentIntent(openApp)
         .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
