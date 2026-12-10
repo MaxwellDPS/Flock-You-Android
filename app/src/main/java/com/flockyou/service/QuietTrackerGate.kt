@@ -60,7 +60,7 @@ internal suspend fun ScanningService.alertQuietedTrackersInCorrelations(threats:
     for (detection in members) {
         if (isQuietedTrackerNow(detection)) continue
         if (!QuietedTrackerLedger.takeIfQuieted(detection.id)) continue
-        Log.i("ScanningService", "Quieted tracker joined a correlation, alerting now")
+        Log.w("ScanningService", "Quieted tracker joined a correlation, alerting now")
         com.flockyou.surface.SurfaceUpdater.onDetection(this, detection)
         alertUser(detection, isOwnDevice = isOwnDeviceForAlerting(detection))
     }
