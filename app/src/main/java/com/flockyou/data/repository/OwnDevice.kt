@@ -121,7 +121,11 @@ object OwnDeviceMatcher {
         DetectionMethod.PACKET_CAPTURE,
         DetectionMethod.FLIPPER_BLE_SPAM,
         DetectionMethod.FLIPPER_FAST_PAIR_SPAM,
-        DetectionMethod.FLIPPER_APPLE_SPAM
+        DetectionMethod.FLIPPER_APPLE_SPAM,
+        // What a Remote ID drone is doing relative to the user (DroneFlightPatternAnalyzer)
+        DetectionMethod.DRONE_INTERCEPT,
+        DetectionMethod.DRONE_CIRCLING,
+        DetectionMethod.DRONE_FOLLOWING
     )
 
     /** Consumer tracker types: marking one never uses its name, only its exact address. */

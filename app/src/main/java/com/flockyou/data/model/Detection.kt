@@ -136,6 +136,10 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     RF_JAMMER("RF Jammer", "Sudden drop in all wireless signals indicating jamming"),
     RF_DRONE("Drone Detected", "Drone WiFi signal detected nearby"),
     DRONE_REMOTE_ID("Drone Remote ID", "Drone identified by its ASTM F3411 Remote ID broadcast (Bluetooth / WiFi)"),
+    // Flight patterns of a Remote ID drone relative to this phone (detection/remoteid/DroneFlightPatternAnalyzer.kt)
+    DRONE_INTERCEPT("Drone Approaching", "Remote ID drone on a closing course towards your position"),
+    DRONE_CIRCLING("Drone Circling", "Remote ID drone orbiting your position"),
+    DRONE_FOLLOWING("Drone Following", "Remote ID drone keeping station on you while you move"),
     RF_SURVEILLANCE_AREA("Surveillance Area", "High concentration of surveillance cameras"),
     KNOWN_CAMERA_LOCATION("Known Camera Location", "Location listed in a camera dataset the user imported"),
     RF_SPECTRUM_ANOMALY("Spectrum Anomaly", "Unusual RF spectrum activity"),

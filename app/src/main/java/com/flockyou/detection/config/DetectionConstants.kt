@@ -241,6 +241,163 @@ object DetectionConstants {
         const val STRONG_AMPLITUDE_THRESHOLD_DB = -35.0
     }
 
+    // ==================== DRONE REMOTE ID: FLIGHT TRACK AND PATTERNS ====================
+
+    /**
+     * Flight track kept per Remote ID drone and the flight-pattern analysis run on it
+     * (detection/remoteid/RemoteIdTrack.kt, DroneFlightPatternAnalyzer.kt, DroneFlightAlerts.kt).
+     *
+     * All patterns are judged on the drone's position RELATIVE TO THE PHONE, sample by sample,
+     * so they need the phone's own fix. Drones broadcast position at 1 Hz or faster; the phone
+     * hears them continuously on system/OEM builds and in BLE duty cycles (about 25 s on, 5 s
+     * off) on sideload. A sideload phone that hears a drone on WiFi beacons only gets a position
+     * about every 30 s, which is below the sample density required here: such a drone is shown
+     * on the map but its pattern is reported as "not enough data", never guessed.
+     */
+    object RemoteIdFlight {
+        // --- Track store ---
+
+        /** Points kept per drone in memory. 300 points at the 1 s minimum spacing = the 5 min analysis window. */
+        const val TRACK_MAX_POINTS = 300
+
+        /** Points older than this are dropped: twice the longest analysis window, and what the map shows as the trail. */
+        const val TRACK_MAX_AGE_MS = 10 * 60_000L
+
+        /** Minimum spacing of stored points. Drones send up to several positions a second; 1 Hz is the mandated rate. */
+        const val TRACK_MIN_INTERVAL_MS = 1_000L
+
+        /** Points of the track written with the detection (delta encoded, about 1.5 KB) for the map trail. */
+        const val STORED_TRACK_MAX_POINTS = 120
+
+        // --- Intercept / approach ---
+
+        /** Window the approach is fitted over. Long enough to average GPS jitter, short enough to react within one pass. */
+        const val INTERCEPT_WINDOW_MS = 30_000L
+
+        /** A straight-line fit needs more than two points to say anything about jitter. */
+        const val INTERCEPT_MIN_SAMPLES = 4
+
+        /** The samples must span this long, so one burst of advertisements is not read as a course. */
+        const val INTERCEPT_MIN_SPAN_MS = 8_000L
+
+        /** The newest position must be this fresh for "is approaching" to be a statement about now. */
+        const val INTERCEPT_MAX_SAMPLE_AGE_MS = 10_000L
+
+        /**
+         * Minimum closing speed (m/s). GPS jitter of a hovering drone (a few metres over 10 s) and
+         * a person walking towards a stationary drone (about 1.5 m/s) stay below it.
+         */
+        const val INTERCEPT_MIN_CLOSING_SPEED_MPS = 3.0
+
+        /** The relative course must point at the phone within this angle. Wider would catch drones merely passing by. */
+        const val INTERCEPT_COURSE_TOLERANCE_DEG = 20.0
+
+        /**
+         * Closest point of approach (m) on the current course. 60 m is about the range at which a
+         * small drone's camera resolves a person and its noise is clearly heard; consumer GPS error
+         * on both ends (drone and phone) is about 10 m combined.
+         */
+        const val INTERCEPT_MAX_CPA_M = 60.0
+
+        /** Closest approach must be due within this time, else a distant drone that happens to point this way alerts. */
+        const val INTERCEPT_MAX_TIME_TO_CPA_S = 45.0
+
+        /** The range must actually have shrunk by this much in the window (well above position noise). */
+        const val INTERCEPT_MIN_RANGE_DROP_M = 30.0
+
+        /** Share of sample-to-sample steps in which the range shrank: "steadily", allowing for jitter. */
+        const val INTERCEPT_MIN_DECREASING_FRACTION = 0.7
+
+        // --- Circling / orbit ---
+
+        /** Longest look-back for an orbit. A 500 m radius orbit at 10 m/s takes about 5 min a lap. */
+        const val CIRCLE_WINDOW_MS = 5 * 60_000L
+
+        /** Samples needed in the orbit. Twelve samples over a turn keep bearing steps unambiguous (30 degrees each). */
+        const val CIRCLE_MIN_SAMPLES = 12
+
+        /** Minimum duration, so a single fast turn overhead (a fly-past with a hook) is not an orbit. */
+        const val CIRCLE_MIN_SPAN_MS = 45_000L
+
+        /**
+         * Net bearing change around the phone (degrees). "Roughly a full turn": a fly-past sweeps at
+         * most 180, a survey grid or an orbit around some other point swings back and forth and nets
+         * about zero; 300 leaves room for the samples missed in a BLE duty-cycle pause.
+         */
+        const val CIRCLE_MIN_SWEEP_DEG = 300.0
+
+        /**
+         * Radius band (m). Below 20 m the bearing from the phone is dominated by GPS error (a drone
+         * hovering overhead would appear to spin around the phone); beyond 500 m a compliant drone
+         * is at the edge of Remote ID radio range and of visual line of sight rules.
+         */
+        const val CIRCLE_MIN_RADIUS_M = 20.0
+        const val CIRCLE_MAX_RADIUS_M = 500.0
+
+        /** Largest / smallest radius within the orbit. Allows an off-centre or oval orbit, not an approach spiral or a pass. */
+        const val CIRCLE_MAX_RADIUS_RATIO = 2.0
+
+        /** A bearing step larger than this between two samples is ambiguous (which way round?): the orbit is cut there. */
+        const val CIRCLE_MAX_BEARING_STEP_DEG = 90.0
+
+        /** A reception gap longer than this cuts the orbit: the drone could have done anything in between. */
+        const val CIRCLE_MAX_SAMPLE_GAP_MS = 20_000L
+
+        /**
+         * The drone itself must have moved at least this share of the orbit radius away from the
+         * centre of its own positions. Without it a person walking around a hovering drone would
+         * be told the drone circles them.
+         */
+        const val CIRCLE_MIN_DRONE_EXTENT_FRACTION = 0.5
+
+        // --- Following (the phone moves, the drone keeps station) ---
+
+        const val FOLLOW_WINDOW_MS = 5 * 60_000L
+
+        /** Long enough that a drone crossing the user's path is not "following". */
+        const val FOLLOW_MIN_SPAN_MS = 90_000L
+        const val FOLLOW_MIN_SAMPLES = 10
+
+        /** Net distance the phone must have moved: beyond GPS drift and beyond pacing around a garden. */
+        const val FOLLOW_MIN_PHONE_TRAVEL_M = 200.0
+
+        /** The drone must stay within this range of the phone at every sample. */
+        const val FOLLOW_MAX_RANGE_M = 200.0
+
+        /** The drone's own movement along the phone's direction of travel, as a share of the phone's travel. */
+        const val FOLLOW_MIN_ALONG_FRACTION = 0.6
+
+        const val FOLLOW_MAX_SAMPLE_GAP_MS = 30_000L
+
+        // --- Alert episodes ---
+
+        /** A pattern must be absent this long before its episode is over: a flickering pattern is one episode. */
+        const val EPISODE_END_GRACE_MS = 30_000L
+
+        /** Minimum time between two alerts for the same drone and pattern, whatever the episodes do. */
+        const val ALERT_COOLDOWN_MS = 5 * 60_000L
+
+        // --- Threat scores (all in the HIGH band, 70-89) ---
+        //
+        // A Remote ID drone is scored on proximity alone up to 75 (within 100 m). A flight pattern
+        // is behaviour directed at the user, so every pattern scores above any merely nearby drone:
+        // approaching (may still turn away) < circling (sustained attention on one spot) < following
+        // (sustained attention on the person as they move). None is CRITICAL: Remote ID is an
+        // unauthenticated broadcast from an aircraft that is complying with the rules, and CRITICAL
+        // raises the full-screen emergency alert reserved for interception-class threats.
+        const val SCORE_INTERCEPT = 80
+        const val SCORE_CIRCLING = 85
+        const val SCORE_FOLLOWING = 88
+
+        // --- Live map ---
+
+        /** A drone not heard for this long is drawn as stale (sideload WiFi results arrive about every 30 s). */
+        const val MAP_STALE_AFTER_MS = 45_000L
+
+        /** A drone not heard for this long is removed from the live map. */
+        const val MAP_REMOVE_AFTER_MS = 5 * 60_000L
+    }
+
     // ==================== SATELLITE PROTOCOL ====================
 
     /** Satellite-specific detection constants from SatelliteDetectionHandler. */

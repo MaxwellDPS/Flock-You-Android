@@ -447,7 +447,9 @@ internal object DeviceTypeInfoEntries {
                 name = "Drone/UAV",
                 shortDescription = "Unmanned Aerial Vehicle",
                 fullDescription = "A drone detected via its WiFi control signal or its Remote ID broadcast. Drones can carry cameras " +
-                    "and other sensors for aerial surveillance.",
+                    "and other sensors for aerial surveillance. For a Remote ID drone the app follows the broadcast flight " +
+                    "track and reports when it approaches, circles or follows this phone's position; those positions are " +
+                    "what the drone says about itself and are not authenticated.",
                 capabilities = listOf(
                     "Aerial video/photo capture",
                     "Thermal imaging",
@@ -465,7 +467,8 @@ internal object DeviceTypeInfoEntries {
                     "🔍 Look up to locate the drone",
                     "📱 Use the signal strength to find operator",
                     "🚨 Report if over private property",
-                    "🏠 Move indoors if concerned"
+                    "🏠 Move indoors if concerned",
+                    "🗺️ Remote ID drones: open the map to see the live position, flight track and operator position"
                 )
             )
             DeviceType.SURVEILLANCE_INFRASTRUCTURE -> DetectionPatterns.DeviceTypeInfo(

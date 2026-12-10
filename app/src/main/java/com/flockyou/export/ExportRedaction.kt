@@ -52,7 +52,10 @@ data class ExportRedaction(
                     operatorLatitude = coordinate(snapshot.operatorLatitude),
                     operatorLongitude = coordinate(snapshot.operatorLongitude),
                     distanceToDroneM = null,
-                    distanceToOperatorM = null
+                    distanceToOperatorM = null,
+                    // The trail is exact positions; the pattern numbers are ranges from the phone
+                    track = null,
+                    flightDetail = null
                 ).toRawData()
             )
         }

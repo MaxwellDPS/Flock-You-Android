@@ -236,12 +236,30 @@ interface DetectionDao {
     )
 
     /** Stored row of a Remote ID drone, found by its device name (which carries the UAS ID). */
-    @Query("SELECT * FROM detections WHERE detectionMethod = 'DRONE_REMOTE_ID' AND deviceName = :deviceName ORDER BY lastSeenTimestamp DESC LIMIT 1")
+    @Query("SELECT * FROM detections WHERE detectionMethod IN ('DRONE_REMOTE_ID', 'DRONE_INTERCEPT', 'DRONE_CIRCLING', 'DRONE_FOLLOWING') AND deviceName = :deviceName ORDER BY lastSeenTimestamp DESC LIMIT 1")
     suspend fun getRemoteIdDetectionByName(deviceName: String): Detection?
 
     /** Replace the Remote ID snapshot (rawData) and name of a drone's row with the latest broadcast. */
-    @Query("UPDATE detections SET rawData = :rawData, deviceName = :deviceName WHERE macAddress = :macAddress AND detectionMethod = 'DRONE_REMOTE_ID'")
+    @Query("UPDATE detections SET rawData = :rawData, deviceName = :deviceName WHERE macAddress = :macAddress AND detectionMethod IN ('DRONE_REMOTE_ID', 'DRONE_INTERCEPT', 'DRONE_CIRCLING', 'DRONE_FOLLOWING')")
     suspend fun updateRemoteIdSnapshot(macAddress: String, deviceName: String, rawData: String)
+
+    /** Remote ID drone rows heard since [since] (the live drone map). */
+    @Query("SELECT * FROM detections WHERE detectionMethod IN ('DRONE_REMOTE_ID', 'DRONE_INTERCEPT', 'DRONE_CIRCLING', 'DRONE_FOLLOWING') AND lastSeenTimestamp >= :since ORDER BY lastSeenTimestamp DESC LIMIT 200")
+    suspend fun getRemoteIdDetectionsSince(since: Long): List<Detection>
+
+    /**
+     * Store a flight pattern found for a Remote ID drone on its row (level, score and method as
+     * decided by DetectionUpsertPolicy.raiseForFlightPattern). Not a sighting: seen count and
+     * last seen are left to the regular update.
+     */
+    @Query("UPDATE detections SET threatLevel = :threatLevel, threatScore = :threatScore, detectionMethod = :detectionMethod, matchedPatterns = :matchedPatterns WHERE id = :id")
+    suspend fun updateRemoteIdFlightPattern(
+        id: String,
+        threatLevel: ThreatLevel,
+        threatScore: Int,
+        detectionMethod: DetectionMethod,
+        matchedPatterns: String?
+    )
 
     /*
      * Upsert match lookups. Each one only returns rows on the same side of the test-mode
