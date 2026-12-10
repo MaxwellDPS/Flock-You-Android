@@ -176,6 +176,14 @@ android {
 
             // OEM app label suffix
             manifestPlaceholders["appLabel"] = "@string/app_name_oem"
+
+            // Optional: restrict bundled native ABIs for OEM images, e.g.
+            //   ./gradlew assembleOemRelease -POEM_ABI_FILTERS=arm64-v8a
+            // (Pixel/Tensor devices only need arm64-v8a; cuts the APK roughly in half.)
+            project.findProperty("OEM_ABI_FILTERS")?.toString()
+                ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { abis -> ndk { abiFilters += abis } }
         }
     }
 
