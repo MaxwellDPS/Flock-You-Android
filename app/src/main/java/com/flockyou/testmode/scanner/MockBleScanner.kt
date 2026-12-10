@@ -221,6 +221,12 @@ class MockBleScanner : IBluetoothScanner {
         return true
     }
 
+    /** Forget the scenario's devices and the replayed last emission. Call while stopped. */
+    fun reset() {
+        mockDevices = emptyList()
+        _mockResults.resetReplayCache()
+    }
+
     override fun stop() {
         emitJob?.cancel()
         emitJob = null

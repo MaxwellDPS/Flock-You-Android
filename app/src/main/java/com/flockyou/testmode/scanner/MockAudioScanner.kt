@@ -154,6 +154,12 @@ class MockAudioScanner {
         return true
     }
 
+    /** Forget the scenario's beacons and the replayed last detection. Call while stopped. */
+    fun reset() {
+        mockBeacons = emptyList()
+        _detections.resetReplayCache()
+    }
+
     fun stop() {
         Log.d(TAG, "Stopping mock audio scanner")
         emissionJob?.cancel()
