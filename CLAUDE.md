@@ -46,6 +46,22 @@ make sideload                            # Build + install + launch debug APK
 | `MainViewModel.kt` | `MainViewModel.kt`, `MainViewModelFilters.kt`, `MainViewModelSettings.kt`, `MainViewModelFlipper.kt`, `MainViewModelDebug.kt` | Domain (core VM, filter/sort logic, settings mutations, Flipper connection, AI/debug actions) |
 | `ScanningService.kt` | `ScanningService.kt`, `ScanningServiceBroadcaster.kt`, `SubsystemManager.kt`, `DetectionProcessor.kt` + `ScanningServiceState.kt`, `ScanningServiceModels.kt` | Lifecycle vs IPC broadcast vs subsystem start/stop vs detection handling vs shared state vs data classes |
 | `DetectionAnalyzer.kt` | `DetectionAnalyzer.kt`, `PatternAnalyzer.kt`, `AnalysisHelpers.kt` | Analysis scope (progressive analysis orchestrator, cross-detection pattern recognition, contextual insight gathering) |
+| `BleDetectionHandler.kt` | + `BleDetectionModels.kt`, `BleSpamDetection.kt`, `BleTrackerAnalysis.kt`, `BleSignatureChecks.kt` | Models, spam detection, tracker/following analysis, signature checks and prompts |
+| `CellularMonitor.kt` | + `CellularMonitorAnalysis.kt`, `CellularMonitorScoring.kt`, `CellularMonitorDescriptions.kt`, `CellularMonitorPersistence.kt`, `CellularMonitorSnapshots.kt` | Anomaly analysis, IMSI-catcher scoring, wording, persistence, cell snapshots |
+| `GnssSatelliteMonitor.kt` | + `GnssSatelliteMonitorAnalysis.kt`, `...Patterns.kt`, `...Conversion.kt`, `...Measurements.kt` | Spoofing/jamming analysis, attack patterns, analysis building, raw measurements |
+| `SatelliteMonitor.kt` | + `SatelliteMonitorDetection.kt`, `...Connection.kt`, `...AnomalyChecks.kt`, `...Manager.kt`, `...Conversion.kt` | Heuristics, telephony handlers, connection checks, SatelliteManager probing |
+| `SatelliteDetectionHeuristics.kt` | + `SatelliteDetectionHeuristicsLlmText.kt`, `...Environment.kt`, `...Rules.kt` | LLM text, environment detection, rule tables |
+| `UltrasonicDetector.kt` | + `UltrasonicDetectorAnalysis.kt`, `...Descriptions.kt`, `...ScanProcessing.kt` | Beacon analysis, wording, per-scan processing |
+| `RogueWifiMonitor.kt` | + `RogueWifiEvilTwinDetection.kt`, `RogueWifiNetworkAnalysis.kt` | Evil twin, per-network and following analysis |
+| `RfSignalAnalyzer.kt` | + `RfHiddenNetworkAnalysis.kt`, `RfSignalAnalyzerDebug.kt` | Hidden-network analysis, debug export |
+| `ScanningService.kt` (second split) | + `ScanningServiceHealth.kt`, `ScanningServiceScanResults.kt`, `ScanningServicePlatform.kt` | Watchdog, BLE/WiFi result processing, wake lock/notification/battery |
+| `ScanningServiceIpc.kt` | + `ScanningServiceConnection.kt` | IPC protocol object vs client connection class |
+| `CellularDetectionHandler.kt` | + `CellularDetectionContext.kt`, `CellularDetectionHandlerDescriptions.kt` | Context types, mapping and wording |
+| `DetectionPatterns.kt` (second split) | + `DetectionPatternsIdentityTables.kt`, `...RfProfiles.kt`, `...EquipmentProfiles.kt` | Data tables; the object delegates to them |
+| `DeviceTypeProfile.kt` | + `InfrastructureAndConsumerProfiles.kt`, `NetworkAndCommercialProfiles.kt` | Profile groups |
+| UI screens | `SatelliteDetection*.kt`, `MainScreenFlipper*.kt`, `AllDetections*.kt`, `NearbyDevices*.kt`, `MainScreenModulesGrid.kt`, `MainScreenHistoryList.kt`, `DetectionSettings*.kt`, `AiSettings*Cards.kt`, `ServiceHealthDashboard.kt`, `ServiceHealthDiagnostics.kt`, `SettingsScreenSections.kt`, `SettingsComponents.kt` | One file per tab / card group |
+
+Line counts in the File Map below predate these splits; no source file is over 1,500 lines. `@Synchronized` members, lifecycle overrides, callbacks named in `proguard-rules.pro` and members mocked in tests stay in the class.
 
 Split files use extension functions on the parent class (e.g., `MainViewModelFilters.kt` defines extension functions on `MainViewModel`) to maintain access to internal state while keeping files focused.
 

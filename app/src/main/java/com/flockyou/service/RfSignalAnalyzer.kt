@@ -31,7 +31,7 @@ import java.util.UUID
  * It is disabled by default due to high false positive rates in urban environments.
  */
 class RfSignalAnalyzer(
-    private val context: Context,
+    internal val context: Context,
     private val errorCallback: DetectorCallback? = null
 ) {
     // Setting to control hidden network RF anomaly detection (disabled by default).
@@ -44,7 +44,7 @@ class RfSignalAnalyzer(
 
     /** Thresholds derived from the user's RF sliders; defaults equal the built-in constants. */
     @Volatile
-    private var effectiveThresholds: com.flockyou.detection.config.ThresholdMapping.RfEffective =
+    internal var effectiveThresholds: com.flockyou.detection.config.ThresholdMapping.RfEffective =
         com.flockyou.detection.config.ThresholdMapping.rf(com.flockyou.data.RfThresholds())
 
     /**
@@ -67,28 +67,28 @@ class RfSignalAnalyzer(
         private const val TAG = "RfSignalAnalyzer"
 
         // Thresholds - tuned to reduce false positives
-        private const val JAMMER_DETECTION_WINDOW_MS = 30_000L // 30 seconds
-        private const val NORMAL_NETWORK_FLOOR = 5 // Minimum networks for reliable baseline
-        private const val SIGNAL_HISTORY_SIZE = 120 // ~2 minutes for stable baseline
-        private const val JAMMER_SIGNAL_DROP_THRESHOLD = 25 // dBm drop required
-        private const val ANOMALY_COOLDOWN_MS = 180_000L // 3 minutes between same alert type
+        internal const val JAMMER_DETECTION_WINDOW_MS = 30_000L // 30 seconds
+        internal const val NORMAL_NETWORK_FLOOR = 5 // Minimum networks for reliable baseline
+        internal const val SIGNAL_HISTORY_SIZE = 120 // ~2 minutes for stable baseline
+        internal const val JAMMER_SIGNAL_DROP_THRESHOLD = 25 // dBm drop required
+        internal const val ANOMALY_COOLDOWN_MS = 180_000L // 3 minutes between same alert type
         private const val MAX_DETECTED_ANOMALIES = 100
         private const val ANOMALY_LIST_HARD_LIMIT = 500
-        private const val MAX_TRACKED_HIDDEN_BSSIDS = 1000
-        private const val DENSE_NETWORK_THRESHOLD = 40 // High network density threshold
+        internal const val MAX_TRACKED_HIDDEN_BSSIDS = 1000
+        internal const val DENSE_NETWORK_THRESHOLD = 40 // High network density threshold
         private const val DRONE_DETECTION_COOLDOWN_MS = 300_000L // 5 minutes
 
         // Minimum observations to reduce transient false positives
-        private const val MIN_BASELINE_SAMPLES = 10 // Samples needed for reliable baseline
+        internal const val MIN_BASELINE_SAMPLES = 10 // Samples needed for reliable baseline
         private const val BASELINE_ADAPT_RATE = 0.1 // Weight of each normal reading in the rolling baseline
         private const val REBASELINE_AFTER_LOW_READINGS = 20 // Sustained "low" becomes the new normal
         private const val PENDING_DRONE_EXPIRY_MS = 10 * 60_000L // Drop unconfirmed drone candidates
-        private const val MIN_CONSECUTIVE_ANOMALOUS_READINGS = 3 // Consecutive readings before alert
-        private const val MIN_DRONE_SIGHTINGS = 2 // See drone multiple times before alerting
-        private const val SIGNAL_INTERFERENCE_THRESHOLD_DBM = 20 // Significant signal change
-        private const val HIDDEN_NETWORK_SUSPICIOUS_RATIO = 0.4f // 40% hidden is suspicious
-        private const val MIN_SURVEILLANCE_CAMERAS = 8 // Camera count for surveillance alert
-        private const val JAMMER_NETWORK_DROP_RATIO = 0.33f // Networks must drop to 1/3 (was 1/2)
+        internal const val MIN_CONSECUTIVE_ANOMALOUS_READINGS = 3 // Consecutive readings before alert
+        internal const val MIN_DRONE_SIGHTINGS = 2 // See drone multiple times before alerting
+        internal const val SIGNAL_INTERFERENCE_THRESHOLD_DBM = 20 // Significant signal change
+        internal const val HIDDEN_NETWORK_SUSPICIOUS_RATIO = 0.4f // 40% hidden is suspicious
+        internal const val MIN_SURVEILLANCE_CAMERAS = 8 // Camera count for surveillance alert
+        internal const val JAMMER_NETWORK_DROP_RATIO = 0.33f // Networks must drop to 1/3 (was 1/2)
 
         // Drone WiFi patterns - tightened to reduce false positives
         // Only match patterns that are highly specific to drones
@@ -137,7 +137,7 @@ class RfSignalAnalyzer(
         )
 
         // Surveillance area indicators (many cameras/IoT in one place)
-        private val SURVEILLANCE_AREA_OUIS = setOf(
+        internal val SURVEILLANCE_AREA_OUIS = setOf(
             // Security camera manufacturers
             "B4:A3:82", "44:19:B6", "54:C4:15", "28:57:BE", // Hikvision
             "E0:50:8B", "3C:EF:8C", "4C:11:BF", "A0:BD:1D", // Dahua
@@ -162,7 +162,7 @@ class RfSignalAnalyzer(
     }
 
     // Monitoring state
-    @Volatile private var isMonitoring = false
+    @Volatile internal var isMonitoring = false
     @Volatile private var currentLatitude: Double? = null
     @Volatile private var currentLongitude: Double? = null
     private val locationFixTracker = LocationFixTracker(stalenessThresholdMs = 120_000L)
@@ -179,36 +179,36 @@ class RfSignalAnalyzer(
     private var lastJammerEvidence = StrongBssidTracker.Evidence(0, 0)
 
     // Signal history for trend analysis
-    private val signalHistory = mutableListOf<RfSnapshot>()
-    private var lastScanNetworkCount = 0
-    private var lastScanTimestamp = 0L
-    private var baselineNetworkCount: Int? = null
-    private var baselineSignalStrength: Int? = null
-    private var lastAnomalyTimes = mutableMapOf<RfAnomalyType, Long>()
+    internal val signalHistory = mutableListOf<RfSnapshot>()
+    internal var lastScanNetworkCount = 0
+    internal var lastScanTimestamp = 0L
+    internal var baselineNetworkCount: Int? = null
+    internal var baselineSignalStrength: Int? = null
+    internal var lastAnomalyTimes = mutableMapOf<RfAnomalyType, Long>()
 
     // Consecutive anomaly counters to reduce false positives
-    private var consecutiveJammerReadings = 0
+    internal var consecutiveJammerReadings = 0
     // Total low readings in a row (not reset by alerting), to re-baseline a new normal
     private var sustainedLowReadings = 0
     // True from the scan that raised a jammer alert until the environment recovers
     private var jammerAlertActive = false
-    private var consecutiveInterferenceReadings = 0
-    private val pendingDroneSightings = mutableMapOf<String, Int>() // BSSID -> sighting count
+    internal var consecutiveInterferenceReadings = 0
+    internal val pendingDroneSightings = mutableMapOf<String, Int>() // BSSID -> sighting count
     private val pendingDroneLastSeen = mutableMapOf<String, Long>() // BSSID -> last sighting time
 
     // Drone tracking
-    private val detectedDrones = mutableMapOf<String, DroneInfo>()
+    internal val detectedDrones = mutableMapOf<String, DroneInfo>()
 
     // Hidden network tracking for temporal analysis
-    private val hiddenBssidHistory = mutableMapOf<String, MutableList<Long>>() // BSSID -> timestamps seen
-    private var lastHiddenBssidSet = setOf<String>() // BSSIDs from previous scan
-    private var hiddenNetworkFirstAppearance = mutableMapOf<String, Long>() // BSSID -> first seen timestamp
+    internal val hiddenBssidHistory = mutableMapOf<String, MutableList<Long>>() // BSSID -> timestamps seen
+    internal var lastHiddenBssidSet = setOf<String>() // BSSIDs from previous scan
+    internal var hiddenNetworkFirstAppearance = mutableMapOf<String, Long>() // BSSID -> first seen timestamp
 
     // State flows
     private val _anomalies = MutableStateFlow<List<RfAnomaly>>(emptyList())
     val anomalies: StateFlow<List<RfAnomaly>> = _anomalies.asStateFlow()
 
-    private val _rfStatus = MutableStateFlow<RfEnvironmentStatus?>(null)
+    internal val _rfStatus = MutableStateFlow<RfEnvironmentStatus?>(null)
     val rfStatus: StateFlow<RfEnvironmentStatus?> = _rfStatus.asStateFlow()
 
     private val _rfEvents = MutableStateFlow<List<RfEvent>>(emptyList())
@@ -217,10 +217,10 @@ class RfSignalAnalyzer(
     private val _detectedDrones = MutableStateFlow<List<DroneInfo>>(emptyList())
     val dronesDetected: StateFlow<List<DroneInfo>> = _detectedDrones.asStateFlow()
 
-    private val detectedAnomalies = mutableListOf<RfAnomaly>()
+    internal val detectedAnomalies = mutableListOf<RfAnomaly>()
     /** Anomaly ids the service has processed; only these may be trimmed from the list. */
     private val handledAnomalyIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
-    private val eventHistory = mutableListOf<RfEvent>()
+    internal val eventHistory = mutableListOf<RfEvent>()
     private val maxEventHistory = 200
 
     // Data classes
@@ -635,7 +635,7 @@ class RfSignalAnalyzer(
     }
 
     // Helper data classes for analysis
-    private data class HiddenNetworkData(
+    internal data class HiddenNetworkData(
         val bssid: String,
         val oui: String,
         val rssi: Int,
@@ -643,164 +643,11 @@ class RfSignalAnalyzer(
         val channel: Int
     )
 
-    private data class VisibleNetworkData(
+    internal data class VisibleNetworkData(
         val bssid: String,
         val oui: String,
         val rssi: Int
     )
-
-    /**
-     * Build comprehensive hidden network analysis from scan data.
-     */
-    private fun buildHiddenNetworkAnalysis(
-        hiddenNetworks: List<HiddenNetworkData>,
-        visibleNetworks: List<VisibleNetworkData>,
-        openNetworkOuis: Set<String>,
-        cameraSignals: List<Int>,
-        timestamp: Long
-    ): HiddenNetworkAnalysis {
-        // Signal characteristics
-        val hiddenSignals = hiddenNetworks.map { it.rssi }
-        val visibleSignals = visibleNetworks.map { it.rssi }
-        val hiddenAvg = if (hiddenSignals.isNotEmpty()) hiddenSignals.average().toInt() else -100
-        val visibleAvg = if (visibleSignals.isNotEmpty()) visibleSignals.average().toInt() else -100
-
-        // Calculate signal variance for hidden networks (low variance = same hardware)
-        val hiddenVariance = if (hiddenSignals.size > 1) {
-            val mean = hiddenSignals.average()
-            hiddenSignals.map { (it - mean) * (it - mean) }.average().toFloat()
-        } else 0f
-
-        // Count signal clusters (group signals within 5dBm)
-        val signalClusters = countSignalClusters(hiddenSignals, threshold = 5)
-
-        // Band distribution for hidden networks
-        var hiddenBand24 = 0
-        var hiddenBand5 = 0
-        var hiddenBand6 = 0
-        for (network in hiddenNetworks) {
-            when {
-                network.frequency in 2400..2500 -> hiddenBand24++
-                network.frequency in 5000..5900 -> hiddenBand5++
-                network.frequency in 5925..7125 -> hiddenBand6++
-            }
-        }
-        val predominantBand = when {
-            hiddenBand24 >= hiddenBand5 && hiddenBand24 >= hiddenBand6 -> "2.4GHz"
-            hiddenBand5 >= hiddenBand24 && hiddenBand5 >= hiddenBand6 -> "5GHz"
-            else -> "6GHz"
-        }
-
-        // Channel distribution for hidden networks
-        val hiddenChannelDist = hiddenNetworks.groupingBy { it.channel }.eachCount()
-        val maxChannelCount = hiddenChannelDist.values.maxOrNull() ?: 0
-        val channelConcentration = hiddenChannelDist.size <= 3 && maxChannelCount >= hiddenNetworks.size / 2
-
-        // OUI analysis
-        val ouiDistribution = hiddenNetworks.filter { it.oui.isNotEmpty() }
-            .groupingBy { it.oui }.eachCount()
-        val uniqueOuiCount = ouiDistribution.size
-        val sharedOuiCount = ouiDistribution.values.filter { it > 1 }.sum()
-        val knownSurveillanceOuiCount = hiddenNetworks.count { it.oui in SURVEILLANCE_AREA_OUIS }
-
-        // Temporal analysis - track hidden BSSIDs across scans
-        val currentHiddenBssids = hiddenNetworks.map { it.bssid }.toSet()
-
-        // Update history
-        for (bssid in currentHiddenBssids) {
-            val history = hiddenBssidHistory.getOrPut(bssid) { mutableListOf() }
-            history.add(timestamp)
-            // Keep only last 10 sightings
-            while (history.size > 10) history.removeAt(0)
-
-            // Track first appearance
-            if (bssid !in hiddenNetworkFirstAppearance) {
-                hiddenNetworkFirstAppearance[bssid] = timestamp
-            }
-        }
-
-        // Count persistent BSSIDs (seen in multiple scans)
-        val persistentBssids = currentHiddenBssids.count { bssid ->
-            (hiddenBssidHistory[bssid]?.size ?: 0) > 1
-        }
-
-        // Count new BSSIDs this scan
-        val newBssids = currentHiddenBssids.count { it !in lastHiddenBssidSet }
-
-        // Check for simultaneous appearance (many new hidden networks at once)
-        val simultaneousAppearance = newBssids >= effectiveThresholds.hiddenNetworkBurstCount &&
-            lastHiddenBssidSet.isNotEmpty()
-
-        // Update tracking for next scan
-        lastHiddenBssidSet = currentHiddenBssids
-
-        // Clean up old entries (not seen in 5 minutes)
-        val cutoffTime = timestamp - 300_000L
-        hiddenBssidHistory.entries.removeIf { (_, timestamps) ->
-            timestamps.all { it < cutoffTime }
-        }
-        // Count cap as well as age: a dense area could hold thousands within 5 minutes
-        if (hiddenBssidHistory.size > MAX_TRACKED_HIDDEN_BSSIDS) {
-            hiddenBssidHistory.entries
-                .sortedBy { it.value.lastOrNull() ?: 0L }
-                .take(hiddenBssidHistory.size - MAX_TRACKED_HIDDEN_BSSIDS)
-                .map { it.key }
-                .forEach { hiddenBssidHistory.remove(it) }
-        }
-        hiddenNetworkFirstAppearance.entries.removeIf { (bssid, _) ->
-            bssid !in hiddenBssidHistory
-        }
-
-        // Correlation with cameras - count hidden networks with similar signal to cameras
-        val avgCameraSignal = if (cameraSignals.isNotEmpty()) cameraSignals.average() else -100.0
-        val hiddenNearCameras = if (cameraSignals.isNotEmpty()) {
-            hiddenNetworks.count { kotlin.math.abs(it.rssi - avgCameraSignal) < 10 }
-        } else 0
-
-        // Count OUIs that have both open and hidden networks
-        val hiddenOuis = hiddenNetworks.map { it.oui }.toSet()
-        val openAndHiddenSameOui = hiddenOuis.count { it in openNetworkOuis && it.isNotEmpty() }
-
-        return HiddenNetworkAnalysis(
-            hiddenAvgSignalStrength = hiddenAvg,
-            visibleAvgSignalStrength = visibleAvg,
-            hiddenSignalStrongerThanVisible = hiddenAvg > visibleAvg + 5, // 5dBm threshold
-            hiddenSignalVariance = hiddenVariance,
-            signalClusterCount = signalClusters,
-            hiddenBand24Count = hiddenBand24,
-            hiddenBand5Count = hiddenBand5,
-            hiddenBand6Count = hiddenBand6,
-            predominantBand = predominantBand,
-            hiddenChannelDistribution = hiddenChannelDist,
-            channelConcentration = channelConcentration,
-            hiddenOuiDistribution = ouiDistribution,
-            sharedOuiCount = sharedOuiCount,
-            knownSurveillanceOuiCount = knownSurveillanceOuiCount,
-            uniqueOuiCount = uniqueOuiCount,
-            persistentHiddenBssids = persistentBssids,
-            newHiddenBssidsThisScan = newBssids,
-            simultaneousAppearance = simultaneousAppearance,
-            hiddenNearSurveillanceCameras = hiddenNearCameras,
-            openAndHiddenFromSameOui = openAndHiddenSameOui
-        )
-    }
-
-    /**
-     * Count signal strength clusters (signals within threshold dBm of each other).
-     */
-    private fun countSignalClusters(signals: List<Int>, threshold: Int): Int {
-        if (signals.isEmpty()) return 0
-        val sorted = signals.sorted()
-        var clusters = 1
-        var clusterStart = sorted[0]
-        for (signal in sorted) {
-            if (signal - clusterStart > threshold) {
-                clusters++
-                clusterStart = signal
-            }
-        }
-        return clusters
-    }
 
     private fun checkForJammer(snapshot: RfSnapshot) {
         // Jammer detection: requires sustained significant drop in networks AND signal strength
@@ -1049,222 +896,6 @@ class RfSignalAnalyzer(
                 )
             }
         }
-    }
-
-    /**
-     * Calculate confidence level based on multiple hidden network indicators.
-     */
-    private fun calculateHiddenNetworkConfidence(
-        analysis: HiddenNetworkAnalysis?,
-        hiddenRatio: Float
-    ): AnomalyConfidence {
-        if (analysis == null) return AnomalyConfidence.LOW
-
-        var suspicionScore = 0
-
-        // High hidden ratio is suspicious
-        if (hiddenRatio > 0.5f) suspicionScore += 2
-        else if (hiddenRatio > 0.4f) suspicionScore += 1
-
-        // Hidden networks stronger than visible = very suspicious
-        if (analysis.hiddenSignalStrongerThanVisible) suspicionScore += 2
-
-        // Low signal variance = same hardware = coordinated deployment
-        if (analysis.hiddenSignalVariance < 50f && analysis.signalClusterCount <= 2) suspicionScore += 2
-
-        // Multiple hidden networks share same OUI = coordinated
-        if (analysis.sharedOuiCount >= 5) suspicionScore += 2
-        else if (analysis.sharedOuiCount >= 3) suspicionScore += 1
-
-        // Known surveillance vendor OUIs
-        if (analysis.knownSurveillanceOuiCount > 0) suspicionScore += 2
-
-        // Channel concentration suggests coordinated deployment
-        if (analysis.channelConcentration) suspicionScore += 1
-
-        // Many new hidden networks appeared simultaneously
-        if (analysis.simultaneousAppearance) suspicionScore += 2
-
-        // Hidden networks near surveillance cameras
-        if (analysis.hiddenNearSurveillanceCameras >= 5) suspicionScore += 1
-
-        // Persistent hidden networks (seen across multiple scans)
-        if (analysis.persistentHiddenBssids >= 10) suspicionScore += 1
-
-        return when {
-            suspicionScore >= 8 -> AnomalyConfidence.HIGH
-            suspicionScore >= 5 -> AnomalyConfidence.MEDIUM
-            else -> AnomalyConfidence.LOW
-        }
-    }
-
-    /**
-     * Build a descriptive summary based on analysis findings.
-     */
-    private fun buildHiddenNetworkDescription(analysis: HiddenNetworkAnalysis?): String {
-        if (analysis == null) return "Unusually high number of hidden WiFi networks"
-
-        val indicators = mutableListOf<String>()
-
-        if (analysis.hiddenSignalStrongerThanVisible) {
-            indicators.add("stronger signals than visible networks")
-        }
-        if (analysis.sharedOuiCount >= 3) {
-            indicators.add("shared hardware vendors")
-        }
-        if (analysis.knownSurveillanceOuiCount > 0) {
-            indicators.add("known surveillance equipment")
-        }
-        if (analysis.simultaneousAppearance) {
-            indicators.add("appeared simultaneously")
-        }
-        if (analysis.channelConcentration) {
-            indicators.add("concentrated on few channels")
-        }
-
-        return if (indicators.isNotEmpty()) {
-            "Hidden WiFi network anomaly: ${indicators.joinToString(", ")}"
-        } else {
-            "Unusually high number of hidden WiFi networks"
-        }
-    }
-
-    /**
-     * Build detailed technical information for the detection.
-     */
-    private fun buildHiddenNetworkTechnicalDetails(
-        snapshot: RfSnapshot,
-        hiddenRatio: Float,
-        analysis: HiddenNetworkAnalysis?
-    ): String {
-        val sb = StringBuilder()
-
-        sb.append("${snapshot.hiddenNetworkCount} of ${snapshot.wifiNetworkCount} ")
-        sb.append("networks are hidden (${(hiddenRatio * 100).toInt()}%). ")
-
-        if (analysis != null) {
-            // Signal analysis
-            sb.append("\n\nSIGNAL ANALYSIS: ")
-            sb.append("Hidden networks avg ${analysis.hiddenAvgSignalStrength}dBm ")
-            sb.append("vs visible ${analysis.visibleAvgSignalStrength}dBm. ")
-            if (analysis.hiddenSignalStrongerThanVisible) {
-                sb.append("⚠️ Hidden networks have STRONGER signals (unusual). ")
-            }
-            if (analysis.hiddenSignalVariance < 100f) {
-                sb.append("Signal variance: ${String.format("%.1f", analysis.hiddenSignalVariance)} ")
-                sb.append("(${if (analysis.hiddenSignalVariance < 50f) "LOW - suggests same hardware" else "moderate"}). ")
-            }
-            sb.append("${analysis.signalClusterCount} signal strength clusters detected.")
-
-            // Band distribution
-            sb.append("\n\nBAND DISTRIBUTION: ")
-            sb.append("2.4GHz: ${analysis.hiddenBand24Count}, ")
-            sb.append("5GHz: ${analysis.hiddenBand5Count}, ")
-            sb.append("6GHz: ${analysis.hiddenBand6Count}. ")
-            sb.append("Predominantly ${analysis.predominantBand}.")
-
-            // Channel analysis
-            if (analysis.channelConcentration) {
-                sb.append("\n\n⚠️ CHANNEL CONCENTRATION: ")
-                sb.append("Hidden networks clustered on ${analysis.hiddenChannelDistribution.size} channels. ")
-                sb.append("This suggests coordinated deployment.")
-            }
-
-            // OUI/Manufacturer analysis
-            sb.append("\n\nMANUFACTURER ANALYSIS: ")
-            sb.append("${analysis.uniqueOuiCount} unique vendors identified. ")
-            if (analysis.sharedOuiCount > 0) {
-                sb.append("${analysis.sharedOuiCount} hidden networks share same vendor OUI. ")
-            }
-            if (analysis.knownSurveillanceOuiCount > 0) {
-                sb.append("⚠️ ${analysis.knownSurveillanceOuiCount} networks from KNOWN surveillance equipment vendors. ")
-            }
-
-            // Temporal patterns
-            sb.append("\n\nTEMPORAL PATTERNS: ")
-            sb.append("${analysis.persistentHiddenBssids} persistent (seen multiple scans), ")
-            sb.append("${analysis.newHiddenBssidsThisScan} new this scan. ")
-            if (analysis.simultaneousAppearance) {
-                sb.append("⚠️ Many hidden networks appeared SIMULTANEOUSLY - suggests coordinated activation.")
-            }
-
-            // Correlations
-            if (analysis.hiddenNearSurveillanceCameras > 0 || analysis.openAndHiddenFromSameOui > 0) {
-                sb.append("\n\nCORRELATIONS: ")
-                if (analysis.hiddenNearSurveillanceCameras > 0) {
-                    sb.append("${analysis.hiddenNearSurveillanceCameras} hidden networks at similar signal strength to cameras. ")
-                }
-                if (analysis.openAndHiddenFromSameOui > 0) {
-                    sb.append("${analysis.openAndHiddenFromSameOui} vendors have both open AND hidden networks (dual-mode equipment).")
-                }
-            }
-        } else {
-            sb.append("High hidden network density can indicate covert surveillance.")
-        }
-
-        return sb.toString()
-    }
-
-    /**
-     * Build comprehensive list of contributing factors for the detection.
-     */
-    private fun buildHiddenNetworkContributingFactors(
-        snapshot: RfSnapshot,
-        hiddenRatio: Float,
-        analysis: HiddenNetworkAnalysis?
-    ): List<String> {
-        val factors = mutableListOf<String>()
-
-        // Basic counts
-        factors.add("${snapshot.wifiNetworkCount} total networks detected")
-        factors.add("${snapshot.hiddenNetworkCount} hidden networks (${(hiddenRatio * 100).toInt()}%)")
-
-        if (analysis != null) {
-            // Signal characteristics
-            factors.add("Hidden avg signal: ${analysis.hiddenAvgSignalStrength}dBm")
-            if (analysis.hiddenSignalStrongerThanVisible) {
-                factors.add("⚠️ Hidden signals STRONGER than visible networks")
-            }
-            if (analysis.hiddenSignalVariance < 50f) {
-                factors.add("⚠️ Low signal variance (${String.format("%.1f", analysis.hiddenSignalVariance)}) - same hardware likely")
-            }
-            factors.add("${analysis.signalClusterCount} signal strength clusters")
-
-            // Band info
-            factors.add("Band distribution: ${analysis.hiddenBand24Count} on 2.4GHz, ${analysis.hiddenBand5Count} on 5GHz")
-
-            // Channel concentration
-            if (analysis.channelConcentration) {
-                factors.add("⚠️ Channel concentration detected (${analysis.hiddenChannelDistribution.size} channels)")
-            }
-
-            // OUI analysis
-            factors.add("${analysis.uniqueOuiCount} unique hardware vendors")
-            if (analysis.sharedOuiCount >= 3) {
-                factors.add("⚠️ ${analysis.sharedOuiCount} networks share same vendor")
-            }
-            if (analysis.knownSurveillanceOuiCount > 0) {
-                factors.add("⚠️ ${analysis.knownSurveillanceOuiCount} from known surveillance vendors")
-            }
-
-            // Temporal
-            if (analysis.persistentHiddenBssids > 5) {
-                factors.add("${analysis.persistentHiddenBssids} persistent hidden networks")
-            }
-            if (analysis.simultaneousAppearance) {
-                factors.add("⚠️ ${analysis.newHiddenBssidsThisScan} networks appeared simultaneously")
-            }
-
-            // Correlations
-            if (analysis.hiddenNearSurveillanceCameras >= 3) {
-                factors.add("${analysis.hiddenNearSurveillanceCameras} co-located with cameras")
-            }
-            if (analysis.openAndHiddenFromSameOui > 0) {
-                factors.add("${analysis.openAndHiddenFromSameOui} dual-mode vendors detected")
-            }
-        }
-
-        return factors
     }
 
     private fun checkForSpectrumAnomalies(snapshot: RfSnapshot) {
@@ -1517,192 +1148,6 @@ class RfSignalAnalyzer(
      * Returns a JSON-formatted string with all internal state.
      */
     fun exportDebugInfo(): String = synchronized(stateLock) { exportDebugInfoLocked() }
-
-    private fun exportDebugInfoLocked(): String {
-        val sb = StringBuilder()
-        val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.getDefault())
-        val now = System.currentTimeMillis()
-
-        sb.appendLine("=== ${context.getString(R.string.rf_signal_analyzer_export_header)} ===")
-        sb.appendLine("Export Time: ${dateFormat.format(java.util.Date(now))}")
-        sb.appendLine("Monitoring Active: $isMonitoring")
-        sb.appendLine()
-
-        // Baseline values
-        sb.appendLine("=== BASELINE VALUES ===")
-        sb.appendLine("Baseline Network Count: ${baselineNetworkCount ?: "not established"}")
-        sb.appendLine("Baseline Signal Strength: ${baselineSignalStrength?.let { "${it}dBm" } ?: "not established"}")
-        sb.appendLine("Signal History Size: ${signalHistory.size}/$SIGNAL_HISTORY_SIZE")
-        sb.appendLine("Last Scan Network Count: $lastScanNetworkCount")
-        sb.appendLine("Last Scan Timestamp: ${if (lastScanTimestamp > 0) dateFormat.format(java.util.Date(lastScanTimestamp)) else "never"}")
-        sb.appendLine()
-
-        // Consecutive reading counters
-        sb.appendLine("=== DETECTION COUNTERS ===")
-        sb.appendLine("Consecutive Jammer Readings: $consecutiveJammerReadings/$MIN_CONSECUTIVE_ANOMALOUS_READINGS")
-        sb.appendLine("Consecutive Interference Readings: $consecutiveInterferenceReadings/$MIN_CONSECUTIVE_ANOMALOUS_READINGS")
-        sb.appendLine("Pending Drone Sightings: ${pendingDroneSightings.size}")
-        pendingDroneSightings.forEach { (bssid, count) ->
-            sb.appendLine("  - $bssid: $count/$MIN_DRONE_SIGHTINGS sightings")
-        }
-        sb.appendLine()
-
-        // Detection thresholds
-        sb.appendLine("=== DETECTION THRESHOLDS ===")
-        sb.appendLine("Jammer Detection Window: ${JAMMER_DETECTION_WINDOW_MS}ms")
-        sb.appendLine("Normal Network Floor: $NORMAL_NETWORK_FLOOR networks")
-        sb.appendLine("Jammer Signal Drop Threshold: ${effectiveThresholds.jammerSignalDropDb}dBm (built-in ${JAMMER_SIGNAL_DROP_THRESHOLD}dBm)")
-        sb.appendLine("Jammer Network Drop Ratio: $JAMMER_NETWORK_DROP_RATIO")
-        sb.appendLine("Anomaly Cooldown: ${ANOMALY_COOLDOWN_MS}ms")
-        sb.appendLine("Dense Network Threshold: $DENSE_NETWORK_THRESHOLD")
-        sb.appendLine("Min Baseline Samples: $MIN_BASELINE_SAMPLES")
-        sb.appendLine("Min Consecutive Anomalous Readings: $MIN_CONSECUTIVE_ANOMALOUS_READINGS")
-        sb.appendLine("Min Drone Sightings: $MIN_DRONE_SIGHTINGS")
-        sb.appendLine("Signal Interference Threshold: ${SIGNAL_INTERFERENCE_THRESHOLD_DBM}dBm")
-        sb.appendLine("Hidden Network Suspicious Ratio: $HIDDEN_NETWORK_SUSPICIOUS_RATIO")
-        sb.appendLine("Min Surveillance Cameras: $MIN_SURVEILLANCE_CAMERAS")
-        sb.appendLine("Enable Hidden Network RF Anomaly: $enableHiddenNetworkRfAnomaly")
-        sb.appendLine()
-
-        // Last anomaly times
-        sb.appendLine("=== ANOMALY COOLDOWNS ===")
-        if (lastAnomalyTimes.isEmpty()) {
-            sb.appendLine("No anomalies reported yet")
-        } else {
-            lastAnomalyTimes.forEach { (type, time) ->
-                val timeSince = now - time
-                val cooldownRemaining = ANOMALY_COOLDOWN_MS - timeSince
-                sb.appendLine("${type.displayName}: ${dateFormat.format(java.util.Date(time))}")
-                sb.appendLine("  Time since: ${timeSince / 1000}s, Cooldown remaining: ${if (cooldownRemaining > 0) "${cooldownRemaining / 1000}s" else "ready"}")
-            }
-        }
-        sb.appendLine()
-
-        // Current RF status
-        sb.appendLine("=== CURRENT RF STATUS ===")
-        val status = _rfStatus.value
-        if (status != null) {
-            sb.appendLine("Total Networks: ${status.totalNetworks}")
-            sb.appendLine("Band Distribution: 2.4GHz=${status.band24GHz}, 5GHz=${status.band5GHz}, 6GHz=${status.band6GHz}")
-            sb.appendLine("Average Signal Strength: ${status.averageSignalStrength}dBm")
-            sb.appendLine("Noise Level: ${status.noiseLevel.displayName}")
-            sb.appendLine("Channel Congestion: ${status.channelCongestion.displayName}")
-            sb.appendLine("Environment Risk: ${status.environmentRisk.displayName}")
-            sb.appendLine("Jammer Suspected: ${status.jammerSuspected}")
-            sb.appendLine("Drones Detected: ${status.dronesDetected}")
-            sb.appendLine("Surveillance Cameras: ${status.surveillanceCameras}")
-            sb.appendLine("Last Scan: ${dateFormat.format(java.util.Date(status.lastScanTime))}")
-        } else {
-            sb.appendLine("No status available")
-        }
-        sb.appendLine()
-
-        // Signal history (last 20 snapshots)
-        sb.appendLine("=== SIGNAL HISTORY (last 20 snapshots) ===")
-        val recentHistory = signalHistory.takeLast(20)
-        if (recentHistory.isEmpty()) {
-            sb.appendLine("No history available")
-        } else {
-            recentHistory.forEachIndexed { index, snapshot ->
-                sb.appendLine("--- Snapshot ${index + 1} (${dateFormat.format(java.util.Date(snapshot.timestamp))}) ---")
-                sb.appendLine("  Networks: ${snapshot.wifiNetworkCount} (2.4GHz=${snapshot.band24Count}, 5GHz=${snapshot.band5Count}, 6GHz=${snapshot.band6Count})")
-                sb.appendLine("  Signal: avg=${snapshot.averageSignalStrength}dBm, strongest=${snapshot.strongestSignal}dBm, weakest=${snapshot.weakestSignal}dBm")
-                sb.appendLine("  Open Networks: ${snapshot.openNetworkCount}, Hidden: ${snapshot.hiddenNetworkCount}")
-                sb.appendLine("  Drones: ${snapshot.droneNetworkCount}, Cameras: ${snapshot.surveillanceCameraCount}")
-                sb.appendLine("  Channels: ${snapshot.channelDistribution.entries.sortedBy { it.key }.joinToString(", ") { "ch${it.key}=${it.value}" }}")
-
-                // Hidden network analysis if available
-                snapshot.hiddenNetworkAnalysis?.let { analysis ->
-                    sb.appendLine("  Hidden Network Analysis:")
-                    sb.appendLine("    Hidden Avg Signal: ${analysis.hiddenAvgSignalStrength}dBm vs Visible: ${analysis.visibleAvgSignalStrength}dBm")
-                    sb.appendLine("    Hidden Stronger Than Visible: ${analysis.hiddenSignalStrongerThanVisible}")
-                    sb.appendLine("    Signal Variance: ${String.format("%.2f", analysis.hiddenSignalVariance)}, Clusters: ${analysis.signalClusterCount}")
-                    sb.appendLine("    Hidden Bands: 2.4GHz=${analysis.hiddenBand24Count}, 5GHz=${analysis.hiddenBand5Count}, 6GHz=${analysis.hiddenBand6Count}")
-                    sb.appendLine("    Channel Concentration: ${analysis.channelConcentration}")
-                    sb.appendLine("    OUIs: ${analysis.uniqueOuiCount} unique, ${analysis.sharedOuiCount} shared, ${analysis.knownSurveillanceOuiCount} surveillance")
-                    sb.appendLine("    Temporal: ${analysis.persistentHiddenBssids} persistent, ${analysis.newHiddenBssidsThisScan} new, simultaneous=${analysis.simultaneousAppearance}")
-                }
-            }
-        }
-        sb.appendLine()
-
-        // Detected anomalies
-        sb.appendLine("=== DETECTED ANOMALIES (${detectedAnomalies.size}) ===")
-        if (detectedAnomalies.isEmpty()) {
-            sb.appendLine("No anomalies detected")
-        } else {
-            detectedAnomalies.sortedByDescending { it.timestamp }.forEach { anomaly ->
-                sb.appendLine("--- ${anomaly.type.displayName} (${anomaly.id.take(8)}) ---")
-                sb.appendLine("  Time: ${dateFormat.format(java.util.Date(anomaly.timestamp))}")
-                sb.appendLine("  Severity: ${anomaly.severity}, Confidence: ${anomaly.confidence.displayName}")
-                sb.appendLine("  Advanced Only: ${anomaly.isAdvancedOnly}")
-                sb.appendLine("  Description: ${anomaly.description}")
-                sb.appendLine("  Technical Details: ${anomaly.technicalDetails}")
-                if (anomaly.contributingFactors.isNotEmpty()) {
-                    sb.appendLine("  Contributing Factors:")
-                    anomaly.contributingFactors.forEach { factor ->
-                        sb.appendLine("    - $factor")
-                    }
-                }
-                if (anomaly.latitude != null && anomaly.longitude != null) {
-                    sb.appendLine("  Location: ${anomaly.latitude}, ${anomaly.longitude}")
-                }
-            }
-        }
-        sb.appendLine()
-
-        // Detected drones
-        sb.appendLine("=== DETECTED DRONES (${detectedDrones.size}) ===")
-        if (detectedDrones.isEmpty()) {
-            sb.appendLine("No drones detected")
-        } else {
-            detectedDrones.values.sortedByDescending { it.lastSeen }.forEach { drone ->
-                sb.appendLine("--- ${drone.manufacturer} (${drone.bssid}) ---")
-                sb.appendLine("  SSID: ${drone.ssid}")
-                sb.appendLine("  First Seen: ${dateFormat.format(java.util.Date(drone.firstSeen))}")
-                sb.appendLine("  Last Seen: ${dateFormat.format(java.util.Date(drone.lastSeen))}")
-                sb.appendLine("  Seen Count: ${drone.seenCount}")
-                sb.appendLine("  RSSI: ${drone.rssi}dBm, Est. Distance: ${drone.estimatedDistance}")
-                if (drone.latitude != null && drone.longitude != null) {
-                    sb.appendLine("  Location: ${drone.latitude}, ${drone.longitude}")
-                }
-            }
-        }
-        sb.appendLine()
-
-        // Hidden network tracking
-        sb.appendLine("=== HIDDEN NETWORK TRACKING ===")
-        sb.appendLine("Tracked Hidden BSSIDs: ${hiddenBssidHistory.size}")
-        sb.appendLine("Last Scan Hidden BSSIDs: ${lastHiddenBssidSet.size}")
-        if (hiddenBssidHistory.isNotEmpty()) {
-            sb.appendLine("Persistent Hidden Networks (seen 3+ times):")
-            hiddenBssidHistory.filter { it.value.size >= 3 }
-                .forEach { (bssid, timestamps) ->
-                    sb.appendLine("  $bssid: ${timestamps.size} sightings")
-                }
-        }
-        sb.appendLine()
-
-        // Event history
-        sb.appendLine("=== EVENT HISTORY (last 20) ===")
-        val recentEvents = eventHistory.take(20)
-        if (recentEvents.isEmpty()) {
-            sb.appendLine("No events recorded")
-        } else {
-            recentEvents.forEach { event ->
-                sb.appendLine("${dateFormat.format(java.util.Date(event.timestamp))} [${event.type.displayName}] ${event.title}")
-                sb.appendLine("  ${event.description}")
-                if (event.isAnomaly) {
-                    sb.appendLine("  Threat Level: ${event.threatLevel}")
-                }
-            }
-        }
-        sb.appendLine()
-
-        sb.appendLine("=== END DEBUG EXPORT ===")
-
-        return sb.toString()
-    }
 
     /**
      * Convert RF anomaly to Detection for storage
