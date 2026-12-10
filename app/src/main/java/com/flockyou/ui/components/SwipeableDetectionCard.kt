@@ -134,10 +134,10 @@ fun SwipeableDetectionCard(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                // Colored left border based on threat level
+                // Severity stripe
                 Box(
                     modifier = Modifier
-                        .width(4.dp)
+                        .width(FlockTheme.sizes.severityStripe)
                         .fillMaxHeight()
                         .background(threatColor)
                 )
@@ -156,14 +156,15 @@ fun SwipeableDetectionCard(
                         Box(
                             modifier = Modifier
                                 .size(if (advancedMode) 48.dp else 40.dp)
-                                .clip(RoundedCornerShape(if (advancedMode) 12.dp else 10.dp))
-                                .background(threatColor.copy(alpha = 0.2f)),
+                                .clip(FlockTheme.shapes.md)
+                                .background(detection.threatLevel.toContainerColor()),
                             contentAlignment = Alignment.Center
                         ) {
+                            // Decorative: the title and severity badge beside it are read instead.
                             Icon(
                                 imageVector = detection.deviceType.toIcon(),
-                                contentDescription = "${detection.deviceType.displayName}, Threat level: ${detection.threatLevel.name}",
-                                tint = threatColor,
+                                contentDescription = null,
+                                tint = detection.threatLevel.toOnContainerColor(),
                                 modifier = Modifier.size(if (advancedMode) 28.dp else 24.dp)
                             )
                         }
@@ -182,11 +183,15 @@ fun SwipeableDetectionCard(
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    // Up to two lines: on a 360dp phone one line leaves room for only
+                                    // a few characters next to the badge. The name wraps or ellipsizes
+                                    // before the severity badge is pushed off the row.
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                ThreatBadge(threatLevel = detection.threatLevel)
+                                Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
+                                ThreatBadge(threatLevel = detection.threatLevel, compact = true)
                             }
 
                             Spacer(modifier = Modifier.height(4.dp))
@@ -207,9 +212,9 @@ fun SwipeableDetectionCard(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = detection.protocol.toIcon(),
-                                        contentDescription = "${detection.protocol.displayName} network",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(14.dp)
+                                        contentDescription = detection.protocol.displayName,
+                                        tint = detection.protocol.toColor(),
+                                        modifier = Modifier.size(FlockTheme.sizes.iconXs)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
@@ -230,7 +235,7 @@ fun SwipeableDetectionCard(
                                 text = relativeTime,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium,
-                                color = if (relativeTime == "Just now") threatColor else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (relativeTime == "Just now") detection.threatLevel.toTextColor() else MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
                             Spacer(modifier = Modifier.height(4.dp))

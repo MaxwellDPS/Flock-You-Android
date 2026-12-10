@@ -790,7 +790,7 @@ private fun TestAnalysisCard(
                                 )
                                 IconButton(
                                     onClick = onClearResult,
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(com.flockyou.ui.theme.FlockTheme.sizes.touchTarget)
                                 ) {
                                     Icon(
                                         Icons.Default.Close,

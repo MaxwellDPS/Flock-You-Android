@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flockyou.data.model.DeviceType
@@ -24,17 +25,11 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.ui.theme.*
 
 /**
- * Get gradient colors for threat level.
- * Returns a pair of (primary color, secondary color) for the gradient.
+ * Gradient colours for a threat level: (top, middle). Both come from the level's accent token; the header
+ * fades them into the surface.
  */
 @Composable
-private fun ThreatLevel.toGradientColors(): Pair<Color, Color> = when (this) {
-    ThreatLevel.CRITICAL -> Pair(AppColors.ThreatCritical, Color(0xFFB71C1C))
-    ThreatLevel.HIGH -> Pair(AppColors.ThreatHigh, Color(0xFFBF360C))
-    ThreatLevel.MEDIUM -> Pair(AppColors.ThreatMedium, Color(0xFFFF6F00))
-    ThreatLevel.LOW -> Pair(AppColors.ThreatLow, Color(0xFF558B2F))
-    ThreatLevel.INFO -> Pair(AppColors.ThreatInfo, Color(0xFF1565C0))
-}
+private fun ThreatLevel.toGradientColors(): Pair<Color, Color> = toColor().let { Pair(it, it) }
 
 /**
  * Get threat context text based on threat level and device type.
@@ -128,6 +123,8 @@ fun ThreatHeader(
     modifier: Modifier = Modifier
 ) {
     val (primaryColor, secondaryColor) = threatLevel.toGradientColors()
+    val textColor = threatLevel.toTextColor()
+    val pulseMillis = FlockTheme.motion.pulse
     val isCritical = threatLevel == ThreatLevel.CRITICAL
     val shouldPulse = isActive && isCritical
 
@@ -137,7 +134,7 @@ fun ThreatHeader(
         initialValue = 0.7f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = FastOutSlowInEasing),
+            animation = tween(pulseMillis, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulseAlpha"
@@ -146,7 +143,7 @@ fun ThreatHeader(
         initialValue = 1f,
         targetValue = 1.05f,
         animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = FastOutSlowInEasing),
+            animation = tween(pulseMillis, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulseScale"
@@ -212,7 +209,7 @@ fun ThreatHeader(
             // Threat score display
             ThreatScoreDisplay(
                 threatScore = threatScore,
-                primaryColor = primaryColor,
+                primaryColor = textColor,
                 shouldPulse = shouldPulse,
                 pulseAlpha = pulseAlpha
             )
@@ -224,7 +221,8 @@ fun ThreatHeader(
                 text = contextText,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
-                color = primaryColor.copy(alpha = 0.9f),
+                color = textColor,
+                textAlign = TextAlign.Center,
                 modifier = Modifier.semantics { heading() }
             )
 
@@ -233,7 +231,7 @@ fun ThreatHeader(
                 Spacer(modifier = Modifier.height(8.dp))
                 ActiveThreatIndicator(
                     pulseAlpha = pulseAlpha,
-                    primaryColor = primaryColor
+                    primaryColor = textColor
                 )
             }
         }
@@ -278,7 +276,7 @@ private fun ThreatBadgeLarge(
                 ) {
                     Icon(
                         imageVector = icon,
-                        contentDescription = "${deviceType.displayName} icon",
+                        contentDescription = null,
                         tint = primaryColor,
                         modifier = Modifier.size(32.dp)
                     )
@@ -289,20 +287,8 @@ private fun ThreatBadgeLarge(
 
     Spacer(modifier = Modifier.height(8.dp))
 
-    // Threat level text badge
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = primaryColor.copy(alpha = 0.25f),
-        shadowElevation = 2.dp
-    ) {
-        Text(
-            text = threatLevel.displayName.uppercase(),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.ExtraBold,
-            color = primaryColor,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-        )
-    }
+    // Severity badge: same glyph + label + container as everywhere else
+    ThreatBadge(threatLevel = threatLevel)
 }
 
 /**
@@ -331,8 +317,8 @@ private fun ThreatScoreDisplay(
             text = "/100",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Medium,
-            color = primaryColor.copy(alpha = 0.6f * scoreAlpha),
-            modifier = Modifier.padding(bottom = 8.dp)
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = FlockTheme.spacing.sm)
         )
     }
 
@@ -367,7 +353,8 @@ private fun ActiveThreatIndicator(
             text = "ACTIVE THREAT",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
-            color = primaryColor.copy(alpha = pulseAlpha),
+            // Only the dot pulses; the label stays at full contrast.
+            color = primaryColor,
             letterSpacing = 1.sp
         )
     }

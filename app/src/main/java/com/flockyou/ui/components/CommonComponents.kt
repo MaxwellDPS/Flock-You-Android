@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.flockyou.ui.theme.FlockTheme
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -28,64 +29,23 @@ fun EmptyState(
 ) {
     val dateFormat = remember { SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()) }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(
-            imageVector = if (isScanning) Icons.Outlined.RadarOutlined else Icons.Outlined.SearchOff,
-            contentDescription = if (isScanning) "Scanning for surveillance devices" else "No detections found",
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = if (isScanning) "Scanning for devices..." else "No detections yet",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = if (isScanning)
-                "Surveillance devices will appear here when detected"
-            else
-                "Start scanning to detect surveillance devices",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-        )
-
-        // Show last scan time if available
-        lastScanTime?.let { timestamp ->
-            if (timestamp > 0 && !isScanning) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Last scan: ${dateFormat.format(Date(timestamp))}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                )
-            }
-        }
-
-        // Show start scanning button if not scanning and callback provided
-        if (!isScanning && onStartScanning != null) {
-            Spacer(modifier = Modifier.height(16.dp))
-            Button(
-                onClick = onStartScanning,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Start Scanning")
-            }
-        }
-    }
+    EmptyStateView(
+        icon = if (isScanning) Icons.Outlined.RadarOutlined else Icons.Outlined.SearchOff,
+        title = if (isScanning) "Scanning for devices..." else "No detections yet",
+        message = if (isScanning) {
+            "Surveillance devices will appear here when detected"
+        } else {
+            "Start scanning to detect surveillance devices"
+        },
+        modifier = modifier,
+        footnote = lastScanTime
+            ?.takeIf { it > 0 && !isScanning }
+            ?.let { "Last scan: ${dateFormat.format(Date(it))}" },
+        actionLabel = "Start Scanning",
+        actionIcon = Icons.Default.PlayArrow,
+        primaryAction = true,
+        onAction = if (!isScanning) onStartScanning else null
+    )
 }
 
 // Add RadarOutlined icon since it doesn't exist in material icons
@@ -101,57 +61,57 @@ fun FilteredEmptyState(
     onClearFilters: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(
-            imageVector = Icons.Default.FilterAlt,
-            contentDescription = "No matches",
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = "No detections match your filters",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = "Try adjusting your filters or search query",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        OutlinedButton(onClick = onClearFilters) {
-            Icon(
-                imageVector = Icons.Default.FilterAltOff,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Clear Filters")
-        }
-    }
+    EmptyStateView(
+        icon = Icons.Default.FilterAlt,
+        title = "No detections match your filters",
+        message = "Try adjusting your filters or search query",
+        modifier = modifier,
+        actionLabel = "Clear Filters",
+        actionIcon = Icons.Default.FilterAltOff,
+        onAction = onClearFilters
+    )
 }
 
 /**
- * Shared section header component for settings screens
+ * The one section header for settings and list screens: uppercase label in the primary colour, exposed as a
+ * heading to accessibility services.
+ *
+ * @param icon optional leading glyph
+ * @param action optional trailing content (e.g. a "Reset" text button or a count)
  */
 @Composable
 fun SectionHeader(
     title: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    action: (@Composable () -> Unit)? = null
 ) {
-    Text(
-        text = title.uppercase(),
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.Bold,
-        modifier = modifier
-            .padding(vertical = 8.dp)
-            .semantics { heading() }
-    )
+    // Fills the width only when there is a trailing action to push to the end; a bare header keeps its
+    // intrinsic width so it can sit inside a caller's Row.
+    val fill = action != null
+    Row(
+        modifier = (if (fill) modifier.fillMaxWidth() else modifier)
+            .padding(vertical = FlockTheme.spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(FlockTheme.sizes.iconSm)
+            )
+        }
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .weight(1f, fill = fill)
+                .semantics { heading() }
+        )
+        action?.invoke()
+    }
 }

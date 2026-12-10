@@ -64,7 +64,7 @@ fun FlipperScanSchedulerCardWithTips(
                 if (showTips) {
                     IconButton(
                         onClick = { showWhatDoesThisDetect = !showWhatDoesThisDetect },
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(com.flockyou.ui.theme.FlockTheme.sizes.touchTarget)
                     ) {
                         Icon(
                             imageVector = if (showWhatDoesThisDetect) Icons.Default.ExpandLess else Icons.Default.Info,
@@ -720,7 +720,7 @@ fun FlipperDisconnectedCardEnhanced(
                     }
                     IconButton(
                         onClick = { showTip = false },
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(com.flockyou.ui.theme.FlockTheme.sizes.touchTarget)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,

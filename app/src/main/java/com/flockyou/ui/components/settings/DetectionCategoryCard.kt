@@ -178,7 +178,7 @@ fun DetectionCategoryCard(
                 // Expand/Collapse Chevron
                 IconButton(
                     onClick = onExpandClick,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(com.flockyou.ui.theme.FlockTheme.sizes.touchTarget)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ExpandMore,

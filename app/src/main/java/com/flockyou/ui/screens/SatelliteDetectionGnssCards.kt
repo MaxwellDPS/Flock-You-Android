@@ -391,13 +391,7 @@ internal fun GnssAnomalyCard(
     anomaly: GnssAnomaly,
     dateFormat: SimpleDateFormat
 ) {
-    val severityColor = when (anomaly.severity) {
-        com.flockyou.data.model.ThreatLevel.CRITICAL -> Color(0xFFD32F2F)
-        com.flockyou.data.model.ThreatLevel.HIGH -> Color(0xFFF44336)
-        com.flockyou.data.model.ThreatLevel.MEDIUM -> Color(0xFFFF9800)
-        com.flockyou.data.model.ThreatLevel.LOW -> Color(0xFFFFC107)
-        com.flockyou.data.model.ThreatLevel.INFO -> Color(0xFF2196F3)
-    }
+    val severityColor = com.flockyou.ui.theme.FlockTheme.colors.threat(anomaly.severity).accent
 
     var expanded by remember { mutableStateOf(false) }
 
