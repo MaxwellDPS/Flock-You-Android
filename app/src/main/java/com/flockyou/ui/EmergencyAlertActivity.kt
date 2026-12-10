@@ -100,37 +100,77 @@ class EmergencyAlertActivity : ComponentActivity() {
     private var vibrator: Vibrator? = null
     private var backgroundAnimator: ValueAnimator? = null
 
+    // Alarm stream volume before the alert forced it to maximum; restored when the sound stops
+    private var previousAlarmVolume: Int? = null
+
+    private data class AlertContent(
+        val title: String,
+        val message: String,
+        val deviceType: String,
+        val threatLevel: ThreatLevel,
+        val timestamp: Long
+    )
+
+    // Compose state so a new alert delivered to this singleTop activity replaces what is shown
+    private val alertContent = androidx.compose.runtime.mutableStateOf<AlertContent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // Configure window to show above lock screen
         configureWindow()
 
-        // Start alert sound and vibration
+        // Back must not dismiss the alert (CMAS/WEA behaviour). With predictive back enabled in
+        // the manifest, onBackPressed() is no longer called on API 33+, so use the dispatcher.
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                // Intentionally ignored - user must tap a button
+            }
+        })
+
+        showAlert(intent)
+
+        setContent {
+            alertContent.value?.let { content ->
+                EmergencyAlertScreen(
+                    title = content.title,
+                    message = content.message,
+                    deviceType = content.deviceType,
+                    threatLevel = content.threatLevel,
+                    timestamp = content.timestamp,
+                    onDismiss = { dismissAlert() },
+                    onViewDetails = { viewDetails() }
+                )
+            }
+        }
+    }
+
+    /**
+     * A second alert while one is on screen arrives here (singleTop + CLEAR_TOP) instead of
+     * creating a new activity. Show it rather than dropping it.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        showAlert(intent)
+    }
+
+    private fun showAlert(intent: Intent) {
         val playSound = intent.getBooleanExtra(EXTRA_PLAY_SOUND, true)
         val vibrate = intent.getBooleanExtra(EXTRA_VIBRATE, true)
 
-        if (playSound) startAlertSound()
-        if (vibrate) startVibration()
+        // Start alert sound and vibration (only once if an alert is already active)
+        if (playSound && mediaPlayer == null) startAlertSound()
+        if (vibrate && vibrator == null) startVibration()
 
-        val title = intent.getStringExtra(EXTRA_TITLE) ?: "SURVEILLANCE ALERT"
-        val message = intent.getStringExtra(EXTRA_MESSAGE) ?: "A surveillance device has been detected."
-        val deviceType = intent.getStringExtra(EXTRA_DEVICE_TYPE) ?: "Unknown Device"
         val threatLevelStr = intent.getStringExtra(EXTRA_THREAT_LEVEL) ?: ThreatLevel.CRITICAL.name
-        val threatLevel = try { ThreatLevel.valueOf(threatLevelStr) } catch (e: Exception) { ThreatLevel.CRITICAL }
-        val timestamp = intent.getLongExtra(EXTRA_TIMESTAMP, System.currentTimeMillis())
-
-        setContent {
-            EmergencyAlertScreen(
-                title = title,
-                message = message,
-                deviceType = deviceType,
-                threatLevel = threatLevel,
-                timestamp = timestamp,
-                onDismiss = { dismissAlert() },
-                onViewDetails = { viewDetails() }
-            )
-        }
+        alertContent.value = AlertContent(
+            title = intent.getStringExtra(EXTRA_TITLE) ?: "SURVEILLANCE ALERT",
+            message = intent.getStringExtra(EXTRA_MESSAGE) ?: "A surveillance device has been detected.",
+            deviceType = intent.getStringExtra(EXTRA_DEVICE_TYPE) ?: "Unknown Device",
+            threatLevel = try { ThreatLevel.valueOf(threatLevelStr) } catch (e: Exception) { ThreatLevel.CRITICAL },
+            timestamp = intent.getLongExtra(EXTRA_TIMESTAMP, System.currentTimeMillis())
+        )
     }
 
     private fun configureWindow() {
@@ -174,6 +214,9 @@ class EmergencyAlertActivity : ComponentActivity() {
                 // Set volume to max for emergency
                 val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
                 val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                if (previousAlarmVolume == null) {
+                    previousAlarmVolume = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+                }
                 audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVolume, 0)
 
                 prepare()
@@ -205,15 +248,31 @@ class EmergencyAlertActivity : ComponentActivity() {
     }
 
     private fun stopAlertSound() {
-        mediaPlayer?.apply {
-            if (isPlaying) stop()
-            release()
+        try {
+            mediaPlayer?.apply {
+                if (isPlaying) stop()
+                release()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
         mediaPlayer = null
+
+        // Put the user's alarm volume back
+        previousAlarmVolume?.let { volume ->
+            try {
+                val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, volume, 0)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+        previousAlarmVolume = null
     }
 
     private fun stopVibration() {
         vibrator?.cancel()
+        vibrator = null
     }
 
     private fun dismissAlert() {

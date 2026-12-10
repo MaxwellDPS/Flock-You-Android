@@ -27,6 +27,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -40,8 +41,10 @@
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Satellite modem access for NTN/Starlink detection (Android 12+) -->
-    <uses-permission android:name="android.permission.ACCESS_SATELLITE"
+    <!-- Satellite modem access for NTN/Starlink detection (SatelliteManager, Android 14+).
+         "android.permission.ACCESS_SATELLITE" does not exist in AOSP; the real permission is
+         SATELLITE_COMMUNICATION (role|signature|privileged), so only OEM/platform builds get it. -->
+    <uses-permission android:name="android.permission.SATELLITE_COMMUNICATION"
         tools:ignore="ProtectedPermissions" />
 
     <!-- Internet for maps -->
@@ -105,15 +108,28 @@
     <uses-permission android:name="android.permission.NETWORK_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- INTERACT ACROSS USERS: For multi-user support on tablets/work profiles
+    <!-- READ PRECISE PHONE STATE: precise call/data connection state, PhysicalChannelConfig
+         and (hidden) registration-failure / barring callbacks for cellular anomaly detection.
          Protection level: signature|privileged -->
-    <uses-permission android:name="android.permission.INTERACT_ACROSS_USERS"
+    <uses-permission android:name="android.permission.READ_PRECISE_PHONE_STATE"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- MANAGE USERS: For device owner scenarios
+    <!-- MODIFY PHONE STATE: needed by privileged TelephonyManager controls used by the OEM
+         cellular hardening settings (e.g. allowed network types / 2G disable, null-cipher
+         and identifier-disclosure transparency toggles).
          Protection level: signature|privileged -->
-    <uses-permission android:name="android.permission.MANAGE_USERS"
+    <uses-permission android:name="android.permission.MODIFY_PHONE_STATE"
         tools:ignore="ProtectedPermissions" />
+
+    <!-- READ CELL BROADCASTS: read cell-broadcast (WEA/CMAS/ETWS) history to
+         correlate fake-alert injection with cell anomalies.
+         Protection level: signature|privileged -->
+    <uses-permission android:name="android.permission.READ_CELL_BROADCASTS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- INTERACT_ACROSS_USERS, MANAGE_USERS and PACKAGE_USAGE_STATS were requested here but
+         never used by any code path; removed so the privapp allowlist is not wider than
+         what the app exercises. -->
 
     <!-- PERSISTENT ACTIVITY: Keep process alive (OEM only)
          Prevents system from killing the service.
@@ -124,11 +140,6 @@
     <!-- START ACTIVITIES FROM BACKGROUND: Launch activities from background
          Protection level: signature|privileged|development -->
     <uses-permission android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"
-        tools:ignore="ProtectedPermissions" />
-
-    <!-- PACKAGE USAGE STATS: Access to usage stats for battery attribution
-         Protection level: signature|privileged|development|appop -->
-    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
     
     <!-- Feature declarations -->
@@ -150,7 +161,7 @@
         android:fullBackupOnly="false"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="${appLabel}"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.FlockYou"
@@ -188,7 +199,7 @@
             android:name=".service.ScanningService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="location|connectedDevice|specialUse"
+            android:foregroundServiceType="location|connectedDevice|microphone|specialUse"
             android:stopWithTask="false"
             android:process=":scanning">
             <property
@@ -197,17 +208,19 @@
         </service>
         
         <!-- Boot receiver for auto-starting service -->
+        <!-- Not directBootAware on purpose: the app keeps all state (SharedPreferences, DataStore,
+             SQLCipher DB) in credential-encrypted storage. A directBootAware receiver makes the
+             system start the process at LOCKED_BOOT_COMPLETED, before first unlock, where
+             FlockYouApplication.onCreate() -> getSharedPreferences() throws IllegalStateException
+             and the process crashes on every boot. Also, receiving both LOCKED_BOOT_COMPLETED and
+             BOOT_COMPLETED made BootWatcher record every reboot twice (false rapid-reboot wipes). -->
         <!-- Note: exported=true is required to receive BOOT_COMPLETED, but we verify the action -->
         <receiver
             android:name=".service.BootReceiver"
             android:enabled="true"
-            android:exported="true"
-            android:directBootAware="true">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
-                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
         
@@ -215,7 +228,8 @@
         <receiver
             android:name=".service.ServiceRestartReceiver"
             android:enabled="true"
-            android:exported="false">
+            android:exported="false"
+            android:process=":scanning">
             <intent-filter>
                 <action android:name="com.flockyou.RESTART_SERVICE" />
                 <action android:name="com.flockyou.SERVICE_HEARTBEAT" />
@@ -227,6 +241,7 @@
             android:name=".service.ServiceRestartJobService"
             android:enabled="true"
             android:exported="false"
+            android:process=":scanning"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         
         <!-- File Provider for sharing exported files -->
@@ -294,7 +309,7 @@
         <!-- Flipper Alert Quick Action Receiver -->
         <receiver
             android:name=".scanner.flipper.FlipperAlertBroadcastReceiver"
-            android:enabled="true"
+            android:enabled="${featureFlipperEnabled}"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.flockyou.ACTION_DISMISS_FLIPPER_DETECTION" />
@@ -305,14 +320,20 @@
         <!-- ================================================================== -->
         <!-- NUKE/EMERGENCY WIPE SYSTEM RECEIVERS                              -->
         <!-- ================================================================== -->
+        <!-- android:enabled comes from manifest placeholders set in app/build.gradle.kts:
+             "true" for sideload/system, and the OEM_FEATURE_* gradle properties for the oem
+             flavor, so a build with the feature off does not ship live components for it.
+             Same scheme for the Flipper receiver above and the Car App service below. -->
 
         <!-- USB Watchdog Receiver - Detects USB/ADB connections -->
         <receiver
             android:name=".service.nuke.UsbWatchdogReceiver"
-            android:enabled="true"
+            android:enabled="${featureNukeEnabled}"
             android:exported="false">
             <intent-filter>
-                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+                <!-- USB_DEVICE_ATTACHED (host mode: a peripheral plugged into this phone) is
+                     deliberately not a trigger. Device-side USB state is relayed at runtime
+                     by NukeTriggerMonitor. -->
                 <action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" />
                 <action android:name="android.intent.action.POWER_CONNECTED" />
             </intent-filter>
@@ -321,7 +342,7 @@
         <!-- SIM State Receiver - Detects SIM removal -->
         <receiver
             android:name=".service.nuke.SimStateReceiver"
-            android:enabled="true"
+            android:enabled="${featureNukeEnabled}"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.SIM_STATE_CHANGED" />
@@ -331,7 +352,7 @@
         <!-- Network Isolation Receiver - Detects airplane mode/network loss -->
         <receiver
             android:name=".service.nuke.NetworkIsolationReceiver"
-            android:enabled="true"
+            android:enabled="${featureNukeEnabled}"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.net.conn.CONNECTIVITY_CHANGE" />
@@ -342,14 +363,12 @@
         <!-- Boot Watcher - Detects rapid reboots -->
         <receiver
             android:name=".service.nuke.BootWatcher"
-            android:enabled="true"
-            android:exported="true"
-            android:directBootAware="true">
+            android:enabled="${featureNukeEnabled}"
+            android:exported="true">
+            <!-- Only the protected BOOT_COMPLETED: the unprotected QUICKBOOT actions let any
+                 app fake reboots and trip the rapid-reboot wipe -->
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
-                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
 
@@ -360,6 +379,7 @@
         <!-- Android Auto Car App Service -->
         <service
             android:name=".auto.FlockYouCarAppService"
+            android:enabled="${featureAndroidAutoEnabled}"
             android:exported="true">
             <intent-filter>
                 <action android:name="androidx.car.app.CarAppService" />

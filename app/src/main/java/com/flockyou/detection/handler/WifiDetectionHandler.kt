@@ -106,6 +106,7 @@ class WifiDetectionHandler @Inject constructor(
 
     companion object {
         private const val TAG = "WifiDetectionHandler"
+        private const val MAX_HANDLED_ANOMALY_IDS = 2_000
 
         // ==================== CENTRALIZED CONSTANTS (see DetectionConstants) ====================
         // Thresholds and timing constants are defined in DetectionConstants.Common.
@@ -247,6 +248,26 @@ class WifiDetectionHandler @Inject constructor(
         Log.d(TAG, "Configuration updated: rssiThreshold=${config.rssiThreshold}")
     }
 
+    /** Thresholds derived from the user's WiFi sliders; defaults equal the built-in constants. */
+    @Volatile
+    private var effectiveThresholds: com.flockyou.detection.config.ThresholdMapping.WifiEffective =
+        com.flockyou.detection.config.ThresholdMapping.wifi(com.flockyou.data.WifiThresholds())
+    @Volatile
+    private var userThresholds: com.flockyou.data.WifiThresholds = com.flockyou.data.WifiThresholds()
+
+    /**
+     * Apply the user's WiFi threshold sliders. See
+     * [com.flockyou.detection.config.ThresholdMapping]; default sliders leave behaviour unchanged.
+     */
+    fun applyThresholds(thresholds: com.flockyou.data.WifiThresholds) {
+        userThresholds = thresholds
+        rogueWifiMonitor?.applyThresholds(thresholds)
+        val effective = com.flockyou.detection.config.ThresholdMapping.wifi(thresholds)
+        if (effective == effectiveThresholds && config.rssiThreshold == effective.rssiThreshold) return
+        effectiveThresholds = effective
+        updateConfig(config.copy(rssiThreshold = effective.rssiThreshold))
+    }
+
     // ==================== Lifecycle ====================
 
     fun startMonitoring() {
@@ -260,6 +281,7 @@ class WifiDetectionHandler @Inject constructor(
         }
 
         rogueWifiMonitor = RogueWifiMonitor(context).apply {
+            applyThresholds(userThresholds)
             startMonitoring()
         }
 
@@ -267,6 +289,9 @@ class WifiDetectionHandler @Inject constructor(
         scope.launch {
             rogueWifiMonitor?.anomalies?.collect { anomalies ->
                 anomalies.forEach { anomaly ->
+                    // The StateFlow re-emits the whole list on every change: one anomaly must
+                    // produce one detection, not one per emission.
+                    if (!markAnomalyHandled(anomaly.id)) return@forEach
                     val detection = rogueWifiMonitor?.anomalyToDetection(anomaly)
                     if (detection != null) {
                         _detections.emit(detection)
@@ -553,13 +578,26 @@ class WifiDetectionHandler @Inject constructor(
 
         // Convert anomalies to detections (if not already in the list)
         for (anomaly in anomalies) {
+            // Each anomaly is reported once; the list keeps every past anomaly, so without
+            // this every scan re-reported all of them as new detections.
+            if (!markAnomalyHandled(anomaly.id)) continue
             val detection = monitor.anomalyToDetection(anomaly)
-            // Avoid duplicates by checking BSSID
-            if (!detections.any { it.macAddress == detection.macAddress }) {
+            // Avoid duplicates by checking BSSID (anomalies without a BSSID, such as a deauth
+            // attack, are distinct events and are never merged with each other here)
+            if (detection.macAddress == null || !detections.any { it.macAddress == detection.macAddress }) {
                 detections.add(detection)
                 _detections.emit(detection)
             }
         }
+    }
+
+    /** Ids of rogue-monitor anomalies already turned into a detection. */
+    private val handledAnomalyIds = ConcurrentHashMap.newKeySet<String>()
+
+    /** @return true the first time [anomalyId] is seen. */
+    private fun markAnomalyHandled(anomalyId: String): Boolean {
+        if (handledAnomalyIds.size > MAX_HANDLED_ANOMALY_IDS) handledAnomalyIds.clear()
+        return handledAnomalyIds.add(anomalyId)
     }
 
     // ==================== Helper Methods ====================
@@ -580,7 +618,7 @@ class WifiDetectionHandler @Inject constructor(
         // Adjust for signal strength
         when {
             context.rssi > IMMEDIATE_PROXIMITY_RSSI -> confidence += 0.05f
-            context.rssi > STRONG_SIGNAL_RSSI -> confidence += 0.02f
+            context.rssi > effectiveThresholds.strongSignalRssi -> confidence += 0.02f
             context.rssi < -80 -> confidence -= 0.05f
         }
 
@@ -652,7 +690,8 @@ class WifiDetectionHandler @Inject constructor(
      */
     private fun frequencyToChannel(frequencyMhz: Int): Int {
         return when {
-            frequencyMhz in 2412..2484 -> (frequencyMhz - 2407) / 5
+            frequencyMhz == 2484 -> 14 // Channel 14 is off the 5 MHz grid
+            frequencyMhz in 2412..2472 -> (frequencyMhz - 2407) / 5
             frequencyMhz in 5170..5825 -> (frequencyMhz - 5000) / 5
             frequencyMhz in 5955..7115 -> (frequencyMhz - 5950) / 5 // 6 GHz band
             else -> 0

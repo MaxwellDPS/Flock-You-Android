@@ -20,6 +20,9 @@
 
     The generated file will be in: app/build/generated/oem/
     Copy it here to replace this template, or manually update the package attribute below.
+
+    This file is also the TEMPLATE the gradle generator reads: generatePrivappPermissions
+    copies it and substitutes the package name, so the permission list lives only here.
 -->
 <permissions>
     <!-- PACKAGE_NAME_PLACEHOLDER: Update this to match your OEM_PACKAGE_NAME if customized -->
@@ -42,11 +45,24 @@
         <permission name="android.permission.PERSISTENT_ACTIVITY"/>
         <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"/>
 
-        <!-- Multi-user support for shared devices -->
-        <permission name="android.permission.INTERACT_ACROSS_USERS"/>
-        <permission name="android.permission.MANAGE_USERS"/>
+        <!-- Precise telephony state (precise data/call state, physical channel config,
+             registration failures) for cellular anomaly detection -->
+        <permission name="android.permission.READ_PRECISE_PHONE_STATE"/>
 
-        <!-- Usage stats for battery optimization -->
-        <permission name="android.permission.PACKAGE_USAGE_STATS"/>
+        <!-- Privileged telephony controls used by the OEM cellular hardening settings -->
+        <permission name="android.permission.MODIFY_PHONE_STATE"/>
+
+        <!-- Observe cell-broadcast (WEA/CMAS/ETWS) deliveries -->
+        <permission name="android.permission.READ_CELL_BROADCASTS"/>
+
+        <!-- INTERACT_ACROSS_USERS, MANAGE_USERS and PACKAGE_USAGE_STATS used to be listed
+             here. The manifest no longer requests them (no code used them). -->
+
+        <!-- Satellite (NTN) state: requested in AndroidManifest.xml for SatelliteManager.
+             Must be allowlisted or a presigned priv-app install fails the boot-time
+             "Signature|privileged permissions not in privapp-permissions allowlist" check
+             on user builds. Keep this list in sync with every privileged permission the
+             manifest requests. -->
+        <permission name="android.permission.SATELLITE_COMMUNICATION"/>
     </privapp-permissions>
 </permissions>

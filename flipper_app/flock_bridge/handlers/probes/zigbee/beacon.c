@@ -64,6 +64,9 @@ void handle_zigbee_beacon_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t 
     // 915 MHz band is used in US
     uint32_t freq = 868300000; // EU frequency
 
+    // The scheduler's Sub-GHz scanner shares this CC1101 - park it for the TX
+    bool scanner_parked = flock_probe_subghz_radio_acquire(app);
+
     furi_hal_subghz_reset();
     furi_hal_subghz_idle();
     furi_hal_subghz_set_frequency_and_path(freq);
@@ -79,6 +82,8 @@ void handle_zigbee_beacon_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t 
     }
 
     furi_hal_subghz_sleep();
+
+    flock_probe_subghz_radio_release(app, scanner_parked);
 
     FURI_LOG_I(TAG, "Zigbee Beacon TX: Sub-GHz fallback complete at %lu Hz", freq);
     notification_message(app->notifications, &sequence_blink_yellow_100);

@@ -62,17 +62,37 @@ class NasMessageParserTest {
     }
 
     @Test
-    fun `parse 5G NR Identity Request with IMSI type returns IdentityRequest`() {
+    fun `parse 5G NR Identity Request with IMEI type returns IdentityRequest`() {
         val payload = byteArrayOf(
-            0x5C, // NR Identity Request
-            0x01  // IMSI
+            0x5B, // 5GMM Identity request (TS 24.501)
+            0x03  // 5GS identity type 3 = IMEI
         )
         val frame = makeDlFrame(SdmFrameParser.TYPE_NR_NAS, payload)
 
         val event = parser.parse(frame)
         assertNotNull(event)
         assertTrue(event is NasSignalingEvent.IdentityRequest)
-        assertEquals(AuthType.NR_5G, (event as NasSignalingEvent.IdentityRequest).authType)
+        val idReq = event as NasSignalingEvent.IdentityRequest
+        assertEquals(AuthType.NR_5G, idReq.authType)
+        assertEquals(IdentityType.IMEI, idReq.identityType)
+    }
+
+    @Test
+    fun `parse 5G NR Identity Request with SUCI type returns null (routine)`() {
+        // 5GS identity type 1 is SUCI, not IMSI - a routine concealed-identity request
+        val payload = byteArrayOf(0x5B, 0x01)
+        val frame = makeDlFrame(SdmFrameParser.TYPE_NR_NAS, payload)
+
+        assertNull(parser.parse(frame))
+    }
+
+    @Test
+    fun `parse 5G NR Identity Response is not treated as a request`() {
+        // 0x5C is the 5GMM Identity response
+        val payload = byteArrayOf(0x5C, 0x01)
+        val frame = makeDlFrame(SdmFrameParser.TYPE_NR_NAS, payload)
+
+        assertNull(parser.parse(frame))
     }
 
     // ==================== Security Mode Command Tests ====================
@@ -125,6 +145,98 @@ class NasMessageParserTest {
         val smc = event as NasSignalingEvent.SecurityModeCommand
         assertEquals(CipherAlgorithm.A5_0, smc.cipherAlgorithm)
         assertTrue(smc.cipherAlgorithm.isNullCipher)
+    }
+
+    @Test
+    fun `parse GSM RR Ciphering Mode with no ciphering returns null cipher`() {
+        val payload = byteArrayOf(
+            0x35, // RR Ciphering Mode Command (TS 44.018)
+            0x00  // SC bit = 0: no ciphering
+        )
+        val frame = makeDlFrame(SdmFrameParser.TYPE_GSM_RR, payload)
+
+        val event = parser.parse(frame)
+        assertTrue(event is NasSignalingEvent.SecurityModeCommand)
+        assertEquals(CipherAlgorithm.A5_0, (event as NasSignalingEvent.SecurityModeCommand).cipherAlgorithm)
+    }
+
+    @Test
+    fun `parse GSM RR Ciphering Mode with A5_1 is not a null cipher`() {
+        val payload = byteArrayOf(
+            0x35,
+            0x01  // SC = 1 (start ciphering), algorithm identifier 000 = A5/1
+        )
+        val frame = makeDlFrame(SdmFrameParser.TYPE_GSM_RR, payload)
+
+        val smc = parser.parse(frame) as NasSignalingEvent.SecurityModeCommand
+        assertEquals(CipherAlgorithm.A5_1, smc.cipherAlgorithm)
+        assertFalse(smc.cipherAlgorithm.isNullCipher)
+    }
+
+    @Test
+    fun `parse GSM RR Ciphering Mode with A5_3 decodes algorithm identifier`() {
+        val payload = byteArrayOf(
+            0x35,
+            0x05  // SC = 1, algorithm identifier 010 = A5/3
+        )
+        val frame = makeDlFrame(SdmFrameParser.TYPE_GSM_RR, payload)
+
+        val smc = parser.parse(frame) as NasSignalingEvent.SecurityModeCommand
+        assertEquals(CipherAlgorithm.A5_3, smc.cipherAlgorithm)
+    }
+
+    // ==================== Silent SMS / Forced 2G Tests ====================
+
+    /** Downlink NAS transport carrying CP-DATA / RP-DATA / SMS-DELIVER with the given TP-PID. */
+    private fun smsDeliverPayload(tpPid: Byte): ByteArray {
+        val tpdu = byteArrayOf(
+            0x04,                               // SMS-DELIVER, TP-MMS
+            0x0B, 0x91.toByte(),                // TP-OA: 11 digits, international
+            0x21, 0x43, 0x65, 0x87.toByte(), 0x09, 0xF1.toByte(),
+            tpPid,                              // TP-PID
+            0x00,                               // TP-DCS
+            0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x00, // TP-SCTS
+            0x00                                // TP-UDL
+        )
+        val rpdu = byteArrayOf(
+            0x01,                               // RP-DATA (network to MS)
+            0x2A,                               // message reference
+            0x04, 0x91.toByte(), 0x21, 0x43, 0x65, // RP-Originator Address (LV)
+            0x00,                               // RP-Destination Address (empty)
+            tpdu.size.toByte()
+        ) + tpdu
+        val cp = byteArrayOf(0x09, 0x01, rpdu.size.toByte()) + rpdu
+        return byteArrayOf(0x62, cp.size.toByte()) + cp
+    }
+
+    @Test
+    fun `Type 0 SMS in Downlink NAS Transport returns SilentSms`() {
+        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_NAS_EMM, smsDeliverPayload(0x40))
+
+        assertTrue(parser.parse(frame) is NasSignalingEvent.SilentSms)
+    }
+
+    @Test
+    fun `ordinary SMS in Downlink NAS Transport returns null`() {
+        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_NAS_EMM, smsDeliverPayload(0x00))
+
+        assertNull(parser.parse(frame))
+    }
+
+    @Test
+    fun `ESM payload containing 0x01 and 0x40 bytes is not a silent SMS`() {
+        val payload = byteArrayOf(0x52, 0x01, 0x22, 0x40, 0x05, 0x06)
+        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_NAS_ESM, payload)
+
+        assertNull(parser.parse(frame))
+    }
+
+    @Test
+    fun `RRC payload byte patterns do not raise a forced 2G redirect`() {
+        val payload = byteArrayOf(0x28, 0x01, 0x30, 0x01, 0x00)
+        val frame = makeDlFrame(SdmFrameParser.TYPE_LTE_RRC, payload)
+
+        assertNull(parser.parse(frame))
     }
 
     @Test
@@ -288,6 +400,15 @@ class NasMessageParserTest {
         assertEquals(IdentityType.IMEI, IdentityType.fromByte(2))
         assertEquals(IdentityType.TMSI, IdentityType.fromByte(4))
         assertEquals(IdentityType.SUCI, IdentityType.fromByte(7))
+    }
+
+    @Test
+    fun `IdentityType fromNrByte mapping`() {
+        assertEquals(IdentityType.SUCI, IdentityType.fromNrByte(1))
+        assertEquals(IdentityType.TMSI, IdentityType.fromNrByte(2))
+        assertEquals(IdentityType.IMEI, IdentityType.fromNrByte(3))
+        assertEquals(IdentityType.TMSI, IdentityType.fromNrByte(4))
+        assertEquals(IdentityType.IMEISV, IdentityType.fromNrByte(5))
     }
 
     // ==================== Helpers ====================

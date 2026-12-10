@@ -216,9 +216,11 @@ uint8_t convert_auth_mode(wifi_auth_mode_t auth) {
         case WIFI_AUTH_WPA_PSK: return 2;
         case WIFI_AUTH_WPA2_PSK: return 3;
         case WIFI_AUTH_WPA_WPA2_PSK: return 3;
-        case WIFI_AUTH_WPA2_ENTERPRISE: return 4;
-        case WIFI_AUTH_WPA3_PSK: return 5;
-        case WIFI_AUTH_WPA2_WPA3_PSK: return 6;
+        // Values must match WifiSecurityType in flock_bridge/protocol/flock_protocol.h
+        // (0=Open 1=WEP 2=WPA 3=WPA2 4=WPA3 5=WPA2-Enterprise 6=WPA3-Enterprise)
+        case WIFI_AUTH_WPA2_ENTERPRISE: return 5;
+        case WIFI_AUTH_WPA3_PSK: return 4;
+        case WIFI_AUTH_WPA2_WPA3_PSK: return 4;  // WPA2/WPA3 transition mode
         default: return 255;
     }
 }

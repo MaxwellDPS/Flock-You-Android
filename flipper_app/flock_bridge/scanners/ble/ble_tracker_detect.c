@@ -302,7 +302,9 @@ void ble_scanner_process_advertisement(
             break;
 
         case 0x01:  // Flags
-            device.base.is_connectable = (data[0] & 0x02) != 0;
+            if (data_len >= 1) {
+                device.base.is_connectable = (data[0] & 0x02) != 0;
+            }
             break;
         }
 

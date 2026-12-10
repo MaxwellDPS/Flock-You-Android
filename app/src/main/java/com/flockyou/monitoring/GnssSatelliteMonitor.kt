@@ -348,7 +348,11 @@ class GnssSatelliteMonitor(
     private var cn0BaselineStdDev: Double = 0.0
     private var cn0BaselineCalculated: Boolean = false
     private val maxDriftHistorySize = 50
-    private val driftJumpThresholdNs = 100_000L  // 100 microseconds
+    // User-tunable thresholds (see applyThresholds). Defaults are the built-in constants.
+    @Volatile private var driftJumpThresholdNs = 100_000L  // 100 microseconds
+    @Volatile private var minSatellitesForFix: Int = MIN_SATELLITES_FOR_FIX
+    @Volatile private var jammingMinSignalDropDb: Double = JAMMING_MIN_SIGNAL_DROP_DB
+    @Volatile private var maxClockDriftNs: Long = MAX_CLOCK_DRIFT_NS
 
     // ==================== REAL-WORLD SPOOFING PATTERN TRACKING ====================
 
@@ -391,6 +395,9 @@ class GnssSatelliteMonitor(
     // Pending confirmations by anomaly type
     private val pendingConfirmations = mutableMapOf<GnssAnomalyType, ConfirmationState>()
 
+    // Detections (GnssStatus frames, ~1 Hz) needed before a CRITICAL-confidence anomaly alerts
+    private val CRITICAL_CONFIRMATION_COUNT = 3
+
     /**
      * Confirmation requirements by anomaly type.
      * Pair<requiredCount, windowMs> - e.g., 3 detections within 60 seconds
@@ -411,18 +418,21 @@ class GnssSatelliteMonitor(
 
     /**
      * Check if an anomaly should be reported based on confirmation requirements.
-     * Critical confidence always bypasses confirmation.
+     *
+     * Critical confidence needs fewer detections ([CRITICAL_CONFIRMATION_COUNT]) but no longer
+     * bypasses confirmation: spoofing and jamming are only ever reported at CRITICAL
+     * confidence, so a bypass meant one transient GnssStatus frame raised an immediate
+     * CRITICAL alert and the documented confirmation period never applied to them.
      * Returns true if the anomaly is confirmed and should be reported.
      */
     private fun shouldReportAnomaly(type: GnssAnomalyType, confidence: AnomalyConfidence): Boolean {
-        // Critical confidence bypasses confirmation - immediate alert
-        if (confidence == AnomalyConfidence.CRITICAL) {
-            pendingConfirmations.remove(type)
-            return true
-        }
-
         val now = System.currentTimeMillis()
-        val (requiredCount, windowMs) = ANOMALY_CONFIRMATION_REQUIREMENTS[type] ?: Pair(2, 30_000L)
+        val (configuredCount, windowMs) = ANOMALY_CONFIRMATION_REQUIREMENTS[type] ?: Pair(2, 30_000L)
+        val requiredCount = if (confidence == AnomalyConfidence.CRITICAL) {
+            minOf(configuredCount, CRITICAL_CONFIRMATION_COUNT)
+        } else {
+            configuredCount
+        }
         val currentState = pendingConfirmations[type]
 
         if (currentState == null || (now - currentState.firstDetectionTime) > windowMs) {
@@ -718,15 +728,28 @@ class GnssSatelliteMonitor(
         try {
             registerGnssStatusCallback()
             registerGnssMeasurementsCallback()
-            errorCallback?.onDetectorStarted(com.flockyou.service.DetectorHealthStatus.DETECTOR_GNSS)
         } catch (e: Exception) {
             Log.e(TAG, "Error starting GNSS monitoring", e)
+        }
+
+        // The register functions swallow their own failures and null the callback. Without the
+        // status callback nothing is monitored (raw measurements are optional), so do not
+        // claim to be running: report the error and allow a later retry.
+        if (gnssStatusCallback == null) {
+            try {
+                unregisterCallbacks()
+            } catch (e: Exception) {
+                Log.e(TAG, "Error cleaning up GNSS callbacks", e)
+            }
+            isMonitoring = false
             errorCallback?.onError(
                 com.flockyou.service.DetectorHealthStatus.DETECTOR_GNSS,
-                "Failed to register GNSS callbacks: ${e.message}",
+                "Failed to register GNSS status callback (location permission or provider unavailable)",
                 recoverable = true
             )
+            return
         }
+        errorCallback?.onDetectorStarted(com.flockyou.service.DetectorHealthStatus.DETECTOR_GNSS)
 
         addTimelineEvent(
             type = GnssEventType.MONITORING_STARTED,
@@ -784,6 +807,20 @@ class GnssSatelliteMonitor(
         // Maximum 300 seconds (5 minutes) which is the default.
         anomalyCooldownMs = (intervalSeconds.coerceIn(60, 300) * 1000L)
         Log.d(TAG, "Updated anomaly cooldown: ${anomalyCooldownMs}ms")
+    }
+
+    /**
+     * Apply the user's GNSS threshold sliders (C/N0 deviation, clock drift, minimum
+     * satellites). Default sliders leave behaviour unchanged; see
+     * [com.flockyou.detection.config.ThresholdMapping]. The position-jump slider has no
+     * matching check in this monitor and is not applied.
+     */
+    fun applyThresholds(thresholds: com.flockyou.data.GnssThresholds) {
+        val effective = com.flockyou.detection.config.ThresholdMapping.gnss(thresholds)
+        jammingMinSignalDropDb = effective.jammingMinSignalDropDb
+        maxClockDriftNs = effective.maxClockDriftNs
+        driftJumpThresholdNs = effective.driftJumpThresholdNs
+        minSatellitesForFix = effective.minSatellitesForFix
     }
 
     // ==================== GNSS Status Callback ====================
@@ -885,8 +922,6 @@ class GnssSatelliteMonitor(
 
     private fun processGnssStatus(status: GnssStatus) {
         val satelliteList = mutableListOf<SatelliteInfo>()
-        val constellationCounts = mutableMapOf<ConstellationType, Int>()
-        var totalCn0 = 0.0
         var usedInFix = 0
 
         for (i in 0 until status.satelliteCount) {
@@ -909,12 +944,19 @@ class GnssSatelliteMonitor(
             )
 
             satelliteList.add(satInfo)
-            constellationCounts[constellation] = (constellationCounts[constellation] ?: 0) + 1
-            totalCn0 += cn0
             if (status.usedInFix(i)) usedInFix++
         }
 
-        val avgCn0 = if (satelliteList.isNotEmpty()) totalCn0 / satelliteList.size else 0.0
+        // Statistics use only satellites the receiver is actually tracking (C/N0 > 0).
+        // Many chipsets keep listing almanac-predicted satellites with C/N0 = 0; counting
+        // them dragged the average C/N0 down (suppressing spoofing reports as "indoor") and
+        // kept the satellite count above the jamming ceiling even with every signal lost.
+        // The full list is still published in _satellites for display.
+        val trackedSatellites = satelliteList.filter { it.cn0DbHz > 0f }
+        val trackedConstellationCounts = trackedSatellites.groupingBy { it.constellation }.eachCount()
+        val avgCn0 = if (trackedSatellites.isNotEmpty()) {
+            trackedSatellites.sumOf { it.cn0DbHz.toDouble() } / trackedSatellites.size
+        } else 0.0
 
         // Update history for anomaly detection - synchronized to prevent concurrent modification
         synchronized(cn0History) {
@@ -922,20 +964,20 @@ class GnssSatelliteMonitor(
             while (cn0History.size > HISTORY_SIZE) cn0History.removeAt(0)
         }
         synchronized(satelliteCountHistory) {
-            satelliteCountHistory.add(status.satelliteCount)
+            satelliteCountHistory.add(trackedSatellites.size)
             while (satelliteCountHistory.size > HISTORY_SIZE) satelliteCountHistory.removeAt(0)
         }
 
         // Analyze for anomalies
-        val spoofingRisk = analyzeSpoofingRisk(satelliteList, avgCn0)
-        val jammingDetected = analyzeJamming(satelliteList, avgCn0)
+        val spoofingRisk = analyzeSpoofingRisk(trackedSatellites, avgCn0)
+        val jammingDetected = analyzeJamming(trackedSatellites, avgCn0)
 
         val envStatus = GnssEnvironmentStatus(
-            totalSatellites = status.satelliteCount,
+            totalSatellites = trackedSatellites.size,
             satellitesUsedInFix = usedInFix,
-            constellationCounts = constellationCounts,
+            constellationCounts = trackedConstellationCounts,
             averageCn0DbHz = avgCn0,
-            hasFix = usedInFix >= MIN_SATELLITES_FOR_FIX,
+            hasFix = usedInFix >= minSatellitesForFix,
             spoofingRiskLevel = spoofingRisk,
             jammingDetected = jammingDetected,
             hasRawMeasurements = gnssMeasurementsCallback != null
@@ -945,7 +987,7 @@ class GnssSatelliteMonitor(
         _gnssStatus.value = envStatus
 
         // Run anomaly detection
-        runAnomalyDetection(satelliteList, envStatus)
+        runAnomalyDetection(trackedSatellites, envStatus)
 
         // Report successful scan
         errorCallback?.onScanSuccess(com.flockyou.service.DetectorHealthStatus.DETECTOR_GNSS)
@@ -974,20 +1016,27 @@ class GnssSatelliteMonitor(
         }
 
         // Track clock drift accumulation for enriched analysis
-        val currentBias = clock.biasNanos.toLong()
-        trackClockDriftAccumulation(currentBias)
+        // The receiver clock bias is fullBiasNanos (+ the sub-nanosecond biasNanos). biasNanos
+        // alone truncates to 0, so drift was always 0 and CLOCK_ANOMALY could never fire.
+        // The discontinuity count is passed so ordinary receiver clock resets restart the
+        // tracking instead of being counted as jumps.
+        if (clock.hasFullBiasNanos()) {
+            val subNsBias = if (clock.hasBiasNanos()) clock.biasNanos else 0.0
+            val currentBias = clock.fullBiasNanos + subNsBias.toLong()
+            trackClockDriftAccumulation(currentBias, clock.hardwareClockDiscontinuityCount)
+        }
 
         // Clock anomalies from measurements - only report if extremely severe
         // Single clock jumps are common during receiver mode changes, cold starts, etc.
         if (clockDriftHistory.isNotEmpty()) {
             val lastDrift = clockDriftHistory.last()
             val jumpCount = countDriftJumps()
-            val driftTrend = if (abs(lastDrift) > MAX_CLOCK_DRIFT_NS) analyzeDriftTrend() else DriftTrend.STABLE
-            if (abs(lastDrift) > MAX_CLOCK_DRIFT_NS * 10 && jumpCount > 10 && driftTrend == DriftTrend.ERRATIC) {
+            val driftTrend = if (abs(lastDrift) > maxClockDriftNs) analyzeDriftTrend() else DriftTrend.STABLE
+            if (abs(lastDrift) > maxClockDriftNs * 10 && jumpCount > 10 && driftTrend == DriftTrend.ERRATIC) {
                 reportAnomaly(
                     type = GnssAnomalyType.CLOCK_ANOMALY,
                     description = "Severe clock discontinuity detected - trend: ${driftTrend.displayName}",
-                    technicalDetails = "Clock drift: ${abs(lastDrift)}ns (threshold: ${MAX_CLOCK_DRIFT_NS * 10}ns)\n" +
+                    technicalDetails = "Clock drift: ${abs(lastDrift)}ns (threshold: ${maxClockDriftNs * 10}ns)\n" +
                         "Cumulative drift: ${cumulativeClockDriftNs / 1_000_000}ms\n" +
                         "Jump count: $jumpCount",
                     confidence = AnomalyConfidence.HIGH,
@@ -1084,7 +1133,7 @@ class GnssSatelliteMonitor(
         // 4. Satellites used in fix is low enough to be concerning
         // 5. Pattern suggests attack (all constellations affected similarly) OR no fix at all
         val shouldReportMultipath = multipathRatio > MULTIPATH_MIN_RATIO &&
-            measurements.size >= MIN_SATELLITES_FOR_FIX &&
+            measurements.size >= minSatellitesForFix &&
             multipathAffectingQuality &&
             !hasStrongFix &&  // Never report with 30+ satellites
             (allConstellationsAffectedSimilarly || !hasFix)
@@ -1099,7 +1148,7 @@ class GnssSatelliteMonitor(
 
             val userAction = when {
                 !hasFix -> "Move to an open sky area away from buildings and obstacles"
-                satellitesUsedInFix < MIN_SATELLITES_FOR_FIX -> "Position accuracy degraded - consider moving to open area"
+                satellitesUsedInFix < minSatellitesForFix -> "Position accuracy degraded - consider moving to open area"
                 else -> "Position fix maintained despite multipath - no action needed"
             }
 
@@ -1147,7 +1196,7 @@ class GnssSatelliteMonitor(
         // Check 1: Too uniform C/N0 values (spoofing signature)
         val cn0Values = satellites.map { it.cn0DbHz.toDouble() }
         val cn0Variance = calculateVariance(cn0Values)
-        if (cn0Variance < SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD && satellites.size >= MIN_SATELLITES_FOR_FIX) {
+        if (cn0Variance < SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD && satellites.size >= minSatellitesForFix) {
             riskFactors += 2
         }
 
@@ -1156,8 +1205,11 @@ class GnssSatelliteMonitor(
         if (highCn0Count > 0) riskFactors++
 
         // Check 3: Low elevation satellites with high signal strength
+        // Elevation is only meaningful once the receiver has almanac/ephemeris for the
+        // satellite; before that it is reported as 0 degrees.
         val suspiciousElevation = satellites.count {
-            it.elevationDegrees < SPOOFING_ELEVATION_THRESHOLD && it.cn0DbHz > 40
+            (it.hasEphemeris || it.hasAlmanac) &&
+                it.elevationDegrees < SPOOFING_ELEVATION_THRESHOLD && it.cn0DbHz > 40
         }
         if (suspiciousElevation > 2) riskFactors += 2
 
@@ -1167,7 +1219,7 @@ class GnssSatelliteMonitor(
 
         // Check 5: No satellites have ephemeris (unusual for a good fix)
         val withEphemeris = satellites.count { it.hasEphemeris }
-        if (withEphemeris == 0 && satellites.size >= MIN_SATELLITES_FOR_FIX) riskFactors++
+        if (withEphemeris == 0 && satellites.size >= minSatellitesForFix) riskFactors++
 
         return when {
             riskFactors >= 5 -> SpoofingRiskLevel.CRITICAL
@@ -1210,7 +1262,7 @@ class GnssSatelliteMonitor(
             return false
         }
 
-        if (satellitesUsedInFix >= MIN_SATELLITES_FOR_FIX) {
+        if (satellitesUsedInFix >= minSatellitesForFix) {
             // If we can maintain a fix, we're not being jammed
             return false
         }
@@ -1231,7 +1283,7 @@ class GnssSatelliteMonitor(
         val previousAvg = previousList.average()
 
         val signalDropDb = previousAvg - recentAvg
-        val hasSignificantSignalDrop = signalDropDb > JAMMING_MIN_SIGNAL_DROP_DB
+        val hasSignificantSignalDrop = signalDropDb > jammingMinSignalDropDb
 
         // Check for sudden DRAMATIC loss of satellites (not just a few)
         var hasDramaticSatelliteLoss = false
@@ -1249,7 +1301,7 @@ class GnssSatelliteMonitor(
 
                 // Must lose at least JAMMING_MIN_SATELLITE_LOSS satellites
                 hasDramaticSatelliteLoss = satelliteLoss >= JAMMING_MIN_SATELLITE_LOSS &&
-                    recentCount < MIN_SATELLITES_FOR_FIX
+                    recentCount < minSatellitesForFix
             }
         }
 
@@ -1258,15 +1310,17 @@ class GnssSatelliteMonitor(
         val constellationSignals = satellites.groupBy { it.constellation }
             .mapValues { it.value.map { sat -> sat.cn0DbHz.toDouble() }.average() }
 
-        val allConstellationsWeakSignal = constellationSignals.isNotEmpty() &&
-            constellationSignals.values.all { it < 25.0 }  // All constellations below 25 dB-Hz
+        // All constellations below 25 dB-Hz. Vacuously true when nothing is tracked at all:
+        // total signal loss is the strongest form of this indicator (the other indicators
+        // still have to agree, so an empty sky at startup does not qualify on its own).
+        val allConstellationsWeakSignal = constellationSignals.values.all { it < 25.0 }
 
         // Only report jamming if we have MULTIPLE strong indicators
         val jammingIndicatorCount = listOf(
             hasSignificantSignalDrop,
             hasDramaticSatelliteLoss,
             allConstellationsWeakSignal,
-            currentSatelliteCount < MIN_SATELLITES_FOR_FIX
+            currentSatelliteCount < minSatellitesForFix
         ).count { it }
 
         // Need at least 3 indicators for jamming determination
@@ -1320,7 +1374,7 @@ class GnssSatelliteMonitor(
 
             val confidence = when {
                 analysis.jammingLikelihood >= 80 && !status.hasFix -> AnomalyConfidence.CRITICAL
-                analysis.jammingLikelihood >= 60 && status.totalSatellites < MIN_SATELLITES_FOR_FIX -> AnomalyConfidence.HIGH
+                analysis.jammingLikelihood >= 60 && status.totalSatellites < minSatellitesForFix -> AnomalyConfidence.HIGH
                 analysis.jammingLikelihood >= 40 -> AnomalyConfidence.MEDIUM
                 else -> AnomalyConfidence.LOW
             }
@@ -1330,7 +1384,7 @@ class GnssSatelliteMonitor(
                 if (!status.hasFix) {
                     append(" - position fix lost")
                 }
-                if (status.totalSatellites < MIN_SATELLITES_FOR_FIX) {
+                if (status.totalSatellites < minSatellitesForFix) {
                     append(" - satellite visibility degraded")
                 }
                 append(" (likelihood: ${String.format("%.0f", analysis.jammingLikelihood)}%)")
@@ -1358,7 +1412,7 @@ class GnssSatelliteMonitor(
                 confidence = confidence,
                 contributingFactors = enrichedFactors + listOfNotNull(
                     if (!status.hasFix) "Position fix lost" else null,
-                    if (status.totalSatellites < MIN_SATELLITES_FOR_FIX) "Very few satellites visible (${status.totalSatellites})" else null,
+                    if (status.totalSatellites < minSatellitesForFix) "Very few satellites visible (${status.totalSatellites})" else null,
                     "Recommendation: Move to open sky area if possible"
                 ),
                 analysis = analysis  // Include full heuristics for LLM
@@ -1635,40 +1689,7 @@ class GnssSatelliteMonitor(
 
     // ==================== ENRICHMENT ANALYSIS FUNCTIONS ====================
 
-    /**
-     * Get expected constellations based on location.
-     * Different regions have different constellation visibility.
-     */
-    private fun getExpectedConstellations(lat: Double?, lon: Double?): Set<ConstellationType> {
-        // GPS is globally available
-        val expected = mutableSetOf(ConstellationType.GPS)
-
-        // GLONASS is globally available
-        expected.add(ConstellationType.GLONASS)
-
-        // Galileo is globally available (EU system)
-        expected.add(ConstellationType.GALILEO)
-
-        // BeiDou has better coverage in Asia-Pacific
-        if (lat != null && lon != null) {
-            if (lon > 70 && lon < 180) { // Asia-Pacific region
-                expected.add(ConstellationType.BEIDOU)
-            }
-            // QZSS primarily covers Japan and surrounding area
-            if (lat > 20 && lat < 50 && lon > 120 && lon < 150) {
-                expected.add(ConstellationType.QZSS)
-            }
-            // NavIC/IRNSS covers India
-            if (lat > 0 && lat < 40 && lon > 60 && lon < 100) {
-                expected.add(ConstellationType.IRNSS)
-            }
-        }
-
-        // SBAS depends on region but is generally expected
-        expected.add(ConstellationType.SBAS)
-
-        return expected
-    }
+    // Expected constellations per location: see detection/gnss/GnssConstellationMatcher.
 
     /**
      * Update C/N0 baseline from history - creates adaptive thresholds
@@ -2218,7 +2239,7 @@ class GnssSatelliteMonitor(
 
         // Check for indoor indicators
         val avgSignal = status.averageCn0DbHz
-        val likelyIndoor = avgSignal < INDOOR_SIGNAL_THRESHOLD && status.satellitesUsedInFix < MIN_SATELLITES_FOR_FIX
+        val likelyIndoor = avgSignal < INDOOR_SIGNAL_THRESHOLD && status.satellitesUsedInFix < minSatellitesForFix
 
         if (likelyIndoor) {
             lastIndoorDetectionTime = now
@@ -2486,18 +2507,24 @@ class GnssSatelliteMonitor(
         updateCn0Baseline()
 
         // Constellation fingerprinting
-        val observed = satellites.map { it.constellation }.toSet() - ConstellationType.UNKNOWN
-        val expected = getExpectedConstellations(currentLatitude, currentLongitude)
-        val missing = expected - observed
-        val unexpected = observed.any { it !in expected && it != ConstellationType.UNKNOWN }
+        // An observation with too few tracked satellites is not scored: "nothing tracked" used
+        // to come out as "0% match" and was listed as a spoofing indicator (issue #21).
+        val constellationMatch = com.flockyou.detection.gnss.GnssConstellationMatcher.match(
+            observedConstellations = satellites.map { it.constellation },
+            trackedSatelliteCount = satellites.size,
+            lat = currentLatitude,
+            lon = currentLongitude
+        )
+        val observed = constellationMatch.observed
+        val expected = constellationMatch.expected
+        val missing = constellationMatch.missing
+        val unexpected = constellationMatch.unexpected.isNotEmpty()
 
         // Track constellation history
         constellationHistory.add(observed)
         if (constellationHistory.size > HISTORY_SIZE) constellationHistory.removeAt(0)
 
-        val constellationMatchScore = if (expected.isNotEmpty()) {
-            ((observed.intersect(expected).size.toFloat() / expected.size) * 100).toInt()
-        } else 100
+        val constellationMatchScore = constellationMatch.matchScore
 
         // C/N0 analysis
         val cn0Values = satellites.map { it.cn0DbHz.toDouble() }
@@ -2514,14 +2541,14 @@ class GnssSatelliteMonitor(
         // This is NOT spoofing - it's normal indoor behavior where walls uniformly reduce all signal strengths
         val isLikelyIndoorAttenuation = cn0Variance < SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD &&
             currentMean < INDOOR_SIGNAL_THRESHOLD &&  // Average signal below 25 dB-Hz suggests indoor
-            satellites.size >= MIN_SATELLITES_FOR_FIX
+            satellites.size >= minSatellitesForFix
 
         // Only flag as "too uniform" if variance is EXTREMELY low (< 0.15) AND signal is NOT attenuated
         // Normal GNSS signals have variance of 0.5-5.0 due to different elevation angles, etc.
         // KEY INSIGHT: Spoofed signals have low variance but NORMAL/HIGH average signal (25-45 dB-Hz)
         //              Indoor signals have low variance AND LOW average signal (< 25 dB-Hz)
         val cn0TooUniform = cn0Variance < SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD &&  // < 0.15
-            satellites.size >= MIN_SATELLITES_FOR_FIX &&
+            satellites.size >= minSatellitesForFix &&
             !isLikelyIndoorAttenuation  // Don't flag if this looks like indoor attenuation
 
         // Uniformity score (lower = more uniform = more suspicious)
@@ -2540,8 +2567,10 @@ class GnssSatelliteMonitor(
 
         // Count low elevation with high signal (spoofing indicator)
         // DEBUG: Log the actual satellites that match criteria
+        // Satellites without almanac/ephemeris report elevation 0 degrees and must not count.
         val lowElevHighSignalSats = satellites.filter {
-            it.elevationDegrees < SPOOFING_ELEVATION_THRESHOLD && it.cn0DbHz > 40
+            (it.hasEphemeris || it.hasAlmanac) &&
+                it.elevationDegrees < SPOOFING_ELEVATION_THRESHOLD && it.cn0DbHz > 40
         }
         val lowElevHighSignal = lowElevHighSignalSats.size
         if (lowElevHighSignal > 0) {
@@ -2591,13 +2620,16 @@ class GnssSatelliteMonitor(
         }
 
         // No ephemeris data is unusual for a good fix
-        if (satellites.none { it.hasEphemeris } && satellites.size >= MIN_SATELLITES_FOR_FIX) {
+        if (satellites.none { it.hasEphemeris } && satellites.size >= minSatellitesForFix) {
             spoofingIndicators.add("No satellites have ephemeris data (unusual for ${satellites.size} visible satellites)")
         }
 
         // Missing expected constellations
-        if (constellationMatchScore < 50) {
-            spoofingIndicators.add("Missing expected constellations (only ${constellationMatchScore}% match)")
+        if (constellationMatch.isMissingExpected) {
+            spoofingIndicators.add(
+                "Missing expected constellations (only ${constellationMatchScore}% match; " +
+                    "missing ${missing.joinToString { it.code }})"
+            )
         }
 
         // Build jamming indicators list
@@ -2757,13 +2789,13 @@ class GnssSatelliteMonitor(
         if (elevDistribution == "Clustered") score += 15f
 
         // Very low uniformity score (but only if variance is truly suspicious)
-        if (uniformityScore < 0.01f && satellites.size >= MIN_SATELLITES_FOR_FIX) score += 20f
+        if (uniformityScore < 0.01f && satellites.size >= minSatellitesForFix) score += 20f
 
         // Abnormally high signal strength
         if (satellites.any { it.cn0DbHz > MAX_VALID_CN0_DBH }) score += 15f
 
         // No ephemeris data is unusual
-        if (satellites.none { it.hasEphemeris } && satellites.size >= MIN_SATELLITES_FOR_FIX) score += 10f
+        if (satellites.none { it.hasEphemeris } && satellites.size >= minSatellitesForFix) score += 10f
 
         // Apply cross-constellation adjustment (can be positive or negative)
         score += crossConstellation.spoofingLikelihoodAdjustment
@@ -2835,7 +2867,7 @@ class GnssSatelliteMonitor(
         var score = 0f
 
         // Base score from detected jamming (but only if satellites are actually affected)
-        if (status.jammingDetected && status.totalSatellites < MIN_SATELLITES_FOR_FIX) {
+        if (status.jammingDetected && status.totalSatellites < minSatellitesForFix) {
             score += 40f
         }
 
@@ -2847,7 +2879,9 @@ class GnssSatelliteMonitor(
         // C/N0 significantly below baseline - but only if also losing satellites
         if (cn0Anomalous && currentMean < cn0BaselineMean && status.totalSatellites < GOOD_FIX_SATELLITES) {
             val deviationFromBaseline = cn0BaselineMean - currentMean
-            score += (deviationFromBaseline / 5.0).coerceAtMost(25.0).toFloat()
+            // Up to 25 points, one per dB-Hz below baseline (was divided by 5, capping the
+            // term at ~5-9 points and leaving the 80-point report threshold out of reach)
+            score += deviationFromBaseline.coerceAtMost(25.0).toFloat()
         }
 
         // Sudden loss of satellites is the strongest jamming indicator
@@ -2860,7 +2894,7 @@ class GnssSatelliteMonitor(
 
             if (previousCount > 0) {
                 val lossRatio = (previousCount - recentCount) / previousCount
-                if (lossRatio > 0.5 && recentCount < MIN_SATELLITES_FOR_FIX) {
+                if (lossRatio > 0.5 && recentCount < minSatellitesForFix) {
                     // Lost more than 50% of satellites and now below fix threshold
                     score += 35f
                 }
@@ -2868,7 +2902,7 @@ class GnssSatelliteMonitor(
         }
 
         // Final sanity check - reduce score if we still have reasonable satellite visibility
-        if (status.totalSatellites >= MIN_SATELLITES_FOR_FIX) {
+        if (status.totalSatellites >= minSatellitesForFix) {
             score *= 0.5f  // Halve the score if we still have 4+ satellites
         }
 

@@ -51,7 +51,9 @@ fun DetectionActionBar(
     onExport: () -> Unit,
     isSafeEnabled: Boolean = true,
     isThreatEnabled: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // "This is mine" / "Not mine". Defaults to what the hosting screen provides; null hides it.
+    ownDeviceAction: OwnDeviceAction? = LocalOwnDeviceAction.current
 ) {
     val view = LocalView.current
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -172,6 +174,29 @@ fun DetectionActionBar(
                                 performHaptic()
                                 showOverflowMenu = false
                                 onNavigate()
+                            }
+                        )
+                    }
+
+                    // This is mine / Not mine (lowers alerting for the user's own device)
+                    if (ownDeviceAction != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = if (ownDeviceAction.isOwn) Icons.Outlined.PersonOff
+                                        else Icons.Outlined.Person,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(if (ownDeviceAction.isOwn) "Not mine" else "This is mine")
+                                }
+                            },
+                            onClick = {
+                                performHaptic()
+                                showOverflowMenu = false
+                                ownDeviceAction.onToggle()
                             }
                         )
                     }

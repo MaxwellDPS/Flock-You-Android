@@ -481,7 +481,7 @@ By Protocol:
 ${protocolCounts.entries.joinToString("\n") { "- ${it.key.displayName}: ${it.value}" }}
 
 By Threat Level:
-${threatCounts.entries.sortedByDescending { it.key.ordinal }.joinToString("\n") { "- ${it.key.displayName}: ${it.value}" }}
+${threatCounts.entries.sortedByDescending { it.key.severity }.joinToString("\n") { "- ${it.key.displayName}: ${it.value}" }}
 
 === INDIVIDUAL DETECTIONS ===
 $detectionList
@@ -545,7 +545,7 @@ If NO patterns are found, explain why these detections appear to be unrelated.""
         temporalWindowSeconds: Long
     ): String {
         val protocols = detections.map { it.protocol }.toSet()
-        val maxThreat = detections.maxOfOrNull { it.threatLevel } ?: ThreatLevel.INFO
+        val maxThreat = detections.maxByOrNull { it.threatLevel.severity }?.threatLevel ?: ThreatLevel.INFO
 
         val content = """Assess the likelihood that these detections represent COORDINATED surveillance.
 

@@ -12,6 +12,7 @@ import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.rssiToSignalStrength
 import com.flockyou.service.CellularMonitor
+import com.flockyou.service.telephony.isOemTelephonyType
 import kotlinx.coroutines.flow.first
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -317,7 +318,7 @@ class CellularDetectionHandler @Inject constructor(
             CellularMonitor.AnomalyType.SIGNAL_SPIKE,
             CellularMonitor.AnomalyType.LAC_TAC_ANOMALY,
             CellularMonitor.AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA
-        )
+        ) || context.anomalyType.isOemTelephonyType
     }
 
     /**
@@ -354,12 +355,14 @@ class CellularDetectionHandler @Inject constructor(
             Log.d(TAG, "Rate limiting detection ${detectionMethod.name}")
             return null
         }
-        lastDetectionTime[detectionMethod] = now
 
         // Check severity threshold - only HIGH and CRITICAL generate detections by default
         if (context.severity != null && context.severity !in listOf(ThreatLevel.HIGH, ThreatLevel.CRITICAL)) {
             if (context.severity == ThreatLevel.MEDIUM) {
-                if (!meetsThresholds(context, thresholds)) {
+                // Privileged-source anomalies (modem reports, reject causes, ...) have their
+                // severity assigned per event in service/telephony/, not derived from the
+                // IMSI heuristic score, so MEDIUM there is already a considered verdict.
+                if (!context.anomalyType.isOemTelephonyType && !meetsThresholds(context, thresholds)) {
                     Log.d(TAG, "Anomaly doesn't meet thresholds: ${context.anomalyType}")
                     return null
                 }
@@ -368,6 +371,11 @@ class CellularDetectionHandler @Inject constructor(
                 return null
             }
         }
+
+        // Start the rate-limit window only for anomalies that are actually reported. Stamping
+        // it before the severity filter let a dropped LOW anomaly suppress a HIGH one of the
+        // same method arriving seconds later.
+        lastDetectionTime[detectionMethod] = now
 
         // Build the detection
         val detection = buildDetection(context, detectionMethod)
@@ -743,6 +751,14 @@ class CellularDetectionHandler @Inject constructor(
             CellularMonitor.AnomalyType.CELL_TOWER_CHANGE ->
                 "Your phone switched to a different cell tower. This is usually normal during " +
                 "movement, but can be suspicious when combined with other indicators."
+
+            CellularMonitor.AnomalyType.MODEM_NULL_CIPHER,
+            CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE,
+            CellularMonitor.AnomalyType.REGISTRATION_REJECT,
+            CellularMonitor.AnomalyType.CELL_BARRING_ANOMALY,
+            CellularMonitor.AnomalyType.NETWORK_SCAN_FINDING,
+            CellularMonitor.AnomalyType.SUSPICIOUS_EMERGENCY_ALERT ->
+                type.userFriendlyExplanation
         }
     }
 
@@ -755,8 +771,8 @@ class CellularDetectionHandler @Inject constructor(
             anomalyType = anomaly.type,
             mcc = anomaly.mccMnc?.split("-")?.getOrNull(0),
             mnc = anomaly.mccMnc?.split("-")?.getOrNull(1),
-            cellId = anomaly.cellId?.toLong(),
-            previousCellId = anomaly.previousCellId?.toLong(),
+            cellId = anomaly.cellId,
+            previousCellId = anomaly.previousCellId,
             lac = null, // Not available directly from anomaly
             tac = null,
             signalStrength = anomaly.signalStrength,
@@ -768,7 +784,12 @@ class CellularDetectionHandler @Inject constructor(
             latitude = anomaly.latitude,
             longitude = anomaly.longitude,
             timestamp = anomaly.timestamp,
-            imsiCatcherScore = calculateImsiScoreFromAnomaly(anomaly),
+            imsiCatcherScore = if (anomaly.type.isOemTelephonyType) {
+                // Keep the displayed score in step with the severity the source assigned.
+                com.flockyou.service.telephony.OemTelephonyMonitor.scoreForSeverity(anomaly.severity)
+            } else {
+                calculateImsiScoreFromAnomaly(anomaly)
+            },
             contributingFactors = anomaly.contributingFactors,
             confidence = anomaly.confidence,
             severity = anomaly.severity
@@ -1015,6 +1036,12 @@ class CellularDetectionHandler @Inject constructor(
             CellularMonitor.AnomalyType.SIGNAL_SPIKE -> DetectionMethod.CELL_SIGNAL_ANOMALY
             CellularMonitor.AnomalyType.LAC_TAC_ANOMALY -> DetectionMethod.CELL_LAC_TAC_ANOMALY
             CellularMonitor.AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA -> DetectionMethod.CELL_TOWER_CHANGE
+            CellularMonitor.AnomalyType.MODEM_NULL_CIPHER -> DetectionMethod.CELL_MODEM_NULL_CIPHER
+            CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE -> DetectionMethod.CELL_IDENTIFIER_DISCLOSURE
+            CellularMonitor.AnomalyType.REGISTRATION_REJECT -> DetectionMethod.CELL_REGISTRATION_REJECT
+            CellularMonitor.AnomalyType.CELL_BARRING_ANOMALY -> DetectionMethod.CELL_BARRING_ANOMALY
+            CellularMonitor.AnomalyType.NETWORK_SCAN_FINDING -> DetectionMethod.CELL_NETWORK_SCAN_FINDING
+            CellularMonitor.AnomalyType.SUSPICIOUS_EMERGENCY_ALERT -> DetectionMethod.CELL_FAKE_EMERGENCY_ALERT
         }
     }
 
@@ -1056,6 +1083,14 @@ class CellularDetectionHandler @Inject constructor(
             CellularMonitor.AnomalyType.SIGNAL_SPIKE -> CellularPattern.SIGNAL_SPIKE
             CellularMonitor.AnomalyType.LAC_TAC_ANOMALY -> CellularPattern.LAC_TAC_ANOMALY
             CellularMonitor.AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA -> CellularPattern.UNKNOWN_CELL_TOWER
+            // Privileged-source anomalies are switched on/off in OemCellularSettings, at the
+            // source, rather than by a CellularPattern toggle.
+            CellularMonitor.AnomalyType.MODEM_NULL_CIPHER,
+            CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE,
+            CellularMonitor.AnomalyType.REGISTRATION_REJECT,
+            CellularMonitor.AnomalyType.CELL_BARRING_ANOMALY,
+            CellularMonitor.AnomalyType.NETWORK_SCAN_FINDING,
+            CellularMonitor.AnomalyType.SUSPICIOUS_EMERGENCY_ALERT -> null
         }
     }
 
@@ -1077,6 +1112,13 @@ class CellularDetectionHandler @Inject constructor(
             CellularMonitor.AnomalyType.LAC_TAC_ANOMALY -> 20            // Technical anomaly, needs context
             CellularMonitor.AnomalyType.SIGNAL_SPIKE -> 15               // Common near towers, needs context
             CellularMonitor.AnomalyType.CELL_TOWER_CHANGE -> 10          // Very common, baseline event
+            // Privileged-source types: base score comes from the enum (see CellularMonitor.AnomalyType)
+            CellularMonitor.AnomalyType.MODEM_NULL_CIPHER,
+            CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE,
+            CellularMonitor.AnomalyType.REGISTRATION_REJECT,
+            CellularMonitor.AnomalyType.CELL_BARRING_ANOMALY,
+            CellularMonitor.AnomalyType.NETWORK_SCAN_FINDING,
+            CellularMonitor.AnomalyType.SUSPICIOUS_EMERGENCY_ALERT -> type.baseScore
         }
     }
 
@@ -1090,6 +1132,12 @@ class CellularDetectionHandler @Inject constructor(
             CellularMonitor.AnomalyType.RAPID_CELL_SWITCHING -> "🔄"
             CellularMonitor.AnomalyType.LAC_TAC_ANOMALY -> "📍"
             CellularMonitor.AnomalyType.STATIONARY_CELL_CHANGE -> "🚫"
+            CellularMonitor.AnomalyType.MODEM_NULL_CIPHER,
+            CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE,
+            CellularMonitor.AnomalyType.REGISTRATION_REJECT,
+            CellularMonitor.AnomalyType.CELL_BARRING_ANOMALY,
+            CellularMonitor.AnomalyType.NETWORK_SCAN_FINDING,
+            CellularMonitor.AnomalyType.SUSPICIOUS_EMERGENCY_ALERT -> type.emoji
         }
     }
 
@@ -1103,6 +1151,12 @@ class CellularDetectionHandler @Inject constructor(
             CellularMonitor.AnomalyType.RAPID_CELL_SWITCHING -> "Rapid Cell Switching"
             CellularMonitor.AnomalyType.LAC_TAC_ANOMALY -> "Location Area Anomaly"
             CellularMonitor.AnomalyType.STATIONARY_CELL_CHANGE -> "Cell Changed While Stationary"
+            CellularMonitor.AnomalyType.MODEM_NULL_CIPHER,
+            CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE,
+            CellularMonitor.AnomalyType.REGISTRATION_REJECT,
+            CellularMonitor.AnomalyType.CELL_BARRING_ANOMALY,
+            CellularMonitor.AnomalyType.NETWORK_SCAN_FINDING,
+            CellularMonitor.AnomalyType.SUSPICIOUS_EMERGENCY_ALERT -> type.displayName
         }
     }
 

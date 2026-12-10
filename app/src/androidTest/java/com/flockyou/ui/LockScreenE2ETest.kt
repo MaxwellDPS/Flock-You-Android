@@ -164,6 +164,9 @@ class LockScreenE2ETest {
         composeTestRule.onNodeWithText("3").performClick()
         composeTestRule.onNodeWithText("7").performClick()
 
+        // PIN entry is confirmed explicitly (PINs can be 4-8 digits)
+        composeTestRule.onNodeWithText("Unlock").performClick()
+
         // Wait for verification
         composeTestRule.waitForIdle()
 
@@ -187,6 +190,9 @@ class LockScreenE2ETest {
         composeTestRule.onNodeWithText("0").performClick()
         composeTestRule.onNodeWithText("0").performClick()
         composeTestRule.onNodeWithText("0").performClick()
+
+        // PIN entry is confirmed explicitly (PINs can be 4-8 digits)
+        composeTestRule.onNodeWithText("Unlock").performClick()
 
         // Wait for verification
         composeTestRule.waitForIdle()

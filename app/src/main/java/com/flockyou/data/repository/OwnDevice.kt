@@ -1,0 +1,244 @@
+package com.flockyou.data.repository
+
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionMethod
+import com.flockyou.data.model.DetectionProtocol
+import com.flockyou.data.model.DeviceType
+import kotlinx.coroutines.flow.Flow
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * A device the user told us belongs to them ("This is mine").
+ *
+ * Marking a device as own only lowers ALERTING for it (no popup, no sound). It is still
+ * detected, stored and shown. Behavioural detections are never affected, see [OwnDeviceMatcher].
+ *
+ * Stored in the encrypted database, never leaves the device.
+ */
+@Entity(
+    tableName = "own_devices",
+    indices = [Index(value = ["matchType", "matchValue"], unique = true)]
+)
+data class OwnDevice(
+    @PrimaryKey
+    val id: String = UUID.randomUUID().toString(),
+    /** One of the [OwnDeviceMatcher] TYPE_* constants. */
+    val matchType: String,
+    /** Normalised value for [matchType]. */
+    val matchValue: String,
+    /** Human readable label shown in settings (device name / SSID / type). */
+    val label: String? = null,
+    /** DeviceType name at the time it was marked (display only). */
+    val deviceType: String? = null,
+    /** DetectionProtocol name at the time it was marked (display only). */
+    val protocol: String? = null,
+    /** Shared by all rows created from one "This is mine" tap, so they are removed together. */
+    val groupId: String,
+    val addedAt: Long = System.currentTimeMillis()
+)
+
+@Dao
+interface OwnDeviceDao {
+    @Query("SELECT * FROM own_devices ORDER BY addedAt DESC")
+    fun observeAll(): Flow<List<OwnDevice>>
+
+    @Query("SELECT * FROM own_devices")
+    suspend fun getAll(): List<OwnDevice>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(devices: List<OwnDevice>)
+
+    @Query("DELETE FROM own_devices WHERE matchType = :matchType AND matchValue = :matchValue")
+    suspend fun deleteByKey(matchType: String, matchValue: String)
+
+    @Query("DELETE FROM own_devices WHERE groupId = :groupId")
+    suspend fun deleteGroup(groupId: String)
+
+    @Query("DELETE FROM own_devices")
+    suspend fun deleteAll()
+}
+
+/**
+ * Pure matching rules for own devices.
+ *
+ * Identity used, by protocol:
+ *  - WiFi: BSSID when known, otherwise the exact SSID. A network with our SSID but a different
+ *    BSSID is NOT ours (that is exactly what an evil twin looks like).
+ *  - Bluetooth LE: the MAC address. For randomised (locally administered) addresses the MAC
+ *    stops matching after it rotates, so a second key is stored: device type + manufacturer +
+ *    advertised name + service UUIDs. That key is only produced when the device advertises a
+ *    name, because without one it would match every device of that model, including someone
+ *    else's tracker.
+ *  - Everything else (cellular, GNSS, RF, audio, satellite): cannot be marked as own.
+ */
+object OwnDeviceMatcher {
+    const val TYPE_MAC = "MAC"
+    const val TYPE_BSSID = "BSSID"
+    const val TYPE_SSID = "SSID"
+    const val TYPE_BLE_ID = "BLE_ID"
+
+    /** Detection methods that describe behaviour, not a device. Never suppressed. */
+    private val behaviouralMethods: Set<DetectionMethod> = setOf(
+        DetectionMethod.BEHAVIOR_ANALYSIS,
+        DetectionMethod.TRACKER_FOLLOWING,
+        DetectionMethod.WIFI_EVIL_TWIN,
+        DetectionMethod.WIFI_DEAUTH_ATTACK,
+        DetectionMethod.WIFI_ROGUE_AP,
+        DetectionMethod.WIFI_SIGNAL_ANOMALY,
+        DetectionMethod.WIFI_FOLLOWING,
+        DetectionMethod.WIFI_SURVEILLANCE_VAN,
+        DetectionMethod.WIFI_KARMA_ATTACK,
+        DetectionMethod.KARMA_ATTACK_DETECTED,
+        DetectionMethod.MITM_DETECTED,
+        DetectionMethod.PINEAPPLE_DETECTED,
+        DetectionMethod.PACKET_CAPTURE,
+        DetectionMethod.FLIPPER_BLE_SPAM,
+        DetectionMethod.FLIPPER_FAST_PAIR_SPAM,
+        DetectionMethod.FLIPPER_APPLE_SPAM
+    )
+
+    private val behaviouralDeviceTypes: Set<DeviceType> = setOf(
+        DeviceType.ROGUE_AP,
+        DeviceType.MAN_IN_MIDDLE,
+        DeviceType.WIFI_PINEAPPLE,
+        DeviceType.FLIPPER_ZERO_SPAM,
+        DeviceType.STINGRAY_IMSI,
+        DeviceType.SURVEILLANCE_VAN
+    )
+
+    /**
+     * True for detections that must always alert normally even when the emitting device was
+     * marked as own: following/stalking, evil twin, deauth, spam, MITM, and every protocol that
+     * has no stable device identity.
+     */
+    fun isBehavioural(detection: Detection): Boolean =
+        detection.detectionMethod in behaviouralMethods ||
+            detection.deviceType in behaviouralDeviceTypes ||
+            (detection.protocol != DetectionProtocol.WIFI &&
+                detection.protocol != DetectionProtocol.BLUETOOTH_LE)
+
+    fun normalizeMac(mac: String?): String? =
+        mac?.trim()?.uppercase()?.replace('-', ':')?.takeIf { it.isNotEmpty() }
+
+    /** Locally administered bit set in the first octet = randomised / private address. */
+    fun isRandomizedMac(mac: String?): Boolean {
+        val first = normalizeMac(mac)?.substringBefore(':')?.take(2)?.toIntOrNull(16) ?: return false
+        return first and 0x02 != 0
+    }
+
+    /** Stable BLE identity for devices with rotating addresses, or null when not identifying enough. */
+    fun bleStableId(detection: Detection): String? {
+        val name = detection.deviceName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val uuids = detection.serviceUuids.orEmpty()
+            .split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.sorted()
+            .joinToString(",")
+        return listOf(
+            detection.deviceType.name,
+            detection.manufacturer?.trim()?.lowercase().orEmpty(),
+            name.lowercase(),
+            uuids
+        ).joinToString("|")
+    }
+
+    /**
+     * Keys that identify the device behind [detection], most specific first.
+     * Empty when the detection cannot be tied to a device.
+     */
+    fun keysFor(detection: Detection): List<Pair<String, String>> {
+        val mac = normalizeMac(detection.macAddress)
+        return when (detection.protocol) {
+            DetectionProtocol.WIFI -> when {
+                mac != null -> listOf(TYPE_BSSID to mac)
+                !detection.ssid.isNullOrEmpty() -> listOf(TYPE_SSID to detection.ssid)
+                else -> emptyList()
+            }
+            DetectionProtocol.BLUETOOTH_LE -> buildList {
+                if (mac != null) add(TYPE_MAC to mac)
+                if (mac == null || isRandomizedMac(mac)) {
+                    bleStableId(detection)?.let { add(TYPE_BLE_ID to it) }
+                }
+            }
+            else -> emptyList()
+        }
+    }
+
+    /** Whether the user can mark this detection as their own device at all. */
+    fun canMark(detection: Detection): Boolean =
+        !isBehavioural(detection) && keysFor(detection).isNotEmpty()
+
+    /** The device behind [detection] is in [ownKeys] (set of "TYPE\u0000value"). */
+    fun matchesDevice(detection: Detection, ownKeys: Set<String>): Boolean {
+        if (ownKeys.isEmpty()) return false
+        return keysFor(detection).any { (type, value) -> key(type, value) in ownKeys }
+    }
+
+    /**
+     * The detection should get lowered alerting: it is one of the user's devices and it is not a
+     * behavioural detection.
+     */
+    fun shouldLowerAlert(detection: Detection, ownKeys: Set<String>): Boolean =
+        !isBehavioural(detection) && matchesDevice(detection, ownKeys)
+
+    fun key(type: String, value: String): String = "$type\u0000$value"
+
+    fun keySet(devices: List<OwnDevice>): Set<String> =
+        devices.mapTo(HashSet()) { key(it.matchType, it.matchValue) }
+
+    /** Rows to store when the user marks [detection] as theirs. */
+    fun entriesFor(detection: Detection, now: Long = System.currentTimeMillis()): List<OwnDevice> {
+        val groupId = UUID.randomUUID().toString()
+        val label = detection.deviceName?.takeIf { it.isNotBlank() }
+            ?: detection.ssid?.takeIf { it.isNotBlank() }
+            ?: detection.deviceType.displayName
+        return keysFor(detection).map { (type, value) ->
+            OwnDevice(
+                matchType = type,
+                matchValue = value,
+                label = label,
+                deviceType = detection.deviceType.name,
+                protocol = detection.protocol.name,
+                groupId = groupId,
+                addedAt = now
+            )
+        }
+    }
+}
+
+/**
+ * Access to the own-device list. Works in both the UI process and the :scanning process
+ * (each has its own Room instance; multi-instance invalidation keeps [ownKeys] fresh).
+ */
+@Singleton
+class OwnDeviceRepository @Inject constructor(
+    private val database: FlockYouDatabase
+) {
+    private val dao: OwnDeviceDao get() = database.ownDeviceDao()
+
+    val ownDevices: Flow<List<OwnDevice>> get() = dao.observeAll()
+
+    suspend fun ownKeys(): Set<String> = OwnDeviceMatcher.keySet(dao.getAll())
+
+    /** @return false when the detection cannot be marked (behavioural or no identity). */
+    suspend fun markAsOwn(detection: Detection): Boolean {
+        if (!OwnDeviceMatcher.canMark(detection)) return false
+        dao.insertAll(OwnDeviceMatcher.entriesFor(detection))
+        return true
+    }
+
+    suspend fun unmark(detection: Detection) {
+        OwnDeviceMatcher.keysFor(detection).forEach { (type, value) -> dao.deleteByKey(type, value) }
+    }
+
+    suspend fun remove(device: OwnDevice) = dao.deleteGroup(device.groupId)
+
+    suspend fun clear() = dao.deleteAll()
+}

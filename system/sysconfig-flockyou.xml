@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    System configuration for Flock You when installed as a system/OEM app.
+
+    Installation path:
+    /system_ext/etc/sysconfig/sysconfig-flockyou.xml
+
+    allow-in-power-save exempts the app from Doze and App Standby so the
+    always-on scanning service is not throttled while the device is idle.
+
+    OEM PARTNERS: If you have configured a custom package name via OEM_PACKAGE_NAME
+    in gradle.properties, update the package attribute below to match
+    (integrate-grapheneos.sh does this automatically).
+-->
+<config>
+    <!-- PACKAGE_NAME_PLACEHOLDER: Update this to match your OEM_PACKAGE_NAME if customized -->
+    <allow-in-power-save package="com.flockyou"/>
+</config>

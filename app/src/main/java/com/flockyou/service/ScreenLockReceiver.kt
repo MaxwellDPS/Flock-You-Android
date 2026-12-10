@@ -65,6 +65,9 @@ class ScreenLockReceiver : BroadcastReceiver() {
     @Inject
     lateinit var ephemeralRepository: EphemeralDetectionRepository
 
+    @Inject
+    lateinit var ownDeviceRepository: com.flockyou.data.repository.OwnDeviceRepository
+
     private val receiverScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -99,6 +102,8 @@ class ScreenLockReceiver : BroadcastReceiver() {
         try {
             // Clear persistent database
             detectionRepository.deleteAllDetections()
+            // The own-device list holds the user's own MACs/SSIDs: wipe it too
+            ownDeviceRepository.clear()
 
             // Clear ephemeral storage
             ephemeralRepository.clearAll()

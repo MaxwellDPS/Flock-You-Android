@@ -72,6 +72,7 @@ fun MainScreen(
     val flipperIsInstalling by viewModel.flipperIsInstalling.collectAsState()
     val flipperInstallProgress by viewModel.flipperInstallProgress.collectAsState()
     val relatedDetections by viewModel.relatedDetections.collectAsState()
+    val ownDeviceKeys by viewModel.ownDeviceKeys.collectAsState()
 
     // Filtered anomalies (excludes FP-marked detections)
     val filteredCellularAnomalies = remember(uiState.cellularAnomalies, uiState.detections, uiState.hideFalsePositives, uiState.fpFilterThreshold) {
@@ -160,11 +161,27 @@ fun MainScreen(
                             text = " ${stringResource(R.string.app_title_you)}",
                             fontWeight = FontWeight.Light
                         )
+                        if (viewModel.privilegeMode is com.flockyou.privilege.PrivilegeMode.OEM) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.app_header_oem_label),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
                 },
                 actions = {
                     // Show filter button on history and home tabs with badge showing active filter count
-                    if (uiState.selectedTab == 0 || uiState.selectedTab == 1) {
+                    // Driven by the pager: selectedTab is not updated for bottom-bar taps
+                    if (pagerState.currentPage == 0 || pagerState.currentPage == 1) {
                         val filterCount = viewModel.getActiveFilterCount()
                         FilterButton(
                             filterCount = filterCount,
@@ -449,7 +466,10 @@ fun MainScreen(
                     }
                     1 -> {
                         // History tab - Detection list with filters
-                        val filteredDetections = viewModel.getFilteredDetections()
+                        // Re-filter only when the list or a filter changes, not on every recomposition
+                        val filteredDetections = remember(uiState.detections, uiState.detectionFilterSignature()) {
+                            filterAndSortDetections(uiState)
+                        }
 
                         // Track expanded detection IDs (persists during scroll)
                         val expandedDetectionIds = remember { mutableStateMapOf<String, Boolean>() }
@@ -748,10 +768,16 @@ fun MainScreen(
                             }
                             filteredDetections.isEmpty() -> {
                                 item(key = "empty_state") {
-                                    if (viewModel.hasActiveFilters() && uiState.detections.isNotEmpty()) {
-                                        // Filters are hiding all results
+                                    if (uiState.detections.isNotEmpty()) {
+                                        // Filters (including "hide false positives") are hiding all results
                                         FilteredEmptyState(
-                                            onClearFilters = { viewModel.clearFilters() }
+                                            onClearFilters = {
+                                                val onlyFpFilter = !viewModel.hasActiveFilters()
+                                                viewModel.clearFilters()
+                                                if (onlyFpFilter && uiState.hideFalsePositives) {
+                                                    viewModel.toggleHideFalsePositives()
+                                                }
+                                            }
                                         )
                                     } else {
                                         // Genuinely no detections
@@ -819,6 +845,7 @@ fun MainScreen(
                                             items = uncorrelated,
                                             key = { it.id }
                                         ) { detection ->
+                                            if (viewModel.isOwnDevice(detection, ownDeviceKeys)) OwnDeviceMarker()
                                             SwipeableDetectionCard(
                                                 detection = detection,
                                                 onClick = { selectedDetection = detection },
@@ -865,6 +892,7 @@ fun MainScreen(
                                             items = detections,
                                             key = { it.id }
                                         ) { detection ->
+                                            if (viewModel.isOwnDevice(detection, ownDeviceKeys)) OwnDeviceMarker()
                                             SwipeableDetectionCard(
                                                 detection = detection,
                                                 onClick = { selectedDetection = detection },
@@ -1073,15 +1101,32 @@ fun MainScreen(
     }
 
     // Detection detail sheet
-    selectedDetection?.let { detection ->
+    selectedDetection?.let { selected ->
+        // Show the live row, not the snapshot taken when the card was tapped, so notes and
+        // service-side updates made while the sheet is open are reflected.
+        val detection = remember(uiState.detections, selected.id) {
+            uiState.detections.firstOrNull { it.id == selected.id }
+        } ?: selected
+        val selectedEnrichedData by viewModel.selectedEnrichedData.collectAsState()
         // Load related detections when the sheet is shown
         LaunchedEffect(detection.id) {
             viewModel.loadRelatedDetections(detection)
         }
 
+        // "This is mine" / "Not mine" for the action bar; null when the detection cannot be
+        // tied to a device or is behavioural (following, evil twin, deauth, spam).
+        val ownDeviceAction = if (viewModel.canMarkAsOwnDevice(detection)) {
+            val isOwn = viewModel.isOwnDevice(detection, ownDeviceKeys)
+            OwnDeviceAction(isOwn) {
+                if (isOwn) viewModel.unmarkOwnDevice(detection) else viewModel.markAsOwnDevice(detection)
+            }
+        } else null
+
+        CompositionLocalProvider(LocalOwnDeviceAction provides ownDeviceAction) {
         DetectionDetailSheet(
             detection = detection,
-            enrichedData = viewModel.getEnrichedData(detection.id),
+            enrichedData = viewModel.getEnrichedData(detection.id)
+                ?: selectedEnrichedData?.takeIf { it.first == detection.id }?.second,
             privilegeMode = viewModel.privilegeMode,
             onDismiss = {
                 viewModel.clearRelatedDetections()
@@ -1141,6 +1186,7 @@ fun MainScreen(
             },
             onSeeAllRelatedClick = null
         )
+        }
     }
 
     // AI Analysis result dialog

@@ -52,6 +52,17 @@ class FlipperBluetoothClient(private val context: Context) {
         private const val FAP_LAUNCH_INITIAL_DELAY_MS = 4000L  // Initial wait for FAP to start BLE serial
 
         private const val MAX_MTU = 244
+        private const val DEFAULT_ATT_MTU = 23
+        private const val ATT_WRITE_OVERHEAD = 3
+
+        // Receive reassembly: largest frame the protocol allows is well under this
+        private const val MAX_RECEIVE_BUFFER_BYTES = 32 * 1024
+
+        // Write queue limits
+        private const val MAX_WRITE_QUEUE_CHUNKS = 512
+        private const val WRITE_ACK_TIMEOUT_MS = 3_000L
+        private const val MAX_WRITE_START_RETRIES = 5
+        private const val WRITE_RETRY_DELAY_MS = 50L
         private const val CONNECTION_TIMEOUT_MS = 15_000L
         private const val SCAN_TIMEOUT_MS = 10_000L
 
@@ -75,6 +86,15 @@ class FlipperBluetoothClient(private val context: Context) {
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val receiveBuffer = mutableListOf<Byte>()
+
+    // Outgoing write queue. Android allows one GATT write at a time; a second
+    // writeCharacteristic() before onCharacteristicWrite() is rejected as busy.
+    private val writeLock = Any()
+    private val writeQueue = java.util.ArrayDeque<ByteArray>()
+    private var writeInFlight = false
+    private var writeGeneration = 0L
+    private var writeStartFailures = 0
+    @Volatile private var negotiatedMtu = DEFAULT_ATT_MTU
 
     // State flows
     private val _connectionState = MutableStateFlow(FlipperConnectionState.DISCONNECTED)
@@ -136,6 +156,9 @@ class FlipperBluetoothClient(private val context: Context) {
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
             Log.i(TAG, "MTU changed to $mtu (status: $status)")
+            if (status == BluetoothGatt.GATT_SUCCESS && mtu > ATT_WRITE_OVERHEAD) {
+                negotiatedMtu = mtu
+            }
             // Guard against duplicate discoverServices calls (onMtuChanged can fire multiple times)
             if (!servicesDiscoveryStarted) {
                 servicesDiscoveryStarted = true
@@ -177,6 +200,23 @@ class FlipperBluetoothClient(private val context: Context) {
             }
         }
 
+        override fun onCharacteristicWrite(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int
+        ) {
+            if (characteristic.uuid != TX_CHAR_UUID) return
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                Log.w(TAG, "Characteristic write failed: status $status")
+                _lastError.value = "Bluetooth write failed (status $status)"
+            }
+            synchronized(writeLock) {
+                writeInFlight = false
+                writeGeneration++
+            }
+            pumpWriteQueue()
+        }
+
         override fun onReadRemoteRssi(gatt: BluetoothGatt, rssi: Int, status: Int) {
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 _currentRssi.value = rssi
@@ -208,12 +248,10 @@ class FlipperBluetoothClient(private val context: Context) {
             return false
         }
 
-        // Store address for potential FAP launch reconnection
-        pendingDeviceAddress = deviceAddress
-
-        // Only disconnect if not already launching FAP (reconnect scenario)
+        // Only tear down if not already launching FAP (reconnect scenario)
         if (!isLaunchingFap) {
-            disconnect()
+            gatt?.disconnect()
+            cleanup()
         } else {
             // Clear previous gatt without full cleanup
             gatt?.close()
@@ -221,6 +259,10 @@ class FlipperBluetoothClient(private val context: Context) {
             txCharacteristic = null
             rxCharacteristic = null
         }
+
+        // Store address for potential FAP launch reconnection. Must come after the
+        // teardown above, because cleanup() clears it.
+        pendingDeviceAddress = deviceAddress
 
         _connectionState.value = FlipperConnectionState.CONNECTING
 
@@ -242,7 +284,7 @@ class FlipperBluetoothClient(private val context: Context) {
 
             // Wait for connection - use longer timeout if launching FAP
             val timeout = if (isLaunchingFap) CONNECTION_TIMEOUT_MS * 2 else CONNECTION_TIMEOUT_MS
-            withTimeoutOrNull(timeout) {
+            val reached = withTimeoutOrNull(timeout) {
                 _connectionState.first {
                     it == FlipperConnectionState.READY ||
                     it == FlipperConnectionState.ERROR ||
@@ -250,7 +292,24 @@ class FlipperBluetoothClient(private val context: Context) {
                 }
             }
 
+            if (reached == null) {
+                // Timed out: do not leave a half-open GATT behind
+                Log.w(TAG, "Connection attempt timed out (state=${_connectionState.value}), closing GATT")
+                _lastError.value = "Connection timed out"
+                gatt?.disconnect()
+                cleanup()
+                _connectedDevice.value = null
+                _connectionState.value = FlipperConnectionState.DISCONNECTED
+            } else if (reached == FlipperConnectionState.ERROR) {
+                // Failed: release the GATT but keep the ERROR state for the UI
+                gatt?.disconnect()
+                cleanup()
+                _connectedDevice.value = null
+            }
+
             _connectionState.value == FlipperConnectionState.READY
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Connection failed", e)
             _lastError.value = e.message
@@ -263,6 +322,12 @@ class FlipperBluetoothClient(private val context: Context) {
     fun disconnect() {
         gatt?.disconnect()
         cleanup()
+        // cleanup() closes the GATT, so onConnectionStateChange will not fire
+        rssiReadJob?.cancel()
+        rssiReadJob = null
+        _currentRssi.value = null
+        _connectedDevice.value = null
+        _connectionState.value = FlipperConnectionState.DISCONNECTED
     }
 
     /**
@@ -285,7 +350,14 @@ class FlipperBluetoothClient(private val context: Context) {
         fapLaunchAttempts = 0
         pendingDeviceAddress = null
         servicesDiscoveryStarted = false
-        receiveBuffer.clear()
+        negotiatedMtu = DEFAULT_ATT_MTU
+        synchronized(receiveBuffer) { receiveBuffer.clear() }
+        synchronized(writeLock) {
+            writeQueue.clear()
+            writeInFlight = false
+            writeGeneration++
+            writeStartFailures = 0
+        }
     }
 
     private fun setupCharacteristics(gatt: BluetoothGatt) {
@@ -486,7 +558,13 @@ class FlipperBluetoothClient(private val context: Context) {
             val headerBytes = receiveBuffer.take(4).toByteArray()
             val expectedSize = FlipperProtocol.getExpectedMessageSize(headerBytes)
 
-            if (expectedSize <= 0 || receiveBuffer.size < expectedSize) break
+            if (expectedSize <= 0) {
+                // Invalid header (bad version byte or impossible length): drop one
+                // byte and resynchronise instead of stalling on it forever.
+                receiveBuffer.removeAt(0)
+                continue
+            }
+            if (receiveBuffer.size < expectedSize) break
 
             val messageData = receiveBuffer.take(expectedSize).toByteArray()
             repeat(expectedSize) { receiveBuffer.removeAt(0) }
@@ -501,6 +579,12 @@ class FlipperBluetoothClient(private val context: Context) {
             } else {
                 Log.w(TAG, "Failed to parse message of size $expectedSize")
             }
+        }
+
+        // Safety net: never let a stalled partial frame grow without bound
+        if (receiveBuffer.size > MAX_RECEIVE_BUFFER_BYTES) {
+            Log.w(TAG, "Receive buffer exceeded $MAX_RECEIVE_BUFFER_BYTES bytes, discarding")
+            receiveBuffer.clear()
         }
     }
 
@@ -534,23 +618,116 @@ class FlipperBluetoothClient(private val context: Context) {
         else -> FlipperWipsEventType.DEAUTH_DETECTED
     }
 
+    /**
+     * Queue [data] for transmission to the Flipper.
+     *
+     * The payload is split into ATT-sized chunks (MTU - 3) and written one chunk at a
+     * time, each waiting for onCharacteristicWrite before the next is issued.
+     *
+     * @return true if the whole message was accepted into the write queue, false if
+     *         there is no ready connection or the queue is full.
+     */
     fun send(data: ByteArray): Boolean {
-        val tx = txCharacteristic ?: return false
-        val g = gatt ?: return false
+        if (txCharacteristic == null || gatt == null) return false
+        if (data.isEmpty()) return false
 
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                g.writeCharacteristic(tx, data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
-            } else {
-                @Suppress("DEPRECATION")
-                tx.value = data
-                @Suppress("DEPRECATION")
-                g.writeCharacteristic(tx)
+        val chunkSize = (negotiatedMtu - ATT_WRITE_OVERHEAD).coerceAtLeast(1)
+        val chunkCount = (data.size + chunkSize - 1) / chunkSize
+
+        synchronized(writeLock) {
+            if (writeQueue.size + chunkCount > MAX_WRITE_QUEUE_CHUNKS) {
+                Log.w(TAG, "Write queue full (${writeQueue.size} chunks), dropping ${data.size} byte message")
+                return false
             }
-            true
-        } catch (e: Exception) {
-            Log.e(TAG, "Send failed", e)
-            false
+            // Enqueue all chunks of one message atomically so frames never interleave
+            var offset = 0
+            while (offset < data.size) {
+                val end = minOf(offset + chunkSize, data.size)
+                writeQueue.addLast(data.copyOfRange(offset, end))
+                offset = end
+            }
+        }
+        pumpWriteQueue()
+        return true
+    }
+
+    /**
+     * Start the next queued write if none is in flight.
+     */
+    private fun pumpWriteQueue() {
+        val generation: Long = synchronized(writeLock) {
+            if (writeInFlight) return
+            val chunk = writeQueue.peekFirst() ?: return
+            val tx = txCharacteristic
+            val g = gatt
+            if (tx == null || g == null) {
+                writeQueue.clear()
+                return
+            }
+
+            val started = try {
+                startGattWrite(g, tx, chunk)
+            } catch (e: Exception) {
+                Log.e(TAG, "Send failed", e)
+                false
+            }
+
+            if (started) {
+                writeQueue.pollFirst()
+                writeInFlight = true
+                writeStartFailures = 0
+                ++writeGeneration
+            } else {
+                writeStartFailures++
+                if (writeStartFailures > MAX_WRITE_START_RETRIES) {
+                    Log.e(TAG, "GATT write could not be started after $writeStartFailures attempts, dropping ${writeQueue.size} queued chunks")
+                    _lastError.value = "Bluetooth write failed"
+                    writeQueue.clear()
+                    writeStartFailures = 0
+                    return
+                }
+                // Stack busy: retry shortly
+                scope.launch {
+                    delay(WRITE_RETRY_DELAY_MS)
+                    pumpWriteQueue()
+                }
+                return
+            }
+        }
+
+        // Watchdog: if the stack never calls onCharacteristicWrite, do not stall forever
+        scope.launch {
+            delay(WRITE_ACK_TIMEOUT_MS)
+            val timedOut = synchronized(writeLock) {
+                if (writeInFlight && writeGeneration == generation) {
+                    writeInFlight = false
+                    writeGeneration++
+                    true
+                } else {
+                    false
+                }
+            }
+            if (timedOut) {
+                Log.w(TAG, "Timed out waiting for write acknowledgement, continuing queue")
+                pumpWriteQueue()
+            }
+        }
+    }
+
+    private fun startGattWrite(
+        g: BluetoothGatt,
+        tx: BluetoothGattCharacteristic,
+        chunk: ByteArray
+    ): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            g.writeCharacteristic(tx, chunk, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) ==
+                BluetoothStatusCodes.SUCCESS
+        } else {
+            tx.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            @Suppress("DEPRECATION")
+            tx.value = chunk
+            @Suppress("DEPRECATION")
+            g.writeCharacteristic(tx)
         }
     }
 

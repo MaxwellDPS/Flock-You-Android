@@ -124,6 +124,7 @@ struct FlockUsbCdc {
     FuriStreamBuffer* tx_stream;
     FuriMutex* mutex;
     FuriSemaphore* rx_semaphore;  // Semaphore to signal RX thread when data arrives
+    FuriSemaphore* tx_semaphore;  // Released when the IN endpoint finished the previous packet
     bool connected;
     bool running;
     bool paused;  // True when temporarily stopped for IR scanning

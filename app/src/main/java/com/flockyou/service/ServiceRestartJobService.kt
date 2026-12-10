@@ -28,7 +28,9 @@ class ServiceRestartJobService : JobService() {
         }
 
         // Check if service is already running
-        if (ScanningService.isScanning.value) {
+        // isScanning is process-local: valid here because this JobService runs in the same
+        // (:scanning) process as ScanningService. The heartbeat check catches a hung scan loop.
+        if (ScanningService.isScanning.value && !ServiceRestartReceiver.isServiceSilent(this)) {
             Log.d(TAG, "Service is already running")
             return false
         }

@@ -75,6 +75,15 @@ fun ServiceHealthStatusScreen(
         }
     }
 
+    // The flows above do not re-emit when the refreshed data equals the old data (service
+    // stopped or idle), so also clear the spinner after a short timeout.
+    LaunchedEffect(isRefreshing) {
+        if (isRefreshing) {
+            kotlinx.coroutines.delay(3000)
+            isRefreshing = false
+        }
+    }
+
     // Calculate error counts for badges
     val detectorErrorCount = detectorHealth.values.count { !it.isHealthy && it.isRunning }
     val totalErrorCount = detectorErrorCount + uiState.recentErrors.size
@@ -574,7 +583,9 @@ private fun DashboardContent(
     onNavigateToErrors: () -> Unit,
     onNavigateToUnhealthy: () -> Unit
 ) {
-    val totalDetectors = if (detectorHealth.isEmpty()) 8 else detectorHealth.size
+    // Score against detectors that are actually running. Detectors the user has switched off
+    // (GNSS, RF and ultrasonic are off by default) are not unhealthy.
+    val totalDetectors = if (detectorHealth.isEmpty()) 8 else detectorHealth.values.count { it.isRunning }
     val healthyCount = detectorHealth.values.count { it.isHealthy && it.isRunning }
     val unhealthyCount = detectorHealth.values.count { !it.isHealthy && it.isRunning }
     val errorCount = uiState.recentErrors.size

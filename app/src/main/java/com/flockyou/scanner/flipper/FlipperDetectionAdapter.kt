@@ -210,7 +210,10 @@ class FlipperDetectionAdapter {
             serviceUuids = device.serviceUuids,
             rssi = device.rssi,
             latitude = latitude,
-            longitude = longitude
+            longitude = longitude,
+            // The Flipper reports the advertiser address type; use it instead of guessing
+            // randomisation from the address bits.
+            isRandomAddress = device.addressType != BleAddressType.PUBLIC
         )
 
         // Process for unwanted tracking (AirTag stalking detection)
@@ -446,9 +449,13 @@ class FlipperDetectionAdapter {
             WipsSeverity.INFO -> ThreatLevel.INFO
         }
 
+        // event.timestamp comes from the Flipper and is uptime seconds (furi_get_tick),
+        // not wall-clock time. Stamp with the phone's clock like every other path.
+        val now = System.currentTimeMillis()
+
         return Detection(
             id = UUID.randomUUID().toString(),
-            timestamp = event.timestamp,
+            timestamp = now,
             protocol = DetectionProtocol.WIFI,
             detectionMethod = when (event.type) {
                 FlipperWipsEventType.EVIL_TWIN_DETECTED -> DetectionMethod.WIFI_EVIL_TWIN
@@ -468,7 +475,7 @@ class FlipperDetectionAdapter {
             threatLevel = threatLevel,
             detectionSource = DetectionSource.FLIPPER_WIPS,
             rawData = "alert_type:${event.type.name},ssid:${event.ssid},bssid:${event.bssid},description:${event.description},severity:${event.severity.name}",
-            lastSeenTimestamp = event.timestamp
+            lastSeenTimestamp = now
         )
     }
 

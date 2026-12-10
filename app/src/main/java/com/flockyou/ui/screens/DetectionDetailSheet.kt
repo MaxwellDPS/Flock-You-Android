@@ -59,8 +59,10 @@ fun DetectionDetailSheet(
     val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy HH:mm:ss", Locale.getDefault()) }
 
     // State for the Add Note dialog
-    var showNoteDialog by remember { mutableStateOf(false) }
-    var noteText by remember { mutableStateOf(detection.userNote ?: "") }
+    // Keyed on the detection so switching to a related detection (or a note saved elsewhere)
+    // never leaves another detection's text in the editor.
+    var showNoteDialog by remember(detection.id) { mutableStateOf(false) }
+    var noteText by remember(detection.id, detection.userNote) { mutableStateOf(detection.userNote ?: "") }
 
     // Note Dialog
     if (showNoteDialog) {
@@ -224,15 +226,22 @@ fun DetectionDetailSheet(
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
-                                    // Show "Pending LLM" indicator if not yet LLM analyzed
-                                    if (!detection.llmAnalyzed) {
+                                    // A rule-based result is final unless an LLM engine is
+                                    // active; only then is an LLM pass still outstanding.
+                                    val llmEngineActive by com.flockyou.ai.EnrichmentStatus.llmEngineActive.collectAsState()
+                                    val llmStillPossible = com.flockyou.ai.EnrichmentStatus.canPrioritize(
+                                        com.flockyou.ai.EnrichmentStatus.stateOf(detection.analyzedAt, detection.llmAnalyzed),
+                                        llmEngineActive,
+                                        com.flockyou.ai.EnrichmentStatus.hasUserVerdict(detection.fpCategory)
+                                    )
+                                    if (!detection.llmAnalyzed && detection.analyzedAt != null && llmStillPossible) {
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Surface(
                                             shape = RoundedCornerShape(4.dp),
                                             color = MaterialTheme.colorScheme.secondaryContainer
                                         ) {
                                             Text(
-                                                text = "LLM pending",
+                                                text = "AI analysis not run yet",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -276,7 +285,10 @@ fun DetectionDetailSheet(
                                             color = verdictColor
                                         )
                                         Text(
-                                            text = "$fpPercent% confidence",
+                                            // fpScore is the false-positive likelihood, not
+                                            // confidence in the verdict above ("Likely genuine
+                                            // threat - 0% confidence" was this number mislabelled).
+                                            text = com.flockyou.ai.EnrichmentStatus.fpLikelihoodText(detection.fpScore!!),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = verdictColor.copy(alpha = 0.8f)
                                         )
@@ -478,7 +490,7 @@ fun DetectionDetailSheet(
                         Column {
                             // Coordinates display
                             Text(
-                                text = "%.6f, %.6f".format(detection.latitude, detection.longitude),
+                                text = "%.6f, %.6f".format(Locale.US, detection.latitude, detection.longitude),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontFamily = FontFamily.Monospace,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -496,6 +508,9 @@ fun DetectionDetailSheet(
                                 val lat = detection.latitude!!
                                 val lon = detection.longitude!!
 
+                                // Keyed on the detection so the map and marker are rebuilt when the
+                                // sheet switches to a related detection.
+                                key(detection.id, lat, lon) {
                                 AndroidView(
                                     modifier = Modifier.fillMaxSize(),
                                     factory = { ctx ->
@@ -515,11 +530,9 @@ fun DetectionDetailSheet(
                                             overlays.add(marker)
                                         }
                                     },
-                                    update = { map ->
-                                        map.controller.setCenter(GeoPoint(lat, lon))
-                                        map.invalidate()
-                                    }
+                                    onRelease = { map -> map.onDetach() }
                                 )
+                                }
 
                                 // OSM Attribution overlay
                                 Surface(
@@ -1293,35 +1306,34 @@ internal fun buildDetectionShareText(detection: Detection, context: android.cont
  * Build a JSON export of a detection
  */
 internal fun buildDetectionExportJson(detection: Detection): String {
-    val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", java.util.Locale.getDefault())
-    return buildString {
-        appendLine("{")
-        appendLine("  \"id\": \"${detection.id}\",")
-        appendLine("  \"timestamp\": \"${dateFormat.format(java.util.Date(detection.timestamp))}\",")
-        appendLine("  \"lastSeenTimestamp\": \"${dateFormat.format(java.util.Date(detection.lastSeenTimestamp))}\",")
-        appendLine("  \"deviceType\": \"${detection.deviceType.name}\",")
-        appendLine("  \"deviceTypeDisplayName\": \"${detection.deviceType.displayName}\",")
-        appendLine("  \"threatLevel\": \"${detection.threatLevel.name}\",")
-        appendLine("  \"threatScore\": ${detection.threatScore},")
-        appendLine("  \"protocol\": \"${detection.protocol.name}\",")
-        appendLine("  \"detectionMethod\": \"${detection.detectionMethod.name}\",")
-        appendLine("  \"rssi\": ${detection.rssi},")
-        appendLine("  \"signalStrength\": \"${detection.signalStrength.name}\",")
-        detection.macAddress?.let { appendLine("  \"macAddress\": \"$it\",") }
-        detection.ssid?.let { appendLine("  \"ssid\": \"${it.replace("\"", "\\\"")}\",") }
-        detection.deviceName?.let { appendLine("  \"deviceName\": \"${it.replace("\"", "\\\"")}\",") }
-        detection.manufacturer?.let { appendLine("  \"manufacturer\": \"${it.replace("\"", "\\\"")}\",") }
-        detection.latitude?.let { appendLine("  \"latitude\": $it,") }
-        detection.longitude?.let { appendLine("  \"longitude\": $it,") }
-        appendLine("  \"seenCount\": ${detection.seenCount},")
-        appendLine("  \"isActive\": ${detection.isActive},")
-        appendLine("  \"detectionSource\": \"${detection.detectionSource.name}\",")
-        detection.fpScore?.let { appendLine("  \"fpScore\": $it,") }
-        detection.fpReason?.let { appendLine("  \"fpReason\": \"${it.replace("\"", "\\\"")}\",") }
-        detection.fpCategory?.let { appendLine("  \"fpCategory\": \"$it\",") }
-        detection.userNote?.let { appendLine("  \"userNote\": \"${it.replace("\"", "\\\"").replace("\n", "\\n")}\",") }
-        appendLine("  \"confirmedThreat\": ${detection.confirmedThreat},")
-        appendLine("  \"exportedAt\": \"${dateFormat.format(java.util.Date())}\"")
-        appendLine("}")
-    }
+    val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", java.util.Locale.US)
+    // Built with JSONObject so attacker-controlled strings (SSID, BLE name) are escaped properly.
+    val json = org.json.JSONObject()
+    json.put("id", detection.id)
+    json.put("timestamp", dateFormat.format(java.util.Date(detection.timestamp)))
+    json.put("lastSeenTimestamp", dateFormat.format(java.util.Date(detection.lastSeenTimestamp)))
+    json.put("deviceType", detection.deviceType.name)
+    json.put("deviceTypeDisplayName", detection.deviceType.displayName)
+    json.put("threatLevel", detection.threatLevel.name)
+    json.put("threatScore", detection.threatScore)
+    json.put("protocol", detection.protocol.name)
+    json.put("detectionMethod", detection.detectionMethod.name)
+    json.put("rssi", detection.rssi)
+    json.put("signalStrength", detection.signalStrength.name)
+    detection.macAddress?.let { json.put("macAddress", it) }
+    detection.ssid?.let { json.put("ssid", it) }
+    detection.deviceName?.let { json.put("deviceName", it) }
+    detection.manufacturer?.let { json.put("manufacturer", it) }
+    detection.latitude?.takeIf { it.isFinite() }?.let { json.put("latitude", it) }
+    detection.longitude?.takeIf { it.isFinite() }?.let { json.put("longitude", it) }
+    json.put("seenCount", detection.seenCount)
+    json.put("isActive", detection.isActive)
+    json.put("detectionSource", detection.detectionSource.name)
+    detection.fpScore?.takeIf { it.isFinite() }?.let { json.put("fpScore", it.toDouble()) }
+    detection.fpReason?.let { json.put("fpReason", it) }
+    detection.fpCategory?.let { json.put("fpCategory", it) }
+    detection.userNote?.let { json.put("userNote", it) }
+    json.put("confirmedThreat", detection.confirmedThreat)
+    json.put("exportedAt", dateFormat.format(java.util.Date()))
+    return json.toString(2)
 }

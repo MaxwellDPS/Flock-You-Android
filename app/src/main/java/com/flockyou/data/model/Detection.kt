@@ -98,6 +98,13 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     CELL_RAPID_SWITCHING("Rapid Cell Switching", "Phone switching towers abnormally fast"),
     CELL_SIGNAL_ANOMALY("Signal Anomaly", "Sudden unexplained signal strength change"),
     CELL_LAC_TAC_ANOMALY("Location Area Anomaly", "LAC/TAC changed unexpectedly"),
+    // Privileged telephony sources (system / OEM builds, service/telephony/)
+    CELL_MODEM_NULL_CIPHER("Modem Null/Weak Cipher", "Modem reported an unencrypted or broken-cipher connection"),
+    CELL_IDENTIFIER_DISCLOSURE("Identifier Disclosure", "Modem reported IMSI/IMEI sent to the network unencrypted"),
+    CELL_REGISTRATION_REJECT("Network Reject", "Registration rejected with a cause usable for downgrade or denial of service"),
+    CELL_BARRING_ANOMALY("Cell Barring", "Serving cell barred normal services"),
+    CELL_NETWORK_SCAN_FINDING("Network Scan Finding", "Nearby-cell scan found supporting evidence for an anomaly"),
+    CELL_FAKE_EMERGENCY_ALERT("Suspicious Emergency Alert", "Emergency alert with signs of spoofing"),
     // Shannon SDM modem-level detection methods (OEM only)
     SDM_NULL_CIPHER_DETECTED("SDM Null Cipher", "Modem-level: null cipher negotiated (definitive IMSI catcher)"),
     SDM_IMSI_PAGING_DETECTED("SDM IMSI Paging", "Modem-level: network requested IMSI identity"),
@@ -281,7 +288,15 @@ enum class ThreatLevel(val displayName: String, val description: String) {
     HIGH("High", "Confirmed surveillance device - recording vehicle data"),
     MEDIUM("Medium", "Likely surveillance equipment"),
     LOW("Low", "Possible surveillance device"),
-    INFO("Info", "Device of interest - may not be surveillance")
+    INFO("Info", "Device of interest - may not be surveillance");
+
+    /**
+     * Numeric severity: INFO = 0 ... CRITICAL = 4. Higher means more severe.
+     *
+     * Always compare on this. The enum is declared most-severe-first, so `ordinal`,
+     * `compareTo`, `maxOf` and `>=` on the enum itself run the opposite way.
+     */
+    val severity: Int get() = INFO.ordinal - ordinal
 }
 
 /**

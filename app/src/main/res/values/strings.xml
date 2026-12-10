@@ -320,6 +320,7 @@
     <!-- App Title -->
     <string name="app_title_flock">FLOCK</string>
     <string name="app_title_you">YOU</string>
+    <string name="app_header_oem_label">OEM</string>
     <string name="app_title_full">Flock You</string>
     <string name="app_title_full_spaced">FLOCK YOU</string>
 

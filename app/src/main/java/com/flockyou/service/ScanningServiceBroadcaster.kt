@@ -38,11 +38,26 @@ internal inline fun ScanningService.broadcastToClients(createMessage: () -> Mess
             val clientMsg = Message.obtain(msg)
             client.send(clientMsg)
         } catch (e: RemoteException) {
-            // Remove dead client - safe with CopyOnWriteArrayList
-            ipcClients.remove(client)
+            handleClientSendFailure(client, e)
         }
     }
     msg.recycle()
+}
+
+/**
+ * A send to an IPC client failed. Only a DeadObjectException means the client process is gone.
+ * Other RemoteExceptions - notably TransactionTooLargeException from one oversized payload -
+ * say nothing about the client's health; evicting on those permanently silenced a live UI,
+ * because clients only register once (in onServiceConnected).
+ */
+internal fun ScanningService.handleClientSendFailure(client: Messenger, e: RemoteException) {
+    if (e is android.os.DeadObjectException) {
+        ipcClients.remove(client)
+        threadingMonitor.updateIpcClientCount(ipcClients.size)
+        Log.d(TAG, "Removed dead IPC client (remaining: ${ipcClients.size})")
+    } else {
+        Log.w(TAG, "IPC send failed, keeping client registered: ${e.javaClass.simpleName}: ${e.message}")
+    }
 }
 
 // ==================== State & Lifecycle Broadcasts ====================
@@ -55,7 +70,7 @@ internal fun ScanningService.broadcastStateToClients() {
         try {
             sendStateToClient(client)
         } catch (e: RemoteException) {
-            ipcClients.remove(client)
+            handleClientSendFailure(client, e)
         }
     }
 }
@@ -96,7 +111,7 @@ internal fun ScanningService.sendStateToClient(client: Messenger) {
         Log.d(TAG, "sendAllDataToClient completed")
     } catch (e: RemoteException) {
         Log.e(TAG, "Failed to send state to client", e)
-        ipcClients.remove(client)
+        handleClientSendFailure(client, e)
     }
 }
 
@@ -238,6 +253,14 @@ internal fun ScanningService.sendAllDataToClient(client: Messenger) {
 
         // Send threading data
         sendThreadingDataToClient(client)
+
+        // Data that otherwise only arrives on change: battery mode, correlated threats and
+        // the in-memory detection list (these go to every client; cheap and idempotent)
+        broadcastBatteryState()
+        broadcastCorrelatedThreats()
+        broadcastEphemeralDetections(force = true)
+        // Android Auto reads only this list; without it a new client waited a full scan cycle
+        broadcastActiveDetections()
     } catch (e: RemoteException) {
         Log.e(TAG, "Failed to send all data to client", e)
     }
@@ -485,7 +508,12 @@ internal fun ScanningService.broadcastActiveDetections() {
     if (ipcClients.isEmpty()) return
     serviceScope.launch {
         try {
-            val activeDetections = repository.activeDetections.first()
+            // In ephemeral mode (or with the database unavailable) detections only exist in RAM
+            val activeDetections = if (useEphemeralStorage) {
+                ephemeralRepository.activeDetections.first()
+            } else {
+                repository.activeDetections.first()
+            }
             val json = ScanningServiceIpc.gson.toJson(activeDetections)
             broadcastToClients {
                 Message.obtain(null, ScanningServiceIpc.MSG_ACTIVE_DETECTIONS).apply {
@@ -494,9 +522,74 @@ internal fun ScanningService.broadcastActiveDetections() {
                     }
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error broadcasting active detections", e)
         }
+    }
+}
+
+/** Minimum spacing between unforced ephemeral-list pushes (the periodic refresh catches up). */
+private const val EPHEMERAL_BROADCAST_MIN_INTERVAL_MS = 1000L
+
+/**
+ * Push the in-memory detection list to IPC clients. The list lives only in this process, so
+ * the UI process has no other way to see detections made in ephemeral mode.
+ * Sends an empty list when in-memory storage is not in use so clients drop stale data.
+ */
+internal fun ScanningService.broadcastEphemeralDetections(force: Boolean = false) {
+    if (ipcClients.isEmpty()) return
+    val now = System.currentTimeMillis()
+    val last = lastEphemeralBroadcastMs.get()
+    if (!force && now - last < EPHEMERAL_BROADCAST_MIN_INTERVAL_MS) return
+    lastEphemeralBroadcastMs.set(now)
+
+    serviceScope.launch {
+        try {
+            val detections = if (useEphemeralStorage) {
+                ephemeralRepository.getAllDetectionsSnapshot()
+            } else {
+                emptyList()
+            }
+            val json = ScanningServiceIpc.gson.toJson(detections)
+            broadcastToClients {
+                Message.obtain(null, ScanningServiceIpc.MSG_EPHEMERAL_DETECTIONS).apply {
+                    data = Bundle().apply {
+                        putString(ScanningServiceIpc.KEY_EPHEMERAL_DETECTIONS_JSON, json)
+                    }
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Error broadcasting ephemeral detections", e)
+        }
+    }
+}
+
+/**
+ * Reply to MSG_REQUEST_ENRICHED_DATA. EnrichedDataCache is per-process, so the UI process
+ * asks the service for the entry. Always replies (no payload when missing/expired).
+ */
+internal fun ScanningService.sendEnrichedDataToClient(client: Messenger, detectionId: String?) {
+    if (detectionId == null) return
+    val msg = Message.obtain(null, ScanningServiceIpc.MSG_ENRICHED_DATA)
+    val bundle = Bundle().apply { putString(ScanningServiceIpc.KEY_DETECTION_ID, detectionId) }
+    try {
+        enrichedDataCache.get(detectionId)?.let { data ->
+            val json = ScanningServiceIpc.gson.toJson(data)
+            bundle.putString(ScanningServiceIpc.KEY_ENRICHED_DATA_JSON, json)
+            bundle.putString(ScanningServiceIpc.KEY_ENRICHED_DATA_CLASS, data.javaClass.name)
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to serialize enriched data for $detectionId", e)
+    }
+    msg.data = bundle
+    try {
+        client.send(msg)
+    } catch (e: RemoteException) {
+        handleClientSendFailure(client, e)
     }
 }
 
@@ -556,10 +649,10 @@ internal fun ScanningService.broadcastBatteryState() {
     broadcastToClients {
         Message.obtain(null, ScanningServiceIpc.MSG_BATTERY_STATE).apply {
             data = Bundle().apply {
-                putString("mode", ScanningServiceState.currentBatteryMode.value.id)
-                putString("modeName", ScanningServiceState.currentBatteryMode.value.displayName)
-                putInt("batteryPercent", currentBatteryPercent)
-                putBoolean("isCharging", isCharging)
+                putString(ScanningServiceIpc.KEY_BATTERY_MODE, ScanningServiceState.currentBatteryMode.value.id)
+                putString(ScanningServiceIpc.KEY_BATTERY_MODE_NAME, ScanningServiceState.currentBatteryMode.value.displayName)
+                putInt(ScanningServiceIpc.KEY_BATTERY_PERCENT, currentBatteryPercent)
+                putBoolean(ScanningServiceIpc.KEY_BATTERY_CHARGING, isCharging)
             }
         }
     }
@@ -617,6 +710,9 @@ internal fun ScanningService.broadcastAllDataToClients() {
     broadcastGnssData()
     broadcastLastDetection()
     broadcastActiveDetections()
+    broadcastEphemeralDetections(force = true)
+    broadcastCorrelatedThreats()
+    broadcastBatteryState()
     broadcastDetectorHealth()
 }
 
@@ -658,10 +754,49 @@ internal fun ScanningService.broadcastCorrelationResults(result: com.flockyou.ai
                     // Serialize correlation types found
                     val types = result.correlationsByType.entries.map { "${it.key.name}:${it.value}" }
                     putStringArrayList("correlation_types", ArrayList(types))
+                    // The threats themselves - the UI process cannot see this process's
+                    // CrossDomainAnalyzer, so a bare count was all it ever received.
+                    putString(
+                        ScanningServiceIpc.KEY_CORRELATED_THREATS_JSON,
+                        correlatedThreatsJson(result.correlatedThreats)
+                    )
                 }
             }
         }
     } catch (e: Exception) {
         Log.e(TAG, "Failed to broadcast correlation results: ${e.message}", e)
+    }
+}
+
+/** Cap on correlated threats per message (each embeds its detections; keep the Binder payload small). */
+private const val MAX_CORRELATED_THREATS_PER_MESSAGE = 20
+
+private fun correlatedThreatsJson(threats: List<com.flockyou.ai.correlation.CorrelatedThreat>): String {
+    val top = threats
+        .sortedWith(
+            compareByDescending<com.flockyou.ai.correlation.CorrelatedThreat> { it.combinedThreatLevel.severity }
+                .thenByDescending { it.correlationScore }
+        )
+        .take(MAX_CORRELATED_THREATS_PER_MESSAGE)
+    return ScanningServiceIpc.gson.toJson(top)
+}
+
+/**
+ * Send the analyzer's current correlated-threat list (possibly empty) to all IPC clients.
+ * Used for initial sync and to clear stale threats on the client once they age out.
+ */
+internal fun ScanningService.broadcastCorrelatedThreats() {
+    if (ipcClients.isEmpty()) return
+    try {
+        val json = correlatedThreatsJson(crossDomainAnalyzer.correlatedThreats.value)
+        broadcastToClients {
+            Message.obtain(null, ScanningServiceIpc.MSG_CORRELATION_RESULTS).apply {
+                data = Bundle().apply {
+                    putString(ScanningServiceIpc.KEY_CORRELATED_THREATS_JSON, json)
+                }
+            }
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to broadcast correlated threats: ${e.message}", e)
     }
 }

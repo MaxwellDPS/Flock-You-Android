@@ -54,7 +54,9 @@ sealed class PrivilegeMode {
     data class OEM(
         val oemName: String? = null,
         val platformSigned: Boolean = false,
-        val hasReadPrivilegedPhoneState: Boolean = false
+        val hasReadPrivilegedPhoneState: Boolean = false,
+        /** The installed app really carries FLAG_PERSISTENT (not merely "could"). */
+        val isPersistentProcess: Boolean = false
     ) : PrivilegeMode() {
         override fun toString() = "OEM(name=$oemName, platformSigned=$platformSigned, phoneState=$hasReadPrivilegedPhoneState)"
     }
@@ -102,10 +104,15 @@ sealed class PrivilegeMode {
         get() = this !is Sideload
 
     /**
-     * Check if process can be marked as persistent.
+     * Whether the app's main process is a persistent process.
+     *
+     * This used to be `this is OEM`, which claimed persistence for every OEM install even
+     * though no manifest declared android:persistent. It now reports what the system says:
+     * true only when the OEM build was made with -POEM_PERSISTENT_PROCESS=true and the
+     * installed app carries FLAG_PERSISTENT.
      */
     val canBePersistent: Boolean
-        get() = this is OEM
+        get() = this is OEM && isPersistentProcess
 }
 
 /**
@@ -125,6 +132,8 @@ object PrivilegeModeDetector {
     private const val PERMISSION_BLUETOOTH_PRIVILEGED = "android.permission.BLUETOOTH_PRIVILEGED"
     private const val PERMISSION_LOCAL_MAC_ADDRESS = "android.permission.LOCAL_MAC_ADDRESS"
     private const val PERMISSION_CONNECTIVITY_INTERNAL = "android.permission.CONNECTIVITY_INTERNAL"
+    private const val PERMISSION_NETWORK_SETTINGS = "android.permission.NETWORK_SETTINGS"
+    private const val PLATFORM_PACKAGE = "android"
 
     // Cache the detected mode
     @Volatile
@@ -172,6 +181,12 @@ object PrivilegeModeDetector {
         val hasBluetoothPrivileged = hasPermission(context, PERMISSION_BLUETOOTH_PRIVILEGED)
         val hasLocalMac = hasPermission(context, PERMISSION_LOCAL_MAC_ADDRESS)
         val hasConnectivityInternal = hasPermission(context, PERMISSION_CONNECTIVITY_INTERNAL)
+        // WifiManager.setScanThrottleEnabled() requires NETWORK_SETTINGS, which is
+        // signature-level: a priv-app that is not platform-signed never holds it, whatever
+        // other privileged permissions it has. Inferring the capability from
+        // BLUETOOTH_PRIVILEGED / CONNECTIVITY_INTERNAL reported "can disable" when the call
+        // would fail, and the 10 s scan interval chosen on that basis hit the throttle.
+        val hasNetworkSettings = hasPermission(context, PERMISSION_NETWORK_SETTINGS)
 
         Log.d(TAG, "Permissions: peersMac=$hasPeersMac, privilegedPhone=$hasPrivilegedPhone, btPrivileged=$hasBluetoothPrivileged")
 
@@ -181,16 +196,16 @@ object PrivilegeModeDetector {
             return PrivilegeMode.OEM(
                 oemName = oemName,
                 platformSigned = true,
-                hasReadPrivilegedPhoneState = true
+                hasReadPrivilegedPhoneState = true,
+                isPersistentProcess = isPersistentApp(context)
             )
         }
 
         // System Mode: Privileged app with system permissions
         if (isPrivilegedApp || isSystemApp) {
-            val canDisableThrottle = hasConnectivityInternal || hasBluetoothPrivileged
             return PrivilegeMode.System(
                 hasPrivilegedPermissions = hasBluetoothPrivileged,
-                canDisableThrottling = canDisableThrottle,
+                canDisableThrottling = hasNetworkSettings,
                 hasPeersMacPermission = hasPeersMac || hasLocalMac
             )
         }
@@ -199,7 +214,7 @@ object PrivilegeModeDetector {
         if (hasPeersMac || hasBluetoothPrivileged || hasLocalMac) {
             return PrivilegeMode.System(
                 hasPrivilegedPermissions = hasBluetoothPrivileged,
-                canDisableThrottling = hasBluetoothPrivileged,
+                canDisableThrottling = hasNetworkSettings,
                 hasPeersMacPermission = hasPeersMac || hasLocalMac
             )
         }
@@ -220,6 +235,21 @@ object PrivilegeModeDetector {
             (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
         } catch (e: PackageManager.NameNotFoundException) {
             Log.e(TAG, "Failed to check system app status", e)
+            false
+        }
+    }
+
+    /**
+     * True when the installed app is actually flagged persistent, i.e. the build declares
+     * android:persistent="true" (OEM flavor with -POEM_PERSISTENT_PROCESS=true) AND the system
+     * honoured it (system apps only).
+     */
+    fun isPersistentApp(context: Context): Boolean {
+        return try {
+            val appInfo = context.packageManager.getApplicationInfo(context.packageName, 0)
+            (appInfo.flags and ApplicationInfo.FLAG_PERSISTENT) != 0 &&
+                (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+        } catch (e: Exception) {
             false
         }
     }
@@ -252,57 +282,13 @@ object PrivilegeModeDetector {
      */
     fun isPlatformSigned(context: Context): Boolean {
         return try {
-            val pm = context.packageManager
-
-            // Compare signatures with a known platform package (like "android" settings)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val appSignatures = pm.getPackageInfo(
-                    context.packageName,
-                    PackageManager.GET_SIGNING_CERTIFICATES
-                ).signingInfo
-
-                val platformSignatures = pm.getPackageInfo(
-                    "android",
-                    PackageManager.GET_SIGNING_CERTIFICATES
-                ).signingInfo
-
-                if (appSignatures != null && platformSignatures != null) {
-                    val appSigs = appSignatures.apkContentsSigners
-                    val platformSigs = platformSignatures.apkContentsSigners
-
-                    for (appSig in appSigs) {
-                        for (platformSig in platformSigs) {
-                            if (appSig == platformSig) {
-                                return true
-                            }
-                        }
-                    }
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                val appSignatures = pm.getPackageInfo(
-                    context.packageName,
-                    PackageManager.GET_SIGNATURES
-                ).signatures
-
-                @Suppress("DEPRECATION")
-                val platformSignatures = pm.getPackageInfo(
-                    "android",
-                    PackageManager.GET_SIGNATURES
-                ).signatures
-
-                if (appSignatures != null && platformSignatures != null) {
-                    for (appSig in appSignatures) {
-                        for (platformSig in platformSignatures) {
-                            if (appSig == platformSig) {
-                                return true
-                            }
-                        }
-                    }
-                }
-            }
-
-            false
+            // Ask the package manager whether this app and the framework package ("android")
+            // share a signing identity. This is the same comparison the platform uses to grant
+            // signature permissions, so it follows key rotation (signing lineage) and requires
+            // the full signer set to match. The previous hand-rolled loop returned true as soon
+            // as ANY single current signer matched, and ignored rotated keys.
+            context.packageManager.checkSignatures(context.packageName, PLATFORM_PACKAGE) ==
+                PackageManager.SIGNATURE_MATCH
         } catch (e: Exception) {
             Log.e(TAG, "Failed to check platform signature", e)
             false

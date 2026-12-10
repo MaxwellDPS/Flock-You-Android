@@ -632,9 +632,11 @@ uint8_t convert_auth_mode(wifi_auth_mode_t auth) {
         case WIFI_AUTH_WPA_PSK: return 2;
         case WIFI_AUTH_WPA2_PSK: return 3;
         case WIFI_AUTH_WPA_WPA2_PSK: return 3;
-        case WIFI_AUTH_WPA2_ENTERPRISE: return 4;
-        case WIFI_AUTH_WPA3_PSK: return 5;
-        case WIFI_AUTH_WPA2_WPA3_PSK: return 6;
+        // Values must match WifiSecurityType in flock_bridge/protocol/flock_protocol.h
+        // (0=Open 1=WEP 2=WPA 3=WPA2 4=WPA3 5=WPA2-Enterprise 6=WPA3-Enterprise)
+        case WIFI_AUTH_WPA2_ENTERPRISE: return 5;
+        case WIFI_AUTH_WPA3_PSK: return 4;
+        case WIFI_AUTH_WPA2_WPA3_PSK: return 4;  // WPA2/WPA3 transition mode
         default: return 255;
     }
 }
@@ -730,11 +732,16 @@ void handle_command(uint8_t cmd, const uint8_t* payload, size_t len) {
 
         // WiFi commands
         case CMD_WIFI_SCAN_START: {
+            // Payload layout sent by the Flipper (wifi_scanner.c), same as
+            // flock_wifi_scanner.ino:
+            //   [0] mode  [1] channel (0 = hop)  [2..3] dwell ms (big-endian)
+            //   [4] detect_hidden  [5] monitor_probes  [6] detect_deauths
+            //   [7] rssi threshold (int8)
             bool detect_hidden = true;
             int8_t rssi_thresh = -90;
-            if (len >= 2) {
-                detect_hidden = payload[0] != 0;
-                rssi_thresh = (int8_t)payload[1];
+            if (len >= 8) {
+                detect_hidden = payload[4] != 0;
+                rssi_thresh = (int8_t)payload[7];
             }
             wifi_scanning = true;
             send_ack();

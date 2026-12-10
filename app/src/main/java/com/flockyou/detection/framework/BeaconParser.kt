@@ -548,7 +548,10 @@ object BeaconParser {
         }
 
         // Check for Exposure Notification / Unwanted Tracking
-        if (serviceUuids.any { it.contains("FD6F", ignoreCase = true) }) {
+        if (serviceUuids.any {
+                it.equals(EXPOSURE_NOTIFICATION_UUID_16, ignoreCase = true) ||
+                    it.equals(EXPOSURE_NOTIFICATION_UUID, ignoreCase = true)
+            }) {
             return BeaconProtocolType.EXPOSURE_NOTIFICATION
         }
 

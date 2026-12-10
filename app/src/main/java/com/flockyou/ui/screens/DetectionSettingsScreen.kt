@@ -241,7 +241,12 @@ fun DetectionSettingsScreen(
 
     var showResetDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
-    
+    // Per-device-type alert handling + "my devices" (AlertCustomizationScreen.kt)
+    var showAlertCustomization by remember { mutableStateOf(false) }
+    if (showAlertCustomization) {
+        AlertCustomizationDialog(onDismiss = { showAlertCustomization = false })
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -261,6 +266,9 @@ fun DetectionSettingsScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showAlertCustomization = true }) {
+                        Icon(Icons.Default.NotificationsActive, contentDescription = "Alerts by device type and my devices")
+                    }
                     IconButton(onClick = { showHelpDialog = true }) {
                         Icon(Icons.Default.Info, contentDescription = "Help")
                     }
@@ -1987,6 +1995,12 @@ private fun RfThresholdsContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(4.dp))
+            // Validate before saving: a comma-separated list of MHz values inside the
+            // sub-GHz range. Free-form text used to be persisted as-is.
+            val parsedSubGhz = subGhzFreqs.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                .map { it.toDoubleOrNull() }
+            val subGhzValid = parsedSubGhz.isNotEmpty() &&
+                parsedSubGhz.all { it != null && !it.isNaN() && it in 300.0..928.0 }
             OutlinedTextField(
                 value = subGhzFreqs,
                 onValueChange = { subGhzFreqs = it },
@@ -1995,11 +2009,20 @@ private fun RfThresholdsContent(
                     fontFamily = FontFamily.Monospace
                 ),
                 singleLine = true,
+                isError = !subGhzValid,
+                supportingText = if (!subGhzValid) {
+                    { Text("Enter comma-separated values between 300 and 928 MHz") }
+                } else null,
                 label = { Text("Frequencies (MHz)") }
             )
             Spacer(modifier = Modifier.height(4.dp))
             TextButton(
-                onClick = { onUpdateSubGhzFrequencies(subGhzFreqs) }
+                enabled = subGhzValid,
+                onClick = {
+                    onUpdateSubGhzFrequencies(
+                        subGhzFreqs.split(",").map { it.trim() }.filter { it.isNotEmpty() }.joinToString(",")
+                    )
+                }
             ) {
                 Text("Apply")
             }
@@ -2114,6 +2137,8 @@ private fun UltrasonicThresholdsContent(
             description = "Start of ultrasonic detection range",
             onValueChange = { freqStart = it },
             onValueChangeFinished = {
+                // Keep the range non-empty: start must stay below end
+                freqStart = freqStart.coerceAtMost(freqEnd - 500f).coerceAtLeast(16000f)
                 onUpdateFreqStart(freqStart.toInt())
             }
         )
@@ -2121,11 +2146,14 @@ private fun UltrasonicThresholdsContent(
         ThresholdSlider(
             label = "Frequency Range End",
             value = freqEnd,
-            valueRange = 18000f..24000f,
+            // Capped at 22 kHz: capture runs at 44.1 kHz, so nothing above 22.05 kHz exists
+            valueRange = 18000f..22000f,
             unit = "Hz",
             description = "End of ultrasonic detection range",
             onValueChange = { freqEnd = it },
             onValueChangeFinished = {
+                // Keep the range non-empty: end must stay above start
+                freqEnd = freqEnd.coerceAtLeast(freqStart + 500f).coerceAtMost(22000f)
                 onUpdateFreqEnd(freqEnd.toInt())
             }
         )

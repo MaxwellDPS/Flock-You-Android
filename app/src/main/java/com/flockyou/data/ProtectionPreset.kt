@@ -257,8 +257,9 @@ enum class ProtectionPreset(
     fun getUltrasonicThresholds(): UltrasonicThresholds {
         val default = UltrasonicThresholds()
         val amplitudeAdjustment = when (this) {
-            PARANOID -> 5.0   // More sensitive: higher amplitude (less negative)
-            ESSENTIAL -> -5.0 // Less sensitive: lower amplitude (more negative)
+            // minAmplitude is a floor: a LOWER (more negative) floor detects quieter beacons.
+            PARANOID -> -5.0  // More sensitive
+            ESSENTIAL -> 5.0  // Less sensitive
             else -> 0.0
         }
         return UltrasonicThresholds(

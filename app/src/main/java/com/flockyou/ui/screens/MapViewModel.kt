@@ -8,7 +8,10 @@ import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.repository.DetectionRepository
+import com.flockyou.data.PrivacySettingsRepository
+import com.flockyou.service.ScanningServiceConnection
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -28,9 +31,12 @@ data class MapUiState(
     val filterActiveOnly: Boolean = false
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class MapViewModel @Inject constructor(
-    private val repository: DetectionRepository
+    private val repository: DetectionRepository,
+    private val privacySettingsRepository: PrivacySettingsRepository,
+    private val serviceConnection: ScanningServiceConnection
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MapUiState())
@@ -49,8 +55,37 @@ class MapViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            repository.detectionsWithLocation.collect { detections ->
-                _uiState.update { it.copy(allDetectionsWithLocation = detections) }
+            // In ephemeral mode detections are held in the scanning service's memory and
+            // arrive over IPC; Room is empty by design.
+            privacySettingsRepository.settings
+                .map { it.ephemeralModeEnabled }
+                .distinctUntilChanged()
+                .flatMapLatest { ephemeral ->
+                    if (ephemeral) {
+                        serviceConnection.ephemeralDetections.map { list ->
+                            list.filter { it.latitude != null && it.longitude != null }
+                        }
+                    } else {
+                        repository.detectionsWithLocation
+                    }
+                }
+                .collect { detections ->
+                    _uiState.update { it.copy(allDetectionsWithLocation = detections) }
+                }
+        }
+
+        // The scanning service writes detections from another process; reload when it reports
+        // new data so the map does not stay at its values from when the screen opened.
+        viewModelScope.launch {
+            serviceConnection.detectionRefreshEvent.collect {
+                try {
+                    if (!privacySettingsRepository.settings.first().ephemeralModeEnabled) {
+                        val detections = repository.detectionsWithLocation.first()
+                        _uiState.update { it.copy(allDetectionsWithLocation = detections) }
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.e("MapViewModel", "Error refreshing map detections", e)
+                }
             }
         }
     }

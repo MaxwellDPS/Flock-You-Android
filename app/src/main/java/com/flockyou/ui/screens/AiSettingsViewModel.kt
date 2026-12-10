@@ -6,6 +6,19 @@ import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.flockyou.ai.DetectionAnalyzer
+import com.flockyou.ai.cancelDownload
+import com.flockyou.ai.deleteModel
+import com.flockyou.ai.downloadModel
+import com.flockyou.ai.forceRetryGeminiNano
+import com.flockyou.ai.getDownloadedModelIds
+import com.flockyou.ai.getGeminiNanoDiagnostics
+import com.flockyou.ai.getGeminiNanoStatusMessage
+import com.flockyou.ai.getModelStorageInfo
+import com.flockyou.ai.getModelsDirectory
+import com.flockyou.ai.importModel
+import com.flockyou.ai.isAiCoreAvailable
+import com.flockyou.ai.isGeminiNanoSupported
+import com.flockyou.ai.retryAiEngine
 import com.flockyou.data.AiModel
 import com.flockyou.data.AiModelStatus
 import com.flockyou.data.AiSettings
@@ -79,6 +92,16 @@ class AiSettingsViewModel @Inject constructor(
     // Active engine info
     val activeEngine: StateFlow<String> = detectionAnalyzer.activeEngineName
 
+    /** Why the active engine differs from the requested one / last LLM failure, or null. */
+    val engineNote: StateFlow<String?> = detectionAnalyzer.engineNote
+
+    private val _isRetryingEngine = MutableStateFlow(false)
+    val isRetryingEngine: StateFlow<Boolean> = _isRetryingEngine.asStateFlow()
+
+    // Set by cancelDownload() so the finishing download is not reported as a failure
+    @Volatile
+    private var downloadCancelRequested = false
+
     init {
         loadDeviceCapabilities()
         loadDownloadedModels()
@@ -87,6 +110,32 @@ class AiSettingsViewModel @Inject constructor(
     private fun loadDownloadedModels() {
         viewModelScope.launch {
             _downloadedModels.value = detectionAnalyzer.getDownloadedModelIds()
+        }
+    }
+
+    /** Re-read which models are on disk (e.g. when the model picker opens). */
+    fun refreshDownloadedModels() = loadDownloadedModels()
+
+    /**
+     * "Retry AI engine": clear recorded engine failures (health, MediaPipe crash lockout,
+     * GPU fallback, Gemini Nano's cached "unavailable") and run engine selection again.
+     */
+    fun retryAiEngine() {
+        viewModelScope.launch {
+            if (_isRetryingEngine.value) return@launch
+            _isRetryingEngine.value = true
+            try {
+                detectionAnalyzer.retryAiEngine()
+                loadDownloadedModels()
+                val note = detectionAnalyzer.engineNote.value
+                Toast.makeText(
+                    application,
+                    if (note == null) "Active engine: ${detectionAnalyzer.activeEngineName.value}" else note,
+                    Toast.LENGTH_LONG
+                ).show()
+            } finally {
+                _isRetryingEngine.value = false
+            }
         }
     }
 
@@ -262,12 +311,14 @@ class AiSettingsViewModel @Inject constructor(
             }
 
             _isDownloading.value = true
+            downloadCancelRequested = false
+            var downloaded = false
             try {
-                val success = detectionAnalyzer.downloadModel(model.id) { progress ->
+                downloaded = detectionAnalyzer.downloadModel(model.id) { progress ->
                     _downloadProgress.value = progress
                 }
 
-                if (success) {
+                if (downloaded) {
                     Log.i(TAG, "Download succeeded for ${model.displayName}, enabling AI and initializing...")
                     // Set engine preference to match the downloaded model
                     val engineId = when (model.modelFormat) {
@@ -278,27 +329,39 @@ class AiSettingsViewModel @Inject constructor(
                     aiSettingsRepository.setPreferredEngine(engineId)
                     // Enable AI analysis after successful download
                     aiSettingsRepository.setEnabled(true)
-                    Log.d(TAG, "AI enabled with engine=$engineId, now calling initializeModel()...")
-                    Toast.makeText(
-                        application,
-                        "${model.displayName} ready",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    // Now initialize the model (AI is enabled so this will work)
-                    val initResult = detectionAnalyzer.initializeModel()
-                    Log.i(TAG, "initializeModel() returned: $initResult")
-                } else {
-                    val errorMsg = "Failed to download ${model.displayName}"
+                } else if (!downloadCancelRequested) {
+                    // Show the real reason (gated model / bad token / Tor unavailable / HTTP
+                    // error), not a generic "failed".
+                    val reason = (detectionAnalyzer.modelStatus.value as? AiModelStatus.Error)?.message
+                    val errorMsg = reason ?: "Failed to download ${model.displayName}"
                     _downloadError.value = errorMsg
                     Toast.makeText(
                         application,
-                        errorMsg,
+                        "Failed to download ${model.displayName}",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
             } finally {
+                // Always leave the "downloading" state here, before the model is loaded:
+                // loading is a separate (blocking, native) step and must not keep the
+                // download spinner and the concurrent-download guard stuck if it stalls.
                 _isDownloading.value = false
                 _selectedModelForDownload.value = null
+                // Keep the "downloaded" markers in sync with what is on disk
+                loadDownloadedModels()
+            }
+
+            if (downloaded) {
+                // Now initialize the model (AI is enabled so this will work)
+                val initResult = detectionAnalyzer.initializeModel()
+                Log.i(TAG, "initializeModel() returned: $initResult")
+                val engine = detectionAnalyzer.activeEngineName.value
+                val note = detectionAnalyzer.engineNote.value
+                Toast.makeText(
+                    application,
+                    if (note == null) "${model.displayName} ready ($engine)" else "${model.displayName} downloaded. $note",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -312,9 +375,11 @@ class AiSettingsViewModel @Inject constructor(
      */
     fun cancelDownload() {
         viewModelScope.launch {
+            downloadCancelRequested = true
             detectionAnalyzer.cancelDownload()
             _isDownloading.value = false
             _downloadProgress.value = 0
+            loadDownloadedModels()
             Toast.makeText(
                 application,
                 "Download cancelled",
@@ -363,6 +428,7 @@ class AiSettingsViewModel @Inject constructor(
     fun deleteModel() {
         viewModelScope.launch {
             val success = detectionAnalyzer.deleteModel()
+            loadDownloadedModels()
             if (success) {
                 Toast.makeText(
                     application,
@@ -511,7 +577,8 @@ class AiSettingsViewModel @Inject constructor(
                     ).show()
                     // Note: DetectionAnalyzer.importModel() already calls initializeModel()
                 } else {
-                    val errorMsg = "Failed to import ${model.displayName}"
+                    val reason = (detectionAnalyzer.modelStatus.value as? AiModelStatus.Error)?.message
+                    val errorMsg = reason ?: "Failed to import ${model.displayName}"
                     _downloadError.value = errorMsg
                     Toast.makeText(
                         application,
@@ -522,6 +589,8 @@ class AiSettingsViewModel @Inject constructor(
             } finally {
                 _isDownloading.value = false
                 _selectedModelForDownload.value = null
+                // Keep the "downloaded" markers in sync with what is on disk
+                loadDownloadedModels()
             }
         }
     }

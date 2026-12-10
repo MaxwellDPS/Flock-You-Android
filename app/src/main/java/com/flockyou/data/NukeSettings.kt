@@ -1,15 +1,19 @@
 package com.flockyou.data
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.flockyou.worker.DeadManSwitchWorker
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
-private val Context.nukeSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "nuke_settings")
+private val Context.nukeSettingsDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "nuke_settings")
 
 /**
  * Represents a geographic danger zone that triggers a nuke when entered.
@@ -273,8 +277,37 @@ class NukeSettingsRepository(
     // ========================================
 
     suspend fun setNukeEnabled(enabled: Boolean) {
+        val wasArmed = isDeadManSwitchArmed()
         context.nukeSettingsDataStore.edit { preferences ->
             preferences[PreferencesKeys.NUKE_ENABLED] = enabled
+        }
+        syncDeadManSwitch(wasArmed)
+    }
+
+    private suspend fun isDeadManSwitchArmed(): Boolean {
+        val current = settings.first()
+        return current.nukeEnabled && current.deadManSwitchEnabled
+    }
+
+    /**
+     * Start or stop the dead man's switch worker when the setting changes.
+     * Previously the worker was only (un)scheduled at process start, so toggling the
+     * switch had no effect until the app was restarted. Arming also resets the
+     * "last authenticated" time so a stale timestamp cannot wipe data immediately.
+     */
+    private suspend fun syncDeadManSwitch(wasArmed: Boolean) {
+        val armed = isDeadManSwitchArmed()
+        if (armed == wasArmed) return
+        withContext(Dispatchers.IO) {
+            try {
+                if (armed) {
+                    DeadManSwitchWorker.arm(context)
+                } else {
+                    DeadManSwitchWorker.cancel(context)
+                }
+            } catch (e: Exception) {
+                Log.e("NukeSettingsRepository", "Failed to update dead man's switch schedule", e)
+            }
         }
     }
 
@@ -333,15 +366,26 @@ class NukeSettingsRepository(
     // ========================================
 
     suspend fun setDeadManSwitchEnabled(enabled: Boolean) {
+        val wasArmed = isDeadManSwitchArmed()
         context.nukeSettingsDataStore.edit { preferences ->
             preferences[PreferencesKeys.DEAD_MAN_SWITCH_ENABLED] = enabled
         }
+        syncDeadManSwitch(wasArmed)
     }
 
     suspend fun setDeadManSwitchHours(hours: Int) {
         context.nukeSettingsDataStore.edit { preferences ->
-            preferences[PreferencesKeys.DEAD_MAN_SWITCH_HOURS] = hours.coerceIn(1, 720) // 1 hour to 30 days
+            val newHours = hours.coerceIn(1, 720) // 1 hour to 30 days
+            preferences[PreferencesKeys.DEAD_MAN_SWITCH_HOURS] = newHours
+            // The warning must come before the wipe
+            val warning = preferences[PreferencesKeys.DEAD_MAN_SWITCH_WARNING_HOURS] ?: 12
+            preferences[PreferencesKeys.DEAD_MAN_SWITCH_WARNING_HOURS] = clampWarningHours(warning, newHours)
         }
+    }
+
+    /** Keep the warning lead time strictly below the time until wipe. */
+    private fun clampWarningHours(warningHours: Int, wipeHours: Int): Int {
+        return warningHours.coerceIn(1, 48).coerceAtMost((wipeHours - 1).coerceAtLeast(1))
     }
 
     suspend fun setDeadManSwitchWarningEnabled(enabled: Boolean) {
@@ -352,7 +396,8 @@ class NukeSettingsRepository(
 
     suspend fun setDeadManSwitchWarningHours(hours: Int) {
         context.nukeSettingsDataStore.edit { preferences ->
-            preferences[PreferencesKeys.DEAD_MAN_SWITCH_WARNING_HOURS] = hours.coerceIn(1, 48)
+            val wipeHours = preferences[PreferencesKeys.DEAD_MAN_SWITCH_HOURS] ?: 72
+            preferences[PreferencesKeys.DEAD_MAN_SWITCH_WARNING_HOURS] = clampWarningHours(hours, wipeHours)
         }
     }
 
@@ -574,12 +619,16 @@ class NukeSettingsRepository(
         warningEnabled: Boolean? = null,
         warningHours: Int? = null
     ) {
+        val wasArmed = isDeadManSwitchArmed()
         context.nukeSettingsDataStore.edit { preferences ->
             enabled?.let { preferences[PreferencesKeys.DEAD_MAN_SWITCH_ENABLED] = it }
             hours?.let { preferences[PreferencesKeys.DEAD_MAN_SWITCH_HOURS] = it.coerceIn(1, 720) }
             warningEnabled?.let { preferences[PreferencesKeys.DEAD_MAN_SWITCH_WARNING_ENABLED] = it }
-            warningHours?.let { preferences[PreferencesKeys.DEAD_MAN_SWITCH_WARNING_HOURS] = it.coerceIn(1, 48) }
+            val wipeHours = preferences[PreferencesKeys.DEAD_MAN_SWITCH_HOURS] ?: 72
+            val warning = warningHours ?: preferences[PreferencesKeys.DEAD_MAN_SWITCH_WARNING_HOURS] ?: 12
+            preferences[PreferencesKeys.DEAD_MAN_SWITCH_WARNING_HOURS] = clampWarningHours(warning, wipeHours)
         }
+        syncDeadManSwitch(wasArmed)
     }
 
     suspend fun updateWipeOptions(

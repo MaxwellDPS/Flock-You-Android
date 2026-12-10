@@ -66,7 +66,14 @@ object LlmOutputParser {
                 riskLevel = parseRiskLevel(json.optString("risk_level", "")),
                 riskExplanation = json.optString("risk_explanation", ""),
                 actions = parseActions(json.optJSONArray("actions")),
-                confidence = json.optDouble("confidence", 0.5).toFloat(),
+                // Models answer on either a 0-1 or a 0-100 scale; normalise and clamp
+                confidence = json.optDouble("confidence", 0.5).let { raw ->
+                    when {
+                        raw.isNaN() -> 0.5
+                        raw > 1.0 -> raw / 100.0
+                        else -> raw
+                    }
+                }.toFloat().coerceIn(0f, 1f),
                 rawResponse = response
             )
         } catch (e: JSONException) {
@@ -394,7 +401,9 @@ object LlmOutputParser {
             "HIGH", "SEVERE" -> ThreatLevel.HIGH
             "MEDIUM", "MODERATE" -> ThreatLevel.MEDIUM
             "LOW", "MINIMAL" -> ThreatLevel.LOW
-            else -> ThreatLevel.INFO
+            "INFO", "NONE", "SAFE" -> ThreatLevel.INFO
+            // Missing or unrecognised level: unknown is not the same as safe
+            else -> ThreatLevel.MEDIUM
         }
     }
 
@@ -541,7 +550,7 @@ object LlmOutputParser {
 
     private fun extractSection(content: String, sectionName: String): String? {
         val pattern = Regex(
-            """$sectionName:\s*(.+?)(?=\n[A-Z]+:|\z)""",
+            """${Regex.escape(sectionName)}:\s*(.+?)(?=\n[A-Z][A-Z' ]*:|\z)""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
         return pattern.find(content)?.groupValues?.getOrNull(1)?.trim()
@@ -552,7 +561,7 @@ object LlmOutputParser {
         if (sectionStart < 0) return emptyList()
 
         val sectionContent = content.substring(sectionStart)
-        val nextSection = Regex("""\n[A-Z]+:""").find(sectionContent, sectionName.length)
+        val nextSection = Regex("""\n[A-Z][A-Z' ]*:""").find(sectionContent, sectionName.length)
         val sectionEnd = nextSection?.range?.first ?: sectionContent.length
 
         val section = sectionContent.substring(0, sectionEnd)
@@ -605,13 +614,13 @@ object LlmOutputParser {
         for (match in resultPattern.findAll(cleaned)) {
             val detectionId = match.groupValues[1].trim()
             val threatStr = match.groupValues[2].trim()
-            val confidence = match.groupValues[3].toIntOrNull() ?: 50
-            val fpLikelihood = match.groupValues[4].toIntOrNull() ?: 30
+            val confidence = (match.groupValues[3].toIntOrNull() ?: 50).coerceIn(0, 100)
+            val fpLikelihood = (match.groupValues[4].toIntOrNull() ?: 30).coerceIn(0, 100)
             val summary = match.groupValues[5].trim().replace(Regex("""\s+"""), " ")
             val action = match.groupValues[6].trim().replace(Regex("""\s+"""), " ")
 
             // Match detection ID (exact match or partial match)
-            val matchedId = detectionIds.find { it == detectionId || it.contains(detectionId) || detectionId.contains(it) }
+            val matchedId = matchDetectionId(detectionIds, detectionId)
             if (matchedId != null) {
                 results[matchedId] = BatchDetectionResult(
                     detectionId = matchedId,
@@ -646,7 +655,7 @@ object LlmOutputParser {
                 // Apply to all listed IDs
                 val appliedIds = idsStr.split(",").map { it.trim() }
                 for (idStr in appliedIds) {
-                    val matchedId = detectionIds.find { it == idStr || it.contains(idStr) || idStr.contains(it) }
+                    val matchedId = matchDetectionId(detectionIds, idStr)
                     if (matchedId != null) {
                         results[matchedId] = BatchDetectionResult(
                             detectionId = matchedId,
@@ -678,7 +687,7 @@ object LlmOutputParser {
                 val action = match.groupValues[5].trim().replace(Regex("""\s+"""), " ")
                 val reason = match.groupValues[6].trim().replace(Regex("""\s+"""), " ")
 
-                val matchedId = detectionIds.find { it == detectionId || it.contains(detectionId) || detectionId.contains(it) }
+                val matchedId = matchDetectionId(detectionIds, detectionId)
                 if (matchedId != null) {
                     // Convert ownership to threat level
                     val threatLevel = when {
@@ -727,9 +736,10 @@ object LlmOutputParser {
                 Log.w(TAG, "Detection $id not found in parsed results, using default")
                 results[id] = BatchDetectionResult(
                     detectionId = id,
-                    threatLevel = ThreatLevel.INFO,
-                    confidence = 30,
-                    falsePositiveLikelihood = 50,
+                    // Unparsed is unknown, not safe
+                    threatLevel = ThreatLevel.MEDIUM,
+                    confidence = 0,
+                    falsePositiveLikelihood = 0,
                     summary = "Analysis could not be parsed from batch response",
                     recommendedAction = "Review manually",
                     isFalsePositiveLikely = false
@@ -750,14 +760,27 @@ object LlmOutputParser {
     /**
      * Parse threat level string to ThreatLevel enum.
      */
+    /**
+     * Resolve an ID echoed by the model to one of the batch's detection IDs.
+     * Exact match first; a truncated ID is accepted only when it is at least 8 characters
+     * and identifies exactly one detection. Loose substring matching attached one
+     * detection's verdict (including "false positive") to another.
+     */
+    private fun matchDetectionId(detectionIds: List<String>, candidate: String): String? {
+        detectionIds.find { it == candidate }?.let { return it }
+        if (candidate.length < 8) return null
+        return detectionIds.filter { it.startsWith(candidate) || candidate.startsWith(it) }.singleOrNull()
+    }
+
     private fun parseThreatLevel(level: String): ThreatLevel {
         return when (level.uppercase()) {
             "CRITICAL", "IMMEDIATE" -> ThreatLevel.CRITICAL
             "HIGH", "SEVERE" -> ThreatLevel.HIGH
             "MEDIUM", "MODERATE" -> ThreatLevel.MEDIUM
             "LOW", "MINIMAL" -> ThreatLevel.LOW
-            "INFO", "NONE" -> ThreatLevel.INFO
-            else -> ThreatLevel.INFO
+            "INFO", "NONE", "SAFE" -> ThreatLevel.INFO
+            // Unrecognised level: unknown is not the same as safe
+            else -> ThreatLevel.MEDIUM
         }
     }
 

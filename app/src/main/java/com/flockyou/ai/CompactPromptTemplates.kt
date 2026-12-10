@@ -41,14 +41,8 @@ object CompactPromptTemplates {
     private const val MAX_INPUT_LENGTH = 128
 
     private fun sanitize(input: String?, maxLength: Int = MAX_INPUT_LENGTH): String {
-        if (input.isNullOrBlank()) return ""
-        return input
-            .take(maxLength)
-            .replace(Regex("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]"), "")
-            .replace(Regex("</?(?:start_of_turn|end_of_turn|system|user|model|assistant|human)>", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\[/?(?:INST|SYS|SYSTEM|USER)\\]", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\\s{2,}"), " ")
-            .trim()
+        // Shared sanitizer: single-line, markers stripped to a fixpoint, no angle brackets.
+        return PromptSanitizer.clean(input, maxLength)
     }
 
     // ==================== PROMPT WRAPPER ====================
@@ -474,7 +468,7 @@ JSON:"""
                     ",fp=${String.format("%.0f", a.falsePositiveLikelihood)}%"
             }
             is EnrichedDetectorData.WifiSsidMatch -> {
-                "WIFI_SSID:ssid=${data.ssid.ifEmpty { "(hidden)" }},ch=${data.channel},sig=${data.rssiDbm}dBm,band=${data.frequencyBand},oui=${data.ouiVendor ?: "unk"},aps=${data.nearbyApCount},method=${data.detectionMethodName}"
+                "WIFI_SSID:ssid=${sanitize(data.ssid, 32).ifEmpty { "(hidden)" }},ch=${data.channel},sig=${data.rssiDbm}dBm,band=${data.frequencyBand},oui=${sanitize(data.ouiVendor, 32).ifEmpty { "unk" }},aps=${data.nearbyApCount},method=${data.detectionMethodName}"
             }
             is EnrichedDetectorData.RfEnvironment -> {
                 "RF:type=${data.anomalyType},score=${data.rfThreatScore},nets=${data.totalNetworks},hidden=${data.hiddenNetworkCount},fp=${String.format("%.0f", data.falsePositiveLikelihood)}%"

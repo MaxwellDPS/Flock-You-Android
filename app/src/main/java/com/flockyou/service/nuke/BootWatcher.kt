@@ -37,6 +37,7 @@ class BootWatcher : BroadcastReceiver() {
         private const val PREFS_NAME = "boot_watcher_prefs"
         private const val KEY_BOOT_TIMES = "boot_times"
         private const val KEY_SUSPICIOUS_COUNT = "suspicious_count"
+        private const val KEY_LAST_BOOT_COUNT = "last_boot_count"
 
         /**
          * Initialize boot tracking on app startup.
@@ -76,11 +77,15 @@ class BootWatcher : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED,
-            Intent.ACTION_LOCKED_BOOT_COMPLETED,
-            "android.intent.action.QUICKBOOT_POWERON",
-            "com.htc.intent.action.QUICKBOOT_POWERON" -> {
+            // Only the real boot broadcast counts. The receiver is exported, and the
+            // QUICKBOOT_POWERON actions are not protected: any app could send them
+            // repeatedly to fake "rapid reboots" and wipe the data.
+            Intent.ACTION_BOOT_COMPLETED -> {
                 Log.d(TAG, "Boot event received: ${intent.action}")
+                if (!isNewBoot(context)) {
+                    Log.d(TAG, "Boot already recorded - ignoring duplicate event")
+                    return
+                }
                 // Use goAsync() for proper async handling in BroadcastReceiver
                 val pendingResult = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
@@ -92,6 +97,27 @@ class BootWatcher : BroadcastReceiver() {
                 }
             }
         }
+    }
+
+    /**
+     * Count each device boot once, using the system boot counter. Guards against
+     * duplicate deliveries and against boot broadcasts that do not belong to a real boot.
+     */
+    private fun isNewBoot(context: Context): Boolean {
+        val bootCount = try {
+            android.provider.Settings.Global.getInt(
+                context.contentResolver,
+                android.provider.Settings.Global.BOOT_COUNT
+            )
+        } catch (e: Exception) {
+            return true // Counter unavailable - fall back to counting every event
+        }
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getInt(KEY_LAST_BOOT_COUNT, -1) == bootCount) {
+            return false
+        }
+        prefs.edit().putInt(KEY_LAST_BOOT_COUNT, bootCount).apply()
+        return true
     }
 
     private suspend fun handleBootEvent(context: Context) {

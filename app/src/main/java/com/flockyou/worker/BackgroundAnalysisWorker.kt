@@ -12,11 +12,13 @@ import androidx.work.*
 import com.flockyou.BuildConfig
 import com.flockyou.R
 import com.flockyou.ai.DetectionAnalyzer
+import com.flockyou.ai.EngineStatus
 import com.flockyou.ai.FalsePositiveAnalyzer
 import com.flockyou.ai.FalsePositiveResult
 import com.flockyou.ai.FpAnalysisMethod
 import com.flockyou.ai.LlmEngine
 import com.flockyou.ai.LlmEngineManager
+import com.flockyou.data.AiModel
 import com.flockyou.data.AiSettingsRepository
 import com.flockyou.data.model.Detection
 import com.flockyou.data.repository.DetectionRepository
@@ -80,6 +82,9 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
 
         // Foreground notification ID (unique to avoid conflicts with other notifications)
         private const val FOREGROUND_NOTIFICATION_ID = 9001
+
+        // Longest LLM description stored in the detection's analysis column
+        private const val MAX_DESCRIPTION_CHARS = 600
 
         // Analysis age threshold - re-analyze detections older than this
         private const val ANALYSIS_STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000L // 24 hours
@@ -593,7 +598,7 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
             // Force re-analyze: take top detections by threat and recency
             filteredDetections
                 .sortedWith(
-                    compareByDescending<Detection> { it.threatLevel.ordinal }
+                    compareByDescending<Detection> { it.threatLevel.severity }
                         .thenByDescending { it.lastSeenTimestamp }
                 )
                 .take(batchSize)
@@ -602,7 +607,7 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
             val activeDetections = filteredDetections.filter { it.isActive }
             val sortedActive = activeDetections
                 .sortedWith(
-                    compareByDescending<Detection> { it.threatLevel.ordinal }
+                    compareByDescending<Detection> { it.threatLevel.severity }
                         .thenByDescending { it.lastSeenTimestamp }
                 )
                 .take(batchSize)
@@ -613,7 +618,7 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
                 // If no active detections match criteria, fall back to all filtered
                 filteredDetections
                     .sortedWith(
-                        compareByDescending<Detection> { it.threatLevel.ordinal }
+                        compareByDescending<Detection> { it.threatLevel.severity }
                             .thenByDescending { it.lastSeenTimestamp }
                     )
                     .take(batchSize)
@@ -639,41 +644,79 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
     ): Map<String, FalsePositiveResult?> {
         val results = mutableMapOf<String, FalsePositiveResult?>()
 
-        // Check LLM engine status
-        val activeEngine = llmEngineManager.activeEngine.value
-        val isLlmReady = activeEngine != LlmEngine.RULE_BASED &&
-                         llmEngineManager.isEngineReady(activeEngine)
+        // WorkManager can start this worker in a fresh process where engine selection has
+        // not run yet. Without this the worker saw "rule-based" and never used the model.
+        if (llmEngineManager.engineStatus.value is EngineStatus.NotInitialized) {
+            try {
+                detectionAnalyzer.initializeModel()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Engine initialization failed, continuing rule-based: ${e.message}")
+            }
+        }
+        llmEngineManager.syncActiveEngine()
 
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, "LLM engine status: $activeEngine, ready: $isLlmReady")
+            Log.d(TAG, "LLM engine status: ${llmEngineManager.activeEngine.value}, ready: ${isLlmActive()}")
         }
 
         for (detection in detections) {
             try {
-                // Analyze for false positive
+                // The user's own verdict (reviewed / false positive / confirmed threat) is
+                // final: never replace it with an automatic score.
+                if (hasUserVerdict(detection.fpCategory)) {
+                    results[detection.id] = null
+                    continue
+                }
+
+                // Analyze for false positive, with real context (user-marked safe area)
                 val fpResult = falsePositiveAnalyzer.analyzeForFalsePositive(
                     detection = detection,
-                    contextInfo = null, // Background analysis doesn't have context
+                    contextInfo = falsePositiveAnalyzer.contextFor(detection),
                     tryLazyInit = true  // Allow lazy LLM initialization
                 )
 
                 results[detection.id] = fpResult
 
-                // Persist the analysis result to the database
-                val updatedDetection = detection.copy(
+                var llmAnalyzed = fpResult.analysisMethod == FpAnalysisMethod.LLM_ENHANCED
+                var analysisReason = fpResult.primaryReason
+
+                // Known-surveillance / attack-tool / HIGH+ detections are never sent to the
+                // LLM for a false-positive verdict (it must not be able to dismiss them).
+                // They still get a descriptive LLM analysis when an LLM is active, so they
+                // are not left looking permanently un-analysed.
+                if (!llmAnalyzed && falsePositiveAnalyzer.isExcludedFromFpAnalysis(detection) && isLlmActive()) {
+                    describeWithLlm(detection)?.let { description ->
+                        llmAnalyzed = true
+                        analysisReason = description
+                    }
+                }
+
+                // Persist ONLY the analysis columns. The detection was read as a snapshot before
+                // a potentially minutes-long LLM run; writing the whole row back (the previous
+                // @Update of detection.copy(...)) reverted everything the scanner or user had
+                // changed since: seenCount, lastSeen, rssi, location, isActive, notes, and
+                // resurrected rows the user had dismissed.
+                // The LLM run can take minutes: if the user gave a verdict meanwhile, keep it.
+                if (hasUserVerdict(detectionRepository.getDetectionById(detection.id)?.fpCategory)) {
+                    continue
+                }
+                detectionRepository.updateFpAnalysis(
+                    detectionId = detection.id,
                     fpScore = fpResult.confidence,
-                    fpReason = fpResult.primaryReason,
+                    fpReason = analysisReason,
                     fpCategory = fpResult.allReasons.firstOrNull()?.category?.name,
-                    analyzedAt = System.currentTimeMillis(),
-                    llmAnalyzed = fpResult.analysisMethod == FpAnalysisMethod.LLM_ENHANCED
+                    llmAnalyzed = llmAnalyzed
                 )
-                detectionRepository.updateDetection(updatedDetection)
 
                 if (BuildConfig.DEBUG) {
                     Log.v(TAG, "Analyzed ${detection.id}: FP=${fpResult.isFalsePositive}, " +
                             "confidence=${(fpResult.confidence * 100).toInt()}%, " +
                             "method=${fpResult.analysisMethod} - saved to DB")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e // worker stopped - do not swallow
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to analyze detection ${detection.id}: ${e.message}")
                 results[detection.id] = null
@@ -681,6 +724,40 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
         }
 
         return results
+    }
+
+    /** `fpCategory` values written by the user's own actions all start with "USER_". */
+    private fun hasUserVerdict(fpCategory: String?): Boolean =
+        com.flockyou.ai.EnrichmentStatus.hasUserVerdict(fpCategory)
+
+    /** True when an LLM engine (not rule-based) is the active engine and is loaded. */
+    private fun isLlmActive(): Boolean {
+        val engine = llmEngineManager.activeEngine.value
+        return engine != LlmEngine.RULE_BASED && llmEngineManager.isEngineReady(engine)
+    }
+
+    /**
+     * Descriptive LLM analysis for a detection that is excluded from false-positive
+     * scoring. Returns the text only if an LLM actually produced it; null otherwise
+     * (analysis disabled, engine busy, or it fell back to rule-based), in which case the
+     * detection keeps its rule-based result and is retried on a later run.
+     */
+    private suspend fun describeWithLlm(detection: Detection): String? {
+        val result = detectionAnalyzer.analyzeDetection(detection)
+        val text = result.analysis?.trim()
+        if (!result.success || text.isNullOrEmpty()) return null
+
+        val fromLlmModel = AiModel.entries.any { it != AiModel.RULE_BASED && it.id == result.modelUsed }
+        // "cached_pattern" is the analyzer's fast-path cache; with an LLM active its
+        // entries are LLM results (rule-based fallbacks are not put in that cache).
+        val fromLlmCache = result.modelUsed == "cached_pattern"
+        if (!fromLlmModel && !fromLlmCache) return null
+
+        return if (text.length > MAX_DESCRIPTION_CHARS) {
+            text.take(MAX_DESCRIPTION_CHARS).trimEnd() + "…"
+        } else {
+            text
+        }
     }
 
     /**

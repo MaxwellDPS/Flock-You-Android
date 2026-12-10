@@ -3,7 +3,7 @@ package com.flockyou.detection.config
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
+import com.flockyou.data.multiProcessPreferencesDataStore
 import com.flockyou.data.*
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.DetectionProtocol
@@ -17,7 +17,7 @@ import com.google.gson.GsonBuilder
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.detectionConfigDataStore: DataStore<Preferences> by preferencesDataStore(
+private val Context.detectionConfigDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(
     name = "detection_config_v2"
 )
 
@@ -707,6 +707,7 @@ class DetectionConfigRepositoryImpl @Inject constructor(
 
     private val gson: Gson = GsonBuilder()
         .setPrettyPrinting()
+        .registerProtocolConfigAdapters() // sealed ProtocolConfig needs a type-keyed adapter
         .create()
 
     private object Keys {

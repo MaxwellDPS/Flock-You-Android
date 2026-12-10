@@ -80,17 +80,31 @@ print_info "Signing mode: $SIGNING_MODE"
 echo ""
 
 # Check if APK exists, if not, build it
-APK_PATH=""
 if [ "$SIGNING_MODE" = "platform" ]; then
-    APK_PATH="$PROJECT_ROOT/app/build/outputs/apk/oem/release/app-oem-release.apk"
+    APK_DIR="$PROJECT_ROOT/app/build/outputs/apk/oem/release"
     BUILD_CMD="assembleOemRelease"
 else
-    APK_PATH="$PROJECT_ROOT/app/build/outputs/apk/system/release/app-system-release.apk"
+    APK_DIR="$PROJECT_ROOT/app/build/outputs/apk/system/release"
     BUILD_CMD="assembleSystemRelease"
 fi
 
-if [ ! -f "$APK_PATH" ]; then
-    print_warn "APK not found at: $APK_PATH"
+# The release build type has no signingConfig, so Gradle names the output
+# app-<flavor>-release-unsigned.apk. Accept either name, preferring a signed one.
+find_apk() {
+    local candidate
+    for candidate in "$APK_DIR"/*-release.apk "$APK_DIR"/*-release-unsigned.apk "$APK_DIR"/*.apk; do
+        if [ -f "$candidate" ]; then
+            echo "$candidate"
+            return 0
+        fi
+    done
+    return 0
+}
+
+APK_PATH="$(find_apk)"
+
+if [ -z "$APK_PATH" ]; then
+    print_warn "APK not found in: $APK_DIR"
     print_info "Building APK with: ./gradlew $BUILD_CMD"
 
     cd "$PROJECT_ROOT"
@@ -102,14 +116,57 @@ if [ ! -f "$APK_PATH" ]; then
         exit 1
     fi
 
-    if [ ! -f "$APK_PATH" ]; then
-        print_error "Build failed or APK not found after build"
+    APK_PATH="$(find_apk)"
+    if [ -z "$APK_PATH" ]; then
+        print_error "Build failed or APK not found after build in: $APK_DIR"
         exit 1
     fi
 fi
 
 print_info "Using APK: $APK_PATH"
+
+case "$APK_PATH" in
+    *-unsigned.apk)
+        if [ "$SIGNING_MODE" = "presigned" ]; then
+            print_error "APK is unsigned, but 'presigned' mode needs an APK you have already signed."
+            print_error "Sign it (apksigner) and re-run, or use 'platform' mode so the ROM build signs it."
+            exit 1
+        fi
+        print_info "APK is unsigned; the ROM build will sign it with the platform key."
+        ;;
+esac
 echo ""
+
+# Custom OEM package name (oem flavor only): the static XMLs in this directory
+# name com.flockyou, so use the generated ones instead.
+DEFAULT_PACKAGE="com.flockyou"
+PACKAGE_NAME="${OEM_PACKAGE_NAME:-}"
+if [ -z "$PACKAGE_NAME" ] && [ -f "$PROJECT_ROOT/gradle.properties" ]; then
+    PACKAGE_NAME="$(sed -n 's/^[[:space:]]*OEM_PACKAGE_NAME[[:space:]]*=[[:space:]]*//p' "$PROJECT_ROOT/gradle.properties" | tail -n 1 | tr -d '[:space:]')"
+fi
+PACKAGE_NAME="${PACKAGE_NAME:-$DEFAULT_PACKAGE}"
+
+PRIVAPP_XML="$SCRIPT_DIR/privapp-permissions-flockyou.xml"
+DEFAULT_PERMS_XML="$SCRIPT_DIR/default-permissions-flockyou.xml"
+
+if [ "$SIGNING_MODE" = "platform" ] && [ "$PACKAGE_NAME" != "$DEFAULT_PACKAGE" ]; then
+    GENERATED_DIR="$PROJECT_ROOT/app/build/generated/oem"
+    GENERATED_SUFFIX="${PACKAGE_NAME//./-}"
+    PRIVAPP_XML="$GENERATED_DIR/privapp-permissions-$GENERATED_SUFFIX.xml"
+    DEFAULT_PERMS_XML="$GENERATED_DIR/default-permissions-$GENERATED_SUFFIX.xml"
+    print_info "Custom OEM package name: $PACKAGE_NAME"
+
+    if [ ! -f "$PRIVAPP_XML" ] || [ ! -f "$DEFAULT_PERMS_XML" ]; then
+        print_info "Generating permission files with: ./gradlew generateOemSystemFiles"
+        (cd "$PROJECT_ROOT" && ./gradlew generateOemSystemFiles)
+    fi
+    if [ ! -f "$PRIVAPP_XML" ] || [ ! -f "$DEFAULT_PERMS_XML" ]; then
+        print_error "Generated permission files not found in: $GENERATED_DIR"
+        exit 1
+    fi
+else
+    PACKAGE_NAME="$DEFAULT_PACKAGE"
+fi
 
 # Create target directory
 print_info "Creating target directory..."
@@ -117,18 +174,28 @@ mkdir -p "$TARGET_DIR"
 
 # Copy files
 print_info "Copying integration files..."
+# Only Android.bp is installed. Android.mk defines the same "FlockYou" module, and
+# having both in one directory is a duplicate-module build error. Use Android.mk by
+# hand only on legacy make-only trees (and then do not copy Android.bp).
 cp "$SCRIPT_DIR/Android.bp" "$TARGET_DIR/"
-cp "$SCRIPT_DIR/Android.mk" "$TARGET_DIR/"
+rm -f "$TARGET_DIR/Android.mk"
 cp "$SCRIPT_DIR/flockyou.mk" "$TARGET_DIR/"
-cp "$SCRIPT_DIR/privapp-permissions-flockyou.xml" "$TARGET_DIR/"
+# Android.bp references all three XML files as module sources; a missing one fails the build.
+cp "$PRIVAPP_XML" "$TARGET_DIR/privapp-permissions-flockyou.xml"
+cp "$DEFAULT_PERMS_XML" "$TARGET_DIR/default-permissions-flockyou.xml"
+cp "$SCRIPT_DIR/sysconfig-flockyou.xml" "$TARGET_DIR/sysconfig-flockyou.xml"
+if [ "$PACKAGE_NAME" != "$DEFAULT_PACKAGE" ]; then
+    sed -i.bak "s/package=\"$DEFAULT_PACKAGE\"/package=\"$PACKAGE_NAME\"/" "$TARGET_DIR/sysconfig-flockyou.xml"
+    rm -f "$TARGET_DIR/sysconfig-flockyou.xml.bak"
+fi
 cp "$APK_PATH" "$TARGET_DIR/FlockYou.apk"
 
 # Modify Android.bp for signing mode if presigned
 if [ "$SIGNING_MODE" = "presigned" ]; then
     print_info "Configuring for presigned APK..."
-    sed -i.bak 's/certificate: "platform"/certificate: "PRESIGNED"/' "$TARGET_DIR/Android.bp"
-    sed -i.bak 's/LOCAL_CERTIFICATE := platform/LOCAL_CERTIFICATE := PRESIGNED/' "$TARGET_DIR/Android.mk"
-    rm -f "$TARGET_DIR/Android.bp.bak" "$TARGET_DIR/Android.mk.bak"
+    # Soong's android_app_import takes `presigned: true`; it has no "PRESIGNED" certificate name.
+    sed -i.bak 's/^    certificate: "platform",$/    presigned: true,/' "$TARGET_DIR/Android.bp"
+    rm -f "$TARGET_DIR/Android.bp.bak"
 fi
 
 print_info "Files copied successfully!"

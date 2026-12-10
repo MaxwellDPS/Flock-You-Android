@@ -71,7 +71,15 @@ data class ScanStatistics(
     val wifiNetworksSeen: Int = 0,
     val detectionsCreated: Int = 0,
     val lastBleSuccessTime: Long? = null,
-    val lastWifiSuccessTime: Long? = null
+    val lastWifiSuccessTime: Long? = null,
+    /** WiFi scans that failed while the system scan throttle was off (not a throttle hit). */
+    val failedWifiScans: Int = 0,
+    /** System WiFi scan throttle (4 scans / 2 min): true = on, false = off, null = unknown. */
+    val wifiScanThrottleEnabled: Boolean? = null,
+    /** True when this app switched the throttle off itself (privileged builds). */
+    val wifiThrottleBypassActive: Boolean = false,
+    /** Interval the service is currently pacing WiFi scan requests at. */
+    val wifiScanIntervalMs: Long = 0L
 )
 
 /** Overall scanning status */

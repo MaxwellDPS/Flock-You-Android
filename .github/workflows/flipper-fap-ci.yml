@@ -166,7 +166,7 @@ jobs:
       - name: Update ufbt SDK (latest)
         run: |
           cd flipper_app/flock_bridge
-          ufbt update --channel=latest
+          ufbt update --channel=dev
 
       - name: Build FAP
         run: |

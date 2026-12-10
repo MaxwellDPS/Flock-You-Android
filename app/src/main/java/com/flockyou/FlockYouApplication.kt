@@ -16,11 +16,13 @@ import com.flockyou.data.OuiSettingsRepository
 import com.flockyou.data.repository.OuiRepository
 import com.flockyou.service.BootReceiver
 import com.flockyou.service.ScanningService
+import com.flockyou.service.nuke.NukeTriggerMonitor
 import com.flockyou.util.NotificationChannelIds
 import com.flockyou.worker.BackgroundAnalysisWorker
 import com.flockyou.worker.DeadManSwitchWorker
 import com.flockyou.worker.OuiUpdateWorker
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,7 +55,15 @@ class FlockYouApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var nukeSettingsRepository: NukeSettingsRepository
 
-    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // Startup work must never take the process down: an uncaught exception here (DataStore /
+    // database / WorkManager failure) would crash every process of this always-on OEM app on
+    // each start, and the service watchdog would keep restarting it.
+    private val startupExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Startup task failed", throwable)
+    }
+
+    private val applicationScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Default + startupExceptionHandler)
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -66,7 +76,20 @@ class FlockYouApplication : Application(), Configuration.Provider {
         // Create all notification channels at app startup
         createNotificationChannels()
 
-        // Initialize OEM defaults and auto-start service for OEM builds
+        // Wipe triggers that need runtime registration (connectivity, USB state).
+        // Wanted in every process so they keep working while only :scanning is alive.
+        NukeTriggerMonitor.start(this)
+
+        // Everything below belongs to the main process. Application.onCreate also runs
+        // in the :scanning service process, where loading the AI model wastes memory
+        // and where two processes would race to (re)schedule the same WorkManager jobs.
+        if (!isMainProcess()) {
+            Log.d(TAG, "Secondary process - skipping main-process initialization")
+            return
+        }
+
+        // OEM first-run defaults and auto-start. Main process only: run from the :scanning
+        // process this started the service from inside itself on every (re)start.
         initializeOemBackground()
 
         // Initialize OUI database updates
@@ -85,6 +108,20 @@ class FlockYouApplication : Application(), Configuration.Provider {
         }
     }
 
+    private fun isMainProcess(): Boolean {
+        val processName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            getProcessName()
+        } else {
+            val pid = android.os.Process.myPid()
+            (getSystemService(ACTIVITY_SERVICE) as? android.app.ActivityManager)
+                ?.runningAppProcesses
+                ?.firstOrNull { it.pid == pid }
+                ?.processName
+        }
+        // Unknown name: behave as before rather than skip initialization
+        return processName == null || processName == packageName
+    }
+
     /**
      * Initialize OEM-specific background scanning behavior.
      * For OEM builds, this ensures the scanning service starts automatically
@@ -94,10 +131,17 @@ class FlockYouApplication : Application(), Configuration.Provider {
         // Set OEM defaults on first run
         BootReceiver.initializeOemDefaults(this)
 
-        // For OEM builds, auto-start the scanning service
+        // For OEM builds, auto-start the scanning service - but only while it is enabled.
+        // The enabled flag defaults to true on OEM (one-time defaults above) and is cleared
+        // when the user stops scanning; starting unconditionally here overrode that stop
+        // every time the app process was created.
         if (BuildConfig.IS_OEM_BUILD) {
-            Log.i(TAG, "OEM build detected - starting background scanning service")
-            startScanningService()
+            if (BootReceiver.isServiceEnabled(this)) {
+                Log.i(TAG, "OEM build, service enabled - starting background scanning service")
+                startScanningService()
+            } else {
+                Log.i(TAG, "OEM build, scanning stopped by user - not auto-starting")
+            }
         }
     }
 
@@ -116,9 +160,8 @@ class FlockYouApplication : Application(), Configuration.Provider {
                 startService(serviceIntent)
             }
 
-            // Mark service as enabled for restart mechanisms
-            BootReceiver.setServiceEnabled(this, true)
-
+            // The enabled flag is not written here: it is owned by the service (start/stop
+            // commands) and by the one-time OEM defaults.
             Log.i(TAG, "Scanning service start requested")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start scanning service", e)

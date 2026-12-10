@@ -132,8 +132,11 @@ typedef enum {
 // ============================================================================
 
 // Radio info response
+// Wire format: must match `RadioInfo` in the ESP32 firmware (24 bytes).
+// `type` is one byte on the wire; do not declare it as the enum, whose size
+// depends on compiler flags (-fshort-enums).
 typedef struct __attribute__((packed)) {
-    ExternalRadioType type;
+    uint8_t type; // ExternalRadioType
     uint8_t version_major;
     uint8_t version_minor;
     uint8_t version_patch;
@@ -292,6 +295,10 @@ bool external_radio_send_command(
 
 /**
  * Send a command and wait for response.
+ *
+ * @param response           Buffer for the response payload (may be NULL)
+ * @param response_capacity  Size of `response` in bytes; longer replies are truncated
+ * @param response_len       Receives the number of bytes copied (may be NULL)
  */
 bool external_radio_send_command_sync(
     ExternalRadioManager* manager,
@@ -299,6 +306,7 @@ bool external_radio_send_command_sync(
     const uint8_t* payload,
     size_t payload_len,
     uint8_t* response,
+    size_t response_capacity,
     size_t* response_len,
     uint32_t timeout_ms);
 

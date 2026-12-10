@@ -2,7 +2,7 @@ package com.flockyou.testmode
 
 import android.content.Context
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
+import com.flockyou.data.multiProcessPreferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -13,7 +13,7 @@ import javax.inject.Singleton
 /**
  * DataStore delegate for test mode configuration persistence.
  */
-private val Context.testModeDataStore by preferencesDataStore(name = "test_mode_config")
+private val Context.testModeDataStore by multiProcessPreferencesDataStore(name = "test_mode_config")
 
 /**
  * Repository for persisting and managing test mode configuration.

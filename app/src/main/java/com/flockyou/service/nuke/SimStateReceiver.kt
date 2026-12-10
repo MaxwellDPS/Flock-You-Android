@@ -34,6 +34,25 @@ class SimStateReceiver : BroadcastReceiver() {
         private const val PREFS_NAME = "sim_state_prefs"
         private const val KEY_SIM_WAS_PRESENT = "sim_was_present"
         private const val KEY_LAST_SIM_STATE = "last_sim_state"
+        // Slot whose removal scheduled the pending wipe
+        private const val KEY_PENDING_SLOT = "pending_nuke_slot"
+
+        // Card-level "present" state reported by SIM_CARD_STATE_CHANGED (API 29+)
+        private const val SIM_STATE_PRESENT = 11
+
+        // State is tracked per slot: on dual-SIM devices an empty second slot reports
+        // ABSENT and must not count as a removal, and a READY on one slot must not
+        // cancel the wipe pending for the other. Slot 0 keeps the legacy key names.
+        private fun wasPresentKey(slot: Int) = if (slot == 0) KEY_SIM_WAS_PRESENT else "${KEY_SIM_WAS_PRESENT}_$slot"
+        private fun lastStateKey(slot: Int) = if (slot == 0) KEY_LAST_SIM_STATE else "${KEY_LAST_SIM_STATE}_$slot"
+
+        private fun slotIndex(intent: Intent): Int {
+            for (key in listOf("android.telephony.extra.SLOT_INDEX", "slot", "phone")) {
+                val slot = intent.getIntExtra(key, -1)
+                if (slot >= 0) return slot
+            }
+            return 0
+        }
     }
 
     @Inject
@@ -77,46 +96,63 @@ class SimStateReceiver : BroadcastReceiver() {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
         // Get current SIM state
+        val slot = slotIndex(intent)
         val simState = getSimState(context, intent)
-        val previousSimState = prefs.getInt(KEY_LAST_SIM_STATE, -1)
-        val simWasPresent = prefs.getBoolean(KEY_SIM_WAS_PRESENT, false)
+        val previousSimState = prefs.getInt(lastStateKey(slot), -1)
+        val simWasPresent = prefs.getBoolean(wasPresentKey(slot), false)
 
-        Log.d(TAG, "SIM state: $simState (previous: $previousSimState, wasPresent: $simWasPresent)")
+        Log.d(TAG, "SIM slot $slot state: $simState (previous: $previousSimState, wasPresent: $simWasPresent)")
 
         // Update state tracking
         when (simState) {
-            TelephonyManager.SIM_STATE_READY -> {
-                // SIM is present and ready - record this
+            TelephonyManager.SIM_STATE_READY,
+            SIM_STATE_PRESENT -> {
+                // SIM is present - record this
                 prefs.edit()
-                    .putBoolean(KEY_SIM_WAS_PRESENT, true)
-                    .putInt(KEY_LAST_SIM_STATE, simState)
+                    .putBoolean(wasPresentKey(slot), true)
+                    .putInt(lastStateKey(slot), simState)
                     .apply()
 
-                // Cancel any pending SIM-related nuke
-                NukeWorker.cancelNuke(context, NukeWorker.WORK_NAME_SIM)
-                Log.d(TAG, "SIM is ready, cancelled any pending nuke")
+                // Cancel a pending SIM nuke only if it was this slot's SIM that went missing
+                val pendingSlot = prefs.getInt(KEY_PENDING_SLOT, -1)
+                if (pendingSlot == -1 || pendingSlot == slot) {
+                    prefs.edit().remove(KEY_PENDING_SLOT).apply()
+                    NukeWorker.cancelNuke(context, NukeWorker.WORK_NAME_SIM)
+                    Log.d(TAG, "SIM is back, cancelled any pending nuke")
+                }
             }
 
             TelephonyManager.SIM_STATE_ABSENT -> {
-                // SIM removed!
                 prefs.edit()
-                    .putInt(KEY_LAST_SIM_STATE, simState)
+                    .putInt(lastStateKey(slot), simState)
                     .apply()
 
-                // Only trigger if SIM was previously present (prevents false positives on devices without SIM)
-                if (settings.simRemovalTriggerOnPreviouslyPresent && !simWasPresent) {
-                    Log.d(TAG, "SIM removed but was never present - skipping trigger")
+                // Repeated ABSENT broadcasts for the same slot are not a new removal
+                if (previousSimState == TelephonyManager.SIM_STATE_ABSENT) {
+                    return
+                }
+
+                // A slot that never held a SIM is not a removal. For secondary slots this
+                // always applies (an empty second slot is normal); for the primary slot
+                // it follows the user's setting.
+                if (!simWasPresent && (slot != 0 || settings.simRemovalTriggerOnPreviouslyPresent)) {
+                    Log.d(TAG, "SIM absent but was never present in this slot - skipping trigger")
                     return
                 }
 
                 Log.w(TAG, "SIM CARD REMOVED - Potential forensic extraction!")
+                prefs.edit().putInt(KEY_PENDING_SLOT, slot).apply()
                 triggerNuke(context, settings)
+            }
+
+            -1 -> {
+                // Unknown state - nothing to record
             }
 
             else -> {
                 // Other states (PIN locked, PUK locked, etc.) - just track
                 prefs.edit()
-                    .putInt(KEY_LAST_SIM_STATE, simState)
+                    .putInt(lastStateKey(slot), simState)
                     .apply()
             }
         }
@@ -162,6 +198,8 @@ class SimStateReceiver : BroadcastReceiver() {
             NukeWorker.scheduleSimNuke(context, delaySeconds)
         } else {
             Log.w(TAG, "Executing immediate nuke due to SIM removal")
+            // Persist the request first: the receiver's process may not live long enough
+            NukeWorker.scheduleSimNuke(context, 0)
             nukeManager.executeNuke(NukeTriggerSource.SIM_REMOVAL)
         }
     }

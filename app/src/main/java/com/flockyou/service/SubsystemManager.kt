@@ -110,7 +110,7 @@ internal fun ScanningService.startCellularMonitoring() {
                 detection?.let { det ->
                     // Check if we already have this detection (use anomaly ID)
                     val detWithId = det.copy(macAddress = anomaly.id)
-                    val existing = repository.getDetectionByMacAddress(anomaly.id)
+                    val existing = findStoredDetection(anomaly.id, null)
                     if (existing == null) {
                         try {
                             // Store enriched heuristics data for LLM analysis
@@ -129,7 +129,7 @@ internal fun ScanningService.startCellularMonitoring() {
                             }
 
                             ScanningServiceState.lastDetection.value = det
-                            ScanningServiceState.detectionCount.value = repository.getTotalDetectionCount()
+                            ScanningServiceState.detectionCount.value = storedDetectionCount()
                             broadcastLastDetection()
                             broadcastStateToClients()
                             broadcastDetectionRefresh()
@@ -137,6 +137,8 @@ internal fun ScanningService.startCellularMonitoring() {
                             if (BuildConfig.DEBUG) {
                                 Log.w(TAG, "CELLULAR ANOMALY: ${anomaly.type.displayName} - ${anomaly.description}")
                             }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving cellular detection: ${e.message}", e)
                         }
@@ -189,7 +191,9 @@ internal fun ScanningService.startSatelliteMonitoring() {
     ScanningServiceState.satelliteStatus.value = SubsystemStatus.Active
     broadcastSubsystemStatus()
 
-    satelliteMonitor?.startMonitoring()
+    // The monitor is started at the end of this function, after the collectors below are
+    // subscribed: `anomalies` is a SharedFlow without replay, so anything emitted during
+    // startMonitoring() before the collector subscribed was lost.
 
     // Collect satellite state updates
     satelliteStateJob = serviceScope.launch {
@@ -216,7 +220,8 @@ internal fun ScanningService.startSatelliteMonitoring() {
     // - NTN parameter analysis and timing validation
     // - Device type classification (SATELLITE_NTN vs STINGRAY_IMSI)
     // - AI prompt generation for satellite anomalies
-    satelliteAnomalyJob = serviceScope.launch {
+    // UNDISPATCHED: runs up to the collect() subscription before launch() returns
+    satelliteAnomalyJob = serviceScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
         satelliteMonitor?.anomalies?.collect { anomaly ->
             Log.d(TAG, "Satellite anomaly detected: ${anomaly.type} - ${anomaly.severity}")
 
@@ -244,6 +249,9 @@ internal fun ScanningService.startSatelliteMonitoring() {
             }
         }
     }
+
+    // Collectors are subscribed - now start the monitor
+    satelliteMonitor?.startMonitoring()
 }
 
 internal fun ScanningService.stopSatelliteMonitoring() {
@@ -354,14 +362,18 @@ internal fun ScanningService.startRogueWifiMonitoring() {
             broadcastRogueWifiData()
 
             for (anomaly in anomalies) {
+                // The StateFlow re-emits the whole list on every change: handle each anomaly
+                // once, otherwise every emission re-sent the automation broadcast for all of
+                // them and re-ran the storage lookup.
+                if (!processedWifiAnomalyIds.add(anomaly.id)) continue
+
                 // Send broadcast for automation apps
                 sendWifiAnomalyBroadcast(anomaly)
 
                 val detection = rogueWifiMonitor?.anomalyToDetection(anomaly)
                 detection?.let { det ->
                     // Check if we already have this detection
-                    val existing = det.macAddress?.let { repository.getDetectionByMacAddress(it) }
-                        ?: det.ssid?.let { repository.getDetectionBySsid(it) }
+                    val existing = findStoredDetection(det.macAddress, det.ssid)
 
                     if (existing == null) {
                         try {
@@ -379,7 +391,7 @@ internal fun ScanningService.startRogueWifiMonitoring() {
                             }
 
                             ScanningServiceState.lastDetection.value = det
-                            ScanningServiceState.detectionCount.value = repository.getTotalDetectionCount()
+                            ScanningServiceState.detectionCount.value = storedDetectionCount()
                             broadcastLastDetection()
                             broadcastStateToClients()
                             broadcastDetectionRefresh()
@@ -387,12 +399,16 @@ internal fun ScanningService.startRogueWifiMonitoring() {
                             if (BuildConfig.DEBUG) {
                                 Log.w(TAG, "WIFI ANOMALY: ${anomaly.type.displayName} - ${anomaly.description}")
                             }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving WiFi detection: ${e.message}", e)
                         }
                     }
                 }
             }
+            // Keep the processed set bounded to the anomalies still in the list
+            processedWifiAnomalyIds.retainAll(anomalies.map { it.id }.toSet())
         }
     }
 
@@ -460,17 +476,19 @@ internal fun ScanningService.startRfSignalAnalysis() {
             for (drone in drones) {
                 val detection = rfSignalAnalyzer?.droneToDetection(drone)
                 detection?.let { det ->
-                    val existing = det.macAddress?.let { repository.getDetectionByMacAddress(it) }
+                    val existing = findStoredDetection(det.macAddress, null)
                     if (existing == null) {
                         try {
                             insertDetectionWithAnalysis(det)
                             alertUser(det)
                             ScanningServiceState.lastDetection.value = det
-                            ScanningServiceState.detectionCount.value = repository.getTotalDetectionCount()
+                            ScanningServiceState.detectionCount.value = storedDetectionCount()
                             broadcastLastDetection()
                             broadcastStateToClients()
                             broadcastDetectionRefresh()
                             Log.w(TAG, "DRONE DETECTED: ${drone.manufacturer} at ${drone.estimatedDistance}")
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving drone detection: ${e.message}", e)
                         }
@@ -487,13 +505,20 @@ internal fun ScanningService.startRfSignalAnalysis() {
             broadcastRfData()
 
             for (anomaly in anomalies) {
+                // Handle each anomaly once (the StateFlow re-emits the whole list)
+                if (!processedRfAnomalyIds.add(anomaly.id)) continue
+
                 // Send broadcast for automation apps
                 sendRfAnomalyBroadcast(anomaly)
 
-                val detection = rfSignalAnalyzer?.anomalyToDetection(anomaly)
+                val detection = rfSignalAnalyzer?.anomalyToDetection(anomaly)?.let { raw ->
+                    // RF detections carry no MAC/SSID, so the old lookup (SSID == device name)
+                    // never matched and every emission inserted every anomaly again. Key the
+                    // detection on the anomaly ID, like cellular and GNSS anomalies.
+                    if (raw.macAddress == null) raw.copy(macAddress = anomaly.id) else raw
+                }
                 detection?.let { det ->
-                    // Use timestamp-based unique ID for RF anomalies
-                    val existing = repository.getDetectionBySsid(det.deviceName ?: "")
+                    val existing = findStoredDetection(det.macAddress, null)
                     if (existing == null) {
                         try {
                             insertDetectionWithAnalysis(det)
@@ -504,7 +529,7 @@ internal fun ScanningService.startRfSignalAnalysis() {
                             }
 
                             ScanningServiceState.lastDetection.value = det
-                            ScanningServiceState.detectionCount.value = repository.getTotalDetectionCount()
+                            ScanningServiceState.detectionCount.value = storedDetectionCount()
                             broadcastLastDetection()
                             broadcastStateToClients()
                             broadcastDetectionRefresh()
@@ -512,12 +537,15 @@ internal fun ScanningService.startRfSignalAnalysis() {
                             if (BuildConfig.DEBUG) {
                                 Log.w(TAG, "RF ANOMALY: ${anomaly.type.displayName} - ${anomaly.description}")
                             }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving RF detection: ${e.message}", e)
                         }
                     }
                 }
             }
+            processedRfAnomalyIds.retainAll(anomalies.map { it.id }.toSet())
         }
     }
 
@@ -550,6 +578,12 @@ internal fun ScanningService.stopRfSignalAnalysis() {
 // ==================== Ultrasonic Detection ====================
 
 internal fun ScanningService.startUltrasonicDetection() {
+    // Feature compiled out of this build (OEM_FEATURE_ULTRASONIC_ENABLED=false)
+    if (!com.flockyou.config.OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) {
+        Log.d(TAG, "Ultrasonic detection disabled by build feature flag")
+        return
+    }
+
     // Double-check that user has opted in with consent
     if (!currentPrivacySettings.ultrasonicDetectionEnabled || !currentPrivacySettings.ultrasonicConsentAcknowledged) {
         Log.w(TAG, "Ultrasonic detection not enabled - user must opt-in via Privacy settings")
@@ -596,13 +630,20 @@ internal fun ScanningService.startUltrasonicDetection() {
             broadcastUltrasonicData()
 
             for (anomaly in anomalies) {
+                // Handle each anomaly once (the StateFlow re-emits the whole list)
+                if (!processedUltrasonicAnomalyIds.add(anomaly.id)) continue
+
                 // Send broadcast for automation apps
                 sendUltrasonicAnomalyBroadcast(anomaly)
 
-                val detection = ultrasonicDetector?.anomalyToDetection(anomaly)
+                val detection = ultrasonicDetector?.anomalyToDetection(anomaly)?.let { raw ->
+                    // Without a frequency there is no SSID key; fall back to the anomaly ID so
+                    // the detection is stored once instead of on every emission.
+                    if (raw.ssid == null && raw.macAddress == null) raw.copy(macAddress = anomaly.id) else raw
+                }
                 detection?.let { det ->
-                    // Use frequency as unique identifier
-                    val existing = det.ssid?.let { repository.getDetectionBySsid(it) }
+                    // Use frequency (or anomaly ID) as unique identifier
+                    val existing = findStoredDetection(det.macAddress, det.ssid)
                     if (existing == null) {
                         try {
                             // Store enriched heuristics data for LLM analysis
@@ -619,18 +660,21 @@ internal fun ScanningService.startUltrasonicDetection() {
                             }
 
                             ScanningServiceState.lastDetection.value = det
-                            ScanningServiceState.detectionCount.value = repository.getTotalDetectionCount()
+                            ScanningServiceState.detectionCount.value = storedDetectionCount()
                             broadcastLastDetection()
                             broadcastStateToClients()
                             broadcastDetectionRefresh()
 
                             Log.w(TAG, "ULTRASONIC: ${anomaly.type.displayName} - ${anomaly.frequency}Hz")
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving ultrasonic detection: ${e.message}", e)
                         }
                     }
                 }
             }
+            processedUltrasonicAnomalyIds.retainAll(anomalies.map { it.id }.toSet())
         }
     }
 
@@ -735,7 +779,7 @@ internal fun ScanningService.startGnssMonitoring() {
                 detection?.let { det ->
                     // Use anomaly ID as unique identifier
                     val detWithId = det.copy(macAddress = anomaly.id)
-                    val existing = repository.getDetectionByMacAddress(anomaly.id)
+                    val existing = findStoredDetection(anomaly.id, null)
                     if (existing == null) {
                         try {
                             // Store enriched heuristics data for LLM analysis
@@ -753,12 +797,14 @@ internal fun ScanningService.startGnssMonitoring() {
                             }
 
                             ScanningServiceState.lastDetection.value = det
-                            ScanningServiceState.detectionCount.value = repository.getTotalDetectionCount()
+                            ScanningServiceState.detectionCount.value = storedDetectionCount()
                             broadcastLastDetection()
                             broadcastStateToClients()
                             broadcastDetectionRefresh()
 
                             Log.w(TAG, "GNSS: ${anomaly.type.displayName} - ${anomaly.description}")
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving GNSS detection: ${e.message}", e)
                         }
@@ -928,7 +974,7 @@ internal fun ScanningService.startShannonDiagMonitoring() {
                         }
 
                         ScanningServiceState.lastDetection.value = det
-                        ScanningServiceState.detectionCount.value = repository.getTotalDetectionCount()
+                        ScanningServiceState.detectionCount.value = storedDetectionCount()
                         broadcastLastDetection()
                         broadcastStateToClients()
                         broadcastDetectionRefresh()
@@ -936,6 +982,8 @@ internal fun ScanningService.startShannonDiagMonitoring() {
                         if (BuildConfig.DEBUG) {
                             Log.w(TAG, "SHANNON SDM ANOMALY: ${anomaly.type.displayName} - ${anomaly.description}")
                         }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Log.e(TAG, "Error saving Shannon detection: ${e.message}", e)
                     }

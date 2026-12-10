@@ -142,6 +142,48 @@ object ScanningServiceIpc {
     const val KEY_ACTIVE_DETECTIONS_JSON = "active_detections_json"
     const val KEY_BOOST_MODE_ACTIVE = "boost_mode_active"
 
+    // Client -> service: stop the service for good (clears enabled flag + restart alarms)
+    const val MSG_STOP_SERVICE_COMPLETELY = 15
+    // Client -> service: wipe the service-side in-memory (ephemeral) detection list
+    const val MSG_CLEAR_EPHEMERAL_DETECTIONS = 16
+    // Client -> service: request enriched detector data for one detection (KEY_DETECTION_ID)
+    const val MSG_REQUEST_ENRICHED_DATA = 17
+    // Client -> service: replace one in-memory detection (KEY_DETECTION_JSON)
+    const val MSG_UPDATE_EPHEMERAL_DETECTION = 18
+    // Client -> service: delete one in-memory detection (KEY_DETECTION_ID)
+    const val MSG_DELETE_EPHEMERAL_DETECTION = 19
+    // Client -> service: learn the signature of a stored detection (KEY_DETECTION_ID)
+    const val MSG_LEARN_DEVICE_SIGNATURE = 20
+    const val KEY_DETECTION_JSON = "detection_json"
+    // Service -> client: in-memory detections (ephemeral mode / database unavailable)
+    const val MSG_EPHEMERAL_DETECTIONS = 136
+    // Service -> client: reply to MSG_REQUEST_ENRICHED_DATA
+    const val MSG_ENRICHED_DATA = 137
+
+    // Optional extra fields for MSG_UPDATE_SCAN_SETTINGS
+    const val KEY_INACTIVE_TIMEOUT = "inactive_timeout"          // seconds
+    const val KEY_SEEN_DEVICE_TIMEOUT = "seen_device_timeout"    // minutes
+
+    const val KEY_DETECTION_ID = "detection_id"
+    const val KEY_EPHEMERAL_DETECTIONS_JSON = "ephemeral_detections_json"
+    const val KEY_CORRELATED_THREATS_JSON = "correlated_threats_json"
+    const val KEY_ENRICHED_DATA_JSON = "enriched_data_json"
+    const val KEY_ENRICHED_DATA_CLASS = "enriched_data_class"
+
+    // MSG_BATTERY_STATE bundle keys
+    const val KEY_BATTERY_MODE = "mode"
+    const val KEY_BATTERY_MODE_NAME = "modeName"
+    const val KEY_BATTERY_PERCENT = "batteryPercent"
+    const val KEY_BATTERY_CHARGING = "isCharging"
+
+    /** Battery-adaptive scanning state as reported by the service process. */
+    data class BatteryState(
+        val modeId: String,
+        val modeName: String,
+        val batteryPercent: Int,
+        val isCharging: Boolean
+    )
+
     /**
      * Handler for incoming messages from the scanning service.
      * Uses a background HandlerThread to process messages and deserialize JSON
@@ -294,6 +336,31 @@ object ScanningServiceIpc {
                         val isActive = msg.data?.getBoolean(KEY_BOOST_MODE_ACTIVE, false) ?: false
                         connection._isBoostModeActive.update { isActive }
                         Log.d(TAG, "Boost mode status: $isActive")
+                    }
+                    MSG_BATTERY_STATE -> {
+                        val bundle = msg.data ?: return
+                        connection.updateBatteryState(
+                            BatteryState(
+                                modeId = bundle.getString(KEY_BATTERY_MODE, ""),
+                                modeName = bundle.getString(KEY_BATTERY_MODE_NAME, ""),
+                                batteryPercent = bundle.getInt(KEY_BATTERY_PERCENT, -1),
+                                isCharging = bundle.getBoolean(KEY_BATTERY_CHARGING, false)
+                            )
+                        )
+                    }
+                    MSG_CORRELATION_RESULTS -> {
+                        connection.updateCorrelatedThreats(msg.data?.getString(KEY_CORRELATED_THREATS_JSON))
+                    }
+                    MSG_EPHEMERAL_DETECTIONS -> {
+                        connection.updateEphemeralDetections(msg.data?.getString(KEY_EPHEMERAL_DETECTIONS_JSON))
+                    }
+                    MSG_ENRICHED_DATA -> {
+                        val bundle = msg.data ?: return
+                        connection.deliverEnrichedData(
+                            detectionId = bundle.getString(KEY_DETECTION_ID),
+                            json = bundle.getString(KEY_ENRICHED_DATA_JSON),
+                            className = bundle.getString(KEY_ENRICHED_DATA_CLASS)
+                        )
                     }
                     else -> super.handleMessage(msg)
                 }
@@ -483,6 +550,29 @@ class ScanningServiceConnection(private val context: Context) {
     internal val _isBoostModeActive = MutableStateFlow(false)
     val isBoostModeActive: StateFlow<Boolean> = _isBoostModeActive.asStateFlow()
 
+    /** Battery-adaptive scanning state reported by the service (null until first report). */
+    private val _batteryState = MutableStateFlow<ScanningServiceIpc.BatteryState?>(null)
+    val batteryState: StateFlow<ScanningServiceIpc.BatteryState?> = _batteryState.asStateFlow()
+
+    /** Cross-domain correlated threats computed in the service process. */
+    private val _correlatedThreats = MutableStateFlow<List<com.flockyou.ai.correlation.CorrelatedThreat>>(emptyList())
+    val correlatedThreats: StateFlow<List<com.flockyou.ai.correlation.CorrelatedThreat>> = _correlatedThreats.asStateFlow()
+
+    /**
+     * Detections held only in the service's memory (ephemeral mode, or database unavailable).
+     * Empty in normal persistent mode - read the database for those.
+     */
+    private val _ephemeralDetections = MutableStateFlow<List<com.flockyou.data.model.Detection>>(emptyList())
+    val ephemeralDetections: StateFlow<List<com.flockyou.data.model.Detection>> = _ephemeralDetections.asStateFlow()
+
+    // Android Auto wants boost mode; remembered so it can be (re)sent once the service connects
+    @Volatile
+    private var androidAutoConnected = false
+
+    // Pending getEnrichedData() callbacks keyed by detection ID
+    private val pendingEnrichedDataCallbacks =
+        java.util.concurrent.ConcurrentHashMap<String, MutableList<(com.flockyou.ai.EnrichedDetectorData?) -> Unit>>()
+
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             Log.d(tag, "onServiceConnected called, service=$service")
@@ -499,6 +589,13 @@ class ScanningServiceConnection(private val context: Context) {
                 msg.replyTo = clientMessenger
                 serviceMessenger?.send(msg)
                 Log.d(tag, "Client registration message sent")
+
+                // bind() is asynchronous, so a notifyAndroidAutoConnected() issued right after
+                // it had no messenger to send on. Deliver it now (also covers service restarts,
+                // where the new service instance has lost its boost-mode client count).
+                if (androidAutoConnected) {
+                    serviceMessenger?.send(Message.obtain(null, ScanningServiceIpc.MSG_ANDROID_AUTO_CONNECTED))
+                }
 
                 // Request current state
                 Log.d(tag, "Requesting initial state...")
@@ -703,6 +800,14 @@ class ScanningServiceConnection(private val context: Context) {
         }
 
         try {
+            // Re-register first. The service drops a client whose Binder transaction fails, and
+            // registration otherwise only happens in onServiceConnected(), so without this a
+            // dropped client stayed silent until the process restarted. Registering twice is a
+            // no-op on the service side.
+            val register = Message.obtain(null, ScanningServiceIpc.MSG_REGISTER_CLIENT)
+            register.replyTo = clientMessenger
+            serviceMessenger?.send(register)
+
             val msg = Message.obtain(null, ScanningServiceIpc.MSG_REQUEST_STATE)
             msg.replyTo = clientMessenger
             Log.d(tag, "Sending MSG_REQUEST_STATE, replyTo=$clientMessenger")
@@ -863,11 +968,19 @@ class ScanningServiceConnection(private val context: Context) {
         }
     }
 
-    /** Notify service that Android Auto has connected - enables faster scanning */
+    /**
+     * Notify service that Android Auto has connected - enables faster scanning.
+     * Safe to call before the bind completes: it is delivered from onServiceConnected().
+     */
     fun notifyAndroidAutoConnected() {
+        if (androidAutoConnected) return
+        androidAutoConnected = true
+        val messenger = serviceMessenger ?: run {
+            Log.d(tag, "Android Auto connected - will notify service once bound")
+            return
+        }
         try {
-            val msg = Message.obtain(null, ScanningServiceIpc.MSG_ANDROID_AUTO_CONNECTED)
-            serviceMessenger?.send(msg)
+            messenger.send(Message.obtain(null, ScanningServiceIpc.MSG_ANDROID_AUTO_CONNECTED))
             Log.d(tag, "Notified service: Android Auto connected")
         } catch (e: RemoteException) {
             Log.e(tag, "Failed to send Android Auto connected notification", e)
@@ -876,12 +989,173 @@ class ScanningServiceConnection(private val context: Context) {
 
     /** Notify service that Android Auto has disconnected - returns to normal scanning */
     fun notifyAndroidAutoDisconnected() {
+        if (!androidAutoConnected) return
+        androidAutoConnected = false
+        // Never delivered the connect (still unbound): nothing to undo on the service side
+        val messenger = serviceMessenger ?: return
         try {
-            val msg = Message.obtain(null, ScanningServiceIpc.MSG_ANDROID_AUTO_DISCONNECTED)
-            serviceMessenger?.send(msg)
+            messenger.send(Message.obtain(null, ScanningServiceIpc.MSG_ANDROID_AUTO_DISCONNECTED))
             Log.d(tag, "Notified service: Android Auto disconnected")
         } catch (e: RemoteException) {
             Log.e(tag, "Failed to send Android Auto disconnected notification", e)
+        }
+    }
+
+    /**
+     * Stop the scanning service for good: clears the "service enabled" flag and every restart
+     * alarm inside the service process, then stops it. Also works when not bound.
+     */
+    fun stopServiceCompletely() {
+        val messenger = serviceMessenger
+        if (messenger != null) {
+            try {
+                messenger.send(Message.obtain(null, ScanningServiceIpc.MSG_STOP_SERVICE_COMPLETELY))
+                _isScanning.update { false }
+                return
+            } catch (e: RemoteException) {
+                Log.e(tag, "Failed to send stop-completely command, falling back to intent", e)
+            }
+        }
+        ScanningServiceState.forceStop(context)
+        _isScanning.update { false }
+    }
+
+    /** Wipe the service-side in-memory (ephemeral) detection list. */
+    fun clearEphemeralDetections() {
+        try {
+            serviceMessenger?.send(Message.obtain(null, ScanningServiceIpc.MSG_CLEAR_EPHEMERAL_DETECTIONS))
+        } catch (e: RemoteException) {
+            Log.e(tag, "Failed to send clear ephemeral detections command", e)
+        }
+        // Also clear local state immediately for responsive UI
+        _ephemeralDetections.update { emptyList() }
+    }
+
+    /** Replace one service-side in-memory detection (review / false-positive / note edits). */
+    fun updateEphemeralDetection(detection: com.flockyou.data.model.Detection) {
+        val sent = sendDetectionCommand(ScanningServiceIpc.MSG_UPDATE_EPHEMERAL_DETECTION) {
+            putString(ScanningServiceIpc.KEY_DETECTION_JSON, ScanningServiceIpc.gson.toJson(detection))
+        }
+        if (sent) _ephemeralDetections.update { list -> list.map { if (it.id == detection.id) detection else it } }
+    }
+
+    /** Delete one service-side in-memory detection. */
+    fun deleteEphemeralDetection(id: String) {
+        val sent = sendDetectionCommand(ScanningServiceIpc.MSG_DELETE_EPHEMERAL_DETECTION) {
+            putString(ScanningServiceIpc.KEY_DETECTION_ID, id)
+        }
+        if (sent) _ephemeralDetections.update { list -> list.filterNot { it.id == id } }
+    }
+
+    /** Ask the service to learn the signature of a detection so the device is flagged again. */
+    fun learnDeviceSignature(detectionId: String): Boolean =
+        sendDetectionCommand(ScanningServiceIpc.MSG_LEARN_DEVICE_SIGNATURE) {
+            putString(ScanningServiceIpc.KEY_DETECTION_ID, detectionId)
+        }
+
+    private fun sendDetectionCommand(what: Int, fill: Bundle.() -> Unit): Boolean {
+        val messenger = serviceMessenger ?: return false
+        return try {
+            messenger.send(Message.obtain(null, what).apply { data = Bundle().apply(fill) })
+            true
+        } catch (e: Exception) {
+            // RemoteException, or TransactionTooLargeException for an oversized detection
+            Log.e(tag, "Failed to send detection command $what", e)
+            false
+        }
+    }
+
+    /**
+     * Fetch the enriched detector data the service cached for a detection (cellular / GNSS /
+     * ultrasonic / WiFi analysis etc.). The cache lives in the service process, so the UI
+     * process cannot read EnrichedDataCache directly.
+     *
+     * The callback is invoked exactly once, on a background thread, with null when the data
+     * is missing, expired, could not be transferred, or the service did not answer in time.
+     */
+    fun getEnrichedData(detectionId: String, callback: (com.flockyou.ai.EnrichedDetectorData?) -> Unit) {
+        val messenger = serviceMessenger
+        if (messenger == null) {
+            callback(null)
+            return
+        }
+        val callbacks = pendingEnrichedDataCallbacks.getOrPut(detectionId) {
+            java.util.Collections.synchronizedList(mutableListOf())
+        }
+        callbacks.add(callback)
+        try {
+            val msg = Message.obtain(null, ScanningServiceIpc.MSG_REQUEST_ENRICHED_DATA)
+            msg.replyTo = clientMessenger
+            msg.data = Bundle().apply { putString(ScanningServiceIpc.KEY_DETECTION_ID, detectionId) }
+            messenger.send(msg)
+        } catch (e: RemoteException) {
+            Log.e(tag, "Failed to request enriched data", e)
+            completeEnrichedData(detectionId, null)
+            return
+        }
+        // Do not leave the caller hanging if the service never answers
+        connectionScope.launch(Dispatchers.Default) {
+            kotlinx.coroutines.delay(3000L)
+            if (callbacks.remove(callback)) {
+                callback(null)
+            }
+        }
+    }
+
+    private fun completeEnrichedData(detectionId: String, data: com.flockyou.ai.EnrichedDetectorData?) {
+        val callbacks = pendingEnrichedDataCallbacks.remove(detectionId) ?: return
+        val snapshot = synchronized(callbacks) { callbacks.toList().also { callbacks.clear() } }
+        snapshot.forEach { cb ->
+            try {
+                cb(data)
+            } catch (e: Exception) {
+                Log.e(tag, "Enriched data callback failed", e)
+            }
+        }
+    }
+
+    internal fun deliverEnrichedData(detectionId: String?, json: String?, className: String?) {
+        if (detectionId == null) return
+        val data = if (json != null && className != null) {
+            try {
+                val clazz = Class.forName(className)
+                if (com.flockyou.ai.EnrichedDetectorData::class.java.isAssignableFrom(clazz)) {
+                    ScanningServiceIpc.gson.fromJson(json, clazz) as? com.flockyou.ai.EnrichedDetectorData
+                } else null
+            } catch (e: Exception) {
+                Log.e(tag, "Failed to parse enriched data for $detectionId", e)
+                null
+            }
+        } else null
+        completeEnrichedData(detectionId, data)
+    }
+
+    internal fun updateBatteryState(state: ScanningServiceIpc.BatteryState) {
+        _batteryState.update { state }
+    }
+
+    internal fun updateCorrelatedThreats(json: String?) {
+        if (json == null) return // older-format message without the threat list
+        try {
+            val type = object : TypeToken<List<com.flockyou.ai.correlation.CorrelatedThreat>>() {}.type
+            val threats: List<com.flockyou.ai.correlation.CorrelatedThreat> = ScanningServiceIpc.gson.fromJson(json, type)
+            _correlatedThreats.update { threats }
+        } catch (e: Exception) {
+            Log.e(tag, "Failed to parse correlated threats JSON", e)
+        }
+    }
+
+    internal fun updateEphemeralDetections(json: String?) {
+        if (json == null) {
+            _ephemeralDetections.update { emptyList() }
+            return
+        }
+        try {
+            val type = object : TypeToken<List<com.flockyou.data.model.Detection>>() {}.type
+            val detections: List<com.flockyou.data.model.Detection> = ScanningServiceIpc.gson.fromJson(json, type)
+            _ephemeralDetections.update { detections }
+        } catch (e: Exception) {
+            Log.e(tag, "Failed to parse ephemeral detections JSON", e)
         }
     }
 

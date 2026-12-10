@@ -40,6 +40,9 @@ class QuickWipeTileService : TileService() {
     lateinit var ephemeralRepository: EphemeralDetectionRepository
 
     @Inject
+    lateinit var ownDeviceRepository: com.flockyou.data.repository.OwnDeviceRepository
+
+    @Inject
     lateinit var privacySettingsRepository: PrivacySettingsRepository
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -128,6 +131,8 @@ class QuickWipeTileService : TileService() {
         try {
             // Clear persistent database
             detectionRepository.deleteAllDetections()
+            // The own-device list holds the user's own MACs/SSIDs: wipe it too
+            ownDeviceRepository.clear()
 
             // Clear ephemeral storage
             ephemeralRepository.clearAll()
@@ -140,6 +145,8 @@ class QuickWipeTileService : TileService() {
                 serviceConnection.clearErrors()
                 serviceConnection.clearLearnedSignatures()
                 serviceConnection.resetDetectionCount()
+                // Ephemeral-mode detections live in the :scanning process as well
+                serviceConnection.clearEphemeralDetections()
             }
 
             Log.i(TAG, "Quick Wipe completed successfully")
@@ -147,6 +154,8 @@ class QuickWipeTileService : TileService() {
             withContext(Dispatchers.Main) {
                 updateTileAfterWipe()
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error during Quick Wipe", e)
         }

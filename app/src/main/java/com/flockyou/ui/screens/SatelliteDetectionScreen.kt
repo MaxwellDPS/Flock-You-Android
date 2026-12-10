@@ -1252,21 +1252,24 @@ private fun SatelliteFullTechnicalCard(state: SatelliteConnectionState) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                SatelliteTechMetric(
-                    icon = Icons.Default.Speed,
-                    label = "RTT",
-                    value = state.measuredRttMs?.let { "${it}ms" } ?: when (state.provider) {
-                        SatelliteProvider.STARLINK -> "~30ms"
-                        SatelliteProvider.SKYLO -> "~50ms"
-                        else -> "Measuring..."
-                    }
-                )
-                SatelliteTechMetric(
-                    icon = Icons.Default.Public,
-                    label = "Orbit Est.",
-                    value = state.estimatedOrbit.displayName,
-                    valueColor = orbitColor
-                )
+                // Android exposes no radio RTT for NTN links (the old network probe was removed),
+                // so these are only shown if a measurement ever exists; "Measuring..." and the
+                // per-provider typical values used to sit here forever looking like live data.
+                state.measuredRttMs?.let { rttMs ->
+                    SatelliteTechMetric(
+                        icon = Icons.Default.Speed,
+                        label = "RTT",
+                        value = "${rttMs}ms"
+                    )
+                }
+                if (state.estimatedOrbit != SatelliteMonitor.OrbitType.UNKNOWN) {
+                    SatelliteTechMetric(
+                        icon = Icons.Default.Public,
+                        label = "Orbit Est.",
+                        value = state.estimatedOrbit.displayName,
+                        valueColor = orbitColor
+                    )
+                }
                 SatelliteTechMetric(
                     icon = Icons.Default.Router,
                     label = "Standard",
@@ -1669,8 +1672,12 @@ private fun SatelliteApiDataCard(state: SatelliteConnectionState) {
 
                     ApiDataRow("modemState", state.modemState.name)
                     ApiDataRow("nrarfcn", state.nrarfcn?.toString() ?: "null")
-                    ApiDataRow("measuredRttMs", state.measuredRttMs?.let { "${it} ms" } ?: "null")
-                    ApiDataRow("estimatedOrbit", state.estimatedOrbit.name)
+                    // RTT / estimated orbit are never populated (no platform RTT source): shown
+                    // only when present.
+                    state.measuredRttMs?.let { ApiDataRow("measuredRttMs", "$it ms") }
+                    if (state.estimatedOrbit != SatelliteMonitor.OrbitType.UNKNOWN) {
+                        ApiDataRow("estimatedOrbit", state.estimatedOrbit.name)
+                    }
                     ApiDataRow("satelliteManagerSupported", state.satelliteManagerSupported.toString())
 
                     // NTN Signal Strength
@@ -1846,7 +1853,6 @@ private fun SatelliteApiSupportCard(
                 "Operator Name" to (state?.operatorName != null),
                 "Frequency" to (state?.frequency != null),
                 "NRARFCN" to (state?.nrarfcn != null),
-                "RTT Measurement" to (state?.measuredRttMs != null),
                 "Modem State" to (state?.modemState != SatelliteMonitor.SatelliteModemState.UNKNOWN),
                 "NTN Signal" to (state?.ntnSignalStrength != null)
             )
@@ -2240,7 +2246,7 @@ private fun DetectionCapabilitiesCard() {
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Detection includes: RTT/orbit validation, Doppler shift analysis, TLE orbital tracking, signal strength analysis, protocol validation, encryption monitoring, location correlation, behavioral patterns, and more.",
+                text = "Detection includes: Doppler shift analysis, TLE orbital tracking, signal strength analysis, protocol validation, encryption monitoring, location correlation, behavioral patterns, and more.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -10,7 +10,8 @@
 //   4. Add "FlockYou" to PRODUCT_PACKAGES in your device.mk
 //
 // For platform-signed builds (OEM mode), use certificate: "platform"
-// For pre-signed builds (System mode), use certificate: "PRESIGNED"
+// For pre-signed builds (System mode), replace the certificate line with presigned: true
+// (integrate-grapheneos.sh <path> presigned does this for you)
 //
 // OEM Package Name Configuration:
 // ================================
@@ -24,6 +25,10 @@
 // Alternatively, you can manually update the package attribute in:
 //   - privapp-permissions-flockyou.xml
 //   - default-permissions-flockyou.xml
+//   - sysconfig-flockyou.xml
+//
+// NOTE: Use EITHER this Android.bp OR Android.mk in the target directory, never both.
+// Both define a module named "FlockYou" and the build fails on the duplicate.
 
 android_app_import {
     name: "FlockYou",
@@ -35,7 +40,7 @@ android_app_import {
 
     // Signing configuration:
     // - Use "platform" for OEM builds (maximum privileges, IMEI/IMSI access)
-    // - Use "PRESIGNED" if APK is already signed (System mode)
+    // - Replace with `presigned: true` if the APK is already signed (System mode)
     certificate: "platform",
 
     // DEX optimization
@@ -47,11 +52,16 @@ android_app_import {
     required: [
         "privapp_permissions_flockyou",
         "default_permissions_flockyou",
+        "sysconfig_flockyou",
     ],
 
-    // Optional: Uncomment to use pre-signed APK instead of platform signing
-    // certificate: "PRESIGNED",
+    // Optional: to use a pre-signed APK instead of platform signing, remove the
+    // certificate line above and uncomment:
     // presigned: true,
+    // A presigned priv-app is NOT platform-signed: it only gets the privileged
+    // permissions listed in privapp-permissions-flockyou.xml, and every
+    // signature|privileged permission in the manifest must be listed there or a
+    // user build refuses to boot.
 }
 
 // Permission whitelist for privileged permissions
@@ -70,6 +80,15 @@ prebuilt_etc {
     sub_dir: "default-permissions",
     system_ext_specific: true,
     filename: "default-permissions-flockyou.xml",
+}
+
+// Doze / App Standby exemption so the always-on scanning service is not throttled
+prebuilt_etc {
+    name: "sysconfig_flockyou",
+    src: "sysconfig-flockyou.xml",
+    sub_dir: "sysconfig",
+    system_ext_specific: true,
+    filename: "sysconfig-flockyou.xml",
 }
 
 // Alternative: System app (non-system_ext) for older Android versions

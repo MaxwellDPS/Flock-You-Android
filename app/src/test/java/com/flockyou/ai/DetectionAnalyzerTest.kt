@@ -1378,13 +1378,18 @@ class DetectionAnalyzerTest {
     }
 
     @Test
-    fun `buildFpContextInfo detects known location from context`() {
+    fun `buildFpContextInfo never infers home from detection density`() {
+        // isKnownLocation only means other detections were logged nearby. It must not be
+        // turned into "you are at home" with the detection's own coordinates as home:
+        // that gave any detection in a cluster a +0.5 false-positive weight.
         val detection = createDetection(latitude = 40.7128, longitude = -74.006)
         val context = ContextualInsights(isKnownLocation = true)
         val info = buildFpContextInfo(detection, context)
 
-        assertTrue("Should be at home when known location with coordinates", info.isAtHome)
-        assertTrue("Should be known safe area", info.isKnownSafeArea)
+        assertFalse("Home must come from user configuration, not inference", info.isAtHome)
+        assertNull("No home position may be fabricated", info.homeLatitude)
+        assertNull("No home position may be fabricated", info.homeLongitude)
+        assertFalse("Safe area must come from user configuration", info.isKnownSafeArea)
     }
 
     @Test

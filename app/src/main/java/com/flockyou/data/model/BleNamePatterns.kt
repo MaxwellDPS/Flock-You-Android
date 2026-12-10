@@ -76,7 +76,7 @@ internal object BleNamePatterns {
         ),
         DetectionPattern(
             type = PatternType.BLE_NAME_REGEX,
-            pattern = "(?i)^(body|flex)[_-]?[234]?[_-]?.*",
+            pattern = "(?i)^(body|flex)[_ -]?[234](?![0-9]).*",
             deviceType = DeviceType.BODY_CAMERA,
             manufacturer = "Axon Enterprise",
             threatScore = 80,
@@ -120,7 +120,7 @@ internal object BleNamePatterns {
         // Digital Ally
         DetectionPattern(
             type = PatternType.BLE_NAME_REGEX,
-            pattern = "(?i)^(da|firstvu)[_-]?.*",
+            pattern = "(?i)^(da[_-]|digital[_ -]?ally|firstvu).*",
             deviceType = DeviceType.BODY_CAMERA,
             manufacturer = "Digital Ally",
             threatScore = 75,
@@ -181,14 +181,8 @@ internal object BleNamePatterns {
             threatScore = 90,
             description = "Whelen WeCAN Network - vehicle lighting controller"
         ),
-        DetectionPattern(
-            type = PatternType.BLE_NAME_REGEX,
-            pattern = "(?i)^whelen[_-]?.*",
-            deviceType = DeviceType.POLICE_VEHICLE,
-            manufacturer = "Whelen Engineering",
-            threatScore = 85,
-            description = "Whelen emergency lighting equipment"
-        ),
+        // Specific Whelen models first: matching is first-hit-wins, so the generic
+        // "whelen" pattern must come after them or they are unreachable.
         DetectionPattern(
             type = PatternType.BLE_NAME_REGEX,
             pattern = "(?i)^whelen[_-]?core[_-]?.*",
@@ -205,12 +199,20 @@ internal object BleNamePatterns {
             threatScore = 75,
             description = "Whelen lightbar series"
         ),
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^whelen[_-]?.*",
+            deviceType = DeviceType.POLICE_VEHICLE,
+            manufacturer = "Whelen Engineering",
+            threatScore = 85,
+            description = "Whelen emergency lighting equipment"
+        ),
 
         // ==================== Axon Signal / Body Camera Trigger Patterns ====================
 
         DetectionPattern(
             type = PatternType.BLE_NAME_REGEX,
-            pattern = "(?i)^signal[_-]?(sidearm|vehicle|performance)?.*",
+            pattern = "(?i)^signal([_ -]?(sidearm|vehicle|performance).*|[_ -][0-9a-f]{2,}.*)?",
             deviceType = DeviceType.AXON_POLICE_TECH,
             manufacturer = "Axon Enterprise",
             threatScore = 90,
@@ -433,7 +435,7 @@ internal object BleNamePatterns {
         // Flipper custom firmware naming patterns
         DetectionPattern(
             type = PatternType.BLE_NAME_REGEX,
-            pattern = "(?i)^(unleashed|roguemaster|xtreme|momentum)[_\\- ]?.*",
+            pattern = "(?i)^(unleashed|roguemaster|xtreme|momentum(?![_\\- ]?(\\d|true|sport|free|wireless|in-?ear|on-?ear)))[_\\- ]?.*",
             deviceType = DeviceType.FLIPPER_ZERO,
             manufacturer = "Flipper Devices (Custom FW)",
             threatScore = 75,
@@ -544,7 +546,7 @@ internal object BleNamePatterns {
         ),
         DetectionPattern(
             type = PatternType.BLE_NAME_REGEX,
-            pattern = "(?i)^(chameleon|chameleomini).*",
+            pattern = "(?i)^(chameleon|chameleomini|chamaleon).*",
             deviceType = DeviceType.PROXMARK,
             manufacturer = null,
             threatScore = 75,

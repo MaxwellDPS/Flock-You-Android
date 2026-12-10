@@ -5,9 +5,10 @@ import android.util.Log
 import androidx.lifecycle.viewModelScope
 import com.flockyou.R
 import com.flockyou.data.model.Detection
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 // ========== AI Analysis (extension functions on MainViewModel) ==========
 
@@ -22,17 +23,32 @@ fun MainViewModel.prioritizeEnrichment(detection: Detection) {
         // Add to the set of prioritized IDs
         _prioritizedEnrichmentIds.update { it + detection.id }
 
-        // Trigger the background analysis worker for this specific detection
-        com.flockyou.worker.BackgroundAnalysisWorker.triggerForDetections(
-            application,
-            listOf(detection.id)
-        )
+        try {
+            // Trigger the background analysis worker for this specific detection
+            val workId = com.flockyou.worker.BackgroundAnalysisWorker.triggerForDetections(
+                application,
+                listOf(detection.id)
+            )
 
-        // Remove from prioritized set after a delay (the worker will process it)
-        delay(5000)
-        _prioritizedEnrichmentIds.update { it - detection.id }
+            // Show "queued" until the work really finishes (an LLM pass can take a minute
+            // or more), not for a fixed five seconds. The timeout only guards against a
+            // request WorkManager never runs.
+            withTimeoutOrNull(PRIORITIZE_WAIT_TIMEOUT_MS) {
+                androidx.work.WorkManager.getInstance(application)
+                    .getWorkInfoByIdFlow(workId)
+                    .first { info: androidx.work.WorkInfo? -> info == null || info.state.isFinished }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("MainViewModel", "Prioritized analysis could not be tracked: ${e.message}")
+        } finally {
+            _prioritizedEnrichmentIds.update { it - detection.id }
+        }
     }
 }
+
+private const val PRIORITIZE_WAIT_TIMEOUT_MS = 10 * 60_000L
 
 /**
  * Check if a detection is currently queued for prioritized enrichment.

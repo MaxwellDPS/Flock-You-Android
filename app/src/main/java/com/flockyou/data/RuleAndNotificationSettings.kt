@@ -3,7 +3,6 @@ package com.flockyou.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 import com.google.gson.Gson
@@ -14,8 +13,8 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.notificationDataStore: DataStore<Preferences> by preferencesDataStore(name = "notification_settings")
-private val Context.ruleDataStore: DataStore<Preferences> by preferencesDataStore(name = "rule_settings")
+private val Context.notificationDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "notification_settings")
+private val Context.ruleDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "rule_settings")
 
 // ==================== Notification Settings ====================
 
@@ -28,6 +27,13 @@ data class NotificationSettings(
     val persistentNotification: Boolean = true,
     val bypassDnd: Boolean = true, // Allow critical alerts to bypass Do Not Disturb
     val emergencyPopupEnabled: Boolean = true, // Show full-screen CMAS/WEA-style emergency popup for critical alerts
+    // Full-screen popup during quiet hours. Off by default: a CRITICAL detection at night still
+    // posts a normal (audible) notification, but does not take over the screen.
+    val emergencyPopupDuringQuietHours: Boolean = false,
+    // DetectionProtocol names that must never use the full-screen popup (default: none)
+    val emergencyPopupDisabledProtocols: Set<String> = emptySet(),
+    // Per-device-type alert handling, keyed by DeviceType name. Alerting only.
+    val deviceTypeAlertModes: Map<String, DeviceAlertMode> = emptyMap(),
     val criticalAlertsEnabled: Boolean = true,
     val highAlertsEnabled: Boolean = true,
     val mediumAlertsEnabled: Boolean = true,
@@ -59,6 +65,9 @@ class NotificationSettingsRepository @Inject constructor(
         val PERSISTENT = booleanPreferencesKey("notifications_persistent")
         val BYPASS_DND = booleanPreferencesKey("notifications_bypass_dnd")
         val EMERGENCY_POPUP = booleanPreferencesKey("notifications_emergency_popup")
+        val EMERGENCY_POPUP_QUIET_HOURS = booleanPreferencesKey("notifications_emergency_popup_quiet_hours")
+        val EMERGENCY_POPUP_DISABLED_PROTOCOLS = stringSetPreferencesKey("notifications_emergency_popup_disabled_protocols")
+        val DEVICE_TYPE_ALERT_MODES = stringPreferencesKey("device_type_alert_modes")
         val CRITICAL_ALERTS = booleanPreferencesKey("alerts_critical")
         val HIGH_ALERTS = booleanPreferencesKey("alerts_high")
         val MEDIUM_ALERTS = booleanPreferencesKey("alerts_medium")
@@ -81,6 +90,9 @@ class NotificationSettingsRepository @Inject constructor(
             persistentNotification = prefs[Keys.PERSISTENT] ?: true,
             bypassDnd = prefs[Keys.BYPASS_DND] ?: true,
             emergencyPopupEnabled = prefs[Keys.EMERGENCY_POPUP] ?: true,
+            emergencyPopupDuringQuietHours = prefs[Keys.EMERGENCY_POPUP_QUIET_HOURS] ?: false,
+            emergencyPopupDisabledProtocols = prefs[Keys.EMERGENCY_POPUP_DISABLED_PROTOCOLS] ?: emptySet(),
+            deviceTypeAlertModes = AlertPolicy.decodeModes(prefs[Keys.DEVICE_TYPE_ALERT_MODES]),
             criticalAlertsEnabled = prefs[Keys.CRITICAL_ALERTS] ?: true,
             highAlertsEnabled = prefs[Keys.HIGH_ALERTS] ?: true,
             mediumAlertsEnabled = prefs[Keys.MEDIUM_ALERTS] ?: true,
@@ -105,6 +117,9 @@ class NotificationSettingsRepository @Inject constructor(
                 persistentNotification = prefs[Keys.PERSISTENT] ?: true,
                 bypassDnd = prefs[Keys.BYPASS_DND] ?: true,
                 emergencyPopupEnabled = prefs[Keys.EMERGENCY_POPUP] ?: true,
+            emergencyPopupDuringQuietHours = prefs[Keys.EMERGENCY_POPUP_QUIET_HOURS] ?: false,
+            emergencyPopupDisabledProtocols = prefs[Keys.EMERGENCY_POPUP_DISABLED_PROTOCOLS] ?: emptySet(),
+            deviceTypeAlertModes = AlertPolicy.decodeModes(prefs[Keys.DEVICE_TYPE_ALERT_MODES]),
                 criticalAlertsEnabled = prefs[Keys.CRITICAL_ALERTS] ?: true,
                 highAlertsEnabled = prefs[Keys.HIGH_ALERTS] ?: true,
                 mediumAlertsEnabled = prefs[Keys.MEDIUM_ALERTS] ?: true,
@@ -123,6 +138,9 @@ class NotificationSettingsRepository @Inject constructor(
             prefs[Keys.PERSISTENT] = updated.persistentNotification
             prefs[Keys.BYPASS_DND] = updated.bypassDnd
             prefs[Keys.EMERGENCY_POPUP] = updated.emergencyPopupEnabled
+            prefs[Keys.EMERGENCY_POPUP_QUIET_HOURS] = updated.emergencyPopupDuringQuietHours
+            prefs[Keys.EMERGENCY_POPUP_DISABLED_PROTOCOLS] = updated.emergencyPopupDisabledProtocols
+            prefs[Keys.DEVICE_TYPE_ALERT_MODES] = AlertPolicy.encodeModes(updated.deviceTypeAlertModes)
             prefs[Keys.CRITICAL_ALERTS] = updated.criticalAlertsEnabled
             prefs[Keys.HIGH_ALERTS] = updated.highAlertsEnabled
             prefs[Keys.MEDIUM_ALERTS] = updated.mediumAlertsEnabled

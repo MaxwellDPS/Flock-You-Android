@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 
 /**
@@ -38,6 +39,16 @@ class NetworkIsolationReceiver : BroadcastReceiver() {
         private const val PREFS_NAME = "network_isolation_prefs"
         private const val KEY_ISOLATION_START_TIME = "isolation_start_time"
         private const val KEY_IS_ISOLATED = "is_isolated"
+
+        /**
+         * Explicit in-app request to re-evaluate isolation (sent by [NukeTriggerMonitor]).
+         * CONNECTIVITY_CHANGE is not delivered to manifest receivers on Android 7+, so
+         * without this relay the trigger never fired.
+         */
+        const val ACTION_CHECK_NETWORK_ISOLATION = "com.flockyou.nuke.CHECK_NETWORK_ISOLATION"
+
+        // Serializes evaluations: connectivity callbacks arrive in bursts
+        private val stateMutex = kotlinx.coroutines.sync.Mutex()
     }
 
     @Inject
@@ -51,6 +62,7 @@ class NetworkIsolationReceiver : BroadcastReceiver() {
 
         @Suppress("DEPRECATION")
         when (intent.action) {
+            ACTION_CHECK_NETWORK_ISOLATION,
             ConnectivityManager.CONNECTIVITY_ACTION,
             Intent.ACTION_AIRPLANE_MODE_CHANGED -> {
                 // Use goAsync() for proper async handling in BroadcastReceiver
@@ -66,16 +78,29 @@ class NetworkIsolationReceiver : BroadcastReceiver() {
         }
     }
 
-    private suspend fun handleNetworkChange(context: Context) {
+    private suspend fun handleNetworkChange(context: Context) = stateMutex.withLock {
+        handleNetworkChangeLocked(context)
+    }
+
+    private suspend fun handleNetworkChangeLocked(context: Context) {
         val settings = nukeSettingsRepository.settings.first()
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
         // Check if network isolation trigger is enabled
         if (!settings.nukeEnabled || !settings.networkIsolationTriggerEnabled) {
             Log.d(TAG, "Network isolation trigger is disabled")
+            // Drop stale state so that re-enabling the trigger while isolated starts a
+            // fresh timer instead of being ignored as "already isolated"
+            if (prefs.getBoolean(KEY_IS_ISOLATED, false)) {
+                prefs.edit()
+                    .putBoolean(KEY_IS_ISOLATED, false)
+                    .remove(KEY_ISOLATION_START_TIME)
+                    .apply()
+                NukeWorker.cancelNuke(context, NukeWorker.WORK_NAME_NETWORK)
+            }
             return
         }
 
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val airplaneModeOn = isAirplaneModeOn(context)
         val networkAvailable = isNetworkAvailable(context)
 

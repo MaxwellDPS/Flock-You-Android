@@ -216,7 +216,8 @@ class CrossDomainAnalyzer @Inject constructor(
                 correlatedThreats = enhancedCorrelations,
                 totalDetectionsAnalyzed = windowedDetections.size,
                 timeWindowMs = timeWindowMs,
-                highestThreatLevel = enhancedCorrelations.maxOfOrNull { it.combinedThreatLevel },
+                highestThreatLevel = enhancedCorrelations
+                    .maxByOrNull { it.combinedThreatLevel.severity }?.combinedThreatLevel,
                 summary = summary,
                 llmEnhanced = config.enableLlmEnhancement && enhancedCorrelations.any {
                     it.analysis.length > 100
@@ -243,7 +244,7 @@ class CrossDomainAnalyzer @Inject constructor(
         val imsiSuspects = cellularDetections.filter {
             it.deviceType == DeviceType.STINGRAY_IMSI ||
                     it.detectionMethod == DetectionMethod.CELL_ENCRYPTION_DOWNGRADE ||
-                    it.threatLevel >= ThreatLevel.HIGH
+                    it.threatLevel.severity >= ThreatLevel.HIGH.severity
         }
 
         // Look for GNSS jamming/spoofing
@@ -267,7 +268,7 @@ class CrossDomainAnalyzer @Inject constructor(
                     // Calculate correlation score
                     val temporalScore = 1.0f - (timeDiff.toFloat() / config.imsiCatcherComboWindowMs)
                     val spatialScore = calculateSpatialScore(cellular, gnss)
-                    val threatScore = (cellular.threatLevel.ordinal + gnss.threatLevel.ordinal) / 8f
+                    val threatScore = (cellular.threatLevel.severity + gnss.threatLevel.severity) / 8f
 
                     val correlationScore = (temporalScore * 0.4f + spatialScore * 0.3f + threatScore * 0.3f)
                         .coerceIn(0f, 1f)
@@ -353,10 +354,13 @@ class CrossDomainAnalyzer @Inject constructor(
                 val lastDetection = detections.maxByOrNull { it.timestamp }!!
                 val followingDuration = lastDetection.timestamp - firstDetection.timestamp
 
-                // Calculate correlation score based on location count and duration
-                val locationScore = (distinctLocations.size.toFloat() / 10f).coerceAtMost(1f)
+                // Calculate correlation score based on location count and duration.
+                // Meeting the minimum location count is already the documented pattern
+                // ("same device at 3+ locations"), so it must clear minCorrelationScore
+                // on its own; extra locations and longer duration raise it further.
+                val extraLocations = distinctLocations.size - config.followingPatternMinLocations
                 val durationScore = (followingDuration.toFloat() / (4 * 60 * 60 * 1000L)).coerceAtMost(1f)
-                val correlationScore = (locationScore * 0.6f + durationScore * 0.4f).coerceIn(0f, 1f)
+                val correlationScore = (0.5f + extraLocations * 0.1f + durationScore * 0.2f).coerceIn(0f, 1f)
 
                 val isTracker = detections.any { isTracker(it) }
                 val threatLevel = if (isTracker) ThreatLevel.HIGH else ThreatLevel.MEDIUM
@@ -410,26 +414,31 @@ class CrossDomainAnalyzer @Inject constructor(
         val correlations = mutableListOf<CorrelatedThreat>()
 
         // Look for threats from different domains within spatial and temporal proximity
-        val threatDetections = allDetections.filter { it.threatLevel >= ThreatLevel.MEDIUM }
+        val threatDetections = allDetections.filter {
+            it.threatLevel.severity >= ThreatLevel.MEDIUM.severity
+        }
 
         if (threatDetections.size < 2) return emptyList()
 
-        // Group by approximate location
-        val locationGroups = mutableMapOf<String, MutableList<Detection>>()
+        // Group by real distance (not a lat/lon grid, which splits devices that are
+        // metres apart but straddle a cell edge). Each group is anchored on its
+        // first member; a detection joins the first group whose anchor is in range.
+        val locationGroups = mutableListOf<MutableList<Detection>>()
 
         for (detection in threatDetections) {
-            if (detection.latitude == null || detection.longitude == null) continue
+            val lat = detection.latitude ?: continue
+            val lon = detection.longitude ?: continue
 
-            // Create location key with ~100m resolution
-            val latKey = (detection.latitude * 1000).toInt()
-            val lonKey = (detection.longitude * 1000).toInt()
-            val key = "$latKey,$lonKey"
-
-            locationGroups.getOrPut(key) { mutableListOf() }.add(detection)
+            val group = locationGroups.firstOrNull { members ->
+                val anchor = members.first()
+                haversineDistance(lat, lon, anchor.latitude!!, anchor.longitude!!) <=
+                    config.coordinatedSurveillanceRadiusMeters
+            }
+            if (group != null) group.add(detection) else locationGroups.add(mutableListOf(detection))
         }
 
         // Check each location group for multi-protocol coordination
-        for ((_, detections) in locationGroups) {
+        for (detections in locationGroups) {
             val protocols = detections.map { it.protocol }.toSet()
 
             if (protocols.size >= 2) {
@@ -439,12 +448,12 @@ class CrossDomainAnalyzer @Inject constructor(
 
                 if (timeSpan <= config.coordinatedSurveillanceWindowMs) {
                     val threatLevels = detections.map { it.threatLevel }
-                    val maxThreat = threatLevels.maxOrNull() ?: ThreatLevel.LOW
+                    val maxThreat = threatLevels.maxByOrNull { it.severity } ?: ThreatLevel.LOW
 
                     // Calculate correlation score
                     val protocolDiversity = protocols.size.toFloat() / DetectionProtocol.entries.size
                     val temporalScore = 1f - (timeSpan.toFloat() / config.coordinatedSurveillanceWindowMs)
-                    val threatScore = threatLevels.sumOf { it.ordinal } / (threatLevels.size * 4f)
+                    val threatScore = threatLevels.sumOf { it.severity } / (threatLevels.size * 4f)
                     val correlationScore = (protocolDiversity * 0.4f + temporalScore * 0.3f + threatScore * 0.3f)
                         .coerceIn(0f, 1f)
 
@@ -453,7 +462,7 @@ class CrossDomainAnalyzer @Inject constructor(
                             protocols.contains(DetectionProtocol.CELLULAR) &&
                                     (protocols.contains(DetectionProtocol.WIFI) ||
                                             protocols.contains(DetectionProtocol.BLUETOOTH_LE)) -> ThreatLevel.CRITICAL
-                            maxThreat >= ThreatLevel.HIGH -> ThreatLevel.HIGH
+                            maxThreat.severity >= ThreatLevel.HIGH.severity -> ThreatLevel.HIGH
                             else -> ThreatLevel.MEDIUM
                         }
 
@@ -591,12 +600,16 @@ class CrossDomainAnalyzer @Inject constructor(
             // Check if cluster has multiple protocols and threat detections
             if (cluster.size >= 3) {
                 val protocols = cluster.map { it.protocol }.toSet()
-                val threatCount = cluster.count { it.threatLevel >= ThreatLevel.MEDIUM }
+                val threatCount = cluster.count { it.threatLevel.severity >= ThreatLevel.MEDIUM.severity }
 
                 if (protocols.size >= 2 && threatCount >= 2) {
                     val timeSpan = cluster.maxOf { it.timestamp } - cluster.minOf { it.timestamp }
-                    val correlationScore = (cluster.size.toFloat() / 10f * protocols.size / DetectionProtocol.entries.size)
-                        .coerceAtMost(1f)
+                    // The gate above (3+ detections, 2+ protocols, 2+ threats inside the
+                    // window) is the pattern; score it so that minimum clears the
+                    // global threshold and grows with cluster size and protocol spread.
+                    val sizeScore = (cluster.size.toFloat() / 6f).coerceAtMost(1f)
+                    val protocolScore = (protocols.size.toFloat() / 3f).coerceAtMost(1f)
+                    val correlationScore = (sizeScore * 0.5f + protocolScore * 0.5f).coerceIn(0f, 1f)
 
                     if (correlationScore >= config.minCorrelationScore) {
                         correlations.add(
@@ -609,7 +622,7 @@ class CrossDomainAnalyzer @Inject constructor(
                                 spatialProximity = null,
                                 analysis = "Multiple surveillance devices activated within ${timeSpan / 1000} seconds. " +
                                         "This synchronized timing suggests coordinated surveillance activity.",
-                                combinedThreatLevel = if (cluster.any { it.threatLevel >= ThreatLevel.HIGH })
+                                combinedThreatLevel = if (cluster.any { it.threatLevel.severity >= ThreatLevel.HIGH.severity })
                                     ThreatLevel.HIGH else ThreatLevel.MEDIUM,
                                 recommendations = listOf(
                                     "Note the time - this appears to be a coordinated activation",
@@ -644,7 +657,8 @@ class CrossDomainAnalyzer @Inject constructor(
 
         // Filter to detections with location
         val withLocation = allDetections.filter {
-            it.latitude != null && it.longitude != null && it.threatLevel >= ThreatLevel.LOW
+            it.latitude != null && it.longitude != null &&
+                it.threatLevel.severity >= ThreatLevel.LOW.severity
         }
 
         if (withLocation.size < config.spatialClusteringMinDevices) {
@@ -672,8 +686,11 @@ class CrossDomainAnalyzer @Inject constructor(
                     } else null
                 }.maxOrNull() ?: config.spatialClusteringRadiusMeters.toDouble()
 
-                val correlationScore = (cluster.size.toFloat() / 10f).coerceAtMost(1f)
-                val maxThreatLevel = cluster.maxOf { it.threatLevel }
+                // The minimum cluster size is the documented pattern, so it must reach
+                // minCorrelationScore; larger clusters score higher.
+                val correlationScore = (0.4f +
+                    (cluster.size - config.spatialClusteringMinDevices) * 0.1f).coerceIn(0f, 1f)
+                val maxThreatLevel = cluster.maxBy { it.threatLevel.severity }.threatLevel
 
                 val metadata = CorrelationMetadata(
                     clusterCenterLat = clusterCenterLat,
@@ -697,7 +714,9 @@ class CrossDomainAnalyzer @Inject constructor(
                         analysis = "High concentration of surveillance devices detected. " +
                                 "${cluster.size} devices within ${maxRadius.toInt()}m radius. " +
                                 "This area appears to be a surveillance hotspot.",
-                        combinedThreatLevel = if (cluster.size >= 5) ThreatLevel.HIGH else maxThreatLevel,
+                        combinedThreatLevel = if (cluster.size >= 5 &&
+                            maxThreatLevel.severity < ThreatLevel.HIGH.severity
+                        ) ThreatLevel.HIGH else maxThreatLevel,
                         recommendations = listOf(
                             "This location has elevated surveillance presence",
                             "Consider limiting sensitive activities in this area",
@@ -711,10 +730,21 @@ class CrossDomainAnalyzer @Inject constructor(
         }
 
         // Deduplicate overlapping clusters (keep highest scoring)
-        return correlations
-            .sortedByDescending { it.correlationScore }
-            .distinctBy { (it.metadata?.clusterCenterLat?.toInt() ?: 0) * 1000 +
-                    (it.metadata?.clusterCenterLon?.toInt() ?: 0) }
+        // (compare cluster centres by real distance; whole-degree keys merged
+        // unrelated clusters up to ~111 km apart)
+        val kept = mutableListOf<CorrelatedThreat>()
+        for (candidate in correlations.sortedByDescending { it.correlationScore }) {
+            val lat = candidate.metadata?.clusterCenterLat
+            val lon = candidate.metadata?.clusterCenterLon
+            val overlaps = lat != null && lon != null && kept.any { other ->
+                val oLat = other.metadata?.clusterCenterLat
+                val oLon = other.metadata?.clusterCenterLon
+                oLat != null && oLon != null &&
+                    haversineDistance(lat, lon, oLat, oLon) <= config.spatialClusteringRadiusMeters
+            }
+            if (!overlaps) kept.add(candidate)
+        }
+        return kept
     }
 
     /**
@@ -745,6 +775,8 @@ class CrossDomainAnalyzer @Inject constructor(
         } catch (e: TimeoutCancellationException) {
             Log.w(TAG, "LLM analysis timed out for correlation ${correlation.id}")
             correlation
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "LLM enhancement failed for correlation ${correlation.id}", e)
             correlation
@@ -759,15 +791,16 @@ class CrossDomainAnalyzer @Inject constructor(
         val recommendations = mutableListOf<String>()
 
         // Try numbered format: 1. xxx, 2. xxx
-        val numberedPattern = Regex("""(\d+\.\s+)([^\d\n]+)""")
+        // Line-anchored so digits inside an item ("...for 30 minutes") do not cut it short
+        val numberedPattern = Regex("""^\s*\d+[.)]\s+(.+)$""", RegexOption.MULTILINE)
         numberedPattern.findAll(llmOutput).forEach {
-            recommendations.add(it.groupValues[2].trim())
+            recommendations.add(it.groupValues[1].trim())
         }
 
         if (recommendations.isNotEmpty()) return recommendations
 
         // Try bullet format: - xxx or * xxx
-        val bulletPattern = Regex("""[-*]\s+(.+)""")
+        val bulletPattern = Regex("""^\s*[-*]\s+(.+)$""", RegexOption.MULTILINE)
         bulletPattern.findAll(llmOutput).forEach {
             recommendations.add(it.groupValues[1].trim())
         }

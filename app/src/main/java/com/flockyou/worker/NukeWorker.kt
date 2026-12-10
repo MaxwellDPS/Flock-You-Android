@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.*
+import com.flockyou.BuildConfig
 import com.flockyou.data.NukeSettingsRepository
 import com.flockyou.security.NukeManager
 import com.flockyou.security.NukeTriggerSource
@@ -37,6 +38,7 @@ class NukeWorker @AssistedInject constructor(
         const val WORK_NAME_DEAD_MAN = "nuke_dead_man_switch"
         const val WORK_NAME_REBOOT = "nuke_reboot_trigger"
         const val WORK_NAME_FAILED_AUTH = "nuke_failed_auth_trigger"
+        const val WORK_NAME_DURESS = "nuke_duress_pin_trigger"
 
         // Input data keys
         const val KEY_TRIGGER_SOURCE = "trigger_source"
@@ -122,6 +124,19 @@ class NukeWorker @AssistedInject constructor(
         }
 
         /**
+         * Persist an immediate nuke for the duress PIN, so that force-closing the app
+         * right after entering the PIN cannot prevent the wipe.
+         */
+        fun scheduleDuressNuke(context: Context) {
+            scheduleNuke(
+                context = context,
+                workName = WORK_NAME_DURESS,
+                triggerSource = NukeTriggerSource.DURESS_PIN,
+                delaySeconds = 0
+            )
+        }
+
+        /**
          * Schedule an immediate nuke for rapid reboot trigger.
          */
         fun scheduleRebootNuke(context: Context) {
@@ -161,7 +176,7 @@ class NukeWorker @AssistedInject constructor(
                 workRequestBuilder.build()
             )
 
-            Log.w(TAG, "Scheduled nuke from $triggerSource with ${delaySeconds}s delay")
+            if (BuildConfig.DEBUG) Log.w(TAG, "Scheduled nuke from $triggerSource with ${delaySeconds}s delay")
         }
 
         /**
@@ -202,7 +217,7 @@ class NukeWorker @AssistedInject constructor(
             NukeTriggerSource.MANUAL
         }
 
-        Log.w(TAG, "Executing nuke from trigger: $triggerSource")
+        if (BuildConfig.DEBUG) Log.w(TAG, "Executing nuke from trigger: $triggerSource")
 
         // Verify that nuke is still enabled before executing
         val settings = nukeSettingsRepository.settings.first()
@@ -235,7 +250,7 @@ class NukeWorker @AssistedInject constructor(
         val result = nukeManager.executeNuke(triggerSource)
 
         if (result.success) {
-            Log.w(TAG, "Nuke completed successfully: $result")
+            if (BuildConfig.DEBUG) Log.w(TAG, "Nuke completed successfully: $result")
             Result.success()
         } else {
             Log.e(TAG, "Nuke failed: ${result.errorMessage}")

@@ -59,6 +59,9 @@ void handle_subghz_replay_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t 
 
     FURI_LOG_I(TAG, "SubGHz: initializing for %lu Hz", replay_payload.frequency);
 
+    // The scheduler's Sub-GHz scanner shares this CC1101 - park it for the TX
+    bool scanner_parked = flock_probe_subghz_radio_acquire(app);
+
     // Initialize Sub-GHz radio
     furi_hal_subghz_reset();
     furi_hal_subghz_idle();
@@ -92,6 +95,8 @@ void handle_subghz_replay_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t 
     }
 
     furi_hal_subghz_sleep();
+
+    flock_probe_subghz_radio_release(app, scanner_parked);
 
     FURI_LOG_I(TAG, "SubGHz Replay TX complete");
 

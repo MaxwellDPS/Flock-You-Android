@@ -76,7 +76,10 @@ class LearnedSignatureHandler @Inject constructor(
 
     // ==================== State ====================
 
-    private var _isActive: Boolean = false
+    // Active by default: nothing in the service calls startMonitoring(), and matching against
+    // signatures the user explicitly saved must not depend on it.
+    @Volatile
+    private var _isActive: Boolean = true
     val isActive: Boolean get() = _isActive
 
     /** Learning mode - when enabled, signatures can be learned */
@@ -96,6 +99,36 @@ class LearnedSignatureHandler @Inject constructor(
 
     private var currentLatitude: Double? = null
     private var currentLongitude: Double? = null
+
+    /**
+     * All signatures to match against: the handler's own plus the ones learned through
+     * [com.flockyou.service.ScanningServiceState] (where the service-side learn/clear calls
+     * store them). Previously only the handler's own, never-populated list was consulted, so
+     * a learned device was never detected again.
+     */
+    private fun activeSignatures(): List<LearnedSignature> {
+        val own = _learnedSignatures.value
+        val shared = com.flockyou.service.ScanningServiceState.learnedSignatures.value
+        if (shared.isEmpty()) return own
+        val ownIds = own.map { it.id }.toSet()
+        return own + shared.filter { it.id !in ownIds }.map {
+            LearnedSignature(
+                id = it.id,
+                name = it.name,
+                protocol = DetectionProtocol.BLUETOOTH_LE,
+                macPrefix = it.macPrefix,
+                serviceUuids = it.serviceUuids,
+                manufacturerIds = it.manufacturerIds,
+                learnedAt = it.learnedAt,
+                notes = it.notes
+            )
+        }
+    }
+
+    /** True when there is at least one learned signature to match against. */
+    fun hasSignatures(): Boolean =
+        _learnedSignatures.value.isNotEmpty() ||
+            com.flockyou.service.ScanningServiceState.learnedSignatures.value.isNotEmpty()
 
     // ==================== Lifecycle ====================
 
@@ -259,7 +292,8 @@ class LearnedSignatureHandler @Inject constructor(
      * @return LearnedSignatureResult if a match is found, null otherwise
      */
     fun checkBleDevice(context: LearnedSignatureContext.Ble): LearnedSignatureResult? {
-        if (!_isActive || _learnedSignatures.value.isEmpty()) {
+        val signatures = activeSignatures()
+        if (!_isActive || signatures.isEmpty()) {
             return null
         }
 
@@ -271,19 +305,34 @@ class LearnedSignatureHandler @Inject constructor(
         }
 
         val macPrefix = context.macAddress.take(8).uppercase()
-        val uuidStrings = context.serviceUuids.map { it.toString() }
+        val uuidStrings = context.serviceUuids.map { it.toString().lowercase() }.toSet()
 
-        for (signature in _learnedSignatures.value) {
+        for (signature in signatures) {
             // Only check BLE signatures
             if (signature.protocol != DetectionProtocol.BLUETOOTH_LE) continue
 
-            val matchesPrefix = signature.macPrefix == macPrefix
+            val matchesPrefix = signature.macPrefix.equals(macPrefix, ignoreCase = true)
+            // Every learned service UUID must be present (case-insensitive); one shared
+            // generic UUID is not a match.
             val matchesUuids = signature.serviceUuids.isNotEmpty() &&
-                    signature.serviceUuids.any { it in uuidStrings }
+                    signature.serviceUuids.all { it.lowercase() in uuidStrings }
             val matchesMfg = signature.manufacturerIds.isNotEmpty() &&
                     signature.manufacturerIds.any { context.manufacturerIds.contains(it) }
+            val matchesName = !signature.name.isNullOrBlank() && signature.name == context.deviceName
+            val signatureHasPayloadInfo =
+                signature.serviceUuids.isNotEmpty() || signature.manufacturerIds.isNotEmpty()
 
-            if (matchesPrefix || matchesUuids || matchesMfg) {
+            // A manufacturer ID on its own identifies a vendor (learning one iPhone would flag
+            // every Apple device), and a MAC prefix on its own is only an OUI. Require two
+            // agreeing factors unless the signature has nothing but the prefix.
+            val isMatch = when {
+                matchesUuids -> matchesMfg || matchesPrefix || matchesName ||
+                    signature.manufacturerIds.isEmpty()
+                matchesPrefix -> matchesMfg || matchesName || !signatureHasPayloadInfo
+                else -> false
+            }
+
+            if (isMatch) {
                 Log.w(TAG, "LEARNED SIGNATURE MATCH: ${context.macAddress} matches ${signature.id}")
                 lastDetectionTime[context.macAddress] = now
 
@@ -320,7 +369,8 @@ class LearnedSignatureHandler @Inject constructor(
      * @return LearnedSignatureResult if a match is found, null otherwise
      */
     fun checkWifiNetwork(context: LearnedSignatureContext.Wifi): LearnedSignatureResult? {
-        if (!_isActive || _learnedSignatures.value.isEmpty()) {
+        val signatures = activeSignatures()
+        if (!_isActive || signatures.isEmpty()) {
             return null
         }
 
@@ -333,7 +383,7 @@ class LearnedSignatureHandler @Inject constructor(
 
         val macPrefix = context.bssid.take(8).uppercase()
 
-        for (signature in _learnedSignatures.value) {
+        for (signature in signatures) {
             // Only check WiFi signatures
             if (signature.protocol != DetectionProtocol.WIFI) continue
 

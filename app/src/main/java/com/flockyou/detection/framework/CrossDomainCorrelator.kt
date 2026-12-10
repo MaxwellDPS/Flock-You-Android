@@ -32,6 +32,7 @@ class CrossDomainCorrelator {
         private const val MIN_CORRELATION_SCORE = 0.4f   // Minimum to report
         private const val MAX_DETECTIONS = 1000
         private const val CLEANUP_AGE_MS = 2 * 60 * 60 * 1000L  // 2 hours
+        private const val CLEANUP_INTERVAL_MS = 5 * 60 * 1000L  // 5 minutes
     }
 
     // Detection stores by domain
@@ -47,6 +48,9 @@ class CrossDomainCorrelator {
     private val _threats = MutableStateFlow<List<CorrelatedThreat>>(emptyList())
     val threats: StateFlow<List<CorrelatedThreat>> = _threats.asStateFlow()
     private val threatsLock = Any()
+
+    @Volatile
+    private var lastCleanupTime = System.currentTimeMillis()
 
     // ============================================================================
     // Detection Registration
@@ -230,8 +234,10 @@ class CrossDomainCorrelator {
             createOrUpdateCorrelatedThreat(newDetection, bestCorrelation, correlations)
         }
 
-        // Periodic cleanup
-        if (bleDetections.size + wifiDetections.size + rfDetections.size + ultrasonicDetections.size > MAX_DETECTIONS * 2) {
+        // Periodic, time-based cleanup. The old size trigger (> 2000 total) could not fire in
+        // practice because each map is capped at 1000, so correlatedThreats grew forever.
+        if (now - lastCleanupTime > CLEANUP_INTERVAL_MS) {
+            lastCleanupTime = now
             cleanup()
         }
     }
@@ -261,6 +267,7 @@ class CrossDomainCorrelator {
         }
 
         // Spatial correlation (0-0.4)
+        var spatialScoreApplied = 0f
         if (d1.latitude != null && d1.longitude != null &&
             d2.latitude != null && d2.longitude != null) {
             val distance = haversineDistance(
@@ -275,6 +282,7 @@ class CrossDomainCorrelator {
                 else -> 0f
             }
             if (spatialScore > 0) {
+                spatialScoreApplied = spatialScore
                 score += spatialScore
                 factors.add("Spatial: ${distance.toInt()}m apart")
             }
@@ -301,7 +309,7 @@ class CrossDomainCorrelator {
             detection2 = d2,
             score = score.coerceIn(0f, 1f),
             temporalOverlap = temporalScore / 0.4f,
-            spatialProximity = if (d1.latitude != null) (score - temporalScore) / 0.4f else 0f,
+            spatialProximity = spatialScoreApplied / 0.4f,
             factors = factors
         )
     }
@@ -337,8 +345,10 @@ class CrossDomainCorrelator {
             val bleDet = if (d1.domain == DetectionDomain.BLE) d1 else d2
 
             // Check for mobile hotspot pattern with surveillance indicators
-            if (wifiDet.threatLevel >= ThreatLevel.MEDIUM &&
-                bleDet.threatLevel >= ThreatLevel.MEDIUM) {
+            // Compare on severity: the enum is declared most-severe-first, so `>=` on the
+            // enum itself selected MEDIUM/LOW/INFO and excluded HIGH/CRITICAL.
+            if (wifiDet.threatLevel.severity >= ThreatLevel.MEDIUM.severity &&
+                bleDet.threatLevel.severity >= ThreatLevel.MEDIUM.severity) {
                 return 0.15f
             }
         }
@@ -405,7 +415,8 @@ class CrossDomainCorrelator {
         }
 
         // Calculate aggregated threat level
-        val maxThreatLevel = linkedDetections.maxOfOrNull { it.threatLevel } ?: ThreatLevel.INFO
+        val maxThreatLevel = linkedDetections.maxByOrNull { it.threatLevel.severity }?.threatLevel
+            ?: ThreatLevel.INFO
         val aggregatedLevel = if (allMatches.size >= 2 && bestMatch.score > 0.6f) {
             // Upgrade threat level if multiple strong correlations
             upgradesThreatLevel(maxThreatLevel)
@@ -419,10 +430,15 @@ class CrossDomainCorrelator {
             .distinct()
 
         // Gather locations
-        val locations = linkedDetections
-            .filter { it.latitude != null && it.longitude != null }
-            .map { LocationPoint(it.latitude!!, it.longitude!!, it.timestamp) }
-            .distinctBy { "${it.latitude.toInt()}_${it.longitude.toInt()}" }
+        // Gather locations (~100 m buckets), carrying forward those already recorded for this
+        // threat. Whole-degree buckets (~111 km) meant isFollowing could never become true.
+        val locations = (existing?.sharedLocations ?: emptyList())
+            .plus(
+                linkedDetections
+                    .filter { it.latitude != null && it.longitude != null }
+                    .map { LocationPoint(it.latitude!!, it.longitude!!, it.timestamp) }
+            )
+            .distinctBy { "${Math.round(it.latitude * 1000)}_${Math.round(it.longitude * 1000)}" }
 
         val isFollowing = locations.size >= 3
 
@@ -441,8 +457,10 @@ class CrossDomainCorrelator {
             aggregatedThreatLevel = aggregatedLevel,
             threatIndicators = allIndicators,
             isFollowing = isFollowing,
+            // Accumulate: `timestamp` is refreshed on every update, so the time since the
+            // previous update has to be added to what was already counted.
             followDurationMs = if (existing != null) {
-                System.currentTimeMillis() - existing.timestamp
+                existing.followDurationMs + (System.currentTimeMillis() - existing.timestamp)
             } else 0,
             uniqueLocationsFollowed = locations.size
         )
@@ -454,14 +472,11 @@ class CrossDomainCorrelator {
     }
 
     private fun generateThreatId(detection: DomainDetection, match: CorrelationMatch): String {
-        // Use location as primary key if available
-        if (detection.latitude != null && detection.longitude != null) {
-            val locKey = "${detection.latitude.toInt()}_${detection.longitude.toInt()}"
-            return "threat_${locKey}_${detection.timestamp / 60000}"
-        }
-
-        // Fallback to detection IDs
-        return "threat_${detection.id}_${match.detection2.id}"
+        // Key on the correlated pair, order-independent. The previous key (whole-degree cell +
+        // minute) made unrelated correlations in the same ~111 km cell overwrite each other,
+        // and gave the same pair a new ID every minute so it was never recognised as ongoing.
+        val ids = listOf(match.detection1.id, match.detection2.id).sorted()
+        return "threat_${ids[0]}_${ids[1]}"
     }
 
     private fun upgradesThreatLevel(level: ThreatLevel): ThreatLevel {
@@ -501,7 +516,11 @@ class CrossDomainCorrelator {
     private fun <K, V> enforceLimit(map: ConcurrentHashMap<K, V>) {
         if (map.size > MAX_DETECTIONS) {
             val toRemove = map.size - MAX_DETECTIONS
-            map.keys.take(toRemove).forEach { map.remove(it) }
+            // Evict the oldest entries, not whatever the hash order happens to yield first
+            map.entries
+                .sortedBy { (it.value as? DomainDetection)?.timestamp ?: 0L }
+                .take(toRemove)
+                .forEach { map.remove(it.key) }
         }
     }
 

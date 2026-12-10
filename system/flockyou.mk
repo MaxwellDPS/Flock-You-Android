@@ -23,7 +23,9 @@ PRODUCT_PACKAGES += \
 # SELinux policy (if custom policies are needed)
 # BOARD_SEPOLICY_DIRS += $(FLOCKYOU_PATH)/sepolicy
 
-# Optional: Pre-grant runtime permissions on first boot
-# This requires a custom PermissionController or framework modification
-# PRODUCT_COPY_FILES += \
-#     $(FLOCKYOU_PATH)/default-permissions-flockyou.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/default-permissions/default-permissions-flockyou.xml
+# Runtime permission pre-grants (default-permissions-flockyou.xml), the privileged
+# permission allowlist (privapp-permissions-flockyou.xml) and the Doze exemption
+# (sysconfig-flockyou.xml) are installed automatically: they are `required` modules
+# of FlockYou in Android.bp / Android.mk. Stock AOSP reads
+# /system_ext/etc/default-permissions/ on first boot; no custom PermissionController
+# or framework change is needed, and no PRODUCT_COPY_FILES entry is needed here.

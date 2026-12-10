@@ -67,6 +67,18 @@ class GeminiNanoClient @Inject constructor(
     private var generativeModel: GenerativeModel? = null
     private var isInitialized = false
     private var initializationError: String? = null
+
+    // Set once AICore answers 606 / FEATURE_NOT_FOUND: the feature does not exist on this
+    // device, so the UI must not keep offering a download. Cleared by an explicit retry.
+    @Volatile
+    private var featureUnavailable = false
+
+    /** True when AICore reported that Gemini Nano does not exist on this device. */
+    fun isFeatureUnavailable(): Boolean = featureUnavailable
+
+    /** Last initialization / availability error, if any (for the settings screen). */
+    fun getLastError(): String? = initializationError
+
     private val initMutex = Mutex()
     private val statusMutex = Mutex()
 
@@ -228,7 +240,16 @@ class GeminiNanoClient @Inject constructor(
      * Thread-safe status update.
      */
     private suspend fun updateStatus(status: GeminiNanoStatus) = statusMutex.withLock {
-        _modelStatus.value = status
+        // AICore 606 / FEATURE_NOT_FOUND is not a transient error: report the engine as
+        // unavailable so the UI stops offering "Download" and AUTO moves on to MediaPipe.
+        if (status is GeminiNanoStatus.Error && GeminiNanoErrors.isFeatureUnavailable(status.message)) {
+            featureUnavailable = true
+            initializationError = GeminiNanoErrors.FEATURE_UNAVAILABLE_MESSAGE
+            isInitialized = false
+            _modelStatus.value = GeminiNanoStatus.NotSupported
+        } else {
+            _modelStatus.value = status
+        }
     }
 
     /**
@@ -405,6 +426,13 @@ class GeminiNanoClient @Inject constructor(
             return@withLock true
         }
 
+        // AICore already said the feature does not exist here; only an explicit retry
+        // (forceRetryDownload / forceRetryInitialize) asks again.
+        if (featureUnavailable) {
+            _modelStatus.value = GeminiNanoStatus.NotSupported
+            return@withLock false
+        }
+
         // Reset error state on new initialization attempt
         initializationError = null
         updateStatus(GeminiNanoStatus.Initializing)
@@ -477,6 +505,9 @@ class GeminiNanoClient @Inject constructor(
             updateStatus(GeminiNanoStatus.Error(initializationError!!))
             isInitialized = false
             return@withLock false
+        } catch (e: CancellationException) {
+            updateStatus(GeminiNanoStatus.NotInitialized)
+            throw e
         } catch (e: Exception) {
             initializationError = "Failed to initialize Gemini Nano: ${e.message}"
             Log.e(TAG, initializationError!!, e)
@@ -551,6 +582,8 @@ class GeminiNanoClient @Inject constructor(
                 processingTimeMs = System.currentTimeMillis() - startTime,
                 modelUsed = "gemini-nano"
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error during Gemini Nano inference", e)
 
@@ -573,52 +606,15 @@ class GeminiNanoClient @Inject constructor(
      * Uses regex patterns to avoid false positives from matching arbitrary numbers.
      */
     private fun parseMLKitError(e: Exception): String {
-        val message = e.message ?: return "Unknown inference error"
-
-        // Regex patterns for error codes - match "code: 601" or "ErrorCode: 601" or "error 601" patterns
-        val errorCodePattern = Regex("""(?:error|code|Error|Code)[:\s]+(\d+)""", RegexOption.IGNORE_CASE)
-        val errorCodeMatch = errorCodePattern.find(message)
-        val errorCode = errorCodeMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
-
-        return when {
-            // ErrorCode 601 - CONNECTION_ERROR: AICore binding failed
-            errorCode == 601 || message.contains("CONNECTION_ERROR", ignoreCase = true) ->
-                "Connection to AICore failed. Try updating or reinstalling Google Play Services, then reinstall the app."
-
-            // ErrorCode 606 - PREPARATION_ERROR: Config not downloaded
-            errorCode == 606 || message.contains("PREPARATION_ERROR", ignoreCase = true) ->
-                "Model configuration not ready. Please wait for the model to sync (may take minutes to hours with internet connection)."
-
-            // ErrorCode 0 with DOWNLOAD context - Network unavailable
-            message.contains("DOWNLOAD_ERROR", ignoreCase = true) ->
-                "Network unavailable for model download. Please check your internet connection and try again."
-
-            // BACKGROUND_USE_BLOCKED: App not in foreground
-            message.contains("BACKGROUND_USE_BLOCKED", ignoreCase = true) ->
-                "Gemini Nano can only run when the app is in the foreground. Please open the app and try again."
-
-            // BUSY: Per-app inference quota exceeded (match exact word to avoid false positives)
-            Regex("""\bBUSY\b""", RegexOption.IGNORE_CASE).containsMatchIn(message) ->
-                "Inference quota exceeded. Please wait a moment before trying again (exponential backoff recommended)."
-
-            // PER_APP_BATTERY_USE_QUOTA_EXCEEDED: Long-duration battery quota
-            message.contains("BATTERY_USE_QUOTA", ignoreCase = true) ||
-            message.contains("QUOTA_EXCEEDED", ignoreCase = true) ->
-                "Battery usage quota exceeded. Please try again later (daily limits apply)."
-
-            // Model not ready
-            message.contains("not ready", ignoreCase = true) ||
-            message.contains("not initialized", ignoreCase = true) ->
-                "Model not ready. Please wait for initialization to complete."
-
-            // Out of memory
-            message.contains("OutOfMemory", ignoreCase = true) ||
-            message.contains("OOM", ignoreCase = true) ->
-                "Device ran out of memory. Try closing other apps and retry."
-
-            // Generic fallback
-            else -> "Inference failed: $message"
+        // 606 / FEATURE_NOT_FOUND at inference time: the feature is gone, stop presenting
+        // this engine as ready so the engine manager falls back instead of retrying it.
+        if (GeminiNanoErrors.isFeatureUnavailable(e.message)) {
+            featureUnavailable = true
+            initializationError = GeminiNanoErrors.FEATURE_UNAVAILABLE_MESSAGE
+            isInitialized = false
+            _modelStatus.value = GeminiNanoStatus.NotSupported
         }
+        return GeminiNanoErrors.userMessage(e.message)
     }
 
     /**
@@ -652,6 +648,8 @@ class GeminiNanoClient @Inject constructor(
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Response generation timed out")
             null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error generating response: ${e.message}", e)
             null
@@ -778,6 +776,7 @@ class GeminiNanoClient @Inject constructor(
         // Reset all state
         isInitialized = false
         initializationError = null
+        featureUnavailable = false
         generativeModel?.close()
         generativeModel = null
         _modelStatus.value = GeminiNanoStatus.NotInitialized
@@ -802,6 +801,7 @@ class GeminiNanoClient @Inject constructor(
 
         // Reset error state
         initializationError = null
+        featureUnavailable = false
         isDownloadCancelled.set(false)
         _modelStatus.value = GeminiNanoStatus.NotInitialized
         _downloadProgress.value = 0
@@ -878,7 +878,9 @@ class GeminiNanoClient @Inject constructor(
      * Get a user-friendly status message for the current state.
      */
     fun getStatusMessage(): String = when (val status = _modelStatus.value) {
-        GeminiNanoStatus.NotSupported -> "Your device doesn't support Gemini Nano (requires Pixel 8+ with Android 14+)"
+        GeminiNanoStatus.NotSupported ->
+            if (featureUnavailable) GeminiNanoErrors.FEATURE_UNAVAILABLE_MESSAGE
+            else "Your device doesn't support Gemini Nano (requires Pixel 8+ with Android 14+)"
         GeminiNanoStatus.NotInitialized -> "Gemini Nano is not initialized. Tap to initialize."
         GeminiNanoStatus.Initializing -> "Initializing Gemini Nano..."
         GeminiNanoStatus.NeedsDownload -> "Gemini Nano model needs to be downloaded (~500MB)"

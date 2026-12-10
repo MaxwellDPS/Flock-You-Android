@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Log
@@ -15,6 +17,7 @@ import androidx.hilt.work.HiltWorker
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import androidx.work.*
+import com.flockyou.BuildConfig
 import com.flockyou.MainActivity
 import com.flockyou.R
 import com.flockyou.data.NukeSettingsRepository
@@ -57,6 +60,20 @@ class DeadManSwitchWorker @AssistedInject constructor(
         private const val KEY_LAST_AUTH_TIME = "last_auth_time"
         private const val KEY_WARNING_SHOWN = "warning_shown"
         private const val KEY_AUTH_HMAC = "auth_time_hmac" // HMAC for tamper detection
+
+        // Monotonic bookkeeping: time since last authentication accumulated from
+        // elapsedRealtime, so setting the system clock back cannot defer the switch.
+        private const val KEY_ACCUMULATED_MS = "accumulated_ms"
+        private const val KEY_LAST_CHECK_ELAPSED = "last_check_elapsed"
+        private const val KEY_LAST_CHECK_BOOT_COUNT = "last_check_boot_count"
+
+        private fun currentBootCount(context: Context): Int {
+            return try {
+                Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT)
+            } catch (e: Exception) {
+                -1
+            }
+        }
 
         /**
          * Get encrypted SharedPreferences for secure storage of dead man's switch data.
@@ -130,12 +147,25 @@ class DeadManSwitchWorker @AssistedInject constructor(
             prefs.edit()
                 .putLong(KEY_LAST_AUTH_TIME, System.currentTimeMillis())
                 .putBoolean(KEY_WARNING_SHOWN, false)
+                .putLong(KEY_ACCUMULATED_MS, 0L)
+                .putLong(KEY_LAST_CHECK_ELAPSED, SystemClock.elapsedRealtime())
+                .putInt(KEY_LAST_CHECK_BOOT_COUNT, currentBootCount(context))
                 .apply()
-            Log.d(TAG, "Recorded authentication at ${System.currentTimeMillis()}")
+            Log.d(TAG, "Recorded authentication")
 
             // Dismiss any existing warning notification
             val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             notificationManager.cancel(NOTIFICATION_ID)
+        }
+
+        /**
+         * Arm the dead man's switch: restart the timer from now and schedule the checks.
+         * Call when the switch is turned on. Restarting the timer matters: a timestamp
+         * left over from an earlier period would otherwise trigger a wipe right away.
+         */
+        fun arm(context: Context) {
+            recordAuthentication(context)
+            schedule(context, checkIntervalMinutes = 30)
         }
 
         /**
@@ -178,22 +208,52 @@ class DeadManSwitchWorker @AssistedInject constructor(
         val warningShown = prefs.getBoolean(KEY_WARNING_SHOWN, false)
 
         val maxAgeMs = settings.deadManSwitchHours * 3600 * 1000L
-        val warningAgeMs = (settings.deadManSwitchHours - settings.deadManSwitchWarningHours) * 3600 * 1000L
-        val elapsedMs = System.currentTimeMillis() - lastAuthTime
+        // The warning must precede the wipe; a lead time >= the wipe time would make the
+        // warning age negative and fire the warning on the very first check.
+        val warningHours = settings.deadManSwitchWarningHours
+            .coerceAtMost(settings.deadManSwitchHours - 1)
+            .coerceAtLeast(0)
+        val warningAgeMs = (settings.deadManSwitchHours - warningHours) * 3600 * 1000L
 
-        Log.d(TAG, "Last auth: $lastAuthTime, elapsed: ${elapsedMs / 1000 / 60} minutes, max: ${settings.deadManSwitchHours} hours")
+        // Accumulate monotonic time since the last check. After a reboot only the uptime
+        // of the current boot is known, which is a lower bound.
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val bootCount = currentBootCount(applicationContext)
+        val lastCheckElapsed = prefs.getLong(KEY_LAST_CHECK_ELAPSED, -1L)
+        val lastCheckBoot = prefs.getInt(KEY_LAST_CHECK_BOOT_COUNT, -2)
+        var accumulatedMs = prefs.getLong(KEY_ACCUMULATED_MS, 0L)
+        accumulatedMs += when {
+            lastCheckElapsed < 0 -> 0L
+            lastCheckBoot == bootCount && nowElapsed >= lastCheckElapsed -> nowElapsed - lastCheckElapsed
+            else -> nowElapsed
+        }
+        prefs.edit()
+            .putLong(KEY_ACCUMULATED_MS, accumulatedMs)
+            .putLong(KEY_LAST_CHECK_ELAPSED, nowElapsed)
+            .putInt(KEY_LAST_CHECK_BOOT_COUNT, bootCount)
+            .apply()
+
+        // Wall-clock time covers periods while the device was powered off; the monotonic
+        // total is a floor that a changed system clock cannot lower.
+        val elapsedMs = maxOf(System.currentTimeMillis() - lastAuthTime, accumulatedMs)
+
+        Log.d(TAG, "Elapsed since last auth: ${elapsedMs / 1000 / 60} minutes, max: ${settings.deadManSwitchHours} hours")
 
         // Check if we should trigger the nuke
         if (elapsedMs >= maxAgeMs) {
-            Log.w(TAG, "DEAD MAN'S SWITCH TRIGGERED - No authentication for ${settings.deadManSwitchHours} hours")
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "DEAD MAN'S SWITCH TRIGGERED - No authentication for ${settings.deadManSwitchHours} hours")
+            }
 
             // Execute the nuke
             val result = nukeManager.executeNuke(NukeTriggerSource.DEAD_MAN_SWITCH)
 
             if (result.success) {
-                Log.w(TAG, "Dead man's switch nuke completed")
+                if (BuildConfig.DEBUG) Log.w(TAG, "Dead man's switch nuke completed")
             } else {
-                Log.e(TAG, "Dead man's switch nuke failed: ${result.errorMessage}")
+                Log.e(TAG, "Dead man's switch wipe failed: ${result.errorMessage}")
+                // An emergency wipe must not be given up on - try again
+                return@withContext Result.retry()
             }
 
             return@withContext Result.success()

@@ -159,7 +159,10 @@ fun MapScreen(
     }
     
     // Update markers when detections change - with clustering support
-    LaunchedEffect(filteredDetections, mapView, currentZoom) {
+    // Keyed on the clustering decision rather than the raw zoom level: markers only need
+    // rebuilding when crossing the threshold, not for every frame of a pinch.
+    val shouldClusterMarkers = currentZoom < 15.0
+    LaunchedEffect(filteredDetections, mapView, shouldClusterMarkers) {
         mapView?.let { map ->
             // Clear existing markers and overlays
             map.overlays.removeAll { it is Marker || it is Polygon }
@@ -176,7 +179,7 @@ fun MapScreen(
             val points = mutableListOf<GeoPoint>()
 
             // Determine if we should cluster based on zoom level
-            val shouldCluster = currentZoom < 15.0
+            val shouldCluster = shouldClusterMarkers
 
             if (shouldCluster) {
                 // Create clusters
@@ -350,6 +353,10 @@ fun MapScreen(
             val hasLocationData = filteredDetections.any {
                 it.latitude != null && it.longitude != null
             }
+            // Detections exist but the active filters match none of them. Keep the map on
+            // screen (so it is not torn down and rebuilt) and say why it is empty.
+            val filtersHideEverything = filteredDetections.isEmpty() &&
+                uiState.allDetectionsWithLocation.isNotEmpty()
 
             if (!hasLocationData && filteredDetections.isNotEmpty()) {
                 // Empty state - detections exist but no location data
@@ -357,7 +364,7 @@ fun MapScreen(
                     hasDetections = true,
                     onRequestPermissions = requestLocationPermissions
                 )
-            } else if (filteredDetections.isEmpty()) {
+            } else if (filteredDetections.isEmpty() && !filtersHideEverything) {
                 // Empty state - no detections at all
                 MapEmptyState(
                     hasDetections = false,
@@ -382,8 +389,34 @@ fun MapScreen(
                     },
                     update = { map ->
                         mapView = map
+                    },
+                    onRelease = { map ->
+                        // Release tile providers/threads when the view leaves the composition
+                        map.onDetach()
+                        if (mapView === map) mapView = null
                     }
                 )
+
+                if (filtersHideEverything) {
+                    Card(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(32.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "No detections match the current filters",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            TextButton(onClick = { viewModel.clearFilters() }) {
+                                Text("Clear filters")
+                            }
+                        }
+                    }
+                }
             }
 
             // GPS Status Indicator (top-start corner)
@@ -482,12 +515,7 @@ fun MapScreen(
         )
     }
 
-    // Cleanup
-    DisposableEffect(Unit) {
-        onDispose {
-            mapView?.onDetach()
-        }
-    }
+    // MapView cleanup is done in the AndroidView's onRelease above
 }
 
 private fun zoomToFitPoints(map: MapView, points: List<GeoPoint>, minZoom: Double? = null) {

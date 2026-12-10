@@ -7,7 +7,6 @@ import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.SurveillancePattern
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
-import com.google.gson.reflect.TypeToken
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -135,8 +134,8 @@ class PatternUpdateService @Inject constructor(
      */
     suspend fun importPatterns(json: String): Result<Int> = withContext(Dispatchers.IO) {
         try {
-            val type = object : TypeToken<PatternExport>() {}.type
-            val export: PatternExport = gson.fromJson(json, type)
+            val export = parseExport(json)
+                ?: return@withContext Result.failure(Exception("No valid patterns found"))
 
             // Validate patterns
             val validPatterns = export.patterns.filter { validatePattern(it) }
@@ -224,8 +223,7 @@ class PatternUpdateService @Inject constructor(
         try {
             if (patternsFile.exists()) {
                 val json = patternsFile.readText()
-                val type = object : TypeToken<PatternExport>() {}.type
-                val export: PatternExport = gson.fromJson(json, type)
+                val export = parseExport(json) ?: return
 
                 _customPatterns.value = export.patterns.filter { validatePattern(it) }
                 _patternVersion.value = export.version
@@ -252,6 +250,69 @@ class PatternUpdateService @Inject constructor(
             _lastUpdateTime.value = export.exportedAt
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save custom patterns", e)
+        }
+    }
+
+    /**
+     * Parse pattern JSON defensively.
+     *
+     * Gson instantiates Kotlin classes without running their constructors, so deserializing
+     * straight into [SurveillancePattern] ignores default values and can leave null in
+     * non-null fields: a pattern that omits `enabled` came out disabled, and one that omits
+     * `description`, `deviceType` or `threatLevel` (or uses an unknown enum name) carried a
+     * null that crashed later at the use site. Parse into a nullable DTO and apply the
+     * defaults explicitly instead.
+     */
+    private fun parseExport(json: String): PatternExport? {
+        val dto: PatternExportDto = gson.fromJson(json, PatternExportDto::class.java) ?: return null
+        val patterns = dto.patterns.orEmpty().mapNotNull { it?.toPattern() }
+        return PatternExport(
+            version = dto.version ?: BUILTIN_VERSION,
+            exportedAt = dto.exportedAt ?: System.currentTimeMillis(),
+            patterns = patterns
+        )
+    }
+
+    private data class PatternExportDto(
+        val version: Int? = null,
+        val exportedAt: Long? = null,
+        val patterns: List<PatternDto?>? = null
+    )
+
+    private data class PatternDto(
+        val id: String? = null,
+        val name: String? = null,
+        val description: String? = null,
+        val deviceType: com.flockyou.data.model.DeviceType? = null,
+        val manufacturer: String? = null,
+        val threatLevel: com.flockyou.data.model.ThreatLevel? = null,
+        val ssidPatterns: List<String?>? = null,
+        val bleNamePatterns: List<String?>? = null,
+        val macPrefixes: List<String?>? = null,
+        val serviceUuids: List<String?>? = null,
+        val enabled: Boolean? = null,
+        val isBuiltIn: Boolean? = null,
+        val createdAt: Long? = null
+    ) {
+        fun toPattern(): SurveillancePattern? {
+            val safeId = id?.takeIf { it.isNotBlank() } ?: return null
+            val safeName = name?.takeIf { it.isNotBlank() } ?: return null
+            return SurveillancePattern(
+                id = safeId,
+                name = safeName,
+                description = description ?: "",
+                deviceType = deviceType ?: com.flockyou.data.model.DeviceType.UNKNOWN_SURVEILLANCE,
+                manufacturer = manufacturer,
+                threatLevel = threatLevel ?: com.flockyou.data.model.ThreatLevel.HIGH,
+                ssidPatterns = ssidPatterns?.filterNotNull(),
+                bleNamePatterns = bleNamePatterns?.filterNotNull(),
+                macPrefixes = macPrefixes?.filterNotNull(),
+                serviceUuids = serviceUuids?.filterNotNull(),
+                enabled = enabled ?: true,
+                // Imported/custom patterns are never built-in, whatever the file claims
+                isBuiltIn = false,
+                createdAt = createdAt ?: System.currentTimeMillis()
+            )
         }
     }
 

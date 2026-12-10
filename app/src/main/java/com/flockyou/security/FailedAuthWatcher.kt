@@ -2,6 +2,8 @@ package com.flockyou.security
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -40,6 +42,17 @@ class FailedAuthWatcher @Inject constructor(
         private const val KEY_FAILED_COUNT = "failed_count"
         private const val KEY_FIRST_FAILURE_TIME = "first_failure_time"
         private const val KEY_NUKE_TRIGGERED = "nuke_triggered"
+        // Monotonic bookkeeping for the reset window (immune to system clock changes)
+        private const val KEY_FIRST_FAILURE_ELAPSED = "first_failure_elapsed"
+        private const val KEY_FIRST_FAILURE_BOOT_COUNT = "first_failure_boot_count"
+    }
+
+    private fun currentBootCount(): Int {
+        return try {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT)
+        } catch (e: Exception) {
+            -1
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -105,12 +118,6 @@ class FailedAuthWatcher @Inject constructor(
             return false
         }
 
-        // Check if nuke was already triggered (shouldn't happen but safety check)
-        if (prefs.getBoolean(KEY_NUKE_TRIGGERED, false)) {
-            Log.w(TAG, "Nuke already triggered - ignoring failed attempt")
-            return false
-        }
-
         val settings = nukeSettingsRepository.settings.first()
 
         if (!settings.nukeEnabled || !settings.failedAuthTriggerEnabled) {
@@ -118,19 +125,45 @@ class FailedAuthWatcher @Inject constructor(
             return false
         }
 
+        // The threshold was already exceeded but this state survived (the wipe failed or
+        // settings are not part of the wipe). Ignoring further failures here would switch
+        // brute-force protection off for good, so request the wipe again instead.
+        if (prefs.getBoolean(KEY_NUKE_TRIGGERED, false)) {
+            Log.w(TAG, "Failed attempt after threshold was exceeded - requesting wipe again")
+            triggerNuke()
+            return true
+        }
+
         val currentTime = System.currentTimeMillis()
         var failedCount = prefs.getInt(KEY_FAILED_COUNT, 0)
         val firstFailureTime = prefs.getLong(KEY_FIRST_FAILURE_TIME, 0)
 
-        // Check if we should reset the counter (time window expired)
+        // Check if we should reset the counter (time window expired).
+        // The window is measured on the monotonic clock: moving the system time forward
+        // must not hand an attacker a fresh set of attempts. After a reboot the monotonic
+        // reference is lost, so the window is re-anchored at "now" (never shortened).
         val resetWindowMs = settings.failedAuthResetHours * 3600 * 1000L
-        if (firstFailureTime > 0 && currentTime - firstFailureTime > resetWindowMs) {
-            Log.d(TAG, "Reset window expired - resetting failed attempt counter")
-            prefs.edit()
-                .putInt(KEY_FAILED_COUNT, 1)
-                .putLong(KEY_FIRST_FAILURE_TIME, currentTime)
-                .apply()
-            return false
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val bootCount = currentBootCount()
+        if (firstFailureTime > 0) {
+            val storedElapsed = prefs.getLong(KEY_FIRST_FAILURE_ELAPSED, -1L)
+            val storedBoot = prefs.getInt(KEY_FIRST_FAILURE_BOOT_COUNT, -2)
+            val sameBoot = storedElapsed >= 0 && storedBoot == bootCount && nowElapsed >= storedElapsed
+            if (!sameBoot) {
+                prefs.edit()
+                    .putLong(KEY_FIRST_FAILURE_ELAPSED, nowElapsed)
+                    .putInt(KEY_FIRST_FAILURE_BOOT_COUNT, bootCount)
+                    .apply()
+            } else if (nowElapsed - storedElapsed > resetWindowMs) {
+                Log.d(TAG, "Reset window expired - resetting failed attempt counter")
+                prefs.edit()
+                    .putInt(KEY_FAILED_COUNT, 1)
+                    .putLong(KEY_FIRST_FAILURE_TIME, currentTime)
+                    .putLong(KEY_FIRST_FAILURE_ELAPSED, nowElapsed)
+                    .putInt(KEY_FIRST_FAILURE_BOOT_COUNT, bootCount)
+                    .apply()
+                return false
+            }
         }
 
         // Increment counter
@@ -142,6 +175,8 @@ class FailedAuthWatcher @Inject constructor(
             prefs.edit()
                 .putInt(KEY_FAILED_COUNT, failedCount)
                 .putLong(KEY_FIRST_FAILURE_TIME, currentTime)
+                .putLong(KEY_FIRST_FAILURE_ELAPSED, nowElapsed)
+                .putInt(KEY_FIRST_FAILURE_BOOT_COUNT, bootCount)
                 .apply()
         } else {
             prefs.edit()
@@ -151,7 +186,6 @@ class FailedAuthWatcher @Inject constructor(
 
         // Check if threshold exceeded
         if (failedCount >= settings.failedAuthThreshold) {
-            Log.w(TAG, "FAILED AUTH THRESHOLD EXCEEDED: $failedCount >= ${settings.failedAuthThreshold}")
             prefs.edit()
                 .putBoolean(KEY_NUKE_TRIGGERED, true)
                 .apply()
@@ -170,14 +204,17 @@ class FailedAuthWatcher @Inject constructor(
     fun recordSuccessfulAuth() {
         val prefs = encryptedPrefs ?: return
 
-        // Only reset if nuke hasn't been triggered
-        if (!prefs.getBoolean(KEY_NUKE_TRIGGERED, false)) {
-            prefs.edit()
-                .putInt(KEY_FAILED_COUNT, 0)
-                .putLong(KEY_FIRST_FAILURE_TIME, 0)
-                .apply()
-            Log.d(TAG, "Successful auth - reset failed attempt counter")
-        }
+        // A successful authentication always starts a clean slate, including the
+        // "threshold exceeded" latch. Leaving the latch set after a wipe that did not
+        // remove this state would disable the trigger permanently.
+        prefs.edit()
+            .putInt(KEY_FAILED_COUNT, 0)
+            .putLong(KEY_FIRST_FAILURE_TIME, 0)
+            .remove(KEY_FIRST_FAILURE_ELAPSED)
+            .remove(KEY_FIRST_FAILURE_BOOT_COUNT)
+            .remove(KEY_NUKE_TRIGGERED)
+            .apply()
+        Log.d(TAG, "Successful auth - reset failed attempt counter")
     }
 
     /**
@@ -217,7 +254,7 @@ class FailedAuthWatcher @Inject constructor(
     }
 
     private fun triggerNuke() {
-        Log.w(TAG, "Triggering nuke due to failed auth threshold exceeded")
+        Log.d(TAG, "Failed auth threshold exceeded")
         NukeWorker.scheduleFailedAuthNuke(context)
     }
 

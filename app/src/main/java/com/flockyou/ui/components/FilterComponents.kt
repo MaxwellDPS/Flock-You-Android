@@ -216,9 +216,11 @@ fun CustomDateRangePicker(
     onConfirm: (Long, Long) -> Unit,
     onDismiss: () -> Unit
 ) {
+    // The Material3 picker works in UTC-midnight millis, while the filter bounds are
+    // local-time instants. Convert in both directions so "Dec 5" means local Dec 5.
     val dateRangePickerState = rememberDateRangePickerState(
-        initialSelectedStartDateMillis = initialStart,
-        initialSelectedEndDateMillis = initialEnd
+        initialSelectedStartDateMillis = initialStart?.let { localInstantToPickerUtcDate(it) },
+        initialSelectedEndDateMillis = initialEnd?.let { localInstantToPickerUtcDate(it) }
     )
 
     DatePickerDialog(
@@ -229,9 +231,13 @@ fun CustomDateRangePicker(
                     val start = dateRangePickerState.selectedStartDateMillis
                     val end = dateRangePickerState.selectedEndDateMillis
                     if (start != null && end != null) {
-                        // Set end to end of day
-                        val endOfDay = end + (24 * 60 * 60 * 1000 - 1)
-                        onConfirm(start, endOfDay)
+                        // Local start of the first day through local end of the last day
+                        val localStart = pickerUtcDateToLocalStartOfDay(start)
+                        val endCal = Calendar.getInstance().apply {
+                            timeInMillis = pickerUtcDateToLocalStartOfDay(end)
+                            add(Calendar.DAY_OF_MONTH, 1)
+                        }
+                        onConfirm(localStart, endCal.timeInMillis - 1)
                     }
                 },
                 enabled = dateRangePickerState.selectedStartDateMillis != null &&
@@ -429,4 +435,28 @@ fun FilterButton(
             }
         }
     }
+}
+
+/**
+ * Convert a date-picker selection (UTC midnight of the chosen calendar day) to the start of
+ * that same calendar day in the device's time zone.
+ */
+private fun pickerUtcDateToLocalStartOfDay(utcMidnightMillis: Long): Long {
+    val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMidnightMillis }
+    return Calendar.getInstance().apply {
+        clear()
+        set(utc.get(Calendar.YEAR), utc.get(Calendar.MONTH), utc.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
+    }.timeInMillis
+}
+
+/**
+ * Convert a local-time instant to the UTC-midnight millis the date picker expects for the
+ * local calendar day that instant falls on.
+ */
+private fun localInstantToPickerUtcDate(localMillis: Long): Long {
+    val local = Calendar.getInstance().apply { timeInMillis = localMillis }
+    return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        clear()
+        set(local.get(Calendar.YEAR), local.get(Calendar.MONTH), local.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
+    }.timeInMillis
 }

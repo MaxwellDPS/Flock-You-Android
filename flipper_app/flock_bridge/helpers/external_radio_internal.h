@@ -26,7 +26,7 @@ typedef enum {
 
 struct ExternalRadioManager {
     ExternalRadioConfig config;
-    ExternalRadioState state;
+    volatile ExternalRadioState state; // written from the serial RX callback
     ExternalRadioType detected_type;
     ExtRadioInfo radio_info;
 

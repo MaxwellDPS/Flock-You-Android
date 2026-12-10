@@ -5,7 +5,6 @@ import com.flockyou.config.NetworkConfig
 import android.content.SharedPreferences
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -14,7 +13,7 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.aiSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "ai_settings")
+private val Context.aiSettingsDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "ai_settings")
 
 /**
  * AI analysis settings for LOCAL ON-DEVICE LLM inference only.
@@ -133,7 +132,7 @@ enum class AiModel(
     GEMMA3_1B(
         id = "gemma3-1b",
         displayName = "Gemma 3 1B",
-        description = "Official Gemma 3 1B model with GPU/CPU support. ~529MB. No authentication required.",
+        description = "Official Gemma 3 1B model with GPU/CPU support. ~529MB. Gated on Hugging Face: accept the licence there and add your access token in AI settings, or import the file.",
         sizeMb = 529,
         capabilities = listOf("Text generation", "Reasoning", "Summarization"),
         minAndroidVersion = 26,
@@ -148,7 +147,7 @@ enum class AiModel(
     GEMMA_2B_CPU(
         id = "gemma-2b-cpu",
         displayName = "Gemma 2B (CPU)",
-        description = "Google's Gemma 2B optimized for CPU. ~1.35GB download. No authentication required.",
+        description = "Google's Gemma 2B optimized for CPU. ~1.35GB download. If the download is refused, add a Hugging Face token in AI settings or import the file.",
         sizeMb = 1350,
         capabilities = listOf("Text generation", "Reasoning", "Summarization"),
         minAndroidVersion = 26,

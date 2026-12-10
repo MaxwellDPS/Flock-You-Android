@@ -10,101 +10,67 @@ PREBUILT_APK="/oem-apps/flock-you.apk"
 
 echo "=== Setting up Flock-You OEM Integration ==="
 
-# Create vendor directory structure
-mkdir -p "${OEM_APP_DIR}/apps/FlockYou"
-mkdir -p "${OEM_APP_DIR}/overlay"
-mkdir -p "${OEM_APP_DIR}/sepolicy"
+# Integration files (Android.bp, privileged-permission allowlist, default grants,
+# sysconfig) are maintained in the app repo under system/. Use those instead of
+# inline copies: an inline allowlist drifts from the manifest, and on a user build
+# any signature|privileged permission the manifest requests but the allowlist omits
+# stops the device from booting.
+FLOCKYOU_SRC="${FLOCKYOU_SRC:-/flockyou-src}"
+SYSTEM_FILES_DIR=""
+for candidate in "/oem-apps/flockyou-system" "${FLOCKYOU_SRC}/system"; do
+    if [ -f "${candidate}/Android.bp" ] && [ -f "${candidate}/privapp-permissions-flockyou.xml" ]; then
+        SYSTEM_FILES_DIR="${candidate}"
+        break
+    fi
+done
 
-# Copy prebuilt APK if available
-if [ -f "${PREBUILT_APK}" ]; then
-    echo "Using prebuilt APK..."
-    cp "${PREBUILT_APK}" "${OEM_APP_DIR}/apps/FlockYou/FlockYou.apk"
+if [ -z "${SYSTEM_FILES_DIR}" ]; then
+    echo "ERROR: Flock-You integration files not found."
+    echo "Looked in /oem-apps/flockyou-system and ${FLOCKYOU_SRC}/system"
+    echo "Run /scripts/build-oem-apk.sh first, or mount the Flock-You source at ${FLOCKYOU_SRC}"
+    exit 1
 fi
 
-# Create Android.bp for the app module
-cat > "${OEM_APP_DIR}/apps/FlockYou/Android.bp" << 'EOF'
-android_app_import {
-    name: "FlockYou",
-    owner: "flockyou",
-    apk: "FlockYou.apk",
-    presigned: true,
-    privileged: true,
-    dex_preopt: {
-        enabled: true,
-    },
-    required: [
-        "privapp_whitelist_com.flockyou",
-    ],
-}
-EOF
+if [ ! -f "${PREBUILT_APK}" ]; then
+    echo "ERROR: Prebuilt APK not found at ${PREBUILT_APK}"
+    echo "Run /scripts/build-oem-apk.sh first"
+    exit 1
+fi
 
-# Create privapp permissions whitelist
-cat > "${OEM_APP_DIR}/apps/FlockYou/privapp_whitelist_com.flockyou.xml" << 'EOF'
-<?xml version="1.0" encoding="utf-8"?>
-<permissions>
-    <privapp-permissions package="com.flockyou">
-        <!-- Bluetooth scanning for tracker detection -->
-        <permission name="android.permission.BLUETOOTH_SCAN"/>
-        <permission name="android.permission.BLUETOOTH_CONNECT"/>
-        <permission name="android.permission.BLUETOOTH_PRIVILEGED"/>
+# Create vendor directory. Remove the layout older versions of this script generated
+# (apps/FlockYou with a second "FlockYou" module, an unused soong_namespace, and an
+# unwired custom SELinux domain) so it cannot collide with the files installed below.
+mkdir -p "${OEM_APP_DIR}"
+rm -rf "${OEM_APP_DIR}/apps" "${OEM_APP_DIR}/overlay"
+rm -f "${OEM_APP_DIR}/sepolicy/flockyou.te" \
+      "${OEM_APP_DIR}/sepolicy/file_contexts" \
+      "${OEM_APP_DIR}/sepolicy/seapp_contexts" \
+      "${OEM_APP_DIR}/sepolicy/Android.bp"
 
-        <!-- Location for surveillance detection -->
-        <permission name="android.permission.ACCESS_FINE_LOCATION"/>
-        <permission name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
+echo "Using integration files from: ${SYSTEM_FILES_DIR}"
+echo "Using prebuilt APK: ${PREBUILT_APK}"
 
-        <!-- Network analysis -->
-        <permission name="android.permission.ACCESS_WIFI_STATE"/>
-        <permission name="android.permission.CHANGE_WIFI_STATE"/>
-        <permission name="android.permission.ACCESS_NETWORK_STATE"/>
-
-        <!-- Cellular analysis -->
-        <permission name="android.permission.READ_PHONE_STATE"/>
-        <permission name="android.permission.READ_PRIVILEGED_PHONE_STATE"/>
-
-        <!-- Background operation -->
-        <permission name="android.permission.FOREGROUND_SERVICE"/>
-        <permission name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-        <permission name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
-
-        <!-- Notifications -->
-        <permission name="android.permission.POST_NOTIFICATIONS"/>
-    </privapp-permissions>
-</permissions>
-EOF
-
-# Create Android.bp for privapp whitelist
-cat > "${OEM_APP_DIR}/apps/FlockYou/privapp_whitelist_Android.bp" << 'EOF'
-prebuilt_etc {
-    name: "privapp_whitelist_com.flockyou",
-    src: "privapp_whitelist_com.flockyou.xml",
-    sub_dir: "permissions",
-    filename_from_src: true,
-}
-EOF
-
-# Main vendor Android.bp
-cat > "${OEM_APP_DIR}/Android.bp" << 'EOF'
-soong_namespace {
-    imports: [
-        "vendor/flockyou/apps/FlockYou",
-    ],
-}
-EOF
+# Android.bp from system/ defines FlockYou with certificate: "platform" (so the ROM
+# build signs it with the platform key and the app runs in OEM mode), privileged,
+# system_ext, plus the three prebuilt_etc modules it requires.
+cp "${SYSTEM_FILES_DIR}/Android.bp" "${OEM_APP_DIR}/Android.bp"
+cp "${SYSTEM_FILES_DIR}/privapp-permissions-flockyou.xml" "${OEM_APP_DIR}/"
+cp "${SYSTEM_FILES_DIR}/default-permissions-flockyou.xml" "${OEM_APP_DIR}/"
+cp "${SYSTEM_FILES_DIR}/sysconfig-flockyou.xml" "${OEM_APP_DIR}/"
+cp "${PREBUILT_APK}" "${OEM_APP_DIR}/FlockYou.apk"
 
 # Create device makefile fragment
 cat > "${OEM_APP_DIR}/flockyou.mk" << 'EOF'
 # Flock-You OEM Integration
 
-# Include the app in the build
+# Include the app in the build. The permission allowlist, default grants and
+# sysconfig are `required` modules of FlockYou (see Android.bp) and are installed
+# with it; do not also PRODUCT_COPY_FILES them (duplicate install rule).
 PRODUCT_PACKAGES += \
-    FlockYou \
-    privapp_whitelist_com.flockyou
+    FlockYou
 
-# Grant default permissions
-PRODUCT_COPY_FILES += \
-    vendor/flockyou/apps/FlockYou/privapp_whitelist_com.flockyou.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/privapp_whitelist_com.flockyou.xml
-
-# OEM branding
+# OEM branding. NOTE: this changes PRODUCT_BRAND / PRODUCT_MODEL for the whole
+# device image, not just the app. Remove if you want stock device identity.
 PRODUCT_BRAND := FlockYou
 PRODUCT_MODEL := $(PRODUCT_MODEL) Security Edition
 
@@ -115,48 +81,27 @@ PRODUCT_PROPERTY_OVERRIDES += \
     persist.flockyou.auto_scan=true
 EOF
 
-# Create SEPolicy for privileged permissions
-cat > "${OEM_APP_DIR}/sepolicy/flockyou.te" << 'EOF'
-# SELinux policy for Flock-You privileged app
-
-type flockyou_app, domain;
-app_domain(flockyou_app)
-net_domain(flockyou_app)
-
-# Allow bluetooth operations
-allow flockyou_app bluetooth_socket:sock_file write;
-allow flockyou_app bluetooth:unix_stream_socket connectto;
-
-# Allow WiFi scanning
-allow flockyou_app wifi_data_file:dir search;
-allow flockyou_app wifi_data_file:file r_file_perms;
-
-# Allow reading cell info
-allow flockyou_app radio_service:service_manager find;
-
-# Allow location access
-allow flockyou_app location_service:service_manager find;
-
-# Allow foreground service
-allow flockyou_app activity_service:service_manager find;
-EOF
-
-cat > "${OEM_APP_DIR}/sepolicy/file_contexts" << 'EOF'
-/system/priv-app/FlockYou(/.*)?    u:object_r:system_file:s0
-EOF
-
-cat > "${OEM_APP_DIR}/sepolicy/seapp_contexts" << 'EOF'
-user=_app seinfo=platform name=com.flockyou domain=flockyou_app type=app_data_file levelFrom=all
-EOF
-
-# Create SEPolicy Android.bp to include policy files
-cat > "${OEM_APP_DIR}/sepolicy/Android.bp" << 'EOF'
-se_policy_conf {
-    name: "flockyou_sepolicy",
-    srcs: ["flockyou.te"],
-    installable: false,
-}
-EOF
+# SELinux: a platform-signed priv-app runs in the stock platform_app domain, which
+# is what the app expects, so no policy is generated here. (Older versions of this
+# script wrote a custom flockyou_app domain that was never added to
+# BOARD_SEPOLICY_DIRS; it had no effect and is removed above.)
+#
+# The optional Shannon modem-diagnostic policy is copied for reference only. It is
+# NOT wired into the build: it defines a type that may already exist in the device
+# tree and it must be reviewed per device. See oem/SHANNON_INTEGRATION.md.
+SHANNON_POLICY_DIR=""
+for candidate in "${SYSTEM_FILES_DIR}/sepolicy" "${FLOCKYOU_SRC}/oem/sepolicy"; do
+    if [ -d "${candidate}" ]; then
+        SHANNON_POLICY_DIR="${candidate}"
+        break
+    fi
+done
+if [ -n "${SHANNON_POLICY_DIR}" ]; then
+    mkdir -p "${OEM_APP_DIR}/sepolicy-optional"
+    cp "${SHANNON_POLICY_DIR}"/*.te "${OEM_APP_DIR}/sepolicy-optional/" 2>/dev/null || true
+    echo "Optional Shannon sepolicy copied to ${OEM_APP_DIR}/sepolicy-optional (not enabled)"
+fi
+rmdir "${OEM_APP_DIR}/sepolicy" 2>/dev/null || true
 
 # Map device codenames to their device tree directories
 get_device_dir() {

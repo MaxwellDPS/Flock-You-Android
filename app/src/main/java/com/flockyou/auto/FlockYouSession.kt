@@ -53,10 +53,13 @@ class FlockYouSession : Session() {
         // If a detection ID is provided, navigate directly to that detection's detail screen
         intent.getStringExtra(EXTRA_DETECTION_ID)?.let { detectionId ->
             Log.d(TAG, "Initial intent contains detection ID: $detectionId, creating detail screen")
-            // Push the main screen first, then the detail screen on top
-            // This ensures proper back navigation (detail -> main)
+            // The screen returned from onCreateScreen() is placed on TOP of anything pushed
+            // here. So pre-seed the back stack with the main screen and return the detail
+            // screen; the previous code did the reverse, which buried the detail screen
+            // underneath the main screen (back navigation then led main -> detail).
             val screenManager = carContext.getCarService(ScreenManager::class.java)
-            screenManager.push(DetectionDetailScreen(carContext, detectionId))
+            screenManager.push(AutoMainScreen(carContext))
+            return DetectionDetailScreen(carContext, detectionId)
         }
 
         return AutoMainScreen(carContext)

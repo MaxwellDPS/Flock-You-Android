@@ -166,8 +166,30 @@ fun MainViewModel.getFalsePositiveCount(): Int {
     }
 }
 
-fun MainViewModel.getFilteredDetections(): List<Detection> {
-    val state = _uiState.value
+fun MainViewModel.getFilteredDetections(): List<Detection> =
+    filterAndSortDetections(_uiState.value)
+
+/**
+ * Everything [filterAndSortDetections] depends on. Use as a `remember` key so the list is only
+ * re-filtered when the detections or a filter change, not on every recomposition.
+ */
+internal fun MainUiState.detectionFilterSignature(): List<Any?> = listOf(
+    hideFalsePositives,
+    fpFilterThreshold,
+    filterThreatLevel,
+    filterDeviceTypes,
+    filterMatchAll,
+    filterProtocols,
+    filterTimeRange,
+    filterCustomStartTime,
+    filterCustomEndTime,
+    filterSignalStrength,
+    filterActiveOnly,
+    sortOrder,
+    searchQuery
+)
+
+internal fun filterAndSortDetections(state: MainUiState): List<Detection> {
     val filtered = state.detections.filter { detection ->
         // 1. FP filter - hide detections flagged as false positives
         val fpPass = if (state.hideFalsePositives) {
@@ -296,9 +318,11 @@ fun MainViewModel.getFilteredCellularAnomalies(): List<CellularMonitor.CellularA
     // Filter out anomalies that match FP detections (by timestamp within 5 seconds and similar characteristics)
     return state.cellularAnomalies.filter { anomaly ->
         val matchesFpDetection = fpCellularDetections.any { detection ->
+            // The stored detection carries the anomaly's id (in macAddress); fall back to time + exact cell id.
+            if (detection.macAddress == anomaly.id) return@any true
+            val cellId = anomaly.cellId ?: return@any false
             val timeDiff = kotlin.math.abs(anomaly.timestamp - detection.timestamp)
-            val cellIdMatch = detection.manufacturer?.contains(anomaly.cellId?.toString() ?: "") == true
-            timeDiff < 5000 && cellIdMatch
+            timeDiff < 5000 && detection.manufacturer == "Cell: $cellId"
         }
         !matchesFpDetection
     }
@@ -324,8 +348,11 @@ fun MainViewModel.getFilteredGnssAnomalies(): List<com.flockyou.monitoring.GnssS
 
     return state.gnssAnomalies.filter { anomaly ->
         val matchesFpDetection = fpGnssDetections.any { detection ->
+            // The stored detection carries the anomaly's id (in macAddress); fall back to time + anomaly type so
+            // an unrelated GNSS anomaly raised at the same moment is not hidden with it.
+            if (detection.macAddress == anomaly.id) return@any true
             val timeDiff = kotlin.math.abs(anomaly.timestamp - detection.timestamp)
-            timeDiff < 5000
+            timeDiff < 5000 && detection.deviceName?.contains(anomaly.type.displayName) == true
         }
         !matchesFpDetection
     }
@@ -352,7 +379,9 @@ fun MainViewModel.getFilteredSatelliteAnomalies(): List<com.flockyou.monitoring.
     return state.satelliteAnomalies.filter { anomaly ->
         val matchesFpDetection = fpSatelliteDetections.any { detection ->
             val timeDiff = kotlin.math.abs(anomaly.timestamp - detection.timestamp)
-            timeDiff < 5000
+            timeDiff < 5000 &&
+                com.flockyou.detection.handler.SatelliteDetectionHandler
+                    .detectionMatchesAnomalyType(detection, anomaly.type)
         }
         !matchesFpDetection
     }
@@ -445,8 +474,9 @@ fun MainViewModel.getFilteredRfAnomaliesWithFp(): List<RfSignalAnalyzer.RfAnomal
 
     return advancedFiltered.filter { anomaly ->
         val matchesFpDetection = fpRfDetections.any { detection ->
+            // Require the same anomaly type, not just "any RF detection within 5 seconds"
             val timeDiff = kotlin.math.abs(anomaly.timestamp - detection.timestamp)
-            timeDiff < 5000
+            timeDiff < 5000 && detection.deviceName?.contains(anomaly.type.displayName) == true
         }
         !matchesFpDetection
     }

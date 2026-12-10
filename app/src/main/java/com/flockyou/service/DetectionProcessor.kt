@@ -19,6 +19,7 @@ import com.flockyou.data.model.*
 import com.flockyou.detection.handler.BleDetectionContext
 import com.flockyou.detection.handler.BleDetectionResult
 import com.flockyou.worker.BackgroundAnalysisWorker
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -58,12 +59,37 @@ internal fun ScanningService.applyPrivacySettings(detection: Detection): Detecti
     }
 }
 
-internal suspend fun ScanningService.handleDetection(detection: Detection) {
-    // Check if database is available (might be unavailable during nuke)
-    if (!ScanningServiceState.isDatabaseAvailable.value) {
-        Log.w(TAG, "Database unavailable - skipping detection save")
-        return
+/**
+ * True when detections must be kept in memory only: the user enabled ephemeral mode, or the
+ * encrypted database is unavailable (wiped / closed / corrupted). In the second case we keep
+ * detecting and alerting from RAM instead of silently dropping every detection.
+ */
+internal val ScanningService.useEphemeralStorage: Boolean
+    get() = currentPrivacySettings.ephemeralModeEnabled || !ScanningServiceState.isDatabaseAvailable.value
+
+/** Look up an already-stored detection in whichever store is currently in use. */
+internal suspend fun ScanningService.findStoredDetection(macAddress: String?, ssid: String?): Detection? {
+    return if (useEphemeralStorage) {
+        macAddress?.let { ephemeralRepository.getDetectionByMacAddress(it) }
+            ?: ssid?.let { ephemeralRepository.getDetectionBySsid(it) }
+    } else {
+        macAddress?.let { repository.getDetectionByMacAddress(it) }
+            ?: ssid?.let { repository.getDetectionBySsid(it) }
     }
+}
+
+/** Total detection count from whichever store is currently in use. */
+internal suspend fun ScanningService.storedDetectionCount(): Int {
+    return if (useEphemeralStorage) {
+        ephemeralRepository.getTotalDetectionCount()
+    } else {
+        repository.getTotalDetectionCount()
+    }
+}
+
+internal suspend fun ScanningService.handleDetection(detection: Detection) {
+    // Decide the store once so a mid-call flip cannot send one detection down both paths
+    val storeInMemory = useEphemeralStorage
 
     try {
         // Apply privacy settings (strip location if disabled)
@@ -71,7 +97,7 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
 
         // Run quick false positive check before storage
         val detectionWithFp = try {
-            val quickFpResult = falsePositiveAnalyzer.quickRuleBasedCheck(privacyAwareDetection)
+            val quickFpResult = falsePositiveAnalyzer.quickCheckWithContext(privacyAwareDetection)
             privacyAwareDetection.copy(
                 fpScore = quickFpResult.confidence,
                 fpReason = quickFpResult.primaryReason,
@@ -85,20 +111,18 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         }
 
         // Choose storage based on ephemeral mode (Priority 1)
-        val isNew = if (currentPrivacySettings.ephemeralModeEnabled) {
-            // Ephemeral mode: store in RAM only
-            ephemeralRepository.upsertDetection(detectionWithFp)
+        val isNew = if (storeInMemory) {
+            // Ephemeral mode (or database unavailable): store in RAM only
+            ephemeralRepository.upsertDetection(detectionWithFp).also { broadcastEphemeralDetections() }
         } else {
             // Normal mode: persist to encrypted database
             repository.upsertDetection(detectionWithFp)
         }
 
         if (isNew) {
-            // New detection
-            ScanningServiceState.detectionCount.value++
-            ScanningServiceState.scanStats.value = ScanningServiceState.scanStats.value.copy(
-                detectionsCreated = ScanningServiceState.scanStats.value.detectionsCreated + 1
-            )
+            // New detection (atomic updates - detections arrive concurrently)
+            ScanningServiceState.detectionCount.update { it + 1 }
+            ScanningServiceState.scanStats.update { it.copy(detectionsCreated = it.detectionsCreated + 1) }
             ScanningServiceState.lastDetection.value = detectionWithFp
             broadcastLastDetection()
             broadcastStateToClients()
@@ -114,7 +138,7 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
 
             // Queue for enhanced LLM analysis if not in ephemeral mode
             // This runs in background and will enhance the quick rule-based analysis
-            if (!currentPrivacySettings.ephemeralModeEnabled) {
+            if (!storeInMemory) {
                 try {
                     BackgroundAnalysisWorker.triggerForDetections(
                         this@handleDetection,
@@ -132,7 +156,9 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
             // High FP confidence means it's likely a false positive - suppress the alert
             val fpScore = detectionWithFp.fpScore
             if (fpScore == null || fpScore < com.flockyou.ai.FalsePositiveAnalyzer.HIGH_CONFIDENCE_FP_THRESHOLD) {
-                alertUser(detectionWithFp)
+                // "This is my device" lowers alerting only (never for behavioural detections).
+                // Per-device-type alert overrides are applied inside alertUser().
+                alertUser(detectionWithFp, isOwnDevice = isOwnDeviceForAlerting(detectionWithFp))
             } else {
                 Log.i(TAG, "Alert suppressed due to high FP confidence: ${detectionWithFp.deviceType} - " +
                         "${detectionWithFp.macAddress ?: detectionWithFp.ssid} " +
@@ -147,15 +173,21 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
 
         // Emit refresh event to ensure UI updates even if Room Flow doesn't trigger
         broadcastDetectionRefresh()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
     } catch (e: android.database.sqlite.SQLiteException) {
         // Database error - likely corrupted or wiped
         Log.e(TAG, "SQLite error handling detection: ${e.message}", e)
         handleDatabaseError(e)
+        // Do not lose this detection: retry once against the in-memory store
+        if (!storeInMemory) handleDetection(detection)
     } catch (e: Exception) {
         // Check for wrapped database errors
         if (isDatabaseError(e)) {
             Log.e(TAG, "Database error handling detection: ${e.message}", e)
             handleDatabaseError(e)
+            // Do not lose this detection: retry once against the in-memory store
+            if (!storeInMemory) handleDetection(detection)
         } else {
             Log.e(TAG, "Error handling detection: ${e.message}", e)
             logError("Detection", 1001, "Failed to save detection: ${e.message}")
@@ -199,7 +231,33 @@ internal fun ScanningService.handleDatabaseError(e: Exception) {
  * This ensures detections are enriched as they come in rather than waiting for batch processing.
  */
 internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Detection) {
-    repository.insertDetection(detection)
+    // Subsystem detections (cellular, satellite, rogue WiFi, RF, ultrasonic, GNSS, Shannon) all
+    // come through here. They must honour the same privacy rules as handleDetection():
+    // strip location when the user disabled location storage, and never touch the database in
+    // ephemeral mode. Previously this wrote straight to the encrypted database.
+    val privacyAware = applyPrivacySettings(detection)
+
+    if (useEphemeralStorage) {
+        ephemeralRepository.insertDetection(privacyAware)
+        broadcastEphemeralDetections()
+        return
+    }
+
+    try {
+        repository.insertDetection(privacyAware)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (e is android.database.sqlite.SQLiteException || isDatabaseError(e)) {
+            // Database gone (nuke / corruption): keep the detection in memory instead
+            Log.e(TAG, "Database error inserting subsystem detection: ${e.message}", e)
+            handleDatabaseError(e)
+            ephemeralRepository.insertDetection(privacyAware)
+            broadcastEphemeralDetections()
+            return
+        }
+        throw e
+    }
 
     // Trigger immediate LLM analysis for this detection
     try {
@@ -217,41 +275,112 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
 
 // ==================== User Alerts ====================
 
-internal fun ScanningService.alertUser(detection: Detection) {
+/**
+ * Alert the user about a detection.
+ *
+ * @param isOwnDevice the user marked the device behind this detection as their own. Only
+ *   lowers alerting (silent notification, no popup); callers must not pass true for
+ *   behavioural detections (see [com.flockyou.data.repository.OwnDeviceMatcher]).
+ */
+internal fun ScanningService.alertUser(detection: Detection, isOwnDevice: Boolean = false) {
     val notifSettings = currentNotificationSettings
 
-    // Check if we should show emergency popup for CRITICAL threats
-    if (detection.threatLevel == ThreatLevel.CRITICAL &&
-        notifSettings.emergencyPopupEnabled &&
-        Settings.canDrawOverlays(this)
-    ) {
-        showEmergencyPopup(detection)
-        // Emergency popup handles its own sound and vibration, skip regular alert
-        sendDetectionBroadcast(detection)
+    // Automation broadcasts have their own settings and are independent of notifications
+    sendDetectionBroadcast(detection)
+
+    // All notification settings (master switch, per-level toggles, per-device-type overrides,
+    // own devices, Do Not Disturb, quiet hours, emergency popup rules) are evaluated in one
+    // pure function. The detection itself is always stored and shown in the app regardless.
+    val decision = com.flockyou.data.AlertPolicy.decide(
+        settings = notifSettings,
+        threatLevel = detection.threatLevel,
+        deviceTypeName = detection.deviceType.name,
+        protocolName = detection.protocol.name,
+        isOwnDevice = isOwnDevice,
+        inQuietHours = isInQuietHours(notifSettings),
+        dndActive = isDoNotDisturbActive(),
+        canShowPopup = Settings.canDrawOverlays(this)
+    )
+
+    if (!decision.notify) {
+        Log.d(TAG, "Alert suppressed (${decision.reason}) for ${detection.deviceType} ${detection.threatLevel}")
         return
     }
 
-    // Vibrate based on threat level
-    val pattern = when (detection.threatLevel) {
-        ThreatLevel.CRITICAL -> longArrayOf(0, 200, 100, 200, 100, 200)
-        ThreatLevel.HIGH -> longArrayOf(0, 150, 100, 150, 100, 150)
-        ThreatLevel.MEDIUM -> longArrayOf(0, 100, 100, 100)
-        else -> longArrayOf(0, 100, 100)
+    if (decision.popup) {
+        try {
+            showEmergencyPopup(detection)
+            // Emergency popup handles its own sound and vibration, skip regular alert
+            return
+        } catch (e: Exception) {
+            // e.g. background activity start blocked - fall through to a normal notification
+            Log.e(TAG, "Emergency popup failed, falling back to notification", e)
+        }
     }
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
-    } else {
-        @Suppress("DEPRECATION")
-        vibrator.vibrate(pattern, -1)
+    if (decision.vibrate) {
+        vibrateForAlert(com.flockyou.data.AlertPolicy.vibrationPattern(notifSettings, decision.alertLevel))
     }
 
     // Send notification
-    sendDetectionNotification(detection)
-
-    // Send broadcast for automation apps
-    sendDetectionBroadcast(detection)
+    sendDetectionNotification(detection, silent = decision.silent, alertLevel = decision.alertLevel)
 }
+
+/** Vibrate once with [pattern]; never throws. */
+internal fun ScanningService.vibrateForAlert(pattern: LongArray) {
+    try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator.vibrate(pattern, -1)
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "Vibration failed: ${e.message}")
+    }
+}
+
+/** True when the system is in any Do Not Disturb mode. */
+internal fun ScanningService.isDoNotDisturbActive(): Boolean {
+    return try {
+        val filter = getSystemService(NotificationManager::class.java).currentInterruptionFilter
+        filter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+            filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+    } catch (e: Exception) {
+        false
+    }
+}
+
+/**
+ * Whether the device behind [detection] was marked "This is mine" and the detection is one
+ * that may have its alert lowered. Any failure (database wiped, locked, unavailable) answers
+ * false so the alert is delivered normally.
+ */
+internal suspend fun ScanningService.isOwnDeviceForAlerting(detection: Detection): Boolean {
+    if (!com.flockyou.data.repository.OwnDeviceMatcher.canMark(detection)) return false
+    if (!ScanningServiceState.isDatabaseAvailable.value) return false
+    return try {
+        val own = com.flockyou.data.repository.FlockYouDatabase.getDatabase(this).ownDeviceDao().getAll()
+        own.isNotEmpty() && com.flockyou.data.repository.OwnDeviceMatcher.shouldLowerAlert(
+            detection,
+            com.flockyou.data.repository.OwnDeviceMatcher.keySet(own)
+        )
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Own-device lookup failed, alerting normally: ${e.message}")
+        false
+    }
+}
+
+/**
+ * Whether the current local time falls inside the user's quiet-hours window.
+ * Handles windows that wrap past midnight (e.g. 22 -> 7).
+ */
+internal fun isInQuietHours(
+    settings: com.flockyou.data.NotificationSettings,
+    hourOfDay: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+): Boolean = com.flockyou.data.AlertPolicy.isInQuietHours(settings, hourOfDay)
 
 /**
  * Shows a full-screen CMAS/WEA-style emergency alert popup for critical threats.
@@ -290,7 +419,12 @@ internal fun ScanningService.showEmergencyPopup(detection: Detection) {
     startActivity(intent)
 }
 
-internal fun ScanningService.sendDetectionNotification(detection: Detection) {
+internal fun ScanningService.sendDetectionNotification(
+    detection: Detection,
+    silent: Boolean = false,
+    alertLevel: ThreatLevel = detection.threatLevel
+) {
+    val notifSettings = currentNotificationSettings
     val pendingIntent = PendingIntent.getActivity(
         this,
         0,
@@ -298,12 +432,29 @@ internal fun ScanningService.sendDetectionNotification(detection: Detection) {
         PendingIntent.FLAG_IMMUTABLE
     )
 
-    val notification = NotificationCompat.Builder(this, ScanningService.CHANNEL_ID)
+    // Alerts go to the high-importance alert channels (created in FlockYouApplication for every
+    // process). They used to be posted on the IMPORTANCE_LOW foreground-service channel, where
+    // Android 8+ ignores the builder priority: no heads-up, no sound, collapsed in the shade.
+    // Quiet-hours alerts stay on the silent scanning channel.
+    val channelId = when {
+        silent -> ScanningService.CHANNEL_ID
+        alertLevel == ThreatLevel.CRITICAL ->
+            com.flockyou.util.NotificationChannelIds.CRITICAL_ALERTS
+        else -> com.flockyou.util.NotificationChannelIds.DETECTION_ALERTS
+    }
+
+    val notification = NotificationCompat.Builder(this, channelId)
         .setContentTitle("\u26A0\uFE0F Surveillance Device Detected!")
         .setContentText("${detection.deviceType.name.replace("_", " ")} - ${detection.threatLevel}")
         .setSmallIcon(R.drawable.ic_warning)
         .setContentIntent(pendingIntent)
-        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
+        .setCategory(NotificationCompat.CATEGORY_ALARM)
+        .setVisibility(
+            if (notifSettings.showOnLockScreen) NotificationCompat.VISIBILITY_PUBLIC
+            else NotificationCompat.VISIBILITY_SECRET
+        )
+        .setSilent(silent || !notifSettings.sound)
         .setAutoCancel(true)
         .build()
 
@@ -525,7 +676,10 @@ internal fun meetsMinThreatLevel(actual: ThreatLevel, minimum: String): Boolean 
  * @return BleDetectionResult if a detection was made, null otherwise
  */
 @SuppressLint("MissingPermission")
-internal fun ScanningService.processBleWithHandler(scanResult: android.bluetooth.le.ScanResult): BleDetectionResult? {
+internal fun ScanningService.processBleWithHandler(
+    scanResult: android.bluetooth.le.ScanResult,
+    advertisingRate: Float
+): BleDetectionResult? {
     val device = scanResult.device
     val macAddress = device.address ?: return null
     val deviceName = device.name
@@ -544,8 +698,9 @@ internal fun ScanningService.processBleWithHandler(scanResult: android.bluetooth
         }
     }
 
-    // Track packet rate for Signal trigger spike detection
-    val advertisingRate = ScanningServiceState.trackPacket(macAddress)
+    // advertisingRate is supplied by the caller (processBleScanResult), which makes the single
+    // ScanningServiceState.trackPacket() call for this advertisement. Tracking it again here
+    // counted every packet twice and doubled the rate used for Signal-trigger spike detection.
 
     // Build the detection context
     val context = BleDetectionContext(
@@ -671,21 +826,32 @@ internal fun ScanningService.warmUpLlmEngine() {
  */
 internal fun ScanningService.alertUserOfCorrelation(correlation: com.flockyou.ai.correlation.CorrelatedThreat) {
     // Create an alert notification for critical correlations
-    if (!currentNotificationSettings.enabled || !currentNotificationSettings.criticalAlertsEnabled) return
+    val notifSettings = currentNotificationSettings
+    if (!notifSettings.enabled || !notifSettings.criticalAlertsEnabled) return
+
+    // Correlations are CRITICAL: quiet hours do not silence them, but Do Not Disturb does
+    // unless the user allowed critical alerts to bypass it. Sound/vibrate switches apply.
+    val dndSilenced = isDoNotDisturbActive() && !notifSettings.bypassDnd
+    val audible = notifSettings.sound && !dndSilenced
+    val vibrateNow = notifSettings.vibrate && !dndSilenced
 
     try {
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
 
         // Create high-priority alert channel if needed
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // The original channel was created with a fixed vibration pattern, which Android
+            // does not let an app change afterwards. Replace it.
+            notificationManager.deleteNotificationChannel("flockyou_correlation_alert")
             val alertChannel = NotificationChannel(
-                "flockyou_correlation_alert",
+                "flockyou_correlation_alert_v2",
                 "Correlation Alerts",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Critical cross-domain surveillance correlation alerts"
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 500, 200, 500)
+                // Vibration is done directly (below) so the user's vibrate switch and pattern
+                // are honoured; a channel-level pattern cannot be changed after creation.
+                enableVibration(false)
             }
             notificationManager.createNotificationChannel(alertChannel)
         }
@@ -699,7 +865,7 @@ internal fun ScanningService.alertUserOfCorrelation(correlation: com.flockyou.ai
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(this, "flockyou_correlation_alert")
+        val notification = NotificationCompat.Builder(this, "flockyou_correlation_alert_v2")
             .setSmallIcon(R.drawable.ic_warning)
             .setContentTitle("CRITICAL: ${correlation.correlationType.displayName}")
             .setContentText(correlation.primaryThreatIndicator)
@@ -713,10 +879,17 @@ internal fun ScanningService.alertUserOfCorrelation(correlation: com.flockyou.ai
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
-            .setVibrate(longArrayOf(0, 500, 200, 500))
+            .setVisibility(
+                if (notifSettings.showOnLockScreen) NotificationCompat.VISIBILITY_PUBLIC
+                else NotificationCompat.VISIBILITY_SECRET
+            )
+            .setSilent(!audible)
             .build()
 
         notificationManager.notify(correlation.id.hashCode(), notification)
+        if (vibrateNow) {
+            vibrateForAlert(com.flockyou.data.AlertPolicy.vibrationPattern(notifSettings, ThreatLevel.CRITICAL))
+        }
         Log.i(TAG, "Sent correlation alert notification: ${correlation.correlationType.displayName}")
     } catch (e: Exception) {
         Log.e(TAG, "Failed to send correlation alert: ${e.message}", e)

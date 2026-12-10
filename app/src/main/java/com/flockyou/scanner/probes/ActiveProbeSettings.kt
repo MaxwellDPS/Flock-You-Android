@@ -3,14 +3,14 @@ package com.flockyou.scanner.probes
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
-import androidx.datastore.preferences.preferencesDataStore
+import com.flockyou.data.multiProcessPreferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.activeProbeDataStore: DataStore<Preferences> by preferencesDataStore(name = "active_probe_settings")
+private val Context.activeProbeDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "active_probe_settings")
 
 /**
  * Settings for Active Probe features.
@@ -74,6 +74,11 @@ data class ActiveProbeSettings(
             val elapsed = System.currentTimeMillis() - authorizationTimestamp
             return (authorizationExpirationMs - elapsed).coerceAtLeast(0)
         }
+
+    /** Returns true if a complete geographic restriction (bounding box) is configured */
+    val hasGeofence: Boolean
+        get() = authorizationLatMin != null && authorizationLatMax != null &&
+                authorizationLonMin != null && authorizationLonMax != null
 
     /** Check if a location is within the authorized geofence (if set) */
     fun isLocationAuthorized(latitude: Double, longitude: Double): Boolean {
@@ -195,11 +200,30 @@ class ActiveProbeSettingsRepository @Inject constructor(
             return ProbeAllowedResult.Denied("Authorization has expired. Please re-authorize to continue.")
         }
 
-        // Geofence check - if location is provided and geofence is set, verify location
-        if (currentLatitude != null && currentLongitude != null && probe.type != ProbeType.PASSIVE) {
+        // Geofence check - when a geofence is set, the current location must be known
+        // and inside it. An unknown location fails closed: a geographic restriction
+        // that is skipped whenever there is no fix restricts nothing.
+        if (settings.hasGeofence && probe.type != ProbeType.PASSIVE) {
+            if (currentLatitude == null || currentLongitude == null ||
+                currentLatitude.isNaN() || currentLongitude.isNaN()
+            ) {
+                return ProbeAllowedResult.Denied(
+                    "Current location is unknown; cannot verify the authorized geofence."
+                )
+            }
             if (!settings.isLocationAuthorized(currentLatitude, currentLongitude)) {
                 return ProbeAllowedResult.Denied("Current location is outside the authorized geofence.")
             }
+        }
+
+        // Per-probe consent - when a per-probe consent list has been recorded, only the
+        // listed probes may transmit. An empty list means the global consent above applies
+        // to every probe in an enabled category.
+        if (settings.consentedProbes.isNotEmpty() &&
+            probeId !in settings.consentedProbes &&
+            probe.type != ProbeType.PASSIVE
+        ) {
+            return ProbeAllowedResult.Denied("No consent recorded for this probe.")
         }
 
         // Category toggle check

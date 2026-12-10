@@ -42,6 +42,27 @@ class RfSignalAnalyzer(
     // this WiFi-proxy RF analysis, which operates independently of SDR hardware.
     var enableHiddenNetworkRfAnomaly: Boolean = false
 
+    /** Thresholds derived from the user's RF sliders; defaults equal the built-in constants. */
+    @Volatile
+    private var effectiveThresholds: com.flockyou.detection.config.ThresholdMapping.RfEffective =
+        com.flockyou.detection.config.ThresholdMapping.rf(com.flockyou.data.RfThresholds())
+
+    /**
+     * Sub-GHz frequencies (MHz) the user asked to monitor. This analyzer only infers RF
+     * conditions from WiFi/BLE scans; the list is kept here for whichever sub-GHz source
+     * (Flipper Zero) feeds it.
+     */
+    val monitoredSubGhzFrequenciesMhz: List<Int> get() = effectiveThresholds.subGhzFrequenciesMhz
+
+    /**
+     * Apply the user's RF sliders (jammer signal drop, hidden network count, sub-GHz
+     * frequencies). Default sliders leave behaviour unchanged; see
+     * [com.flockyou.detection.config.ThresholdMapping].
+     */
+    fun applyThresholds(thresholds: com.flockyou.data.RfThresholds) {
+        effectiveThresholds = com.flockyou.detection.config.ThresholdMapping.rf(thresholds)
+    }
+
     companion object {
         private const val TAG = "RfSignalAnalyzer"
 
@@ -56,6 +77,9 @@ class RfSignalAnalyzer(
 
         // Minimum observations to reduce transient false positives
         private const val MIN_BASELINE_SAMPLES = 10 // Samples needed for reliable baseline
+        private const val BASELINE_ADAPT_RATE = 0.1 // Weight of each normal reading in the rolling baseline
+        private const val REBASELINE_AFTER_LOW_READINGS = 20 // Sustained "low" becomes the new normal
+        private const val PENDING_DRONE_EXPIRY_MS = 10 * 60_000L // Drop unconfirmed drone candidates
         private const val MIN_CONSECUTIVE_ANOMALOUS_READINGS = 3 // Consecutive readings before alert
         private const val MIN_DRONE_SIGHTINGS = 2 // See drone multiple times before alerting
         private const val SIGNAL_INTERFERENCE_THRESHOLD_DBM = 20 // Significant signal change
@@ -92,12 +116,21 @@ class RfSignalAnalyzer(
             "60:60:1F", // DJI
             "34:D2:62", // DJI
             "48:1C:B9", // DJI
-            "60:C7:98", // DJI (Phantom/Mavic)
+            // "60:C7:98" was listed as DJI; the IEEE registry (assets/oui.csv) assigns it
+            // to Verifone, Inc. (payment terminals), so it was removed.
+            "8C:58:23", // DJI (IEEE: SZ DJI Technology)
+            "0C:9A:E6", // DJI
+            "E4:7A:2C", // DJI
+            "88:29:85", // DJI
+            "58:B8:58", // DJI
+            "04:A8:5A", // DJI
+            "4C:43:F6", // DJI
             "A0:14:3D", // Parrot
             "90:03:B7", // Parrot
             "00:12:1C", // Parrot
             "00:26:7E", // Parrot
-            "A0:14:3D", // Parrot
+            "90:3A:E6", // Parrot
+            "38:1D:14", // Skydio
         )
 
         // Surveillance area indicators (many cameras/IoT in one place)
@@ -140,8 +173,13 @@ class RfSignalAnalyzer(
 
     // Consecutive anomaly counters to reduce false positives
     private var consecutiveJammerReadings = 0
+    // Total low readings in a row (not reset by alerting), to re-baseline a new normal
+    private var sustainedLowReadings = 0
+    // True from the scan that raised a jammer alert until the environment recovers
+    private var jammerAlertActive = false
     private var consecutiveInterferenceReadings = 0
     private val pendingDroneSightings = mutableMapOf<String, Int>() // BSSID -> sighting count
+    private val pendingDroneLastSeen = mutableMapOf<String, Long>() // BSSID -> last sighting time
 
     // Drone tracking
     private val detectedDrones = mutableMapOf<String, DroneInfo>()
@@ -660,7 +698,8 @@ class RfSignalAnalyzer(
         val newBssids = currentHiddenBssids.count { it !in lastHiddenBssidSet }
 
         // Check for simultaneous appearance (many new hidden networks at once)
-        val simultaneousAppearance = newBssids >= 5 && lastHiddenBssidSet.isNotEmpty()
+        val simultaneousAppearance = newBssids >= effectiveThresholds.hiddenNetworkBurstCount &&
+            lastHiddenBssidSet.isNotEmpty()
 
         // Update tracking for next scan
         lastHiddenBssidSet = currentHiddenBssids
@@ -735,19 +774,49 @@ class RfSignalAnalyzer(
 
         // Check if current reading looks like jamming (significant drop to 1/3 or less)
         val networkDropThreshold = (baseline * JAMMER_NETWORK_DROP_RATIO).toInt()
+        // With no networks at all there is no signal left to compare (the average is a
+        // placeholder), so the network drop alone has to carry it. Otherwise a jammer that
+        // wipes out every network is undetectable whenever the baseline signal was weak.
+        val signalDropped = current == 0 ||
+            snapshot.averageSignalStrength < baselineSignal - effectiveThresholds.jammerSignalDropDb
         val looksLikeJamming = baseline >= NORMAL_NETWORK_FLOOR &&
             current <= networkDropThreshold &&
-            snapshot.averageSignalStrength < baselineSignal - JAMMER_SIGNAL_DROP_THRESHOLD
+            signalDropped
 
         if (looksLikeJamming) {
             consecutiveJammerReadings++
+            sustainedLowReadings++
             Log.d(TAG, "Potential jammer reading $consecutiveJammerReadings/$MIN_CONSECUTIVE_ANOMALOUS_READINGS")
+
+            // Low for a long time (rural road, underground car park): this is where the
+            // user is now, not an ongoing attack. Adopt it so the alert does not repeat forever.
+            if (sustainedLowReadings >= REBASELINE_AFTER_LOW_READINGS) {
+                val recent = signalHistory.takeLast(MIN_BASELINE_SAMPLES)
+                baselineNetworkCount = recent.map { it.wifiNetworkCount }.average().toInt()
+                baselineSignalStrength = recent.map { it.averageSignalStrength }.average().toInt()
+                Log.d(TAG, "Re-baselined after sustained low readings: $baselineNetworkCount networks, ${baselineSignalStrength}dBm avg")
+                consecutiveJammerReadings = 0
+                sustainedLowReadings = 0
+                jammerAlertActive = false
+                return
+            }
         } else {
             // Reset counter if environment looks normal
             if (consecutiveJammerReadings > 0) {
                 Log.d(TAG, "Jammer counter reset - environment normalized")
             }
             consecutiveJammerReadings = 0
+            sustainedLowReadings = 0
+            jammerAlertActive = false
+
+            // Rolling baseline from normal readings only, so it follows the user from town
+            // to suburb instead of staying frozen at the first ten scans.
+            baselineNetworkCount = Math.round(baseline + (current - baseline) * BASELINE_ADAPT_RATE).toInt()
+            if (current > 0) {
+                baselineSignalStrength = Math.round(
+                    baselineSignal + (snapshot.averageSignalStrength - baselineSignal) * BASELINE_ADAPT_RATE
+                ).toInt()
+            }
             return
         }
 
@@ -772,11 +841,19 @@ class RfSignalAnalyzer(
             )
             // Reset after alerting
             consecutiveJammerReadings = 0
+            jammerAlertActive = true
         }
     }
 
     private fun checkForDrones(results: List<ScanResult>) {
         val now = System.currentTimeMillis()
+
+        // Forget unconfirmed candidates that have not been seen again
+        pendingDroneLastSeen.entries.removeIf { (bssid, lastSeen) ->
+            val expired = now - lastSeen > PENDING_DRONE_EXPIRY_MS
+            if (expired) pendingDroneSightings.remove(bssid)
+            expired
+        }
 
         for (result in results) {
             val bssid = result.BSSID?.uppercase() ?: continue
@@ -819,6 +896,7 @@ class RfSignalAnalyzer(
                     // New potential drone - track sightings before alerting
                     val sightings = pendingDroneSightings.getOrDefault(bssid, 0) + 1
                     pendingDroneSightings[bssid] = sightings
+                    pendingDroneLastSeen[bssid] = now
 
                     // High confidence (OUI match) or seen multiple times -> confirm as drone
                     val shouldConfirm = isHighConfidence || sightings >= MIN_DRONE_SIGHTINGS
@@ -837,6 +915,7 @@ class RfSignalAnalyzer(
                         )
                         detectedDrones[bssid] = drone
                         pendingDroneSightings.remove(bssid)
+                        pendingDroneLastSeen.remove(bssid)
 
                         val confidence = if (isHighConfidence) AnomalyConfidence.HIGH else AnomalyConfidence.MEDIUM
 
@@ -900,7 +979,8 @@ class RfSignalAnalyzer(
             val hiddenRatio = snapshot.hiddenNetworkCount.toFloat() / snapshot.wifiNetworkCount
 
             // Stricter threshold: 40% hidden AND at least 15 hidden networks
-            if (hiddenRatio > HIDDEN_NETWORK_SUSPICIOUS_RATIO && snapshot.hiddenNetworkCount >= 15) {
+            if (hiddenRatio > HIDDEN_NETWORK_SUSPICIOUS_RATIO &&
+                snapshot.hiddenNetworkCount >= effectiveThresholds.hiddenNetworkMinCount) {
                 val analysis = snapshot.hiddenNetworkAnalysis
 
                 // Calculate confidence based on multiple indicators
@@ -1220,7 +1300,7 @@ class RfSignalAnalyzer(
         val jammerSuspected = baselineNetworkCount?.let { baseline ->
             val threshold = (baseline * JAMMER_NETWORK_DROP_RATIO).toInt()
             snapshot.wifiNetworkCount <= threshold && baseline >= NORMAL_NETWORK_FLOOR &&
-                consecutiveJammerReadings >= MIN_CONSECUTIVE_ANOMALOUS_READINGS - 1
+                (consecutiveJammerReadings >= MIN_CONSECUTIVE_ANOMALOUS_READINGS - 1 || jammerAlertActive)
         } ?: false
 
         _rfStatus.value = RfEnvironmentStatus(
@@ -1312,7 +1392,8 @@ class RfSignalAnalyzer(
 
     private fun frequencyToChannel(frequency: Int): Int {
         return when {
-            frequency in 2412..2484 -> (frequency - 2412) / 5 + 1
+            frequency == 2484 -> 14 // Channel 14 sits 12 MHz above channel 13, off the 5 MHz grid
+            frequency in 2412..2472 -> (frequency - 2412) / 5 + 1
             frequency in 5170..5825 -> (frequency - 5170) / 5 + 34
             frequency in 5955..7115 -> (frequency - 5955) / 5 + 1
             else -> 0
@@ -1340,6 +1421,7 @@ class RfSignalAnalyzer(
         detectedDrones.clear()
         eventHistory.clear()
         pendingDroneSightings.clear()
+        pendingDroneLastSeen.clear()
         hiddenBssidHistory.clear()
         lastHiddenBssidSet = emptySet()
         hiddenNetworkFirstAppearance.clear()
@@ -1392,7 +1474,7 @@ class RfSignalAnalyzer(
         sb.appendLine("=== DETECTION THRESHOLDS ===")
         sb.appendLine("Jammer Detection Window: ${JAMMER_DETECTION_WINDOW_MS}ms")
         sb.appendLine("Normal Network Floor: $NORMAL_NETWORK_FLOOR networks")
-        sb.appendLine("Jammer Signal Drop Threshold: ${JAMMER_SIGNAL_DROP_THRESHOLD}dBm")
+        sb.appendLine("Jammer Signal Drop Threshold: ${effectiveThresholds.jammerSignalDropDb}dBm (built-in ${JAMMER_SIGNAL_DROP_THRESHOLD}dBm)")
         sb.appendLine("Jammer Network Drop Ratio: $JAMMER_NETWORK_DROP_RATIO")
         sb.appendLine("Anomaly Cooldown: ${ANOMALY_COOLDOWN_MS}ms")
         sb.appendLine("Dense Network Threshold: $DENSE_NETWORK_THRESHOLD")

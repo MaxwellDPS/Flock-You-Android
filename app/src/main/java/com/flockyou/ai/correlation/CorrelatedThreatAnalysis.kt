@@ -205,7 +205,7 @@ data class CorrelationAnalysisResult(
      */
     val mostCriticalCorrelation: CorrelatedThreat?
         get() = correlatedThreats.maxByOrNull {
-            it.combinedThreatLevel.ordinal * it.correlationScore
+            (it.combinedThreatLevel.severity + 1) * it.correlationScore
         }
 
     /**

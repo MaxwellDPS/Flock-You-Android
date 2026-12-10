@@ -67,7 +67,14 @@ void external_radio_serial_callback(
 
         case RxStateCrc:
             if (byte == manager->rx_crc) {
-                // Valid packet received
+                // Valid packet received.
+                // An ACK while we are probing means a radio answered our ping:
+                // this is the only place detection/reconnect can learn that.
+                if (manager->state == ExternalRadioStateConnecting &&
+                   manager->rx_cmd == ExtRadioRespAck) {
+                    manager->state = ExternalRadioStateConnected;
+                }
+
                 // Handle in worker thread via flag/queue
                 if (manager->sync_waiting && manager->sync_response_buf) {
                     // Copy response for sync command
@@ -162,11 +169,11 @@ int32_t external_radio_worker(void* context) {
 
         if (external_radio_send_command_sync(
             manager, ExtRadioCmdGetInfo, NULL, 0,
-            info_buf, &info_len, EXT_RADIO_TIMEOUT_MS)) {
+            info_buf, sizeof(info_buf), &info_len, EXT_RADIO_TIMEOUT_MS)) {
 
             if (info_len >= sizeof(ExtRadioInfo)) {
                 memcpy(&manager->radio_info, info_buf, sizeof(ExtRadioInfo));
-                manager->detected_type = manager->radio_info.type;
+                manager->detected_type = (ExternalRadioType)manager->radio_info.type;
 
                 FURI_LOG_I(TAG, "External radio info: %s v%d.%d.%d (caps: 0x%08lX)",
                     manager->radio_info.name,
@@ -355,6 +362,7 @@ bool external_radio_send_command_sync(
     const uint8_t* payload,
     size_t payload_len,
     uint8_t* response,
+    size_t response_capacity,
     size_t* response_len,
     uint32_t timeout_ms) {
 
@@ -385,7 +393,12 @@ bool external_radio_send_command_sync(
 
     manager->sync_response_buf = response;
     manager->sync_response_len = response_len;
-    manager->sync_response_max = response ? EXT_RADIO_MAX_PAYLOAD : 0;
+    // Never copy more than the caller's buffer can hold. The RX callback clamps to
+    // this value, so a longer reply from the radio is truncated, not overflowed.
+    manager->sync_response_max = response ? response_capacity : 0;
+    if (manager->sync_response_max > EXT_RADIO_MAX_PAYLOAD) {
+        manager->sync_response_max = EXT_RADIO_MAX_PAYLOAD;
+    }
     manager->sync_waiting = true;
 
     // Initialize response_len to 0 in case of failure

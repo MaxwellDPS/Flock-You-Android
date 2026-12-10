@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * Shared state for ScanningService, accessible from any process.
@@ -29,6 +30,9 @@ object ScanningServiceState {
     // Broadcast actions for cross-process communication
     const val ACTION_NUKE_INITIATED = "com.flockyou.NUKE_INITIATED"
     const val ACTION_DATABASE_SHUTDOWN = "com.flockyou.DATABASE_SHUTDOWN"
+
+    // Service start action: stop for good (clear enabled flag + restart alarms, then stopSelf)
+    const val ACTION_STOP_COMPLETELY = "com.flockyou.STOP_SERVICE_COMPLETELY"
 
     // Flag to track if database is available (set to false during nuke)
     val isDatabaseAvailable = MutableStateFlow(true)
@@ -127,6 +131,10 @@ object ScanningServiceState {
     private const val MAX_SEEN_DEVICES = 100
     private const val PACKET_RATE_WINDOW_MS = 5000L
     private const val HIGH_ACTIVITY_THRESHOLD = 20f
+    private const val MAX_TRACKED_PACKET_DEVICES = 2000
+    private const val PACKET_PRUNE_INTERVAL_MS = 30_000L
+    private const val PACKET_PRUNE_MIN_INTERVAL_MS = 1_000L
+    private var lastPacketPruneMs = 0L // guarded by packetCountsLock
 
     private val seenDevicesLock = Any()
 
@@ -172,6 +180,22 @@ object ScanningServiceState {
         val cutoff = now - PACKET_RATE_WINDOW_MS
 
         val rate = synchronized(packetCountsLock) {
+            // Bound the map: with randomized BLE MACs it otherwise grows without limit.
+            // Entries whose newest packet is outside the rate window carry no information.
+            val sincePrune = now - lastPacketPruneMs
+            if (sincePrune > PACKET_PRUNE_INTERVAL_MS ||
+                (devicePacketCounts.size > MAX_TRACKED_PACKET_DEVICES && sincePrune > PACKET_PRUNE_MIN_INTERVAL_MS)) {
+                lastPacketPruneMs = now
+                val stale = devicePacketCounts.entries
+                    .filter { (it.value.lastOrNull() ?: 0L) < cutoff }
+                    .map { it.key }
+                stale.forEach { devicePacketCounts.remove(it) }
+                if (stale.isNotEmpty()) {
+                    val staleSet = stale.toSet()
+                    highActivityDevices.update { list -> list.filterNot { it in staleSet } }
+                }
+            }
+
             val packets = devicePacketCounts.getOrPut(macAddress) { mutableListOf() }
             packets.add(now)
 
@@ -190,10 +214,8 @@ object ScanningServiceState {
         }
 
         if (rate >= HIGH_ACTIVITY_THRESHOLD) {
-            val current = highActivityDevices.value.toMutableList()
-            if (!current.contains(macAddress)) {
-                current.add(macAddress)
-                highActivityDevices.value = current
+            highActivityDevices.update { current ->
+                if (macAddress in current) current else current + macAddress
             }
         }
 
@@ -221,16 +243,19 @@ object ScanningServiceState {
         enableCellular: Boolean = true,
         trackSeenDevices: Boolean = true
     ) {
-        currentSettings.value = ScanConfig(
-            wifiScanInterval = wifiIntervalSeconds * 1000L,
-            bleScanDuration = bleDurationSeconds * 1000L,
-            inactiveTimeout = inactiveTimeoutSeconds * 1000L,
-            seenDeviceTimeout = seenDeviceTimeoutMinutes * 60 * 1000L,
-            enableBle = enableBle,
-            enableWifi = enableWifi,
-            enableCellular = enableCellular,
-            trackSeenDevices = trackSeenDevices
-        )
+        // copy() keeps fields this function does not take (bleCooldown, aggressiveBleMode)
+        currentSettings.update {
+            it.copy(
+                wifiScanInterval = wifiIntervalSeconds * 1000L,
+                bleScanDuration = bleDurationSeconds * 1000L,
+                inactiveTimeout = inactiveTimeoutSeconds * 1000L,
+                seenDeviceTimeout = seenDeviceTimeoutMinutes * 60 * 1000L,
+                enableBle = enableBle,
+                enableWifi = enableWifi,
+                enableCellular = enableCellular,
+                trackSeenDevices = trackSeenDevices
+            )
+        }
     }
 
     /**
@@ -247,7 +272,27 @@ object ScanningServiceState {
         cellularStatus.value = SubsystemStatus.Idle
         satelliteStatus.value = SubsystemStatus.Idle
 
-        val intent = Intent(context, ScanningService::class.java)
-        context.stopService(intent)
+        // The service lives in the :scanning process. A bare stopService() left its
+        // "service enabled" flag set, so onDestroy() and the watchdog/heartbeat/JobScheduler
+        // alarms restarted it within seconds. Cancel the alarms (they are system-global, so this
+        // works from any process), then ask the service itself to shut down for good.
+        try {
+            ServiceRestartReceiver.cancelWatchdog(context)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to cancel restart alarms", e)
+        }
+        BootReceiver.setServiceEnabled(context, false)
+
+        val stopIntent = Intent(context, ScanningService::class.java).apply {
+            action = ACTION_STOP_COMPLETELY
+        }
+        try {
+            // Delivered to onStartCommand() in the service process -> stopServiceCompletely()
+            context.startService(stopIntent)
+        } catch (e: Exception) {
+            // Background start not allowed (caller not in foreground): best effort
+            Log.w(TAG, "Could not deliver stop intent, falling back to stopService: ${e.message}")
+            context.stopService(Intent(context, ScanningService::class.java))
+        }
     }
 }

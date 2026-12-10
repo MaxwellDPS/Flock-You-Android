@@ -10,6 +10,7 @@ import com.flockyou.data.ModelFormat
 import com.flockyou.data.model.Detection
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -17,6 +18,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -98,8 +100,38 @@ class MediaPipeLlmClient @Inject constructor(
     @Volatile private var consecutiveErrors = 0
     @Volatile private var needsSessionRecreation = false
 
-    // Track if GPU has previously failed on this device
-    private val prefs by lazy { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
+    // Set when cleanupSync() could not take the inference lock; the running inference
+    // closes the session itself when it finishes (see generateResponse).
+    @Volatile private var closeRequested = false
+
+    // The previous-crash check must run once per process, at first use. Running it on
+    // every initialize() made a re-init during a live inference look like a crash.
+    private val crashCheckDone = AtomicBoolean(false)
+
+    // Track if GPU has previously failed on this device.
+    // The app runs in two processes and both can load this class. The
+    // "inference in progress" marker only means "crashed" when read by the process that
+    // wrote it, so every process other than the main one gets its own prefs file.
+    private val prefs by lazy {
+        context.getSharedPreferences(PREFS_NAME + processSuffix(), Context.MODE_PRIVATE)
+    }
+
+    private fun processSuffix(): String {
+        val processName = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                android.app.Application.getProcessName()
+            } else {
+                val pid = android.os.Process.myPid()
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                am?.runningAppProcesses?.firstOrNull { it.pid == pid }?.processName
+            }
+        } catch (e: Exception) {
+            null
+        }
+        // Main process (or unknown): keep the original file so existing state carries over.
+        if (processName == null || processName == context.packageName) return ""
+        return "_" + processName.substringAfter(':', processName).replace(Regex("[^A-Za-z0-9_]"), "_")
+    }
 
     private fun hasGpuFailed(): Boolean = prefs.getBoolean(KEY_GPU_FAILED, false)
 
@@ -200,8 +232,10 @@ class MediaPipeLlmClient @Inject constructor(
         useGpuAcceleration = true,
         useNpuAcceleration = false
     )): Boolean = initMutex.withLock {
-        // Check for previous crash on startup
-        checkAndHandlePreviousCrash()
+        // Check for a crash in a previous run - once per process, not on every re-init
+        if (crashCheckDone.compareAndSet(false, true)) {
+            checkAndHandlePreviousCrash()
+        }
 
         // Don't initialize if disabled due to repeated crashes
         if (isDisabledDueToCrashes()) {
@@ -215,8 +249,9 @@ class MediaPipeLlmClient @Inject constructor(
             return@withLock true
         }
 
-        // Close existing model if any
-        cleanupInternal()
+        // Close existing model if any. Take the inference lock: closing the native
+        // session while generateResponse() is still inside it is a use-after-close crash.
+        inferenceMutex.withLock { cleanupInternal() }
         initializationError = null
 
         return@withLock try {
@@ -329,6 +364,8 @@ class MediaPipeLlmClient @Inject constructor(
             Log.e(TAG, initializationError!!)
             isInitialized = false
             false
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             initializationError = "Failed to initialize MediaPipe LLM: ${e.message}"
             Log.e(TAG, initializationError!!, e)
@@ -346,6 +383,20 @@ class MediaPipeLlmClient @Inject constructor(
      * If the detokenizer crashes (token ID -1), will recreate the session.
      */
     suspend fun generateResponse(prompt: String): String? = inferenceMutex.withLock {
+        try {
+            generateResponseLocked(prompt)
+        } finally {
+            // cleanupSync() asked for a close while we were inside the native call
+            if (closeRequested) {
+                closeRequested = false
+                cleanupInternal()
+                Log.d(TAG, "Deferred MediaPipe cleanup completed after inference")
+            }
+        }
+    }
+
+    /** Body of [generateResponse]; the caller holds [inferenceMutex]. */
+    private suspend fun generateResponseLocked(prompt: String): String? {
         // Recreate session if needed from previous error
         if (needsSessionRecreation) {
             Log.i(TAG, "Session recreation needed, attempting...")
@@ -356,19 +407,19 @@ class MediaPipeLlmClient @Inject constructor(
         val inference = llmInference
         if (inference == null || !isInitialized) {
             Log.w(TAG, "MediaPipe LLM not initialized")
-            return@withLock null
+            return null
         }
 
         // Check if disabled due to previous crashes
         if (isDisabledDueToCrashes()) {
             Log.w(TAG, "MediaPipe disabled due to crashes, skipping inference")
-            return@withLock null
+            return null
         }
 
         // Sanitize prompt to reduce tokenizer issues
         val sanitizedPrompt = sanitizePrompt(prompt)
 
-        return@withLock try {
+        return try {
             withTimeout(INFERENCE_TIMEOUT_MS) {
                 withContext(Dispatchers.IO) {
                     Log.d(TAG, "Generating response for prompt (${sanitizedPrompt.length} chars)")
@@ -395,12 +446,20 @@ class MediaPipeLlmClient @Inject constructor(
             }
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Inference timed out after ${INFERENCE_TIMEOUT_MS / 1000} seconds")
-            // Intentionally leave KEY_INFERENCE_IN_PROGRESS set on timeout.
-            // The native JNI call may still be running and could crash after we return.
-            // On next startup, checkAndHandlePreviousCrash() will increment crash count,
-            // which is correct: repeated timeouts indicate an unstable model/device combo.
+            // NOTE: the native generateResponse() call is blocking and cannot be
+            // interrupted, so this timeout only surfaces AFTER that call has returned
+            // (withContext waits for its block). The limit therefore discards a late
+            // answer; it does not cut a slow inference short. Because the call did
+            // return, the process did not crash: clear the in-progress marker, otherwise
+            // a slow-but-working device is counted as crashed on next start and
+            // MediaPipe ends up permanently disabled.
+            markInferenceCompleted()
             handleInferenceError("Timeout")
             null
+        } catch (e: CancellationException) {
+            // Caller cancelled; the native call (if it ran) has returned by now.
+            markInferenceCompleted()
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error generating response: ${e.message}", e)
             // Java/Kotlin exception (not native crash) - safe to clear the flag
@@ -434,21 +493,44 @@ class MediaPipeLlmClient @Inject constructor(
             .replace(Regex(" {3,}"), "  ")
             .trim()
 
-        // Smart truncation - preserve complete sentences when possible
-        if (cleaned.length > MAX_PROMPT_LENGTH) {
-            val truncated = cleaned.take(MAX_PROMPT_LENGTH - 20)
-            val lastPeriod = truncated.lastIndexOf('.')
-            val lastNewline = truncated.lastIndexOf('\n')
-            val cutPoint = maxOf(lastPeriod, lastNewline)
+        // Allow longer prompts when the session was created with a larger token budget
+        // (about half the budget for input, at a conservative 3 characters per token).
+        val configuredTokens = currentConfig?.maxTokens ?: MAX_TOKENS
+        val limit = maxOf(MAX_PROMPT_LENGTH, configuredTokens / 2 * 3)
 
-            cleaned = if (cutPoint > truncated.length / 2) {
-                truncated.substring(0, cutPoint + 1)
-            } else {
-                truncated + "..."
-            }
+        if (cleaned.length > limit) {
+            cleaned = truncatePreservingFooter(cleaned, limit)
         }
 
         return cleaned
+    }
+
+    /**
+     * Shorten an over-long prompt by cutting the MIDDLE (the data section), never the end.
+     *
+     * The end of every prompt holds the output-format instructions and the
+     * `<end_of_turn>` / `<start_of_turn>model` markers. Cutting those off left the model
+     * with an unterminated user turn and no format to follow, and whatever it produced
+     * then replaced the curated analysis.
+     */
+    private fun truncatePreservingFooter(prompt: String, limit: Int): String {
+        val marker = "\n[...truncated...]\n"
+
+        // Footer = the tail of the prompt, at most ~40% of the budget, starting on a line
+        // boundary so no instruction line is split.
+        val maxFooter = limit * 2 / 5
+        var footerStart = prompt.length - maxFooter
+        val lineBreak = prompt.indexOf('\n', footerStart)
+        if (lineBreak in footerStart until prompt.length - 1) footerStart = lineBreak + 1
+        val footer = prompt.substring(footerStart)
+
+        val headBudget = (limit - footer.length - marker.length).coerceAtLeast(0)
+        var head = prompt.take(minOf(headBudget, footerStart))
+        // Prefer to end the head on a line boundary if that keeps most of it
+        val lastNewline = head.lastIndexOf('\n')
+        if (lastNewline > head.length / 2) head = head.substring(0, lastNewline)
+
+        return head + marker + footer
     }
 
     /**
@@ -576,6 +658,8 @@ class MediaPipeLlmClient @Inject constructor(
                     modelUsed = model.id
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error analyzing detection", e)
             AiAnalysisResult(
@@ -656,6 +740,7 @@ class MediaPipeLlmClient @Inject constructor(
         isInitialized = false
         consecutiveErrors = 0
         needsSessionRecreation = false
+        closeRequested = false
     }
 
     /**
@@ -680,21 +765,20 @@ class MediaPipeLlmClient @Inject constructor(
         // Mark as not initialized immediately to reject new requests
         isInitialized = false
 
-        // Close resources directly without blocking for mutex
-        // The mutex protects inference, but cleanup just needs to release resources
-        try {
-            llmInference?.close()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error closing MediaPipe LLM: ${e.message}")
+        // Close now only if no inference is running. Closing the native session while
+        // generateResponse() is inside it crashes the process, so if the lock is taken
+        // hand the close to the running inference instead of blocking this thread.
+        if (inferenceMutex.tryLock()) {
+            try {
+                cleanupInternal()
+            } finally {
+                inferenceMutex.unlock()
+            }
+            Log.d(TAG, "MediaPipe LLM cleanup completed (sync)")
+        } else {
+            closeRequested = true
+            Log.d(TAG, "MediaPipe LLM busy - cleanup deferred until inference finishes")
         }
-        llmInference = null
-        currentModelPath = null
-        currentBackend = null
-        currentConfig = null
-        consecutiveErrors = 0
-        needsSessionRecreation = false
-
-        Log.d(TAG, "MediaPipe LLM cleanup completed (sync)")
     }
 }
 
