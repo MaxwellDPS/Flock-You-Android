@@ -39,6 +39,28 @@ class BleSpamAttributionTest {
     }
 
     @Test
+    fun `fixed address with no payload is never excluded as steady accessory`() {
+        // Fast Pair spammer whose model id was not captured: nothing proves consistency
+        val noPayload = (0 until 40).map { event("DD:DD:DD:DD:DD:DD", ageMs = it * 300L, payload = "") }
+        val firstSeen = mapOf("DD:DD:DD:DD:DD:DD" to now - 10 * 60_000L)
+
+        val candidates = BleSpamAttribution.spamCandidates(noPayload, firstSeen, now, windowMs)
+
+        assertEquals(40, candidates.size)
+    }
+
+    @Test
+    fun `fixed address cycling Fast Pair model ids is still a spam source`() {
+        // FE2C service data carries a 3-byte model id; the spammer cycles it
+        val cycling = (0 until 30).map {
+            event("EE:EE:EE:EE:EE:EE", ageMs = it * 300L, payload = "%06X".format(0x0A0000 + it * 7))
+        }
+        val firstSeen = mapOf("EE:EE:EE:EE:EE:EE" to now - 5 * 60_000L)
+
+        assertEquals(30, BleSpamAttribution.spamCandidates(cycling, firstSeen, now, windowMs).size)
+    }
+
+    @Test
     fun `address first seen inside the window still counts`() {
         val fresh = (0 until 40).map { event("BB:BB:BB:BB:BB:BB", ageMs = it * 100L) }
         val firstSeen = mapOf("BB:BB:BB:BB:BB:BB" to now - 5_000L)

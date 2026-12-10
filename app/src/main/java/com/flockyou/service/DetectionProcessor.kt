@@ -722,7 +722,8 @@ internal fun ScanningService.processBleWithHandler(
         advertisingRate = advertisingRate,
         timestamp = System.currentTimeMillis(),
         latitude = currentLocation?.latitude,
-        longitude = currentLocation?.longitude
+        longitude = currentLocation?.longitude,
+        fastPairServiceData = com.flockyou.detection.handler.BleDetectionHandler.fastPairServiceDataHex(scanResult.scanRecord)
     )
 
     // Delegate to the handler
