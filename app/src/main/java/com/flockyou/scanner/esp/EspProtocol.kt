@@ -139,7 +139,11 @@ data class EspCaptureConfig(
             if (!bleExtended) parts += "ble_ext=0"
             bleWindowPercent?.let { parts += "ble_window_pct=" + it.coerceIn(5, 100) }
         }
-        if (ieee154) parts += "ieee154=1"
+        if (ieee154) {
+            parts += "ieee154=1"
+            // The firmware hops 802.15.4 channels with the same dwell key
+            if (!wifi) parts += "dwell_ms=" + dwellMs.coerceIn(50, 5000)
+        }
         if (subGhzHz.isNotEmpty()) parts += "subghz=" + subGhzHz.take(16).joinToString(",")
         if (nrf24) parts += "nrf24=1"
         return parts.joinToString(" ").toByteArray(Charsets.US_ASCII)

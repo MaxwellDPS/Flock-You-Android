@@ -26,6 +26,23 @@ object EspBoardRoles {
     /** Share of the radio BLE gets when it has to share a board with WiFi. */
     const val SHARED_BLE_WINDOW_PERCENT = 30
 
+    /**
+     * Share BLE gets on a board that also listens to 802.15.4. Must be set: without WiFi the
+     * firmware's default is 100, which would leave 802.15.4 no airtime.
+     */
+    const val BLE_WITH_IEEE154_WINDOW_PERCENT = 70
+
+    /**
+     * Channels for a dual-band board that also has to serve BLE: hopping over every 2.4 and
+     * 5 GHz channel takes about ten seconds a round, so only the three non-overlapping
+     * 2.4 GHz channels and the 5 GHz channels without radar sharing are visited. A board
+     * that does WiFi alone hops over everything (empty list).
+     */
+    val SHARED_DUAL_BAND_CHANNELS_MHZ = listOf(2412, 2437, 2462, 5180, 5200, 5220, 5240, 5745, 5765, 5785, 5805, 5825)
+
+    const val SHARED_DWELL_MS = 250
+    const val WIFI_ONLY_DWELL_MS = 200
+
     fun <K> assign(boards: Map<K, EspBoardInfo>, wants: EspSnifferWants): Map<K, EspCaptureConfig> {
         if (boards.isEmpty()) return emptyMap()
         val keys = boards.keys.toList()
@@ -43,12 +60,19 @@ object EspBoardRoles {
         return keys.associateWith { k ->
             val wifi = k == wifiBoard
             val ble = k == bleBoard
+            val ieee = k == ieeeBoard
             EspCaptureConfig(
                 wifi = wifi,
+                frequenciesMhz = if (wifi && ble && info(k).fiveGhz) SHARED_DUAL_BAND_CHANNELS_MHZ else emptyList(),
+                dwellMs = if (wifi && !ble) WIFI_ONLY_DWELL_MS else SHARED_DWELL_MS,
                 ble = ble,
                 bleExtended = info(k).bleExtended,
-                bleWindowPercent = if (wifi && ble) SHARED_BLE_WINDOW_PERCENT else null,
-                ieee154 = k == ieeeBoard,
+                bleWindowPercent = when {
+                    wifi && ble -> SHARED_BLE_WINDOW_PERCENT
+                    ble && ieee -> BLE_WITH_IEEE154_WINDOW_PERCENT
+                    else -> null
+                },
+                ieee154 = ieee,
                 subGhzHz = if (k == subGhzBoard) SUBGHZ_FREQUENCIES_HZ else emptyList(),
                 nrf24 = k == nrfBoard
             )
