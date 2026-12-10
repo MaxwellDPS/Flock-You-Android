@@ -1298,28 +1298,28 @@ jobs:
 
           # Then custom notes if provided (passed via env, never interpolated into the script)
           if [ -n "$RELEASE_NOTES" ]; then
-            NOTES="$NOTES$RELEASE_NOTES"$'\n\n'
+            NOTES="${NOTES}$RELEASE_NOTES"$'\n\n'
           fi
 
           # Add standard release info
-          NOTES="$NOTES## Flock You v$VERSION"$'\n\n'
-          NOTES="$NOTES### Features"$'\n'
-          NOTES="$NOTES- WiFi and Bluetooth LE surveillance device detection"$'\n'
-          NOTES="$NOTES- Flock Safety, Penguin, Pigvision, and Raven device detection"$'\n'
-          NOTES="$NOTES- Map view with detection locations"$'\n'
-          NOTES="$NOTES- Real-time alerts with vibration"$'\n'
-          NOTES="$NOTES- Detection history and filtering"$'\n\n'
-          NOTES="$NOTES### Installation"$'\n'
-          NOTES="$NOTES1. Download the APK file below"$'\n'
-          NOTES="$NOTES2. Enable \"Install from unknown sources\" in Android settings"$'\n'
-          NOTES="$NOTES3. Open the APK to install"$'\n\n'
-          NOTES="$NOTES### Requirements"$'\n'
-          NOTES="$NOTES- Android 8.0 (API 26) or higher"$'\n'
-          NOTES="$NOTES- Location permissions for scanning"$'\n'
-          NOTES="$NOTES- Bluetooth permissions for BLE detection"$'\n\n'
-          NOTES="$NOTES---"$'\n'
-          NOTES="$NOTES*Based on [colonelpanichacks/flock-you](https://github.com/colonelpanichacks/flock-you)*"$'\n\n'
-          NOTES="$NOTES$SIGNING_TABLE"
+          NOTES="${NOTES}## Flock You v$VERSION"$'\n\n'
+          NOTES="${NOTES}### Features"$'\n'
+          NOTES="${NOTES}- WiFi and Bluetooth LE surveillance device detection"$'\n'
+          NOTES="${NOTES}- Flock Safety, Penguin, Pigvision, and Raven device detection"$'\n'
+          NOTES="${NOTES}- Map view with detection locations"$'\n'
+          NOTES="${NOTES}- Real-time alerts with vibration"$'\n'
+          NOTES="${NOTES}- Detection history and filtering"$'\n\n'
+          NOTES="${NOTES}### Installation"$'\n'
+          NOTES="${NOTES}1. Download the APK file below"$'\n'
+          NOTES="${NOTES}2. Enable \"Install from unknown sources\" in Android settings"$'\n'
+          NOTES="${NOTES}3. Open the APK to install"$'\n\n'
+          NOTES="${NOTES}### Requirements"$'\n'
+          NOTES="${NOTES}- Android 8.0 (API 26) or higher"$'\n'
+          NOTES="${NOTES}- Location permissions for scanning"$'\n'
+          NOTES="${NOTES}- Bluetooth permissions for BLE detection"$'\n\n'
+          NOTES="${NOTES}---"$'\n'
+          NOTES="${NOTES}*Based on [colonelpanichacks/flock-you](https://github.com/colonelpanichacks/flock-you)*"$'\n\n'
+          NOTES="${NOTES}$SIGNING_TABLE"
           printf '%s' "$ONE_OFF" > one_off_signing.txt
 
           # Save to file to handle multiline
