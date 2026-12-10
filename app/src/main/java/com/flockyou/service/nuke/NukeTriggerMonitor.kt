@@ -85,8 +85,10 @@ object NukeTriggerMonitor {
 
     /**
      * SIM state changes. SIM_STATE_CHANGED is sent by the telephony process (not the
-     * system uid), so a non-exported receiver does not get it; it is a protected
-     * broadcast, so only the platform can send it and exporting this receiver is safe.
+     * system uid), so a RECEIVER_NOT_EXPORTED registration does not get it; it is a
+     * protected broadcast, so only the platform can send it and an exported registration
+     * for that action alone is safe. Deliveries are relayed to the non-exported
+     * [SimStateRelayReceiver] in the main process.
      * Being sticky, the current state is delivered on registration as well; it is relayed
      * flagged as an initial delivery, which records a SIM that is present and can only
      * trigger for a SIM recorded as present before (removed while the app was dead).
@@ -96,14 +98,10 @@ object NukeTriggerMonitor {
             override fun onReceive(ctx: Context, intent: Intent) {
                 if (intent.action != SimStateReceiver.ACTION_SIM_STATE_CHANGED) return
                 try {
-                    val relay = Intent(context, SimStateReceiver::class.java)
-                        .setAction(SimStateReceiver.ACTION_CHECK_SIM)
-                    intent.extras?.let { relay.putExtras(it) }
-                    // The sticky delivery on registration reports the current state, not a
-                    // change: it may record a SIM, and may only trigger for a SIM recorded
-                    // as present before (SimRemovalPolicy)
-                    relay.putExtra(SimStateReceiver.EXTRA_INITIAL_DELIVERY, isInitialStickyBroadcast)
-                    context.sendBroadcast(relay)
+                    // Only the slot is taken from the broadcast; the handler reads the state
+                    // from TelephonyManager. The sticky delivery on registration reports the
+                    // current state, not a change (SimRemovalPolicy treats it accordingly).
+                    SimStateRelayReceiver.relay(context, SimRemovalHandler.slotIndex(intent), isInitialStickyBroadcast)
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to relay SIM state", e)
                 }

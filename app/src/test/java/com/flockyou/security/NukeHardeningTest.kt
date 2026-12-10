@@ -1,9 +1,7 @@
 package com.flockyou.security
 
-import android.telephony.TelephonyManager
 import androidx.work.ExistingWorkPolicy
 import com.flockyou.data.SensitiveFieldCipher
-import com.flockyou.service.nuke.SimStateReceiver
 import com.flockyou.service.nuke.UsbWatchdogReceiver
 import com.flockyou.worker.DataRetentionWorker
 import com.flockyou.worker.NukeWorker
@@ -30,40 +28,6 @@ class NukeHardeningTest {
         val immediate = NukeWorker.uniqueWorkName(NukeWorker.WORK_NAME_USB, 0)
         assertEquals(NukeWorker.WORK_NAME_USB, delayed)
         assertNotEquals(delayed, immediate)
-    }
-
-    // ---- Finding 156: SIM state confirmed with TelephonyManager ----
-
-    @Test
-    fun `telephony state overrides broadcast extras`() {
-        assertEquals(
-            TelephonyManager.SIM_STATE_READY,
-            SimStateReceiver.resolveSimState(TelephonyManager.SIM_STATE_READY, TelephonyManager.SIM_STATE_ABSENT)
-        )
-        assertEquals(
-            TelephonyManager.SIM_STATE_ABSENT,
-            SimStateReceiver.resolveSimState(TelephonyManager.SIM_STATE_ABSENT, TelephonyManager.SIM_STATE_READY)
-        )
-    }
-
-    @Test
-    fun `removal reported while telephony is settling is not missed`() {
-        assertEquals(
-            TelephonyManager.SIM_STATE_ABSENT,
-            SimStateReceiver.resolveSimState(TelephonyManager.SIM_STATE_UNKNOWN, TelephonyManager.SIM_STATE_ABSENT)
-        )
-        assertEquals(-1, SimStateReceiver.resolveSimState(TelephonyManager.SIM_STATE_UNKNOWN, TelephonyManager.SIM_STATE_READY))
-        assertEquals(
-            TelephonyManager.SIM_STATE_READY,
-            SimStateReceiver.resolveSimState(-1, TelephonyManager.SIM_STATE_READY)
-        )
-    }
-
-    @Test
-    fun `legacy ss extra is mapped`() {
-        assertEquals(TelephonyManager.SIM_STATE_ABSENT, SimStateReceiver.stateFromLegacyExtra("ABSENT"))
-        assertEquals(TelephonyManager.SIM_STATE_READY, SimStateReceiver.stateFromLegacyExtra("LOADED"))
-        assertEquals(-1, SimStateReceiver.stateFromLegacyExtra(null))
     }
 
     // ---- Finding 172: Android Auto (AOA) is not a data connection ----
