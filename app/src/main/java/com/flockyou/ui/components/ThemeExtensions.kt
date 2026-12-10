@@ -53,6 +53,7 @@ fun DeviceType.toIcon(): ImageVector = when (this) {
     DeviceType.STINGRAY_IMSI -> Icons.Default.CellTower
     DeviceType.ROGUE_AP -> Icons.Default.WifiOff
     DeviceType.HIDDEN_CAMERA -> Icons.Default.Visibility
+    DeviceType.SMART_GLASSES -> Icons.Default.CameraFront
     DeviceType.SURVEILLANCE_VAN -> Icons.Default.DirectionsCar
     DeviceType.TRACKING_DEVICE -> Icons.Default.LocationOn
     DeviceType.RF_JAMMER -> Icons.Default.SignalCellularOff

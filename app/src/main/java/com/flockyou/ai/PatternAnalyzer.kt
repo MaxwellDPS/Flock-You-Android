@@ -671,6 +671,12 @@ private fun getComprehensiveDeviceInfoLegacy(deviceType: DeviceType): DeviceInfo
             surveillanceType = "Hidden Video Recording",
             legalFramework = "Generally illegal in private spaces without consent"
         )
+        DeviceType.SMART_GLASSES -> DeviceInfo(
+            description = "Camera smart glasses (Ray-Ban/Oakley Meta, Snap Spectacles, Vuzix). The wearer can photograph, film or livestream people nearby with little visible indication.",
+            category = "Wearable Recording",
+            surveillanceType = "Covert Photo/Video Recording",
+            legalFramework = "Recording consent and privacy laws vary by jurisdiction and venue"
+        )
 
         // Retail & Commercial Tracking
         DeviceType.BLUETOOTH_BEACON -> DeviceInfo(

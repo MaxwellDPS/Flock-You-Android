@@ -348,7 +348,8 @@ class DetectionBatcher @Inject constructor() {
 
             // Video Surveillance
             DeviceType.CCTV_CAMERA, DeviceType.PTZ_CAMERA, DeviceType.THERMAL_CAMERA,
-            DeviceType.NIGHT_VISION, DeviceType.HIDDEN_CAMERA -> "VIDEO_SURVEILLANCE"
+            DeviceType.NIGHT_VISION, DeviceType.HIDDEN_CAMERA,
+            DeviceType.SMART_GLASSES -> "VIDEO_SURVEILLANCE"
 
             // Retail Tracking
             DeviceType.BLUETOOTH_BEACON, DeviceType.RETAIL_TRACKER, DeviceType.CROWD_ANALYTICS -> "RETAIL_TRACKING"

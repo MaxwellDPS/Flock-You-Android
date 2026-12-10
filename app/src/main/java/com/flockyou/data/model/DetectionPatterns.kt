@@ -260,7 +260,8 @@ object DetectionPatterns {
     // ==================== MAC Address Prefixes (OUI) ====================
     // LTE modems commonly used in surveillance equipment
     // Flock uses cellular connectivity - these are modem manufacturer OUIs
-    val macPrefixes = detectionPatternsMacPrefixes
+    // Curated entries first, then IEEE vendor OUIs (cameras, ALPR, glasses) - DetectionPatternsVendorOuis.kt
+    val macPrefixes = detectionPatternsMacPrefixes + detectionPatternsVendorMacPrefixes
     
     data class MacPrefix(
         val prefix: String,

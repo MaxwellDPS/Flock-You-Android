@@ -682,7 +682,7 @@ internal fun infrastructureAndConsumerProfiles(): Map<DeviceType, DeviceTypeProf
         // ==================== Mesh Networks ====================
         DeviceType.AMAZON_SIDEWALK to DeviceTypeProfile(
             deviceType = DeviceType.AMAZON_SIDEWALK,
-            description = "Amazon Sidewalk is a shared mesh network using Ring and Echo devices. Can track Sidewalk-enabled devices across the network and raises privacy concerns about shared bandwidth.",
+            description = "Amazon Sidewalk is a neighbourhood sensing mesh built from customers' Echo speakers and wired Ring cameras (BLE, 900 MHz FSK and LoRa, roughly half a mile). It relays and locates Sidewalk endpoints such as Tile trackers through other people's bridges, and is enabled by default (opt-out).",
             category = "Mesh Network",
             surveillanceType = "Network Tracking",
             typicalOperator = "Amazon (opt-out required)",

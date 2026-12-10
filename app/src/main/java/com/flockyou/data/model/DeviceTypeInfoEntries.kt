@@ -325,6 +325,7 @@ internal object DeviceTypeInfoEntries {
                     "LEGAL: Recording in private spaces without consent is illegal - report to authorities"
                 )
             )
+            DeviceType.SMART_GLASSES -> DeviceTypeInfoVendorEntries.smartGlasses
             DeviceType.SURVEILLANCE_VAN -> DetectionPatterns.DeviceTypeInfo(
                 name = "Surveillance Van / Mobile Surveillance",
                 shortDescription = "Mobile Surveillance Platform",
@@ -694,13 +695,7 @@ internal object DeviceTypeInfoEntries {
                 capabilities = listOf("HD/4K video", "AI-powered detection", "Google Home integration"),
                 privacyConcerns = listOf("Data processed by Google AI", "Cloud storage", "May be subpoenaed")
             )
-            DeviceType.AMAZON_SIDEWALK -> DetectionPatterns.DeviceTypeInfo(
-                name = "Amazon Sidewalk Device",
-                shortDescription = "Amazon Mesh Network",
-                fullDescription = "Amazon Sidewalk creates a shared mesh network using Echo and Ring devices.",
-                capabilities = listOf("Mesh network connectivity", "Extends smart home range"),
-                privacyConcerns = listOf("Shares your bandwidth", "Creates neighborhood tracking network")
-            )
+            DeviceType.AMAZON_SIDEWALK -> DeviceTypeInfoVendorEntries.amazonSidewalk
             DeviceType.WYZE_CAMERA -> DetectionPatterns.DeviceTypeInfo(
                 name = "Wyze Camera",
                 shortDescription = "Budget Smart Camera",
@@ -1200,20 +1195,8 @@ internal object DeviceTypeInfoEntries {
                 )
             )
             // Misc Surveillance
-            DeviceType.LICENSE_PLATE_READER -> DetectionPatterns.DeviceTypeInfo(
-                name = "License Plate Reader",
-                shortDescription = "ALPR Camera",
-                fullDescription = "Automated License Plate Reader camera system.",
-                capabilities = listOf("Plate capture", "Vehicle identification"),
-                privacyConcerns = listOf("Mass vehicle tracking", "Location history")
-            )
-            DeviceType.CCTV_CAMERA -> DetectionPatterns.DeviceTypeInfo(
-                name = "CCTV Camera",
-                shortDescription = "Closed-Circuit Camera",
-                fullDescription = "Standard surveillance camera system.",
-                capabilities = listOf("Video recording", "Motion detection"),
-                privacyConcerns = listOf("Continuous monitoring", "Recording retention")
-            )
+            DeviceType.LICENSE_PLATE_READER -> DeviceTypeInfoVendorEntries.licensePlateReader
+            DeviceType.CCTV_CAMERA -> DeviceTypeInfoVendorEntries.cctvCamera
             DeviceType.PTZ_CAMERA -> DetectionPatterns.DeviceTypeInfo(
                 name = "PTZ Camera",
                 shortDescription = "Pan-Tilt-Zoom Camera",

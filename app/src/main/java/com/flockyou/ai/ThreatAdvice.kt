@@ -74,6 +74,7 @@ internal object ThreatAdvice {
         DeviceType.AXON_POLICE_TECH,
         DeviceType.BODY_CAMERA,
         DeviceType.HIDDEN_CAMERA,
+        DeviceType.SMART_GLASSES,
         DeviceType.HIDDEN_TRANSMITTER,
         DeviceType.DRONE,
         DeviceType.RING_DOORBELL,

@@ -202,6 +202,7 @@ enum class DeviceType(val displayName: String, val emoji: String) {
     // WiFi threat device types
     ROGUE_AP("Rogue Access Point", "🏴"),
     HIDDEN_CAMERA("Hidden Camera", "📹"),
+    SMART_GLASSES("Camera Smart Glasses", "🕶️"),
     SURVEILLANCE_VAN("Surveillance Van", "🚙"),
     TRACKING_DEVICE("Tracking Device", "📍"),
     // RF device types

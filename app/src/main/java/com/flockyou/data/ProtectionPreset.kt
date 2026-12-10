@@ -62,6 +62,7 @@ enum class ProtectionPreset(
     fun getEnabledBlePatterns(): Set<BlePattern> = when (this) {
         ESSENTIAL -> setOf(
             BlePattern.FLOCK_SAFETY_ALPR,   // Critical: Flock Safety ALPR cameras
+            BlePattern.OTHER_ALPR,           // Critical: non-Flock ALPR cameras
             BlePattern.HARRIS_STINGRAY,      // Critical: StingRay detection
             BlePattern.AXON_DEVICES,         // Critical: Body cameras
             BlePattern.CELLEBRITE,           // Critical: Phone forensics

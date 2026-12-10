@@ -540,7 +540,8 @@ object DeviceTypeProfileRegistry {
                     ThreatModifier("Repeated detection", 15, "Persistent presence")
                 )
             )
-        ) + hackingToolProfiles() // Hacking tool profiles live in HackingToolProfiles.kt
+        // Hacking tool profiles live in HackingToolProfiles.kt, camera glasses in WearableRecordingProfiles.kt
+        ) + hackingToolProfiles() + wearableRecordingProfiles()
     }
 
     private fun createDefaultProfile(deviceType: DeviceType): DeviceTypeProfile {
