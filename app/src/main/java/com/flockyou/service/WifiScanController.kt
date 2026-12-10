@@ -6,14 +6,18 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.wifi.WifiManager
+import android.os.PowerManager
 import android.util.Log
 import com.flockyou.scanner.ScannerModeHelper
+import com.flockyou.scanner.system.IdleWifiScanStarter
+import com.flockyou.scanner.system.WifiScannerIdleBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -84,6 +88,24 @@ internal class WifiScanPacer {
         while (requestTimes.size > THROTTLE_MAX_REQUESTS * 2) requestTimes.removeFirst()
     }
 
+    /**
+     * The last request never reached the scan throttle (the system refused it because the
+     * device was idle): drop it from the bookkeeping so the next request may go out at once.
+     */
+    @Synchronized
+    fun forgetLastRequest() {
+        if (requestTimes.isNotEmpty() && requestTimes.last() == lastRequestTime) {
+            requestTimes.removeLast()
+        }
+        lastRequestTime = 0L
+    }
+
+    /** Let the next request go out without waiting for the interval (the throttle window still applies). */
+    @Synchronized
+    fun allowImmediateRequest() {
+        lastRequestTime = 0L
+    }
+
     @Synchronized
     fun recordFailure() {
         consecutiveFailures++
@@ -105,7 +127,9 @@ internal class WifiScanPacer {
 /**
  * Owns WiFi scan requests for [ScanningService]: the result receiver, its own request loop
  * (independent of the BLE burst cycle, so the configured WiFi interval is honoured whether or
- * not BLE scanning is enabled), throttle-aware pacing, and the privileged throttle bypass.
+ * not BLE scanning is enabled), throttle-aware pacing, the privileged throttle bypass, and
+ * device-idle (deep doze) handling, where the system refuses WifiManager.startScan() for every
+ * caller: see [WifiIdleScanPolicy] for the platform behaviour and what is done about it.
  *
  * Extracted from ScanningService.kt for file-size management.
  */
@@ -126,11 +150,35 @@ internal class WifiScanController(
         private const val IDLE_POLL_MS = 5_000L
         private const val MAX_SLEEP_MS = 15_000L
         private const val MIN_SLEEP_MS = 1_000L
+
+        /** Carried in [SubsystemStatus.Paused]; the UI wording is in WifiIdleStatusText. */
+        const val IDLE_PAUSE_REASON = "device idle"
     }
 
     private val pacer = WifiScanPacer()
     private var receiver: BroadcastReceiver? = null
     private var loopJob: Job? = null
+
+    private val powerManager: PowerManager? by lazy {
+        service.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    }
+
+    /** WifiScanner system API: the only scan path the idle check does not cover. */
+    private val idleScanStarter: IdleWifiScanStarter by lazy { WifiScannerIdleBridge(service) }
+
+    @Volatile
+    private var idlePolicy = WifiIdleScanPolicy(WifiIdleScanPath.NONE)
+
+    /** Wakes the loop early (idle state changed). */
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    /** True when the pending request was made through [idleScanStarter]. */
+    @Volatile
+    private var pendingIsPrivileged = false
+
+    /** Earliest time for the retry of a request that lost the idle-exit race; 0 = none. */
+    @Volatile
+    private var idleExitRetryAt = 0L
 
     /** True between a scan request and the first outcome reported for it. */
     private val requestPending = AtomicBoolean(false)
@@ -147,6 +195,10 @@ internal class WifiScanController(
         if (loopJob?.isActive == true) return
         pacer.reset()
         requestPending.set(false)
+        pendingIsPrivileged = false
+        idleExitRetryAt = 0L
+        idlePolicy = WifiIdleScanPolicy(selectIdleScanPath())
+        WifiIdleStallGuard.reset()
 
         // Privileged builds: lift the 4 scans / 2 min limit while scanning. The helper checks
         // API level, privilege mode and NETWORK_SETTINGS itself and never throws.
@@ -167,8 +219,9 @@ internal class WifiScanController(
                     service.logError("WiFi", -1, "Scan error: ${e.message}", recoverable = true)
                     IDLE_POLL_MS
                 }
-                // Short sleeps so interval / enable changes are picked up promptly
-                delay(sleep.coerceIn(MIN_SLEEP_MS, MAX_SLEEP_MS))
+                // Short sleeps so interval / enable changes are picked up promptly; an idle
+                // mode change ends the sleep at once
+                withTimeoutOrNull(sleep.coerceIn(MIN_SLEEP_MS, MAX_SLEEP_MS)) { wake.receive() }
             }
         }
     }
@@ -185,7 +238,38 @@ internal class WifiScanController(
             Log.w(TAG, "Failed to restore WiFi throttle setting: ${e.message}")
         }
         publishThrottleState(scannerModeHelper.isWifiThrottlingEnabled(), 0L)
+        idlePolicy.reset()
+        WifiIdleStallGuard.reset()
+        publishIdleState()
     }
+
+    /**
+     * Whether this install may scan through WifiScanner while idle. Decided once per start;
+     * the bridge is only resolved (reflection) on privileged installs.
+     */
+    private fun selectIdleScanPath(): WifiIdleScanPath = try {
+        val privileged = scannerModeHelper.isPrivileged
+        val path = WifiIdleScanPathSelector.select(
+            WifiIdleScanCapabilities(
+                privileged = privileged,
+                hasNetworkSettings = WifiScannerIdleBridge.hasNetworkSettings(service),
+                hasLocationHardware = WifiScannerIdleBridge.hasLocationHardware(service),
+                wifiScannerReachable = privileged && idleScanStarter.isAvailable
+            )
+        )
+        Log.i(TAG, "WiFi scan path in device idle: $path")
+        path
+    } catch (e: Exception) {
+        Log.w(TAG, "Idle scan path check failed: ${e.message}")
+        WifiIdleScanPath.NONE
+    }
+
+    private fun isDeviceIdle(): Boolean =
+        try {
+            powerManager?.isDeviceIdleMode == true
+        } catch (e: Exception) {
+            false
+        }
 
     /** One loop iteration; returns how long to sleep before the next one. */
     @SuppressLint("MissingPermission")
@@ -212,24 +296,77 @@ internal class WifiScanController(
 
         val state = scannerModeHelper.isWifiThrottlingEnabled()
         throttleEnabled = state
-        // Unknown state is paced as throttled: an extra wait costs less than a rejected scan
-        val throttled = state != false
+
+        val now = System.currentTimeMillis()
+        // Read every tick: the broadcast only shortens the wait, it is not relied on
+        when (idlePolicy.onIdleState(isDeviceIdle(), now)) {
+            WifiIdleScanPolicy.Transition.ENTERED_IDLE -> {
+                WifiIdleStallGuard.onIdleEntered()
+                Log.i(TAG, "Device idle: WiFi scan path ${idlePolicy.action()}")
+            }
+            WifiIdleScanPolicy.Transition.EXITED_IDLE -> {
+                WifiIdleStallGuard.onIdleExited(now)
+                // Idle ended or a maintenance window opened: scan now
+                Log.i(TAG, "Device idle ended: requesting a WiFi scan now")
+                pacer.allowImmediateRequest()
+            }
+            WifiIdleScanPolicy.Transition.NONE -> {}
+        }
+        val action = idlePolicy.action()
+        publishIdleState()
+
+        if (action == WifiIdleScanPolicy.Action.PAUSED) {
+            // WifiManager.startScan() cannot succeed in device idle (WifiIdleScanPolicy): make
+            // no request. Results of scans by the system or other apps still arrive through
+            // the receiver, and the idle-mode broadcast ends the pause.
+            requestPending.set(false)
+            pendingIsPrivileged = false
+            ScanningServiceState.wifiStatus.value = SubsystemStatus.Paused(IDLE_PAUSE_REASON)
+            return IDLE_POLL_MS
+        }
+        val privileged = action == WifiIdleScanPolicy.Action.SCAN_PRIVILEGED
+
+        // Unknown state is paced as throttled: an extra wait costs less than a rejected scan.
+        // The throttle is applied by ScanRequestProxy, which the WifiScanner path does not use.
+        val throttled = state != false && !privileged
 
         var interval = configuredIntervalMs()
         if (!throttled && scannerModeHelper.isThrottleBypassActive) {
             // Privileged build with the limit lifted: scan at the faster privileged rate
             interval = interval.coerceAtMost(scannerModeHelper.getRecommendedWifiScanInterval())
         }
+        if (privileged) interval = idlePolicy.idleIntervalMs(interval)
         publishThrottleState(state, pacer.effectiveIntervalMs(interval, throttled))
 
-        val now = System.currentTimeMillis()
+        if (idleExitRetryAt > now) return idleExitRetryAt - now
         val wait = pacer.waitMs(now, interval, throttled)
         if (wait > 0L) return wait
 
+        // A privileged request that produced neither results nor a failure counts as failed
+        if (pendingIsPrivileged) {
+            onPrivilegedScanFailed("no result")
+            // That may have dropped the privileged path: decide again
+            if (idlePolicy.action() != action) return MIN_SLEEP_MS
+        }
+
         pacer.recordRequest(now)
+        pendingIsPrivileged = privileged
         requestPending.set(true)
         ScanningServiceState.scanStats.update { it.copy(totalWifiScans = it.totalWifiScans + 1) }
         service.broadcastScanStats()
+
+        if (privileged) {
+            val started = idleScanStarter.startScan { reason, description ->
+                onPrivilegedScanFailed("reason $reason ${description.orEmpty()}".trim())
+            }
+            if (started) {
+                ScanningServiceState.wifiStatus.value = SubsystemStatus.Active
+                Log.d(TAG, "WiFi scan requested through WifiScanner (device idle, interval ${interval}ms)")
+            } else {
+                onPrivilegedScanFailed("request failed")
+            }
+            return pacer.effectiveIntervalMs(interval, throttled)
+        }
 
         try {
             @Suppress("DEPRECATION")
@@ -239,6 +376,10 @@ internal class WifiScanController(
                 Log.d(TAG, "WiFi scan requested (interval ${interval}ms, throttle=$state)")
             } else {
                 onScanFailed("request rejected")
+                // Refused because of device idle: re-evaluate soon instead of backing off
+                if (idlePolicy.deviceIdle) return MIN_SLEEP_MS
+                val retryAt = idleExitRetryAt
+                if (retryAt > now) return retryAt - now
             }
         } catch (e: SecurityException) {
             requestPending.set(false)
@@ -254,7 +395,39 @@ internal class WifiScanController(
      * first report for a pending request counts.
      */
     private fun onScanFailed(source: String) {
+        // A WifiScanner request is pending: a "not updated" broadcast (sent to every app when
+        // some other app's request is refused in idle) says nothing about it
+        if (pendingIsPrivileged) return
         if (!requestPending.getAndSet(false)) return
+
+        val now = System.currentTimeMillis()
+        val idleNow = isDeviceIdle()
+        when (idlePolicy.classifyFailure(idleNow, now)) {
+            WifiIdleScanPolicy.FailureKind.IDLE_REFUSAL -> {
+                // Refused by WifiServiceImpl.startScan() because the device is idle: not a
+                // scan error, no backoff. The next tick pauses or takes the privileged path.
+                if (idlePolicy.onIdleState(true, now) == WifiIdleScanPolicy.Transition.ENTERED_IDLE) {
+                    WifiIdleStallGuard.onIdleEntered()
+                }
+                pacer.forgetLastRequest()
+                countIdleSkippedScan()
+                ScanningServiceState.wifiStatus.value = SubsystemStatus.Paused(IDLE_PAUSE_REASON)
+                publishIdleState()
+                Log.d(TAG, "WiFi scan refused: device idle ($source)")
+                wake.trySend(Unit)
+                return
+            }
+            WifiIdleScanPolicy.FailureKind.IDLE_EXIT_RACE -> {
+                // WifiService had not yet handled the idle-exit broadcast: retry shortly
+                pacer.forgetLastRequest()
+                countIdleSkippedScan()
+                idleExitRetryAt = now + WifiIdleScanPolicy.IDLE_EXIT_RETRY_MS
+                Log.d(TAG, "WiFi scan refused just after idle ended ($source), retrying")
+                wake.trySend(Unit)
+                return
+            }
+            WifiIdleScanPolicy.FailureKind.REAL -> {}
+        }
         pacer.recordFailure()
 
         val state = throttleEnabled
@@ -276,7 +449,6 @@ internal class WifiScanController(
                 SubsystemStatus.Error(-3, "WiFi scan failed (not throttling), retry in ${nextInSec}s")
         }
 
-        val now = System.currentTimeMillis()
         if (now - lastFailureLogTime > ERROR_LOG_INTERVAL_MS) {
             lastFailureLogTime = now
             if (throttled) {
@@ -297,6 +469,51 @@ internal class WifiScanController(
         }
     }
 
+    /**
+     * A scan requested through WifiScanner failed (or never answered). Not counted as a scan
+     * error; after [WifiIdleScanPolicy.MAX_PRIVILEGED_FAILURES] in a row the path is dropped
+     * for this idle period and scanning pauses like on an unprivileged build.
+     */
+    private fun onPrivilegedScanFailed(source: String) {
+        if (!pendingIsPrivileged) return
+        if (!requestPending.getAndSet(false)) return
+        pendingIsPrivileged = false
+        countIdleSkippedScan()
+        val dropped = idlePolicy.onPrivilegedFailure()
+        Log.w(TAG, "WifiScanner scan failed in device idle ($source)" + if (dropped) "; path dropped until idle ends" else "")
+        if (dropped) {
+            ScanningServiceState.wifiStatus.value = SubsystemStatus.Paused(IDLE_PAUSE_REASON)
+            publishIdleState()
+            wake.trySend(Unit)
+        }
+    }
+
+    private fun countIdleSkippedScan() {
+        ScanningServiceState.scanStats.update { it.copy(wifiIdleSkippedScans = it.wifiIdleSkippedScans + 1) }
+        service.broadcastScanStats()
+    }
+
+    private fun publishIdleState() {
+        val since = idlePolicy.idleSinceMs
+        val privileged = idlePolicy.privilegedPathInUse
+        val last = idlePolicy.lastIdlePeriod
+        val current = ScanningServiceState.scanStats.value
+        if (current.wifiDeviceIdleSinceMs == since &&
+            current.wifiIdlePrivilegedScan == privileged &&
+            current.wifiLastIdleEndMs == last?.endedAtMs
+        ) return
+        ScanningServiceState.scanStats.update {
+            it.copy(
+                wifiDeviceIdleSinceMs = since,
+                wifiIdlePrivilegedScan = privileged,
+                wifiLastIdleEndMs = last?.endedAtMs,
+                wifiLastIdleDurationMs = last?.durationMs ?: 0L,
+                wifiLastIdlePaused = last?.paused ?: false
+            )
+        }
+        service.broadcastScanStats()
+    }
+
     private fun currentInterval(throttled: Boolean): Long {
         val configured = configuredIntervalMs()
         return if (!throttled && scannerModeHelper.isThrottleBypassActive) {
@@ -308,6 +525,9 @@ internal class WifiScanController(
 
     private fun onScanSucceeded() {
         requestPending.set(false)
+        pendingIsPrivileged = false
+        idleExitRetryAt = 0L
+        idlePolicy.onScanSuccess()
         pacer.recordSuccess()
         val now = System.currentTimeMillis()
 
@@ -345,6 +565,11 @@ internal class WifiScanController(
         if (loopJob?.isActive != true) return
         val newReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED) {
+                    // Entering idle, leaving it, or a maintenance window: re-evaluate now
+                    wake.trySend(Unit)
+                    return
+                }
                 if (intent?.action != WifiManager.SCAN_RESULTS_AVAILABLE_ACTION) return
                 try {
                     if (intent.getBooleanExtra(WifiManager.EXTRA_RESULTS_UPDATED, false)) {
@@ -357,8 +582,11 @@ internal class WifiScanController(
                 }
             }
         }
-        // System broadcast: no export flag needed
-        service.registerReceiver(newReceiver, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION))
+        // System (protected) broadcasts: no export flag needed
+        val filter = IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION).apply {
+            addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+        }
+        service.registerReceiver(newReceiver, filter)
         receiver = newReceiver
         service.detectorCallbackImpl.onDetectorStarted(DetectorHealthStatus.DETECTOR_WIFI)
     }
