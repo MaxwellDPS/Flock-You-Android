@@ -1,0 +1,2 @@
+# BLE 5: extended and long-range (coded PHY) advertising can be scanned.
+CONFIG_BT_NIMBLE_EXT_ADV=y

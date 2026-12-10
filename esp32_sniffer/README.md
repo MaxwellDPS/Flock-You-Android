@@ -1,0 +1,194 @@
+# ESP32 USB sniffer firmware (receive only)
+
+Firmware for an ESP32 board that plugs into the phone's USB port and gives the Flock-You app
+raw 802.11 frames, raw BLE advertisements and, depending on the chip and add-on modules,
+802.15.4 frames, sub-GHz signal levels and 2.4 GHz channel energy.
+
+The wire format is defined in [`docs/ESP32_SNIFFER_PROTOCOL.md`](../docs/ESP32_SNIFFER_PROTOCOL.md).
+This firmware implements that document; where the two disagree, the document wins.
+
+**Status: compiles for all five targets, never run on a board.** See
+[What has not been tested](#what-has-not-been-tested).
+
+## What it does and does not do
+
+It does:
+
+- listen to WiFi in promiscuous mode, hopping over the channels the app asks for, and forward
+  management frames, RTS/CTS and the 802.11 header of data frames;
+- scan BLE passively (listening only) and forward advertisements;
+- on ESP32-C5 and C6, listen to 802.15.4 (Zigbee/Thread) on channels 11 to 26;
+- with a CC1101 wired up, measure signal level on sub-GHz frequencies;
+- with an nRF24L01+ wired up, measure which 2.4 GHz channels have a carrier on them;
+- send all of that over the USB cable, and nothing anywhere else.
+
+It does not:
+
+- transmit. Not on WiFi, BLE, 802.15.4, sub-GHz or the nRF24. There is no command that
+  transmits. BLE scanning never sends scan requests; 802.15.4 never sends acknowledgements.
+- join or create a WiFi network. No station, no access point, no IP address.
+- forward the contents of data frames. Only their 802.11 header.
+- store anything. The only thing written to flash is the radio calibration data that
+  ESP-IDF keeps.
+
+### How "receive only" is enforced
+
+- `tools/check_rx_only.py` scans the firmware's own source for transmit, connect, advertise
+  and active-scan calls and fails if it finds one. It runs with the host tests and in CI.
+- After every firmware link, PlatformIO runs the same script on the linked image
+  (`tools/pio_rx_only.py`). It fails the build if any of the transmit entry points
+  (`esp_wifi_80211_tx`, `esp_wifi_connect`, `esp_wifi_scan_start`, `esp_ieee802154_transmit`,
+  `ble_gap_adv_start`, `ble_gap_connect`, ...) is present. The linker removes functions that
+  nothing refers to, so a symbol that is present means something can call it.
+- The BLE stack is built with the observer role only (`sdkconfig.defaults`), so the host has no
+  advertising or connection code at all.
+- The WiFi driver is started with no interface (`WIFI_MODE_NULL`).
+- 802.15.4 promiscuous mode switches automatic acknowledgements off inside the ESP-IDF driver.
+- The CC1101 transmit strobe and the nRF24 transmit commands are not defined in the code.
+
+One honest limit: Espressif's WiFi and Bluetooth libraries are closed binaries and contain
+their own transmit code internally. The checks above prove that this firmware never asks them
+to transmit; they cannot prove the libraries are incapable of it.
+
+## Supported boards
+
+| Chip | PlatformIO environment | WiFi | BLE | 802.15.4 | USB port to use |
+|------|------------------------|------|-----|----------|-----------------|
+| ESP32-C5 (recommended) | `esp32c5` | 2.4 + 5 GHz | BLE 5, extended + long range | yes | the one marked **USB** (built-in USB Serial/JTAG) |
+| ESP32-C6 | `esp32c6` | 2.4 GHz | BLE 5, extended + long range | yes | **USB** |
+| ESP32-S3 | `esp32s3` | 2.4 GHz | BLE 5, extended + long range | no | **USB** |
+| ESP32-C3 | `esp32c3` | 2.4 GHz | BLE 5, extended + long range | no | **USB** |
+| ESP32 (original) | `esp32` | 2.4 GHz | BLE 4.2, legacy advertising only | no | the only one (USB-to-UART bridge, 921600 baud) |
+
+Many dev boards have two USB sockets. One is wired to the chip's own USB controller (usually
+marked "USB"), the other to a USB-to-UART bridge chip (marked "UART" or "COM"). On every chip
+except the original ESP32 the firmware talks on the first one. The "UART" socket still works
+for flashing and shows ESP-IDF's own console output, which is harmless.
+
+Boards with a C3/C6/S3/C5 chip but only a UART bridge socket: set the data port to UART0 by
+adding to `sdkconfig.defaults.<chip>`
+
+```
+CONFIG_SNIFFER_TRANSPORT_UART=y
+CONFIG_ESP_CONSOLE_NONE=y
+CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y
+```
+
+and delete the generated `sdkconfig.<environment>` file before rebuilding.
+
+## Optional modules: wiring
+
+Both modules are 3.3 V only and share one SPI bus. They are detected at start-up; a module
+that is not there is simply not reported to the app. The interrupt pins (CC1101 GDO0/GDO2,
+nRF24 IRQ) are not used.
+
+| Signal | ESP32-C5 | ESP32-C6 | ESP32-S3 | ESP32-C3 | ESP32 |
+|--------|----------|----------|----------|----------|-------|
+| SCK (both modules) | 6 | 6 | 12 | 4 | 18 |
+| MISO (both) | 9 | 2 | 13 | 5 | 19 |
+| MOSI (both) | 8 | 7 | 11 | 6 | 23 |
+| CC1101 CSN | 10 | 18 | 10 | 7 | 5 |
+| nRF24 CSN | 4 | 19 | 9 | 10 | 15 |
+| nRF24 CE | 5 | 20 | 14 | 3 | 22 |
+
+Plus 3.3 V and ground to each module. The numbers are GPIO numbers. They are defaults chosen
+from Espressif's dev-board pinouts and have not been tried on hardware: check them against
+your board. To change them, edit `main/board_pins.h` or add e.g.
+`build_flags = -DPIN_CC1101_CS=21` to the environment in `platformio.ini`. The original ESP32
+uses the same pins as the older Flipper multi-board firmware in `flipper_app/esp32_firmware/`.
+
+## Build and flash
+
+You need [PlatformIO Core](https://platformio.org/install/cli) **6.2 or newer**
+(`pio --version`). The first build downloads ESP-IDF 5.5 and the compilers; that takes a while.
+
+```
+cd esp32_sniffer
+pio run -e esp32c5                 # build
+pio run -e esp32c5 -t upload       # build and flash over USB
+```
+
+Replace `esp32c5` with `esp32c6`, `esp32s3`, `esp32c3` or `esp32`. If the upload cannot find
+the board, hold the BOOT button while plugging it in.
+
+The project uses the pioarduino build of the Espressif PlatformIO platform
+(pinned in `platformio.ini`), because PlatformIO's own `espressif32` platform does not ship
+the ESP-IDF version the ESP32-C5 needs. **Do not build with PlatformIO Core older than 6.2:**
+it rejects this platform and *uninstalls* it from `~/.platformio/platforms`.
+
+Each build ends with the receive-only check; `receive-only check: ok` should be the last
+thing it prints before the size report.
+
+## Host tests
+
+The protocol code (`components/proto/`: framing, CRC, the START parser, record layouts,
+thinning, the queue) has no ESP-IDF dependency and is tested on the build machine:
+
+```
+make -C esp32_sniffer/test test
+```
+
+This also checks that `test/vectors.txt` is current and runs the receive-only source check.
+`test/vectors.txt` holds one encoded packet of every kind with its field values written
+next to it; the Android side tests against the same bytes. Regenerate it with
+`make -C esp32_sniffer/test vectors` after a protocol change.
+
+## Layout
+
+| Path | What |
+|------|------|
+| `components/proto/` | Protocol code in plain C: `sp_codec` (CRC, COBS, packets), `sp_start` (START parser), `sp_records` (payload builders), `sp_thin` (thinning tables), `sp_dot11` (which 802.11 frames to forward and how much), `sp_recq` (queue with priority), `sp_radio` (CC1101 arithmetic) |
+| `main/control.c` | Host commands, ACKs, 15-second host watchdog, STATS |
+| `main/txq.c` | Queue and the task that writes packets to the port; routes ESP-IDF logs into LOG packets |
+| `main/transport.c` | USB Serial/JTAG or UART0 |
+| `main/cap_wifi.c`, `cap_ble.c`, `cap_154.c` | The three built-in radios |
+| `main/spi_mods.c`, `cap_cc1101.c`, `cap_nrf24.c` | The optional modules |
+| `main/board_pins.h` | Pins |
+| `sdkconfig.defaults*` | Build configuration, common and per chip |
+| `tools/` | Receive-only check |
+| `test/` | Host tests and golden vectors |
+
+## Known limits
+
+- **One radio.** WiFi, BLE and 802.15.4 share a single 2.4 GHz radio. While it is on a BLE
+  scan window or an 802.15.4 channel it is not hearing WiFi, and the other way round. Two
+  boards avoid this.
+- **Channel hopping misses things.** With 13 channels and the default 250 ms dwell, each
+  channel is heard about 8 % of the time; on an ESP32-C5 hopping all 41 channels, about 2.4 %.
+- **USB is slower than a busy band.** When the queue fills, the newest ordinary records are
+  dropped and counted in STATS. Deauthentication and disassociation frames, ACKs and STATS are
+  kept ahead of everything else.
+- **20 MHz channels only.** Frames sent on the secondary part of a 40/80 MHz channel, and
+  802.11ac/ax data frames the chip cannot demodulate, are not seen. Management frames are
+  normally sent in a form every chip can hear.
+- **Frames with a bad checksum are not delivered** by ESP-IDF in this configuration, so the
+  "FCS was bad" flag is never set, and the FCS bytes themselves are not forwarded.
+- **Control frames:** only RTS and CTS are forwarded.
+- **Extended BLE advertisements** longer than about 229 bytes arrive from the controller in
+  pieces; each piece is forwarded as its own BLE_ADV record.
+- **Thinning memory is fixed:** 256 access points, 512 transmitter/receiver pairs and 512
+  distinct BLE advertisements are remembered. Beyond that the oldest is forgotten and is
+  simply forwarded again when next seen (more records, never fewer); its "held back" count
+  restarts.
+- **Sub-GHz and nRF24 are level meters, not decoders.** The CC1101 covers 300-348, 387-464
+  and 779-928 MHz and spends 50 ms on each frequency; the nRF24 reports only whether a
+  carrier stronger than about -64 dBm was present on each 1 MHz channel.
+- **UART boards cannot tell that the cable was unplugged**; capture stops when the host has
+  been silent for 15 seconds.
+
+## What has not been tested
+
+No board was available when this was written. The code compiles and the protocol code passes
+its host tests, but none of the following has been seen working:
+
+- anything on real hardware: boot, USB enumeration, HELLO/START/STOP over USB;
+- frame rates over USB and behaviour when the queue overflows;
+- 5 GHz capture and channel changes on the ESP32-C5;
+- whether RTS/CTS frames are really delivered with the control-frame filter used;
+- WiFi/BLE/802.15.4 time sharing: that `ble_window_pct` gives the split it is meant to, and
+  that scanning 1M and coded PHY together is accepted by each chip's controller;
+- noise floor values (units and plausibility differ between chips);
+- that the frame length reported by the driver includes the 4-byte FCS on every chip, as the
+  ESP-IDF headers say;
+- tuning to WiFi channels 12 to 14 with the country setting used;
+- CC1101 and nRF24 detection, the default pins, and the measurements themselves.

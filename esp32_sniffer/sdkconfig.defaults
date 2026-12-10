@@ -1,0 +1,33 @@
+# Common to all targets. Per-target additions are in sdkconfig.defaults.<target>.
+
+# 1 ms tick: channel dwell and SPI sampling are timed in milliseconds.
+CONFIG_FREERTOS_HZ=1000
+
+# The app is larger than the default 1 MB partition.
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+
+# Logs: warnings and errors only, no colour codes. app_main routes them into
+# LOG packets; nothing else may write to the data port.
+CONFIG_LOG_DEFAULT_LEVEL_WARN=y
+CONFIG_LOG_COLORS=n
+# Chips with USB Serial/JTAG: keep the console on the UART pins only, never
+# mirrored to the USB port that carries the packet stream.
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# WiFi: no access point code, nothing stored in flash.
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+
+# BLE: NimBLE host, observer role only. Without the central, peripheral and
+# broadcaster roles the host has no code to connect or advertise.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=n
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
+CONFIG_BT_NIMBLE_SECURITY_ENABLE=n
+CONFIG_BT_NIMBLE_NVS_PERSIST=n
+
+# WiFi and BLE share the radio through the software coexistence arbiter.
+CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y
