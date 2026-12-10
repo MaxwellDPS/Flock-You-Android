@@ -648,54 +648,48 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Require release keystore
+      - name: Determine signing mode
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          # This job only runs when a GitHub Release is requested. Published APKs must all be
-          # signed with the one long-lived release key so users can update in place; a fresh
-          # per-run key (ephemeral or CA-issued) would force an uninstall that wipes app data.
-          missing=""
-          [ -n "$KEYSTORE_BASE64" ]   || missing="$missing KEYSTORE_BASE64"
-          [ -n "$KEYSTORE_PASSWORD" ] || missing="$missing KEYSTORE_PASSWORD"
-          [ -n "$KEY_ALIAS" ]         || missing="$missing KEY_ALIAS"
-          [ -n "$KEY_PASSWORD" ]      || missing="$missing KEY_PASSWORD"
-          if [ -n "$missing" ]; then
-            echo "::error::A release was requested but signing secrets are missing:$missing. Refusing to sign a release with a per-run key."
-            exit 1
-          fi
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release-keystore.jks"
-          echo "Keystore decoded"
+          # keystore: all four secrets set (long-lived key, releases upgradable in place)
+          # ephemeral: none set (one-off key for this run; see the warning it prints)
+          # any other combination fails
+          scripts/ci-release-signing.sh mode
 
-      - name: Build Release APK (Signed)
+      - name: Build Release APK
         env:
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          # Read by the signingConfig in app/build.gradle.kts (sideload/system only; the oem
+          # flavor is never Gradle-signed). Passwords via env, never -P arguments.
           FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          # The oem flavor is never signed by Gradle (OEM images re-sign it with the platform
-          # key), so sign the unsigned output here. Passwords are passed to apksigner through
-          # the environment, not on the command line.
+          if [ "$SIGNING_MODE" = "keystore" ]; then
+            export FLOCKYOU_RELEASE_STORE_FILE="$RUNNER_TEMP/release-keystore.jks"
+          fi
           ./gradlew assembleoemRelease --stacktrace --build-cache
-          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          OUT=app/build/outputs/apk/oem/release
-          "$APKSIGNER" sign \
-            --ks "$RUNNER_TEMP/release-keystore.jks" \
-            --ks-pass env:FLOCKYOU_RELEASE_STORE_PASSWORD \
-            --ks-key-alias "$FLOCKYOU_RELEASE_KEY_ALIAS" \
-            --key-pass env:FLOCKYOU_RELEASE_KEY_PASSWORD \
-            --out "$OUT/app-oem-release.apk" \
-            "$OUT/app-oem-release-unsigned.apk"
-          rm -f "$OUT/app-oem-release-unsigned.apk"
-          "$APKSIGNER" verify --print-certs "$OUT/app-oem-release.apk"
+
+      - name: Sign and verify Release APK
+        id: sign
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: scripts/ci-release-signing.sh sign "$SIGNING_MODE" oem
 
       - name: Rename APK with version
         env:
           BUILT_VERSION: ${{ needs.build-oem.outputs.version_name }}
           RELEASE_VERSION: ${{ inputs.release_version }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          CERT_SHA256: ${{ steps.sign.outputs.cert_sha256 }}
         run: |
           VERSION="$BUILT_VERSION"
           if [ -z "$VERSION" ]; then
@@ -710,12 +704,17 @@ jobs:
           cp "app/build/outputs/apk/oem/release/"*.apk \
             "app/build/outputs/apk/release-renamed/FlockYou-oem-v${VERSION}.apk"
           echo "Renamed oem APK to FlockYou-oem-v${VERSION}.apk"
+          # Signing info for the release job (release body / summary); not published as an asset
+          printf 'apk=FlockYou-oem-v%s.apk\nmode=%s\ncert_sha256=%s\n' "$VERSION" "$SIGNING_MODE" "$CERT_SHA256" \
+            > app/build/outputs/apk/release-renamed/signing-oem.txt
 
       - name: Upload Release APK (oem)
         uses: actions/upload-artifact@v4
         with:
           name: app-oem-release
-          path: app/build/outputs/apk/release-renamed/*.apk
+          path: |
+            app/build/outputs/apk/release-renamed/*.apk
+            app/build/outputs/apk/release-renamed/signing-oem.txt
           retention-days: 90
 
       - name: Attest Release APK (oem)
@@ -728,6 +727,8 @@ jobs:
         env:
           BUILT_VERSION: ${{ needs.build-oem.outputs.version_name }}
           RELEASE_VERSION: ${{ inputs.release_version }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          CERT_SHA256: ${{ steps.sign.outputs.cert_sha256 }}
         run: |
           VERSION="$BUILT_VERSION"
           if [ -z "$VERSION" ]; then
@@ -753,8 +754,17 @@ jobs:
           echo "### Signing" >> $GITHUB_STEP_SUMMARY
           echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
-          echo "| **Type** | Production (long-lived release keystore) |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Keystore** | Repository secret (\`KEYSTORE_BASE64\`) |" >> $GITHUB_STEP_SUMMARY
+          if [ "$SIGNING_MODE" = "keystore" ]; then
+            echo "| **Type** | Production (long-lived release keystore) |" >> $GITHUB_STEP_SUMMARY
+            echo "| **Keystore** | Repository secret (\`KEYSTORE_BASE64\`) |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **Type** | ONE-OFF key generated for this run (not upgradable) |" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "| **Certificate SHA-256** | \`$CERT_SHA256\` |" >> $GITHUB_STEP_SUMMARY
+          if [ "$SIGNING_MODE" != "keystore" ]; then
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "> **Warning:** signed with a one-off key. It cannot be installed over a previous release, and later releases cannot be installed over it, without uninstalling (which erases the app's data). Add the repository secrets \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\` and \`KEY_PASSWORD\` to make releases upgradable." >> $GITHUB_STEP_SUMMARY
+          fi
           echo "" >> $GITHUB_STEP_SUMMARY
 
           echo "### Attestation" >> $GITHUB_STEP_SUMMARY
@@ -849,49 +859,48 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Require release keystore
+      - name: Determine signing mode
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          # This job only runs when a GitHub Release is requested. Published APKs must all be
-          # signed with the one long-lived release key so users can update in place; a fresh
-          # per-run key (ephemeral or CA-issued) would force an uninstall that wipes app data.
-          missing=""
-          [ -n "$KEYSTORE_BASE64" ]   || missing="$missing KEYSTORE_BASE64"
-          [ -n "$KEYSTORE_PASSWORD" ] || missing="$missing KEYSTORE_PASSWORD"
-          [ -n "$KEY_ALIAS" ]         || missing="$missing KEY_ALIAS"
-          [ -n "$KEY_PASSWORD" ]      || missing="$missing KEY_PASSWORD"
-          if [ -n "$missing" ]; then
-            echo "::error::A release was requested but signing secrets are missing:$missing. Refusing to sign a release with a per-run key."
-            exit 1
-          fi
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release-keystore.jks"
-          echo "Keystore decoded"
+          # keystore: all four secrets set (long-lived key, releases upgradable in place)
+          # ephemeral: none set (one-off key for this run; see the warning it prints)
+          # any other combination fails
+          scripts/ci-release-signing.sh mode
 
-      - name: Build Release APK (Signed)
+      - name: Build Release APK
         env:
-          # Read by the signingConfig in app/build.gradle.kts (not passed as -P arguments).
-          FLOCKYOU_RELEASE_STORE_FILE: ${{ runner.temp }}/release-keystore.jks
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          # Read by the signingConfig in app/build.gradle.kts (sideload/system only; the oem
+          # flavor is never Gradle-signed). Passwords via env, never -P arguments.
           FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew assemblesideloadRelease --stacktrace --build-cache
-          OUT=app/build/outputs/apk/sideload/release
-          if [ ! -f "$OUT/app-sideload-release.apk" ] || ls "$OUT"/*-unsigned.apk >/dev/null 2>&1; then
-            echo "::error::Signed APK not produced; refusing to publish an unsigned APK."
-            exit 1
+          if [ "$SIGNING_MODE" = "keystore" ]; then
+            export FLOCKYOU_RELEASE_STORE_FILE="$RUNNER_TEMP/release-keystore.jks"
           fi
-          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          "$APKSIGNER" verify --print-certs "$OUT/app-sideload-release.apk"
+          ./gradlew assemblesideloadRelease --stacktrace --build-cache
+
+      - name: Sign and verify Release APK
+        id: sign
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: scripts/ci-release-signing.sh sign "$SIGNING_MODE" sideload
 
       - name: Rename APK with version
         env:
           BUILT_VERSION: ${{ needs.build-sideload.outputs.version_name }}
           RELEASE_VERSION: ${{ inputs.release_version }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          CERT_SHA256: ${{ steps.sign.outputs.cert_sha256 }}
         run: |
           VERSION="$BUILT_VERSION"
           if [ -z "$VERSION" ]; then
@@ -906,12 +915,17 @@ jobs:
           cp "app/build/outputs/apk/sideload/release/"*.apk \
             "app/build/outputs/apk/release-renamed/FlockYou-sideload-v${VERSION}.apk"
           echo "Renamed sideload APK to FlockYou-sideload-v${VERSION}.apk"
+          # Signing info for the release job (release body / summary); not published as an asset
+          printf 'apk=FlockYou-sideload-v%s.apk\nmode=%s\ncert_sha256=%s\n' "$VERSION" "$SIGNING_MODE" "$CERT_SHA256" \
+            > app/build/outputs/apk/release-renamed/signing-sideload.txt
 
       - name: Upload Release APK (sideload)
         uses: actions/upload-artifact@v4
         with:
           name: app-sideload-release
-          path: app/build/outputs/apk/release-renamed/*.apk
+          path: |
+            app/build/outputs/apk/release-renamed/*.apk
+            app/build/outputs/apk/release-renamed/signing-sideload.txt
           retention-days: 90
 
       - name: Attest Release APK (sideload)
@@ -924,6 +938,8 @@ jobs:
         env:
           BUILT_VERSION: ${{ needs.build-sideload.outputs.version_name }}
           RELEASE_VERSION: ${{ inputs.release_version }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          CERT_SHA256: ${{ steps.sign.outputs.cert_sha256 }}
         run: |
           VERSION="$BUILT_VERSION"
           if [ -z "$VERSION" ]; then
@@ -949,8 +965,17 @@ jobs:
           echo "### Signing" >> $GITHUB_STEP_SUMMARY
           echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
-          echo "| **Type** | Production (long-lived release keystore) |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Keystore** | Repository secret (\`KEYSTORE_BASE64\`) |" >> $GITHUB_STEP_SUMMARY
+          if [ "$SIGNING_MODE" = "keystore" ]; then
+            echo "| **Type** | Production (long-lived release keystore) |" >> $GITHUB_STEP_SUMMARY
+            echo "| **Keystore** | Repository secret (\`KEYSTORE_BASE64\`) |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **Type** | ONE-OFF key generated for this run (not upgradable) |" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "| **Certificate SHA-256** | \`$CERT_SHA256\` |" >> $GITHUB_STEP_SUMMARY
+          if [ "$SIGNING_MODE" != "keystore" ]; then
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "> **Warning:** signed with a one-off key. It cannot be installed over a previous release, and later releases cannot be installed over it, without uninstalling (which erases the app's data). Add the repository secrets \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\` and \`KEY_PASSWORD\` to make releases upgradable." >> $GITHUB_STEP_SUMMARY
+          fi
           echo "" >> $GITHUB_STEP_SUMMARY
 
           echo "### Attestation" >> $GITHUB_STEP_SUMMARY
@@ -1045,49 +1070,48 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Require release keystore
+      - name: Determine signing mode
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          # This job only runs when a GitHub Release is requested. Published APKs must all be
-          # signed with the one long-lived release key so users can update in place; a fresh
-          # per-run key (ephemeral or CA-issued) would force an uninstall that wipes app data.
-          missing=""
-          [ -n "$KEYSTORE_BASE64" ]   || missing="$missing KEYSTORE_BASE64"
-          [ -n "$KEYSTORE_PASSWORD" ] || missing="$missing KEYSTORE_PASSWORD"
-          [ -n "$KEY_ALIAS" ]         || missing="$missing KEY_ALIAS"
-          [ -n "$KEY_PASSWORD" ]      || missing="$missing KEY_PASSWORD"
-          if [ -n "$missing" ]; then
-            echo "::error::A release was requested but signing secrets are missing:$missing. Refusing to sign a release with a per-run key."
-            exit 1
-          fi
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release-keystore.jks"
-          echo "Keystore decoded"
+          # keystore: all four secrets set (long-lived key, releases upgradable in place)
+          # ephemeral: none set (one-off key for this run; see the warning it prints)
+          # any other combination fails
+          scripts/ci-release-signing.sh mode
 
-      - name: Build Release APK (Signed)
+      - name: Build Release APK
         env:
-          # Read by the signingConfig in app/build.gradle.kts (not passed as -P arguments).
-          FLOCKYOU_RELEASE_STORE_FILE: ${{ runner.temp }}/release-keystore.jks
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          # Read by the signingConfig in app/build.gradle.kts (sideload/system only; the oem
+          # flavor is never Gradle-signed). Passwords via env, never -P arguments.
           FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew assemblesystemRelease --stacktrace --build-cache
-          OUT=app/build/outputs/apk/system/release
-          if [ ! -f "$OUT/app-system-release.apk" ] || ls "$OUT"/*-unsigned.apk >/dev/null 2>&1; then
-            echo "::error::Signed APK not produced; refusing to publish an unsigned APK."
-            exit 1
+          if [ "$SIGNING_MODE" = "keystore" ]; then
+            export FLOCKYOU_RELEASE_STORE_FILE="$RUNNER_TEMP/release-keystore.jks"
           fi
-          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          "$APKSIGNER" verify --print-certs "$OUT/app-system-release.apk"
+          ./gradlew assemblesystemRelease --stacktrace --build-cache
+
+      - name: Sign and verify Release APK
+        id: sign
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          FLOCKYOU_RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          FLOCKYOU_RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: scripts/ci-release-signing.sh sign "$SIGNING_MODE" system
 
       - name: Rename APK with version
         env:
           BUILT_VERSION: ${{ needs.build-system.outputs.version_name }}
           RELEASE_VERSION: ${{ inputs.release_version }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          CERT_SHA256: ${{ steps.sign.outputs.cert_sha256 }}
         run: |
           VERSION="$BUILT_VERSION"
           if [ -z "$VERSION" ]; then
@@ -1102,12 +1126,17 @@ jobs:
           cp "app/build/outputs/apk/system/release/"*.apk \
             "app/build/outputs/apk/release-renamed/FlockYou-system-v${VERSION}.apk"
           echo "Renamed system APK to FlockYou-system-v${VERSION}.apk"
+          # Signing info for the release job (release body / summary); not published as an asset
+          printf 'apk=FlockYou-system-v%s.apk\nmode=%s\ncert_sha256=%s\n' "$VERSION" "$SIGNING_MODE" "$CERT_SHA256" \
+            > app/build/outputs/apk/release-renamed/signing-system.txt
 
       - name: Upload Release APK (system)
         uses: actions/upload-artifact@v4
         with:
           name: app-system-release
-          path: app/build/outputs/apk/release-renamed/*.apk
+          path: |
+            app/build/outputs/apk/release-renamed/*.apk
+            app/build/outputs/apk/release-renamed/signing-system.txt
           retention-days: 90
 
       - name: Attest Release APK (system)
@@ -1120,6 +1149,8 @@ jobs:
         env:
           BUILT_VERSION: ${{ needs.build-system.outputs.version_name }}
           RELEASE_VERSION: ${{ inputs.release_version }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          CERT_SHA256: ${{ steps.sign.outputs.cert_sha256 }}
         run: |
           VERSION="$BUILT_VERSION"
           if [ -z "$VERSION" ]; then
@@ -1145,8 +1176,17 @@ jobs:
           echo "### Signing" >> $GITHUB_STEP_SUMMARY
           echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
-          echo "| **Type** | Production (long-lived release keystore) |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Keystore** | Repository secret (\`KEYSTORE_BASE64\`) |" >> $GITHUB_STEP_SUMMARY
+          if [ "$SIGNING_MODE" = "keystore" ]; then
+            echo "| **Type** | Production (long-lived release keystore) |" >> $GITHUB_STEP_SUMMARY
+            echo "| **Keystore** | Repository secret (\`KEYSTORE_BASE64\`) |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **Type** | ONE-OFF key generated for this run (not upgradable) |" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "| **Certificate SHA-256** | \`$CERT_SHA256\` |" >> $GITHUB_STEP_SUMMARY
+          if [ "$SIGNING_MODE" != "keystore" ]; then
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "> **Warning:** signed with a one-off key. It cannot be installed over a previous release, and later releases cannot be installed over it, without uninstalling (which erases the app's data). Add the repository secrets \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\` and \`KEY_PASSWORD\` to make releases upgradable." >> $GITHUB_STEP_SUMMARY
+          fi
           echo "" >> $GITHUB_STEP_SUMMARY
 
           echo "### Attestation" >> $GITHUB_STEP_SUMMARY
@@ -1239,12 +1279,26 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
-          # Start with custom notes if provided (passed via env, never interpolated into the script)
+          NOTES=""
+          # Signing information written by the build jobs (release-apk/signing-<flavor>.txt)
+          ONE_OFF=false
+          SIGNING_TABLE="### Signing certificates"$'\n\n'"| APK | Key | Certificate SHA-256 |"$'\n'"|-----|-----|---------------------|"$'\n'
+          for f in release-apk/signing-*.txt; do
+            [ -f "$f" ] || continue
+            apk="$(sed -n 's/^apk=//p' "$f")"
+            mode="$(sed -n 's/^mode=//p' "$f")"
+            sha="$(sed -n 's/^cert_sha256=//p' "$f")"
+            if [ "$mode" = "keystore" ]; then kind="release keystore"; else kind="one-off (this release only)"; ONE_OFF=true; fi
+            SIGNING_TABLE="$SIGNING_TABLE| $apk | $kind | \`$sha\` |"$'\n'
+          done
+          if [ "$ONE_OFF" = "true" ]; then
+            NOTES="> [!WARNING]"$'\n'"> **This release is signed with a one-off key generated for this build.** It cannot be installed over a previous release, and a later release cannot be installed over it, without uninstalling the app first - and uninstalling erases the app's data (detection history, settings). Repository maintainers: configuring the secrets \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\` and \`KEY_PASSWORD\` makes future releases upgradable."$'\n\n'
+            echo "::warning title=One-off signing key::This release is signed with a one-off key and is not upgradable in place."
+          fi
+
+          # Then custom notes if provided (passed via env, never interpolated into the script)
           if [ -n "$RELEASE_NOTES" ]; then
-            NOTES="$RELEASE_NOTES"
-            NOTES="$NOTES"$'\n\n'
-          else
-            NOTES=""
+            NOTES="$NOTES$RELEASE_NOTES"$'\n\n'
           fi
 
           # Add standard release info
@@ -1264,7 +1318,9 @@ jobs:
           NOTES="$NOTES- Location permissions for scanning"$'\n'
           NOTES="$NOTES- Bluetooth permissions for BLE detection"$'\n\n'
           NOTES="$NOTES---"$'\n'
-          NOTES="$NOTES*Based on [colonelpanichacks/flock-you](https://github.com/colonelpanichacks/flock-you)*"
+          NOTES="$NOTES*Based on [colonelpanichacks/flock-you](https://github.com/colonelpanichacks/flock-you)*"$'\n\n'
+          NOTES="$NOTES$SIGNING_TABLE"
+          printf '%s' "$ONE_OFF" > one_off_signing.txt
 
           # Save to file to handle multiline
           printf '%s\n' "$NOTES" > release_notes.md
@@ -1290,6 +1346,13 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Version:** ${{ steps.version.outputs.tag }}" >> $GITHUB_STEP_SUMMARY
           echo "**Pre-release:** ${{ inputs.pre_release }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if [ "$(cat one_off_signing.txt 2>/dev/null)" = "true" ]; then
+            echo "> **Warning:** signed with a one-off key; not installable over previous releases without uninstalling (data loss). Configure \`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\` to make releases upgradable." >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "### Signing" >> $GITHUB_STEP_SUMMARY
+          cat release-apk/signing-*.txt >> $GITHUB_STEP_SUMMARY 2>/dev/null || true
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Artifacts" >> $GITHUB_STEP_SUMMARY
           ls -la release-apk/ >> $GITHUB_STEP_SUMMARY
