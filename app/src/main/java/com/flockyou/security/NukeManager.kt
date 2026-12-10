@@ -81,6 +81,9 @@ class NukeManager @Inject constructor(
         // Database file name (only used to locate the databases directory)
         private const val DATABASE_NAME = SecureFileWiper.ENCRYPTED_DB_NAME
 
+        // DataStore file of PlaceBaselineRepository ("place_baseline")
+        private const val PLACE_PROFILE_STORE_FILE = "place_baseline.preferences_pb"
+
         // Delay to allow scanning service to gracefully shutdown before wiping
         // Increased from 500ms to 2000ms to ensure the scanning service (running in
         // a separate :scanning process) has time to receive the broadcast, close
@@ -173,6 +176,9 @@ class NukeManager @Inject constructor(
                 if (nukeSettings.wipeDatabase) {
                     databaseWiped = wipeDatabase(nukeSettings.secureWipe, nukeSettings.secureWipePasses)
                     wipeDatabaseKeyMaterial()
+                    // Saved places and what was learned there are detection data, not
+                    // settings: they go with the database even when settings are kept
+                    wipePlaceProfiles(nukeSettings.secureWipe, nukeSettings.secureWipePasses)
                 }
 
                 // Device-protected storage (direct-boot observation buffer and anything else
@@ -352,6 +358,23 @@ class NukeManager @Inject constructor(
      * file is unrecoverable even if deletion was incomplete. The wrapped passphrase is
      * cleared through the SharedPreferences API so the in-memory copy goes as well.
      */
+    /**
+     * Delete the place-profile store (place coordinates, learned device identities, dwell
+     * record). Its values are encrypted with the settings Keystore key, which survives when
+     * settings are not wiped, so the file itself has to go. The processes are terminated
+     * after the wipe, so the in-memory copy cannot be written back.
+     */
+    private fun wipePlaceProfiles(secureWipe: Boolean, passes: Int) {
+        try {
+            val file = File(File(context.filesDir, "datastore"), PLACE_PROFILE_STORE_FILE)
+            if (!file.exists()) return
+            val deleted = if (secureWipe) secureDeleteFile(file, passes) else file.delete()
+            if (!deleted) Log.e(TAG, "Failed to delete the place profile store")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to wipe place profiles", e)
+        }
+    }
+
     private fun wipeDatabaseKeyMaterial() {
         try {
             context.getSharedPreferences(DB_KEY_PREFS_NAME, Context.MODE_PRIVATE)

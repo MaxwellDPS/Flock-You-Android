@@ -43,6 +43,9 @@ class QuickWipeConfirmationActivity : ComponentActivity() {
     @Inject
     lateinit var ownDeviceRepository: com.flockyou.data.repository.OwnDeviceRepository
 
+    @Inject
+    lateinit var placeBaselineRepository: com.flockyou.data.PlaceBaselineRepository
+
     // IPC connection to the scanning service
     private lateinit var serviceConnection: ScanningServiceConnection
 
@@ -81,6 +84,8 @@ class QuickWipeConfirmationActivity : ComponentActivity() {
                 detectionRepository.deleteAllDetections()
                 // The own-device list holds the user's own MACs/SSIDs: wipe it too
                 ownDeviceRepository.clear()
+                // Saved places (coordinates) and their learned baselines
+                placeBaselineRepository.clearAll()
 
                 // Clear ephemeral storage
                 ephemeralRepository.clearAll()
