@@ -20,6 +20,30 @@ class EspLogicTest {
         assertTrue(c.wifi && c.ble)
         assertFalse(c.ieee154)
         assertEquals(EspBoardRoles.SHARED_BLE_WINDOW_PERCENT, c.bleWindowPercent)
+        assertTrue("a 2.4 GHz board hops over everything", c.frequenciesMhz.isEmpty())
+    }
+
+    @Test
+    fun `a single dual band board gets a short channel list without radar channels`() {
+        val c = EspBoardRoles.assign(
+            mapOf("a" to board("wifi", "ble", "ble_ext", bands = setOf("2g", "5g"))), EspSnifferWants()
+        ).getValue("a")
+        assertEquals(EspBoardRoles.SHARED_DUAL_BAND_CHANNELS_MHZ, c.frequenciesMhz)
+        assertTrue(c.frequenciesMhz.none { it in 5250..5730 })
+    }
+
+    @Test
+    fun `ble sharing a board with 802154 leaves it airtime`() {
+        val configs = EspBoardRoles.assign(
+            linkedMapOf("w" to board("wifi", bands = setOf("2g", "5g")), "b" to board("wifi", "ble", "ble_ext", "ieee154")),
+            EspSnifferWants()
+        )
+        val b = configs.getValue("b")
+        assertTrue(b.ble && b.ieee154 && !b.wifi)
+        assertEquals(EspBoardRoles.BLE_WITH_IEEE154_WINDOW_PERCENT, b.bleWindowPercent)
+        assertTrue(String(b.toPayload()).contains("dwell_ms="))
+        val w = configs.getValue("w")
+        assertTrue(w.frequenciesMhz.isEmpty()); assertEquals(EspBoardRoles.WIFI_ONLY_DWELL_MS, w.dwellMs)
     }
 
     @Test

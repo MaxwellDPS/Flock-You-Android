@@ -114,7 +114,8 @@ data class EspCaptureConfig(
     val wifi: Boolean = false,
     val frequenciesMhz: List<Int> = emptyList(),
     val dwellMs: Int = 250,
-    val snapLength: Int = 256,
+    /** 512: a drone Remote ID beacon with a full message pack is about 300 bytes. */
+    val snapLength: Int = 512,
     val ble: Boolean = false,
     val bleExtended: Boolean = true,
     /** Null = the firmware's default (30 with WiFi, 100 without). */
