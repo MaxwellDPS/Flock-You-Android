@@ -246,6 +246,9 @@ class ScanningService : Service() {
 
     @Volatile
     internal var remoteIdNanScanner: com.flockyou.scanner.remoteid.RemoteIdNanScanner? = null
+    // WiFi monitor-mode capture (OEM images with the sniffer daemon): WifiMonitorSubsystem.kt
+    internal var wifiMonitorScanner: com.flockyou.scanner.monitor.WifiMonitorModeScanner? = null
+    internal var wifiMonitorJob: Job? = null
     // Place profiles / environment baselines (PlaceBaselineHooks.kt)
     @Inject
     lateinit var placeBaselineEngine: PlaceBaselineEngine
@@ -998,6 +1001,7 @@ class ScanningService : Service() {
         stopSatelliteMonitoring()
         stopRogueWifiMonitoring()
         stopRemoteIdNanScanner()
+        stopWifiMonitorCapture()
         stopRfSignalAnalysis()
         stopUltrasonicDetection()
         com.flockyou.integrity.MicCameraMonitor.stop()
