@@ -394,6 +394,9 @@ internal fun ScanningService.alertUser(
     // Never a following / behavioural, HIGH+, correlated or user-confirmed one.
     val quietedTracker = isQuietedTrackerNow(detection)
     if (quietedTracker) {
+        // Warning level (release builds strip lower ones): the only way to see on a device
+        // that the setting reached this process and held an alert back. Type only, no address.
+        Log.w("ScanningService", "Alert held back: quiet tracker ${detection.deviceType.name} (${detection.threatLevel.name})")
         QuietedTrackerLedger.markQuieted(detection.id)
     } else {
         QuietedTrackerLedger.takeIfQuieted(detection.id)
