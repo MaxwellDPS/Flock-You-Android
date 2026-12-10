@@ -10,7 +10,6 @@ import androidx.work.WorkManager
 import com.flockyou.BuildConfig
 import com.flockyou.data.NukeSettings
 import com.flockyou.data.NukeSettingsRepository
-import com.flockyou.data.OemCellularSettingsRepository
 import com.flockyou.data.SensitiveFieldCipher
 import com.flockyou.data.repository.FlockYouDatabase
 import com.flockyou.monitoring.DirectBootObservationBuffer
@@ -265,7 +264,8 @@ class NukeManager @Inject constructor(
     private suspend fun revertTwoGLockout() {
         try {
             withTimeoutOrNull(TWO_G_REVERT_TIMEOUT_MS) {
-                TwoGLockout.revert(context, OemCellularSettingsRepository(context))
+                // revertNow also clears the lockout notification and its WorkManager backstop
+                TwoGLockout.revertNow(context)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Could not revert 2G lockout before wipe", e)
