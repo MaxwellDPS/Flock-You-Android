@@ -479,9 +479,14 @@ internal fun ScanningService.sendDetectionNotification(
     val notifSettings = currentNotificationSettings
     val pendingIntent = PendingIntent.getActivity(
         this,
-        0,
-        Intent(this, MainActivity::class.java),
-        PendingIntent.FLAG_IMMUTABLE
+        // Per-detection request code: otherwise every notification shares one PendingIntent
+        detection.id.hashCode(),
+        Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            // Lookup key only; MainActivity opens this detection's detail sheet
+            putExtra(com.flockyou.scanner.flipper.FlipperAlertManager.EXTRA_DETECTION_ID, detection.id)
+        },
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
     // Alerts go to the high-importance alert channels (created in FlockYouApplication for every
