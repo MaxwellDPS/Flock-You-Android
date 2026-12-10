@@ -125,7 +125,7 @@ cmd_sign() {
     local certs sha
     certs="$("${apksigner}" verify --print-certs "${signed}")"
     echo "${certs}"
-    sha="$(printf '%s\n' "${certs}" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
+    sha="$(printf '%s\n' "${certs}" | sed -n 's/^.*certificate SHA-256 digest: //p' | head -1)"
     if [ -z "${sha}" ]; then
         echo "::error::Could not read the signing certificate digest of ${signed}"
         exit 1
