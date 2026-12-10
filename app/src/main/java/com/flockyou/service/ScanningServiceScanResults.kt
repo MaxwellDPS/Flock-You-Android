@@ -167,6 +167,13 @@ internal suspend fun ScanningService.processBleScanResult(result: ScanResult) {
         }
     }
 
+    // Scan capture (capture/ServiceCaptureController): record the raw advertisement when the
+    // user is recording. Live input is ignored while a capture is being replayed.
+    com.flockyou.capture.CaptureTaps.recorder?.let { recorder ->
+        captureBleAdvertisement(recorder, result, macAddress, deviceName, serviceUuids, manufacturerData)
+    }
+    if (com.flockyou.capture.CaptureTaps.replayActive) return
+
     // Track packet rate for Signal trigger spike detection.
     // This is the ONLY trackPacket() call per advertisement: the rate is handed to
     // processBleWithHandler() below. Calling it twice doubled every advertising rate.
@@ -255,6 +262,9 @@ internal suspend fun ScanningService.processWifiScanResults() {
 
     val results = wifiManager.scanResults
     Log.d(TAG, "Processing ${results.size} WiFi scan results")
+    // Scan capture: record the scan when recording; ignore live scans during a replay
+    com.flockyou.capture.CaptureTaps.recorder?.let { recorder -> captureWifiScan(recorder, results) }
+    if (com.flockyou.capture.CaptureTaps.replayActive) return
 
     // Update scan stats. successfulWifiScans / lastWifiSuccessTime are counted once, in
     // WifiScanController.onScanSucceeded(); atomic update (several threads write scanStats).

@@ -260,6 +260,9 @@ class ScanningService : Service() {
     // Screen lock receiver for auto-purge feature (Priority 5)
     private var screenLockReceiver: ScreenLockReceiver? = null
 
+    // Scan capture recorder / replayer control (debug feature, off unless the user starts it)
+    private var captureController: com.flockyou.capture.ServiceCaptureController? = null
+
     // Nuke receiver for graceful shutdown during data wipe
     internal var nukeReceiver: BroadcastReceiver? = null
 
@@ -723,6 +726,8 @@ class ScanningService : Service() {
         initializeDetectorHealth()
 
         createNotificationChannel()
+
+        captureController = com.flockyou.capture.ServiceCaptureController(this).also { it.start() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -788,6 +793,8 @@ class ScanningService : Service() {
 
     override fun onDestroy() {
         Log.d(TAG, "Service destroyed")
+        captureController?.shutdown()
+        captureController = null
 
         // Release wake lock
         releaseWakeLock()

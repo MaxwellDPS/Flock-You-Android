@@ -468,7 +468,8 @@ class WifiDetectionHandler @Inject constructor(
     @Suppress("DEPRECATION")
     private fun scanResultToContext(result: ScanResult): WifiDetectionContext? {
         val ssid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            result.wifiSsid?.toString()?.removeSurrounding("\"") ?: ""
+            // wifiSsid is null on a ScanResult built by a capture replay; SSID is set there
+            result.wifiSsid?.toString()?.removeSurrounding("\"") ?: result.SSID ?: ""
         } else {
             result.SSID ?: ""
         }

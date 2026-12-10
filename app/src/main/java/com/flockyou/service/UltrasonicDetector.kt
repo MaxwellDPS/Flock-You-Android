@@ -693,6 +693,13 @@ class UltrasonicDetector(
                             )
                         }
 
+                        // Scan capture tap: throttled spectrum peaks (no audio), only while recording
+                        com.flockyou.capture.CaptureTaps.recorder?.record { t ->
+                            com.flockyou.capture.CaptureSummaries.ultrasonic(
+                                t, spectrum.medianDb, spectrum.peaks.map { it.peakFrequencyHz to it.amplitudeDb }
+                            )
+                        }
+
                         // Update noise floor estimate from the median level of the ultrasonic
                         // band. The median ignores the few bins a beacon tone occupies, so the
                         // floor tracks the room, not the signal. Seed it from the first frame.
