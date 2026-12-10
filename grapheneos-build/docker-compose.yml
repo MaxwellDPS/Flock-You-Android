@@ -38,13 +38,6 @@ services:
       # GrapheneOS version
       - GRAPHENEOS_VERSION=${GRAPHENEOS_VERSION:-2025012200}
       - GRAPHENEOS_BRANCH=${GRAPHENEOS_BRANCH:-15}
-      # YubiKey signing (optional)
-      - USE_YUBIKEY=${USE_YUBIKEY:-false}
-      - YUBIKEY_PIN=${YUBIKEY_PIN:-}
-      - YUBIKEY_MGMT_KEY=${YUBIKEY_MGMT_KEY:-}
-      # step-ca (optional)
-      - STEP_CA_URL=${STEP_CA_URL:-}
-      - STEP_CA_FINGERPRINT=${STEP_CA_FINGERPRINT:-}
       # Flock-You source
       - FLOCKYOU_SRC=/flockyou-src
 
@@ -55,8 +48,9 @@ services:
       - grapheneos-out:/src/out
       # ccache for faster rebuilds
       - grapheneos-ccache:/ccache
-      # Signing keys (read-write for key generation)
-      - ./keys:/keys
+      # Signing keys are NOT mounted here: key generation and signing run in the
+      # grapheneos-signer service below (no host networking, default seccomp profile,
+      # no extra capabilities).
       # Persist repo cache
       - grapheneos-repo:/root/.repoconfig
       # Build scripts
@@ -72,24 +66,19 @@ services:
     tty: true
     stdin_open: true
 
-    # Use host network for faster repo sync
+    # Host network for faster repo sync (builder only; it has no access to the keys)
     network_mode: host
 
     # Tmpfs for faster intermediate builds
     tmpfs:
       - /tmp:size=32G,exec
 
-    # Security - needed for some build operations
+    # Security - the AOSP build sandbox (nsjail) needs these. Builder only; the signer
+    # service runs without them.
     security_opt:
       - seccomp:unconfined
     cap_add:
       - SYS_ADMIN
-
-    # YubiKey passthrough for hardware signing
-    devices:
-      - /dev/bus/usb:/dev/bus/usb
-    group_add:
-      - plugdev
 
     entrypoint: ["/bin/bash", "-c"]
     command:
@@ -97,43 +86,8 @@ services:
         set -e
         echo "=== GrapheneOS Build Environment on DGX Spark ==="
 
-        # Install build dependencies
-        apt-get update && apt-get install -y \
-          git curl wget unzip zip \
-          python3 python3-pip python3-venv \
-          openjdk-21-jdk \
-          build-essential \
-          libncurses5 libncurses5-dev \
-          libssl-dev libffi-dev \
-          zlib1g-dev libbz2-dev \
-          libreadline-dev libsqlite3-dev \
-          liblzma-dev libxml2-dev libxslt1-dev \
-          ccache rsync \
-          fontconfig \
-          bc bison flex \
-          libelf-dev \
-          repo \
-          gnupg2 \
-          opensc pcscd pcsc-tools \
-          yubikey-manager libykcs11-1 \
-          usbutils \
-          && rm -rf /var/lib/apt/lists/*
-
-        # Install step-cli
-        if ! command -v step &>/dev/null; then
-          wget -q https://dl.smallstep.com/gh-release/cli/docs-cli-install/v0.27.5/step-cli_0.27.5_amd64.deb
-          dpkg -i step-cli_0.27.5_amd64.deb
-          rm step-cli_0.27.5_amd64.deb
-          step plugin install kms || true
-        fi
-
-        # Start pcscd for YubiKey
-        service pcscd start || true
-
-        # Configure git
-        git config --global user.email "builder@local"
-        git config --global user.name "GrapheneOS Builder"
-        git config --global color.ui false
+        # Install build dependencies and tools (shared with the signer service)
+        /scripts/install-deps.sh
 
         # Setup ccache
         ccache -M 100G
@@ -146,8 +100,58 @@ services:
         echo "Run these commands to build:"
         echo "  1. /scripts/sync.sh      # Sync GrapheneOS sources"
         echo "  2. /scripts/build.sh     # Build the OS"
-        echo "  3. /scripts/sign.sh      # Sign the build"
+        echo "  3. Generate keys / sign in the signer service:"
+        echo "     docker compose exec grapheneos-signer /scripts/generate-keys.sh"
+        echo "     docker compose exec grapheneos-signer /scripts/sign.sh"
         echo ""
+        exec /bin/bash
+
+  # Key generation and signing. Kept separate from the builder so the signing keys and the
+  # YubiKey are never exposed to a container with host networking, an unconfined seccomp
+  # profile or CAP_SYS_ADMIN.
+  #
+  # It still runs as root: dependencies are installed with apt at start-up and pcscd needs
+  # root to reach the YubiKey. A prebuilt image with a non-root user is the next step if
+  # this host is shared.
+  grapheneos-signer:
+    image: ubuntu:24.04
+    container_name: grapheneos-sign
+    hostname: grapheneos-signer
+    environment:
+      - DEVICE=${DEVICE:-husky}
+      - BUILD_TYPE=${BUILD_TYPE:-user}
+      - LUNCH_TARGET=${LUNCH_TARGET:-}
+      - KEYS_DIR=/keys
+      # YubiKey (optional). The PIN and management key are read from files in ./secrets
+      # (mounted read-only), never from environment variables.
+      - USE_YUBIKEY=${USE_YUBIKEY:-false}
+      - YUBIKEY_PIN_FILE=/run/flockyou-secrets/yubikey_pin
+      - YUBIKEY_MGMT_KEY_FILE=/run/flockyou-secrets/yubikey_mgmt_key
+      # step-ca (optional)
+      - STEP_CA_URL=${STEP_CA_URL:-}
+      - STEP_CA_FINGERPRINT=${STEP_CA_FINGERPRINT:-}
+    volumes:
+      - grapheneos-src:/src
+      - grapheneos-out:/src/out
+      - ./keys:/keys
+      - ./secrets:/run/flockyou-secrets:ro
+      - ./scripts:/scripts:ro
+    working_dir: /src
+    tty: true
+    stdin_open: true
+    # YubiKey passthrough for hardware signing
+    devices:
+      - /dev/bus/usb:/dev/bus/usb
+    group_add:
+      - plugdev
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        /scripts/install-deps.sh
+        echo "=== Signing environment ready ==="
+        echo "  /scripts/generate-keys.sh   # first time only"
+        echo "  /scripts/sign.sh"
         exec /bin/bash
 
 volumes:

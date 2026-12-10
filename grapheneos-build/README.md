@@ -37,12 +37,19 @@ docker compose exec grapheneos-builder bash
 # 8. Build GrapheneOS with OEM integration
 /scripts/build.sh
 
-# 9. Generate signing keys (first time only)
-/scripts/generate-keys.sh
+# 9. Leave the builder; key generation and signing run in the separate signer service
+#    (no host networking, default seccomp, no extra capabilities, keys mounted only there)
+exit
+docker compose exec grapheneos-signer /scripts/generate-keys.sh   # first time only; prompts for a passphrase
 
 # 10. Sign the build
-/scripts/sign.sh
+docker compose exec grapheneos-signer /scripts/sign.sh
 ```
+
+`build.sh` and `sign.sh` share the lunch combo from `scripts/common.sh`
+(`LUNCH_TARGET`, default `<device>-cur-<build type>`, e.g. `husky-cur-user`; override it for
+other trees). `build.sh` builds `target-files-package otatools-package`; `sign.sh` signs that
+target-files zip with the keys in `/keys/<device>` (the only key location).
 
 ## Supported Devices
 
@@ -82,7 +89,7 @@ This compose is tuned for DGX Spark:
 - 100GB ccache
 - 32GB tmpfs for intermediates
 - GPU access for crypto operations
-- Host networking for faster downloads
+- Host networking for faster downloads (builder service only)
 
 ## Signing Keys
 
@@ -93,12 +100,27 @@ This compose is tuned for DGX Spark:
 Keys are stored in `./keys/{device}/`. Back them up immediately after generation.
 
 ```bash
-/scripts/generate-keys.sh
+/scripts/generate-keys.sh                  # prompts for a passphrase
+KEY_PASSPHRASE_FILE=/run/flockyou-secrets/key_passphrase /scripts/generate-keys.sh
+/scripts/generate-keys.sh --no-passphrase  # throwaway CI keys only
 ```
 
-### Option 2: YubiKey Hardware Signing (Recommended)
+### Option 2: YubiKey Hardware Keys (APK signing only)
 
-Use a YubiKey 5 for hardware-backed signing keys that never leave the device.
+Use a YubiKey 5 for hardware-backed APK signing keys that never leave the device.
+
+Limitations:
+- Signing a whole target-files package with YubiKey keys is **not implemented**
+  (`sign_target_files_apks.py` needs `.pk8` private key files); `USE_YUBIKEY=true sign.sh`
+  stops with an error. Use the YubiKey to sign individual APKs.
+- The AVB key cannot live on the YubiKey here: avbtool supports only RSA keys and hardware
+  vbmeta signing is not implemented. Use the software AVB key from `generate-keys.sh`.
+- Change the PIV management key from the factory default first; the script refuses it.
+- Put the PIN in `./secrets/yubikey_pin` and the management key in
+  `./secrets/yubikey_mgmt_key` (mounted read-only into the signer), or enter them when
+  prompted. They are never passed on the command line or in environment variables.
+- Certificates exported from the YubiKey go to `/keys/<device>/yubikey/` and never
+  overwrite software-key certificates.
 
 ```bash
 # Generate all keys on YubiKey
@@ -121,7 +143,7 @@ Use a YubiKey 5 for hardware-backed signing keys that never leave the device.
 | 82 | networkstack |
 | 83 | sdk_sandbox |
 | 84 | bluetooth |
-| 85 | avb |
+| 85 | avb (reserved; not generated, see above) |
 
 ### Option 3: step-ca PKI Integration
 

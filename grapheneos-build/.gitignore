@@ -4,6 +4,9 @@
 # Signing keys - NEVER commit these
 keys/
 
+# YubiKey PIN / management key / passphrase files - NEVER commit these
+secrets/
+
 # Built APKs
 oem-apps/
 

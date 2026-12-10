@@ -1,47 +1,42 @@
 #!/bin/bash
 set -euo pipefail
 
-DEVICE="${DEVICE:-husky}"
-BUILD_TYPE="${BUILD_TYPE:-user}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source-path=SCRIPTDIR
+source "${SCRIPT_DIR}/common.sh"
+
+# Targets: the target-files package is what sign.sh signs, and otatools-package provides
+# the signing tools release.sh needs. Some devices also need e.g. vendorbootimage /
+# vendorkernelbootimage listed explicitly (see the GrapheneOS build docs); add them here.
+BUILD_TARGETS="${BUILD_TARGETS:-target-files-package otatools-package}"
 
 echo "=== Building GrapheneOS ==="
 echo "Device: ${DEVICE}"
 echo "Build type: ${BUILD_TYPE}"
+echo "Lunch target: ${LUNCH_TARGET}"
+echo "Targets: ${BUILD_TARGETS}"
 echo "Parallel jobs: $(nproc)"
 
-cd /src
-
-# Setup build environment
-source build/envsetup.sh
-
-# Select device - GrapheneOS uses aosp_DEVICE-TYPE format
-# Map device codenames to their lunch targets
-case "${DEVICE}" in
-    husky|shiba)
-        LUNCH_TARGET="aosp_${DEVICE}-${BUILD_TYPE}"
-        ;;
-    felix|tangorpro|lynx|cheetah|panther|bluejay|oriole|raven)
-        LUNCH_TARGET="aosp_${DEVICE}-${BUILD_TYPE}"
-        ;;
-    *)
-        # Default format
-        LUNCH_TARGET="aosp_${DEVICE}-${BUILD_TYPE}"
-        ;;
-esac
-
-echo "Lunch target: ${LUNCH_TARGET}"
-lunch "${LUNCH_TARGET}"
+setup_build_env
 
 # Apply OEM customizations
-if [ -f "/scripts/oem-setup.sh" ]; then
+if [ -f "${SCRIPT_DIR}/oem-setup.sh" ]; then
     echo "Applying OEM customizations..."
-    /scripts/oem-setup.sh
+    "${SCRIPT_DIR}/oem-setup.sh"
 fi
 
-# Build
+# Build (m comes from envsetup.sh and reads unset variables too)
 echo "Starting build..."
-time m -j$(nproc)
+set +u
+# shellcheck disable=SC2086 # BUILD_TARGETS is a space-separated list of make goals
+time m -j"$(nproc)" ${BUILD_TARGETS}
+set -u
 
 echo "=== Build complete ==="
-ls -la out/target/product/${DEVICE}/*.img 2>/dev/null || true
-ls -la out/target/product/${DEVICE}/*.zip 2>/dev/null || true
+TARGET_FILES="$(find_target_files)"
+if [ -z "${TARGET_FILES}" ]; then
+    echo "ERROR: no target-files zip found under out/target/product/${DEVICE}"
+    exit 1
+fi
+echo "Target files: ${TARGET_FILES}"
+ls -la "out/target/product/${DEVICE}"/*.img 2>/dev/null || true
