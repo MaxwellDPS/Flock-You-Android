@@ -25,6 +25,9 @@ import org.junit.Test
 class LlmGenerationAvailabilityTest {
 
     private val gemini = mockk<GeminiNanoClient>(relaxed = true)
+    // Never stubbed: MediaPipeLlmClient holds MediaPipe types and its methods are not
+    // intercepted on every JVM (stubbing it fails on the CI JDK). An untouched instance
+    // reports "not ready" either way, so the tests drive the Gemini client instead.
     private val mediaPipe = mockk<MediaPipeLlmClient>(relaxed = true)
     private lateinit var manager: LlmEngineManager
 
@@ -45,19 +48,16 @@ class LlmGenerationAvailabilityTest {
     @Test
     fun `no LLM loaded - nothing is generated and no timeout is logged`() = runTest {
         every { gemini.isReady() } returns false
-        every { mediaPipe.isReady() } returns false
         assertFalse(manager.isGenerationAvailable())
         assertNull(manager.generateResponse("prompt"))
         coVerify(exactly = 0) { gemini.generateResponse(any()) }
-        coVerify(exactly = 0) { mediaPipe.generateResponse(any()) }
         verify(exactly = 0) { Log.w(any(), match<String> { it.contains("timed out") }) }
     }
 
     @Test
     fun `loaded engine that returns nothing is not reported as a timeout`() = runTest {
-        every { gemini.isReady() } returns false
-        every { mediaPipe.isReady() } returns true
-        coEvery { mediaPipe.generateResponse(any()) } returns null
+        every { gemini.isReady() } returns true
+        coEvery { gemini.generateResponse(any()) } returns null
         assertTrue(manager.isGenerationAvailable())
         assertNull(manager.generateResponse("prompt"))
         verify(exactly = 0) { Log.w(any(), match<String> { it.contains("timed out") }) }
@@ -66,9 +66,8 @@ class LlmGenerationAvailabilityTest {
 
     @Test
     fun `loaded engine response is returned`() = runTest {
-        every { gemini.isReady() } returns false
-        every { mediaPipe.isReady() } returns true
-        coEvery { mediaPipe.generateResponse(any()) } returns "answer"
+        every { gemini.isReady() } returns true
+        coEvery { gemini.generateResponse(any()) } returns "answer"
         assertEquals("answer", manager.generateResponse("prompt"))
     }
 }
