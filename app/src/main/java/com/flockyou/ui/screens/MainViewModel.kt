@@ -93,6 +93,10 @@ data class MainUiState(
     val hideBaseline: Boolean = false,
     // detection id -> where it stands at a saved place; only tagged detections are present
     val placeTags: Map<String, com.flockyou.baseline.BaselineAssessment> = emptyMap(),
+    // Quiet AirTags (MainViewModelQuietAirTags.kt): the persisted setting, and whether the
+    // hidden ones are shown right now (UI state only, hidden again after a restart)
+    val quietAirTags: Boolean = false,
+    val showQuietedAirTags: Boolean = false,
     // New unified filters
     val filterProtocols: Set<DetectionProtocol> = emptySet(), // Empty = all protocols
     val filterTimeRange: TimeRange = TimeRange.ALL_TIME,
@@ -708,7 +712,7 @@ class MainViewModel @Inject constructor(
         // Observe advanced mode setting
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
-                _uiState.update { it.copy(advancedMode = settings.advancedMode) }
+                _uiState.update { it.copy(advancedMode = settings.advancedMode, quietAirTags = settings.quietAirTags) }
             }
         }
 

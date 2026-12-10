@@ -831,6 +831,7 @@ fun MainScreen(
                                         }
                                     )
                                 }
+                                QuietAirTagsHiddenRow(uiState.quietedAirTagCount(), uiState.showQuietedAirTags, viewModel::toggleShowQuietedAirTags) // quiet-airtags wiring
                             }
                         }
 

@@ -253,7 +253,11 @@ data class DetectionSettings(
 
     // Raw WiFi frame capture (monitor mode). OEM images with the sniffer daemon only, in no
     // preset, off by default: WiFi connectivity stops while it is on.
-    val enableWifiMonitorMode: Boolean = false
+    val enableWifiMonitorMode: Boolean = false,
+
+    // Quiet AirTags (QuietAirTagPolicy.kt): ordinary nearby AirTags raise no alert and are
+    // hidden from the history list. Off by default; never applies to a following AirTag.
+    val quietAirTags: Boolean = false
 ) {
     /**
      * Returns a new DetectionSettings instance with the specified preset applied.
@@ -317,6 +321,7 @@ class DetectionSettingsRepository @Inject constructor(
         val ENABLE_WIFI = booleanPreferencesKey("detection_wifi_enabled")
         val ENABLE_HIDDEN_NETWORK_RF_ANOMALY = booleanPreferencesKey("detection_hidden_network_rf_anomaly_enabled")
         val ENABLE_WIFI_MONITOR_MODE = booleanPreferencesKey("detection_wifi_monitor_mode_enabled")
+        val QUIET_AIRTAGS = booleanPreferencesKey("detection_quiet_airtags")
 
         // UI settings
         val ADVANCED_MODE = booleanPreferencesKey("ui_advanced_mode")
@@ -800,6 +805,13 @@ class DetectionSettingsRepository @Inject constructor(
         }
     }
 
+    /** Quiet AirTags: no alert for, and hide, AirTags that are just nearby (QuietAirTagPolicy.kt). */
+    suspend fun setQuietAirTagsEnabled(enabled: Boolean) {
+        context.detectionDataStore.edit { prefs ->
+            prefs[Keys.QUIET_AIRTAGS] = enabled
+        }
+    }
+
     // Reset all to defaults
     suspend fun resetToDefaults() {
         context.detectionDataStore.edit { prefs ->
@@ -896,6 +908,7 @@ class DetectionSettingsRepository @Inject constructor(
                 enableUltrasonicDetection = prefs[Keys.ENABLE_ULTRASONIC] ?: false,
                 enableHiddenNetworkRfAnomaly = prefs[Keys.ENABLE_HIDDEN_NETWORK_RF_ANOMALY] ?: false,
                 enableWifiMonitorMode = prefs[Keys.ENABLE_WIFI_MONITOR_MODE] ?: false,
+                quietAirTags = prefs[Keys.QUIET_AIRTAGS] ?: false,
                 advancedMode = prefs[Keys.ADVANCED_MODE] ?: false,
                 showAdvancedSettings = prefs[Keys.SHOW_ADVANCED_SETTINGS] ?: false,
 

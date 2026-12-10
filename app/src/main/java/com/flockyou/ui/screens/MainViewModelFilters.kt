@@ -180,6 +180,9 @@ internal fun MainUiState.detectionFilterSignature(): List<Any?> = listOf(
     fpFilterThreshold,
     hideBaseline,
     placeTags,
+    quietAirTags,
+    showQuietedAirTags,
+    correlatedThreats,
     filterThreatLevel,
     filterDeviceTypes,
     filterMatchAll,
@@ -201,7 +204,8 @@ internal fun filterAndSortDetections(
     state: MainUiState,
     now: Long = System.currentTimeMillis()
 ): List<Detection> {
-    val filtered = state.detections.filter { detection ->
+    // Quiet AirTags: ordinary nearby AirTags are hidden unless the user asked to see them
+    val filtered = state.detectionsWithoutQuietedAirTags().filter { detection ->
         // 1. FP filter - hide detections flagged as false positives
         val fpPass = if (state.hideFalsePositives) {
             val fpScore = detection.fpScore ?: 0f

@@ -168,6 +168,8 @@ fun AlertCustomizationDialog(
                         )
                     }
 
+                    item(key = "quiet_airtags") { QuietAirTagsSetting() } // quiet-airtags wiring
+
                     // ---- Per device type ----
                     item {
                         Row(
