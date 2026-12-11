@@ -329,12 +329,10 @@ class ScanningService : Service() {
     internal var detectionSettingsJob: Job? = null
     internal var placeBaselineJob: Job? = null
 
-    // Location update jobs (for proper lifecycle management)
-    internal var cellularLocationJob: Job? = null
-    internal var rogueWifiLocationJob: Job? = null
-    internal var rfLocationJob: Job? = null
-    internal var ultrasonicLocationJob: Job? = null
-    internal var gnssLocationJob: Job? = null
+    // Hands each location fix to the monitors that are running (LocationFanout.kt)
+    internal val locationFanout = LocationFanout<Location> { key, e ->
+        Log.e(TAG, "Location listener '$key' failed", e)
+    }
     internal var suspiciousNetworksJob: Job? = null
 
     // Cellular monitor
@@ -594,6 +592,8 @@ class ScanningService : Service() {
                         // mirrored state refills from it within seconds and after a restart.
                         cellularMonitor?.clearHistory()
                         cellularMonitor?.clearAnomalies()
+                        // clearHistory() also dropped the monitor's location: hand it back
+                        locationFanout.replay(LocationFanout.KEY_CELLULAR)
                         clearCellularHistory()
                         broadcastCellularData()
                     }
