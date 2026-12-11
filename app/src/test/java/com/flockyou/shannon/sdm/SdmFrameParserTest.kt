@@ -269,26 +269,53 @@ class SdmFrameParserTest {
     // ==================== Session commands ====================
 
     @Test
-    fun `start sequence begins with CONTROL_START and the SCAT magic`() {
-        val first = SdmCommands.startSequence().first()
-        assertArrayEquals(hex("7f120000" + "0f00" + "0000" + "a0" + "00" + "00" + "00000000" + "41414141" + "7e"), first)
+    fun `start sequence opens the way the vendor daemon does`() {
+        // Octet for octet what an Exynos Modem 5400 is sent before it starts to answer
+        val start = SdmCommands.startSequence()
+        assertArrayEquals(hex("7f0a000007000000a000027e"), start[0])
+        assertArrayEquals(hex("7f0f00000c000000a0000e00000000007e"), start[1])
+        assertArrayEquals(hex("7f1200000f000000a0000000000000006f6f477e"), start[2])
+        assertArrayEquals(hex("7f0f00000c000000a0000e00000000007e"), start[3])
+        assertArrayEquals(hex("7f0e00000b000000a00056000000007e"), start[4])
+        assertArrayEquals(hex("7f1000000d000000a000060000000005007e"), start[5])
+    }
+
+    @Test
+    fun `item selection lists every item as a pair and is sent at full length`() {
+        val selection = SdmCommands.selectItems(SdmCommands.COMMON_ITEMS, 0x03, 0x06, 0x09)
+        assertEquals(1 + 512, selection.size)
+        assertArrayEquals(
+            hex("0a" + "0000" + "0100" + "0200" + "0301" + "0400" + "0500" + "0601" + "0800" + "0901" + "0a00"),
+            selection.copyOf(21)
+        )
+        assertTrue(selection.drop(21).all { it == 0.toByte() })
+        assertEquals(529, SdmCommands.packet(SdmFrameParser.GROUP_CONTROL, 0x10, selection).size)
+        assertEquals(92, SdmCommands.LTE_ITEMS.size)
+        assertEquals(52, SdmCommands.HSPA_ITEMS.size)
+        assertEquals(19, SdmCommands.EDGE_ITEMS.size)
     }
 
     @Test
     fun `start sequence parses as valid frames and selects only signalling items`() {
-        val frames = SdmCommands.startSequence().flatMap { parser.feed(it) }
-        assertEquals(SdmCommands.startSequence().size, frames.size)
+        // The leading bare stop has no timestamp field, so it is shorter than a frame this
+        // parser accepts; it is checked octet for octet in the test above.
+        val packets = SdmCommands.startSequence().drop(1)
+        val frames = packets.flatMap { parser.feed(it) }
+        assertEquals(packets.size, frames.size)
         assertTrue(frames.all { it.group == SdmFrameParser.GROUP_CONTROL })
 
         // COMMON select (0x10): deselect all, then signalling (3), multi signalling (6), NR NAS (9)
-        val common = frames.filter { it.command == 0x10 }.map { it.payload }
-        assertArrayEquals(hex("00"), common[0])
-        assertArrayEquals(hex("03" + "0301" + "0601" + "0901"), common[1])
+        fun enabled(payload: ByteArray) =
+            (0 until (payload[0].toInt() and 0xFF)).filter { payload[2 + it * 2].toInt() == 1 }
+                .map { payload[1 + it * 2].toInt() and 0xFF }
+        val common = frames.single { it.command == 0x10 }.payload
+        assertEquals(listOf(0x03, 0x06, 0x09), enabled(common))
 
         // LTE select (0x20): deselect all, then EMM message (0x5A) only
-        val lte = frames.filter { it.command == 0x20 }.map { it.payload }
-        assertArrayEquals(hex("00"), lte[0])
-        assertArrayEquals(hex("01" + "5a01"), lte[1])
+        assertEquals(listOf(0x5A), enabled(frames.single { it.command == 0x20 }.payload))
+        for (other in listOf(0x30, 0x40, 0x44)) {
+            assertTrue(enabled(frames.single { it.command == other }.payload).isEmpty())
+        }
 
         // TCP/IP dump (0x90) is switched off
         assertArrayEquals(hex("00000000"), frames.single { it.command == 0x90 }.payload)
@@ -297,7 +324,7 @@ class SdmFrameParserTest {
     @Test
     fun `stop sequence sends CONTROL_STOP`() {
         val frames = SdmCommands.stopSequence().flatMap { parser.feed(it) }
-        assertEquals(0x02, frames.first().command)
-        assertArrayEquals(hex("00000000"), frames.first().payload)
+        assertEquals(0x90, frames.first().command)
+        assertArrayEquals(hex("7f0a000007000000a000027e"), SdmCommands.stopSequence().last())
     }
 }

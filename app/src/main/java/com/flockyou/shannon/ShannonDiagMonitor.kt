@@ -107,6 +107,9 @@ class ShannonDiagMonitor(
     @Volatile
     private var heartbeatsLogged = 0
 
+    // Received frames by (group, command), for the statistics line; reader coroutine only
+    private val frameTally = ShannonFrameTally()
+
     // Last session-end cause written to the log (one line per distinct cause)
     @Volatile
     private var lastLoggedEndCause: String? = null
@@ -412,6 +415,7 @@ class ShannonDiagMonitor(
 
                 // Process signalling frames for security events
                 for (frame in frames) {
+                    frameTally.add(frame.group, frame.command)
                     if (frame.isSignalingFrame) {
                         val event = nasParser.parse(frame)
                         if (event != null) {
@@ -608,7 +612,8 @@ class ShannonDiagMonitor(
         lastStatsLogMs = now
         Log.w(TAG, "SDM stats: bytes=${stats.bytesProcessed} frames=${stats.framesDecoded} " +
                 "rejected=${stats.framesCorrupt} lteNas=${stats.lteNasPdus} nrNas=${stats.nrNasPdus} " +
-                "gsmUmts=${stats.gsmUmtsPdus} events=${stats.eventsParsed} anomalies=${stats.anomalyCount}")
+                "gsmUmts=${stats.gsmUmtsPdus} events=${stats.eventsParsed} anomalies=${stats.anomalyCount} " +
+                "types(group/command:count)=${frameTally.summary()}")
     }
 }
 
