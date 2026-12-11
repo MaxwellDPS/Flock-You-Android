@@ -221,7 +221,7 @@ tag `ShannonCapability`: `No read+write access to /dev/umts_dm0 (read=... write=
 | Starting | Opening the node |
 | No data from modem | Session requested, nothing received for 30 s: "Diagnostic session started but the modem sent no data on /dev/umts_dm0. Another client of the node (for example the vendor DM daemon) may be consuming the stream." |
 | Access denied | No read and write access to the node: the detector's check failed, or the monitor's own open was refused ("No access to /dev/umts_dm0 (permission denied)"; re-checked every 30 minutes) |
-| No write access / Listening read-only | Node open read-only; see "Read-only access" |
+| No write access / Listening read-only | Node open read-only; see "Read-only access". Also shown when the node opened read-write but the start commands could not be written (detail: "The SDM start commands could not be written; listening only.") |
 | Reconnecting | The node failed or disappeared; retrying with backoff |
 | Modem diagnostic node missing | `/dev/umts_dm0` does not exist |
 | No Shannon modem | Not a Shannon/Exynos modem device |
