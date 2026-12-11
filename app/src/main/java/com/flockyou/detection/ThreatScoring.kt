@@ -4,9 +4,21 @@ import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 
 /**
- * Enterprise-grade threat scoring system.
+ * Threat score helpers.
  *
- * This implements a proper threat calculation formula:
+ * WHAT IS LIVE: [reconcile] / [alignScore] / [scoreToSeverity] / [scoreBand] run on every
+ * stored detection (the threat level is authoritative, the score is kept in its band), and
+ * [ConfidenceAdjustments.MULTIPLE_CONFIRMING_INDICATORS] is used by the known-camera boost.
+ * [getImpactFactor] is used for display and by the alert-precision policy only.
+ *
+ * WHAT IS NOT: [calculateThreat], [calculateAggregateThreat], [BaseLikelihoods] and
+ * [generateDebugExport] have no production caller (unit tests only). No stored threatScore or
+ * threatLevel is computed with the formula below or with an impact factor: each detector
+ * sets them itself (per-pattern constant scores for BLE / WiFi signatures, the IMSI-catcher
+ * score for cellular, the monitor's anomaly confidence or type base score for GNSS, RF,
+ * ultrasonic and WiFi anomalies, a severity base plus context bonuses for satellite).
+ *
+ * The formula of the unused calculator:
  *   threat_score = base_likelihood * impact_factor * confidence
  *
  * Where:

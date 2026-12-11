@@ -259,6 +259,21 @@ internal fun BleDetectionHandler.calculateDistance(lat1: Double, lon1: Double, l
 
 /**
  * Perform comprehensive analysis of a tracker to determine stalking likelihood.
+ *
+ * The rule, with the default sliders (each term adds to a 0-100 suspicion score):
+ *  - places: at [BleDetectionHandler.MIN_LOCATIONS_FOR_FOLLOWING] (3) or more distinct places
+ *    +40, and the detection is stored as TRACKER_FOLLOWING; at 2 places +20
+ *  - presence: [BleDetectionHandler.SUSPICIOUS_DURATION_MINUTES] (30) minutes or more since the
+ *    presence started +25, 15 minutes or more +10 (whether the phone moved is not checked)
+ *  - signal, averaged over the last 30 minutes: stronger than
+ *    [BleDetectionHandler.TRACKER_POSSESSION_RSSI] (-55 dBm) with variance under
+ *    [BleDetectionHandler.LOW_RSSI_VARIANCE_THRESHOLD] (10) +30 ("in your possession");
+ *    otherwise stronger than -60 dBm +15
+ *  - passing by: average weaker than -75 dBm or variance over 20, at fewer than 2 places:
+ *    the score is multiplied by 0.3
+ * createTrackerDetection then raises the stored score to at least 90 / 75 / 60 for a
+ * suspicion score of 80 / 60 / 40 and caps a passing tracker at 30. Nothing else (time of
+ * day, home or work location, who is nearby) enters the rule.
  */
 internal fun BleDetectionHandler.analyzeTracker(context: BleDetectionContext, deviceType: DeviceType): TrackerAnalysis {
     val now = trackerClock()
