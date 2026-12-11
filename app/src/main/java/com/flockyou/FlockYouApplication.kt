@@ -293,7 +293,13 @@ class FlockYouApplication : Application(), Configuration.Provider {
     private suspend fun initializeOuiUpdates() {
         val settings = ouiSettingsRepository.settings.first()
 
-        // Schedule periodic updates based on settings
+        // NETWORK: both branches below lead to OuiUpdateWorker, which downloads the IEEE OUI
+        // list (NetworkConfig.OUI_DATABASE_URL) through TorAwareHttpClient: over Tor when the
+        // user has enabled it, otherwise directly. This runs from Application.onCreate, i.e. on
+        // first launch before any settings screen has been shown.
+
+        // Schedule periodic updates based on settings (auto-update defaults to ON, weekly,
+        // unmetered network only)
         if (settings.autoUpdateEnabled && settings.updateIntervalHours > 0) {
             OuiUpdateWorker.schedulePeriodicUpdate(
                 context = this,
@@ -302,7 +308,10 @@ class FlockYouApplication : Application(), Configuration.Provider {
             )
         }
 
-        // If database is empty, trigger immediate download
+        // If the table is empty (first launch, or after the database was reset), run the
+        // worker once now. It loads the bundled assets/oui.csv first and then also downloads
+        // the current list. This one-off run does not check autoUpdateEnabled or the
+        // WiFi-only setting: it needs any connected network.
         if (!ouiRepository.hasData()) {
             OuiUpdateWorker.triggerImmediateUpdate(this)
         }
