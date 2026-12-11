@@ -1,9 +1,38 @@
 # GrapheneOS Build Environment for DGX Spark
 
+> **Status: untested example.** These scripts have not produced an image that was booted,
+> and no known image is built with them. The one image that ships Flock-You as an OEM app
+> (ChaOS, a GrapheneOS fork for Pixel 8/9) uses its own tooling and none of the files in
+> this directory or `system/integrate-grapheneos.sh`. Read the scripts as a description of
+> the steps, and expect to fix them for your tree.
+>
+> What a working image needs, however it is built:
+>
+> - the OEM-flavor APK imported as a **privileged, platform-signed** app (`android_app_import`
+>   with `certificate: "platform"`, `privileged: true`);
+> - a **privapp-permissions** allowlist covering every signature|privileged permission in the
+>   manifest (a user build does not boot otherwise) and a **default-permissions** file for the
+>   runtime permissions;
+> - a sysconfig entry `<allow-in-power-save package="..."/>` so the scanning service is not
+>   throttled in Doze. `./gradlew generateOemSystemFiles` writes these three files for the
+>   configured package name;
+> - for Shannon modem diagnostics: the device-specific SELinux policy and node mode in
+>   `oem/SHANNON_INTEGRATION.md` (own type for `/dev/umts_dm0`, matching rules for the vendor
+>   modem services, read+write for the platform app domains, mode `0666`). Nothing here sets
+>   that up; without it the app reports "Access denied" for modem diagnostics and everything
+>   else works;
+> - for WiFi monitor mode: the image's sniffer daemon and its socket, reachable by the
+>   platform app domains (`docs/WIFI_MONITOR_DAEMON.md`). Not part of these scripts either.
+
 Build GrapheneOS with Flock-You OEM integration on NVIDIA DGX Spark.
 
 ## Prerequisites
 
+- An Android SDK if you run `build-oem-apk.sh` in the container: `install-deps.sh` does not
+  install one. Otherwise build the OEM APK elsewhere and place it in `./oem-apps/flock-you.apk`
+  with the generated integration files in `./oem-apps/flockyou-system/`
+- `install-deps.sh` skips step-cli (optional, for step-ca) on hosts that are not amd64: the
+  pinned package exists for amd64 only
 - NVIDIA DGX Spark with Docker and nvidia-container-runtime
 - ~500GB free disk space for sources + build
 - 128GB+ RAM recommended
@@ -97,27 +126,26 @@ optional Shannon modem-diagnostic policy (`oem/sepolicy/*.te`) is copied to
 `oem/SHANNON_INTEGRATION.md`. The WiFi monitor-mode sniffer daemon
 (`docs/WIFI_MONITOR_DAEMON.md`) is not part of this build either.
 
-The generated `flockyou.mk` also sets `PRODUCT_BRAND := FlockYou`, appends
-" Security Edition" to `PRODUCT_MODEL` and sets the properties `ro.flockyou.enabled`,
-`ro.flockyou.version` and `persist.flockyou.auto_scan`. The brand and model change applies
-to the whole device image, not only the app.
+The generated `flockyou.mk` only adds `FlockYou` to `PRODUCT_PACKAGES`. It sets no system
+properties (the app reads none). With `OEM_IMAGE_BRANDING=true` in `.env` it also sets
+`PRODUCT_BRAND := FlockYou` and appends " Security Edition" to `PRODUCT_MODEL`; that
+changes the identity of the **whole device image** (what every app sees as `Build.BRAND` /
+`Build.MODEL`), not only the app, so it is off by default.
 
 ### Customizing OEM Integration
 
 - Permissions: edit the XML files in the app repository's `system/` directory (they are the
   templates for the generated files), not `oem-setup.sh`
-- Device branding and system properties: edit the `flockyou.mk` block in
-  `scripts/oem-setup.sh`
+- Device branding: `OEM_IMAGE_BRANDING` in `.env` (see above)
 - App branding and feature flags: see `app/src/oem/README.md` and `OEM_INTEGRATION.md`
 
 ## DGX Spark Optimizations
 
 This compose is tuned for DGX Spark:
 
-- 64 CPUs and `MAKEFLAGS=-j64` for the builder container (`build.sh` itself runs
-  `m -j$(nproc)`)
+- 64 CPUs for the builder container; `build.sh` runs `m` with every core unless `BUILD_JOBS` is set
 - 256GB memory limit
-- 100GB ccache
+- 100GB ccache (`CCACHE_SIZE`)
 - 32GB tmpfs for intermediates
 - GPU access for crypto operations
 - Host networking for faster downloads (builder service only)
@@ -193,25 +221,26 @@ Lost keys = cannot push OTA updates to existing devices.
 ## Troubleshooting
 
 ### Out of memory during build
-`build.sh` passes `-j$(nproc)` to `m`, and `MAKEFLAGS=-j64` is written in
-`docker-compose.yml`; neither is read from `.env`. To reduce parallel jobs, change the
-`-j` argument in `scripts/build.sh` (and `MAKEFLAGS` in `docker-compose.yml`).
+Reduce parallel jobs in `.env` (and recreate the container):
+```
+BUILD_JOBS=32
+```
 
 ### Repo sync failures
-Reduce sync parallelism. `REPO_JOBS` is fixed to 16 in `docker-compose.yml` (the value in
-`.env` is not passed to the container), so override it when calling the script:
+Reduce sync parallelism: set `REPO_JOBS` in `.env` (default 16) and recreate the
+container, or override it for one run:
 ```bash
 REPO_JOBS=8 /scripts/sync.sh
 ```
 
 ### Which `.env` values are used
-`docker-compose.yml` reads `DEVICE`, `BUILD_NUMBER`, `GRAPHENEOS_VERSION`,
-`GRAPHENEOS_BRANCH`, `GRAPHENEOS_SRC_PATH`, `GRAPHENEOS_OUT_PATH`,
+`docker-compose.yml` reads `DEVICE`, `BUILD_NUMBER`, `BUILD_TYPE`, `LUNCH_TARGET`,
+`BUILD_JOBS`, `REPO_JOBS`, `JAVA_HEAP`, `CCACHE_SIZE`, `OEM_IMAGE_BRANDING`,
+`GRAPHENEOS_VERSION`, `GRAPHENEOS_BRANCH`, `GRAPHENEOS_SRC_PATH`, `GRAPHENEOS_OUT_PATH`,
 `GRAPHENEOS_CCACHE_PATH`, `FLOCKYOU_SRC_PATH` and, for the signer service only,
-`BUILD_TYPE`, `LUNCH_TARGET`, `USE_YUBIKEY`, `STEP_CA_URL` and `STEP_CA_FINGERPRINT`.
-`REPO_JOBS`, `JAVA_HEAP` and `CCACHE_SIZE` from `.env.example` are not read. `BUILD_TYPE`
-and `LUNCH_TARGET` are not passed to the builder service: export them in the builder shell
-before `/scripts/build.sh` if they differ from the defaults.
+`USE_YUBIKEY`, `STEP_CA_URL` and `STEP_CA_FINGERPRINT`. `BUILD_TYPE` and `LUNCH_TARGET` go
+to both services, so `build.sh` and `sign.sh` use the same lunch combo. Values are read when
+the container is created: recreate it (`docker compose up -d`) after changing `.env`.
 
 ### Build errors
 Clean and retry:

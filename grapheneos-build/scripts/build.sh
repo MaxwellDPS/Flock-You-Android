@@ -15,7 +15,9 @@ echo "Device: ${DEVICE}"
 echo "Build type: ${BUILD_TYPE}"
 echo "Lunch target: ${LUNCH_TARGET}"
 echo "Targets: ${BUILD_TARGETS}"
-echo "Parallel jobs: $(nproc)"
+# BUILD_JOBS: empty or unset means all cores
+BUILD_JOBS="${BUILD_JOBS:-$(nproc)}"
+echo "Parallel jobs: ${BUILD_JOBS}"
 
 setup_build_env
 
@@ -29,7 +31,7 @@ fi
 echo "Starting build..."
 set +u
 # shellcheck disable=SC2086 # BUILD_TARGETS is a space-separated list of make goals
-time m -j"$(nproc)" ${BUILD_TARGETS}
+time m -j"${BUILD_JOBS}" ${BUILD_TARGETS}
 set -u
 
 echo "=== Build complete ==="

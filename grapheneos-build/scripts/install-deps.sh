@@ -24,8 +24,19 @@ apt-get update && apt-get install -y \
   usbutils \
   && rm -rf /var/lib/apt/lists/*
 
-# Install step-cli (pinned version, verified against the release's checksums.txt)
-if ! command -v step &>/dev/null; then
+# NOT installed here: an Android SDK. build-oem-apk.sh needs one (ANDROID_HOME, or an SDK in
+# /opt/android-sdk) and stops with an error without it; build the APK on a machine that
+# has the SDK and put it in ./oem-apps, or provide an SDK in the container yourself.
+
+# Install step-cli (pinned version, verified against the release's checksums.txt). Only
+# needed for the optional step-ca certificates. The pinned package is amd64 only: on any
+# other host architecture (an arm64 machine, for example) it is skipped instead of
+# stopping the whole dependency install with a dpkg architecture error.
+HOST_ARCH="$(dpkg --print-architecture)"
+if [ "${HOST_ARCH}" != "amd64" ]; then
+  echo "step-cli not installed: the pinned package is amd64 only and this host is ${HOST_ARCH}."
+  echo "step-ca integration (yubikey-setup.sh with STEP_CA_URL) is unavailable; everything else works without it."
+elif ! command -v step &>/dev/null; then
   STEP_DEB="step-cli_0.27.5-1_amd64.deb"
   STEP_SHA256="447fb6b66b4c240b2cf415c937584507f5b4b57e763c3e04f634c51a3fc55320"
   tmpdir="$(mktemp -d)"

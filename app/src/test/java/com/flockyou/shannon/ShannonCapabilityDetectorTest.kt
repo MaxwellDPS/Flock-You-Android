@@ -53,4 +53,37 @@ class ShannonCapabilityDetectorTest {
         assertEquals(ShannonCapabilityDetector.ShannonStatus.ACCESS_DENIED, statuses[3])
         assertEquals(ShannonCapabilityDetector.ShannonStatus.AVAILABLE, statuses[4])
     }
+
+    @Test
+    fun `a node that is readable but not writable is not available`() {
+        // The modem sends nothing until the start commands are written
+        assertEquals(
+            ShannonCapabilityDetector.ShannonStatus.ACCESS_DENIED,
+            ShannonCapabilityDetector.nodeStatus(exists = true, canRead = true, canWrite = false)
+        )
+    }
+
+    @Test
+    fun `a node needs both read and write access to be available`() {
+        assertEquals(
+            ShannonCapabilityDetector.ShannonStatus.AVAILABLE,
+            ShannonCapabilityDetector.nodeStatus(exists = true, canRead = true, canWrite = true)
+        )
+        assertEquals(
+            ShannonCapabilityDetector.ShannonStatus.ACCESS_DENIED,
+            ShannonCapabilityDetector.nodeStatus(exists = true, canRead = false, canWrite = true)
+        )
+        assertEquals(
+            ShannonCapabilityDetector.ShannonStatus.ACCESS_DENIED,
+            ShannonCapabilityDetector.nodeStatus(exists = true, canRead = false, canWrite = false)
+        )
+    }
+
+    @Test
+    fun `a missing node is reported as missing whatever the access answers`() {
+        assertEquals(
+            ShannonCapabilityDetector.ShannonStatus.NO_DEVICE_NODE,
+            ShannonCapabilityDetector.nodeStatus(exists = false, canRead = true, canWrite = true)
+        )
+    }
 }

@@ -91,6 +91,10 @@ object ScanningServiceState {
 
     // Shannon SDM diagnostic data (OEM only)
     val shannonDiagStatus = MutableStateFlow<SubsystemStatus>(SubsystemStatus.Idle)
+    /** The same, in the form sent to the UI (KEY_SHANNON_STATUS); says "not on this build" when the flag is off. */
+    val shannonStatusReport = MutableStateFlow(
+        com.flockyou.shannon.ShannonStatusReport.initial(com.flockyou.config.OemFeatureFlags.SHANNON_DIAG_ENABLED)
+    )
     val shannonAnomalies = MutableStateFlow<List<com.flockyou.shannon.ShannonAnomaly>>(emptyList())
 
     // WiFi monitor-mode capture (OEM only): Idle = off, Active = capturing, Error = why not

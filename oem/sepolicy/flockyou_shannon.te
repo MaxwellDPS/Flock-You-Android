@@ -1,60 +1,93 @@
-# SELinux policy for Flock-You Shannon modem diagnostic access
+# EXAMPLE SELinux policy: Flock-You access to the Shannon modem diagnostic node /dev/umts_dm0
 #
-# This policy grants the platform-signed Flock-You app read access to
-# the Samsung Shannon modem diagnostic interface at /dev/umts_dm0.
+# This file is an integrator's example, not a drop-in. Three parts of it MUST be
+# produced per device by the integrator (marked "PER DEVICE" below); the rest can be
+# used as written. Nothing in the app repository wires this file into a build.
+# Full description: oem/SHANNON_INTEGRATION.md.
 #
-# PREREQUISITES:
-# - Flock-You must be signed with the platform certificate
-# - Flock-You must be installed as a system/priv-app
-# - This policy must be included in the device's sepolicy build
+# What the app does with the node: it opens /dev/umts_dm0 read-write, WRITES the SDM
+# session start commands (the modem logs nothing until a client does), then waits with
+# poll() and reads frames. It needs open, read, write and getattr. It uses no ioctl,
+# and poll() needs no permission of its own.
 #
-# INSTALLATION:
-# Copy this file to your AOSP tree:
-#   device/<vendor>/<device>/sepolicy/flockyou_shannon.te
+# The app must be platform-signed and installed as a privileged app (OEM flavor).
 #
-# Add to your device's BoardConfig.mk:
-#   BOARD_SEPOLICY_DIRS += device/<vendor>/<device>/sepolicy
+# ---------------------------------------------------------------------------------
+# 1. Own type for the node
+# ---------------------------------------------------------------------------------
+# On Pixel device trees /dev/umts_dm0 is labelled radio_device. Access cannot be
+# granted on that label: AOSP's system/sepolicy (coredomain.te) has a neverallow that
+# forbids every core domain, which includes platform_app, from opening radio_device,
+# so "allow platform_app radio_device:chr_file ..." does not compile. The node
+# therefore gets its own type.
 #
-# Or for newer builds using sepolicy_dirs:
-#   BOARD_VENDOR_SEPOLICY_DIRS += device/<vendor>/<device>/sepolicy
+# mlstrustedobject is needed: app domains run at s0 plus per-user categories
+# (levelFrom=user) while the node is labelled s0, and the MLS constraints only allow a
+# WRITE to a lower-level object when the object is trusted. (An earlier version of
+# this example dropped the attribute; that was only correct for the read-only access
+# it granted, which cannot start a session.)
+type flockyou_shannon_diag_device, dev_type, mlstrustedobject;
 
-# Define the device node type (may already exist in your device tree)
-# If umts_dm0_device is already defined, remove this line.
+# ---------------------------------------------------------------------------------
+# 2. PER DEVICE: relabel the node (file_contexts)
+# ---------------------------------------------------------------------------------
+# In the DEVICE's vendor policy, replace the existing /dev/umts_dm0 line (do not add a
+# second one; duplicate entries fail the build or lose to the stock one):
 #
-# Not mlstrustedobject: that attribute exempts the node from MLS checks for EVERY domain
-# (including write constraints). It is not needed for the read-only access below. App domains
-# such as platform_app run at s0 plus per-user categories (levelFrom=user), and the node is
-# labelled s0; AOSP's MLS constraints (system/sepolicy/private/mls) only require the subject
-# to dominate the object for chr_file read/getattr ("l1 dom l2"), which s0:cN,... over s0
-# satisfies, and do not constrain open on non-app-data types. Only write-type operations
-# require l1 eq l2 (or a trusted object), and none are granted here. If a device's policy
-# differs and reads are denied with an MLS reason in the audit log, add mlstrustedobject back
-# rather than widening the allow rule.
-type umts_dm0_device, dev_type;
-
-# Label the device node (add to file_contexts):
-# /dev/umts_dm0    u:object_r:umts_dm0_device:s0
-
-# Grant platform_app read access to the Shannon diagnostic interface
-# This allows Flock-You (platform-signed) to read raw SDM frames
+#   /dev/umts_dm0    u:object_r:flockyou_shannon_diag_device:s0
 #
-# SCOPE WARNING: platform_app is the domain of EVERY platform-signed app on the
-# device, not just Flock-You. This rule therefore gives all of them read access to
-# raw modem diagnostics (signalling, identities). Prefer the dedicated-domain form
-# at the bottom of this file, selected via seapp_contexts
-# (user=_app seinfo=platform name=com.flockyou domain=flockyou_app ...), and delete
-# this rule once that domain is in place. Do not add write/ioctl here.
-#
-# KNOWN LIMITS (unverified without a device - see oem/SHANNON_INTEGRATION.md):
-# - On Pixel device trees /dev/umts_dm0 is typically already labelled (e.g.
-#   radio_device); redefining the type / file_contexts entry above will conflict.
-#   Reuse the existing label instead of umts_dm0_device in that case.
-# - The node is usually radio-owned 0660, so DAC permissions block an app UID
-#   regardless of this rule.
-# - Read-only access cannot send the SDM start command, so the modem may never
-#   stream frames.
-allow platform_app umts_dm0_device:chr_file { open read getattr };
+# One image does this in vendor/google_devices/<device>/sepolicy/vendor/file_contexts.
 
-# If using a custom app domain instead of platform_app:
-# type flockyou_app, domain;
-# allow flockyou_app umts_dm0_device:chr_file { open read getattr };
+# ---------------------------------------------------------------------------------
+# 3. PER DEVICE: keep the modem services working
+# ---------------------------------------------------------------------------------
+# After the relabel, every vendor service that reached the node through its
+# radio_device rule loses access, and the modem stack breaks. For EACH domain that the
+# device's policy allows on radio_device:chr_file, add the identical permission set on
+# the new type. The list differs per device and release and has to be generated from
+# that device's own policy, for example from its compiled vendor policy
+# (sepolicy_ext.cil / the vendor CIL) or with
+#
+#   sesearch -A -t radio_device -c chr_file <compiled policy>
+#
+# giving one rule per service of the form
+#
+#   allow <vendor_modem_domain> flockyou_shannon_diag_device:chr_file <the permissions it has on radio_device>;
+#
+# On one Pixel 9 Pro XL image this was 10 vendor services. No rule is written here on
+# purpose: a guessed list either fails to compile (unknown domain) or silently leaves
+# a service out.
+
+# ---------------------------------------------------------------------------------
+# 4. The app rule: one per platform-app domain
+# ---------------------------------------------------------------------------------
+# SCOPE: platform_app is the domain of EVERY platform-signed app on the image, not
+# only Flock-You; all of them can open the node with these rules. That is the price of
+# not adding a dedicated app domain.
+allow platform_app flockyou_shannon_diag_device:chr_file { open read write getattr };
+
+# PER DEVICE / PER RELEASE: seapp_contexts can map platform-signed apps to more than
+# one domain. On Android 17 an app targeting an SDK below 37 runs as platform_app_36,
+# so that domain needs the same rule or the app is denied although platform_app is
+# allowed. Check the tree's seapp_contexts for every domain with seinfo=platform and
+# add one rule each. Left commented out because the type does not exist on older
+# trees and an unknown type does not compile:
+#
+# allow platform_app_36 flockyou_shannon_diag_device:chr_file { open read write getattr };
+
+# ---------------------------------------------------------------------------------
+# 5. PER DEVICE: DAC mode of the node (ueventd)
+# ---------------------------------------------------------------------------------
+# SELinux alone is not enough. Stock ueventd creates the node 0660, and an app runs
+# under its own uid, so only the "other" bits apply to it: open fails with EACCES
+# whatever the policy says. Change the node's line in the device's vendor ueventd.rc to
+#
+#   /dev/umts_dm0    0666    system    system
+#
+# (one image edits vendor/google_devices/<device>/proprietary/vendor/etc/ueventd.rc).
+# With 0666 the mode no longer restricts anything; the rules above are what limit the
+# node to the modem services and platform-signed apps. No group membership and no
+# privapp permission is involved.
+#
+# Expected result on the device:
+#   crw-rw-rw- system system u:object_r:flockyou_shannon_diag_device:s0 /dev/umts_dm0

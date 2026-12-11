@@ -18,18 +18,27 @@ bytes while the vendor DM daemon (`dmd`) is running; that is unresolved. See
 
 ## Compatible Devices
 
-| Device | SoC | Shannon Modem | Chipname matched by the app |
-|--------|-----|---------------|-----------------------------|
-| Pixel 6/6 Pro | Tensor G1 | Shannon 5123 | s5123ap |
-| Pixel 7/7 Pro | Tensor G2 | Shannon 5300 | s5300ap |
-| Pixel 8/8 Pro | Tensor G3 | Shannon 5400 | s5400 |
-| Pixel 9/9 Pro | Tensor G4 | Shannon 6000 | s6000 |
-| Samsung Galaxy (Exynos) | Exynos variants | Various | exynos* |
+| Device | SoC | Modem | Baseband version starts with |
+|--------|-----|-------|------------------------------|
+| Pixel 6 family | Tensor G1 | Exynos Modem 5123 | not checked |
+| Pixel 7 family | Tensor G2 | Exynos Modem 5300 | not checked |
+| Pixel 8 / 8 Pro (shiba, husky) | Tensor G3 | Exynos Modem 5300 | `g5300` (from public builds, not checked on a device) |
+| Pixel 9 family (tokay, caiman, komodo, comet) | Tensor G4 | Exynos Modem 5400 | `g5400` (checked on a Pixel 9 Pro XL) |
+| Samsung Galaxy (Exynos) | Exynos variants | Various | not checked |
 
-The app decides from system properties (`ShannonCapabilityDetector`): `ro.hardware.chipname`
-is one of `s5123ap`, `s5300ap`, `s5400`, `s6000`; or `ro.board.platform` starts with
-`exynos`; or `ro.soc.model` contains `Tensor`. The modem names in the table are not
-checked by the app.
+The app names the modem from the baseband version string (`Build.getRadioVersion()`, the
+public API for `gsm.version.baseband`): `g5300...` is an Exynos Modem 5300, `g5400...` a
+5400. The device table is only a fallback for when the radio has not reported a version
+yet. The kernel driver directory is called `s5300` for both chips; it is a legacy name and
+says nothing about the modem in the phone.
+
+If neither source names a modem, `ShannonCapabilityDetector` still accepts a device whose
+`ro.hardware.chipname` is `s5123ap` or `s5300ap`, whose `ro.board.platform` starts with
+`exynos`, or whose `ro.soc.model` contains `Tensor`. Those fallbacks have not been checked
+on a device.
+
+The only device the feature has been tried on is a Pixel 9 Pro XL (see the status note
+above). The other rows are untested.
 
 Qualcomm-based devices (most US Samsung Galaxy models) use Qualcomm modems and
 are **not compatible** with this feature. The app detects this and does not start
@@ -43,62 +52,96 @@ Shannon diagnostics.
 2. **Read and write access to `/dev/umts_dm0`** for the app's UID and SELinux domain.
    The modem sends nothing until a client writes the SDM session start commands, so
    read access alone is not enough (see "Read-only access" below). Both layers count:
-   the node's owner / mode (DAC) and the SELinux policy
+   the node's mode (DAC) and the SELinux policy, and both are changed in the device's
+   vendor tree (see "Access to the node")
 3. **Platform signing and system/priv-app installation**: the app code does not check
-   either for this feature; they matter because the example policy below grants the
-   `platform_app` domain, which is where a platform-signed app runs
+   either for this feature; they matter because the example policy grants the platform
+   app domains (`platform_app`, and `platform_app_36` on newer Android), which is where a
+   platform-signed app runs
 4. **Cellular monitoring enabled in the app**: the node is opened only while scanning
    runs with cellular monitoring switched on
 
-## SELinux Setup
+## Access to the node
 
-### 1. Add the policy file
+The app opens `/dev/umts_dm0` read-write, writes the SDM session start commands and then
+reads frames. The modem sends nothing until a client has written those commands, so
+read-only access is not enough: the node opens and stays silent.
 
-Copy `oem/sepolicy/flockyou_shannon.te` to your device tree:
+`oem/sepolicy/flockyou_shannon.te` is an **example** of the policy. It cannot be copied
+into a tree unchanged; three of the five steps have to be produced for the device.
 
-```
-device/<vendor>/<device>/sepolicy/flockyou_shannon.te
-```
+### 1. Give the node its own type
 
-The file as shipped grants `platform_app` **read-only** access
-(`chr_file { open read getattr }`). That is not sufficient to capture: the app also
-has to `write` the session start commands. Add `write` to the rule (or to your own
-app-domain rule) if you want the app to start the session itself. The app uses
-`open`, `read`, `write` and `poll()` on the node; it issues no ioctl.
-
-### 2. Add file_contexts entry
-
-Add to `device/<vendor>/<device>/sepolicy/file_contexts`:
+Stock Pixel policy labels the node `radio_device`. That label cannot be opened up to the
+app: AOSP's `coredomain.te` has a neverallow that forbids every core domain
+(`platform_app` is one) from opening `radio_device`, so such a rule does not compile.
+Declare a type for the node instead:
 
 ```
-/dev/umts_dm0    u:object_r:umts_dm0_device:s0
+type flockyou_shannon_diag_device, dev_type, mlstrustedobject;
 ```
 
-If the device tree already labels the node, reuse that label instead of defining
-`umts_dm0_device` again.
+`mlstrustedobject` is required for the write: the app runs at `s0` plus per-user
+categories, the node is `s0`, and MLS only allows writing to a lower-level object when it
+is a trusted object.
 
-### 3. Make the node accessible to the app's UID
+### 2. Relabel the node (per device)
 
-SELinux is not the only gate. The node is normally owned by the radio stack with a
-mode that excludes app UIDs, and an app has no supplementary group for it. On the
-Pixel 9 Pro XL image used for testing, the node had to be made world-readable and
-world-writable (mode `0666`) and given its own SELinux type, so that the SELinux rule
-is what limits access. How the mode is set (ueventd rule, init) is up to the image.
+In the device's vendor `file_contexts`, **replace** the existing `/dev/umts_dm0` entry:
 
-### 4. Include in build
-
-Add to `device/<vendor>/<device>/BoardConfig.mk`:
-
-```makefile
-BOARD_SEPOLICY_DIRS += device/<vendor>/<device>/sepolicy
 ```
+/dev/umts_dm0    u:object_r:flockyou_shannon_diag_device:s0
+```
+
+### 3. Give the modem services the same access on the new type (per device)
+
+Every vendor service that used the node through its `radio_device` rule loses it with the
+relabel, and the modem stops working. For each domain the device's policy allows on
+`radio_device:chr_file`, add the identical permissions on the new type. Generate the list
+from that device's own compiled policy (its vendor CIL, or
+`sesearch -A -t radio_device -c chr_file <policy>`); it differs per device and release. One
+Pixel 9 Pro XL image needed 10 such rules. The example file contains none of them on
+purpose.
+
+### 4. Allow the app (one rule per platform-app domain)
+
+```
+allow platform_app flockyou_shannon_diag_device:chr_file { open read write getattr };
+```
+
+No `ioctl`, and nothing extra for `poll()`. Look at the tree's `seapp_contexts`: every
+domain that platform-signed apps can be put in needs the rule. On Android 17 an app that
+targets an SDK below 37 runs as `platform_app_36`, so that image needs a second rule for
+`platform_app_36`. `platform_app` is shared by all platform-signed apps on the image; all
+of them get this access.
+
+### 5. Change the node's mode (per device)
+
+Stock `ueventd` creates the node `0660`. An app runs under its own uid, so only the "other"
+bits apply and the open fails with `EACCES` whatever SELinux says. In the device's vendor
+`ueventd.rc`:
+
+```
+/dev/umts_dm0    0666    system    system
+```
+
+With `0666` the mode restricts nothing; the SELinux rules are what limit the node to the
+modem services and platform-signed apps. No group and no privapp permission is involved.
+
+How one image (ChaOS, a GrapheneOS fork for Pixel 8/9) does it: the type and rules live in
+`vendor/google_devices/<device>/sepolicy/vendor/`, the mode in
+`vendor/google_devices/<device>/proprietary/vendor/etc/ueventd.rc`, and the modem-service
+rules are generated from the device's `sepolicy_ext.cil` at image build time.
 
 ### Read-only access
 
-If the node can be opened for reading but not for writing, the app opens it
-read-only, cannot start a session, and reports "Diagnostic session cannot be started:
-no write access to /dev/umts_dm0" (status `NO_WRITE_ACCESS`). It keeps the node open
-and uses any data another client's session delivers, and re-checks every 30 minutes.
+`ShannonCapabilityDetector` requires read **and** write access before the monitor is
+started: a node that is readable but not writable is reported as "Access denied" and is
+not opened. (Its check is an `access(2)` call, which is a hint, not proof.) If that check
+passes and the read-write open is refused all the same, the monitor opens the node
+read-only, cannot start a session, and reports "Diagnostic session cannot be started: no
+write access to /dev/umts_dm0" (status `NO_WRITE_ACCESS`). It keeps the node open, uses
+any data another client's session delivers, and re-checks every 30 minutes.
 
 ## Build Configuration
 
@@ -119,7 +162,7 @@ OEM_FEATURE_SHANNON_DIAG_ENABLED=true
 ### 1. Check device compatibility
 
 ```bash
-adb shell getprop ro.hardware.chipname  # s5123ap, s5300ap, s5400 or s6000 (or see the other properties above)
+adb shell getprop gsm.version.baseband  # g5300... (Pixel 8) or g5400... (Pixel 9 family)
 adb shell ls -la /dev/umts_dm0          # Should exist
 ```
 
@@ -127,16 +170,23 @@ adb shell ls -la /dev/umts_dm0          # Should exist
 
 ```bash
 adb shell ls -laZ /dev/umts_dm0
-# Shows owner, mode and label, e.g. u:object_r:umts_dm0_device:s0
+# With the policy and mode from "Access to the node":
+#   crw-rw-rw- system system u:object_r:flockyou_shannon_diag_device:s0 ... /dev/umts_dm0
+# A stock image shows mode 0660 and u:object_r:radio_device:s0; the app then reports "Access denied".
 ```
 
 A plain `cat /dev/umts_dm0` proves nothing: the modem sends nothing until a client has
 written the session start commands, and a `read()` on the node returns 0 bytes when no
-frame is queued.
+frame is queued. It also takes frames away from the app (one receive queue, see "Known
+limits").
 
 ### 3. Check app status
 
-The reliable source is logcat, tag `ShannonDiagMonitor`. These lines are written at
+The Service Health screen has a "Modem diagnostics (Shannon)" row with the other
+subsystems. It shows the state in words (table below) and, for a problem state, the
+monitor's reason underneath.
+
+For detail, use logcat, tag `ShannonDiagMonitor`. These lines are written at
 warning level, so release builds keep them (info and debug lines are stripped from
 release builds):
 
@@ -157,20 +207,27 @@ SDM session ended: <cause> (access=..., sessionStarted=..., bytes=...)
 - `SDM stats` appears with the first decoded frame and then at most every 15 minutes,
   and only once at least one frame was decoded or rejected.
 
-States of the monitor. The reason for a non-capturing state is logged once under the
-same tag and reported once as an error of the detector named "Shannon Diagnostics":
+States, as shown in the Service Health row. The reason for a non-capturing state is also
+logged once under the same tag and reported once as an error of the detector named
+"Shannon Diagnostics":
 
-| State | Meaning |
-|-------|---------|
-| `ACTIVE` | Node open read-write; session start commands written |
-| `READ_ONLY` / `NO_WRITE_ACCESS` | Node open read-only; see "Read-only access" |
-| `NO_DATA` | Session requested, nothing received for 30 s: "Diagnostic session started but the modem sent no data on /dev/umts_dm0. Another client of the node (for example the vendor DM daemon) may be consuming the stream." |
-| `RECONNECTING` | The node failed or disappeared; retrying with backoff |
-| `UNAVAILABLE` | No Shannon modem, node missing, or no read access ("No access to /dev/umts_dm0 (permission denied)") |
+| Row text | Meaning |
+|----------|---------|
+| Active | Node open read-write; session start commands written |
+| Starting | Opening the node |
+| No data from modem | Session requested, nothing received for 30 s: "Diagnostic session started but the modem sent no data on /dev/umts_dm0. Another client of the node (for example the vendor DM daemon) may be consuming the stream." |
+| Access denied | No read and write access to the node: the detector's check failed, or the monitor's own open was refused ("No access to /dev/umts_dm0 (permission denied)"; re-checked every 30 minutes) |
+| No write access / Listening read-only | Node open read-only; see "Read-only access" |
+| Reconnecting | The node failed or disappeared; retrying with backoff |
+| Modem diagnostic node missing | `/dev/umts_dm0` does not exist |
+| No Shannon modem | Not a Shannon/Exynos modem device |
+| Off (cellular monitoring disabled) | The user switched cellular monitoring off; the node is not opened |
+| Not available on this build | Feature flag off: every sideload and system build, or an OEM build without it. Shown in a neutral colour, not as an error |
+| Idle | Scanning is not running |
 
 Before starting, `ShannonCapabilityDetector` returns one of: "Feature disabled",
-"No Shannon modem", "Device node missing", "Access denied (SELinux)" (the node exists
-but is not readable), "Available".
+"No Shannon modem", "Device node missing", "Access denied (read and write access to the
+node needed)", "Available".
 
 ## What It Detects
 
@@ -198,10 +255,13 @@ it deciphered; whether it does has not been confirmed on a device.
 
 The Shannon diagnostic feature is designed to degrade gracefully:
 
-- **Sideload/System builds**: Feature flag is `false`, code is present but never executes
+- **Sideload/System builds**: Feature flag is `false`, code is present but never executes;
+  Service Health says "Not available on this build"
 - **OEM build on Qualcomm device**: `ShannonCapabilityDetector` returns `NO_SHANNON_MODEM`
-- **OEM build without read access**: Returns `ACCESS_DENIED`
-- **OEM build with read-only access**: `NO_WRITE_ACCESS`, reported once, re-checked every 30 minutes
+- **OEM build without read and write access**: `ACCESS_DENIED` from the detector; the
+  monitor is not started. If the detector's check passes and the open is still refused,
+  the monitor reports access denied (or `NO_WRITE_ACCESS` for a read-only open) once and
+  re-checks every 30 minutes
 - **Device node disappears or a read fails at runtime**: the monitor reconnects with
   exponential backoff (5 s, 10 s, 20 s ... up to 15 minutes) for as long as it is
   started; it never gives up. Airplane mode off, a SIM state change or a radio service
