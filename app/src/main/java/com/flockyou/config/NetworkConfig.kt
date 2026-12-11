@@ -15,7 +15,7 @@ import com.flockyou.BuildConfig
  * URL Categories:
  * - External Services: GitHub, model downloads
  * - Map Tiles: OpenStreetMap tile servers
- * - Network Checks: Tor verification, DNS checks
+ * - Network Checks: Tor verification, Tor exit country lookup (off with the default URL)
  * - Data Sources: OUI database, etc.
  */
 object NetworkConfig {
@@ -99,40 +99,15 @@ object NetworkConfig {
         get() = BuildConfig.URL_TOR_CHECK
 
     /**
-     * IP geolocation API for looking up exit node location.
-     * Note: Uses HTTP (not HTTPS) as required by ip-api.com free tier.
+     * IP geolocation API for looking up the country of the Tor exit node, used only by the
+     * user-started Tor connection test ([com.flockyou.network.TorAwareHttpClient.testTorConnection]).
+     * The default value is a plain-http URL and the client refuses anything that is not https
+     * (cleartext is also blocked by network_security_config.xml), so with the default no lookup
+     * is made and the test shows the exit IP without a country. It runs only in a build that
+     * overrides URL_IP_LOOKUP with an https URL.
      */
     val IP_LOOKUP_URL: String
         get() = BuildConfig.URL_IP_LOOKUP
-
-    /**
-     * DNS check endpoints for network RTT measurement.
-     * Multiple endpoints for reliability.
-     */
-    val DNS_CHECK_URLS: List<String>
-        get() = listOf(
-            BuildConfig.URL_DNS_CHECK_CLOUDFLARE,
-            BuildConfig.URL_DNS_CHECK_GOOGLE,
-            BuildConfig.URL_DNS_CHECK_OPENDNS
-        )
-
-    /**
-     * Cloudflare DNS check URL.
-     */
-    val DNS_CHECK_CLOUDFLARE: String
-        get() = BuildConfig.URL_DNS_CHECK_CLOUDFLARE
-
-    /**
-     * Google DNS check URL.
-     */
-    val DNS_CHECK_GOOGLE: String
-        get() = BuildConfig.URL_DNS_CHECK_GOOGLE
-
-    /**
-     * OpenDNS check URL.
-     */
-    val DNS_CHECK_OPENDNS: String
-        get() = BuildConfig.URL_DNS_CHECK_OPENDNS
 
     // ================================================================
     // Data Source URLs

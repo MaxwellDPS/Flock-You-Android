@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.flockyou.service.DetectorHealthStatus
 import com.flockyou.service.ScanError
 import com.flockyou.service.SubsystemStatus
+import com.flockyou.shannon.ShannonStatusReport
 import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.presentation
 
@@ -38,7 +39,9 @@ internal data class HealthSensorRow(
     val hasError: Boolean,
     val detectorId: String?,
     val health: DetectorHealthStatus?,
-    val subsystemStatus: SubsystemStatus?
+    val subsystemStatus: SubsystemStatus?,
+    /** False for a row that only says the sensor is not part of this build; left out of "N of M running". */
+    val countsInSummary: Boolean = true
 )
 
 /** Which sensors this build has; features compiled out are left out of the list. */
@@ -82,7 +85,13 @@ internal data class HealthSensorInputs(
     val gnssMonitorStatus: SubsystemStatus,
     val shannonDiagStatus: SubsystemStatus,
     /** ESP32 sniffer and Wi-Fi monitor status (MainViewModel.hardwareState). */
-    val hardware: HardwareState = HardwareState()
+    val hardware: HardwareState = HardwareState(),
+    /**
+     * Shannon modem diagnostics as the service reports it (ScanningServiceConnection.shannonStatus). When given,
+     * the modem row is always shown with the report's own label ("No data from modem", "Access denied",
+     * "Not available on this build", ...); when null the row falls back to [shannonDiagStatus].
+     */
+    val shannonReport: ShannonStatusReport? = null
 )
 
 /**
@@ -113,8 +122,11 @@ internal fun healthSensorRows(
         wifiMonitorEnabled = features.wifiMonitor,
         espSnifferEnabled = features.espSniffer
     )
-    // Modem diagnostics: OEM builds, or whenever the session reports something other than Idle.
-    if (features.shannon && (features.oemBuild || inputs.shannonDiagStatus !is SubsystemStatus.Idle)) {
+    val report = inputs.shannonReport
+    if (report != null) {
+        rows += shannonReportRow(report, inputs.shannonDiagStatus)
+    } else if (features.shannon && (features.oemBuild || inputs.shannonDiagStatus !is SubsystemStatus.Idle)) {
+        // Modem diagnostics: OEM builds, or whenever the session reports something other than Idle.
         rows += resolveSensorRow("shannon", "Modem diagnostics", inputs.shannonDiagStatus, null, h)
     }
     // Detectors the service reports that have no row above (new ids) still get one.
@@ -198,10 +210,40 @@ internal fun List<HealthSensorRow>.filteredBy(filter: HealthSensorFilter): List<
     HealthSensorFilter.ERRORS -> filter { it.hasError || it.tone == StatusTone.ERROR }
 }
 
-/** "6 of 7 sensors running". */
+/** "6 of 7 sensors running". Rows that only say "not available on this build" are not counted. */
 internal fun healthSummaryTitle(rows: List<HealthSensorRow>): String {
-    val running = rows.count { it.running }
-    return "$running of ${rows.size} sensor${if (rows.size == 1) "" else "s"} running"
+    val counted = rows.filter { it.countsInSummary }
+    val running = counted.count { it.running }
+    return "$running of ${counted.size} sensor${if (counted.size == 1) "" else "s"} running"
+}
+
+/**
+ * The "Modem diagnostics" row from the service's [ShannonStatusReport]. The status word is the report's label
+ * (Active / Starting / No data from modem / Access denied / Reconnecting / Modem diagnostic node missing /
+ * No Shannon modem / Off (cellular monitoring disabled) / Not available on this build); problems are errors,
+ * neutral states (including "Not available on this build") use the neutral inactive tone.
+ */
+internal fun shannonReportRow(report: ShannonStatusReport, status: SubsystemStatus): HealthSensorRow {
+    val tone = when (report.state.tone) {
+        ShannonStatusReport.Tone.ACTIVE -> StatusTone.ACTIVE
+        ShannonStatusReport.Tone.PROBLEM -> StatusTone.ERROR
+        ShannonStatusReport.Tone.NEUTRAL -> StatusTone.INACTIVE
+    }
+    val problem = report.state.tone == ShannonStatusReport.Tone.PROBLEM
+    return HealthSensorRow(
+        key = "shannon",
+        name = "Modem diagnostics (Shannon)",
+        statusWord = report.state.label,
+        detail = report.detail?.takeIf { it.isNotBlank() },
+        tone = tone,
+        running = report.state.tone == ShannonStatusReport.Tone.ACTIVE,
+        needsAttention = problem,
+        hasError = problem,
+        detectorId = null,
+        health = null,
+        subsystemStatus = status,
+        countsInSummary = report.state != ShannonStatusReport.State.FEATURE_DISABLED
+    )
 }
 
 /** Health phrase from the detectors that are running (detectors switched off are not unhealthy). */

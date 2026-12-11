@@ -123,7 +123,11 @@ private fun ServiceBlock(
             KeyValueRow(label = "Heap", value = "${sys.heapUsedMb} / ${sys.heapMaxMb} MB · native ${sys.nativeHeapMb} MB")
         }
     }
-    KeyValueRow(label = "Shannon", value = shannonStatusPresentation(extra.shannonDiagStatus, oemBuild).oneLine())
+    KeyValueRow(
+        label = "Shannon",
+        value = extra.shannonStatus?.let { r -> listOfNotNull(r.state.label, r.detail).joinToString(" · ") }
+            ?: shannonStatusPresentation(extra.shannonDiagStatus, oemBuild).oneLine()
+    )
     KeyValueRow(label = "GNSS monitor", value = extra.gnssMonitorStatus.presentation().oneLine())
     if (advanced && sys != null) {
         KeyValueRow(
@@ -391,7 +395,8 @@ private fun buildRawGroups(
             RawField("$name.ipc", status.toIpcString()),
             RawField("$name.detail", p.detail ?: "")
         )
-    } + RawField("scanStatus", health.scanStatus.toIpcString())
+    } + RawField("scanStatus", health.scanStatus.toIpcString()) +
+        RawField("shannonReport.ipc", extra.shannonStatus?.toIpcString() ?: "")
 
     val all = buildList {
         add(RawGroup("Subsystems · all fields", subsystems))

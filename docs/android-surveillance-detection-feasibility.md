@@ -2,6 +2,8 @@
 
 A deep technical analysis of using Android devices -- from stock sideloaded apps to custom AOSP forks -- to detect surveillance equipment, cyber attacks, and privacy threats. What actually works, what doesn't, and what becomes possible when you control the entire OS stack.
 
+> **Status (2026-12-11):** Some capabilities this note treats as custom-OS-only or not yet available now exist in the app as OEM-flavor features: Samsung Shannon modem diagnostics (`shannon/ShannonDiagMonitor.kt`, `FEATURE_SHANNON_DIAG_ENABLED`), WiFi monitor-mode capture (`FEATURE_WIFI_MONITOR_ENABLED`) and an external ESP32 sniffer (`service/EspSnifferSubsystem.kt`, `esp32_sniffer/`). Pre-unlock (direct boot) scanning exists only as a disabled skeleton (`app/src/oem/java/com/flockyou/directboot/DirectBootReceiver.kt`). The rest of this note is background research and was not re-checked.
+
 ---
 
 ## Table of Contents
@@ -151,7 +153,7 @@ BLE advertisement data is the single richest data source available to a surveill
 **Pattern-based device identification** is highly reliable. Surveillance equipment, police body cameras, trackers, and hacking tools all broadcast identifiable BLE signatures:
 
 - **Body cameras**: Axon body cameras use Nordic Semiconductor BLE (manufacturer ID 0x0059). When activated (recording starts), the Axon Signal system spikes from ~1 advertisement per second to 20-50+ per second -- a dramatic and detectable behavioral change. This is a genuinely novel detection method based on real device behavior.
-- **Trackers**: AirTag (Apple Find My UUID), Tile (Tile service UUID + manufacturer 0x00C7), Samsung SmartTag (Samsung Find My UUID) are identifiable by their service UUIDs.
+- **Trackers**: AirTag (Apple Find My UUID), Tile (Tile service UUID + manufacturer 0x067C), Samsung SmartTag (Samsung Find My UUID) are identifiable by their service UUIDs.
 - **Gunshot detectors**: ShotSpotter/Raven devices expose 7 specific BLE service UUIDs documented by GainSec security research (Device Info 0x180a, GPS 0x3100, Power 0x3200, Network 0x3300, Upload Stats 0x3400, Diagnostics 0x3500).
 - **Hacking tools**: Flipper Zero (all firmware variants: unleashed, roguemaster, xtreme, momentum), Hak5 tools (Bash Bunny, LAN Turtle, USB Rubber Ducky, Key Croc, Shark Jack, Screen Crab), SDR tools (HackRF, PortaPack), RFID tools (Proxmark, ChameleonMini) all have known BLE name patterns.
 
@@ -347,7 +349,7 @@ Cellular detection sees the most dramatic improvement with a custom OS, through 
 **Android 14 `DISALLOW_CELLULAR_2G` enforcement**: On a custom OS, you can enforce 2G disablement by default at the framework level (not just exposing it as a toggle). Combined with carrier config overrides, this provides baseline protection against 2G downgrade attacks for all users of the OS, not just those who find the setting.
 
 **Samsung Shannon SDM (`/dev/umts_dm0`) access**: On devices with Samsung Exynos modems (Pixel 6-9, Samsung Galaxy S20-S22 Exynos). Shannon modems expose diagnostic data via `/dev/umts_dm0` using the proprietary SDM (Samsung Diagnostic Message) format. The open-source [SCAT](https://github.com/fgsect/scat) tool parses SDM into GSMTAP for analysis. A custom OS can:
-- Create a SELinux domain granting access to `/dev/umts_dm0` (no magic number required for on-device access -- only USB diagnostic sessions require authentication)
+- Grant read and write access to `/dev/umts_dm0` (own SELinux type for the node plus mode `0666`; see `oem/SHANNON_INTEGRATION.md`; no magic number required for on-device access -- only USB diagnostic sessions require authentication)
 - Parse SDM messages to extract NAS and RRC signaling, including cipher mode selection, identity requests, and authentication events
 - Integrate SCAT's parsing logic as a native library for real-time signaling analysis
 - Monitor the SIPC IPC protocol on `/dev/umts_ipc0` for all 873+ baseband commands (documented by BaseMirror, CCS 2024)
@@ -436,7 +438,7 @@ GNSS spoofing detection via C/N0 uniformity analysis is academically sound and v
 
 #### How It Works
 
-Android's `AudioRecord` API provides full microphone access at up to 48 kHz sample rate. At the standard 44,100 Hz, the Nyquist frequency is 22,050 Hz, covering the target detection range of 18,000-22,000 Hz. The detection uses the Goertzel algorithm (more efficient than FFT for targeting specific frequencies) at 100 Hz steps across the near-ultrasonic range, with a threshold of 30 dB above the noise floor and a persistence requirement of 5 consecutive detections before alerting.
+Android's `AudioRecord` API provides full microphone access at up to 48 kHz sample rate. At the standard 44,100 Hz, the Nyquist frequency is 22,050 Hz, covering the target detection range of 18,000-22,000 Hz. The detection uses the Goertzel algorithm (more efficient than FFT for targeting specific frequencies) at 100 Hz steps across the near-ultrasonic range, with a threshold of 20 dB above the noise floor and a persistence requirement of 5 consecutive detections before alerting.
 
 #### Hardware Reality
 
@@ -780,7 +782,7 @@ Device selection is the most consequential decision, because chipset determines 
 | **Samsung S10/S20 (Exynos)** | Broadcom BCM4375 | **Yes (Nexmon)** | Samsung Shannon | **Yes (SDM via SCAT)** | Broadcom | WiFi attack detection focus |
 | **Google Pixel 4/5** | Qualcomm QCA6390 | **Yes (qcacld-3.0)** | Qualcomm SDX55 | **Yes (QCDM)** | Qualcomm | Cellular IMSI catcher focus (QCDM) |
 | **Google Pixel 6/7** | Broadcom BCM4389 | **Yes (Nexmon)** | Samsung Exynos 5300 | **Yes (SDM via SCAT)** | Qualcomm | Balanced (WiFi + GNSS + Shannon SDM) |
-| **Google Pixel 8/9** | Broadcom BCM4398 | Likely (Nexmon WIP) | Samsung Exynos 5400 | **SDM (untested on 5400)** | Qualcomm | Future-proofing + Gemini Nano |
+| **Google Pixel 8/9** | Broadcom BCM4398 | Likely (Nexmon WIP) | Samsung Exynos 5300 (Pixel 8) / 5400 (Pixel 9) | **SDM (run on a Pixel 9 Pro XL only)** | Qualcomm | Future-proofing + Gemini Nano |
 | **OnePlus 7/8** | Qualcomm QCA6390 | **Yes (qcacld-3.0)** | Qualcomm SDX55 | **Yes (QCDM)** | Qualcomm | Budget QCDM option |
 | **PinePhone Pro** | RTL8723CS | Limited | Quectel EG25-G | **Yes (AT commands)** | u-blox | Hardware isolation research |
 

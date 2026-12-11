@@ -661,3 +661,25 @@ advanced mode), and swipe-only actions are custom actions.
   - PR #65, audit findings: it removes CellularPattern.ROAMING_ANOMALY, GnssPattern.CONSTELLATION_CROSSCHECK, GnssPattern.POSITION_JUMP, UltrasonicPattern.TV_ATTRIBUTION and UltrasonicPattern.LOCATION_VERIFICATION. Remove them from DetectionSettingsCellularSatellite.kt and DetectionSettingsGnssRfUltrasonic.kt, and from every other ui/ list or when. It also deletes the scoring helpers calculateProperThreatScore, calculateAggregateThreatScore and DetectionRegistry.calculateAggregateThreat; remove any UI use. CellTrust's note text changed, so don't hard-code the old text.
   - SCORE BREAKDOWN (do this regardless of PR status): stored threat scores are not computed as likelihood × impact × confidence. They are per-protocol constants or anomaly scores clamped into their level's band. ThreatScoreBreakdown and any detail or advanced section that shows a likelihood / impact / confidence breakdown must not present it as the derivation. Show the stored score and level as the facts. Show the impact factor for the device type (ImpactFactors) as context. Drop the reverse-estimated likelihood and confidence numbers, or label them clearly as "explanation, not how this score was computed". Update the design's "Score breakdown" row accordingly.
   - TOR EXIT COUNTRY (branch feat/local-ip-country, PR from flock-you-android-94; do this only if it's on main): main adds a private composable TorExitCountryDatabase(database) to ui/screens/SettingsScreenSections.kt, right after the Tor "Test Connection" button. It has a title "Exit country", one explanatory text, an "Import database file" / "Replace file" button (OpenDocument picker) and "Remove", and it reads viewModel.torAwareHttpClient.ipCountryDatabase. Move it into the rework's Tor settings, after Test Connection, using design-system components and adding no view-model state. It is a local file import only; no network.
+
+## Late integration (ui-rework branch, after merging origin/main 6945d7b)
+
+- Merged main (PRs #59-#66). Conflicts: service files kept both sides (cell radio details + user trust threshold;
+  GNSS monitor + Shannon status keys in the state broadcasts; Shannon statistics + status report on stop);
+  ActiveProbesScreen keeps the rework's local slider state with main's limits (IR 100-5000 ms, replay 1-10);
+  ServiceHealthDashboard.kt keeps the rework version; docs per the MERGE NOTE.
+- DONE PR #66 Shannon status: `MainViewModel.shannonStatus` (= `ScanningServiceConnection.shannonStatus`) feeds the
+  "Modem diagnostics (Shannon)" row of Service health (`shannonReportRow` in `ServiceHealthModel.kt`), always shown,
+  with the report's labels; problem states are errors, neutral states (incl. "Not available on this build") use the
+  inactive tone and are not counted in "N of M sensors running" when the feature is compiled out. The Settings hub
+  counts use the same rows. Diagnostics shows the label + detail and a raw `shannonReport.ipc` field. Debug export
+  keeps "Shannon: ...". Main's `ShannonStatusRow.kt` (old dashboard only) is removed.
+- DONE PR #65: removed CellularPattern.ROAMING_ANOMALY, GnssPattern.POSITION_JUMP / CONSTELLATION_CROSSCHECK,
+  UltrasonicPattern.TV_ATTRIBUTION / LOCATION_VERIFICATION from the Protection sensor groups. No UI used the deleted
+  scoring helpers; CellTrust's note is read from `CellTrust.untrustedNote`, not hard-coded.
+- DONE Score breakdown: `ThreatScoreBreakdown` shows the stored score and level (bar = score/100) and the impact
+  factor as context with `SCORE_BASIS_NOTE`; the reverse-estimated likelihood / confidence are gone from it, from
+  "Why it was flagged" and from the heuristics "Score basis" (formula removed). Raw technical fields add
+  "Score basis" (`scoreBasisLine`, as in Detail.dc.html). The header's confidence word still uses the evidence
+  estimate, documented as not part of the score.
+- SKIPPED Tor exit country: `feat/local-ip-country` is not on main (no `ipCountryDatabase` in origin/main).

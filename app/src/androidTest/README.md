@@ -62,6 +62,8 @@ androidTest/
 └── README.md (this file)
 ```
 
+The instrumentation runner is `com.flockyou.HiltTestRunner` (set in `app/build.gradle.kts`).
+
 ## Running Tests
 
 ### Run All E2E Tests
@@ -197,6 +199,8 @@ App-level (`MainActivity`) tests need the main shell: grant the onboarding permi
 leave app lock off; otherwise they are reported as skipped. Turn animations off for stable waits.
 
 ## Test Coverage
+
+The sections below cover five of the suites (`OemReadinessE2ETest`, `SecurityFeaturesE2ETest`, `PrivacyFeaturesE2ETest`, `DetectionSystemE2ETest`, `DataManagementE2ETest`). The other test classes listed under Test Structure are not described here.
 
 ### 1. OEM Readiness Tests (OemReadinessE2ETest)
 
@@ -460,11 +464,13 @@ TestHelpers.generateRandomSsid()
 
 The test suite uses:
 
-- **AndroidX Test** - Core instrumentation testing
+- **AndroidX Test** - Core instrumentation testing (runner, rules, Espresso)
 - **JUnit 4** - Test framework
-- **Hilt** - Dependency injection for tests
+- **Hilt** - Dependency injection for tests (`HiltTestRunner`)
+- **Compose UI Test** (`ui-test-junit4`) - Screen tests
 - **Kotlinx Coroutines Test** - Coroutine testing utilities
-- **MockK** (optional) - Mocking framework
+- **MockK** (`mockk-android`) - Mocking framework
+- **Turbine** - Flow testing
 
 ## Best Practices
 
@@ -492,7 +498,7 @@ When validating for OEM deployment, ensure:
 
 ## Continuous Integration
 
-These tests should be run:
+The GitHub Actions workflow (`.github/workflows/android-ci.yml`) runs unit tests only; these instrumented tests need a device or emulator and are not run in CI. They should be run:
 
 - On every pull request
 - Before releases

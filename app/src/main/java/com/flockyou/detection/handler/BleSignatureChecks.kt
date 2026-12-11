@@ -144,6 +144,11 @@ internal fun BleDetectionHandler.checkAdvertisingRateSpike(context: BleDetection
 
     val detection = Detection(
         protocol = DetectionProtocol.BLUETOOTH_LE,
+        // Known mislabel: this is an advertising-rate (behaviour) detection, no service UUID
+        // was matched. The method is kept because DetectionSettingsGate.categoryAllows applies
+        // the "police tech" rule switch to signature methods only; under a behavioural method
+        // the activation alert would stop honouring that switch. Changing it needs a method
+        // of its own that the gate also lists.
         detectionMethod = DetectionMethod.BLE_SERVICE_UUID,
         deviceType = DeviceType.AXON_POLICE_TECH,
         deviceName = displayName,

@@ -34,15 +34,13 @@ private val GNSS_GROUPS = patternGroups(
     GNSS_PATTERNS,
     "Spoofing and jamming" to listOf(
         GnssPattern.SPOOFING,
-        GnssPattern.JAMMING,
-        GnssPattern.POSITION_JUMP
+        GnssPattern.JAMMING
     ),
     "Signal checks" to listOf(
         GnssPattern.SIGNAL_ANOMALY,
         GnssPattern.GEOMETRY_ANOMALY,
         GnssPattern.CLOCK_ANOMALY,
-        GnssPattern.MULTIPATH,
-        GnssPattern.CONSTELLATION_CROSSCHECK
+        GnssPattern.MULTIPATH
     )
 )
 
@@ -271,12 +269,10 @@ private val ULTRASONIC_GROUPS = patternGroups(
     ULTRASONIC_PATTERNS,
     "Advertising beacons" to listOf(
         UltrasonicPattern.AD_TRACKING,
-        UltrasonicPattern.TV_ATTRIBUTION,
         UltrasonicPattern.CROSS_DEVICE_LINKING
     ),
     "Location and monitoring" to listOf(
         UltrasonicPattern.RETAIL_ANALYTICS,
-        UltrasonicPattern.LOCATION_VERIFICATION,
         UltrasonicPattern.CONTINUOUS_MONITORING
     )
 )

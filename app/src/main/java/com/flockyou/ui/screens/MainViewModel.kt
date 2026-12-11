@@ -114,6 +114,7 @@ data class MainUiState(
     val locationStatus: com.flockyou.service.SubsystemStatus = com.flockyou.service.SubsystemStatus.Idle,
     val cellularStatus: com.flockyou.service.SubsystemStatus = com.flockyou.service.SubsystemStatus.Idle,
     val satelliteStatus: com.flockyou.service.SubsystemStatus = com.flockyou.service.SubsystemStatus.Idle,
+    val shannonStatus: com.flockyou.shannon.ShannonStatusReport = com.flockyou.shannon.ShannonStatusReport.initial(com.flockyou.config.OemFeatureFlags.SHANNON_DIAG_ENABLED), // audit fix
     val recentErrors: List<com.flockyou.service.ScanError> = emptyList(),
     // Seen devices (from IPC)
     val seenBleDevices: List<com.flockyou.service.SeenDevice> = emptyList(),
@@ -255,6 +256,8 @@ class MainViewModel @Inject constructor(
     val flipperState: StateFlow<FlipperUiState> get() = featureFlows.flipper
     val bluetoothState: StateFlow<BluetoothSensorUiState> get() = featureFlows.bluetooth
     val sensorHealthState: StateFlow<SensorHealthUiState> get() = featureFlows.sensorHealth
+    /** Named Shannon modem-diagnostics state (Service health "Modem diagnostics" row). */
+    val shannonStatus: StateFlow<com.flockyou.shannon.ShannonStatusReport> get() = serviceConnection.shannonStatus
 
     /** Sensor on/off switches of the SensorScreen header (MainViewModelSensors.kt). */
     internal val sensorSwitches = SensorSwitches(viewModelScope, application, settingsRepository, privacySettingsRepository)
@@ -460,6 +463,8 @@ class MainViewModel @Inject constructor(
                 }
             }
         }
+
+        viewModelScope.launch { serviceConnection.shannonStatus.collect { report -> _uiState.update { it.copy(shannonStatus = report) } } } // audit fix
 
         // Consolidated device/network data collection
         viewModelScope.launch {

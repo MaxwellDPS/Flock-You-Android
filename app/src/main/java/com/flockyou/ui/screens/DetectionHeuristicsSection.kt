@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import com.flockyou.data.model.Detection
 import com.flockyou.detection.ThreatScoring
 import com.flockyou.ui.components.TechnicalDetailsSection
+import com.flockyou.ui.components.SCORE_BASIS_NOTE
 import com.flockyou.ui.components.ThreatScoreBreakdown
 import com.flockyou.ui.components.measuredDbm
 import com.flockyou.ui.components.signalReading
@@ -94,7 +95,7 @@ internal fun DetectionHeuristicsContent(detection: Detection, modifier: Modifier
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
     ) {
-        // Likelihood / impact / confidence bar, base likelihood and confidence factors
+        // Stored score and level (the facts) plus the device type's impact factor as context
         ThreatScoreBreakdown(detection = detection)
 
         Surface(
@@ -202,13 +203,11 @@ internal fun DetectionHeuristicsContent(detection: Detection, modifier: Modifier
 
                 // Score calculation
                 Column {
-                    HeuristicLabel("Score Calculation", onContainer)
+                    HeuristicLabel("Score basis", onContainer)
                     Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
-                    Text(
-                        text = "threat_score = base_likelihood × impact_factor × confidence",
-                        style = FlockTheme.typography.dataSmall,
-                        color = muted
-                    )
+                    // Stored scores are per-protocol constants or anomaly scores clamped into their level's
+                    // band; they are not likelihood × impact × confidence. The rows above are context only.
+                    HeuristicNote(SCORE_BASIS_NOTE, muted)
                     Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
                     Row(
                         modifier = Modifier.fillMaxWidth(),

@@ -130,6 +130,7 @@ fun MainViewModel.exportAllDebugInfo(): String {
     sb.appendLine("Location: ${state.locationStatus}")
     sb.appendLine("Cellular: ${state.cellularStatus}")
     sb.appendLine("Satellite: ${state.satelliteStatus}")
+    sb.appendLine("Shannon: ${state.shannonStatus.toIpcString()}") // audit fix
     sb.appendLine()
 
     // Detection Summary

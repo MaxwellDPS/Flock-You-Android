@@ -17,12 +17,12 @@ When adding a new detection, update these files **in order**:
 
 1. **Detection.kt** - Add `DeviceType` enum value
 2. **Detection.kt** - Add `DetectionMethod` enum value (if new method needed)
-3. **ThreatScoring.kt** - Add impact factor for the new `DeviceType`
-4. **DetectionPatterns.kt** - Add detection patterns (SSID, BLE name, MAC OUI, Service UUID)
-5. **DetectionPatterns.kt** - Add `DeviceTypeInfo` entry with description and context
+3. **ImpactFactors.kt** - Add impact factor for the new `DeviceType` (single table; `ThreatScoring.kt` and `Detection.kt` delegate to it)
+4. **Pattern files** - Add detection patterns: `SsidPatterns.kt` (SSID), `BleNamePatterns.kt` (BLE name), `DetectionPatternsIdentityTables.kt` / `DetectionPatternsVendorOuis.kt` (MAC OUI), `VendorBleSignatures.kt` (BLE company ID / service UUID)
+5. **DeviceTypeInfoEntries.kt** - Add `DeviceTypeInfo` entry with description and context
 6. **Handler File** - Add detection logic to appropriate handler (if needed)
 7. **Handler File** - Add LLM prompt generation for the new device type
-8. **Components.kt** - Add icon mapping (if custom icon needed)
+8. **ThemeExtensions.kt** - Add icon mapping (if custom icon needed)
 9. **Tests** - Add unit tests for pattern matching and scoring
 10. **Documentation** - Update relevant docs
 
@@ -39,13 +39,19 @@ Flock-You uses a **handler-based architecture** where each detection protocol (W
 | Component | Purpose | Location |
 |-----------|---------|----------|
 | Detection.kt | Data model - DeviceType, DetectionMethod enums | `app/src/main/java/com/flockyou/data/model/` |
-| DetectionPatterns.kt | Pattern database - SSID, BLE, MAC, UUID patterns | `app/src/main/java/com/flockyou/data/model/` |
-| ThreatScoring.kt | Scoring system - impact factors, confidence | `app/src/main/java/com/flockyou/detection/` |
-| WifiDetectionHandler.kt | WiFi AP scanning | `app/src/main/java/com/flockyou/detection/handlers/` |
-| BleDetectionHandler.kt | Bluetooth LE devices | `app/src/main/java/com/flockyou/detection/handlers/` |
-| CellularDetectionHandler.kt | Cell tower anomalies | `app/src/main/java/com/flockyou/detection/handlers/` |
-| GnssDetectionHandler.kt | GPS/satellite spoofing | `app/src/main/java/com/flockyou/detection/handlers/` |
-| UltrasonicDetector.kt | Audio/ultrasonic beacons | `app/src/main/java/com/flockyou/detection/` |
+| DetectionPatterns.kt | Pattern database object - lookups, `MacPrefix` / `DeviceTypeInfo` classes; aggregates the table files below | `app/src/main/java/com/flockyou/data/model/` |
+| SsidPatterns.kt, BleNamePatterns.kt | SSID and BLE name regex lists (`DetectionPattern` entries) | `app/src/main/java/com/flockyou/data/model/` |
+| DetectionPatternsIdentityTables.kt, DetectionPatternsVendorOuis.kt | MAC OUI prefixes, Raven service UUIDs, tracker specs | `app/src/main/java/com/flockyou/data/model/` |
+| VendorBleSignatures.kt | BLE company ID / 16-bit service UUID signatures | `app/src/main/java/com/flockyou/data/model/` |
+| DeviceTypeInfoEntries.kt | Per-device-type descriptions | `app/src/main/java/com/flockyou/data/model/` |
+| ImpactFactors.kt | Impact factor table (single source for all device types) | `app/src/main/java/com/flockyou/detection/` |
+| ThreatScoring.kt | Scoring system - confidence, severity (impact factors delegate to ImpactFactors.kt) | `app/src/main/java/com/flockyou/detection/` |
+| WifiDetectionHandler.kt | WiFi AP scanning | `app/src/main/java/com/flockyou/detection/handler/` |
+| BleDetectionHandler.kt | Bluetooth LE devices | `app/src/main/java/com/flockyou/detection/handler/` |
+| CellularDetectionHandler.kt | Cell tower anomalies | `app/src/main/java/com/flockyou/detection/handler/` |
+| GnssDetectionHandler.kt | GPS/satellite spoofing | `app/src/main/java/com/flockyou/detection/handler/` |
+| UltrasonicDetectionHandler.kt | Audio/ultrasonic beacons (handler) | `app/src/main/java/com/flockyou/detection/handler/` |
+| UltrasonicDetector.kt | Audio capture and beacon detection | `app/src/main/java/com/flockyou/service/` |
 
 ---
 
@@ -77,12 +83,14 @@ enum class DeviceType(val displayName: String, val emoji: String) {
 
 ### Step 2: Configure Impact Factor
 
-**File:** `app/src/main/java/com/flockyou/detection/ThreatScoring.kt`
+**File:** `app/src/main/java/com/flockyou/detection/ImpactFactors.kt`
 
 ```kotlin
-private val impactFactors: Map<DeviceType, Double> = mapOf(
-    DeviceType.YOUR_NEW_DEVICE to 1.2,  // Choose appropriate value
-)
+object ImpactFactors {
+    private val factors: Map<DeviceType, Double> = mapOf(
+        DeviceType.YOUR_NEW_DEVICE to 1.2,  // Choose appropriate value
+    )
+}
 ```
 
 **Impact Factor Scale:**
@@ -97,13 +105,14 @@ private val impactFactors: Map<DeviceType, Double> = mapOf(
 | 0.7-0.8 | Lower - Consumer IoT, some privacy concern | RING_DOORBELL, NEST_CAMERA |
 | 0.5-0.6 | Minimal - Infrastructure, low privacy impact | TRAFFIC_SENSOR, TOLL_READER |
 
-**Also update:** `Detection.kt` `getImpactFactorForDeviceType()` with same value.
+**Nothing else to update:** `ThreatScoring.getImpactFactor()` and `Detection.kt` `getImpactFactorForDeviceType()` both delegate to `ImpactFactors.get()`. `ImpactFactorsTest` fails if a `DeviceType` has no entry.
 
 ### Step 3: Add Detection Patterns
 
-**File:** `app/src/main/java/com/flockyou/data/model/DetectionPatterns.kt`
+**Files:** all under `app/src/main/java/com/flockyou/data/model/`. `DetectionPatterns.kt` only aggregates these tables.
 
 #### SSID Patterns (WiFi)
+**File:** `SsidPatterns.kt` (`SsidPatterns.entries`)
 ```kotlin
 DetectionPattern(
     type = PatternType.SSID_REGEX,
@@ -117,6 +126,7 @@ DetectionPattern(
 ```
 
 #### BLE Name Patterns
+**File:** `BleNamePatterns.kt` (`BleNamePatterns.entries`)
 ```kotlin
 DetectionPattern(
     type = PatternType.BLE_NAME_REGEX,
@@ -129,6 +139,7 @@ DetectionPattern(
 ```
 
 #### MAC Address OUI Prefixes
+**File:** `DetectionPatternsIdentityTables.kt` (`detectionPatternsMacPrefixes`), or a vendor group in `DetectionPatternsVendorOuis.kt`. Take the OUI from the bundled IEEE list (`app/src/main/assets/oui.csv`) and cite it in a comment.
 ```kotlin
 MacPrefix(
     prefix = "AA:BB:CC",  // Format: XX:XX:XX (uppercase)
@@ -139,19 +150,31 @@ MacPrefix(
 ),
 ```
 
-#### BLE Service UUIDs
+#### BLE Service UUIDs / Company IDs
+**File:** `VendorBleSignatures.kt` (`VendorBleSignatures.entries`) for Bluetooth SIG company IDs and 16-bit member UUIDs. (Raven's 128-bit service UUIDs are `RavenServiceInfo` entries in `DetectionPatternsIdentityTables.kt`.) Take the values from the Bluetooth SIG assigned numbers and cite them in a comment.
 ```kotlin
-UUID.fromString("XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX") to DeviceType.YOUR_NEW_DEVICE,
+VendorBleSignature(
+    id = "your_device",
+    deviceType = DeviceType.YOUR_NEW_DEVICE,
+    manufacturer = "Manufacturer Name",
+    threatScore = 80,
+    description = "What matched and why",
+    companyIds = setOf(0xXXXX),        // Bluetooth SIG company identifier
+    serviceUuids16 = setOf(0xXXXX),    // Bluetooth SIG 16-bit member UUID
+    requireBoth = false
+),
 ```
 
 ### Step 4: Add Device Type Info (For LLM Context)
 
+**File:** `app/src/main/java/com/flockyou/data/model/DeviceTypeInfoEntries.kt` - add a branch to the `when` in `DeviceTypeInfoEntries.getInfo()`.
+
 ```kotlin
-DeviceType.YOUR_NEW_DEVICE to DeviceTypeInfo(
-    description = """
-        Detailed description of what this device is.
-        Include purpose, functionality, typical deployment.
-    """.trimIndent(),
+DeviceType.YOUR_NEW_DEVICE -> DetectionPatterns.DeviceTypeInfo(
+    name = "Device Name",
+    shortDescription = "One-line category",
+    fullDescription = "Detailed description of what this device is. " +
+        "Include purpose, functionality, typical deployment.",
 
     capabilities = listOf(
         "Capability 1",
@@ -159,21 +182,19 @@ DeviceType.YOUR_NEW_DEVICE to DeviceTypeInfo(
         "Capability 3"
     ),
 
-    privacyConcerns = """
-        What data is collected, how long retained,
-        who has access, legal considerations.
-    """.trimIndent(),
+    privacyConcerns = listOf(
+        "What data is collected, how long retained",
+        "Who has access, legal considerations"
+    ),
 
     recommendations = listOf(
         "Recommendation 1",
         "How to verify the detection"
-    ),
-
-    realWorldSources = listOf(
-        "https://example.com/research-paper"
     )
 )
 ```
+
+`DeviceTypeInfo` has no source-URL field; put research URLs in the pattern's `sourceUrl`.
 
 ### Step 5: Handler Implementation (If Needed)
 
@@ -187,7 +208,9 @@ Most new device types only need pattern additions. But if custom logic is requir
 | Bluetooth LE | BleDetectionHandler.kt |
 | Cellular anomalies | CellularDetectionHandler.kt |
 | GPS/GNSS spoofing | GnssDetectionHandler.kt |
-| Ultrasonic/audio | UltrasonicDetector.kt |
+| Ultrasonic/audio | UltrasonicDetectionHandler.kt (detector: `service/UltrasonicDetector.kt`) |
+
+Handlers live in `app/src/main/java/com/flockyou/detection/handler/`. Several are split across files (for example `BleSignatureChecks.kt`, `BleTrackerAnalysis.kt`, `CellularDetectionHandlerDescriptions.kt`); see the split table in `CLAUDE.md`.
 
 ---
 
@@ -236,7 +259,7 @@ pattern$           # Ends with
 
 ## Testing Requirements
 
-Create tests in the appropriate test file:
+Create tests in the appropriate test file (pattern tests: `app/src/test/java/com/flockyou/data/model/DetectionPatternsTest.kt`, `VendorSignaturePatternsTest.kt`; scoring: `app/src/test/java/com/flockyou/detection/ThreatScoringTest.kt`, `ImpactFactorsTest.kt`). Run with `./gradlew testSideloadDebugUnitTest`.
 
 ```kotlin
 @Test
@@ -267,15 +290,15 @@ fun `impact factor exists for YOUR_NEW_DEVICE`() {
 
 ### Required Changes
 - [ ] `Detection.kt` - `DeviceType` enum value added
-- [ ] `Detection.kt` - `getImpactFactorForDeviceType()` updated
-- [ ] `ThreatScoring.kt` - Impact factor in `impactFactors` map
-- [ ] `DetectionPatterns.kt` - Pattern(s) added
-- [ ] `DetectionPatterns.kt` - `DeviceTypeInfo` entry added
+- [ ] `ImpactFactors.kt` - Impact factor in the `factors` map
+- [ ] `SsidPatterns.kt` / `BleNamePatterns.kt` / `DetectionPatternsIdentityTables.kt` / `VendorBleSignatures.kt` - Pattern(s) added
+- [ ] `DeviceTypeInfoEntries.kt` - `DeviceTypeInfo` entry added
 
 ### Conditional Changes
 - [ ] `Detection.kt` - `DetectionMethod` enum (if new method)
 - [ ] Handler file - Custom detection logic (if needed)
-- [ ] `Components.kt` - Custom icon (if emoji insufficient)
+- [ ] `ThemeExtensions.kt` - Custom icon (if emoji insufficient)
+- [ ] `data/DetectionSettings.kt` pattern enum and `data/ProtectionPreset.kt` - if the detection needs its own settings toggle
 
 ### Quality Checks
 - [ ] Pattern regex tested with positive and negative cases

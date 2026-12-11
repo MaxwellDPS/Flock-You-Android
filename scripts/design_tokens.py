@@ -696,7 +696,16 @@ def build_outputs(tokens: dict) -> dict:
 
 
 def main(argv) -> int:
-    check = "--check" in argv
+    args = list(argv)
+    if "-h" in args or "--help" in args:
+        print(__doc__)
+        return 0
+    unknown = [a for a in args if a != "--check"]
+    if unknown:
+        # Never regenerate on a mistyped option: writing files is the default action.
+        print("unknown argument: " + " ".join(unknown) + " (see --help)", file=sys.stderr)
+        return 2
+    check = "--check" in args
     tokens = load_tokens()
     problems = ["CONTRAST FAIL " + p for p in contrast_failures(tokens)]
     problems += ["LINT " + p for p in source_lint()]

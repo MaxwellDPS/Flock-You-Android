@@ -262,6 +262,13 @@ class CellularMonitor(
     internal var minAnomalyIntervalMs: Long = DEFAULT_MIN_ANOMALY_INTERVAL_MS
     internal var globalAnomalyCooldownMs: Long = DEFAULT_GLOBAL_ANOMALY_COOLDOWN_MS
 
+    // User-tunable thresholds (applyThresholds() in CellularMonitorSupport.kt, mapped by
+    // ThresholdMapping.cellular()). The defaults are the built-in constants.
+    @Volatile internal var signalSpikeThresholdDbm: Int = SIGNAL_SPIKE_THRESHOLD
+    @Volatile internal var rapidSwitchCountStationary: Int = RAPID_SWITCH_COUNT_WALKING
+    @Volatile internal var rapidSwitchCountMoving: Int = RAPID_SWITCH_COUNT_DRIVING
+    @Volatile internal var trustedCellThreshold: Int = TRUSTED_CELL_THRESHOLD
+
     // Monitoring state - use volatile for thread visibility
     @Volatile private var isMonitoring = false
     @Volatile internal var currentLatitude: Double? = null
@@ -1289,7 +1296,7 @@ class CellularMonitor(
     internal fun isCellTrusted(cellId: String?): Boolean {
         if (cellId == null) return false
         val info = trustedCells[cellId] ?: return false
-        return info.seenCount >= TRUSTED_CELL_THRESHOLD
+        return info.seenCount >= trustedCellThreshold
     }
     
     // ==================== STATIONARY CELL CHANGE PATTERN ANALYSIS ====================

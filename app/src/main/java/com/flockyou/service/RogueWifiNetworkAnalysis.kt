@@ -6,8 +6,6 @@ import android.util.Log
 import com.flockyou.data.model.*
 import com.flockyou.service.RogueWifiMonitor.AnomalyConfidence
 import com.flockyou.service.RogueWifiMonitor.Companion.COMMON_LEGITIMATE_SSIDS
-import com.flockyou.service.RogueWifiMonitor.Companion.HIDDEN_CAMERA_OUIS
-import com.flockyou.service.RogueWifiMonitor.Companion.HIDDEN_CAMERA_SSID_PATTERNS
 import com.flockyou.service.RogueWifiMonitor.Companion.JOKE_SURVEILLANCE_SSID_PATTERNS
 import com.flockyou.service.RogueWifiMonitor.FollowingNetworkAnalysis
 import com.flockyou.service.RogueWifiMonitor.NetworkHistory
@@ -32,22 +30,42 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
     var suspicionReason: String? = null
     var threatLevel = ThreatLevel.INFO
 
-    // Check for hidden camera OUIs
-    if (oui in HIDDEN_CAMERA_OUIS) {
-        suspicionReason = "Known hidden camera manufacturer (${getManufacturerFromOui(oui)})"
-        threatLevel = ThreatLevel.MEDIUM
+    // Hidden camera: camera-maker OUI and / or camera-style SSID (rating: HiddenCameraWifiRules)
+    val camera = HiddenCameraWifiRules.verdict(ssid, bssid)
+    if (camera != null) {
+        val manufacturer = getManufacturerFromOui(oui)
+        suspicionReason = if (camera.ssidMatch) {
+            "Hidden camera SSID pattern: $ssid"
+        } else if (camera.genericNameOnly) {
+            "Smart device setup-mode name (may be a camera): $ssid"
+        } else {
+            "Known hidden camera manufacturer ($manufacturer)"
+        }
+        threatLevel = camera.threatLevel
+
+        // Networks the signature database matches are reported by WifiDetectionHandler.
+        // The key carries the rating, so a network first seen by maker only is reported
+        // again at once when its name shows it to be a camera.
+        val cameraKey = "$bssid|${camera.threatScore}"
+        if (!camera.coveredBySignature &&
+            hiddenCameraCooldown.tryAcquire(cameraKey, System.currentTimeMillis())
+        ) {
+            reportAnomaly(
+                type = WifiAnomalyType.HIDDEN_CAMERA,
+                description = HiddenCameraWifiRules.description(camera),
+                technicalDetails = HiddenCameraWifiRules.technicalDetails(camera, ssid, manufacturer),
+                ssid = ssid.ifEmpty { null },
+                bssid = bssid,
+                rssi = WifiRssi.measuredOrNull(result.level),
+                confidence = camera.confidence,
+                contributingFactors = HiddenCameraWifiRules.factors(camera, manufacturer),
+                cooldownKey = cameraKey,
+                threatScore = camera.threatScore
+            )
+        }
     }
 
-    // Check for hidden camera SSID patterns
     if (ssid.isNotEmpty()) {
-        for (pattern in HIDDEN_CAMERA_SSID_PATTERNS) {
-            if (pattern.matches(ssid)) {
-                suspicionReason = "Hidden camera SSID pattern: $ssid"
-                threatLevel = ThreatLevel.MEDIUM
-                break
-            }
-        }
-
         // Check for surveillance van patterns
         // FIRST: Check if this is an obvious JOKE SSID (e.g., "FBI Van", "CIA Surveillance")
         // Real surveillance uses BLAND names, not movie references. Skip jokes entirely.
@@ -76,7 +94,10 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
                     ssid = ssid,
                     bssid = bssid,
                     rssi = WifiRssi.measuredOrNull(result.level),
-                    confidence = if (verdict.corroborated) AnomalyConfidence.MEDIUM else AnomalyConfidence.LOW,
+                    // Same level as the list entry above and as the corroborated fleet-router
+                    // OUI match in WifiDetectionHandler (table score 85 = HIGH). It used to be
+                    // MEDIUM here, so the stored row was MEDIUM / 69 and nothing was notified.
+                    confidence = if (verdict.corroborated) AnomalyConfidence.HIGH else AnomalyConfidence.LOW,
                     contributingFactors = verdict.factors + listOf(
                         "Manufacturer: ${getManufacturerFromOui(oui)}",
                         "Note: Joke SSIDs like 'FBI Van' are filtered out"
@@ -251,22 +272,22 @@ internal fun RogueWifiMonitor.getManufacturerFromOui(oui: String): String {
         "E0:50:8B", "3C:EF:8C", "4C:11:BF", "A0:BD:1D",
         "90:02:A9" -> "Dahua"
 
-        // === Known spy/covert camera manufacturers ===
-        "00:18:AE" -> "Shenzhen TVT (Hidden Cameras)"
-        "7C:DD:90" -> "Shenzhen Ogemray (Spy Cameras)"
-        "E8:AB:FA" -> "Shenzhen Reecam (Nanny Cams)"
-        "AC:B7:4D" -> "LIFI Labs (Covert Cameras)"
+        // Names below follow the IEEE registry (assets/oui.csv)
+        "00:18:AE" -> "TVT (DVRs and Cameras)"
+        "7C:DD:90" -> "Shenzhen Ogemray (Camera Modules)"
+        "E8:AB:FA" -> "Shenzhen Reecam (Cameras)"
         "EC:71:DB" -> "Reolink"
-        "48:02:2A" -> "Shenzhen B-Link (Mini Cameras)"
+        "48:02:2A" -> "B-Link Electronic (WiFi Modules)"
 
-        // === Espressif (IoT chipsets - common in cheap cameras) ===
+        // === Espressif (IoT chipsets: smart plugs, bulbs, some cheap cameras) ===
         "5C:CF:7F", "60:01:94", "A4:7B:9D", "24:0A:C4", "84:F3:EB", "B0:A7:32" -> "Espressif (IoT Chip)"
 
         // === Common consumer camera brands ===
         "2C:AA:8E", "D0:3F:27" -> "Wyze Labs"
-        "78:8B:2A", "64:09:80", "F8:A4:5F" -> "Xiaomi/YI Camera"
-        "9C:8E:CD", "C0:25:67" -> "Amcrest/Foscam"
-        "00:62:6E" -> "Foscam"
+        "78:8B:2A" -> "Zhen Shi Information Technology (YI Camera)"
+        "64:09:80", "F8:A4:5F" -> "Xiaomi"
+        "9C:8E:CD" -> "Amcrest"
+        "C0:25:67" -> "Nexxt Solutions"
 
         // === Fleet/Surveillance vehicle equipment ===
         "00:0E:8E", "00:11:75", "00:14:3E", "00:A0:D5" -> "Sierra Wireless (Fleet Router)"

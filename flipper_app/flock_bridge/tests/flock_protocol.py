@@ -436,8 +436,8 @@ class FlockIrStrobePayload:
     duration_ms: int = 1000
 
     def pack(self) -> bytes:
-        return struct.pack('<HBH', self.frequency_hz, min(self.duty_cycle, 100),
-                          min(max(self.duration_ms, 100), 10000))
+        return struct.pack('<HBH', self.frequency_hz, min(max(self.duty_cycle, 1), 100),
+                          min(max(self.duration_ms, 100), 5000))
 
     @classmethod
     def unpack(cls, data: bytes) -> 'FlockIrStrobePayload':
@@ -471,7 +471,7 @@ class FlockSubGhzReplayPayload:
     def pack(self) -> bytes:
         data_bytes = self.data[:self.MAX_DATA_SIZE]
         return struct.pack('<IHB', self.frequency, len(data_bytes),
-                          min(self.repeat_count, 100)) + data_bytes
+                          min(max(self.repeat_count, 1), 10)) + data_bytes
 
     @classmethod
     def unpack(cls, data: bytes) -> 'FlockSubGhzReplayPayload':

@@ -99,6 +99,8 @@ object ScanningServiceIpc {
     const val KEY_LOCATION_STATUS = "location_status"
     const val KEY_CELLULAR_STATUS = "cellular_status"
     const val KEY_SATELLITE_STATUS = "satellite_status"
+    /** [com.flockyou.shannon.ShannonStatusReport.toIpcString]; in MSG_STATE_UPDATE and MSG_SUBSYSTEM_STATUS */
+    const val KEY_SHANNON_STATUS = "shannon_status"
     const val KEY_ERROR_MESSAGE = "error_message"
 
     // Bundle keys for scan settings
@@ -243,6 +245,7 @@ object ScanningServiceIpc {
                             satelliteStatus = bundle.getString(KEY_SATELLITE_STATUS, "Idle"),
                             gnssMonitorStatus = bundle.getString(KEY_GNSS_MONITOR_STATUS)
                         )
+                        connection.updateShannonStatus(bundle.getString(KEY_SHANNON_STATUS))
                     }
                     MSG_SCANNING_STARTED -> {
                         connection.updateScanning(true)
@@ -267,6 +270,7 @@ object ScanningServiceIpc {
                             satelliteStatus = bundle.getString(KEY_SATELLITE_STATUS),
                             gnssMonitorStatus = bundle.getString(KEY_GNSS_MONITOR_STATUS)
                         )
+                        connection.updateShannonStatus(bundle.getString(KEY_SHANNON_STATUS))
                     }
                     MSG_SEEN_BLE_DEVICES -> {
                         val json = msg.data?.getString(KEY_JSON_DATA)

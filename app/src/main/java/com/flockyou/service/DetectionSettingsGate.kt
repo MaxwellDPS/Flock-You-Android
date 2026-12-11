@@ -115,7 +115,7 @@ object DetectionSettingsGate {
         DetectionMethod.GNSS_GEOMETRY_ANOMALY -> GnssPattern.GEOMETRY_ANOMALY
         DetectionMethod.GNSS_CLOCK_ANOMALY -> GnssPattern.CLOCK_ANOMALY
         DetectionMethod.GNSS_MULTIPATH -> GnssPattern.MULTIPATH
-        // Constellation dropout is also a jamming symptom; not tied to the cross-check toggle
+        // Constellation anomalies have no toggle of their own: unmapped (passes)
         else -> null
     }
 
@@ -135,6 +135,7 @@ object DetectionSettingsGate {
         DetectionMethod.ULTRASONIC_RETAIL_BEACON -> UltrasonicPattern.RETAIL_ANALYTICS
         DetectionMethod.ULTRASONIC_CROSS_DEVICE -> UltrasonicPattern.CROSS_DEVICE_LINKING
         DetectionMethod.ULTRASONIC_CONTINUOUS -> UltrasonicPattern.CONTINUOUS_MONITORING
+        // ULTRASONIC_TRACKING_BEACON / ULTRASONIC_UNKNOWN: see ultrasonicAnomalyPattern
         else -> null
     }
 
@@ -166,6 +167,10 @@ object DetectionSettingsGate {
         "RETAIL_BEACON" -> UltrasonicPattern.RETAIL_ANALYTICS
         "CROSS_DEVICE_TRACKING" -> UltrasonicPattern.CROSS_DEVICE_LINKING
         "CONTINUOUS_ULTRASONIC" -> UltrasonicPattern.CONTINUOUS_MONITORING
+        // TRACKING_BEACON (a known beacon source outside the categories above) and
+        // UNKNOWN_ULTRASONIC (a stable tone from no known source) have no toggle on purpose:
+        // they stay reported whenever ultrasonic detection is on. Do not map them to a
+        // category switch; that would silently drop them for everyone who has it off.
         else -> null
     }
 

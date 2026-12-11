@@ -708,8 +708,8 @@ private fun SafetyLimitsCard(
                         onValueChange = { localIrMs = it },
                         onValueChangeFinished = { onUpdateLimits(null, localIrMs.toInt(), null) },
                         modifier = Modifier.semantics { contentDescription = "Max IR strobe duration"; stateDescription = "${localIrMs.toInt()} milliseconds" },
-                        valueRange = 100f..10000f,
-                        steps = 98
+                        valueRange = 100f..5000f,
+                        steps = 48
                     )
 
                     // Replay Count
@@ -722,8 +722,8 @@ private fun SafetyLimitsCard(
                         onValueChange = { localReplayCount = it },
                         onValueChangeFinished = { onUpdateLimits(null, null, localReplayCount.toInt()) },
                         modifier = Modifier.semantics { contentDescription = "Max replay count"; stateDescription = "${localReplayCount.toInt()}" },
-                        valueRange = 1f..100f,
-                        steps = 98
+                        valueRange = 1f..10f,
+                        steps = 8
                     )
                 }
             }

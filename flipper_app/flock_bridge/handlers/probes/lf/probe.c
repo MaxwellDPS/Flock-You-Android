@@ -26,8 +26,8 @@ void handle_lf_probe_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t lengt
     FURI_LOG_I(TAG, "LF Probe TX: %u ms", lf_payload.duration_ms);
 
     // Validate duration (capped at the per-command airtime limit)
-    if (lf_payload.duration_ms < 10 || lf_payload.duration_ms > FLOCK_PROBE_MAX_AIRTIME_MS) {
-        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "Duration must be 10-5000ms");
+    if (lf_payload.duration_ms < 100 || lf_payload.duration_ms > FLOCK_PROBE_MAX_AIRTIME_MS) {
+        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "Duration must be 100-5000ms");
         return;
     }
 

@@ -18,12 +18,9 @@ import com.flockyou.service.CellularMonitor.CellularEventType
 import com.flockyou.service.CellularMonitor.Companion.AGGRESSIVE_HANDOFF_CARRIERS
 import com.flockyou.service.CellularMonitor.Companion.EDGE_TRIGGERED_ANOMALY_INTERVAL_MS
 import com.flockyou.service.CellularMonitor.Companion.NR_5G_MINIMUM_IMSI_SCORE_TO_REPORT
-import com.flockyou.service.CellularMonitor.Companion.RAPID_SWITCH_COUNT_DRIVING
-import com.flockyou.service.CellularMonitor.Companion.RAPID_SWITCH_COUNT_WALKING
 import com.flockyou.service.CellularMonitor.Companion.SUSPICIOUS_MCC_MNC
 import com.flockyou.service.CellularMonitor.Companion.TAG
 import com.flockyou.service.CellularMonitor.Companion.TRUSTED_CELL_LOCATION_RADIUS
-import com.flockyou.service.CellularMonitor.Companion.TRUSTED_CELL_THRESHOLD
 import com.flockyou.service.CellularMonitor.EncryptionStrength
 import com.flockyou.service.CellularMonitor.MovementType
 import com.flockyou.service.CellularMonitor.StationaryCellChangeEvent
@@ -31,6 +28,14 @@ import com.flockyou.service.CellularMonitor.StationaryCellPatternResult
 import kotlinx.coroutines.*
 
 // Anomaly detection of CellularMonitor: cell-change analysis, stationary cell patterns and anomaly reporting.
+
+/**
+ * IMSI score of a report for a test / reserved network ID (SUSPICIOUS_MCC_MNC). Such an ID on
+ * a public network is definitive by itself, so the report is never rated below CRITICAL
+ * whatever the rest of the heuristics say.
+ */
+internal fun suspiciousNetworkScore(heuristicScore: Int): Int =
+    maxOf(heuristicScore, com.flockyou.detection.config.DetectionConstants.Cellular.IMSI_CRITICAL_THRESHOLD).coerceAtMost(100)
 
 internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot, current: CellSnapshot) {
     // Global cooldown - don't spam alerts. The analysis below always runs, because it
@@ -75,7 +80,10 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
             confidence = AnomalyConfidence.CRITICAL,
             current = current,
             previous = previous,
-            analysis = analysis
+            // Severity is derived from the IMSI score, which has no term for a test network
+            // ID. Without the floor a test network on an otherwise quiet LTE cell scored
+            // under 30, was rated INFO and was dropped by the detection handler.
+            analysis = analysis.copy(imsiCatcherScore = suspiciousNetworkScore(analysis.imsiCatcherScore))
         )
         return // Don't analyze further - this is definitive
     }
@@ -255,7 +263,7 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
     // 4. Check for rapid cell switching
     val recentChanges = countRecentCellChanges(60_000)
     // Unknown movement keeps the stricter (stationary) switching threshold
-    val switchThreshold = if (isStationary || !movementKnown) RAPID_SWITCH_COUNT_WALKING else RAPID_SWITCH_COUNT_DRIVING
+    val switchThreshold = if (isStationary || !movementKnown) rapidSwitchCountStationary else rapidSwitchCountMoving
 
     val rapidSwitching = recentChanges > switchThreshold
     if (rapidSwitching) {
@@ -538,7 +546,7 @@ internal fun CellularMonitor.isInFamiliarArea(): Boolean {
     // everywhere "familiar", causing too many false positives.
     val trustedCellsNearby = trustedCells.values.count { cell ->
         // Only count cells that are actually trusted (seen enough times)
-        cell.seenCount >= TRUSTED_CELL_THRESHOLD &&
+        cell.seenCount >= trustedCellThreshold &&
         cell.locations.any { (cellLat, cellLon) ->
             kotlin.math.abs(lat - cellLat) < TRUSTED_CELL_LOCATION_RADIUS &&
             kotlin.math.abs(lon - cellLon) < TRUSTED_CELL_LOCATION_RADIUS

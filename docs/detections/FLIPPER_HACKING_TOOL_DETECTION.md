@@ -161,7 +161,7 @@ The system uses multiple detection methods to identify Flipper Zero devices:
 
 #### BLE Name Patterns
 
-From `DetectionPatterns.kt`:
+From `data/model/BleNamePatterns.kt`. A Flipper Zero is identified by its advertised Bluetooth name only; a match is stored with detection method `BLE_DEVICE_NAME` and device type `FLIPPER_ZERO`, and its threat level is derived from the pattern's score (`scoreToThreatLevel`):
 
 ```kotlin
 // Default Flipper Zero naming pattern
@@ -179,7 +179,7 @@ description = "Flipper Zero (serial number format)"
 
 ```kotlin
 // Custom firmware naming patterns
-pattern = "(?i)^(unleashed|roguemaster|xtreme|momentum)[_\\- ]?.*"
+pattern = "(?i)^(unleashed|roguemaster|xtreme|momentum(?![_\\- ]?(\\d|true|sport|free|wireless|in-?ear|on-?ear)))[_\\- ]?.*"  // "momentum" excludes Sennheiser Momentum headphone names
 threatScore = 75  // Higher score for custom firmware
 description = "Flipper Zero with custom firmware - enhanced capabilities"
 ```
@@ -256,7 +256,7 @@ graph LR
 
 ### Capabilities
 
-From `DetectionPatterns.kt`:
+As listed in the app's Flipper Zero device information (`FlipperCapabilities` in `detection/handler/BleDetectionModels.kt`, device info in `data/model/DeviceTypeInfoEntries.kt`):
 
 | Capability | Frequency/Technology | Use Cases | Concern Level |
 |------------|---------------------|-----------|---------------|
@@ -276,24 +276,29 @@ From `DetectionPatterns.kt`:
 
 ### Detection Thresholds
 
-From `BleDetectionHandler.kt`:
+From `detection/config/DetectionConstants.kt` (`DetectionConstants.Ble`, re-exported by `BleDetectionHandler`):
 
 ```kotlin
 /** Time window for BLE spam detection (milliseconds) */
-const val BLE_SPAM_DETECTION_WINDOW_MS = 10000L  // 10 seconds
+const val BLE_SPAM_DETECTION_WINDOW_MS = 20_000L  // 20 seconds
 
 /** Threshold for Apple device advertisements in spam window */
-const val APPLE_SPAM_THRESHOLD = 15
+const val APPLE_SPAM_THRESHOLD = 30
 
 /** Threshold for Fast Pair advertisements in spam window */
-const val FAST_PAIR_SPAM_THRESHOLD = 10
+const val FAST_PAIR_SPAM_THRESHOLD = 25
 
 /** Threshold for unique device names (rapid name changing) */
-const val DEVICE_NAME_CHANGE_THRESHOLD = 8
+const val DEVICE_NAME_CHANGE_THRESHOLD = 12
 
-/** Google Fast Pair service UUID */
+/** Minimum analysis score for a window to count as spam */
+const val SPAM_THREAT_SCORE_THRESHOLD = 70
+
+/** Google Fast Pair service UUID (BleDetectionHandler) */
 val UUID_GOOGLE_FAST_PAIR: UUID = UUID.fromString("0000FE2C-0000-1000-8000-00805F9B34FB")
 ```
+
+Crossing a count threshold is not enough on its own. The window is then scored (see [Spam Analysis Scoring](#spam-analysis-scoring)) and must reach 70, and the result must be confirmed (see [Confirmation, Cooldown and Attribution](#confirmation-cooldown-and-attribution)).
 
 ### BLE Spam Attack Flow
 
@@ -316,13 +321,13 @@ sequenceDiagram
 
     Note over D: Detection System Monitoring
 
-    D->>D: Count advertisements in 10s window
+    D->>D: Count advertisements in 20s window
 
-    alt Apple Spam: 15+ ads in 10 seconds
-        D->>D: APPLE_SPAM_DETECTED
+    alt Apple Spam: 30+ ads in 20 seconds, scored and confirmed
+        D->>D: FLIPPER_APPLE_SPAM
         D->>U: Alert: BLE Spam Attack!
-    else Fast Pair Spam: 10+ ads in 10 seconds
-        D->>D: FAST_PAIR_SPAM_DETECTED
+    else Fast Pair Spam: 25+ ads in 20 seconds, scored and confirmed
+        D->>D: FLIPPER_FAST_PAIR_SPAM
         D->>U: Alert: BLE Spam Attack!
     else Normal traffic
         D->>D: Continue monitoring
@@ -338,26 +343,23 @@ sequenceDiagram
 4. Can crash older iOS versions
 
 **Detection Method:**
-From `BleDetectionHandler.kt`:
+From `BleSpamDetection.kt` and `BleDetectionHandler.kt`:
 
 ```kotlin
-// Apple Nearby Action codes that trigger popups
+// Apple Continuity types that trigger popups
+val APPLE_ACCESSORY_TYPE_CODES = setOf("07", "0F")
+
 val typeCode = manufacturerData.take(2).uppercase()
-return typeCode in listOf(
-    "07", "0F", "10", "05", "0C", "0D", "0E", "13", "14",
-    "01", "06", "09", "0A", "0B", "11", "12"
-)
+return typeCode in APPLE_ACCESSORY_TYPE_CODES
 ```
 
-**Apple Advertisement Type Codes:**
-- `0x07` = AirPods
-- `0x10` = AirPods Pro
-- `0x0F` = AirPods Max
-- `0x05` = Apple TV setup
-- `0x0C` = HomePod
-- And others...
+**Apple Advertisement Type Codes counted:**
+- `0x07` = Proximity Pairing (AirPods and other accessories)
+- `0x0F` = Nearby Action
 
-**Detection Trigger:** 15+ Apple accessory advertisements within 10 seconds
+Other Apple manufacturer-data types are not counted.
+
+**Detection Trigger:** 30+ Apple accessory advertisements within 20 seconds, after removing the user's bonded devices and steady long-lived accessories, with an analysis score of at least 70 and confirmation
 
 ### Android Fast Pair Spam
 
@@ -373,12 +375,13 @@ From `BleDetectionHandler.kt`:
 ```kotlin
 // Track Fast Pair advertisements
 if (context.serviceUuids.any { it == UUID_GOOGLE_FAST_PAIR } ||
+    context.fastPairServiceData != null ||
     context.manufacturerData.containsKey(MANUFACTURER_ID_GOOGLE)) {
     // Track and analyze
 }
 ```
 
-**Detection Trigger:** 10+ Fast Pair advertisements within 10 seconds
+**Detection Trigger:** 25+ Fast Pair advertisements within 20 seconds, with the same filtering, score and confirmation as Apple spam
 
 ### Device Impersonation (Rapid Name Change)
 
@@ -402,7 +405,7 @@ for ((mac, nameEvents) in deviceNameHistory) {
 }
 ```
 
-**Detection Trigger:** 8+ unique device names from single MAC within 10 seconds
+**Detection Trigger:** 12+ unique device names from single MAC within 20 seconds (fixed score 80, also subject to confirmation)
 
 ### Detection Decision Flowchart
 
@@ -420,17 +423,17 @@ flowchart TD
 
     D --> I{Analyze Advertisement Volume}
 
-    I -->|15+ Apple ads/10s| J[APPLE SPAM DETECTED]
-    I -->|10+ Fast Pair ads/10s| K[FAST PAIR SPAM DETECTED]
+    I -->|30+ Apple ads/20s| J[APPLE SPAM DETECTED]
+    I -->|25+ Fast Pair ads/20s| K[FAST PAIR SPAM DETECTED]
     I -->|Normal Rate| L{Check Name Changes}
 
-    J --> M[Threat: 80-100]
+    J --> M[Score 70-100, level HIGH]
     K --> M
 
-    L -->|8+ unique names from same MAC| N[IMPERSONATION DETECTED]
+    L -->|12+ unique names from same MAC| N[IMPERSONATION DETECTED]
     L -->|Normal| O[Continue Monitoring]
 
-    N --> P[Threat: 70-85]
+    N --> P[Score 80, level HIGH]
 
     F --> Q[Log Detection]
     G --> Q
@@ -447,30 +450,39 @@ flowchart TD
 
 ### Spam Analysis Scoring
 
-From `BleDetectionHandler.kt`:
+From `analyzeBleSpam` in `BleSpamDetection.kt`. The score starts at 40:
 
 ```kotlin
-// High event rate is suspicious
-if (eventsPerSecond > 5f) {
-    suspicionReasons.add("Very high advertisement rate")
-    threatScore += 20
-} else if (eventsPerSecond > 2f) {
-    suspicionReasons.add("Elevated advertisement rate")
-    threatScore += 10
-}
+var threatScore = 40
 
-// Many unique MACs is suspicious (MAC randomization)
-if (uniqueMacs.size > 5) {
-    suspicionReasons.add("Many unique MAC addresses - likely MAC randomization")
-    threatScore += 15
-}
+// High event rate
+if (eventsPerSecond > 8f) threatScore += 25        // "Very high advertisement rate"
+else if (eventsPerSecond > 4f) threatScore += 15   // "Elevated advertisement rate"
+
+// Many unique MACs (MAC randomization)
+if (uniqueMacs.size > 8) threatScore += 20
+else if (uniqueMacs.size > 5) threatScore += 10
+
+// Many unique device names
+if (uniqueNames.size > 5) threatScore += 15
+else if (uniqueNames.size > 3) threatScore += 5
 
 // Single MAC with many events
-if (uniqueMacs.size == 1 && events.size > 10) {
-    suspicionReasons.add("Single source flooding")
-    threatScore += 15
-}
+if (uniqueMacs.size == 1 && events.size > 20) threatScore += 20       // "Single source flooding"
+else if (uniqueMacs.size == 1 && events.size > 15) threatScore += 10  // "Concentrated source"
+
+val isLikelySpam = suspicionReasons.isNotEmpty() && threatScore >= SPAM_THREAT_SCORE_THRESHOLD  // 70
 ```
+
+A confirmed spam detection is stored with device type `FLIPPER_ZERO_SPAM`, threat level HIGH and this score as its threat score.
+
+### Confirmation, Cooldown and Attribution
+
+- **Which advertisements count** (`BleSpamAttribution.spamCandidates`): advertisements from devices bonded to the phone are removed (the bonded list is refreshed at most once a minute), and so are those of a steady accessory: an address present for longer than the 20-second window that shows at most 3 payload signatures and at most one name. A fixed-address source that cycles payloads or names is still counted.
+- **Confirmation** (`isSpamConfirmed`): a score of 85 or more is reported at once. Otherwise 2 qualifying checks are needed inside a 30-second window, at least 10 seconds apart.
+- **Cooldown**: after a spam alert, no further spam alert is raised for 3 minutes (`spamAlertCooldownMs = 180_000L`).
+- **Attribution** (`BleSpamAttribution.attribute`): the detection is not tied to whichever packet happened to cross the threshold. With one source address, that address and name are reported; with several, the address is left empty, the source is described as "multiple randomised sources", and the median RSSI of the spam events is shown.
+- **Order**: every advertisement is tracked for spam and the spam check runs before the per-device rate limit, so a single fixed-address spammer is not rate-limited away.
 
 ---
 
@@ -478,7 +490,7 @@ if (uniqueMacs.size == 1 && events.size > 10) {
 
 ### Hak5 Devices
 
-From `DetectionPatterns.kt`:
+From `data/model/BleNamePatterns.kt` (the WiFi Pineapple pattern is an SSID pattern in `data/model/SsidPatterns.kt`). A generic `"(?i)^hak5[_\\- ]?.*"` BLE name pattern (score 75, `GENERIC_HACKING_TOOL`) also exists:
 
 #### WiFi Pineapple
 ```kotlin
@@ -624,7 +636,7 @@ description = "Proxmark RFID/NFC tool - can clone access cards"
 
 #### ChameleonMini
 ```kotlin
-pattern = "(?i)^(chameleon|chameleomini).*"
+pattern = "(?i)^(chameleon|chameleomini|chamaleon).*"
 threatScore = 75
 description = "ChameleonMini RFID emulator - card cloning device"
 ```
@@ -636,13 +648,15 @@ threatScore = 70
 description = "iCopy-X RFID cloner"
 ```
 
+RTL-SDR names are stored with device type `HACKRF_SDR`; ChameleonMini and iCopy-X names with device type `PROXMARK`.
+
 ---
 
 ## 5. Threat Scoring System
 
 ### Base Threat Scores
 
-From `Detection.kt` - Impact factors for hacking tools:
+From `detection/ImpactFactors.kt` - Impact factors for hacking tools. They are used by the alert policy and the score framework; the stored score of a name match is the pattern score above, not a product with these factors:
 
 ```kotlin
 // Hacking tools - context-dependent impact
@@ -739,7 +753,7 @@ stateDiagram-v2
 | Flipper Zero (idle) | 65 | N/A | Presence alone |
 | Flipper (custom FW) | 75 | N/A | Enhanced capabilities |
 | Flipper BadUSB mode | 85 | N/A | Keystroke injection ready |
-| BLE Spam Attack | 60-80 | 80-100 | Based on rate and patterns |
+| BLE Spam Attack | 70-100 | N/A | Analysis score; below 70 nothing is reported. Stored level is HIGH. Impersonation is fixed at 80 |
 | WiFi Pineapple | 90 | N/A | Network attack tool |
 | Proxmark | 80 | N/A | RFID cloning capability |
 
@@ -920,7 +934,7 @@ flowchart TD
 - WiFi Pineapple (for demonstrations)
 
 **Adjusting Sensitivity:**
-- Consider enabling "conference mode" if available
+- The app has no conference mode
 - Focus on active attacks rather than presence
 - Lower notification priority for passive detections
 
@@ -1094,7 +1108,7 @@ sequenceDiagram
 
 **Detection:**
 - BLE spam attack detected by this system
-- Threshold: 15+ Apple ads or 10+ Fast Pair ads in 10 seconds
+- Threshold: 30+ Apple ads or 25+ Fast Pair ads in 20 seconds, then scored and confirmed
 
 **Mitigation:**
 - Disable Bluetooth when not needed
@@ -1114,8 +1128,7 @@ sequenceDiagram
 
 **Workaround:**
 - BLE spam detection works regardless of device name
-- Manufacturer data patterns may still identify device
-- Behavioral analysis (advertising rate) helps
+- A renamed Flipper that is not spamming is not identified: the app matches the advertised name only
 
 ### Custom Firmware Evasion
 
@@ -1144,9 +1157,9 @@ sequenceDiagram
 
 | Attack Type | Detection Status | Reason |
 |------------|------------------|--------|
-| Sub-GHz attacks | Not detected | Requires Sub-GHz receiver |
+| Sub-GHz attacks | Not detected by the phone | Requires Sub-GHz receiver (the app's RF detection needs a connected Flipper Zero) |
 | Infrared attacks | Not detected | Phone lacks IR sensor |
-| BadUSB (USB-connected) | Not detected | Not BLE-based |
+| BadUSB (USB-connected) | Not detected by this system | Not BLE-based |
 | iButton attacks | Not detected | Not BLE-based |
 | GPIO hardware attacks | Not detected | Physical access required |
 | Flipper with BLE disabled | Not detected | No BLE transmission |
@@ -1313,18 +1326,21 @@ FLIPPER_APPLE_SPAM("Apple BLE Spam", "Apple device impersonation spam attack det
 HACKING_TOOL_DETECTED("Hacking Tool", "Security testing/hacking tool detected nearby")
 ```
 
+The three spam values are the ones assigned today (`FLIPPER_APPLE_SPAM`, `FLIPPER_FAST_PAIR_SPAM`, and `FLIPPER_BLE_SPAM` for rapid name changing). `FLIPPER_ZERO_DETECTED` and `HACKING_TOOL_DETECTED` exist in the enum but no detection code assigns them: a Flipper or other tool found by name is stored as `BLE_DEVICE_NAME`, and a WiFi Pineapple found by SSID as `SSID_PATTERN`.
+
 ---
 
 ## Appendix B: BLE Spam Attack Data Structures
 
-From `BleDetectionHandler.kt`:
+From `detection/handler/BleDetectionModels.kt`:
 
 ```kotlin
 data class BleSpamEvent(
     val timestamp: Long,
     val macAddress: String,
     val deviceName: String?,
-    val manufacturerData: String
+    val manufacturerData: String,
+    val rssi: Int? = null   // used for the median RSSI of a spam detection
 )
 
 data class DeviceNameEvent(
@@ -1358,7 +1374,6 @@ flowchart TB
     subgraph Input["Detection Input Sources"]
         BLE[BLE Scanner]
         WiFi[WiFi Scanner]
-        USB[USB Monitor]
     end
 
     subgraph Analysis["Analysis Engine"]
@@ -1387,13 +1402,10 @@ flowchart TB
     subgraph Response["Response Actions"]
         Log[Log Detection]
         Alert[User Alert]
-        Block[Block/Mitigate]
-        Report[Enable Reporting]
     end
 
     BLE --> Pattern
     WiFi --> Pattern
-    USB --> Pattern
 
     BLE --> Behavior
 
@@ -1409,26 +1421,29 @@ flowchart TB
     Score --> |INFO/LOW| Log
     Score --> |MEDIUM| Alert
     Score --> |HIGH| Alert
-    Score --> |HIGH| Block
     Score --> |CRITICAL| Alert
-    Score --> |CRITICAL| Block
-    Score --> |CRITICAL| Report
 
     style AppleSpam fill:#e74c3c,stroke:#333
     style FastPair fill:#e74c3c,stroke:#333
     style Impersonation fill:#f39c12,stroke:#333
-    style Block fill:#e74c3c,stroke:#333
-    style Report fill:#e74c3c,stroke:#333
 ```
 
 ---
 
 ## Appendix D: Related Files
 
-- **BleDetectionHandler.kt**: Main BLE detection logic including spam detection
-- **DetectionPatterns.kt**: Pattern database for all hacking tools
-- **Detection.kt**: Data models and threat scoring
-- **ThreatScoring.kt**: Advanced threat calculation
+All under `app/src/main/java/com/flockyou/`.
+
+- **detection/handler/BleDetectionHandler.kt**: Main BLE detection logic, order of checks, spam state
+- **detection/handler/BleSpamDetection.kt**: Spam tracking, analysis, confirmation and the resulting detection
+- **detection/handler/BleSpamAttribution.kt**: Which advertisements count as spam and which source is reported
+- **detection/handler/BleDetectionModels.kt**: Spam and Flipper data classes
+- **detection/config/DetectionConstants.kt**: Spam window and thresholds
+- **data/model/BleNamePatterns.kt**, **data/model/SsidPatterns.kt**: Name patterns for hacking tools
+- **data/model/Detection.kt**: Data models, `scoreToThreatLevel`
+- **detection/ImpactFactors.kt**, **detection/ThreatScoring.kt**: Impact factors and score framework
+- **scanner/flipper/**: The app's own use of a connected Flipper Zero as a sensor (separate from detecting other people's devices). `FlipperDetectionAdapter.kt` maps its WiFi events to `WIFI_EVIL_TWIN`, `WIFI_DEAUTH_ATTACK`, `WIFI_KARMA_ATTACK` and `WIFI_ROGUE_AP`
+- **scanner/probes/ProbeConfig.kt**, **scanner/probes/ActiveProbeSettings.kt**: Catalog of Flipper probes (passive, active, physical). Active probes are off by default and need explicit consent
 
 ---
 

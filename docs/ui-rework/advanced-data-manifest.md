@@ -245,10 +245,9 @@ Target: a full screen with a pinned Safe / Threat / Share bar. This merges `Dete
 | Signal confidence + basis | `d.rssi`, `measuredDbm()`, `signalReading().valueText` | S/DetectionDetailSheet.kt:765-810 [S][collapsed] | TD | YES |
 | Persistence factor (seen Nx) | `d.seenCount` | S/DetectionDetailSheet.kt:816-848 [S][collapsed] | TD | YES |
 | Detection method description | `d.detectionMethod.description` | S/DetectionDetailSheet.kt:853-878 [S][collapsed] | TD | YES |
-| Score calculation formula + "Final Score N/100 → Level" | `threatScore`, `threatLevel.displayName` | S/DetectionDetailSheet.kt:889-918 [S][collapsed] | TD | YES |
-| 3-segment bar likelihood / impact / confidence | estimated from score | C/ThreatScoreBreakdown.kt:105-150 [A] | TD | YES |
-| Base likelihood % (estimate) | `threatScore / (impact × confidence)` | C/ThreatScoreBreakdown.kt:172-176 [A][exp] | TD | YES |
-| Confidence % + factors (strong signal, seen Nx, single sighting…) | `seenCount`, `measuredDbm()` | C/ThreatScoreBreakdown.kt:44-51, 195-210 [A][exp] | TD | YES |
+| Score calculation formula + "Final Score N/100 → Level" | `threatScore`, `threatLevel.displayName` | S/DetectionDetailSheet.kt:889-918 [S][collapsed] | TD | YES (late integration: shown as "Score basis", stored score + level + note; the formula is no longer shown) |
+| Score bar + "Score basis" row | `threatScore`, `threatLevel`, `ImpactFactors.get(deviceType)` (context) | C/ThreatScoreBreakdown.kt; Raw technical fields "Score basis" | TD | YES |
+| ~~3-segment bar likelihood / impact / confidence, base likelihood %, confidence % + factors~~ | reverse-estimated from the stored score | removed in late integration: stored scores are per-protocol constants or anomaly scores clamped into their level's band, not likelihood × impact × confidence. The confidence factors (signal, seen Nx) stay as the Signal confidence and Persistence rows above | - | - |
 
 ### 3f. Enriched analysis (`EnrichedDetectorData`, from `viewModel.getEnrichedData(id)`)
 

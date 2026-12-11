@@ -1,5 +1,7 @@
 # WEA, CMAS, SIB & Cell Broadcast in Android: Deep Dive
 
+> **Status (2026-12-11):** The spoofed-alert detection this note recommends (sections 6 and 8) now exists in the app: `service/telephony/EmergencyAlertMonitor.kt` reads cell-broadcast history (`READ_CELL_BROADCASTS`, signature|privileged, so system/OEM builds only) and raises `CellularMonitor.AnomalyType.SUSPICIOUS_EMERGENCY_ALERT` / `DetectionMethod.CELL_FAKE_EMERGENCY_ALERT`. No separate `WEA_SPOOFER` device type was added.
+
 ## Table of Contents
 
 1. [WEA/CMAS Architecture in Android (AOSP)](#1-weacmas-architecture-in-android-aosp)
@@ -512,9 +514,9 @@ Potential indicators that a WEA alert may be spoofed:
 
 ### Correlation with Existing Flock-You Detection
 
-The CellularDetectionHandler in Flock-You already tracks several of these indicators:
+The CellularDetectionHandler in Flock-You (thresholds in `service/CellularMonitor.kt`) already tracks several of these indicators:
 - **Encryption downgrade detection** (5G/4G to 2G)
-- **Rapid cell switching** (threshold: 3/min stationary, 8/min moving)
+- **Rapid cell switching** (threshold: 5/min stationary, 12/min moving)
 - **Signal spike detection** (>25 dBm change)
 - **Unknown cell tower detection** (trust database with 5-sighting threshold)
 - **LAC/TAC anomaly detection**

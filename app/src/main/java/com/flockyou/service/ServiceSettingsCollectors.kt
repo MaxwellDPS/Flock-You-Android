@@ -207,6 +207,7 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             rogueWifiMonitor?.applyThresholds(settings.wifiThresholds)
             joinedNetworkMonitor?.enabled =
                 com.flockyou.data.WifiPattern.JOINED_NETWORK_MITM in settings.enabledWifiPatterns
+            cellularMonitor?.applyThresholds(settings.cellularThresholds)
             gnssSatelliteMonitor?.applyThresholds(settings.gnssThresholds)
             rfSignalAnalyzer?.applyThresholds(settings.rfThresholds)
             ultrasonicDetector?.applyThresholds(settings.ultrasonicThresholds)

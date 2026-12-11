@@ -148,7 +148,9 @@ class TorAwareHttpClient @Inject constructor(
 
     /**
      * Test Tor connectivity by checking the exit IP via check.torproject.org.
-     * Returns connection status including exit IP and country.
+     * Returns connection status including exit IP and, when the country lookup is
+     * configured (see [getIpCountry]), the exit country. Called only from the "test Tor
+     * connection" button in settings.
      */
     suspend fun testTorConnection(): TorConnectionStatus = withContext(Dispatchers.IO) {
         try {
@@ -252,7 +254,11 @@ class TorAwareHttpClient @Inject constructor(
     }
 
     /**
-     * Get country information for an IP address using ip-api.com.
+     * Get country information for the Tor exit IP from [NetworkConfig.IP_LOOKUP_URL], through
+     * the Tor client. The request is `<url>/<exit IP>?fields=country,countryCode`.
+     *
+     * With the default URL (plain http) this returns nothing without making a request; it only
+     * runs in a build that overrides URL_IP_LOOKUP with an https URL.
      */
     private fun getIpCountry(client: OkHttpClient, ip: String): Pair<String?, String?> {
         // Cleartext HTTP is blocked by network_security_config.xml, and a plain-HTTP

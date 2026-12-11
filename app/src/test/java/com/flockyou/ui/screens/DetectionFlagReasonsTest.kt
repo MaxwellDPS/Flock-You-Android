@@ -86,8 +86,11 @@ class DetectionFlagReasonsTest {
     fun `shares are within 0 and 1 and only the score factors have one`() {
         val reasons = detectionFlagReasons(cellularDetection(), EnrichedDetectorData.Cellular(downgradeAnalysis()))
         val withShare = reasons.filter { it.share != null }
-        assertEquals(3, withShare.size)
+        assertEquals(2, withShare.size)
         withShare.forEach { assertTrue(it.share!! in 0f..1f) }
+        // The stored score is the fact; no reverse-estimated likelihood or confidence is presented
+        assertTrue(withShare.any { it.label.startsWith("Stored score") })
+        assertTrue(reasons.none { it.label.contains("likelihood", ignoreCase = true) })
         // Impact of a StingRay is the maximum factor, so its bar is full
         assertEquals(1f, withShare.single { it.label.startsWith("Impact") }.share!!, 0.001f)
     }
@@ -126,7 +129,7 @@ class DetectionFlagReasonsTest {
             threatLevel = ThreatLevel.INFO
         )
         val reasons = detectionFlagReasons(minimal, null)
-        assertTrue(reasons.size >= 4)
+        assertTrue(reasons.size >= 3)
     }
 
     @Test

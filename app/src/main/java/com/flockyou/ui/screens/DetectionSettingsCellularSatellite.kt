@@ -35,7 +35,6 @@ private val CELLULAR_GROUPS = patternGroups(
         CellularPattern.RAPID_CELL_SWITCHING,
         CellularPattern.SIGNAL_SPIKE,
         CellularPattern.LAC_TAC_ANOMALY,
-        CellularPattern.ROAMING_ANOMALY,
         CellularPattern.NEIGHBOUR_LIST_COLLAPSE,
         CellularPattern.TIMING_ADVANCE_NEAR_ZERO,
         CellularPattern.CELL_ID_CHANGE

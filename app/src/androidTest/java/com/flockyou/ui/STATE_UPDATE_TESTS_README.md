@@ -173,10 +173,10 @@ Gradle's `--tests` filter does not apply to `connected*AndroidTest` tasks; selec
   -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.StateUpdateIntegrationTest
 ```
 
+(Flavors are `sideload`, `system`, `oem`.)
+
 ### With Coverage
-```bash
-./gradlew createDebugCoverageReport
-```
+Instrumented-test coverage is not enabled in `app/build.gradle.kts` (no `enableAndroidTestCoverage`), so there is no coverage report task for these tests.
 
 ## Dependencies
 

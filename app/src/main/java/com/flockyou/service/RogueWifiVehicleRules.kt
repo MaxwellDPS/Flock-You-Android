@@ -106,7 +106,7 @@ object VehicleWifiRules {
 
     /** Result of the surveillance-van SSID check. */
     data class VanVerdict(
-        /** True: keeps the old level (MEDIUM confidence, type base score). */
+        /** True: reported at HIGH confidence with the anomaly type's base score. */
         val corroborated: Boolean,
         /** Explicit score for an uncorroborated match; null uses the anomaly type's base score. */
         val threatScore: Int?,

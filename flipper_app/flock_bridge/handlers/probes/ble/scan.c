@@ -6,7 +6,6 @@
 
 #include "../probes.h"
 #include "../../../helpers/external_radio.h"
-#include "../../../scanners/scheduler/detection_scheduler.h"
 #include <furi.h>
 
 #define TAG "ProbeBLE"
@@ -44,25 +43,16 @@ void handle_ble_active_scan(FlockBridgeApp* app, const uint8_t* buffer, size_t l
         }
     }
 
-    // Fall back to internal BLE scanner if available
-    if (app->detection_scheduler) {
-        // Configure the internal BLE scanner active mode via scheduler
-        // Note: Internal Flipper BLE can only do passive scanning in RF test mode
-        // Active scanning requires BT stack which conflicts with BT serial
-        FURI_LOG_W(TAG, "BLE Active Scan: Internal radio limited to passive mode");
-
-        if (ble_payload.active_mode) {
-            // Trigger a BLE scan burst
-            detection_scheduler_pause_ble(app->detection_scheduler, false);
-        } else {
-            detection_scheduler_pause_ble(app->detection_scheduler, true);
-        }
-
-        flock_probe_send_ok(app);
+    // The internal radio cannot scan actively (the BT stack serves BT Serial),
+    // so without an external radio nothing active can happen. Say so instead of
+    // answering OK, and leave the passive scanner as the user configured it.
+    if (ble_payload.active_mode) {
+        FURI_LOG_W(TAG, "BLE Active Scan: needs an external radio");
+        flock_probe_send_error(app, FLOCK_ERR_NOT_IMPLEMENTED,
+            "Active BLE scan needs an external radio");
         return;
     }
 
-    // No BLE capability available
-    FURI_LOG_E(TAG, "BLE Active Scan: No BLE radio available");
-    flock_probe_send_error(app, FLOCK_ERR_HARDWARE_FAIL, "No BLE radio available");
+    // Passive was asked for and nothing active is running: nothing to do
+    flock_probe_send_ok(app);
 }

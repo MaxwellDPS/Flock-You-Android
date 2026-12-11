@@ -233,8 +233,9 @@ class SettingsHubViewModel @Inject constructor(
         subsystemStatuses,
         serviceConnection.gnssMonitorStatus,
         serviceConnection.serviceFlags.map { it.shannonDiagStatus }.distinctUntilChanged(),
-        serviceConnection.detectorHealth
-    ) { s, gnss, shannon, health ->
+        serviceConnection.detectorHealth,
+        serviceConnection.shannonStatus
+    ) { s, gnss, shannon, health, shannonReport ->
         val rows = healthSensorRows(
             HealthSensorInputs(
                 detectorHealth = health,
@@ -244,14 +245,15 @@ class SettingsHubViewModel @Inject constructor(
                 cellularStatus = s[3],
                 satelliteStatus = s[4],
                 gnssMonitorStatus = gnss,
-                shannonDiagStatus = shannon
+                shannonDiagStatus = shannon,
+                shannonReport = shannonReport
             ),
             healthFeatures
         )
         SensorCounts(
-            running = rows.count { it.running },
-            paused = rows.count { it.subsystemStatus is SubsystemStatus.Paused },
-            total = rows.size
+            running = rows.count { it.countsInSummary && it.running },
+            paused = rows.count { it.countsInSummary && it.subsystemStatus is SubsystemStatus.Paused },
+            total = rows.count { it.countsInSummary }
         )
     }.distinctUntilChanged()
 

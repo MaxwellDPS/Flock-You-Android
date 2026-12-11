@@ -42,10 +42,8 @@ import javax.inject.Singleton
  * - UNKNOWN_CELL_TOWER         -> AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA
  * - NEIGHBOUR_LIST_COLLAPSE    -> AnomalyType.NEIGHBOUR_LIST_COLLAPSE (also switches the rule off at the monitor)
  * - TIMING_ADVANCE_NEAR_ZERO   -> AnomalyType.TIMING_ADVANCE_NEAR_ZERO (also switches the rule off at the monitor)
- * - ROAMING_ANOMALY            -> Not yet wired to any AnomalyType; roaming state
- *                                 is tracked in CellularAnomalyAnalysis.isRoaming
- *                                 but no anomaly is currently emitted for unexpected
- *                                 roaming changes. Reserved for future implementation.
+ * (There is no roaming pattern: roaming state is recorded in CellularAnomalyAnalysis.isRoaming
+ *  but no anomaly is raised for a roaming change, so the former ROAMING_ANOMALY toggle was removed.)
  *
  * INFEASIBLE DETECTIONS (not implemented, documented for reference):
  *

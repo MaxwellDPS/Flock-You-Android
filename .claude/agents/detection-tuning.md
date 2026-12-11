@@ -78,7 +78,7 @@ Analyze each section systematically:
 | STATIONARY_CELL_CHANGE | Network load balancing, tower maintenance, edge of coverage | Multiple changes in short period, encryption downgrade, unknown MCC-MNC |
 | ENCRYPTION_DOWNGRADE | Rural areas with only 2G, some international roaming | Urban area with good coverage, sudden downgrade from 5G/4G |
 | SIGNAL_SPIKE | Moving closer to tower, exiting building | Stationary + sudden strong signal from unknown cell |
-| RAPID_SWITCHING | Driving, train travel | Stationary + rapid switching |
+| RAPID_CELL_SWITCHING | Driving, train travel | Stationary + rapid switching |
 
 **DO NOT automatically reduce IMSI scores because:**
 - 10-20% IMSI likelihood is still worth monitoring

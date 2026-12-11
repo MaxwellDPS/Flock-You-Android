@@ -251,8 +251,6 @@ class GnssSatelliteMonitor(
         const val CN0_UNIFORMITY_WARNING_THRESHOLD = 0.5  // dB-Hz - low variance, only flag with other indicators
 
         const val MAX_VALID_CN0_DBH = 55.0  // Above this is suspicious
-        const val MIN_VALID_CN0_DBH = 10.0  // Below this is noise
-        const val JAMMING_CN0_DROP_THRESHOLD = 15.0  // Sudden drop in dB-Hz
         const val SPOOFING_ELEVATION_THRESHOLD = 5.0  // Satellites claiming <5° elevation suspiciously strong
 
         // Multipath detection - VERY conservative to avoid false positives
@@ -283,7 +281,6 @@ class GnssSatelliteMonitor(
 
         // Elevation angle uniformity (spoofing indicator - real satellites have varied elevations)
         const val ELEVATION_VARIANCE_SUSPICIOUS_THRESHOLD = 100.0  // degrees^2 - low variance is suspicious
-        const val ELEVATION_MEAN_SUSPICIOUS_HIGH = 60.0  // All satellites at high elevation is unusual
 
         // Cross-constellation consistency thresholds
         const val CROSS_CONSTELLATION_SIGNAL_RANGE_SUSPICIOUS = 2.0  // dB-Hz - all same is suspicious
@@ -293,7 +290,6 @@ class GnssSatelliteMonitor(
         const val GPS_GLONASS_DEVIATION_THRESHOLD = 15.0  // dB-Hz difference triggers alert
 
         // Signal strength anomalies
-        const val TERRESTRIAL_SIGNAL_THRESHOLD = 55.0  // dB-Hz - signals stronger suggest terrestrial source
         const val LOW_ELEVATION_HIGH_SIGNAL_CN0 = 40.0  // dB-Hz - low elev satellites shouldn't be this strong
 
         // Doppler shift consistency (for future raw measurement analysis)
@@ -557,6 +553,10 @@ class GnssSatelliteMonitor(
         val analysis: GnssAnomalyAnalysis? = null
     )
 
+    // IMPOSSIBLE_GEOMETRY, SUDDEN_SIGNAL_LOSS, CONSTELLATION_DROPOUT and CN0_SPIKE are reported
+    // by no check of this monitor; they remain only in the cooldown table and the type-to-method
+    // mappings. baseScore is not the stored score either: anomalyToDetection derives the score
+    // from the anomaly's confidence (95 / 75 / 50 / 25).
     enum class GnssAnomalyType(val displayName: String, val baseScore: Int, val emoji: String) {
         SPOOFING_DETECTED("GNSS Spoofing", 90, "🎯"),
         JAMMING_DETECTED("GNSS Jamming", 85, "📵"),

@@ -261,6 +261,7 @@ private fun sendBasicStateToClient(client: Messenger) {
         putString(ScanningServiceIpc.KEY_CELLULAR_STATUS, ScanningServiceState.cellularStatus.value.toIpcString())
         putString(ScanningServiceIpc.KEY_SATELLITE_STATUS, ScanningServiceState.satelliteStatus.value.toIpcString())
         putString(ScanningServiceIpc.KEY_GNSS_MONITOR_STATUS, ScanningServiceState.gnssMonitorStatus.value.toIpcString())
+        putString(ScanningServiceIpc.KEY_SHANNON_STATUS, ScanningServiceState.shannonStatusReport.value.toIpcString())
     }
     client.send(msg)
 }
@@ -629,6 +630,7 @@ internal fun ScanningService.broadcastSubsystemStatus() {
                 putString(ScanningServiceIpc.KEY_CELLULAR_STATUS, ScanningServiceState.cellularStatus.value.toIpcString())
                 putString(ScanningServiceIpc.KEY_SATELLITE_STATUS, ScanningServiceState.satelliteStatus.value.toIpcString())
                 putString(ScanningServiceIpc.KEY_GNSS_MONITOR_STATUS, ScanningServiceState.gnssMonitorStatus.value.toIpcString())
+                putString(ScanningServiceIpc.KEY_SHANNON_STATUS, ScanningServiceState.shannonStatusReport.value.toIpcString())
             }
         }
     }

@@ -44,13 +44,13 @@ Flock Bridge is a sophisticated Flipper Zero FAP (Flipper Application Package) t
 - WiFi probe requests
 - Traffic light preemption testing
 - Wireless keyboard/mouse injection
-- Physical access control testing (Wiegand, MagSpoof, iButton)
+- Physical access control testing (Wiegand, MagSpoof; iButton emulation is not implemented)
+- All transmitting probes are off until armed on the Flipper (Settings > Active Probes, 5 minutes)
 
 ### Security Analysis
 - **WIPS Engine** - Real-time WiFi Intrusion Prevention System
 - Evil Twin detection
 - Deauthentication flood monitoring
-- Rogue AP identification
 - Weak encryption alerts
 
 ### Connectivity
@@ -83,7 +83,7 @@ Flock Bridge is a sophisticated Flipper Zero FAP (Flipper Application Package) t
 ### From Source
 ```bash
 # Clone the repository
-git clone https://github.com/FlockYou/Flock-You-Android.git
+git clone https://github.com/MaxwellDPS/Flock-You-Android.git
 cd Flock-You-Android/flipper_app/flock_bridge
 
 # Build with ufbt
@@ -109,7 +109,7 @@ make install
 | Mode | Interface | Best For |
 |------|-----------|----------|
 | USB CDC | USB-C cable | Desktop/laptop connection, fastest data rates |
-| Bluetooth | BT Serial | Mobile connection (currently disabled for BLE scanning) |
+| Bluetooth | BT Serial | Mobile connection. Started at launch; the internal BLE scanner is off by default because the internal radio serves BT Serial |
 
 ---
 
@@ -221,13 +221,13 @@ Keeloq, Princeton, Nice Flo, Nice Flor-S, CAME, CAME Twee, FAAC SLH, GateTX, Hor
 Detects Bluetooth Low Energy devices and trackers.
 
 **Detection Capabilities:**
-| Tracker Type | Detection Method |
+| Tracker Type | Detection Method (`scanners/ble/ble_tracker_detect.c`) |
 |--------------|------------------|
-| Apple AirTag | Manufacturer data pattern |
-| Apple Find My | Service UUID |
-| Tile | Manufacturer ID 0x00C7 |
-| Samsung SmartTag | Manufacturer ID 0x0075 |
-| Chipolo | Manufacturer ID 0x0305 |
+| Apple AirTag | Apple manufacturer data (company ID 0x004C), AirTag / Find My type, 25 bytes or more |
+| Apple Find My | Same, shorter payload |
+| Tile | 16-bit service UUID 0xFEED or 0xFEEC |
+| Samsung SmartTag | Service data UUID 0xFD5A (SmartThings Find). Samsung manufacturer data alone is not used |
+| Chipolo | 16-bit service UUID 0xFE50 |
 
 **BLE Spam Detection:**
 - Fake AirPods popups
@@ -307,105 +307,137 @@ Passive NFC card and tag detection.
 
 Active probes transmit signals for security testing. **Use responsibly and only on systems you own or have authorization to test.**
 
-### Sub-GHz Replay (`0x14`)
-Replay captured RF signals for testing replay attack defenses.
+Every transmitting probe (`0x0E` to `0x18`) is refused unless active probes are armed on the
+Flipper itself: **Settings > Active Probes**. Arming lasts 5 minutes and cannot be done over
+USB or Bluetooth. A probe sent while not armed gets an Error (`0xFF`) with code `0x04` and the
+text `Active probes not armed (Flipper: Settings > Active Probes)`. A single probe command is
+limited to 5000 ms of output.
 
-```
-Payload: [freq_4B][repeat_count_1B][raw_data...]
-- Frequency: 300-928 MHz (validated)
-- Repeat count: 1-100
-- Raw data: duration pairs in microseconds
-```
+A probe that was carried out is answered with a Heartbeat (`0x00`); a refused or failed one
+with an Error (`0xFF`): one error-code byte followed by up to 64 bytes of text. Error codes:
+`0x01` invalid message, `0x02` not implemented, `0x03` hardware failure, `0x04` busy, `0x05`
+timeout, `0x06` invalid parameter.
+
+Multi-byte integers in the payloads are little-endian. Layouts are those read by
+`protocol/proto_parse.c` and `protocol/proto_parse_probes.c`; ranges are what the parser and
+the handler together accept.
 
 ### LF Probe / Tire Kicker (`0x0E`)
 125kHz carrier for TPMS sensor wake-up testing.
 
 ```
-Payload: [duration_ms_2B]
-- Duration: 10-10,000 ms
-- 50% duty cycle carrier
-```
-
-### WiFi Probe TX (`0x10`)
-Send WiFi probe requests via external ESP32.
-
-```
-Payload: [ssid_len_1B][ssid...]
-- SSID: 1-32 bytes
-- Requires external ESP32
+Payload: [duration_ms u16]
+- Duration: 100-5000 ms (anything else is rejected)
 ```
 
 ### IR Strobe / Opticom (`0x0F`)
 Traffic light preemption signal testing.
 
 ```
-Payload: [frequency_1B][duty_1B][duration_ms_2B]
-- Frequency: 10 Hz (low) or 14 Hz (high priority)
-- Duty cycle: 0-100%
-- Duration: 100-10,000 ms
+Payload: [frequency_hz u16][duty_cycle u8][duration_ms u16]
+- Frequency: 1-100 Hz (10 Hz low priority, 14 Hz high priority)
+- Duty cycle: 1-100 % (anything else is rejected)
+- Duration: 100-5000 ms (longer is rejected)
+```
+
+### WiFi Probe TX (`0x10`)
+Send WiFi probe requests via external ESP32.
+
+```
+Payload: [ssid_len u8][ssid...]
+- SSID: up to 32 bytes (a longer length is cut to 32)
+- Requires a connected external ESP32
 ```
 
 ### BLE Active Scan (`0x11`)
 Force BLE devices to send scan responses.
 
 ```
-Payload: [mode_1B]
+Payload: [mode u8]
 - Mode: 0 = passive, 1 = active
+- With an external radio that reports BLE scan capability, the command is passed to it.
+- Without one, the internal radio cannot scan actively: mode 1 is answered with an Error
+  (not implemented, "Active BLE scan needs an external radio"); mode 0 is answered with a
+  Heartbeat and changes nothing.
 ```
 
 ### Zigbee Beacon (`0x12`)
 Transmit Zigbee beacons for mesh mapping.
 
 ```
-Payload: [channel_1B]
-- Channel: 11-26 (Zigbee), 0 = hop
-- Falls back to Sub-GHz if no external radio
-```
-
-### NRF24 MouseJacker (`0x18`)
-Wireless keyboard/mouse keystroke injection.
-
-```
-Payload: [address_5B][keycode_count_1B][keycodes...]
-- Address: 5-byte target address
-- Max 64 keycodes per injection
-- Requires external nRF24 hardware
+Payload: [channel u8]
+- Channel: 11-26 (Zigbee), 0 = hop; any other value is treated as 0
+- With an external radio that reports Zigbee capability, the command is passed to it.
+- Without one, the internal CC1101 sends three 500 us OOK bursts at 868.3 MHz. This is not
+  an IEEE 802.15.4 frame and 2.4 GHz Zigbee devices do not receive it.
 ```
 
 ### GPIO Pulse / Ghost Car (`0x13`)
 Inductive loop sensor spoofing.
 
 ```
-Payload: [freq_hz_2B][duration_ms_2B][repeat_1B]
-- Frequency: 20-150 kHz typical
-- Duration: 50-5000 ms
-- Repeat: 1-20
+Payload: [frequency_hz u32][duration_ms u16][pulse_count u16]
+- Frequency: 1-500000 Hz (20-150 kHz typical)
+- Duration: 10-5000 ms, otherwise rejected
+- Pulse count: 1-20, otherwise rejected
+```
+
+### Sub-GHz Replay (`0x14`)
+Replay captured RF signals for testing replay attack defenses.
+
+```
+Payload: [frequency u32][data_len u16][repeat_count u8][data...]
+- Frequency in Hz: 300-348, 387-464 or 779-928 MHz, otherwise rejected
+- data_len: 1-256 bytes (more than 256 is rejected)
+- Repeat count: 1-10
+- Data: pairs of bytes, each pair one pulse duration in microseconds, high byte first
+  (unlike the rest of the protocol); durations of 0 or of 50000 and more are skipped
+- Total airtime over 5000 ms is rejected
 ```
 
 ### Wiegand Replay (`0x15`)
 Access control card replay.
 
 ```
-Payload: [facility_2B][card_number_4B][bit_length_1B]
-- Bit lengths: 26, 34, 37, etc.
+Payload: [facility_code u32][card_number u32][bit_length u8]
+- Bit length 26 (8-bit facility, 16-bit card) or 34 (16-bit facility, 16-bit card);
+  any other length is rejected
 ```
 
 ### MagSpoof (`0x16`)
 Magnetic stripe card emulation.
 
 ```
-Payload: [track1_len_1B][track1...][track2_len_1B][track2...]
+Payload: [track1_len u8][track1...][track2_len u8][track2...]
 - Track 1: max 79 chars
 - Track 2: max 40 chars
+- A longer track, a character outside the track's alphabet, or two empty tracks is rejected
 ```
 
 ### iButton Emulate (`0x17`)
-Dallas 1-Wire key emulation.
+Dallas 1-Wire key emulation. **Not implemented:** the handler checks the payload and then
+always answers Error `0x02` ("iButton emulation not implemented"). Nothing is emulated.
 
 ```
-Payload: [key_id_8B]
-- 8-byte DS1990A compatible key
+Payload: [key_id 8 bytes]
 ```
+
+### NRF24 MouseJacker (`0x18`)
+Wireless keyboard/mouse keystroke injection.
+
+```
+Payload: [address 5 bytes][keycode_count u8][keycodes...]
+- 1-64 keycodes per injection
+- Requires a connected external radio that reports nRF24 inject capability
+```
+
+### What the Android app sends
+
+`FlipperProtocol.kt` in the app is stricter than the firmware in three places: it only builds
+26-bit Wiegand requests, it limits the GPIO pulse frequency to 1000-200000 Hz, and it limits
+its own values before sending (for example LF duration 100-5000 ms, Sub-GHz repeats 1-10,
+GPIO duration 50-5000 ms, IR strobe duty 1-100 % and 100-5000 ms). The firmware does not
+adjust a value that is out of range: its parsers pass values through and the handlers reject.
 
 ---
 
@@ -415,32 +447,35 @@ The Wireless Intrusion Prevention System provides real-time WiFi threat detectio
 
 ### Detected Threats
 
+Alerts the engine raises (`helpers/wips_detectors.c`):
+
 | Threat | Severity | Description |
 |--------|----------|-------------|
-| Evil Twin | CRITICAL | Same SSID, different BSSID |
-| Deauth Flood | HIGH | DoS via deauthentication frames |
+| Evil Twin | HIGH or LOW | Same SSID, different BSSID |
+| Deauth Flood | CRITICAL | DoS via deauthentication frames |
 | Karma Attack | HIGH | AP responding to all probes |
-| Rogue AP | MEDIUM | Spoofed legitimate network |
 | Hidden + Strong | MEDIUM | Suspicious hidden network |
 | Weak Encryption | LOW | WEP or legacy WPA |
-| Suspicious Open | LOW | Potential honeypot |
-| MAC Spoofing | MEDIUM | Duplicate MAC addresses |
-| Signal Anomaly | INFO | Unusual RSSI patterns |
-| Beacon Flood | LOW | Excessive beacons |
-| Channel Interference | INFO | Spectrum congestion |
+| Suspicious Open | MEDIUM | Potential honeypot |
+
+The protocol also defines alert types for Rogue AP, MAC Spoofing, Signal Anomaly, Beacon
+Flood and Channel Interference (`WipsAlertType` in `protocol/flock_protocol.h`). No detector
+raises them in this version.
 
 ### Configuration
 
 ```c
-WipsConfig config = {
-    .detect_evil_twin = true,
-    .detect_deauth = true,
-    .detect_karma = true,
-    .detect_rogue_ap = true,
-    .hidden_network_rssi_threshold = -55,  // dBm
-    .deauth_detection_window = 5000,       // ms
-    .deauth_count_threshold = 10,
-};
+// Defaults set in helpers/wips_engine.c
+config.detect_evil_twin = true;
+config.detect_deauth = true;
+config.detect_karma = true;
+config.detect_rogue_ap = true;             // no detector uses it yet
+config.detect_hidden_strong = true;
+config.detect_weak_encryption = true;
+config.detect_suspicious_open = true;
+config.hidden_strong_rssi_threshold = -55; // dBm
+config.deauth_detection_window_ms = 5000;  // ms
+config.deauth_threshold_count = 10;
 ```
 
 ---
@@ -554,13 +589,18 @@ The firmware reports capabilities based on detected hardware:
 | nRF24 Sniff | `0x100` | 2.4GHz packet sniffing |
 | nRF24 Inject | `0x200` | 2.4GHz packet injection |
 | nRF24 MouseJack | `0x400` | Wireless keyboard attack |
+| Zigbee | `0x800` | Zigbee scan / beacon |
 
 ### Protocol
 
-Binary protocol with CRC8:
+Binary protocol between the Flipper and the external board (`helpers/external_radio.h`).
+This is a different protocol from the one between the Flipper and the Android app described
+under [Protocol Reference](#protocol-reference):
 ```
 [0xAA][LEN_H][LEN_L][CMD][PAYLOAD...][CRC8]
 ```
+The payload length is 16-bit big-endian, at most 512 bytes. The check byte is the XOR of all
+bytes except the start byte.
 
 **Command Ranges:**
 - `0x01-0x0F` - System commands (ping, info, reset)
@@ -568,6 +608,7 @@ Binary protocol with CRC8:
 - `0x20-0x2F` - Sub-GHz / CC1101 commands
 - `0x30-0x3F` - BLE commands
 - `0x40-0x4F` - nRF24 specific commands
+- `0x50-0x5F` - Zigbee commands
 
 The external radio manager auto-detects connected hardware via heartbeat.
 
@@ -586,8 +627,13 @@ The external radio manager auto-detects connected hardware via heartbeat.
 
 - **Version:** Protocol version (currently 1)
 - **Type:** Message type ID
-- **Payload Length:** Big-endian, max 500 bytes
-- **Payload:** Type-specific data
+- **Payload Length:** Little-endian, max 500 bytes
+- **Payload:** Type-specific data. Multi-byte integers are little-endian
+
+There is no checksum and no start marker. The Flipper drops a message whose version is not 1
+or whose type it does not know, and answers a declared payload length over 500 with an Error.
+The same framing is implemented in the app (`scanner/flipper/FlipperProtocol.kt`) and in
+`tests/flock_protocol.py`.
 
 ### Message Types
 
@@ -607,16 +653,23 @@ The external radio manager auto-detects connected hardware via heartbeat.
 | 0x0B | IR Scan Result | Flipper → App |
 | 0x0C | NFC Scan Request | App → Flipper |
 | 0x0D | NFC Scan Result | Flipper → App |
-| 0x0E-0x18 | Active Probes | App → Flipper |
-| 0x20-0x22 | Configuration | App → Flipper |
+| 0x0E-0x18 | Active Probes (transmit; see [Active Probes](#active-probes)) | App → Flipper |
+| 0x20 | Sub-GHz Config | App → Flipper |
+| 0x21 | IR Config | App → Flipper |
+| 0x22 | NRF24 Config | App → Flipper |
+| 0x40 | Sub-GHz Scan Status | Flipper → App |
+| 0x41 | Sub-GHz Decoded Frame | Flipper → App |
 | 0xFF | Error Response | Flipper → App |
+
+The three configuration messages (`0x20` to `0x22`) are accepted and logged; the firmware
+does not act on them and sends no reply.
 
 ### Status Response (0x06)
 
 ```c
 struct {
     uint8_t protocol_version;
-    uint8_t wifi_connected;
+    uint8_t wifi_board_connected;
     uint8_t subghz_ready;
     uint8_t ble_ready;
     uint8_t ir_ready;
@@ -638,13 +691,13 @@ struct {
 
 ### Persistent Settings
 
-Settings are stored at `/ext/apps/flock_bridge/settings.bin`.
+Settings are stored in the app's data folder as `settings.bin` (`APP_DATA_PATH("settings.bin")`, which on the SD card is `/ext/apps_data/flock_bridge/settings.bin`).
 
 ```c
 struct FlockRadioSettings {
-    RadioSourceMode subghz_source;  // Auto/Internal/External/Both
-    RadioSourceMode ble_source;
-    RadioSourceMode wifi_source;    // External only
+    FlockRadioSourceMode subghz_source;  // Auto/Internal/External/Both
+    FlockRadioSourceMode ble_source;
+    FlockRadioSourceMode wifi_source;    // External only
     bool enable_subghz;
     bool enable_ble;
     bool enable_wifi;
@@ -655,13 +708,15 @@ struct FlockRadioSettings {
 
 ### Scanner Defaults
 
-| Scanner | Default State | RSSI Threshold |
-|---------|---------------|----------------|
-| Sub-GHz | Enabled | -90 dBm |
-| BLE | Enabled | -85 dBm |
-| WiFi | Enabled (if ESP32) | -90 dBm |
-| IR | Enabled | N/A |
-| NFC | Enabled | N/A |
+Defaults before any saved settings are loaded (`flock_bridge.c`):
+
+| Scanner | Default State | Default source | RSSI Threshold |
+|---------|---------------|----------------|----------------|
+| Sub-GHz | Enabled | Internal | -90 dBm |
+| BLE | Disabled | External (the internal BLE radio serves BT Serial) | -85 dBm |
+| WiFi | Disabled | External | -90 dBm |
+| IR | Disabled | - | N/A |
+| NFC | Disabled | - | N/A |
 
 ### Timing Configuration
 
@@ -671,6 +726,7 @@ struct FlockRadioSettings {
 | BLE scan duration | 2000 ms |
 | BLE scan interval | 5000 ms |
 | WiFi scan interval | 10000 ms |
+| IR scan burst / interval | 3000 ms / 10000 ms |
 | Scheduler tick | 100 ms |
 | Memory cleanup | 60000 ms |
 
@@ -703,6 +759,13 @@ make deploy
 # Debug build
 make debug
 
+# Copy the built FAP to dist/
+make dist
+
+# Lint / format with ufbt
+make lint
+make format
+
 # Clean build artifacts
 make clean
 
@@ -732,7 +795,7 @@ make test-deps
 ### Running Tests
 
 ```bash
-# Unit tests (no Flipper required)
+# Unit tests (no Flipper required); `make test` is the same
 make test-unit
 
 # E2E tests (requires connected Flipper with FAP running)
@@ -747,6 +810,11 @@ make test-protocol
 # USB CDC communication test
 make test-cdc
 
+# Sub-GHz and BLE scanner E2E tests (Flipper required)
+make test-subghz-ble
+make test-subghz
+make test-ble
+
 # Coverage report
 make test-coverage
 ```
@@ -758,10 +826,20 @@ tests/
 ├── unit/                    # Unit tests
 │   └── test_protocol.py     # Protocol encoding/decoding
 ├── e2e/                     # End-to-end tests
-│   └── test_communication.py # Real device communication
+│   ├── test_fap_communication.py # Real device communication
+│   └── test_subghz_ble.py   # Sub-GHz and BLE scanners
+├── fixtures/sample_data.py  # Sample data
+├── flock_protocol.py        # Python implementation of the protocol
+├── flipper_connection.py    # USB CDC connection handler
+├── run_tests.py             # Test runner
+├── test_dual_cdc.py         # Standalone USB CDC check
 ├── conftest.py              # Pytest configuration
+├── pytest.ini               # Pytest settings
 └── requirements.txt         # Python dependencies
 ```
+
+See [tests/README.md](tests/README.md). CI (`.github/workflows/flipper-fap-ci.yml`) builds the
+FAP with ufbt and runs the unit tests.
 
 ---
 
@@ -782,6 +860,7 @@ flock_bridge/
 │   └── probes/                 # Active probes by type
 │       ├── probes.h            # Probe declarations
 │       ├── subghz/replay.c
+│       ├── subghz/subghz_tx.c
 │       ├── ble/scan.c
 │       ├── wifi/probe.c
 │       ├── ir/strobe.c
@@ -831,6 +910,7 @@ flock_bridge/
 │   ├── wips_detectors.c        # WIPS threat detectors
 │   ├── wips_engine_internal.h
 │   ├── external_radio.c/.h     # External module manager
+│   ├── external_radio_protocol.c
 │   └── external_radio_internal.h
 │
 ├── protocol/
@@ -849,6 +929,10 @@ flock_bridge/
 └── tests/
     ├── unit/
     ├── e2e/
+    ├── fixtures/
+    ├── flock_protocol.py
+    ├── flipper_connection.py
+    ├── run_tests.py
     ├── conftest.py
     └── requirements.txt
 ```

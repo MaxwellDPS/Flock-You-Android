@@ -44,7 +44,7 @@ import kotlin.math.roundToInt
  *
  * @property label plain-language reason
  * @property share bar width 0..1, or null for a reason without a bar. Only the score factors
- *   (likelihood, impact, confidence) carry a share: they are the only parts with a magnitude.
+ *   (stored score, device impact) carry a share: they are the only parts with a magnitude.
  * @property points score points this reason contributed. The scorer ([ThreatScoring]) does not
  *   produce per-reason points, so this is null for every reason built today; it is never invented.
  */
@@ -59,9 +59,8 @@ data class FlagReason(
 private const val MAX_IMPACT_FACTOR = 2.0
 
 /**
- * The confidence estimate of the score breakdown (see `ThreatScoreBreakdown`): the stored score is
- * not split into components, so confidence is estimated from persistence and measured signal.
- * Shared by the header's confidence word and the confidence bar so both say the same thing.
+ * Evidence strength of a detection, estimated from persistence and measured signal (0.5..0.9). Used only for the
+ * header's confidence word. It is not part of the stored threat score, which is not computed from it.
  */
 internal fun estimatedScoreConfidence(detection: Detection): Double {
     val dbm = detection.measuredDbm()
@@ -72,17 +71,6 @@ internal fun estimatedScoreConfidence(detection: Detection): Double {
         dbm != null && dbm > -50 -> 0.75
         dbm != null && dbm > -70 -> 0.6
         else -> 0.5
-    }
-}
-
-/** Likelihood back-calculated from the stored score, as in `ThreatScoreBreakdown` (0..100). */
-internal fun estimatedScoreLikelihood(detection: Detection): Int {
-    val impact = ThreatScoring.getImpactFactor(detection.deviceType)
-    val confidence = estimatedScoreConfidence(detection)
-    return if (impact * confidence > 0) {
-        (detection.threatScore / (impact * confidence)).toInt().coerceIn(0, 100)
-    } else {
-        detection.threatScore.coerceIn(0, 100)
     }
 }
 
@@ -100,7 +88,7 @@ internal fun impactFactorDescription(impactFactor: Double): String = when {
  * 1. what the detector measured (enriched indicators, when [enriched] is present),
  * 2. the readable matched patterns,
  * 3. how it was detected (the detection method),
- * 4. the three score factors, which carry bar shares.
+ * 4. the stored score and the device impact factor (context), which carry bar shares.
  *
  * Pure, so it can run off the main thread and be unit tested. Duplicate labels are dropped
  * (case-insensitive); nothing else is filtered.
@@ -120,40 +108,26 @@ internal fun detectionFlagReasons(detection: Detection, enriched: EnrichedDetect
     return textReasons + scoreFactorReasons(detection)
 }
 
-/** Likelihood, impact and confidence of the score breakdown, with their bar shares. */
+/**
+ * The stored score and level (the facts) and the device type's impact factor (context), with their bar shares.
+ * Stored scores are per-protocol constants or anomaly scores clamped into their level's band, so no likelihood or
+ * confidence derivation is shown.
+ */
 private fun scoreFactorReasons(detection: Detection): List<FlagReason> {
     val impact = ThreatScoring.getImpactFactor(detection.deviceType)
-    val confidence = estimatedScoreConfidence(detection)
-    val likelihood = estimatedScoreLikelihood(detection)
     return listOf(
         FlagReason(
-            label = "Matches a surveillance device type (likelihood about $likelihood%)",
-            share = (likelihood / 100f).coerceIn(0f, 1f),
+            label = "Stored score ${detection.threatScore} (${detection.threatLevel.displayName})",
+            share = (detection.threatScore / 100f).coerceIn(0f, 1f),
             points = null
         ),
         FlagReason(
-            label = "Impact ${String.format(Locale.US, "%.1f", impact)}x: ${impactFactorDescription(impact)}",
+            label = "Impact ${String.format(Locale.US, "%.1f", impact)}x: ${impactFactorDescription(impact)} " +
+                "(device-type context, not a term of the score)",
             share = (impact / MAX_IMPACT_FACTOR).toFloat().coerceIn(0f, 1f),
-            points = null
-        ),
-        FlagReason(
-            label = "Confidence ${(confidence * 100).toInt()}%: ${confidenceBasis(detection)}",
-            share = confidence.toFloat().coerceIn(0f, 1f),
             points = null
         )
     )
-}
-
-/** What the confidence estimate rests on, in words. */
-private fun confidenceBasis(detection: Detection): String {
-    val dbm = detection.measuredDbm()
-    return when {
-        detection.seenCount >= 2 -> "seen ${detection.seenCount} times"
-        dbm != null && dbm > -50 -> "strong signal, seen once"
-        dbm != null && dbm > -70 -> "moderate signal, seen once"
-        dbm == null -> "seen once, no signal measurement"
-        else -> "weak signal, seen once"
-    }
 }
 
 /** Plain-language indicators from the detector's enriched analysis. */

@@ -204,7 +204,7 @@ flowchart LR
 - NO cloud transmission of any data
 - Local LLM only (no OpenAI/Google/etc)
 - Data NEVER leaves your phone
-- AES-256-GCM encrypted storage
+- Detection database encrypted with SQLCipher; its passphrase is wrapped by an AES-256-GCM key in the Android Keystore
 
 ### Device Type Categories
 
@@ -342,7 +342,7 @@ Flock-You is an open-source surveillance detection application that empowers ind
 
 ### What the App Detects
 
-Flock-You provides comprehensive detection across seven major categories:
+Flock-You provides comprehensive detection across seven protocols, grouped here into eight categories:
 
 - **Cellular Surveillance**: IMSI catchers (StingRay/Hailstorm), cell site simulators, encryption downgrades
 - **GNSS/GPS Attacks**: GPS spoofing, jamming, signal manipulation
@@ -357,7 +357,7 @@ Flock-You provides comprehensive detection across seven major categories:
 
 1. **No Cloud Processing**: All detection algorithms run entirely on-device
 2. **No Data Exfiltration**: Detection data never leaves your device
-3. **Local Storage Only**: All data stored in encrypted local database (SQLCipher AES-256-GCM)
+3. **Local Storage Only**: All data stored in encrypted local database (SQLCipher; passphrase protected by an Android Keystore AES-256-GCM key)
 4. **No Telemetry**: Zero analytics, crash reporting, or usage tracking
 5. **Open Source**: Full code transparency for audit and verification
 
@@ -558,25 +558,40 @@ When Flock-You detects a surveillance device, you receive a notification contain
 
 ### Detection Handler Pattern
 
-Flock-You uses a modular handler architecture where each detection protocol has a dedicated handler:
+Flock-You uses a modular handler architecture where each detection protocol has a dedicated handler class in `detection/handler/`. These classes are called by the scanning service and do the detection work:
+
+```
+BleDetectionHandler        (BLUETOOTH_LE)
+WifiDetectionHandler       (WIFI)
+CellularDetectionHandler   (CELLULAR)
+GnssDetectionHandler       (GNSS)
+UltrasonicDetectionHandler (AUDIO)
+RfDetectionHandler         (RF)
+SatelliteDetectionHandler  (SATELLITE)
+```
+
+For lookup by protocol or device type, each protocol also has a registry adapter that implements the common `DetectionHandler<T : DetectionContext>` interface (`RegistryHandlerAdapters.kt`):
 
 ```
 DetectionHandler<T : DetectionContext>
     |
-    +-- BleDetectionHandler (BLUETOOTH_LE)
-    +-- WifiDetectionHandler (WIFI)
-    +-- CellularDetectionHandler (CELLULAR)
-    +-- GnssDetectionHandler (GNSS)
-    +-- UltrasonicDetectionHandler (AUDIO)
-    +-- RfDetectionHandler (RF)
-    +-- SatelliteDetectionHandler (SATELLITE)
+    +-- BaseDetectionHandler<T>
+            |
+            +-- BleRegistryHandler (BLUETOOTH_LE)
+            +-- WifiRegistryHandler (WIFI)
+            +-- CellularRegistryHandler (CELLULAR)
+            +-- GnssRegistryHandler (GNSS)
+            +-- UltrasonicRegistryHandler (AUDIO)
+            +-- RfRegistryHandler (RF)
+            +-- SatelliteRegistryHandler (SATELLITE)
 ```
 
-Each handler implements:
+The `DetectionHandler<T>` interface declares:
 - `analyze(context: T)`: Process detection context and return results
 - `getDeviceProfile(deviceType)`: Retrieve device metadata
 - `generatePrompt(detection)`: Create prompts for LLM analysis
 - `matchesPattern(scanResult)`: Pattern matching for initial detection
+- `getThresholds()`: Current detection thresholds
 
 ### Handler Architecture Diagram
 
@@ -584,64 +599,62 @@ Each handler implements:
 classDiagram
     class DetectionHandler~T~ {
         <<interface>>
-        +analyze(context: T) DetectionResult
-        +getDeviceProfile(deviceType) DeviceProfile
+        +analyze(context: T) DetectionResult?
+        +getDeviceProfile(deviceType) DeviceTypeProfile?
         +generatePrompt(detection) String
-        +matchesPattern(scanResult) Boolean
+        +matchesPattern(scanResult) PatternMatch?
+        +getThresholds() DetectionThresholds
     }
 
-    class BleDetectionHandler {
+    class BaseDetectionHandler~T~ {
+        <<abstract>>
+    }
+
+    class BleRegistryHandler {
         +protocol: BLUETOOTH_LE
-        +analyze() DetectionResult
     }
 
-    class WifiDetectionHandler {
+    class WifiRegistryHandler {
         +protocol: WIFI
-        +analyze() DetectionResult
     }
 
-    class CellularDetectionHandler {
+    class CellularRegistryHandler {
         +protocol: CELLULAR
-        +analyze() DetectionResult
     }
 
-    class GnssDetectionHandler {
+    class GnssRegistryHandler {
         +protocol: GNSS
-        +analyze() DetectionResult
     }
 
-    class UltrasonicDetectionHandler {
+    class UltrasonicRegistryHandler {
         +protocol: AUDIO
-        +analyze() DetectionResult
     }
 
-    class RfDetectionHandler {
+    class RfRegistryHandler {
         +protocol: RF
-        +analyze() DetectionResult
     }
 
-    class SatelliteDetectionHandler {
+    class SatelliteRegistryHandler {
         +protocol: SATELLITE
-        +analyze() DetectionResult
     }
 
-    DetectionHandler <|.. BleDetectionHandler
-    DetectionHandler <|.. WifiDetectionHandler
-    DetectionHandler <|.. CellularDetectionHandler
-    DetectionHandler <|.. GnssDetectionHandler
-    DetectionHandler <|.. UltrasonicDetectionHandler
-    DetectionHandler <|.. RfDetectionHandler
-    DetectionHandler <|.. SatelliteDetectionHandler
+    DetectionHandler <|.. BaseDetectionHandler
+    BaseDetectionHandler <|-- BleRegistryHandler
+    BaseDetectionHandler <|-- WifiRegistryHandler
+    BaseDetectionHandler <|-- CellularRegistryHandler
+    BaseDetectionHandler <|-- GnssRegistryHandler
+    BaseDetectionHandler <|-- UltrasonicRegistryHandler
+    BaseDetectionHandler <|-- RfRegistryHandler
+    BaseDetectionHandler <|-- SatelliteRegistryHandler
 ```
 
 ### Registry Coordination
 
-The `DetectionRegistry` serves as the central coordinator:
+The `DetectionRegistry` is a lookup service over the registry adapters (scan results do not flow through it):
 
 - **Protocol-based lookup**: `getHandler(DetectionProtocol.BLUETOOTH_LE)`
-- **Device type routing**: `getHandlerForDeviceType(DeviceType.AIRTAG)`
-- **Aggregate threat calculation**: Combines multiple detections for overall assessment
-- **Cross-protocol correlation**: Boosts confidence when same threat seen on multiple protocols
+- **Device type lookup**: `getHandlerForDeviceType(DeviceType.AIRTAG)`, `getProfile(DeviceType.AIRTAG)` (used by the AI analysis code for device profiles)
+- **Aggregate threat calculation**: `calculateAggregateThreat()` combines multiple detections for an overall assessment and boosts the score when the detections span more than one protocol (available, not called by the app in v0.0.14)
 
 ### LLM Integration
 
@@ -650,6 +663,7 @@ Optional local LLM integration for enhanced analysis:
 - **Prompt Generation**: Handlers generate structured prompts with detection context
 - **Local Processing**: LLM runs on-device (no cloud)
 - **Confidence Enhancement**: AI analysis can boost or reduce threat confidence
+- **False Positive Scoring**: Analysis assigns a false-positive score (`fpScore`, 0.0-1.0) to a detection
 - **Human-Readable Explanations**: LLM provides natural language threat descriptions
 
 ### Scoring System
@@ -663,7 +677,9 @@ threat_score = base_likelihood * impact_factor * confidence
 Where:
 - **base_likelihood** (0-100): Probability this is a real threat
 - **impact_factor** (0.5-2.0): Potential harm if threat is real
-- **confidence** (0.0-1.0): Detection quality adjustments
+- **confidence** (0.1-1.0): Detection quality adjustments, starting from 0.5
+
+A detection's threat level is authoritative: its stored score is kept inside the score band of its level (`ThreatScoring.reconcile`). See [THREAT_SCORING_FRAMEWORK.md](THREAT_SCORING_FRAMEWORK.md) for which parts of the formula the live pipeline uses.
 
 Confidence adjustments include:
 - `+0.3` for cross-protocol correlation
@@ -680,7 +696,7 @@ flowchart LR
     subgraph Input["Input Factors"]
         BL[Base Likelihood<br/>0-100]
         IF[Impact Factor<br/>0.5-2.0]
-        BC[Base Confidence<br/>0.0-1.0]
+        BC[Base Confidence<br/>0.5]
     end
 
     subgraph Adjustments["Confidence Adjustments"]
@@ -714,7 +730,7 @@ flowchart LR
 
 ## 7. Device Types Detected
 
-Comprehensive list of all detectable device types:
+Device types by category. The complete list is the `DeviceType` enum in `data/model/Detection.kt`.
 
 ### Surveillance Cameras and ALPR
 
@@ -723,6 +739,7 @@ Comprehensive list of all detectable device types:
 | `FLOCK_SAFETY_CAMERA` | Flock Safety ALPR | License plate reader camera with vehicle fingerprinting |
 | `LICENSE_PLATE_READER` | License Plate Reader | Generic ALPR system |
 | `HIDDEN_CAMERA` | Hidden Camera | Covert WiFi-enabled camera |
+| `SMART_GLASSES` | Camera Smart Glasses | Wearable camera glasses |
 | `CCTV_CAMERA` | CCTV Camera | Standard surveillance camera |
 | `PTZ_CAMERA` | PTZ Camera | Pan-tilt-zoom surveillance camera |
 | `THERMAL_CAMERA` | Thermal Camera | Infrared/thermal imaging camera |
@@ -748,6 +765,8 @@ Comprehensive list of all detectable device types:
 | `SAMSUNG_SMARTTAG` | Samsung SmartTag | Samsung Galaxy SmartTag tracker |
 | `GENERIC_BLE_TRACKER` | BLE Tracker | Unknown Bluetooth tracker |
 | `TRACKING_DEVICE` | Tracking Device | Generic GPS/cellular tracker |
+| `SURVEILLANCE_VAN` | Surveillance Van | Mobile hotspot matching surveillance patterns |
+| `VEHICLE_TPMS` | Vehicle Tyre Sensor (TPMS) | Tyre pressure sensor of a nearby vehicle (Flipper Zero sub-GHz) |
 
 ### Audio Surveillance
 
@@ -780,6 +799,7 @@ Comprehensive list of all detectable device types:
 | `KEYCROC` | Key Croc | Keylogger with WiFi |
 | `SHARK_JACK` | Shark Jack | Portable network attack tool |
 | `SCREEN_CRAB` | Screen Crab | HDMI man-in-the-middle device |
+| `GENERIC_HACKING_TOOL` | Hacking Tool | Other security testing/hacking tool |
 
 ### RF and Signal Devices
 
@@ -800,6 +820,11 @@ Comprehensive list of all detectable device types:
 | `AMAZON_SIDEWALK` | Amazon Sidewalk Device | Amazon mesh network device |
 | `WYZE_CAMERA` | Wyze Camera | Wyze smart camera |
 | `ARLO_CAMERA` | Arlo Camera | Arlo security camera |
+| `EUFY_CAMERA` | Eufy Camera | Eufy security camera |
+| `BLINK_CAMERA` | Blink Camera | Amazon Blink camera |
+| `SIMPLISAFE_DEVICE` | SimpliSafe Device | SimpliSafe security system |
+| `ADT_DEVICE` | ADT Security Device | ADT security system |
+| `VIVINT_DEVICE` | Vivint Smart Home | Vivint security system |
 
 ### Traffic and Infrastructure
 
@@ -814,7 +839,7 @@ Comprehensive list of all detectable device types:
 
 ## 8. Detection Methods
 
-All detection methods implemented in the system:
+Main detection methods by protocol. The complete list is the `DetectionMethod` enum in `data/model/Detection.kt`.
 
 ### WiFi Detection Methods
 
@@ -822,11 +847,21 @@ All detection methods implemented in the system:
 |--------|--------------|-------------|
 | `SSID_PATTERN` | SSID Match | Device identified by WiFi network name pattern |
 | `MAC_PREFIX` | MAC Address | Device identified by manufacturer OUI prefix |
-| `WIFI_EVIL_TWIN` | Evil Twin AP | Same SSID broadcast from multiple MAC addresses |
+| `WIFI_EVIL_TWIN` | Evil Twin AP | Same SSID broadcast from multiple different MAC addresses |
 | `WIFI_DEAUTH_ATTACK` | Deauth Attack | Rapid WiFi disconnections indicating deauth flood |
 | `WIFI_HIDDEN_CAMERA` | Hidden Camera | WiFi network matching hidden camera patterns |
 | `WIFI_ROGUE_AP` | Rogue AP | Suspicious or unauthorized access point |
 | `WIFI_KARMA_ATTACK` | Karma Attack | AP responding to all probe requests |
+| `WIFI_SIGNAL_ANOMALY` | WiFi Signal Anomaly | Unusual WiFi signal behavior |
+| `WIFI_FOLLOWING` | Following Network | Network appearing at multiple locations you visit |
+| `WIFI_SURVEILLANCE_VAN` | Surveillance Van | Mobile hotspot matching surveillance patterns |
+| `WIFI_CHANNEL_RESERVATION_FLOOD` | Long Channel Reservations | Many RTS/CTS frames each reserving a WiFi channel for close to the maximum time (raw frames) |
+| `WIFI_PROBE_REQUEST_MATCH` | Device Looking for Surveillance Network | A nearby client asked by name for a network that matches a surveillance signature (raw frames) |
+| `WIFI_NETWORK_MITM` | Network Interception | Several independent changes on the joined network that match traffic interception |
+| `WIFI_GATEWAY_CHANGE` | Gateway Change | Default gateway address or hardware address changed on the joined network |
+| `WIFI_DNS_TAMPERING` | DNS Change | DNS servers or encrypted-DNS state changed on the joined network |
+| `WIFI_SECURITY_DOWNGRADE` | WiFi Security Downgrade | Joined network name reappeared with weaker or no encryption |
+| `WIFI_LINK_STATE_ANOMALY` | Connectivity State Anomaly | Captive portal, validation loss or proxy appeared on an established connection |
 
 ### BLE Detection Methods
 
@@ -837,6 +872,8 @@ All detection methods implemented in the system:
 | `RAVEN_SERVICE_UUID` | Raven Services | Raven gunshot detector identified by specific BLE services |
 | `AIRTAG_DETECTED` | AirTag Detected | Apple AirTag tracker detected via BLE |
 | `TILE_DETECTED` | Tile Detected | Tile tracker detected via BLE |
+| `SMARTTAG_DETECTED` | SmartTag Detected | Samsung SmartTag tracker detected via BLE |
+| `UNKNOWN_TRACKER` | Unknown Tracker | Unknown BLE tracker following pattern |
 | `TRACKER_FOLLOWING` | Tracker Following | Tracker device detected at multiple locations |
 
 ### Cellular Detection Methods
@@ -850,6 +887,8 @@ All detection methods implemented in the system:
 | `CELL_SIGNAL_ANOMALY` | Signal Anomaly | Sudden unexplained signal strength change |
 | `CELL_LAC_TAC_ANOMALY` | Location Area Anomaly | LAC/TAC changed unexpectedly |
 
+The enum also has modem-reported methods (`CELL_MODEM_NULL_CIPHER`, `CELL_IDENTIFIER_DISCLOSURE`, `CELL_REGISTRATION_REJECT`, `CELL_BARRING_ANOMALY`, `CELL_NETWORK_SCAN_FINDING`, `CELL_FAKE_EMERGENCY_ALERT`) and Shannon modem methods (`SDM_*`); see [CELLULAR_IMSI_DETECTION.md](CELLULAR_IMSI_DETECTION.md).
+
 ### GNSS Detection Methods
 
 | Method | Display Name | Description |
@@ -859,6 +898,9 @@ All detection methods implemented in the system:
 | `GNSS_SIGNAL_ANOMALY` | GNSS Signal Anomaly | Unusual satellite signal characteristics |
 | `GNSS_GEOMETRY_ANOMALY` | GNSS Geometry Anomaly | Impossible satellite positions detected |
 | `GNSS_CLOCK_ANOMALY` | GNSS Clock Anomaly | Satellite timing discontinuity detected |
+| `GNSS_SIGNAL_LOSS` | GNSS Signal Loss | Sudden loss of satellite signals |
+| `GNSS_MULTIPATH` | GNSS Multipath | Severe signal reflection interference |
+| `GNSS_CONSTELLATION_ANOMALY` | Constellation Anomaly | Unexpected satellite constellation behavior |
 
 ### Ultrasonic Detection Methods
 
@@ -868,6 +910,8 @@ All detection methods implemented in the system:
 | `ULTRASONIC_AD_BEACON` | Ad Beacon | Advertising/TV tracking ultrasonic signal |
 | `ULTRASONIC_RETAIL_BEACON` | Retail Beacon | Retail location tracking ultrasonic |
 | `ULTRASONIC_CROSS_DEVICE` | Cross-Device Tracking | Signal linking multiple devices |
+| `ULTRASONIC_CONTINUOUS` | Continuous Ultrasonic | Persistent ultrasonic transmission |
+| `ULTRASONIC_UNKNOWN` | Unknown Ultrasonic | Unidentified ultrasonic source |
 
 ### Satellite Detection Methods
 
@@ -877,6 +921,22 @@ All detection methods implemented in the system:
 | `SAT_FORCED_HANDOFF` | Forced Satellite Handoff | Rapid or suspicious handoff to satellite |
 | `SAT_SUSPICIOUS_NTN` | Suspicious NTN | Unusual NTN parameters suggesting spoofing |
 | `SAT_TIMING_ANOMALY` | Satellite Timing Anomaly | NTN timing doesn't match claimed orbit |
+| `SAT_DOWNGRADE` | Downgrade to Satellite | Forced from better tech to satellite |
+
+### RF and Drone Detection Methods
+
+| Method | Display Name | Description |
+|--------|--------------|-------------|
+| `RF_JAMMER` | RF Jammer | Sudden drop in all wireless signals indicating jamming |
+| `RF_DRONE` | Drone Detected | Drone WiFi signal detected nearby |
+| `DRONE_REMOTE_ID` | Drone Remote ID | Drone identified by its ASTM F3411 Remote ID broadcast (Bluetooth / WiFi) |
+| `DRONE_INTERCEPT` | Drone Approaching | Remote ID drone on a closing course towards your position |
+| `DRONE_CIRCLING` | Drone Circling | Remote ID drone orbiting your position |
+| `DRONE_FOLLOWING` | Drone Following | Remote ID drone keeping station on you while you move |
+| `RF_HIDDEN_TRANSMITTER` | Hidden Transmitter | Possible covert RF transmission detected |
+| `RF_SPECTRUM_ANOMALY` | Spectrum Anomaly | Unusual RF spectrum activity |
+| `RF_TPMS_FOLLOWING` | Vehicle Following (TPMS) | Same tyre pressure sensor ID seen at several places along your route |
+| `RF_TPMS_SIGHTING` | Tyre Sensor Sighting | Tyre pressure sensor of a nearby vehicle received |
 
 ### Hacking Tool Detection Methods
 
@@ -885,6 +945,7 @@ All detection methods implemented in the system:
 | `FLIPPER_ZERO_DETECTED` | Flipper Zero | Flipper Zero multi-tool detected via BLE |
 | `FLIPPER_BLE_SPAM` | Flipper BLE Spam | Flipper Zero BLE spam attack detected |
 | `FLIPPER_FAST_PAIR_SPAM` | Fast Pair Spam | Android Fast Pair spam attack detected |
+| `FLIPPER_APPLE_SPAM` | Apple BLE Spam | Apple device impersonation spam attack detected |
 | `HACKING_TOOL_DETECTED` | Hacking Tool | Security testing/hacking tool detected |
 
 ---
@@ -918,13 +979,11 @@ All the following data is stored locally and never transmitted:
 
 | Data Type | Storage | Encryption |
 |-----------|---------|------------|
-| Detection history | SQLite/Room | AES-256-GCM |
-| Location data | SQLite/Room | AES-256-GCM |
-| Cell tower history | SQLite/Room | AES-256-GCM |
-| Device signatures | SQLite/Room | AES-256-GCM |
-| User preferences | SharedPreferences | Android Keystore |
+| Detection history (including detection locations) | Room database | SQLCipher |
+| Cell tower history (seen and trusted cells, cellular events) | Room database | SQLCipher |
+| User preferences | Jetpack DataStore (preferences), app-private storage | Most sensitive fields only (duress PIN hash and salt, danger-zone coordinates): Android Keystore AES-GCM key |
 
-**Database Encryption:** SQLCipher with key stored in Android Keystore
+**Database Encryption:** SQLCipher with a random 32-byte passphrase. The passphrase is stored encrypted with an AES-256-GCM key held in the Android Keystore.
 
 ---
 
@@ -1004,9 +1063,13 @@ If you are concerned about being tracked or surveilled, these organizations can 
 | File | Location | Description |
 |------|----------|-------------|
 | Detection.kt | `data/model/` | Core detection data model and enums |
-| DetectionRegistry.kt | `detection/` | Central handler coordination |
+| DetectionRegistry.kt | `detection/` | Central handler lookup |
 | DetectionHandler.kt | `detection/handler/` | Handler interface and base class |
+| RegistryHandlerAdapters.kt | `detection/handler/` | `DetectionHandler<T>` adapters used by the registry |
 | ThreatScoring.kt | `detection/` | Threat scoring implementation |
+| ImpactFactors.kt | `detection/` | Impact factor per device type |
+| DetectionConstants.kt, ThresholdMapping.kt | `detection/config/` | Threshold constants; mapping of settings sliders to detector thresholds |
+| DetectionDeduplicator.kt | `detection/` | Detection deduplication |
 | BleDetectionHandler.kt | `detection/handler/` | Bluetooth LE detection |
 | WifiDetectionHandler.kt | `detection/handler/` | WiFi detection |
 | CellularDetectionHandler.kt | `detection/handler/` | Cellular/IMSI detection |
@@ -1014,6 +1077,8 @@ If you are concerned about being tracked or surveilled, these organizations can 
 | UltrasonicDetectionHandler.kt | `detection/handler/` | Ultrasonic detection |
 | RfDetectionHandler.kt | `detection/handler/` | RF spectrum detection |
 | SatelliteDetectionHandler.kt | `detection/handler/` | Satellite detection |
+
+Paths are relative to `app/src/main/java/com/flockyou/`. Several handlers are split across more files in the same directory (for example `BleDetectionModels.kt`, `BleSpamDetection.kt`, `BleSpamAttribution.kt`, `BleTrackerAnalysis.kt`, `BleSignatureChecks.kt` for BLE).
 
 ---
 

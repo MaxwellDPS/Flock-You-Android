@@ -99,6 +99,16 @@ class FlipperProtocolBoundsTest {
         assertEquals(FlipperProtocol.MAX_SUBGHZ_REPLAY_REPEATS, req[4 + 6].toInt())
     }
 
+    @Test
+    fun `ir strobe stays inside what the firmware accepts`() {
+        // Firmware (handlers/probes/ir/strobe.c) rejects duty 0 and more than 5000 ms
+        val req = FlipperProtocol.createIrStrobeRequest(14, durationMs = 10_000, dutyCycle = 0)
+        assertEquals(4 + 5, req.size)
+        assertEquals(1, req[4 + 2].toInt())
+        val duration = (req[4 + 3].toInt() and 0xFF) or ((req[4 + 4].toInt() and 0xFF) shl 8)
+        assertEquals(FlipperProtocol.MAX_PROBE_AIRTIME_MS, duration)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun `wiegand formats other than 26 bit are rejected`() {
         FlipperProtocol.createWiegandReplayRequest(1, 2, bitLength = 34)

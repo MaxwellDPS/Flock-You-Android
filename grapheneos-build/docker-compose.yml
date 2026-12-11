@@ -22,19 +22,25 @@ services:
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=compute,utility
       # Build parallelism - adjust based on DGX Spark specs
-      - MAKEFLAGS=-j64
+      # Build jobs for build.sh (default: all cores); set BUILD_JOBS in .env to use fewer
+      - BUILD_JOBS=${BUILD_JOBS:-}
       - NINJA_STATUS="[%f/%t %e] "
       # Repo sync parallelism
-      - REPO_JOBS=16
+      - REPO_JOBS=${REPO_JOBS:-16}
       # Java heap for build
-      - _JAVA_OPTIONS=-Xmx64g
+      - _JAVA_OPTIONS=-Xmx${JAVA_HEAP:-64g}
       # ccache
       - USE_CCACHE=1
       - CCACHE_DIR=/ccache
-      - CCACHE_MAXSIZE=100G
-      # Build config
+      - CCACHE_MAXSIZE=${CCACHE_SIZE:-100G}
+      # Build config (BUILD_TYPE / LUNCH_TARGET are read by scripts/common.sh; the signer
+      # gets the same values so both use one lunch combo)
       - BUILD_NUMBER=${BUILD_NUMBER:-eng}
       - DEVICE=${DEVICE:-husky}
+      - BUILD_TYPE=${BUILD_TYPE:-user}
+      - LUNCH_TARGET=${LUNCH_TARGET:-}
+      # Opt-in: let oem-setup.sh rebrand the whole image (PRODUCT_BRAND / PRODUCT_MODEL)
+      - OEM_IMAGE_BRANDING=${OEM_IMAGE_BRANDING:-false}
       # GrapheneOS version
       - GRAPHENEOS_VERSION=${GRAPHENEOS_VERSION:-2025012200}
       - GRAPHENEOS_BRANCH=${GRAPHENEOS_BRANCH:-15}
@@ -90,7 +96,7 @@ services:
         /scripts/install-deps.sh
 
         # Setup ccache
-        ccache -M 100G
+        ccache -M "$${CCACHE_MAXSIZE:-100G}"
 
         echo "=== Build environment ready ==="
         echo "Device: $${DEVICE}"

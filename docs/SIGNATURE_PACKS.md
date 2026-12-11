@@ -60,7 +60,12 @@ A `.sigpack` file is a JSON envelope:
 
 - The signature covers the bytes `flockyou-sigpack/1\n` followed by the decoded payload
   bytes, exactly as embedded. No JSON canonicalisation is involved.
-- `signature` may be omitted (unsigned pack). `keyId` may be empty; then every trusted key is tried.
+- `signature` may be omitted (unsigned pack). `keyId` may be empty; then every trusted key is
+  tried, and if none matches the pack is treated as signed by an unknown key (unverified),
+  not refused.
+- `formatVersion` must be exactly `1`. A signature with an `algorithm` other than
+  `ECDSA-P256-SHA256` is treated as invalid (the pack is refused). `signature.value` is at
+  most 256 bytes.
 - A bare pack JSON (the payload on its own, i.e. the build script's source file) is also
   accepted and is always unsigned.
 
@@ -75,7 +80,7 @@ A `.sigpack` file is a JSON envelope:
 | `created` | yes | date `YYYY-MM-DD` |
 | `minAppVersion` | no (1) | lowest app `versionCode` that may load the pack; a pack needing a newer app is refused |
 | `description` | no | up to 1000 chars |
-| `entries` | yes | 1-500 entries, at most 200 of them regexes |
+| `entries` | yes | 1-500 entries, at most 200 of them regexes. An entry with the same type and pattern as an earlier one is ignored and reported as a warning at import |
 
 ### Entry
 
@@ -98,7 +103,7 @@ Patterns:
 | `ble_name_regex` | Java regex, max 200 chars | BLE advertised name |
 | `mac_oui` | 3 to 6 hex octets, `AA:BB:CC` | BSSID and BLE address prefix |
 | `ble_service_uuid` | full UUID, or 4 hex digits for a 16-bit UUID | advertised service UUIDs |
-| `ble_company_id` | 16-bit Bluetooth company identifier, e.g. `0x1234` (placeholder) | company IDs of the advertisement's manufacturer data |
+| `ble_company_id` | 16-bit Bluetooth company identifier, 1 to 4 hex digits with an optional `0x`, e.g. `0x1234` (placeholder) | company IDs of the advertisement's manufacturer data |
 
 Regexes go through the same checks as custom rules (`RuleRegexSafety`): must compile, no
 backreferences, no repeated group that contains a repeat or `|` (catastrophic backtracking),
@@ -113,7 +118,8 @@ prefer it for vendors that only make the equipment you mean.
 
 A pack is validated completely before it is stored or matched: any invalid entry, unknown
 entry type, or exceeded limit rejects the **whole** pack, so a signature always stands for
-exactly the patterns that run. Limits: file 512 KiB; 20 installed packs; across all active
+exactly the patterns that run. Limits: file 512 KiB; 20 installed packs; 32 trusted keys
+(key text up to 4096 characters, P-256 only); across all active
 packs at most 2000 entries and 500 regexes are compiled (verified packs first; the rest are
 left out). A stored file that stops validating is listed as unreadable and never loaded.
 

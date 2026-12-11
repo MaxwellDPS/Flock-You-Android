@@ -202,15 +202,7 @@ object OemFeatureFlags {
     /**
      * Returns true if all features are enabled.
      */
-    fun allFeaturesEnabled(): Boolean =
-        FLIPPER_ZERO_ENABLED &&
-        ULTRASONIC_DETECTION_ENABLED &&
-        ANDROID_AUTO_ENABLED &&
-        NUKE_ENABLED &&
-        AI_ENABLED &&
-        TOR_ENABLED &&
-        MAP_ENABLED &&
-        SHANNON_DIAG_ENABLED
+    fun allFeaturesEnabled(): Boolean = getDisabledFeatures().isEmpty()
 
     /**
      * Returns a debug string showing all feature states.

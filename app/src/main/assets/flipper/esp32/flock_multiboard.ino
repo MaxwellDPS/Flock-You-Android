@@ -233,6 +233,11 @@ bool nrf24_available = false;
 
 // WiFi state
 bool wifi_scanning = false;
+// Scan parameters from the last CMD_WIFI_SCAN_START; scans repeat in loop()
+bool wifi_detect_hidden = true;
+int8_t wifi_rssi_threshold = -90;
+uint32_t wifi_last_scan_ms = 0;
+#define WIFI_SCAN_INTERVAL_MS 5000
 uint8_t wifi_channel = 0;
 
 // CC1101 state
@@ -275,11 +280,14 @@ uint8_t rx_crc = 0;
 #define CC1101_SNOP     0x3D  // No operation
 
 // CC1101 Registers
+#define CC1101_IOCFG0   0x02  // GDO0 output pin configuration
 #define CC1101_FREQ2    0x0D
 #define CC1101_FREQ1    0x0E
 #define CC1101_FREQ0    0x0F
 #define CC1101_RSSI     0x34  // Status register
-#define CC1101_RXBYTES  0x3B  // RX FIFO count
+#define CC1101_RXBYTES  0x3B  // RX FIFO count (bit 7 = overflow)
+#define CC1101_MARCSTATE 0x35 // Status register: main radio state
+#define CC1101_MARC_RX  0x0D  // MARCSTATE value while in RX
 #define CC1101_TXFIFO   0x3F  // TX FIFO
 #define CC1101_RXFIFO   0x3F  // RX FIFO (burst read)
 
@@ -407,6 +415,10 @@ bool cc1101_init() {
     uint8_t version = cc1101_read_status(0x31);  // VERSION register
     if (version == 0x14 || version == 0x04) {
         DEBUG_SERIAL.printf("CC1101 detected (version 0x%02X)\n", version);
+        // GDO0 defaults to a clock output (CLK_XOSC/192), which reads as
+        // "packet ready" half the time. 0x01 = asserted while the RX FIFO is
+        // at/above threshold or a packet has ended; deasserted when drained.
+        cc1101_write_reg(CC1101_IOCFG0, 0x01);
         return true;
     }
 
@@ -535,12 +547,14 @@ bool nrf24_init() {
 
     delay(5);  // Power on reset
 
-    // Check if nRF24 responds
-    nrf24_write_reg(NRF24_CONFIG, 0x0C);  // Power up, RX mode
+    // Check if nRF24 responds: CONFIG = EN_CRC | CRCO | PWR_UP (0x0E),
+    // standby-I. (0x0C, written before, left PWR_UP clear.) Power-down to
+    // standby takes up to 1.5 ms (Tpd2stby).
+    nrf24_write_reg(NRF24_CONFIG, 0x0E);
     delay(2);
 
     uint8_t config = nrf24_read_reg(NRF24_CONFIG);
-    if (config == 0x0C || config == 0x0E || config == 0x0F) {
+    if (config == 0x0E) {
         DEBUG_SERIAL.printf("nRF24L01+ detected (config 0x%02X)\n", config);
 
         // Configure for promiscuous sniffing
@@ -576,6 +590,7 @@ void nrf24_set_address(const uint8_t* addr) {
 void nrf24_start_rx() {
     nrf24_write_reg(NRF24_CONFIG, 0x0F);  // Power up, RX mode, enable CRC
     nrf24_ce_high();
+    delayMicroseconds(130);               // RX settling (Tstby2a)
     nrf24_sniffing = true;
     DEBUG_SERIAL.println("nRF24 RX started");
 }
@@ -591,9 +606,25 @@ bool nrf24_data_available() {
     return (status & 0x40) != 0;  // RX_DR flag
 }
 
-void nrf24_tx_packet(const uint8_t* data, size_t len) {
+// Return to RX if sniffing was active, else standby-I (never stay in TX)
+static void nrf24_after_tx() {
     nrf24_ce_low();
-    nrf24_write_reg(NRF24_CONFIG, 0x0E);  // Power up, TX mode
+    if (nrf24_sniffing) {
+        nrf24_write_reg(NRF24_CONFIG, 0x0F);
+        nrf24_ce_high();
+        delayMicroseconds(130);
+    } else {
+        nrf24_write_reg(NRF24_CONFIG, 0x0E);
+    }
+}
+
+void nrf24_tx_packet(const uint8_t* data, size_t len) {
+    if (len == 0 || len > 32) {  // nRF24 payloads are 1-32 bytes
+        send_nack();
+        return;
+    }
+    nrf24_ce_low();
+    nrf24_write_reg(NRF24_CONFIG, 0x0E);  // Power up, PRIM_RX = 0 (TX)
     nrf24_flush_tx();
     nrf24_write_payload(data, len);
     nrf24_ce_high();
@@ -606,6 +637,7 @@ void nrf24_tx_packet(const uint8_t* data, size_t len) {
         uint8_t status = nrf24_read_reg(NRF24_STATUS);
         if (status & 0x20) {  // TX_DS
             nrf24_write_reg(NRF24_STATUS, 0x20);  // Clear flag
+            nrf24_after_tx();
             send_packet(RESP_NRF24_TX_DONE, nullptr, 0);
             DEBUG_SERIAL.println("nRF24 TX complete");
             return;
@@ -613,12 +645,28 @@ void nrf24_tx_packet(const uint8_t* data, size_t len) {
         if (status & 0x10) {  // MAX_RT
             nrf24_write_reg(NRF24_STATUS, 0x10);  // Clear flag
             nrf24_flush_tx();
+            nrf24_after_tx();
             send_nack();
             DEBUG_SERIAL.println("nRF24 TX max retries");
             return;
         }
     }
+    nrf24_flush_tx();
+    nrf24_after_tx();
     send_nack();
+}
+
+// Logitech Unifying unencrypted keyboard frame (MouseJack research):
+// [0]=0x00 device idx, [1]=0xC1 frame type, [2]=modifiers, [3..8]=keycodes,
+// [9]=checksum = two's complement of the sum of bytes 0..8.
+// Same layout as the Flipper's handlers/probes/nrf24/inject.c.
+static void nrf24_build_key_frame(uint8_t* frame, uint8_t keycode) {
+    memset(frame, 0, 10);
+    frame[1] = 0xC1;
+    frame[3] = keycode;
+    uint8_t sum = 0;
+    for (int j = 0; j < 9; j++) sum += frame[j];
+    frame[9] = (uint8_t)(0x100 - sum);
 }
 
 // ============================================================================
@@ -632,9 +680,11 @@ uint8_t convert_auth_mode(wifi_auth_mode_t auth) {
         case WIFI_AUTH_WPA_PSK: return 2;
         case WIFI_AUTH_WPA2_PSK: return 3;
         case WIFI_AUTH_WPA_WPA2_PSK: return 3;
-        case WIFI_AUTH_WPA2_ENTERPRISE: return 4;
-        case WIFI_AUTH_WPA3_PSK: return 5;
-        case WIFI_AUTH_WPA2_WPA3_PSK: return 6;
+        // Values must match WifiSecurityType in flock_bridge/protocol/flock_protocol.h
+        // (0=Open 1=WEP 2=WPA 3=WPA2 4=WPA3 5=WPA2-Enterprise 6=WPA3-Enterprise)
+        case WIFI_AUTH_WPA2_ENTERPRISE: return 5;
+        case WIFI_AUTH_WPA3_PSK: return 4;
+        case WIFI_AUTH_WPA2_WPA3_PSK: return 4;  // WPA2/WPA3 transition mode
         default: return 255;
     }
 }
@@ -694,11 +744,14 @@ void send_info() {
     info.capabilities = CAP_WIFI_SCAN | CAP_WIFI_MONITOR;
 
     if (cc1101_available) {
-        info.capabilities |= CAP_SUBGHZ_RX | CAP_SUBGHZ_TX;
+        // No Sub-GHz TX command is implemented: do not advertise CAP_SUBGHZ_TX
+        info.capabilities |= CAP_SUBGHZ_RX;
     }
 
     if (nrf24_available) {
-        info.capabilities |= CAP_BLE_SCAN | CAP_NRF24_SNIFF | CAP_NRF24_INJECT | CAP_NRF24_MOUSEJACK;
+        // The nRF24 cannot receive BLE advertisements (different whitening,
+        // access address and packet format), so CAP_BLE_SCAN is not claimed.
+        info.capabilities |= CAP_NRF24_SNIFF | CAP_NRF24_INJECT | CAP_NRF24_MOUSEJACK;
     }
 
     DEBUG_SERIAL.printf("Reporting capabilities: 0x%08X\n", info.capabilities);
@@ -730,16 +783,23 @@ void handle_command(uint8_t cmd, const uint8_t* payload, size_t len) {
 
         // WiFi commands
         case CMD_WIFI_SCAN_START: {
-            bool detect_hidden = true;
-            int8_t rssi_thresh = -90;
-            if (len >= 2) {
-                detect_hidden = payload[0] != 0;
-                rssi_thresh = (int8_t)payload[1];
+            // Payload layout sent by the Flipper (wifi_scanner.c), same as
+            // flock_wifi_scanner.ino:
+            //   [0] mode  [1] channel (0 = hop)  [2..3] dwell ms (big-endian)
+            //   [4] detect_hidden  [5] monitor_probes  [6] detect_deauths
+            //   [7] rssi threshold (int8)
+            // The Flipper sends this once; loop() keeps scanning every
+            // WIFI_SCAN_INTERVAL_MS until CMD_WIFI_SCAN_STOP.
+            wifi_detect_hidden = true;
+            wifi_rssi_threshold = -90;
+            if (len >= 8) {
+                wifi_detect_hidden = payload[4] != 0;
+                wifi_rssi_threshold = (int8_t)payload[7];
             }
             wifi_scanning = true;
             send_ack();
-            wifi_do_scan(detect_hidden, rssi_thresh);
-            wifi_scanning = false;
+            wifi_do_scan(wifi_detect_hidden, wifi_rssi_threshold);
+            wifi_last_scan_ms = millis();
             break;
         }
 
@@ -864,14 +924,15 @@ void handle_command(uint8_t cmd, const uint8_t* payload, size_t len) {
                 if (keycode_count > 0 && len >= 6 + keycode_count) {
                     // Build HID payload and transmit
                     // Format varies by target device - this is a generic implementation
+                    // nrf24_tx_packet() replies per frame (TX_DONE / NACK);
+                    // a final ACK marks the end of the sequence.
                     for (int i = 0; i < keycode_count; i++) {
-                        uint8_t hid_payload[10] = {0};
-                        hid_payload[0] = 0x00;  // Device type
-                        hid_payload[2] = payload[6 + i];  // Keycode
+                        uint8_t hid_payload[10];
+                        nrf24_build_key_frame(hid_payload, payload[6 + i]);
                         nrf24_tx_packet(hid_payload, sizeof(hid_payload));
                         delay(10);
-                        // Key release
-                        memset(hid_payload, 0, sizeof(hid_payload));
+                        // Key release (no keys pressed)
+                        nrf24_build_key_frame(hid_payload, 0x00);
                         nrf24_tx_packet(hid_payload, sizeof(hid_payload));
                         delay(10);
                     }
@@ -884,26 +945,13 @@ void handle_command(uint8_t cmd, const uint8_t* payload, size_t len) {
             }
             break;
 
-        // BLE scan (via nRF24 in promiscuous mode)
+        // BLE scan: not supported. This board has no BLE-capable receiver
+        // path (the nRF24 cannot decode BLE adverts and the ESP32's own BLE
+        // is not used here), so refuse instead of acknowledging and
+        // returning nothing.
         case CMD_BLE_SCAN_START:
-            if (nrf24_available) {
-                // BLE advertising uses channels 37, 38, 39 (2402, 2426, 2480 MHz)
-                // nRF24 can sniff these by setting appropriate channel
-                nrf24_set_channel(2);   // ~2402 MHz (BLE ch 37)
-                nrf24_start_rx();
-                send_ack();
-            } else {
-                send_nack();
-            }
-            break;
-
         case CMD_BLE_SCAN_STOP:
-            if (nrf24_available) {
-                nrf24_stop_rx();
-                send_ack();
-            } else {
-                send_nack();
-            }
+            send_nack();
             break;
 
         default:
@@ -1007,33 +1055,51 @@ void check_nrf24_rx() {
 void check_cc1101_rx() {
     if (!cc1101_available || !subghz_rx_active) return;
 
-    // Check GDO0 for packet received
-    if (digitalRead(PIN_CC1101_GDO0)) {
-        uint8_t rx_bytes = cc1101_read_status(CC1101_RXBYTES);
-        if (rx_bytes > 0 && rx_bytes < 64) {
-            SubGhzSignal sig;
-            sig.frequency = subghz_frequency;
-            sig.rssi = cc1101_get_rssi();
-            sig.modulation = 0;  // OOK
-            sig.duration_ms = 0;
-            sig.data_len = rx_bytes;
+    // GDO0 (IOCFG0 = 0x01) is high only when the RX FIFO holds data
+    if (!digitalRead(PIN_CC1101_GDO0)) return;
 
-            // Read FIFO
-            uint8_t buffer[sizeof(SubGhzSignal) + 64];
-            memcpy(buffer, &sig, sizeof(SubGhzSignal));
+    uint8_t rx_status = cc1101_read_status(CC1101_RXBYTES);
+    bool overflow = (rx_status & 0x80) != 0;
+    uint8_t rx_bytes = rx_status & 0x7F;
 
-            cc1101_select();
-            SPI.transfer(CC1101_RXFIFO | 0xC0);  // Burst read
-            for (int i = 0; i < rx_bytes; i++) {
-                buffer[sizeof(SubGhzSignal) + i] = SPI.transfer(0);
-            }
-            cc1101_deselect();
+    if (overflow) {
+        // FIFO overflowed: data is unusable, flush and restart RX
+        cc1101_strobe(CC1101_SIDLE);
+        cc1101_strobe(CC1101_SFRX);
+        cc1101_strobe(CC1101_SRX);
+        return;
+    }
 
-            send_packet(RESP_SUBGHZ_SIGNAL, buffer, sizeof(SubGhzSignal) + rx_bytes);
-            DEBUG_SERIAL.printf("CC1101 signal received (RSSI: %d)\n", sig.rssi);
+    if (rx_bytes > 0) {
+        if (rx_bytes > 64) rx_bytes = 64;
+
+        SubGhzSignal sig;
+        sig.frequency = subghz_frequency;
+        sig.rssi = cc1101_get_rssi();
+        sig.modulation = 0;  // OOK
+        sig.duration_ms = 0;
+        sig.data_len = rx_bytes;
+
+        uint8_t buffer[sizeof(SubGhzSignal) + 64];
+        memcpy(buffer, &sig, sizeof(SubGhzSignal));
+
+        cc1101_select();
+        SPI.transfer(CC1101_RXFIFO | 0xC0);  // Burst read
+        for (int i = 0; i < rx_bytes; i++) {
+            buffer[sizeof(SubGhzSignal) + i] = SPI.transfer(0);
         }
-        cc1101_strobe(CC1101_SFRX);  // Flush RX FIFO
-        cc1101_strobe(CC1101_SRX);   // Re-enter RX
+        cc1101_deselect();
+
+        send_packet(RESP_SUBGHZ_SIGNAL, buffer, sizeof(SubGhzSignal) + rx_bytes);
+        DEBUG_SERIAL.printf("CC1101 signal received (RSSI: %d)\n", sig.rssi);
+    }
+
+    // Re-enter RX only if the radio left it (end of packet -> IDLE by
+    // default). Strobing SFRX+SRX unconditionally would abort reception.
+    if ((cc1101_read_status(CC1101_MARCSTATE) & 0x1F) != CC1101_MARC_RX) {
+        cc1101_strobe(CC1101_SIDLE);
+        cc1101_strobe(CC1101_SFRX);
+        cc1101_strobe(CC1101_SRX);
     }
 }
 
@@ -1093,6 +1159,13 @@ void loop() {
     while (FLIPPER_SERIAL.available()) {
         uint8_t byte = FLIPPER_SERIAL.read();
         process_serial_byte(byte);
+    }
+
+    // Repeat WiFi scans while scanning is on (blocking scan, like
+    // flock_wifi_scanner.ino)
+    if (wifi_scanning && (millis() - wifi_last_scan_ms) >= WIFI_SCAN_INTERVAL_MS) {
+        wifi_do_scan(wifi_detect_hidden, wifi_rssi_threshold);
+        wifi_last_scan_ms = millis();
     }
 
     // Check for incoming RF data

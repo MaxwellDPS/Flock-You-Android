@@ -237,53 +237,58 @@ Create `app/src/oem/res/values/colors.xml`:
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="primary">#YOUR_COLOR</color>
-    <color name="primary_dark">#YOUR_COLOR</color>
-    <color name="accent">#YOUR_COLOR</color>
+    <color name="md_theme_dark_primary">#YOUR_COLOR</color>
+    <color name="md_theme_dark_secondary">#YOUR_COLOR</color>
+    <color name="md_theme_dark_tertiary">#YOUR_COLOR</color>
 </resources>
 ```
 
+The file already exists (with commented-out placeholders). Override the color names defined in `app/src/main/res/values/colors.xml` (`md_theme_dark_*`, `threat_*`, `signal_*`, ...).
+
 ### 3. Replace App Icon
 
-Replace files in `app/src/oem/res/mipmap-*/`:
-- `ic_launcher.png` - Square icon
-- `ic_launcher_round.png` - Round icon
-- `ic_launcher_foreground.png` - Adaptive icon foreground
-- `ic_launcher_background.png` - Adaptive icon background
+The default icon is an adaptive icon defined in XML (`app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml` and `ic_launcher_round.xml`), built from `@drawable/ic_launcher_foreground` and `@color/ic_launcher_background`. Override these in the OEM source set (`app/src/oem/res/`; the `mipmap-*` and `drawable` directories there are empty placeholders):
+- `mipmap-*/ic_launcher.png` - Square icon
+- `mipmap-*/ic_launcher_round.png` - Round icon
+- `drawable/ic_launcher_foreground.xml` - Adaptive icon foreground
+- `ic_launcher_background` color in `values/colors.xml` - Adaptive icon background
 
 ### 4. Configure Privacy Defaults
 
-Edit `app/src/oem/java/.../PrivacySettings.kt`:
+Edit `app/src/main/java/com/flockyou/data/PrivacySettings.kt` (there is no OEM-specific copy; the defaults branch on `BuildConfig.IS_OEM_BUILD`):
 
 ```kotlin
 data class PrivacySettings(
-    val storeLocationWithDetections: Boolean = false, // OEM default: OFF
+    val ephemeralModeEnabled: Boolean = false,
     val retentionPeriod: RetentionPeriod = RetentionPeriod.THREE_DAYS,
-    val ephemeralMode: Boolean = false,
+    val storeLocationWithDetections: Boolean = !BuildConfig.IS_OEM_BUILD, // OEM default: OFF
     // ... other settings
 )
 ```
 
-### 5. Set API Endpoints
+### 5. Set Network URLs
 
-Edit `app/build.gradle.kts` under OEM flavor:
+The app has no backend API endpoint or API key. The URLs it does use (GitHub repo, AI model downloads, map tiles, Tor/IP/DNS checks, OUI database) are `URL_*` Gradle properties read in `app/build.gradle.kts`. Override them in `gradle.properties` or on the command line:
 
-```kotlin
-create("oem") {
-    dimension = "installMode"
-    buildConfigField("String", "API_ENDPOINT", "\"https://your-api.example.com\"")
-    buildConfigField("String", "API_KEY", "\"\"") // Injected via CI/CD
-}
+```bash
+./gradlew assembleOemRelease -PURL_GITHUB_REPO="https://custom.repo.com"
 ```
+
+The OEM package name is set the same way with `OEM_PACKAGE_NAME`.
 
 ### 6. Configure Feature Toggles
 
-Edit build configuration or use runtime settings:
+Compile-time flags for the OEM flavor are the `OEM_FEATURE_*` properties in `gradle.properties` (exposed as `BuildConfig.FEATURE_*` and `OemFeatureFlags`):
+
+```bash
+./gradlew assembleOemRelease -POEM_FEATURE_FLIPPER_ENABLED=false
+```
+
+Runtime defaults live in `PrivacySettings`:
 
 ```kotlin
-// In PrivacySettings or similar
-val ultrasonicDetectionEnabled: Boolean = false // Disable per OEM
-val locationStorageEnabled: Boolean = false // Privacy-focused
+val ultrasonicDetectionEnabled: Boolean = false // Off until the user consents
+val storeLocationWithDetections: Boolean = !BuildConfig.IS_OEM_BUILD // Privacy-focused on OEM
 ```
 
 ## Test Execution Requirements

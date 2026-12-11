@@ -185,16 +185,10 @@ android {
         // Network Check URLs
         buildConfigField("String", "URL_TOR_CHECK",
             "\"${project.findProperty("URL_TOR_CHECK") ?: "https://check.torproject.org/api/ip"}\"")
+        // The default is plain http, which TorAwareHttpClient.getIpCountry() refuses, so the
+        // exit-country lookup only runs when a build overrides this with an https URL.
         buildConfigField("String", "URL_IP_LOOKUP",
             "\"${project.findProperty("URL_IP_LOOKUP") ?: "http://ip-api.com/json"}\"")
-
-        // DNS Check URLs (for network RTT measurement)
-        buildConfigField("String", "URL_DNS_CHECK_CLOUDFLARE",
-            "\"${project.findProperty("URL_DNS_CHECK_CLOUDFLARE") ?: "https://1.1.1.1"}\"")
-        buildConfigField("String", "URL_DNS_CHECK_GOOGLE",
-            "\"${project.findProperty("URL_DNS_CHECK_GOOGLE") ?: "https://dns.google"}\"")
-        buildConfigField("String", "URL_DNS_CHECK_OPENDNS",
-            "\"${project.findProperty("URL_DNS_CHECK_OPENDNS") ?: "https://208.67.222.222"}\"")
 
         // Data Source URLs
         buildConfigField("String", "URL_OUI_DATABASE",
@@ -722,18 +716,18 @@ tasks.register("buildFlipperFap") {
     doLast {
         // Create build directory
         flipperBuildDir.mkdirs()
+        // A stale file in dist/ must not be taken for this build's output
+        delete(file("${flipperAppDir}/dist"))
 
         println("Building Flock Bridge FAP...")
         println("Source: ${flipperAppDir.absolutePath}")
 
         exec {
             workingDir = flipperAppDir
-            commandLine(
-                "ufbt",
-                "fap_flock_bridge",
-                "COMPACT=1",
-                "DEBUG=0"
-            )
+            // Plain "ufbt" builds the app and puts the .fap in dist/, as the Flipper CI
+            // workflow does. The "fap_flock_bridge" target used here before built it in
+            // ~/.ufbt/build only, so the copy below found nothing.
+            commandLine("ufbt")
         }
 
         // Copy the built FAP to our build directory
@@ -1086,10 +1080,19 @@ echo ""
 echo "Files copied successfully!"
 echo ""
 echo "Next steps:"
-echo "1. Copy your signed APK to: ${'$'}TARGET_DIR/FlockYou.apk"
+echo "1. Copy the OEM APK to: ${'$'}TARGET_DIR/FlockYou.apk"
+echo "   (the unsigned app-oem-release-unsigned.apk: with certificate \"platform\" in Android.bp"
+echo "   the ROM build signs it. Only with presigned: true must it already be signed.)"
 echo "2. Update Android.bp/Android.mk in ${'$'}TARGET_DIR if needed"
 echo "3. Add 'FlockYou' to PRODUCT_PACKAGES in your device.mk"
 echo "4. Build your ROM"
+echo ""
+echo "Not covered by these files (device-specific, done in the device's vendor tree):"
+echo "- Shannon modem diagnostics: SELinux type and rules for /dev/umts_dm0 and node"
+echo "  mode 0666. See oem/SHANNON_INTEGRATION.md. Without it the app reports"
+echo "  'Access denied' for modem diagnostics; everything else works."
+echo "- WiFi monitor mode: the image's sniffer daemon and socket."
+echo "  See docs/WIFI_MONITOR_DAEMON.md."
 """
         scriptFile.writeText(scriptContent)
         scriptFile.setExecutable(true)

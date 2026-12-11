@@ -40,7 +40,9 @@ import kotlin.concurrent.thread
  * If the node can only be opened read-only the monitor still listens and uses whatever
  * another client's session delivers. With no session running the read ends at once: that is
  * reported once as "no write access" ([ShannonDiagStatus.NO_WRITE_ACCESS]) and re-checked
- * every 30 minutes.
+ * every 30 minutes. [ShannonCapabilityDetector] requires write access before the monitor is
+ * started at all, so this path is only reached when its access check passed and the
+ * read-write open was refused all the same.
  *
  * The monitor never gives up while it is started. Faults back off exponentially (5 s up to
  * 15 min, [ShannonReconnectTracker]); airplane mode off, a radio power / service state

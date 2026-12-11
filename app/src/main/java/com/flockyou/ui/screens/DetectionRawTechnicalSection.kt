@@ -44,6 +44,7 @@ internal fun detectionRawTechnicalFields(detection: Detection, ouiVendor: String
     add(RawField("Device type", detection.deviceType.name))
     add(RawField("Threat level", detection.threatLevel.name))
     add(RawField("Threat score", "${detection.threatScore}/100"))
+    add(RawField("Score basis", com.flockyou.ui.components.scoreBasisLine(detection)))
     add(RawField("RSSI", "${detection.rssi} dBm"))
     add(RawField("Signal category", detection.signalReading().strength.name))
     add(RawField("Signal strength (stored)", detection.signalStrength.name))

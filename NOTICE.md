@@ -51,14 +51,17 @@ SOFTWARE.
 ## Third-party libraries
 
 The app links libraries under their own licenses, among them: AndroidX, Jetpack Compose,
-Hilt, Room, OkHttp, Okio, osmdroid, MediaPipe and LiteRT (Apache License 2.0); SQLCipher for
+Hilt, Room, OkHttp, Okio, Gson, Guava, kotlinx.coroutines, osmdroid, MediaPipe and LiteRT
+(Apache License 2.0); SQLCipher for
 Android (BSD-style license); usb-serial-for-android (MIT License). The Apache License 2.0 is
 compatible with version 3 of the GNU General Public License, not with version 2.
 
 Gemini Nano support uses Google's ML Kit GenAI / AICore client libraries, which are
-distributed under Google's own terms and are not free software. Anyone redistributing a build
-should check those terms; the feature can be compiled out with
-`-POEM_FEATURE_AI_ENABLED=false`.
+distributed under Google's own terms and are not free software. The app also links the Google
+Play services location client library (`play-services-location`), which is likewise
+distributed under Google's terms. Anyone redistributing a build should check those terms.
+`-POEM_FEATURE_AI_ENABLED=false` switches the AI feature off in the OEM flavor only; the
+libraries stay declared as dependencies of every flavor in `app/build.gradle.kts`.
 
 ## Bundled fonts
 
@@ -88,8 +91,17 @@ relicensed: they remain under the Open Font License, and the GPL covers the rest
 
 ## Firmware built from this repository
 
-The repository and its releases contain firmware *sources* only (`esp32_sniffer/`,
-`flipper_app/`), written for this project; no firmware binary is shipped.
+For the ESP32 boards the repository and its releases contain *sources* only
+(`esp32_sniffer/`, `flipper_app/esp32_firmware/`), written for this project; no ESP32 firmware
+binary is shipped.
+
+The Flipper Zero application is the exception. No built package is tracked in the repository,
+but release APKs built by CI contain one, `assets/flipper/flock_bridge.fap`, for in-app
+installation: the release workflows build it with `ufbt` from `flipper_app/flock_bridge/` at
+the commit being released (Gradle task `bundleFlipperFap`) and fail if the APK does not
+contain that build. Debug APKs and local builds on a machine without `ufbt` contain no Flipper
+application. The two ESP32 sketches are packaged next to it as source
+(`assets/flipper/esp32/*.ino`).
 
 A binary built from `esp32_sniffer/` links ESP-IDF and NimBLE (Apache License 2.0) and
 Espressif's WiFi, Bluetooth and 802.15.4 radio libraries, which are distributed in binary form

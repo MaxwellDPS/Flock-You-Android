@@ -60,6 +60,7 @@ import com.flockyou.ui.components.color
 import com.flockyou.ui.components.rememberPulse
 import com.flockyou.ui.components.rememberReducedMotion
 import com.flockyou.ui.theme.FlockTheme
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -68,7 +69,9 @@ import kotlinx.coroutines.launch
 @Immutable
 internal data class HealthExtraStatus(
     val gnssMonitorStatus: SubsystemStatus = SubsystemStatus.Idle,
-    val shannonDiagStatus: SubsystemStatus = SubsystemStatus.Idle
+    val shannonDiagStatus: SubsystemStatus = SubsystemStatus.Idle,
+    /** Named Shannon state from the service (null until the first report). */
+    val shannonStatus: com.flockyou.shannon.ShannonStatusReport? = null
 )
 
 /**
@@ -94,7 +97,9 @@ fun ServiceHealthStatusScreen(
     val health by viewModel.serviceHealthState.collectAsStateWithLifecycle()
     val extraFlow = remember(viewModel) {
         viewModel.sensorHealthState
-            .map { HealthExtraStatus(it.gnssMonitorStatus, it.shannonDiagStatus) }
+            .map { it.gnssMonitorStatus to it.shannonDiagStatus }
+            .distinctUntilChanged()
+            .combine(viewModel.shannonStatus) { (gnss, shannon), report -> HealthExtraStatus(gnss, shannon, report) }
             .distinctUntilChanged()
     }
     val extra by extraFlow.collectAsStateWithLifecycle(initialValue = HealthExtraStatus())
@@ -116,7 +121,8 @@ fun ServiceHealthStatusScreen(
                 satelliteStatus = health.satelliteStatus,
                 gnssMonitorStatus = extra.gnssMonitorStatus,
                 shannonDiagStatus = extra.shannonDiagStatus,
-                hardware = hardware
+                hardware = hardware,
+                shannonReport = extra.shannonStatus
             ),
             features
         )
