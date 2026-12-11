@@ -193,9 +193,10 @@ object AppModule {
     @Singleton
     fun provideTorAwareHttpClient(
         networkSettingsRepository: NetworkSettingsRepository,
-        orbotHelper: OrbotHelper
+        orbotHelper: OrbotHelper,
+        ipCountryDatabase: com.flockyou.network.geo.IpCountryDatabase
     ): TorAwareHttpClient {
-        return TorAwareHttpClient(networkSettingsRepository, orbotHelper)
+        return TorAwareHttpClient(networkSettingsRepository, orbotHelper, ipCountryDatabase)
     }
 
     @Provides
