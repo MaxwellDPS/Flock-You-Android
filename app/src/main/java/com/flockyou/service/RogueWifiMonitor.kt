@@ -75,69 +75,37 @@ class RogueWifiMonitor(
         internal const val EVIL_TWIN_NEW_AP_AGE_MS = 15 * 60_000L
         private const val FOLLOWING_LOCATION_THRESHOLD = 0.001 // ~100m in lat/lon
 
-        // Hidden camera OUI prefixes (common IoT camera manufacturers).
-        // Vendor names follow the bundled IEEE registry (assets/oui.csv). Two prefixes are not in
-        // that list and are kept as found, unverified: AC:B7:4D and 00:62:6E.
-        // D4:D2:52 was removed: the registry assigns it to Intel Corporate (laptop WiFi cards),
-        // not a camera maker, so it flagged ordinary laptop hotspots as hidden cameras.
+        // OUI prefixes of camera makers. Every entry was looked up in the bundled IEEE registry
+        // (assets/oui.csv); the comment gives the registrant as listed there.
+        //
+        // Only makers of cameras or camera modules belong here: an OUI match alone marks the
+        // access point as a possible camera. Removed after the registry check:
+        //  - not in the registry (unverifiable): AC:B7:4D, 00:62:6E (was listed twice, as
+        //    "Shenzhen IoT" and as "Foscam");
+        //  - general-purpose vendors whose products are overwhelmingly not cameras:
+        //    Espressif Inc. (5C:CF:7F, 60:01:94, A4:7B:9D, 24:0A:C4, 84:F3:EB, B0:A7:32: smart
+        //    plugs, bulbs, hobby boards), MediaTek Inc (00:0C:43), Quantenna Communications
+        //    (00:26:86), Xiaomi Communications Co Ltd (64:09:80, F8:A4:5F: phones), Nexxt
+        //    Solutions (C0:25:67: routers; was listed as Amcrest/Foscam), Cisco-Linksys
+        //    (00:12:17), NETGEAR (B0:B9:8A), Samsung Electronics (00:E0:64), Apple (00:1C:B3);
+        //  - earlier: D4:D2:52, Intel Corporate (laptop WiFi cards).
         internal val HIDDEN_CAMERA_OUIS = setOf(
-            // === Hikvision (world's largest surveillance camera maker) ===
-            "B4:A3:82", // Hangzhou Hikvision
-            "44:19:B6", // Hangzhou Hikvision
-            "54:C4:15", // Hangzhou Hikvision
-            "28:57:BE", // Hangzhou Hikvision
-            "C0:56:E3", // Hangzhou Hikvision
-            "4C:BD:8F", // Hangzhou Hikvision
-            "18:68:CB", // Hangzhou Hikvision
-            "C4:2F:90", // Hangzhou Hikvision
+            // Hangzhou Hikvision Digital Technology Co.,Ltd.
+            "B4:A3:82", "44:19:B6", "54:C4:15", "28:57:BE",
+            "C0:56:E3", "4C:BD:8F", "18:68:CB", "C4:2F:90",
 
-            // === Dahua (second largest, also Chinese state-linked) ===
-            "E0:50:8B", // Zhejiang Dahua
-            "3C:EF:8C", // Zhejiang Dahua
-            "4C:11:BF", // Zhejiang Dahua
-            "A0:BD:1D", // Zhejiang Dahua
-            "90:02:A9", // Zhejiang Dahua
+            // Zhejiang Dahua Technology Co., Ltd.
+            "E0:50:8B", "3C:EF:8C", "4C:11:BF", "A0:BD:1D", "90:02:A9",
 
-            // === Known spy/covert camera manufacturers ===
-            "00:18:AE", // Shenzhen TVT (common in hidden cameras)
-            "7C:DD:90", // Shenzhen Ogemray (spy cameras)
-            "E8:AB:FA", // Shenzhen Reecam (nanny cams)
-            "AC:B7:4D", // LIFI Labs (covert cameras): not in oui.csv, unverified
-            "00:62:6E", // Shenzhen various IoT/cameras: not in oui.csv, unverified
-            "48:02:2A", // Shenzhen B-Link (mini cameras)
-
-            // === Common IP camera chipset manufacturers ===
-            "00:0C:43", // Ralink (cheap IoT cameras, ESP8266 clones)
-            "00:26:86", // Quantenna (streaming devices)
-            "5C:CF:7F", // Espressif (ESP8266/ESP32 - very common in DIY/cheap cams)
-            "60:01:94", // Espressif
-            "A4:7B:9D", // Espressif
-            "24:0A:C4", // Espressif
-            "84:F3:EB", // Espressif
-            "B0:A7:32", // Espressif (was listed as Dahua)
-
-            // === Reolink (common in Airbnb/hotel hidden cams) ===
-            "EC:71:DB", // Reolink
-
-            // === YI/Xiaomi cameras (common, often unauthorized placement) ===
-            "78:8B:2A", // Xiaomi/YI
-            "64:09:80", // Xiaomi/YI
-            "F8:A4:5F", // Xiaomi/YI
-
-            // === Amcrest/Foscam (common in covert setups) ===
-            "9C:8E:CD", // Amcrest
-            "00:62:6E", // Foscam
-            "C0:25:67", // Amcrest/Foscam OEM
-
-            // === Wyze (legitimate but often placed without consent) ===
-            "2C:AA:8E", // Wyze Labs
-            "D0:3F:27", // Wyze Labs
-
-            // === Generic/white-label camera modules ===
-            "00:12:17", // Cisco-Linksys (repurposed for cameras)
-            "B0:B9:8A", // Netgear (repurposed routers)
-            "00:E0:64", // Samsung (various IoT)
-            "00:1C:B3"  // Apple (rare - disguised tracking devices)
+            "00:18:AE", // TVT CO.,LTD (DVRs and cameras)
+            "7C:DD:90", // Shenzhen Ogemray Technology Co., Ltd. (IP camera WiFi modules)
+            "E8:AB:FA", // Shenzhen Reecam Tech.Ltd.
+            "48:02:2A", // B-Link Electronic Limited (WiFi modules used in mini cameras)
+            "EC:71:DB", // Reolink Innovation Limited
+            "78:8B:2A", // Zhen Shi Information Technology (Shanghai) Co., Ltd. (listed here as YI cameras)
+            "9C:8E:CD", // Amcrest Technologies
+            "2C:AA:8E", // Wyze Labs Inc
+            "D0:3F:27"  // Wyze Labs Inc
         )
 
         // Suspicious SSID patterns for hidden cameras/surveillance

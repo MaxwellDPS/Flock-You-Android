@@ -766,7 +766,7 @@ class RfSignalAnalyzer(
                 val existing = detectedDrones[bssid]
                 val manufacturer = when {
                     oui.startsWith("60:60:1F") || oui.startsWith("34:D2:62") ||
-                    oui.startsWith("48:1C:B9") || oui.startsWith("60:C7:98") -> "DJI"
+                    oui.startsWith("48:1C:B9") -> "DJI"
                     oui.startsWith("A0:14:3D") || oui.startsWith("90:03:B7") ||
                     oui.startsWith("00:12:1C") || oui.startsWith("00:26:7E") -> "Parrot"
                     ssid.lowercase().contains("skydio") -> "Skydio"

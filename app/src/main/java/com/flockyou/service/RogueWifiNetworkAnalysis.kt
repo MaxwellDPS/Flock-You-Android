@@ -251,22 +251,22 @@ internal fun RogueWifiMonitor.getManufacturerFromOui(oui: String): String {
         "E0:50:8B", "3C:EF:8C", "4C:11:BF", "A0:BD:1D",
         "90:02:A9" -> "Dahua"
 
-        // === Known spy/covert camera manufacturers ===
-        "00:18:AE" -> "Shenzhen TVT (Hidden Cameras)"
-        "7C:DD:90" -> "Shenzhen Ogemray (Spy Cameras)"
-        "E8:AB:FA" -> "Shenzhen Reecam (Nanny Cams)"
-        "AC:B7:4D" -> "LIFI Labs (Covert Cameras)"
+        // Names below follow the IEEE registry (assets/oui.csv)
+        "00:18:AE" -> "TVT (DVRs and Cameras)"
+        "7C:DD:90" -> "Shenzhen Ogemray (Camera Modules)"
+        "E8:AB:FA" -> "Shenzhen Reecam (Cameras)"
         "EC:71:DB" -> "Reolink"
-        "48:02:2A" -> "Shenzhen B-Link (Mini Cameras)"
+        "48:02:2A" -> "B-Link Electronic (WiFi Modules)"
 
-        // === Espressif (IoT chipsets - common in cheap cameras) ===
+        // === Espressif (IoT chipsets: smart plugs, bulbs, some cheap cameras) ===
         "5C:CF:7F", "60:01:94", "A4:7B:9D", "24:0A:C4", "84:F3:EB", "B0:A7:32" -> "Espressif (IoT Chip)"
 
         // === Common consumer camera brands ===
         "2C:AA:8E", "D0:3F:27" -> "Wyze Labs"
-        "78:8B:2A", "64:09:80", "F8:A4:5F" -> "Xiaomi/YI Camera"
-        "9C:8E:CD", "C0:25:67" -> "Amcrest/Foscam"
-        "00:62:6E" -> "Foscam"
+        "78:8B:2A" -> "Zhen Shi Information Technology (YI Camera)"
+        "64:09:80", "F8:A4:5F" -> "Xiaomi"
+        "9C:8E:CD" -> "Amcrest"
+        "C0:25:67" -> "Nexxt Solutions"
 
         // === Fleet/Surveillance vehicle equipment ===
         "00:0E:8E", "00:11:75", "00:14:3E", "00:A0:D5" -> "Sierra Wireless (Fleet Router)"
