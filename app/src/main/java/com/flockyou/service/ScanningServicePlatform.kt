@@ -310,6 +310,8 @@ private fun ScanningService.reportMicrophoneForegroundState(wanted: Boolean, gra
 /** Single entry point for every location fix the service receives. */
 internal fun ScanningService.onLocationUpdated(location: Location) {
     currentLocation = location
+    // Monitors that are running (registered in SubsystemManager.kt)
+    locationFanout.publish(location)
     // Scan capture tap (dropped or coarsened by the recorder according to the capture options)
     com.flockyou.capture.CaptureTaps.recorder?.let { recorder -> captureLocation(recorder, location) }
     // Learned-signature detections carry the location like every other detection

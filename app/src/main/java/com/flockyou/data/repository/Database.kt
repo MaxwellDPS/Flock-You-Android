@@ -835,7 +835,7 @@ object DatabaseKeyManager {
         CellularEventEntity::class,
         OwnDevice::class
     ],
-    version = 11,
+    version = FlockYouDatabase.SCHEMA_VERSION,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -848,6 +848,13 @@ abstract class FlockYouDatabase : RoomDatabase() {
     companion object {
         private const val TAG = "FlockYouDatabase"
         private const val DATABASE_NAME = "flockyou_database_encrypted"
+
+        /**
+         * Schema version. Bumping it requires a migration from the previous version in
+         * [ALL_MIGRATIONS]: a missing upgrade path is no longer papered over by wiping the
+         * database, Room throws at open instead (DatabaseMigrationCoverageTest guards this).
+         */
+        internal const val SCHEMA_VERSION = 11
 
         @Volatile
         private var INSTANCE: FlockYouDatabase? = null
@@ -1000,6 +1007,21 @@ abstract class FlockYouDatabase : RoomDatabase() {
             }
         }
 
+        /** Every registered migration. Declared after the migrations: initialisation order. */
+        internal val ALL_MIGRATIONS: Array<Migration> = arrayOf(
+            MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
+            MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11
+        )
+
+        /**
+         * Start versions with no migration path, for which the database is still dropped and
+         * recreated rather than failing to open. Versions 1 and 2 predate the first migration
+         * (3 -> 4) and only ever existed in the old unencrypted "flockyou_database" file, which
+         * this class never opens; they are listed so that such a file could never cause a
+         * crash loop. Do not add versions here to avoid writing a migration.
+         */
+        internal val DESTRUCTIVE_FROM_VERSIONS: IntArray = intArrayOf(1, 2)
+
         fun getDatabase(context: Context): FlockYouDatabase {
             return INSTANCE ?: synchronized(this) {
                 // Re-check inside the lock: another thread may have built it meanwhile.
@@ -1034,8 +1056,13 @@ abstract class FlockYouDatabase : RoomDatabase() {
                     // The UI process and the :scanning process each hold their own Room
                     // instance. Without this, Flows in one never see the other's writes.
                     .enableMultiInstanceInvalidation()
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
-                    .fallbackToDestructiveMigration() // Only as last resort
+                    .addMigrations(*ALL_MIGRATIONS)
+                    // No blanket destructive fallback: an upgrade with a missing migration
+                    // must fail loudly, not silently delete the detection history. The
+                    // database is only dropped and recreated when an older app opens a newer
+                    // file (downgrade), or from the pre-migration versions listed above.
+                    .fallbackToDestructiveMigrationFrom(*DESTRUCTIVE_FROM_VERSIONS)
+                    .fallbackToDestructiveMigrationOnDowngrade()
                     .build()
                 INSTANCE = instance
                 instance

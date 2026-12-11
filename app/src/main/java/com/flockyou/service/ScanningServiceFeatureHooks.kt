@@ -28,8 +28,12 @@ internal fun ScanningService.createDetectors() {
     // Initialize RF Signal Analyzer with error callback
     rfSignalAnalyzer = RfSignalAnalyzer(applicationContext, detectorCallbackImpl)
 
-    // Initialize Ultrasonic Detector with error callback
-    ultrasonicDetector = UltrasonicDetector(applicationContext, detectorCallbackImpl)
+    // Initialize Ultrasonic Detector with error callback. Not built when the feature is
+    // compiled out: startUltrasonicDetection() returns on the same flag, and every other
+    // use of the field is null-safe.
+    if (com.flockyou.config.OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) {
+        ultrasonicDetector = UltrasonicDetector(applicationContext, detectorCallbackImpl)
+    }
 
     // Initialize GNSS Satellite Monitor with error callback
     gnssSatelliteMonitor = com.flockyou.monitoring.GnssSatelliteMonitor(applicationContext, detectorCallbackImpl)
