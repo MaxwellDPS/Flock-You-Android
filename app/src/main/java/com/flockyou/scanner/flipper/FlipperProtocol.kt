@@ -67,6 +67,9 @@ object FlipperProtocol {
 
     /** Firmware limits for the replay probes (handlers/probes/subghz/replay.c, access/wiegand.c). */
     const val MAX_SUBGHZ_REPLAY_REPEATS = 10
+
+    /** Firmware FLOCK_PROBE_MAX_AIRTIME_MS (handlers/probes/probes.h): longest single probe. */
+    const val MAX_PROBE_AIRTIME_MS = 5000
     const val WIEGAND_BIT_LENGTH = 26
 
     /** Maximum SSID length in bytes (802.11). */
@@ -152,14 +155,14 @@ object FlipperProtocol {
     /**
      * Opticom Verifier: Emit IR strobe to test traffic preemption infrastructure.
      * @param freqHz 14 for High Priority (Emergency), 10 for Low Priority (Transit)
-     * @param durationMs Strobe duration (100-10000ms)
-     * @param dutyCycle PWM duty cycle 0-100
+     * @param durationMs Strobe duration (100-5000 ms; the firmware rejects anything else)
+     * @param dutyCycle PWM duty cycle 1-100 (the firmware rejects 0)
      */
     fun createIrStrobeRequest(freqHz: Int, durationMs: Int = 5000, dutyCycle: Int = 50): ByteArray {
         val payload = ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN)
         payload.putShort(freqHz.coerceIn(1, 100).toShort())
-        payload.put(dutyCycle.coerceIn(0, 100).toByte())
-        payload.putShort(durationMs.coerceIn(100, 10000).toShort())
+        payload.put(dutyCycle.coerceIn(1, 100).toByte())
+        payload.putShort(durationMs.coerceIn(100, MAX_PROBE_AIRTIME_MS).toShort())
         return createHeader(MSG_IR_STROBE_TX, 5) + payload.array()
     }
 
@@ -220,7 +223,8 @@ object FlipperProtocol {
     /**
      * Sleep Denial: Replay Sub-GHz signal to cause alarm fatigue.
      * @param frequency Target frequency in Hz
-     * @param rawData Captured signal data to replay
+     * @param rawData Pulse durations in microseconds as two-byte pairs, HIGH byte first (unlike
+     *   the rest of the protocol, which is little-endian); at most 256 bytes are sent
      * @param repeatCount Number of times to replay
      */
     fun createSubGhzReplayRequest(frequency: Long, rawData: ByteArray, repeatCount: Int = 5): ByteArray {
@@ -333,64 +337,6 @@ object FlipperProtocol {
         val payload = ByteBuffer.allocate(1).order(ByteOrder.LITTLE_ENDIAN)
         payload.put(if (promiscuous) 1.toByte() else 0.toByte())
         return createHeader(MSG_NRF24_CONFIG, 1) + payload.array()
-    }
-
-    // ========================================================================
-    // Storage Commands (for FAP installation)
-    // ========================================================================
-
-    // Storage command types
-    private const val MSG_STORAGE_WRITE_START = 0x30
-    private const val MSG_STORAGE_WRITE_DATA = 0x31
-    private const val MSG_STORAGE_WRITE_END = 0x32
-    private const val MSG_STORAGE_WRITE_ABORT = 0x33
-
-    /**
-     * Build command to start a file write operation.
-     *
-     * @param path Remote path on Flipper (max 256 characters)
-     * @param totalSize Total file size in bytes (max 4GB, stored as unsigned 32-bit)
-     * @throws IllegalArgumentException if totalSize exceeds unsigned 32-bit max
-     */
-    fun buildStorageWriteStartCommand(path: String, totalSize: Long): ByteArray {
-        // Validate totalSize fits in unsigned 32-bit integer
-        val maxFileSize = 0xFFFFFFFFL // ~4GB
-        require(totalSize >= 0 && totalSize <= maxFileSize) {
-            "File size must be between 0 and $maxFileSize bytes, got $totalSize"
-        }
-
-        val pathBytes = path.take(256).toByteArray(Charsets.UTF_8)
-        val payloadSize = 4 + pathBytes.size + 1 // 4 bytes for size, path bytes, null terminator
-
-        val payload = ByteBuffer.allocate(payloadSize).order(ByteOrder.LITTLE_ENDIAN)
-        // Store as unsigned 32-bit by masking
-        payload.putInt((totalSize and 0xFFFFFFFFL).toInt())
-        payload.put(pathBytes)
-        payload.put(0.toByte()) // null terminator
-
-        return createHeader(MSG_STORAGE_WRITE_START, payloadSize) + payload.array()
-    }
-
-    /**
-     * Build command to write a chunk of data
-     */
-    fun buildStorageWriteDataCommand(data: ByteArray): ByteArray {
-        return createHeader(MSG_STORAGE_WRITE_DATA, data.size) + data
-    }
-
-    /**
-     * Build command to end a file write operation
-     */
-    fun buildStorageWriteEndCommand(): ByteArray {
-        return createHeader(MSG_STORAGE_WRITE_END, 0)
-    }
-
-    /**
-     * Build command to abort a file write operation.
-     * Used when an upload fails mid-way to clean up partial state on Flipper.
-     */
-    fun buildStorageWriteAbortCommand(): ByteArray {
-        return createHeader(MSG_STORAGE_WRITE_ABORT, 0)
     }
 
     // ========================================================================

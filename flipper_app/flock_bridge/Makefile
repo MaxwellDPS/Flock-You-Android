@@ -15,6 +15,7 @@ SOURCES = \
 	handlers/msg_handler.c \
 	handlers/settings.c \
 	handlers/probes/subghz/replay.c \
+	handlers/probes/subghz/subghz_tx.c \
 	handlers/probes/lf/probe.c \
 	handlers/probes/ir/strobe.c \
 	handlers/probes/wifi/probe.c \
