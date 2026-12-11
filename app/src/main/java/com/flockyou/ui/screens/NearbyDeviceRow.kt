@@ -223,8 +223,8 @@ private fun NearbyDeviceExpanded(
 }
 
 /**
- * Technical details of one seen device. Simple mode (collapsed): address, OUI vendor and service
- * UUIDs (manifest "TD" rows). Advanced mode (expanded by default): every [SeenDevice] field, then
+ * Technical details of one seen device, collapsed by default in both modes. Simple mode: address, OUI
+ * vendor and service UUIDs (manifest "TD" rows). Advanced mode: every [SeenDevice] field, then
  * [RawFieldsSection] so no field is ever unreachable.
  */
 @Composable

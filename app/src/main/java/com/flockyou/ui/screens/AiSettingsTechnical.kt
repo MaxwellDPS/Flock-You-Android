@@ -75,7 +75,7 @@ internal fun aiModelStatusText(status: AiModelStatus): String = when (status) {
 /**
  * Advanced-only "Technical details" of the on-device AI page: device capabilities, Play services,
  * Gemini Nano status, engines, model and download state, and every AI settings field.
- * Not shown in simple mode; expanded by default in advanced mode.
+ * Not shown in simple mode; collapsed by default in advanced mode.
  */
 @Composable
 internal fun AiTechnicalDetailsSection(

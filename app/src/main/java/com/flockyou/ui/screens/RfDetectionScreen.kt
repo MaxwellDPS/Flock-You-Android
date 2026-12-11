@@ -59,7 +59,7 @@ private const val TAB_FLIPPER = "flipper"
  * severity row that opens in place); "Hardware" (ESP32 boards on sub-GHz / 2.4 GHz energy, ESP32 builds only);
  * "Flipper scans" (device status and scheduler, while connected) and tyre
  * sensors; "Radio environment" (Wi-Fi based risk hero, last 24 hours, RF events); "What this sensor watches";
- * links; the screen-level "Technical details" (collapsed in simple mode, expanded in advanced mode); and in
+ * links; the screen-level "Technical details" (collapsed by default in both modes); and in
  * advanced mode the raw Flipper state dumps and the RF sensor diagnostics.
  *
  * Without [OemFeatureFlags.FLIPPER_ZERO_ENABLED] every Flipper section is left out and the title is "RF".

@@ -62,8 +62,8 @@ internal fun homeStateRawFields(state: HomeUiState): List<RawField> = rawFieldsO
 private const val HOME_TECH_TIME_PATTERN = "yyyy-MM-dd HH:mm:ss"
 
 /**
- * Home "Technical details" (manifest 1 + 15c): hidden in simple mode, expanded in advanced
- * mode. Scan status class + toString, every subsystem status with its payload, recent errors,
+ * Home "Technical details" (manifest 1 + 15c): hidden in simple mode, collapsed by default in
+ * advanced mode. Scan status class + toString, every subsystem status with its payload, recent errors,
  * battery state, service flags, totals, last detection, privilege mode and a raw fallback over
  * the remaining HomeUiState fields.
  */

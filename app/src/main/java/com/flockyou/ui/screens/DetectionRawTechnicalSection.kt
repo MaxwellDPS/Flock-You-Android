@@ -89,8 +89,8 @@ internal fun detectionRawHexLines(detection: Detection): List<HexLine> =
     if (detectionShowsRawHex(detection)) formatRawDataHex(detection.rawData.orEmpty()) else emptyList()
 
 /**
- * "Raw technical data" (manifest 3g, 3d OUI vendor, 15a raw data): collapsed in simple mode, expanded by default in
- * advanced mode. Draws every [detectionRawTechnicalFields] row, the matched-pattern block, the raw data hex frame
+ * "Raw technical data" (manifest 3g, 3d OUI vendor, 15a raw data): collapsed by default in both
+ * modes. Draws every [detectionRawTechnicalFields] row, the matched-pattern block, the raw data hex frame
  * (skipped for Remote ID) and finally every [Detection] column through [RawFieldsSection], nothing excluded.
  */
 @Composable

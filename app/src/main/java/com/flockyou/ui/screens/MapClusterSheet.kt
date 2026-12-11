@@ -100,7 +100,7 @@ internal fun MapClusterSheetContent(
             }
         }
 
-        // Group identifiers: a collapsed row in simple mode, expanded in advanced mode
+        // Group identifiers: a row that is collapsed by default in both modes
         TechnicalDetailsSection {
             KeyValueRow("Group", content.clusterId)
             KeyValueRow("Centre", mapCoordinatesText(content.latitude, content.longitude))

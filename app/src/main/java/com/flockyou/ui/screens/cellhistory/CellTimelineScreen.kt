@@ -297,8 +297,8 @@ private fun TimelineListOrEmpty(
 }
 
 /**
- * What the list and map currently hold, and the active filter field by field. Simple mode: a collapsed row;
- * advanced mode: expanded.
+ * What the list and map currently hold, and the active filter field by field. A row that is collapsed by default
+ * in both modes.
  */
 @Composable
 private fun TimelineTechnicalDetails(state: CellHistoryUiState, counts: TimelineCounts, towers: List<TowerInViewUi>) {

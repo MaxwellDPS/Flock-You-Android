@@ -45,7 +45,7 @@ private val NtnBands = SatelliteMonitor.Companion.NTNBands
 /**
  * Technical details of the satellite link: connection parameters, NR-ARFCN analysis, RTT / orbit (never
  * measured on Android), the raw API state, satellite cell info, API support and the data-collection matrix.
- * Collapsed in simple mode, expanded in advanced mode; advanced mode adds every field of the state.
+ * Collapsed by default in both modes; advanced mode adds every field of the state.
  */
 @Composable
 internal fun SatelliteTechnicalDetails(state: SatelliteConnectionState?, isScanning: Boolean) {

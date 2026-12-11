@@ -62,7 +62,7 @@ import java.util.Locale
  * peak, preset, frequency hop, per-band readings and every field of the latest scanner status), and the Wi-Fi based
  * RF environment (noise, congestion, counts, band distribution, every RfEnvironmentStatus field).
  *
- * Simple mode: a collapsed row ("Advanced mode shows all"). Advanced mode: expanded, with the raw field dumps.
+ * Collapsed by default in both modes. Simple mode: hint "Advanced mode shows all". Advanced mode: adds the raw field dumps.
  * [flipper] is null when the Flipper feature flag is off; [rfStatus] is null before the first RF scan.
  * [snapshots] is [RfUiState.snapshots] (oldest first); advanced mode lists every one, newest first, as raw fields
  * (manifest 15i, "Scan snapshots").

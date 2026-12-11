@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.flockyou.MainActivity
 import com.flockyou.config.OemFeatureFlags
@@ -255,9 +256,9 @@ class NearbyDevicesScreenTest {
  * advanced mode. No Hilt graph: the OUI results are a plain state map.
  *
  * Covered:
- * - Advanced mode: full address on the row, "Technical details" expanded with the raw fields
- *   (service UUIDs, manufacturer data, TX power, connectable, address type) and the generic
- *   RawFieldsSection fallback.
+ * - Advanced mode: full address on the row; "Technical details" starts collapsed and, once opened,
+ *   shows the raw fields (service UUIDs, manufacturer data, TX power, connectable, address type) and
+ *   the generic RawFieldsSection fallback.
  * - Simple mode: technical details collapsed; once expanded they show the address and service
  *   UUIDs, but not the advanced-only manufacturer data.
  * - Tapping a row toggles its expansion.
@@ -326,9 +327,24 @@ class NearbyDeviceRowTest {
     private fun stateIs(state: String): SemanticsMatcher =
         SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state)
 
+    /** "Technical details" is collapsed by default in both modes: open it. */
+    private fun openTechnicalDetails() {
+        composeTestRule.onNode(technicalHeader).performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+    }
+
+    @Test
+    fun advancedMode_technicalDetailsStartCollapsed() {
+        setRow(advanced = true)
+
+        composeTestRule.onNode(technicalHeader).assert(stateIs("Collapsed"))
+        composeTestRule.onNode(showsValue("0x004C: 0215AABBCC")).assertDoesNotExist()
+    }
+
     @Test
     fun advancedMode_showsServiceUuids() {
         setRow(advanced = true)
+        openTechnicalDetails()
 
         composeTestRule.onNode(technicalHeader).assert(stateIs("Expanded"))
         composeTestRule.onAllNodes(showsValue("0000feed-0000-1000-8000-00805f9b34fb")).onFirst().assertExists()
@@ -337,6 +353,7 @@ class NearbyDeviceRowTest {
     @Test
     fun advancedMode_showsManufacturerData() {
         setRow(advanced = true)
+        openTechnicalDetails()
 
         composeTestRule.onAllNodes(showsValue("0x004C: 0215AABBCC")).onFirst().assertExists()
     }
@@ -344,6 +361,7 @@ class NearbyDeviceRowTest {
     @Test
     fun advancedMode_showsRawAdvertisingFields() {
         setRow(advanced = true)
+        openTechnicalDetails()
 
         composeTestRule.onAllNodes(showsValue("TX power: -12 dBm")).onFirst().assertExists()
         composeTestRule.onAllNodes(showsValue("Connectable: Yes")).onFirst().assertExists()

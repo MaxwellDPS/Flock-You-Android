@@ -248,9 +248,14 @@ class RfFlaggedSignalsTest {
     }
 
     @Test
-    fun anomalyRow_advancedModeStartsExpanded() {
+    fun anomalyRow_advancedModeStartsCollapsedAndExpandsOnTap() {
         val anomaly = anomaly(description = "Jammer signature")
         content(advanced = true) { RfFlaggedAnomalyRow(anomaly) }
+
+        composeTestRule.onNodeWithText("Jammer signature").assertDoesNotExist()
+
+        composeTestRule.onNodeWithText(anomaly.displayName).performClick()
+        composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithText("Jammer signature").assertIsDisplayed()
     }

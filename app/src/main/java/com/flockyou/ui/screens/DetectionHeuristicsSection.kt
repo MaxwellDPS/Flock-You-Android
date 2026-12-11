@@ -68,7 +68,7 @@ internal fun heuristicPersistence(seenCount: Int): Triple<String, String, String
 
 /**
  * Heuristics and score breakdown of a detection (manifest 3e), inside a "Technical details"-style section:
- * collapsed in simple mode, expanded by default in advanced mode.
+ * collapsed by default in both modes.
  */
 @Composable
 internal fun DetectionHeuristicsSection(

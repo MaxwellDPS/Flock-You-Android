@@ -118,7 +118,7 @@ Advanced-mode coverage added in Phase 2 (all behind `LocalAdvancedMode`, in Tech
 
 | Screen | Advanced adds |
 |---|---|
-| Detection detail | Technical details: every `Detection` column incl. nulls (`DetectionRawTechnicalSection.kt`), raw hex of `rawData` (Remote ID JSON skipped), heuristics and threat score breakdown, matched patterns, OUI vendor; "Location, timeline and raw data" expanded by default |
+| Detection detail | Technical details: every `Detection` column incl. nulls (`DetectionRawTechnicalSection.kt`), raw hex of `rawData` (Remote ID JSON skipped), heuristics and threat score breakdown, matched patterns, OUI vendor ("Location, timeline and raw data" is collapsed by default in both modes) |
 | Detection detail, enriched | Every key of every `EnrichedDetectorData` subtype (`EnrichedDataAdvanced.kt`, Shannon included) |
 | Detection detail, related | All related detections up to `DETAIL_RELATED_LIMIT` (100); simple mode caps the list with an in-place "See all" |
 | Detections / Home rows | `DetectionRow` identifier (MAC / SSID / cell id), dBm, FP score, analysis state |
@@ -210,7 +210,7 @@ Interim choices (until Phase 3):
   identifier chips); `design_system_artifact.py` now fails if a required pattern card is missing. README / ADOPTION document
   the sensor screen rules; CLAUDE.md navigation, file map, database and decision tree updated.
 
-Advanced-mode coverage added in Phase 3 (all behind `LocalAdvancedMode`, in Technical details sections expanded by default and
+Advanced-mode coverage added in Phase 3 (all behind `LocalAdvancedMode`, in Technical details sections collapsed by default and
 ending in `RawFieldsSection`):
 
 | Screen | Manifest sections | Advanced adds |
@@ -366,7 +366,7 @@ Retired interim choices from Phase 2:
   the hub has more rows than drawn (Alerts by device type, widget, Places, Known cameras, Device integrity, USB sniffer board,
   Active probes, Bug sweep) so nothing the old Settings reached becomes unreachable.
 
-Advanced-mode coverage added in Phase 4 (all behind `LocalAdvancedMode`, in one Technical details section per page, expanded by
+Advanced-mode coverage added in Phase 4 (all behind `LocalAdvancedMode`, in one Technical details section per page, collapsed by
 default in advanced mode and ending in `RawFieldsSection`; secrets shown only as set / not set):
 
 | Screen | Manifest sections | Advanced adds |
@@ -483,8 +483,8 @@ default in advanced mode and ending in `RawFieldsSection`; secrets shown only as
   - Lock: there is no drawing; the plan's "PIN dots match the PIN length" is implemented as max(4, entered) on purpose,
     since showing the configured length would leak it (and the duress PIN's).
 
-Advanced-mode coverage added in Phase 5 (behind `LocalAdvancedMode`, Technical details expanded by default in advanced
-mode and ending in `RawFieldsSection`):
+Advanced-mode coverage added in Phase 5 (behind `LocalAdvancedMode`, Technical details collapsed by default in both
+modes and ending in `RawFieldsSection`):
 
 | Screen | Manifest sections | Advanced adds |
 |---|---|---|
