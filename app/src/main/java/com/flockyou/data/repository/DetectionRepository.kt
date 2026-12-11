@@ -13,7 +13,9 @@ import javax.inject.Singleton
 @Singleton
 class DetectionRepository @Inject constructor(
     private val detectionDao: DetectionDao,
-    private val deduplicator: DetectionDeduplicator
+    private val deduplicator: DetectionDeduplicator,
+    /** Recorded drone flights are part of the detection history: deleted with it. */
+    private val droneFlightDao: DroneFlightDao? = null
 ) {
     companion object {
         private const val TAG = "DetectionRepository"
@@ -91,10 +93,12 @@ class DetectionRepository @Inject constructor(
     
     suspend fun deleteAllDetections() {
         detectionDao.deleteAllDetections()
+        droneFlightDao?.deleteAll()
     }
     
     suspend fun deleteOldDetections(beforeMillis: Long) {
         detectionDao.deleteOldDetections(beforeMillis)
+        droneFlightDao?.deleteOlderThan(beforeMillis)
     }
     
     suspend fun markInactive(macAddress: String) {

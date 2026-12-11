@@ -833,7 +833,8 @@ object DatabaseKeyManager {
         SeenCellTowerEntity::class,
         TrustedCellEntity::class,
         CellularEventEntity::class,
-        OwnDevice::class
+        OwnDevice::class,
+        DroneFlightEntity::class
     ],
     version = FlockYouDatabase.SCHEMA_VERSION,
     exportSchema = false
@@ -844,6 +845,7 @@ abstract class FlockYouDatabase : RoomDatabase() {
     abstract fun ouiDao(): OuiDao
     abstract fun cellularDao(): CellularDao
     abstract fun ownDeviceDao(): OwnDeviceDao
+    abstract fun droneFlightDao(): DroneFlightDao
 
     companion object {
         private const val TAG = "FlockYouDatabase"
@@ -854,7 +856,7 @@ abstract class FlockYouDatabase : RoomDatabase() {
          * [ALL_MIGRATIONS]: a missing upgrade path is no longer papered over by wiping the
          * database, Room throws at open instead (DatabaseMigrationCoverageTest guards this).
          */
-        internal const val SCHEMA_VERSION = 11
+        internal const val SCHEMA_VERSION = 12
 
         @Volatile
         private var INSTANCE: FlockYouDatabase? = null
@@ -1007,10 +1009,35 @@ abstract class FlockYouDatabase : RoomDatabase() {
             }
         }
 
+        /** v12: recorded drone flights for the Drones map replay (DroneFlight.kt). */
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS drone_flights (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        droneKey TEXT NOT NULL,
+                        uasId TEXT,
+                        startedAt INTEGER NOT NULL,
+                        endedAt INTEGER NOT NULL,
+                        pointCount INTEGER NOT NULL,
+                        track TEXT NOT NULL,
+                        operatorLatitude REAL,
+                        operatorLongitude REAL,
+                        maxHeightM REAL,
+                        pathLengthM REAL NOT NULL,
+                        verticalIsAltitude INTEGER NOT NULL
+                    )
+                """)
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_drone_flights_endedAt ON drone_flights(endedAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_drone_flights_droneKey ON drone_flights(droneKey)")
+            }
+        }
+
         /** Every registered migration. Declared after the migrations: initialisation order. */
         internal val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
-            MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11
+            MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
+            MIGRATION_11_12
         )
 
         /**
