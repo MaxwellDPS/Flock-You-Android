@@ -84,10 +84,10 @@ overrides today, the others hard-code values, so `play` would hard-code its own.
 | On-device AI analysis | Keep, Gemini Nano through AICore preferred | flag exists | Downloading a model file is data, not code; a reviewer may still ask [8] |
 | OUI database update | Keep or bundle only | new flag | Simplest answer for review is bundle-only |
 | ESP32 USB sniffer board | Keep | flag exists; add `uses-feature android.hardware.usb.host required="false"` | Receive-only by design, see section 8. Never run on real hardware |
-| Raw-frame WiFi detectors (karma responder, inconsistent AP, long RTS/CTS, hidden-name reveal, probe-request match, Remote ID from frames) | Keep; live only with an ESP32 board plugged in | none | They need raw frames; none run on ordinary scan results |
-| Flipper Zero, passive scans | Keep | flag exists | Needs `BLUETOOTH_SCAN` + `BLUETOOTH_CONNECT` or USB host |
-| Flipper Zero, transmitting probes and the Active Probes screen | **Remove, at source-set level** | move out of `src/main` | Sub-GHz replay, Wiegand replay, magstripe emulation, iButton emulation, nRF24 keystroke injection, LF burst to wake TPMS sensors. See section 8 |
-| Bundled Flipper app (FAP) or ESP32 firmware binary | **Do not ship in the APK** | build config | An executable for another device inside a store APK; firmware binaries also link closed vendor radio libraries |
+| Raw-frame WiFi detectors (karma responder, inconsistent AP, long RTS/CTS, hidden-name reveal, probe-request match, Remote ID from frames) | Keep; live only with an ESP32 board plugged in | none | These six need raw frames and do not run on ordinary scan results; the scan-result detectors (evil twin, following network, SSID / OUI matches) are separate and stay |
+| Flipper Zero scans | Keep sub-GHz / IR / nRF24 listening; WiFi, BLE and NFC scans only after they are traced (section 8) | flag exists | Needs `BLUETOOTH_SCAN` + `BLUETOOTH_CONNECT` or USB host |
+| Flipper Zero, transmitting probes and the Active Probes screen | **Remove, at source-set level** | move out of `src/main` | Eleven transmit opcodes and the whole probe catalog, including two entries typed `PHYSICAL`. See section 8 |
+| Bundled Flipper app (FAP) or ESP32 firmware binary | **Do not ship in the APK** | build config | An executable for another device inside a store APK; firmware binaries also link closed vendor radio libraries. `flipper_app/esp32_firmware/` is a second, unrelated ESP32 firmware (Flipper WiFi board) with an active scan mode |
 | Ultrasonic detection | Keep as a spot check the user starts while the app is visible; no background microphone | flag exists, plus drop the `microphone` service type | Continuous background listening is the hardest type to get approved |
 | Stalkerware audit | Keep if `QUERY_ALL_PACKAGES` is approved, otherwise drop | new flag | The list of apps stays on the device today |
 | Emergency wipe ("nuke"): duress PIN, dead man's switch, USB / SIM triggers | Decision for Max (section 9) | flag exists | Wiping the app's own data is probably acceptable; any path that hides the app or shows a decoy must be listed exactly for review *(judgement)* |
@@ -201,9 +201,11 @@ are observations from published licences, not from reading each dependency's lic
 - Distribution on Play: no conflict known; the listing or About screen should link the exact
   source of the shipped build.
 - Apache-2.0, MIT and BSD-style dependencies (AndroidX, Hilt, OSMDroid, MediaPipe, LiteRT,
-  usb-serial-for-android, SQLCipher community) are GPL-3 compatible.
-- **Not compatible on paper:** `com.google.android.gms:play-services-location` and
-  `com.google.mlkit:genai-prompt` are proprietary Google SDKs linked into the app. Max as
+  OkHttp, Okio, Gson, Guava, usb-serial-for-android, SQLCipher community) are GPL-3 compatible.
+- **Not compatible on paper:** proprietary Google Play services and ML Kit artifacts linked
+  into the app, at least `com.google.android.gms:play-services-location` and
+  `com.google.mlkit:genai-prompt`; `kotlinx-coroutines-play-services` pulls in Play services
+  base / tasks as well. The dependency tree was not resolved. Max as
   copyright holder can ship anyway or add a linking exception; outside contributions under
   GPL-3 would complicate that. `NOTICE.md` already names ML Kit GenAI / AICore as not free
   software; it does not mention play-services-location (21.1.0). Replacing is cheap for
@@ -214,33 +216,43 @@ are observations from published licences, not from reading each dependency's lic
 ## 8. What transmits and what only receives
 
 From the monitor / USB sniffer session, by reading main `f21d7eb`; nothing was built or run.
-The list of Flipper opcodes is "at least these": `scanner/flipper/FlipperProtocol.kt` and
-`ProbeCatalog` in `scanner/probes/ProbeConfig.kt` must be read in full before this table is
-used for a submission.
 
 | Component | Direction | In `src/main` for every flavor today |
 |---|---|---|
-| ESP32 USB sniffer board: WiFi frames, BLE adverts, 802.15.4 count, CC1101 / nRF24 energy | Receive-only. The host sends only HELLO / START / STOP / PING over the cable; the app refuses a board whose HELLO does not report `tx=0`; the firmware has no transmit path and CI checks that | yes |
-| Flipper Zero passive scans | Receive-only | yes |
-| Flipper Zero probes: `MSG_SUBGHZ_REPLAY_TX`, `MSG_WIEGAND_REPLAY_TX`, `MSG_MAGSPOOF_TX`, `MSG_IBUTTON_EMULATE`, `MSG_NRF24_INJECT_TX`, LF burst for TPMS | **Transmit** | yes, behind the active-probe authorization |
-| WiFi presence check (one GAS frame through the OEM daemon) | **Transmit** | yes, gated by `WIFI_MONITOR_ENABLED` |
+| The phone's own WiFi and BLE scans | Ordinary platform behaviour: WiFi scans send probe requests, the BLE scanner may active-scan. Every scanner app does this. Which BLE scan settings the app requests was not checked | yes |
+| ESP32 USB sniffer board (`esp32_sniffer/`): WiFi frames, BLE adverts, 802.15.4 count, CC1101 / nRF24 energy | Receive-only by design. The host sends only HELLO / START / STOP / PING over the cable; the app refuses a board whose HELLO does not report `tx=0`; BLE scanning is passive (`cap_ble.c`); CI greps the firmware source for transmit API calls (`esp32_sniffer/tools/check_rx_only.py`), which is a source check, not proof | yes |
+| Flipper Zero scans | Sub-GHz, IR and nRF24 listening are receive-only by nature. **Not traced:** the WiFi scan mode and BLE scan type sent to the Flipper (its WiFi-board firmware in `flipper_app/esp32_firmware/` supports passive, active and monitor modes); an NFC scan polls, which energizes a field. Needs a pass over `flipper_app/` before any submission | yes |
+| Flipper Zero transmit opcodes, `FlipperProtocol.kt` 0x0E to 0x18: `MSG_LF_PROBE_TX` (125 kHz TPMS wake), `MSG_IR_STROBE_TX` (traffic-signal preemption strobe), `MSG_WIFI_PROBE_TX`, `MSG_BLE_ACTIVE_SCAN`, `MSG_ZIGBEE_BEACON_TX`, `MSG_GPIO_PULSE_TX` (inductive-loop spoof), `MSG_SUBGHZ_REPLAY_TX`, `MSG_WIEGAND_REPLAY_TX`, `MSG_MAGSPOOF_TX`, `MSG_IBUTTON_EMULATE`, `MSG_NRF24_INJECT_TX` | **Transmit** | yes, behind the active-probe authorization; the firmware refuses them unless armed |
+| WiFi presence check (one GAS frame through the OEM daemon) | **Transmit** | yes, gated by `WIFI_MONITOR_ENABLED`; it is also an entry in the probe catalog |
 | WiFi monitor mode capture | Receive-only, but needs an OEM image | yes, gated by the same flag |
 | adb shell receiver | n/a | no, OEM source set only |
 
+The probe catalog (`ProbeCatalog` in `scanner/probes/ProbeConfig.kt`) has 14 entries: 11 typed
+`ACTIVE` (blueforce_handshake, honey_potter, opticom_verifier, tire_kicker, zigbee_knocker,
+ghost_car, optical_bridge, sleep_denial, magspoof, mousejacker, wifi_presence_check) and 3
+typed `PHYSICAL` (wire_tap, replay_injector, master_key). Two of the `PHYSICAL` ones,
+replay_injector (card-reader replay "to bypass reader auth") and master_key (iButton
+emulation), transmit or emulate; removing probes by filtering on the `ACTIVE` type would leave
+them in. Which opcode optical_bridge (utility-meter IR port) uses was not found. Opcodes
+outside 0x0E to 0x18 do not emit by their names; that was not verified.
+
 Caveats: `tx=0` is the board's own claim, and third-party firmware could lie about it. The
-flags are compile-time constants, so a release build probably strips the dead branches, but no
-release APK has been inspected; assume the classes, names and descriptions ("Sleep Denial",
-"MouseJacker", "Tire Kicker") are present. For Play they have to be absent, which means moving
-those files to a source set the play flavor does not include, or giving play a no-op stub. A
-flag alone is not enough.
+receive-only statement covers `esp32_sniffer/` only, not the unrelated Flipper WiFi-board
+firmware in `flipper_app/esp32_firmware/`. The flags are compile-time constants, so a release
+build probably strips the dead branches, but no release APK has been inspected; assume the
+classes, names and descriptions ("Sleep Denial", "MouseJacker", "Tire Kicker", "Opticom
+Verifier", "Ghost Car", "Honey-Potter", "Replay Injector", "Master Key") are present. For Play
+they have to be absent: remove by source set and explicit list (or give play a no-op stub). A
+flag alone is not enough, and the wording by itself would be a review problem.
 
 ## 9. Decisions for Max
 
-1. Do it at all, or use F-Droid / a self-hosted F-Droid repository / Obtainium instead? Those
-   need only the stable signing key (step 2) and none of sections 3 to 6. Note that
-   F-Droid's main repository builds from source and is understood to reject proprietary
-   dependencies, so the two Google SDKs of section 7 matter there too (not checked against
-   F-Droid's inclusion policy); a self-hosted repository or Obtainium has no such rule.
+1. Do it at all, or use F-Droid / a self-hosted F-Droid repository / Obtainium instead?
+   A self-hosted
+   repository or Obtainium needs only the stable signing key (step 2) and none of sections 3
+   to 6. F-Droid's official repository builds from source itself and is understood not to
+   accept proprietary Google dependencies, so it would need a build without the SDKs of
+   section 7 (to verify against F-Droid's inclusion policy).
 2. Version A or B of section 5.
 3. Emergency wipe in the Play build: keep (and describe every trigger to the reviewer) or leave
    out.
