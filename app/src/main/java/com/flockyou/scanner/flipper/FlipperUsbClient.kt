@@ -1,5 +1,6 @@
 package com.flockyou.scanner.flipper
 
+import androidx.core.content.ContextCompat
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -152,15 +153,10 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(usbPermissionReceiver, permissionFilter, Context.RECEIVER_NOT_EXPORTED)
-            // USB attach/detach are system broadcasts - use RECEIVER_NOT_EXPORTED for security
-            // System broadcasts are delivered regardless of the export flag
-            context.registerReceiver(usbStateReceiver, stateFilter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            context.registerReceiver(usbPermissionReceiver, permissionFilter)
-            context.registerReceiver(usbStateReceiver, stateFilter)
-        }
+        // Not exported on every API level (ContextCompat applies the flag where it exists). USB
+        // attach/detach are system broadcasts, delivered regardless of the export flag.
+        ContextCompat.registerReceiver(context, usbPermissionReceiver, permissionFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(context, usbStateReceiver, stateFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
 
         receiversRegistered = true
     }
