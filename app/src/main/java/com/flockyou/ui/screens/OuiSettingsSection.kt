@@ -19,8 +19,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
+import com.flockyou.config.NetworkConfig
 import com.flockyou.data.OuiSettings
 import com.flockyou.data.OuiUpdateInterval
+import com.flockyou.data.OuiUpdatePolicy
 import com.flockyou.ui.components.SettingsDivider
 import com.flockyou.ui.components.SettingsGroup
 import com.flockyou.ui.components.SettingsRow
@@ -41,6 +43,9 @@ import java.util.Locale
  * update-in-progress, automatic updates, update interval (slider over the interval presets, saved on
  * release) and Wi-Fi only. Interval and Wi-Fi only are always shown and disabled while automatic
  * updates are off, so nothing disappears when the switch flips.
+ *
+ * Automatic updates are opt-in. The rows that lead to a network request name the host contacted
+ * ([downloadHost], from NetworkConfig.OUI_DATABASE_URL, which an OEM build can override).
  */
 @Composable
 fun OuiDatabaseSection(
@@ -50,7 +55,8 @@ fun OuiDatabaseSection(
     onIntervalChange: (Int) -> Unit,
     onWifiOnlyToggle: (Boolean) -> Unit,
     onManualUpdate: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    downloadHost: String = OuiUpdatePolicy.downloadHost(NetworkConfig.OUI_DATABASE_URL)
 ) {
     val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault()) }
     val intervals = remember { OuiUpdateInterval.entries.toList() }
@@ -80,7 +86,7 @@ fun OuiDatabaseSection(
                     append(dateFormat.format(Date(ouiSettings.lastUpdateTimestamp)))
                     if (ouiSettings.lastUpdateFromBundled) append(" (bundled list)")
                 }
-                else -> "Never updated. Tap Update now to download."
+                else -> "Never updated. The bundled list is used; Update now downloads a newer one."
             },
             icon = Icons.Default.History
         )
@@ -98,7 +104,11 @@ fun OuiDatabaseSection(
         SettingsDivider()
         SettingsRow(
             title = if (isUpdating) "Updating…" else "Update now",
-            subtitle = if (isUpdating) "Downloading the IEEE manufacturer list" else "Download the latest list (~3 MB)",
+            subtitle = if (isUpdating) {
+                "Downloading the IEEE manufacturer list from $downloadHost"
+            } else {
+                "Connects to $downloadHost and downloads the latest list (~3 MB)"
+            },
             icon = Icons.Default.Refresh,
             enabled = !isUpdating,
             onClick = onManualUpdate,
@@ -117,7 +127,8 @@ fun OuiDatabaseSection(
         SettingsDivider()
         SwitchRow(
             title = "Automatic updates",
-            subtitle = "Keep the manufacturer database current",
+            subtitle = "Off by default. When on, the app connects to $downloadHost over the network " +
+                "on its own schedule to download the list. When off, it never does; the bundled list is used",
             icon = Icons.Default.Autorenew,
             checked = ouiSettings.autoUpdateEnabled,
             onCheckedChange = onAutoUpdateToggle
