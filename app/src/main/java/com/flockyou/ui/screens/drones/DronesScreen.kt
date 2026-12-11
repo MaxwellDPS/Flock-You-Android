@@ -3,6 +3,7 @@ package com.flockyou.ui.screens.drones
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -58,6 +60,7 @@ import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.launch
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.util.TileSystem
 import org.osmdroid.views.MapView
 
 /**
@@ -97,7 +100,10 @@ fun DronesScreen(
     var selectCount by remember { mutableStateOf(0) }
     var deleteFlightId by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetExpanded by rememberSaveable { mutableStateOf(true) }
+    // What the floating chrome covers of the full-bleed map: the camera keeps its targets out from under it
+    var headerHeightPx by remember { mutableStateOf(0) }
     var sheetHeightPx by remember { mutableStateOf(0) }
+    var bottomChromeHeightPx by remember { mutableStateOf(0) }
 
     LaunchedEffect(message) {
         val text = message ?: return@LaunchedEffect
@@ -134,14 +140,17 @@ fun DronesScreen(
             val points = if (current != null) droneReplayMapPoints(current.replay, current.operator)
             else liveDroneMapPoints(liveDrones)
             val user = userPosition?.let { GeoPoint(it.latitude, it.longitude) }
-            fitTo(map, points + listOfNotNull(user), sheetHeightPx)
+            fitTo(map, points + listOfNotNull(user), headerHeightPx, sheetHeightPx)
         }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val sheetContentMax = maxHeight * SHEET_CONTENT_FRACTION
+        val density = LocalDensity.current
 
-        PrivateMapGate(
+        // The description sits on a Box of its own: PrivateMapGate drops its modifier once the
+        // map is shown, which would take the description with it
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .semantics {
@@ -151,26 +160,37 @@ fun DronesScreen(
                         else -> "Map of ${liveDrones.size} drones being received. The list below describes them."
                     }
                 }
-        ) { client ->
-            // A new tile client (Tor setting changed) needs a new MapView
-            key(client) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        createPrivateMapView(ctx, client, HTTPS_MAPNIK).apply {
-                            setMultiTouchControls(true)
-                            controller.setZoom(INITIAL_ZOOM)
-                            zoomController.setVisibility(
-                                org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER
-                            )
-                            mapView = this
+        ) {
+            // The modifier only applies to the notice / Tor placeholder shown instead of the map: keep
+            // it between the header and the sheet, where its text and "Load map" button can be seen
+            PrivateMapGate(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        top = with(density) { headerHeightPx.toDp() },
+                        bottom = with(density) { bottomChromeHeightPx.toDp() }
+                    )
+            ) { client ->
+                // A new tile client (Tor setting changed) needs a new MapView
+                key(client) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            createPrivateMapView(ctx, client, HTTPS_MAPNIK).apply {
+                                setMultiTouchControls(true)
+                                controller.setZoom(INITIAL_ZOOM)
+                                zoomController.setVisibility(
+                                    org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER
+                                )
+                                mapView = this
+                            }
+                        },
+                        onRelease = { map ->
+                            if (mapView === map) mapView = null
+                            map.onDetach()
                         }
-                    },
-                    onRelease = { map ->
-                        if (mapView === map) mapView = null
-                        map.onDetach()
-                    }
-                )
+                    )
+                }
             }
         }
 
@@ -179,6 +199,7 @@ fun DronesScreen(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
+                .onSizeChanged { headerHeightPx = it.height }
                 .statusBarsPadding()
                 .padding(FlockTheme.spacing.md),
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
@@ -216,8 +237,13 @@ fun DronesScreen(
             }
         }
 
-        Column(modifier = Modifier.align(Alignment.BottomCenter)) {
-            MapControlsColumn(
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .onSizeChanged { bottomChromeHeightPx = it.height }
+        ) {
+            // Only with a map to control: over the notice placeholder they would cover its text
+            if (mapView != null) MapControlsColumn(
                 onZoomIn = { mapView?.controller?.zoomIn() },
                 onZoomOut = { mapView?.controller?.zoomOut() },
                 onFitAll = fitAll,
@@ -231,10 +257,12 @@ fun DronesScreen(
                             )
                         }
                     } else if (map != null) {
-                        map.controller.animateTo(
+                        focusOn(
+                            map,
                             GeoPoint(at.latitude, at.longitude),
                             maxOf(map.zoomLevelDouble, FOCUS_ZOOM),
-                            CAMERA_MS
+                            headerHeightPx,
+                            sheetHeightPx
                         )
                     }
                 },
@@ -323,7 +351,8 @@ fun DronesScreen(
         val map = mapView ?: return@LaunchedEffect
         val open = current ?: return@LaunchedEffect
         sheetExpanded = true
-        map.post { fitTo(map, droneReplayMapPoints(open.replay, open.operator), sheetHeightPx) }
+        // After the next layout: the sheet has just been expanded and swapped to the replay
+        map.post { fitTo(map, droneReplayMapPoints(open.replay, open.operator), headerHeightPx, sheetHeightPx) }
     }
 
     // The live drones are brought into view when the first one appears (not on every update);
@@ -335,9 +364,9 @@ fun DronesScreen(
         if (current != null) return@LaunchedEffect
         val user = userPosition?.let { GeoPoint(it.latitude, it.longitude) }
         if (anyLive) {
-            map.post { fitTo(map, liveDroneMapPoints(liveDrones) + listOfNotNull(user), sheetHeightPx) }
+            map.post { fitTo(map, liveDroneMapPoints(liveDrones) + listOfNotNull(user), headerHeightPx, sheetHeightPx) }
         } else if (user != null) {
-            map.post { map.controller.animateTo(user, maxOf(map.zoomLevelDouble, AREA_ZOOM), CAMERA_MS) }
+            map.post { focusOn(map, user, maxOf(map.zoomLevelDouble, AREA_ZOOM), headerHeightPx, sheetHeightPx) }
         }
     }
 
@@ -347,11 +376,9 @@ fun DronesScreen(
         if (selectCount == 0) return@LaunchedEffect
         val drone = liveDrones.firstOrNull { it.detectionId == selectedLiveId } ?: return@LaunchedEffect
         if (drone.hasPosition) {
-            map.controller.animateTo(
-                GeoPoint(drone.latitude!!, drone.longitude!!),
-                maxOf(map.zoomLevelDouble, FOCUS_ZOOM),
-                CAMERA_MS
-            )
+            val at = GeoPoint(drone.latitude!!, drone.longitude!!)
+            // After the next layout: picking a drone also expands the sheet
+            map.post { focusOn(map, at, maxOf(map.zoomLevelDouble, FOCUS_ZOOM), headerHeightPx, sheetHeightPx) }
         }
     }
 
@@ -390,25 +417,38 @@ private fun MapLifecycle(mapView: MapView?) {
 }
 
 /**
- * Bring [points] into view. The bottom [coveredBottomPx] of the map lie under the sheet: the
- * box is extended southwards so the points end up in the part that can be seen.
+ * Bring [points] into view in the part of the map that can be seen: the top [coveredTopPx] lie
+ * under the floating header and the bottom [coveredBottomPx] under the sheet.
  */
-private fun fitTo(map: MapView, points: List<GeoPoint>, coveredBottomPx: Int) {
+private fun fitTo(map: MapView, points: List<GeoPoint>, coveredTopPx: Int, coveredBottomPx: Int) {
     if (map.width <= 0 || map.height <= 0 || points.isEmpty()) return
     val box = BoundingBox.fromGeoPoints(points)
     if (points.size == 1 || (box.latitudeSpan < 1e-5 && box.longitudeSpanWithDateLine < 1e-5)) {
-        map.controller.animateTo(points.first(), FOCUS_ZOOM, CAMERA_MS)
+        focusOn(map, points.first(), FOCUS_ZOOM, coveredTopPx, coveredBottomPx)
         return
     }
     // Room around the edge for the markers and labels
     val padded = box.increaseByScale(1.5f)
-    val covered = (coveredBottomPx.toFloat() / map.height).coerceIn(0f, MAX_COVERED_FRACTION)
-    val extraSouth = padded.latitudeSpan * covered / (1f - covered)
-    val south = (padded.latSouth - extraSouth).coerceAtLeast(-MAX_MAP_LATITUDE)
-    map.zoomToBoundingBox(
-        BoundingBox(padded.latNorth.coerceAtMost(MAX_MAP_LATITUDE), padded.lonEast, south, padded.lonWest),
-        true
+    val visibleHeight = DronesMapCamera.visibleHeightPx(map.height, coveredTopPx, coveredBottomPx)
+    val fitZoom = MapView.getTileSystem().getBoundingBoxZoom(padded, map.width, visibleHeight)
+    // osmdroid answers Double.MIN_VALUE when the box gives no zoom: keep the current one then
+    val zoom = if (fitZoom > 0.0) fitZoom.coerceAtMost(map.maxZoomLevel) else map.zoomLevelDouble
+    val centre = GeoPoint(
+        DronesMapCamera.mercatorMidLatitude(padded.latNorth, padded.latSouth),
+        box.centerWithDateLine.longitude
     )
+    focusOn(map, centre, zoom, coveredTopPx, coveredBottomPx)
+}
+
+/**
+ * Move the camera to [zoom] with [point] in the middle of the visible part of the map (between
+ * [coveredTopPx] and [coveredBottomPx]), not the middle of the whole MapView.
+ */
+private fun focusOn(map: MapView, point: GeoPoint, zoom: Double, coveredTopPx: Int, coveredBottomPx: Int) {
+    val target = zoom.coerceIn(map.minZoomLevel, map.maxZoomLevel)
+    val shift = DronesMapCamera.visibleCentreShiftPx(map.height, coveredTopPx, coveredBottomPx)
+    val latitude = DronesMapCamera.centreLatitude(point.latitude, shift, TileSystem.MapSize(target))
+    map.controller.animateTo(GeoPoint(latitude, point.longitude), target, CAMERA_MS)
 }
 
 /** "12 Dec, 14:05" in the user's locale. */
@@ -426,7 +466,5 @@ private const val INITIAL_ZOOM = 4.0
 private const val AREA_ZOOM = 14.0
 /** The sheet's content takes at most this part of the screen height; the map keeps the rest. */
 private const val SHEET_CONTENT_FRACTION = 0.42f
-private const val MAX_COVERED_FRACTION = 0.7f
-private const val MAX_MAP_LATITUDE = 85.0
 private const val FOCUS_ZOOM = 16.5
 private const val CAMERA_MS = 400L
