@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.random.Random
+import com.flockyou.testmode.SignalVariation
 
 /**
  * A detected ultrasonic beacon.
@@ -37,11 +37,14 @@ data class UltrasonicDetection(
  * cross-device tracking detection scenarios without requiring actual
  * microphone access or audio permissions.
  */
-class MockAudioScanner {
+class MockAudioScanner(
+    private val variation: SignalVariation = SignalVariation()
+) {
 
     companion object {
         private const val TAG = "MockAudioScanner"
         private const val DEFAULT_EMISSION_INTERVAL_MS = 5000L
+        private const val BASE_CONFIDENCE = 0.85
     }
 
     private var scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -61,7 +64,6 @@ class MockAudioScanner {
     // Mock state
     private var mockBeacons: List<MockAudioBeacon> = emptyList()
     private var emissionIntervalMs: Long = DEFAULT_EMISSION_INTERVAL_MS
-    private var amplitudeVariation: Boolean = true
 
     /**
      * Set the mock audio beacons to simulate.
@@ -88,26 +90,24 @@ class MockAudioScanner {
      * Enable or disable amplitude variation.
      */
     fun setAmplitudeVariation(enabled: Boolean) {
-        amplitudeVariation = enabled
+        variation.enabled = enabled
     }
+
+    internal fun isAmplitudeVariationEnabled(): Boolean = variation.enabled
 
     /**
      * Manually emit a beacon detection.
      */
     fun emitBeacon(beacon: MockAudioBeacon) {
         scope.launch {
-            val amplitude = if (amplitudeVariation) {
-                beacon.amplitudeDb + Random.nextDouble(-3.0, 3.0)
-            } else {
-                beacon.amplitudeDb
-            }
+            val amplitude = variation.amplitudeDb(beacon.amplitudeDb)
 
             val detection = UltrasonicDetection(
                 frequencyHz = beacon.frequencyHz,
                 amplitudeDb = amplitude,
                 durationMs = beacon.durationMs,
                 beaconType = beacon.beaconType,
-                confidence = 0.85 + Random.nextDouble(-0.1, 0.1),
+                confidence = variation.confidence(BASE_CONFIDENCE),
                 metadata = mapOf("mock" to "true")
             )
 

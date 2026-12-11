@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import com.flockyou.testmode.SignalVariation
 import kotlin.random.Random
 
 /**
@@ -28,7 +29,9 @@ import kotlin.random.Random
  * IMSI catcher detection, protocol downgrade attacks, and other cellular
  * surveillance scenarios without requiring actual network conditions.
  */
-class MockCellularScanner : ICellularScanner {
+class MockCellularScanner(
+    private val variation: SignalVariation = SignalVariation()
+) : ICellularScanner {
 
     companion object {
         private const val TAG = "MockCellularScanner"
@@ -56,7 +59,6 @@ class MockCellularScanner : ICellularScanner {
     private var mockState: MockCellularState? = null
     private val detectedAnomalies = mutableListOf<CellularAnomaly>()
     private var emissionIntervalMs: Long = DEFAULT_EMISSION_INTERVAL_MS
-    private var simulateSignalVariation: Boolean = true
     private var simulatePrivilegedAccess: Boolean = false
 
     /**
@@ -85,8 +87,10 @@ class MockCellularScanner : ICellularScanner {
      * Enable or disable signal strength variation simulation.
      */
     fun setSignalVariation(enabled: Boolean) {
-        simulateSignalVariation = enabled
+        variation.enabled = enabled
     }
+
+    internal fun isSignalVariationEnabled(): Boolean = variation.enabled
 
     /**
      * Trigger a specific cellular anomaly type.
@@ -196,11 +200,9 @@ class MockCellularScanner : ICellularScanner {
     }
 
     private fun analyzeMockCellForAnomalies(state: MockCellularState) {
-        val signalStrength = if (simulateSignalVariation) {
-            state.signalStrength + Random.nextInt(-5, 6)
-        } else {
-            state.signalStrength
-        }
+        // Reported value: the scenario's, jittered when signal variation is on. Which anomalies
+        // exist is decided on the scenario's own value below, so jitter never adds or drops one.
+        val signalStrength = variation.cellularDbm(state.signalStrength)
 
         // Check for specified anomaly type
         state.anomalyType?.let { anomalyType ->
@@ -228,7 +230,7 @@ class MockCellularScanner : ICellularScanner {
         }
 
         // Check for abnormally strong signal
-        if (signalStrength > -50) {
+        if (state.signalStrength > -50) {
             addAnomaly(
                 CellularAnomaly(
                     type = CellularAnomalyType.SIGNAL_TOO_STRONG,
