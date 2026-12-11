@@ -32,7 +32,12 @@ class OuiLookupViewModel @Inject constructor(
 ) : ViewModel() {
 
     // Thread-safe cache of OUI prefix -> manufacturer name
-    private val cache = java.util.concurrent.ConcurrentHashMap<String, String?>()
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    // crash fix: prefixes looked up and not found. ConcurrentHashMap refuses null values, so
+    // storing "unknown maker" as null in [cache] threw and crashed the app on the first
+    // detection with an unregistered prefix.
+    private val misses = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     // Thread-safe set of currently loading OUIs
     private val loading = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -49,9 +54,8 @@ class OuiLookupViewModel @Inject constructor(
         val normalized = normalizeOui(macOrOui)
 
         // Return cached result if available
-        if (cache.containsKey(normalized)) {
-            return cache[normalized]
-        }
+        cache[normalized]?.let { return it }
+        if (misses.contains(normalized)) return null
 
         // Skip if already loading
         if (loading.contains(normalized)) {
@@ -61,9 +65,17 @@ class OuiLookupViewModel @Inject constructor(
         // Start async lookup
         loading.add(normalized)
         viewModelScope.launch {
-            val result = ouiLookupService.getManufacturer(macOrOui)
-            cache[normalized] = result
-            loading.remove(normalized)
+            try {
+                val result = ouiLookupService.getManufacturer(macOrOui)
+                if (result != null) cache[normalized] = result else misses.add(normalized)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A lookup failure must not take the screen down; it is tried again next time
+                android.util.Log.w("OuiLookupViewModel", "OUI lookup failed: ${e.javaClass.simpleName}")
+            } finally {
+                loading.remove(normalized)
+            }
             _lookupResults.value = cache.toMap()
         }
 
