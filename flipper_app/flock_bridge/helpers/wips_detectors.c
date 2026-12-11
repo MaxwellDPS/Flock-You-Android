@@ -153,49 +153,55 @@ uint8_t wips_detect_hidden_strong(
 }
 
 // Deauth Attack Detection (flood detection)
-void wips_check_deauth_attack(
+bool wips_check_deauth_attack(
     FlockWipsEngine* engine,
     const uint8_t* bssid) {
 
     if (!engine->config.detect_deauth) {
-        return;
+        return false;
     }
 
     uint32_t now = furi_get_tick();
     uint32_t window = engine->config.deauth_detection_window_ms;
-    uint8_t count = 0;
+    uint32_t count = 0;
 
     // Count recent deauth frames for this BSSID within the detection window
-    // (frames from unrelated APs must not add up to a flood on this one)
+    // (frames from unrelated APs must not add up to a flood on this one).
+    // One record can stand for several frames: the radio reports aggregated
+    // counts.
     for (uint8_t i = 0; i < MAX_DEAUTH_RECORDS; i++) {
         if (engine->deauth_records[i].valid &&
             mac_equals(engine->deauth_records[i].bssid, bssid) &&
             (now - engine->deauth_records[i].timestamp) < furi_ms_to_ticks(window)) {
-            count++;
+            count += engine->deauth_records[i].count;
         }
     }
 
-    if (count >= engine->config.deauth_threshold_count) {
-        uint8_t bssid_array[1][6];
-        memcpy(bssid_array[0], bssid, 6);
+    if (count < engine->config.deauth_threshold_count) {
+        return false;
+    }
 
-        char desc[64];
-        snprintf(desc, sizeof(desc), "Deauth flood: %d frames in %dms", count, (int)window);
-        if (wips_emit_alert(engine, WipsAlertDeauthAttack, WipsSeverityCritical,
-                NULL, bssid_array, 1, desc)) {
-            engine->stats.deauth_count++;
-        }
+    uint8_t bssid_array[1][6];
+    memcpy(bssid_array[0], bssid, 6);
 
-        // Clear this BSSID's records so the count restarts for it
-        for (uint8_t i = 0; i < MAX_DEAUTH_RECORDS; i++) {
-            if (mac_equals(engine->deauth_records[i].bssid, bssid)) {
-                engine->deauth_records[i].valid = false;
-            }
+    char desc[64];
+    snprintf(desc, sizeof(desc), "Deauth flood: %lu frames in %lums",
+        (unsigned long)count, (unsigned long)window);
+    if (wips_emit_alert(engine, WipsAlertDeauthAttack, WipsSeverityCritical,
+            NULL, bssid_array, 1, desc)) {
+        engine->stats.deauth_count++;
+    }
+
+    // Clear this BSSID's records so the count restarts for it
+    for (uint8_t i = 0; i < MAX_DEAUTH_RECORDS; i++) {
+        if (mac_equals(engine->deauth_records[i].bssid, bssid)) {
+            engine->deauth_records[i].valid = false;
         }
     }
+    return true;
 }
 
-// Karma Attack Detection (responding to all probes)
+// Karma Attack Detection (one BSSID answering for many SSIDs)
 void wips_check_karma_attack(
     FlockWipsEngine* engine,
     const uint8_t* bssid,
@@ -231,12 +237,60 @@ void wips_check_karma_attack(
         memcpy(bssid_array[0], bssid, 6);
 
         char desc[64];
-        snprintf(desc, sizeof(desc), "AP responding to %d+ different probe requests", different_ssids);
+        snprintf(desc, sizeof(desc), "One BSSID answering for %d+ different SSIDs", different_ssids);
         if (wips_emit_alert(engine, WipsAlertKarmaAttack, WipsSeverityHigh,
                 ssid, bssid_array, 1, desc)) {
             engine->stats.karma_count++;
         }
     }
+}
+
+void wips_record_bssid_ssid(
+    FlockWipsEngine* engine,
+    const uint8_t* bssid,
+    const char* ssid) {
+
+    // An empty SSID (hidden network / wildcard) is not "an SSID answered for"
+    if (ssid[0] == '\0') return;
+
+    uint32_t now = furi_get_tick();
+
+    // Compare at the stored length (records hold at most 32 characters)
+    char key[33];
+    strncpy(key, ssid, sizeof(key) - 1);
+    key[sizeof(key) - 1] = '\0';
+
+    // Check for karma before recording
+    wips_check_karma_attack(engine, bssid, key);
+
+    // Known pair: refresh it. Storing every repeat would push the other
+    // SSIDs of a karma AP out of the buffer.
+    ProbeResponseRecord* free_slot = NULL;
+    ProbeResponseRecord* oldest = NULL;
+    uint32_t oldest_age = 0;
+    for (uint8_t i = 0; i < MAX_PROBE_RESPONSES; i++) {
+        ProbeResponseRecord* r = &engine->probe_responses[i];
+        if (!r->valid) {
+            if (!free_slot) free_slot = r;
+            continue;
+        }
+        if (mac_equals(r->bssid, bssid) && strcmp(r->ssid, key) == 0) {
+            r->timestamp = now;
+            return;
+        }
+        uint32_t age = now - r->timestamp;
+        if (!oldest || age > oldest_age) {
+            oldest = r;
+            oldest_age = age;
+        }
+    }
+
+    // New pair: free slot, else replace the least recently seen pair
+    ProbeResponseRecord* slot = free_slot ? free_slot : oldest;
+    memcpy(slot->bssid, bssid, 6);
+    memcpy(slot->ssid, key, sizeof(slot->ssid));
+    slot->timestamp = now;
+    slot->valid = true;
 }
 
 // Known Networks Management

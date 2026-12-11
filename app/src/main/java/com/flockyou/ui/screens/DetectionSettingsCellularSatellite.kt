@@ -2,6 +2,7 @@ package com.flockyou.ui.screens
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CellTower
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.SatelliteAlt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -9,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
+import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.CellularPattern
 import com.flockyou.data.CellularThresholds
 import com.flockyou.data.DetectionSettings
@@ -17,7 +19,11 @@ import com.flockyou.data.SatellitePattern
 import com.flockyou.data.SatelliteThresholds
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.privilege.PrivilegeMode
+import com.flockyou.shannon.ShannonCapabilityDetector
+import com.flockyou.shannon.ShannonSwitchPolicy
 import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.SettingsGroup
+import com.flockyou.ui.components.SwitchRow
 import com.flockyou.ui.theme.FlockYouTheme
 
 // ==================== Cellular Settings ====================
@@ -74,7 +80,10 @@ internal fun CellularSettingsContent(
     onUpdateRapidSwitchMoving: (Int) -> Unit,
     onUpdateTrustedThreshold: (Int) -> Unit,
     onUpdateAnomalyInterval: (Long) -> Unit,
-    showMasterSwitch: Boolean = true
+    showMasterSwitch: Boolean = true,
+    onSetShannonDiagnostics: (Boolean) -> Unit = {},
+    /** [ShannonSwitchPolicy.switchVisible]: flag compiled in and a Shannon modem with its node. */
+    showShannonSwitch: Boolean = rememberShannonSwitchVisible()
 ) {
     val feasibility = remember(privilegeMode) {
         FeasibilityData.getProtocolFeasibility(DetectionProtocol.CELLULAR, privilegeMode)
@@ -95,7 +104,16 @@ internal fun CellularSettingsContent(
         text = CELLULAR_TEXT,
         patternFeasibility = CELLULAR_FEASIBILITY,
         onTogglePattern = onTogglePattern,
-        thresholds = settings.cellularThresholds
+        thresholds = settings.cellularThresholds,
+        extraGroup = if (showShannonSwitch) {
+            {
+                ShannonDiagnosticsGroup(
+                    on = settings.enableShannonDiagnostics,
+                    cellularOn = settings.enableCellularDetection,
+                    onSet = onSetShannonDiagnostics
+                )
+            }
+        } else null
     ) {
         CellularThresholdsContent(
             thresholds = settings.cellularThresholds,
@@ -104,6 +122,46 @@ internal fun CellularSettingsContent(
             onUpdateRapidSwitchMoving = onUpdateRapidSwitchMoving,
             onUpdateTrustedThreshold = onUpdateTrustedThreshold,
             onUpdateAnomalyInterval = onUpdateAnomalyInterval
+        )
+    }
+}
+
+/**
+ * Whether this build on this phone can run modem diagnostics at all. The check reads system
+ * properties and the node's access bits, once per composition of the page.
+ */
+@Composable
+private fun rememberShannonSwitchVisible(): Boolean = remember {
+    try {
+        ShannonSwitchPolicy.switchVisible(
+            featureEnabled = OemFeatureFlags.SHANNON_DIAG_ENABLED,
+            capability = ShannonCapabilityDetector.detect()
+        )
+    } catch (e: Throwable) {
+        // Layout preview / plain JVM: no BuildConfig, no modem
+        false
+    }
+}
+
+internal const val SHANNON_SWITCH_TITLE = "Modem diagnostics (Shannon)"
+internal const val SHANNON_SWITCH_SUBTITLE =
+    "Reads the modem's diagnostic stream to see signalling that the normal Android APIs do not expose: " +
+        "unencrypted connections, identity (IMSI) requests, silent SMS and forced 2G. Uses some extra " +
+        "battery while scanning."
+internal const val SHANNON_SWITCH_SUBTITLE_CELLULAR_OFF =
+    "Needs cellular detection, which is off. $SHANNON_SWITCH_SUBTITLE"
+
+/** The one modem diagnostics switch. It only runs with cellular detection, so it is greyed out without it. */
+@Composable
+private fun ShannonDiagnosticsGroup(on: Boolean, cellularOn: Boolean, onSet: (Boolean) -> Unit) {
+    SettingsGroup(title = "Modem") {
+        SwitchRow(
+            title = SHANNON_SWITCH_TITLE,
+            subtitle = if (cellularOn) SHANNON_SWITCH_SUBTITLE else SHANNON_SWITCH_SUBTITLE_CELLULAR_OFF,
+            icon = Icons.Default.Memory,
+            checked = on,
+            onCheckedChange = onSet,
+            enabled = cellularOn
         )
     }
 }
@@ -351,7 +409,8 @@ private fun CellularSettingsContentPreview() {
                 onUpdateRapidSwitchMoving = {},
                 onUpdateTrustedThreshold = {},
                 onUpdateAnomalyInterval = {},
-                showMasterSwitch = false
+                showMasterSwitch = false,
+                showShannonSwitch = true
             )
         }
     }

@@ -6,8 +6,7 @@
 // IR Scan Scene
 // ============================================================================
 
-void flock_bridge_scene_ir_scan_on_enter(void* context) {
-    FlockBridgeApp* app = context;
+static void flock_bridge_ir_scan_draw(FlockBridgeApp* app) {
     char buf[48];
 
     widget_reset(app->widget_main);
@@ -17,7 +16,7 @@ void flock_bridge_scene_ir_scan_on_enter(void* context) {
     widget_add_string_element(app->widget_main, 64, 0, AlignCenter, AlignTop, FontPrimary, buf);
 
     // Show detection count prominently
-    snprintf(buf, sizeof(buf), "IR Signals: %lu", app->ir_detection_count);
+    snprintf(buf, sizeof(buf), "IR Signals: %lu", (unsigned long)app->ir_detection_count);
     widget_add_string_element(app->widget_main, 64, 14, AlignCenter, AlignTop, FontSecondary, buf);
 
     // Show scanner status
@@ -25,7 +24,7 @@ void flock_bridge_scene_ir_scan_on_enter(void* context) {
         widget_add_string_element(app->widget_main, 64, 26, AlignCenter, AlignTop, FontSecondary,
             "TSOP Receiver: Active");
 
-        // Show what protocols we detect
+        // Show what is detected (undecodable signals are reported as RAW)
         widget_add_string_element(app->widget_main, 64, 38, AlignCenter, AlignTop, FontSecondary,
             "NEC/RC5/RC6/SIRC/RAW");
 
@@ -35,8 +34,16 @@ void flock_bridge_scene_ir_scan_on_enter(void* context) {
         widget_add_string_element(app->widget_main, 64, 28, AlignCenter, AlignTop, FontSecondary,
             "Scanner Disabled");
         widget_add_string_element(app->widget_main, 64, 42, AlignCenter, AlignTop, FontSecondary,
-            "(Low memory mode)");
+            "(enable in Settings)");
     }
+}
+
+void flock_bridge_scene_ir_scan_on_enter(void* context) {
+    FlockBridgeApp* app = context;
+
+    flock_bridge_ir_scan_draw(app);
+    // Counters change while the screen is open: redraw periodically
+    flock_bridge_scene_refresh_timer_start(app);
 
     view_dispatcher_switch_to_view(app->view_dispatcher, FlockBridgeViewMain);
 }
@@ -46,10 +53,8 @@ bool flock_bridge_scene_ir_scan_on_event(void* context, SceneManagerEvent event)
     bool consumed = false;
 
     if (event.type == SceneManagerEventTypeCustom) {
-        if (event.event == FlockBridgeEventIrDetection) {
-            // Refresh display on detection
-            flock_bridge_scene_ir_scan_on_enter(app);
-            notification_message(app->notifications, &sequence_blink_magenta_10);
+        if (event.event == FlockBridgeEventRefreshStatus) {
+            flock_bridge_ir_scan_draw(app);
             consumed = true;
         }
     }
@@ -59,5 +64,6 @@ bool flock_bridge_scene_ir_scan_on_event(void* context, SceneManagerEvent event)
 
 void flock_bridge_scene_ir_scan_on_exit(void* context) {
     FlockBridgeApp* app = context;
+    flock_bridge_scene_refresh_timer_stop(app);
     widget_reset(app->widget_main);
 }

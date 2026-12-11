@@ -124,8 +124,10 @@ bool flock_protocol_parse_wifi_probe(
     const uint8_t* p = buffer + HEADER_SIZE;
     payload->ssid_len = p[0];
 
+    // An SSID is at most 32 bytes; a longer one is refused rather than cut to
+    // a different SSID.
     if (payload->ssid_len > 32) {
-        payload->ssid_len = 32;
+        return false;
     }
 
     if (length < (size_t)(HEADER_SIZE + 1 + payload->ssid_len)) {

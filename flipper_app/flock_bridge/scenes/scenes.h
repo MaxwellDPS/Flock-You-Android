@@ -1,6 +1,33 @@
 #pragma once
 
 #include "../flock_bridge_app.h"
+#include "../helpers/external_radio.h"
+#include "../scanners/scheduler/detection_scheduler.h"
+
+// ============================================================================
+// Shared scene helpers (implemented in scene_status.c)
+// ============================================================================
+
+// Screens show live counters, so each scene redraws itself periodically:
+// start the timer in on_enter, stop it in on_exit, and redraw on
+// FlockBridgeEventRefreshStatus. Only one scene is active at a time (on_exit
+// of the old scene runs before on_enter of the new one), so the scenes share
+// app->status_timer.
+#define FLOCK_SCENE_REFRESH_INTERVAL_MS 500
+
+void flock_bridge_scene_refresh_timer_start(FlockBridgeApp* app);
+void flock_bridge_scene_refresh_timer_stop(FlockBridgeApp* app);
+
+// Live state of the external radio (the app struct's *_connected flags for it
+// are not maintained)
+static inline bool flock_scene_ext_radio_connected(FlockBridgeApp* app) {
+    return app->external_radio && external_radio_is_connected(app->external_radio);
+}
+
+static inline uint32_t flock_scene_ext_radio_caps(FlockBridgeApp* app) {
+    return flock_scene_ext_radio_connected(app) ?
+        external_radio_get_capabilities(app->external_radio) : 0;
+}
 
 // ============================================================================
 // Scene Handler Declarations

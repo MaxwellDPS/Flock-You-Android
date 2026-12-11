@@ -72,6 +72,9 @@ typedef enum {
     FlockMsgTypeSubGhzScanStatus = 0x40, // Sub-GHz scanner status/metadata
     FlockMsgTypeSubGhzDecoded = 0x41,    // Decoded Sub-GHz frame: decoder name + decoder text
 
+    // Active probe result (Flipper -> phone)
+    FlockMsgTypeProbeDone = 0x42,        // A probe command completed: payload = [probe message type u8]
+
     FlockMsgTypeError = 0xFF,
 } FlockMessageType;
 
@@ -491,6 +494,13 @@ size_t flock_protocol_serialize_nfc_result(
  * Returns the number of bytes written.
  */
 size_t flock_protocol_create_heartbeat(uint8_t* buffer, size_t buffer_size);
+
+/**
+ * Positive reply to an active probe command (FlockMsgTypeProbeDone). The payload
+ * is the message type of the probe that completed, so the phone can tell it
+ * from an ordinary heartbeat and from the reply to another probe.
+ */
+size_t flock_protocol_create_probe_done(uint8_t probe_type, uint8_t* buffer, size_t buffer_size);
 
 // ============================================================================
 // Lightweight Single-Detection Serializers (stack-friendly)

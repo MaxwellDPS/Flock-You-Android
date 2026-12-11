@@ -13,18 +13,23 @@
 #include "../ir/ir_scanner.h"
 #include "../nfc/nfc_scanner.h"
 #include "../wifi/wifi_scanner.h"
-#include "../../helpers/bt_serial.h"
-#include "../../helpers/usb_cdc.h"
 #include <furi.h>
 
-// Time-multiplex BLE scan settings
-#define BLE_MULTIPLEX_SCAN_DURATION_MS 2000
+// A Sub-GHz hop may be deferred while a frame is being received or a strong
+// carrier is being timed for jamming detection (both bounded by the scanner).
+// Independent of those, the scheduler never stays longer than the hop interval
+// plus this on one frequency.
+#define SUBGHZ_MAX_HOP_DEFER_MS 3000
 
-// Time-multiplex IR scan settings
-// IR scanning conflicts with USB CDC dual mode due to DMA/timer resource sharing
-// We pause USB CDC, run IR scan burst, then resume USB CDC
-#define IR_SCAN_DURATION_MS 3000     // IR burst scan duration
-#define IR_SCAN_INTERVAL_MS 10000    // Time between IR scan bursts (when USB is active)
+// The external CC1101 is told to (re)enter RX when the scheduler starts using
+// it and after a reconnect. An ESP32 that reboots faster than the link
+// supervision notices comes back with RX off, so RX start is also repeated at
+// this interval.
+#define EXT_SUBGHZ_RX_REASSERT_MS 30000
+
+// Undecoded captures from the external CC1101 on one frequency are forwarded
+// at most once per this interval (a busy channel fills the FIFO continuously).
+#define EXT_SUBGHZ_REPORT_MIN_INTERVAL_MS 250
 
 // Memory cleanup interval - increased from 10s to 60s
 // 10s was too aggressive and interrupted active signal reception by recreating the receiver
@@ -89,15 +94,14 @@ struct DetectionScheduler {
     FuriMutex* radio_ctl_mutex;
     bool subghz_stopped_by_pause;  // radio_ctl_mutex
 
-    // BT serial for time-multiplexed BLE scanning
-    FlockBtSerial* bt_serial;
-    bool ble_scan_in_progress;
+    // External CC1101 (ESP32) Sub-GHz receive state (radio_ctl_mutex)
+    bool ext_subghz_selected;      // Sub-GHz enabled and the external source is in use
+    bool ext_subghz_rx_active;     // RX start was sent and not stopped since
+    uint32_t ext_subghz_rx_started_at;
 
-    // USB CDC for time-multiplexed IR scanning
-    // IR scanning conflicts with USB CDC dual mode, so we pause/resume USB
-    FlockUsbCdc* usb_cdc;
-    bool ir_scan_in_progress;
-    uint32_t ir_scan_start_time;
+    // Throttle for external raw captures (external radio worker thread only)
+    uint32_t ext_subghz_last_report_time;
+    uint32_t ext_subghz_last_report_freq;
 };
 
 // ============================================================================

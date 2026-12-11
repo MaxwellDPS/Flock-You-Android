@@ -322,6 +322,14 @@ size_t flock_protocol_create_heartbeat(uint8_t* buffer, size_t buffer_size) {
     return HEADER_SIZE;
 }
 
+size_t flock_protocol_create_probe_done(uint8_t probe_type, uint8_t* buffer, size_t buffer_size) {
+    if (!buffer || buffer_size < HEADER_SIZE + 1) return 0;
+
+    write_header(buffer, FlockMsgTypeProbeDone, 1);
+    buffer[HEADER_SIZE] = probe_type;
+    return HEADER_SIZE + 1;
+}
+
 size_t flock_protocol_create_error(
     uint8_t error_code,
     const char* message,

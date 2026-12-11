@@ -264,6 +264,28 @@ class PlaceBaselineEngineTest {
     }
 
     @Test
+    fun `nothing is learned or written while learning is not allowed, and assessment still works`() {
+        val detection = wifi()
+        withEngine(BaselineTestData.snapshotWithBaseline(detection)) {
+            deliver(fix())
+            // Collected while allowed, then ephemeral mode is switched on before the flush
+            engine.observe(detection, NOW)
+            engine.isLearningAllowed = { false }
+            engine.flush()
+            assertTrue(batches.isEmpty())
+            // Nothing new is collected either
+            engine.observe(detection, NOW + 1000)
+            engine.tick(NOW + 10 * MINUTE)
+            engine.isLearningAllowed = { true }
+            engine.flush()
+            assertTrue(batches.isEmpty())
+            // What was learned before is still used
+            engine.isLearningAllowed = { false }
+            assertTrue(engine.assess(detection, NOW).suppressible)
+        }
+    }
+
+    @Test
     fun `nothing is learned without a usable fix, at a paused place, or from test mode`() {
         val detection = wifi()
         withEngine(BaselineSnapshot(places = listOf(home.copy(learningPaused = true)))) {

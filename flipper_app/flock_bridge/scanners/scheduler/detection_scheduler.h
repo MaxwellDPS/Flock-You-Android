@@ -11,7 +11,7 @@
 // - Sub-GHz frequency hopping (continuous background)
 // - BLE scanning (burst mode)
 // - WiFi scanning (via external ESP32)
-// - IR detection (passive, always on)
+// - IR detection (passive, always on; no conflict with USB CDC)
 // - NFC detection (passive, always on)
 //
 // Sub-GHz runs during all "downtime" between other scans.
@@ -21,7 +21,8 @@
 // - External: WiFi (ESP32), Sub-GHz (CC1101), BLE (nRF24)
 //
 // When both internal and external radios are available for the same type,
-// user settings determine which to use (only one of each type active).
+// user settings determine which to use. BLE has no internal source: the
+// Flipper's own radio cannot receive advertisements.
 
 typedef struct DetectionScheduler DetectionScheduler;
 
@@ -44,7 +45,9 @@ typedef enum {
 // Determines whether to use internal Flipper radio or external module
 
 typedef enum {
-    RadioSourceAuto,        // Use external if available, fallback to internal
+    RadioSourceAuto,        // Sub-GHz: internal, plus external when available
+                            // (the internal decoder is never dropped silently).
+                            // Others: external if available, else internal.
     RadioSourceInternal,    // Force internal only (Flipper's built-in radios)
     RadioSourceExternal,    // Force external only (ESP32, CC1101 board, etc.)
     RadioSourceBoth,        // Use both simultaneously (where possible)
@@ -327,36 +330,16 @@ void detection_scheduler_get_radio_sources(
 const char* detection_scheduler_get_source_name(RadioSourceMode mode);
 
 /**
- * Set BT serial for time-multiplexed BLE scanning.
- * When set, BLE scanning will pause BT serial, scan, then resume.
- * This allows BLE scanning even when connected via Bluetooth.
+ * Deprecated no-op, kept so existing callers build. The scheduler no longer
+ * pauses BT Serial: the internal BLE scan it was paused for cannot receive
+ * advertisements (see scanners/ble/ble_scanner.c).
  */
 void detection_scheduler_set_bt_serial(
     DetectionScheduler* scheduler,
     struct FlockBtSerial* bt_serial);
 
 /**
- * Check if time-multiplexed BLE scanning is available.
- * Returns true if BT serial is set and can be paused for scanning.
+ * Check if BLE scanning is available: true only when a connected external
+ * radio reports EXT_RADIO_CAP_BLE_SCAN. The Flipper's own radio cannot scan.
  */
 bool detection_scheduler_can_ble_scan(DetectionScheduler* scheduler);
-
-/**
- * Set USB CDC for time-multiplexed IR scanning.
- * When set, IR scanning will pause USB CDC, scan, then resume.
- * This allows IR scanning even when connected via USB.
- *
- * On Flipper Zero, the IR receiver uses DMA/timer resources that can
- * conflict with USB CDC dual mode. By pausing USB CDC temporarily,
- * we can run IR scanning in burst mode.
- */
-void detection_scheduler_set_usb_cdc(
-    DetectionScheduler* scheduler,
-    struct FlockUsbCdc* usb_cdc);
-
-/**
- * Check if time-multiplexed IR scanning is available.
- * Returns true if USB CDC is set (IR will use burst mode) or
- * if no USB CDC is active (IR can run continuously).
- */
-bool detection_scheduler_can_ir_scan(DetectionScheduler* scheduler);

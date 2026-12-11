@@ -17,6 +17,9 @@ private val Context.activeProbeDataStore: DataStore<Preferences> by multiProcess
  * All active probes are disabled by default and require explicit global consent.
  * Once consent is given via authorization note, all probes in enabled categories are allowed.
  */
+/** How far in the future an authorization timestamp may lie before it is refused. */
+const val AUTHORIZATION_CLOCK_SLACK_MS = 5 * 60_000L
+
 data class ActiveProbeSettings(
     // Master toggle - must be enabled before any active probe can fire
     val activeProbesEnabled: Boolean = false,
@@ -62,10 +65,18 @@ data class ActiveProbeSettings(
                 authorizationTimestamp > 0 &&
                 !isAuthorizationExpired
 
-    /** Returns true if authorization has expired */
+    /**
+     * Returns true if authorization has expired. A timestamp from the future (beyond a few
+     * minutes of clock slack) counts as expired too: setting the clock back after authorizing
+     * must not stretch the window. Same rule as [ActiveConfirmGate].
+     */
     val isAuthorizationExpired: Boolean
-        get() = authorizationTimestamp > 0 &&
-                System.currentTimeMillis() - authorizationTimestamp > authorizationExpirationMs
+        get() = isAuthorizationExpiredAt(System.currentTimeMillis())
+
+    fun isAuthorizationExpiredAt(nowMs: Long): Boolean =
+        authorizationTimestamp > 0 &&
+            (nowMs - authorizationTimestamp > authorizationExpirationMs ||
+                authorizationTimestamp > nowMs + AUTHORIZATION_CLOCK_SLACK_MS)
 
     /** Returns remaining time until expiration in milliseconds, or 0 if expired */
     val authorizationRemainingMs: Long

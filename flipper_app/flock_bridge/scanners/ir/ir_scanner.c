@@ -25,6 +25,8 @@ typedef struct {
 // Scanner Structure
 // ============================================================================
 
+#define IR_RAW_REPORT_INTERVAL_MS 1000
+
 struct IrScanner {
     IrScannerConfig config;
     IrScannerStats stats;
@@ -40,6 +42,13 @@ struct IrScanner {
     uint8_t history_head;
     uint32_t commands_this_second;
     uint32_t last_second_start;
+
+    // Raw (undecodable) signals are reported at most once per
+    // IR_RAW_REPORT_INTERVAL_MS: IR noise (sunlight, fluorescent lamps) would
+    // otherwise produce an unbounded stream. A burst that trips the brute-force
+    // rate check is always reported.
+    uint32_t last_raw_report;
+    bool raw_reported;
 
     // Sync
     FuriMutex* mutex;
@@ -166,26 +175,30 @@ static void ir_worker_rx_callback(void* context, InfraredWorkerSignal* signal) {
         return;
     }
 
-    // Get signal info
-    const InfraredMessage* message = infrared_worker_get_decoded_signal(signal);
+    // The signal holds either a decoded message or raw timings (a union):
+    // infrared_worker_get_decoded_signal() never returns NULL and must only be
+    // used after infrared_worker_signal_is_decoded(). Reading the message of
+    // a raw signal yields garbage, and infrared_get_protocol_name() on a
+    // garbage protocol is a furi_check() crash.
+    FlockIrDetection detection = {
+        .timestamp = furi_get_tick() / 1000,
+        .signal_strength = 0,  // IR doesn't have RSSI
+    };
+    IrSignalType signal_type = IrSignalNormal;
+    bool is_repeat = false;
 
-    if (message) {
-        // Create detection
-        FlockIrDetection detection = {
-            .timestamp = furi_get_tick() / 1000,
-            .protocol_id = map_infrared_protocol(message->protocol),
-            .address = message->address,
-            .command = message->command,
-            .repeat = message->repeat,
-            .signal_strength = 0,  // IR doesn't have RSSI
-        };
+    if (infrared_worker_signal_is_decoded(signal)) {
+        const InfraredMessage* message = infrared_worker_get_decoded_signal(signal);
 
-        strncpy(detection.protocol_name,
-            infrared_get_protocol_name(message->protocol),
-            sizeof(detection.protocol_name) - 1);
+        detection.protocol_id = map_infrared_protocol(message->protocol);
+        detection.address = message->address;
+        detection.command = message->command;
+        detection.repeat = message->repeat;
+        is_repeat = message->repeat;
 
-        // Determine signal type
-        IrSignalType signal_type = IrSignalNormal;
+        const char* name = infrared_is_protocol_valid(message->protocol) ?
+            infrared_get_protocol_name(message->protocol) : "Unknown";
+        strncpy(detection.protocol_name, name, sizeof(detection.protocol_name) - 1);
 
         if (message->repeat) {
             signal_type = IrSignalRepeat;
@@ -196,27 +209,56 @@ static void ir_worker_rx_callback(void* context, InfraredWorkerSignal* signal) {
             signal_type = IrSignalReplay;
             FURI_LOG_W(TAG, "IR replay detected!");
         }
-
-        scanner->stats.total_signals++;
-        if (!message->repeat) {
-            scanner->stats.unique_commands++;
-        }
-
-        // Invoke callback
-        if (scanner->config.callback) {
-            scanner->config.callback(&detection, signal_type, scanner->config.callback_context);
-        }
-
-        FURI_LOG_D(TAG, "IR: %s addr=0x%08lX cmd=0x%08lX %s",
-            detection.protocol_name,
-            (unsigned long)detection.address,
-            (unsigned long)detection.command,
-            message->repeat ? "(repeat)" : "");
     } else {
-        // Raw signal (unknown protocol)
-        // Could capture raw timings for analysis
-        FURI_LOG_D(TAG, "IR: Unknown protocol (raw signal)");
+        // Raw signal: an IR emitter using a protocol the firmware cannot
+        // decode. Still a detection - report it as protocol "RAW".
+        const uint32_t* timings = NULL;
+        size_t timings_cnt = 0;
+        infrared_worker_get_raw_signal(signal, &timings, &timings_cnt);
+        UNUSED(timings);
+
+        detection.protocol_id = IrProtoUnknown;
+        detection.address = 0;
+        // No address/command exists for a raw signal; the command field
+        // carries the number of captured timings (mark/space durations).
+        detection.command = (uint32_t)timings_cnt;
+        detection.repeat = 0;
+        strncpy(detection.protocol_name, "RAW", sizeof(detection.protocol_name) - 1);
+
+        // Raw signals have no code to compare, so only the rate check applies
+        if (check_brute_force(scanner)) {
+            signal_type = IrSignalBruteForce;
+            FURI_LOG_W(TAG, "IR brute force detected (raw signals)!");
+        }
     }
+
+    scanner->stats.total_signals++;
+    if (!is_repeat) {
+        scanner->stats.unique_commands++;
+    }
+
+    bool report = true;
+    if (strcmp(detection.protocol_name, "RAW") == 0 && signal_type == IrSignalNormal) {
+        uint32_t now_tick = furi_get_tick();
+        if (scanner->raw_reported &&
+            (now_tick - scanner->last_raw_report) < furi_ms_to_ticks(IR_RAW_REPORT_INTERVAL_MS)) {
+            report = false;
+        } else {
+            scanner->raw_reported = true;
+            scanner->last_raw_report = now_tick;
+        }
+    }
+
+    // Invoke callback
+    if (report && scanner->config.callback) {
+        scanner->config.callback(&detection, signal_type, scanner->config.callback_context);
+    }
+
+    FURI_LOG_D(TAG, "IR: %s addr=0x%08lX cmd=0x%08lX %s",
+        detection.protocol_name,
+        (unsigned long)detection.address,
+        (unsigned long)detection.command,
+        is_repeat ? "(repeat)" : "");
 
     furi_mutex_release(scanner->mutex);
 }
@@ -239,8 +281,8 @@ IrScanner* ir_scanner_alloc(void) {
     scanner->config.brute_force_threshold = 20;  // 20 codes/second
     scanner->config.replay_window_ms = 5000;     // 5 second window
 
-    // IR worker is allocated lazily in ir_scanner_start() to avoid
-    // conflicts with USB CDC initialization
+    // IR worker is allocated lazily in ir_scanner_start() (saves memory when
+    // IR is never started)
     scanner->worker = NULL;
 
     FURI_LOG_I(TAG, "IR scanner allocated (worker deferred)");
@@ -278,7 +320,7 @@ bool ir_scanner_start(IrScanner* scanner) {
 
     furi_mutex_acquire(scanner->mutex, FuriWaitForever);
 
-    // Lazy allocation of IR worker (deferred from alloc to avoid USB CDC conflicts)
+    // Lazy allocation of IR worker
     if (!scanner->worker) {
         FURI_LOG_I(TAG, "Allocating IR worker (lazy)");
         scanner->worker = infrared_worker_alloc();

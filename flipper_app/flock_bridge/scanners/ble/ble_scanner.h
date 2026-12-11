@@ -7,39 +7,23 @@
 // ============================================================================
 // BLE Scanner
 // ============================================================================
-// Handles Bluetooth Low Energy scanning and analysis:
-// - Basic signal detection via raw RF mode (RSSI only)
-// - Full advertisement parsing (when data from external hardware)
+// Analyses Bluetooth Low Energy advertisements:
 // - Tracker detection (AirTag, Tile, SmartTag, etc.)
 // - BLE spam detection (Flipper attacks)
 // - "Following" detection via device history tracking
 //
-// IMPORTANT - Flipper Zero BLE Scanning Limitations:
-// ==================================================
+// IMPORTANT - there is no internal BLE scan:
+// ==========================================
 // The Flipper Zero SDK does NOT expose BLE scanning (observer/central mode)
-// to FAPs. The BLE stack is peripheral-only for external applications.
+// to FAPs, and the HAL "RF test mode" cannot receive advertisements (see the
+// top of ble_scanner.c for what was verified). ble_scanner_internal_supported()
+// returns false and ble_scanner_start() does nothing.
 //
-// This scanner provides TWO modes of operation:
-//
-// 1. RF Test Mode (Internal, Limited)
-//    Uses furi_hal_bt_start_packet_rx() on BLE advertising channels to
-//    detect BLE activity via packet counts and RSSI. This provides basic
-//    activity detection but CANNOT parse advertisement data.
-//    - Works: Activity detection, presence of nearby BLE devices
-//    - Does NOT work: Device identification, tracker detection, names
-//
-// 2. External Hardware (Full Capability)
-//    An ESP32 or nRF module connected via UART provides full BLE scanning.
-//    When the external module sends ExtRadioRespBleDevice responses, call
-//    ble_scanner_handle_external_device() to process the data.
-//    - Works: Full tracker detection (AirTag, Tile, etc.), spam detection,
-//      device names, following detection
-//
-// To enable external BLE scanning:
-// 1. Configure ExternalRadioManager with an on_data callback
-// 2. In the callback, route ExtRadioRespBleDevice to:
+// Advertisements come from external hardware (ESP32 / nRF module on UART):
+// 1. The external module sends ExtRadioRespBleDevice responses
+// 2. scheduler_external_radio_callback() routes them to
 //    ble_scanner_handle_external_device(scanner, data, len)
-// 3. Or use scheduler_external_radio_callback() which handles routing
+// 3. Trackers / spam / following are identified and the callback is invoked
 
 typedef struct BleScanner BleScanner;
 
@@ -139,19 +123,25 @@ void ble_scanner_configure(
     const BleScannerConfig* config);
 
 /**
- * Start a single scan burst.
- * Scan runs for configured duration, then stops.
- * Results delivered via callback during scan.
+ * Whether the Flipper's own radio can scan for BLE advertisements.
+ * Always false (no SDK scan API; RF test mode cannot receive adverts).
+ * Callers must not pause the BT Serial link for an internal scan.
+ */
+bool ble_scanner_internal_supported(void);
+
+/**
+ * Start an internal scan. Not available: always returns false and starts
+ * nothing (see ble_scanner_internal_supported()).
  */
 bool ble_scanner_start(BleScanner* scanner);
 
 /**
- * Stop scanning early.
+ * Stop an internal scan (no-op, nothing can be running).
  */
 void ble_scanner_stop(BleScanner* scanner);
 
 /**
- * Check if scanner is currently running.
+ * Check if an internal scan is running (always false).
  */
 bool ble_scanner_is_running(BleScanner* scanner);
 

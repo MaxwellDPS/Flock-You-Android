@@ -276,6 +276,13 @@ class ScanningService : Service() {
     @Volatile
     internal var currentPrivacySettings: com.flockyou.data.PrivacySettings = com.flockyou.data.PrivacySettings()
 
+    /**
+     * The stored storage-privacy settings could not be read when scanning started
+     * (StoragePrivacyStartup.kt): nothing is written to disk until the collector delivers them.
+     */
+    @Volatile
+    internal var storagePrivacyAssumed = false
+
     internal var currentNotificationSettings: com.flockyou.data.NotificationSettings = com.flockyou.data.NotificationSettings()
 
     // Volatile: written by the settings collectors, read by the watchdog on other threads

@@ -1,0 +1,161 @@
+package com.flockyou.scanner.flipper
+
+import com.flockyou.data.model.DetectionMethod
+import com.flockyou.data.model.SignalStrength
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.UUID
+
+/** Flipper client audit fixes: UUID byte order, frame resync, WIPS mapping, IR signal, result gating. */
+class FlipperAuditFixesTest {
+
+    private fun header(version: Int, type: Int, length: Int): ByteArray =
+        ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+            .put(version.toByte()).put(type.toByte()).putShort(length.toShort()).array()
+
+    /** The 16 bytes of [uuid] as they appear in an advertisement: least significant byte first. */
+    private fun onAir(uuid: String): ByteArray {
+        val u = UUID.fromString(uuid)
+        return ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+            .putLong(u.leastSignificantBits).putLong(u.mostSignificantBits).array()
+    }
+
+    // ---- 128-bit service UUIDs ----
+
+    @Test
+    fun `advertised 128-bit uuid is printed in canonical order`() {
+        // Flipper serial service; on air it starts 00 00 fe 60 cc 7a ... (serial_service_uuid.inc)
+        val wire = onAir("8fe5b3d5-2e7f-4a98-2a48-7acc60fe0000")
+        assertEquals(0x00.toByte(), wire[0])
+        assertEquals(0x60.toByte(), wire[3])
+        assertEquals(0x8f.toByte(), wire[15])
+        assertEquals("8fe5b3d5-2e7f-4a98-2a48-7acc60fe0000", FlipperProtocol.formatUuid(wire))
+    }
+
+    @Test
+    fun `ble scan result carries service uuids in canonical order`() {
+        val uuid = "0000fd5a-0000-1000-8000-00805f9b34fb"
+        val payload = ByteBuffer.allocate(5 + 141).order(ByteOrder.LITTLE_ENDIAN)
+        payload.putInt(1).put(1)                       // timestamp, one device
+        payload.put(ByteArray(6) { 0x11 })             // mac
+        payload.put(ByteArray(32))                     // name
+        payload.put((-60).toByte()).put(1).put(1)      // rssi, address type, connectable
+        payload.put(1)                                 // uuid count
+        payload.put(onAir(uuid)).put(ByteArray(48))    // 4 uuid slots
+        payload.putShort(0x004C).put(0).put(ByteArray(32))
+        val frame = header(FlipperProtocol.VERSION, FlipperProtocol.MSG_BLE_SCAN_RESULT, payload.capacity()) +
+            payload.array()
+        val parsed = FlipperProtocol.parseMessage(frame) as FlipperMessage.BleScanResult
+        assertEquals(listOf(uuid), parsed.result.devices.single().serviceUuids)
+    }
+
+    // ---- Frame resync ----
+
+    @Test
+    fun `header with an unknown type byte is not a frame`() {
+        // 0x01 followed by a byte that is no message type: must resync, not wait for 504 bytes
+        assertEquals(-1, FlipperProtocol.getExpectedMessageSize(header(1, 0x19, 500)))
+        assertEquals(-1, FlipperProtocol.getExpectedMessageSize(header(1, 0x30, 4)))
+        assertEquals(-1, FlipperProtocol.getExpectedMessageSize(header(1, 0x43, 0)))
+        assertEquals(-1, FlipperProtocol.getExpectedMessageSize(header(1, 0xFE, 0)))
+        assertFalse(FlipperProtocol.hasCompleteMessage(header(1, 0x19, 0)))
+    }
+
+    @Test
+    fun `every protocol message type is still accepted`() {
+        val types = (0x00..0x18) + (0x20..0x22) + listOf(0x40, 0x41, 0x42, 0xFF)
+        for (type in types) {
+            assertEquals("type $type", 4 + 7, FlipperProtocol.getExpectedMessageSize(header(1, type, 7)))
+        }
+        assertTrue(FlipperProtocol.hasCompleteMessage(header(1, FlipperProtocol.MSG_HEARTBEAT, 0)))
+    }
+
+    // ---- WIPS alert mapping ----
+
+    @Test
+    fun `only a deauth alert becomes a deauth event`() {
+        for (type in WipsAlertType.values()) {
+            val event = type.toWipsEventType()
+            if (type == WipsAlertType.DEAUTH_ATTACK) {
+                assertEquals(FlipperWipsEventType.DEAUTH_DETECTED, event)
+            } else {
+                assertNotEquals("$type", FlipperWipsEventType.DEAUTH_DETECTED, event)
+            }
+        }
+        assertEquals(FlipperWipsEventType.UNKNOWN_ANOMALY, WipsAlertType.fromByte(0x7F).toWipsEventType())
+        assertEquals(FlipperWipsEventType.BEACON_FLOOD, WipsAlertType.BEACON_FLOOD.toWipsEventType())
+    }
+
+    @Test
+    fun `unknown wips alert is stored as a signal anomaly, not an attack`() {
+        val detection = FlipperDetectionAdapter().wipsEventToDetection(
+            FlipperWipsEvent(
+                type = FlipperWipsEventType.UNKNOWN_ANOMALY,
+                ssid = "x", bssid = "AA:BB:CC:DD:EE:FF", description = "", severity = WipsSeverity.LOW
+            ),
+            null, null
+        )
+        assertEquals(DetectionMethod.WIFI_SIGNAL_ANOMALY, detection.detectionMethod)
+    }
+
+    // ---- IR has no RSSI ----
+
+    @Test
+    fun `ir detection reports unknown signal strength`() {
+        val detection = FlipperDetectionAdapter().irDetectionToDetection(
+            FlipperIrDetection(0L, 1, "NEC", 0x10, 0x20, false, 0),
+            timestamp = 1L, latitude = null, longitude = null
+        )
+        assertEquals(SignalStrength.UNKNOWN, detection.signalStrength)
+        assertEquals(0, detection.rssi)
+    }
+
+    // ---- Per-type result gating ----
+
+    @Test
+    fun `results of a switched-off scan type are not stored`() {
+        val settings = FlipperSettings(
+            enableWifiScanning = false, enableSubGhzScanning = true,
+            enableBleScanning = false, enableIrScanning = false
+        )
+        val now = 1_000_000L
+        assertFalse(flipperScanResultsAccepted(FlipperScanType.WIFI, settings, 0L, now))
+        assertTrue(flipperScanResultsAccepted(FlipperScanType.SUB_GHZ, settings, 0L, now))
+        assertFalse(flipperScanResultsAccepted(FlipperScanType.BLE, settings, 0L, now))
+        // IR and NFC are switched on the Flipper itself: the phone's default-off switch
+        // must not discard what the Flipper reports
+        assertTrue(flipperScanResultsAccepted(FlipperScanType.IR, settings, 0L, now))
+        assertTrue(flipperScanResultsAccepted(FlipperScanType.NFC, settings, 0L, now))
+    }
+
+    @Test
+    fun `a manual scan stores its results while its window is open`() {
+        val settings = FlipperSettings(enableWifiScanning = false)
+        val now = 1_000_000L
+        assertTrue(flipperScanResultsAccepted(FlipperScanType.WIFI, settings, now + 1, now))
+        assertFalse(flipperScanResultsAccepted(FlipperScanType.WIFI, settings, now, now))
+    }
+
+    // ---- Scan interval defaults ----
+
+    @Test
+    fun `scan interval defaults have one source`() {
+        val defaults = FlipperSettings()
+        assertEquals(FlipperSettings.DEFAULT_WIFI_SCAN_INTERVAL_SECONDS, defaults.wifiScanIntervalSeconds)
+        assertEquals(FlipperSettings.DEFAULT_SUBGHZ_SCAN_INTERVAL_SECONDS, defaults.subGhzScanIntervalSeconds)
+        assertEquals(FlipperSettings.DEFAULT_BLE_SCAN_INTERVAL_SECONDS, defaults.bleScanIntervalSeconds)
+        val status = ScanSchedulerStatus()
+        assertEquals(defaults.wifiScanIntervalSeconds, status.wifiScanIntervalSeconds)
+        assertEquals(defaults.subGhzScanIntervalSeconds, status.subGhzScanIntervalSeconds)
+        assertEquals(defaults.bleScanIntervalSeconds, status.bleScanIntervalSeconds)
+        // What an install with nothing stored has always been given
+        assertEquals(listOf(20, 10, 15), listOf(
+            defaults.wifiScanIntervalSeconds, defaults.subGhzScanIntervalSeconds, defaults.bleScanIntervalSeconds
+        ))
+    }
+}

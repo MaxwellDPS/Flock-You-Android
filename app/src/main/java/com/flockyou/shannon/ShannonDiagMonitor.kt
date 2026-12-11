@@ -60,6 +60,8 @@ class ShannonDiagMonitor(
         /** poll() timeout: also how quickly a cancelled reader notices */
         private const val POLL_TIMEOUT_MS = 1_000
         private const val EMPTY_READ_PAUSE_MS = 100L
+        /** Longest a new run waits for the previous run's stop commands (a node write can block) */
+        private const val STOP_JOIN_TIMEOUT_MS = 5_000L
         private const val MAX_ANOMALIES_RETAINED = 200
         private const val STATS_LOG_INTERVAL_MS = 15 * 60 * 1000L
         private const val STATS_PUBLISH_INTERVAL_MS = 1_000L
@@ -96,6 +98,11 @@ class ShannonDiagMonitor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var readJob: Job? = null
+
+    // Reader and stop thread of the run that stopMonitoring() just ended. The next run waits
+    // for both, so the old run's SDM stop sequence cannot land on the new session.
+    @Volatile private var previousReadJob: Job? = null
+    @Volatile private var stopThread: Thread? = null
     private val frameParser = SdmFrameParser()
     private val nasParser = NasMessageParser()
     private val reconnect = ShannonReconnectTracker(DIAG_DEVICE_PATH)
@@ -139,9 +146,11 @@ class ShannonDiagMonitor(
     // ==================== Lifecycle ====================
 
     fun startMonitoring() {
-        if (_status.value == ShannonDiagStatus.ACTIVE ||
+        // Only a live reader counts: a stopped run's last status write must not block a restart
+        if (readJob?.isActive == true && (
+            _status.value == ShannonDiagStatus.ACTIVE ||
             _status.value == ShannonDiagStatus.READ_ONLY ||
-            _status.value == ShannonDiagStatus.STARTING) {
+            _status.value == ShannonDiagStatus.STARTING)) {
             Log.w(TAG, "Already monitoring or starting")
             return
         }
@@ -166,15 +175,18 @@ class ShannonDiagMonitor(
 
     fun stopMonitoring() {
         unregisterRadioEventReceiver()
-        readJob?.cancel()
+        // Cancelling the reader also ends the retry loop: no attempt follows a stop
+        val job = readJob
+        job?.cancel()
         readJob = null
+        if (job != null) previousReadJob = job
         waitingHealth = null
         val stream = activeStream
         activeStream = null
         if (stream != null) {
             // Off the caller's thread (a write to the node can block) and not on [scope],
             // which destroy() cancels straight after this call.
-            thread(name = "shannon-diag-stop") {
+            stopThread = thread(name = "shannon-diag-stop") {
                 if (sessionStarted) {
                     try {
                         for (packet in SdmCommands.stopSequence()) stream.write(packet)
@@ -245,8 +257,18 @@ class ShannonDiagMonitor(
     // ==================== Read Loop ====================
 
     private fun startReadLoop() {
-        readJob?.cancel()
+        val previous = readJob ?: previousReadJob
+        previous?.cancel()
+        previousReadJob = null
+        val stopping = stopThread
+        stopThread = null
         readJob = scope.launch {
+            // Off then on again in quick succession: the stopped run still has the node for a
+            // moment (its reader notices the cancel within one poll timeout, its stop thread
+            // is writing the SDM stop sequence). Opening before both are done would let that
+            // stop sequence end this run's session.
+            previous?.join()
+            stopping?.join(STOP_JOIN_TIMEOUT_MS)
             while (isActive) {
                 lastAttemptElapsedMs = SystemClock.elapsedRealtime()
                 val end = try {
@@ -450,6 +472,14 @@ class ShannonDiagMonitor(
             // If stopMonitoring() took the stream it sends the stop commands and closes it.
             if (activeStream === stream) {
                 activeStream = null
+                // Cancelled before stopMonitoring() could see this stream (it was still being
+                // opened): the session this run started is ended here, not left logging.
+                if (!isActive && sessionStarted) {
+                    try {
+                        for (packet in SdmCommands.stopSequence()) stream.write(packet)
+                    } catch (_: Exception) {}
+                    sessionStarted = false
+                }
                 try { stream.close() } catch (_: Exception) {}
             }
         }

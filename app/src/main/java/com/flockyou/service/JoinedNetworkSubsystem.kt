@@ -19,6 +19,7 @@ internal fun ScanningService.startJoinedNetworkMonitoring() {
         privileged = scannerModeHelper.privilegeMode.isPrivileged
     ).also { joinedNetworkMonitor = it }
     // The settings collectors may have emitted before the monitor existed
+    monitor.setWritesHeld(storagePrivacyAssumed)
     monitor.setEphemeralMode(currentPrivacySettings.ephemeralModeEnabled)
     monitor.enabled = WifiPattern.JOINED_NETWORK_MITM in currentDetectionSettings.enabledWifiPatterns
     monitor.start()

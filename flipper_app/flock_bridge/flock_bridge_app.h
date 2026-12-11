@@ -122,9 +122,12 @@ struct FlockUsbCdc {
     FuriThread* rx_thread;
     FuriStreamBuffer* rx_stream;
     FuriStreamBuffer* tx_stream;
-    FuriMutex* mutex;
+    FuriMutex* mutex;             // Guards the state fields and callback pointers
+    FuriMutex* lifecycle_mutex;   // Serialises start/stop/pause/resume; never taken by the RX thread
     FuriSemaphore* rx_semaphore;  // Semaphore to signal RX thread when data arrives
     FuriSemaphore* tx_semaphore;  // Released when the IN endpoint finished the previous packet
+    volatile bool tx_stalled;     // Host stopped taking IN packets: sends fail fast
+    uint32_t tx_stall_probe_tick; // Last time a stalled endpoint was probed
     bool connected;
     bool running;
     bool paused;  // True when temporarily stopped for IR scanning
@@ -161,24 +164,30 @@ struct FlockBridgeApp {
     Submenu* submenu_settings; // Settings menu
     Popup* popup;              // For alerts and confirmations
 
-    // Connection Mode
+    // Connection Mode. connection_mode is the link replies and detections are
+    // routed to: the transport that last delivered a valid frame, or a guess
+    // until one did (see flock_bridge_send_data). Guarded by `mutex`.
     FlockConnectionMode connection_mode;
     FlockConnectionMode preferred_connection;
 
     // Bluetooth Serial
     FlockBtSerial* bt_serial;
     bool bt_connected;
+    bool bt_rx_valid;   // A valid frame arrived over BT since it connected
 
     // USB CDC
     FlockUsbCdc* usb_cdc;
     bool usb_connected;
+    bool usb_rx_valid;  // A valid frame arrived over USB since it connected
 
     // External Radio (ESP32/CC1101/nRF24)
     ExternalRadioManager* external_radio;
     bool external_radio_connected;
 
-    // Detection Scheduler (manages all scanners)
+    // Detection Scheduler (manages all scanners). Created at start if a
+    // scanner is enabled, otherwise when the first one is enabled in Settings.
     DetectionScheduler* detection_scheduler;
+    uint8_t scheduler_scanners;  // FLOCK_SCANNER_* the scheduler was configured with
 
     // WiFi Scanner (via ESP32 board)
     FlockWifiScanner* wifi_scanner;
@@ -223,9 +232,20 @@ struct FlockBridgeApp {
     // Buffers - sized for typical messages while respecting Flipper RAM limits
     // Note: Messages larger than buffer will be rejected with error
     uint8_t tx_buffer[512];   // TX buffer for outgoing messages
+
+    // Outgoing frames are queued here ([len u16 LE][frame]) and written to the
+    // link by the TX thread, so that no caller of flock_bridge_send_data()
+    // waits for a BLE indication round-trip or a stalled USB endpoint while
+    // holding `mutex` (see flock_bridge_send_data). Writers are serialised by
+    // `mutex`; the TX thread is the only reader. NULL = send synchronously.
+    FuriStreamBuffer* tx_queue;
+    FuriThread* tx_thread;
+    volatile bool tx_thread_stop;
+    uint32_t tx_dropped;       // frames dropped because the queue was full
     uint8_t rx_buffer[512];   // RX buffer for incoming messages
     size_t rx_buffer_len;
-    uint32_t rx_buffer_timestamp;  // Tick when partial data arrived (for timeout)
+    uint32_t rx_buffer_timestamp;  // Tick of the last byte of a partial frame (for timeout)
+    FlockConnectionMode rx_buffer_source;  // Transport the buffered bytes came from
 
     // Notifications
     NotificationApp* notifications;
@@ -237,7 +257,7 @@ struct FlockBridgeApp {
     FuriMutex* mutex;
 
     // Serialises message dispatch across transports (USB CDC RX thread and BT
-    // serial callback). Lock order: dispatch_mutex, then mutex. Probe handlers
+    // serial RX worker). Lock order: dispatch_mutex, then mutex. Probe handlers
     // run holding dispatch_mutex only, so long transmits do not block the
     // detection callbacks that take `mutex`.
     FuriMutex* dispatch_mutex;
@@ -247,6 +267,13 @@ struct FlockBridgeApp {
     // Flipper's own UI (Settings) and expires automatically.
     volatile bool probes_armed;
     volatile uint32_t probes_armed_until;  // furi tick
+
+    // Probe bookkeeping, only touched while holding dispatch_mutex:
+    // the probe being handled (echoed in its ProbeDone reply), and the duty
+    // limit across commands (see flock_bridge_dispatch_probe in msg_handler.c).
+    uint8_t probe_current_type;
+    bool probe_cooldown_active;
+    uint32_t probe_cooldown_until;  // furi tick
 };
 
 // ============================================================================
@@ -254,6 +281,13 @@ struct FlockBridgeApp {
 // ============================================================================
 
 #define FLOCK_PROBES_ARM_DURATION_MS (5 * 60 * 1000)  // auto-disarm after 5 minutes
+
+// Duty limit across probe commands. FLOCK_PROBE_MAX_AIRTIME_MS bounds a single
+// command; without a limit across commands a client could chain them into
+// near-continuous transmission for the whole armed window. A probe that ran
+// longer than FLOCK_PROBE_DUTY_FREE_MS must be followed by a pause as long as
+// it ran (50% duty at most) before the next probe is accepted.
+#define FLOCK_PROBE_DUTY_FREE_MS 250
 
 /** Arm transmitting probes for FLOCK_PROBES_ARM_DURATION_MS. Call only from the Flipper UI. */
 void flock_bridge_probes_arm(FlockBridgeApp* app);
@@ -276,9 +310,29 @@ void flock_bridge_app_free(FlockBridgeApp* app);
 // ============================================================================
 
 /**
- * Send data to the connected device (auto-selects BT or USB)
+ * Send data to the connected device. Goes to the transport that last delivered
+ * a valid frame (app->connection_mode) and falls back to the other transport
+ * if that send fails.
  */
 bool flock_bridge_send_data(FlockBridgeApp* app, const uint8_t* data, size_t length);
+
+/** Start the TX thread behind flock_bridge_send_data(). Call once, before the transports start. */
+void flock_bridge_tx_start(FlockBridgeApp* app);
+
+/** Stop the TX thread and drop what is still queued. Safe to call twice. */
+void flock_bridge_tx_stop(FlockBridgeApp* app);
+
+/**
+ * Record that a transport connected or disconnected (link is
+ * FlockConnectionUsb or FlockConnectionBluetooth) and update the routing.
+ */
+void flock_bridge_link_state_changed(FlockBridgeApp* app, FlockConnectionMode link, bool connected);
+
+/**
+ * Record that a valid frame arrived over `link`: replies and detections are
+ * routed to it from now on.
+ */
+void flock_bridge_link_frame_received(FlockBridgeApp* app, FlockConnectionMode link);
 
 /**
  * Get the current connection status string
@@ -343,9 +397,51 @@ bool flock_bridge_load_settings(FlockBridgeApp* app);
 bool flock_bridge_save_settings(FlockBridgeApp* app);
 
 /**
- * Apply radio settings to the detection scheduler.
+ * Apply radio settings to the detection scheduler. Creates and starts the
+ * scheduler if it does not exist yet and a scanner is enabled, restarts it if
+ * a scanner type was enabled that it was not started with, and refreshes the
+ * *_ready flags. Blocks while the scheduler restarts: call it from the app's
+ * own (GUI) thread only, without app->mutex held.
  */
 void flock_bridge_apply_radio_settings(FlockBridgeApp* app);
+
+/**
+ * Push the radio sources and the per-scanner enable toggles to an existing
+ * detection scheduler (no-op without one).
+ */
+void flock_bridge_push_radio_settings(FlockBridgeApp* app);
+
+/**
+ * Recompute subghz_ready/ble_ready/ir_ready/nfc_ready (reported in the
+ * StatusResponse) from the current settings and scheduler.
+ */
+void flock_bridge_refresh_ready_flags(FlockBridgeApp* app);
+
+// Scanner bits for FlockBridgeApp.scheduler_scanners
+#define FLOCK_SCANNER_SUBGHZ (1 << 0)
+#define FLOCK_SCANNER_BLE    (1 << 1)
+#define FLOCK_SCANNER_WIFI   (1 << 2)
+#define FLOCK_SCANNER_IR     (1 << 3)
+#define FLOCK_SCANNER_NFC    (1 << 4)
+
+/** Scanner bits enabled in the given settings. */
+uint8_t flock_bridge_settings_scanners(const FlockRadioSettings* settings);
+
+/**
+ * Allocate and configure the external radio manager, WIPS engine and
+ * detection scheduler if they do not exist yet. Does not start them.
+ * Returns true if the scheduler exists afterwards.
+ */
+bool flock_bridge_scanners_ensure(FlockBridgeApp* app);
+
+/** Start the external radio manager and the detection scheduler (idempotent). */
+void flock_bridge_scanners_start(FlockBridgeApp* app);
+
+/**
+ * Stop the detection scheduler, reconfigure it from the current settings and
+ * start it again, so that newly enabled scanner types get allocated.
+ */
+void flock_bridge_scanners_restart(FlockBridgeApp* app);
 
 /**
  * Get the name of a radio source mode.

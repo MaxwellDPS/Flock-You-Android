@@ -151,6 +151,8 @@ enum class ProtectionPreset(
      * For thresholds where HIGHER = more sensitive (e.g., a "within this many ms" window
      * that an event must fall inside, or sightings required before something is trusted):
      * - Divide by the multiplier: threshold / multiplier
+     * - Exception: sightings before a cell is trusted never go below the default, so the
+     *   conservative preset does not trust a cell sooner than BALANCED.
      *
      * Which case applies depends on how the consumer compares the value; see
      * ProtectionPresetDirectionTest, which pins the direction of every scaled threshold.
@@ -172,8 +174,11 @@ enum class ProtectionPreset(
             signalSpikeThreshold = (default.signalSpikeThreshold * multiplier).toInt(),
             rapidSwitchCountStationary = (default.rapidSwitchCountStationary * multiplier).toInt().coerceAtLeast(1),
             rapidSwitchCountMoving = (default.rapidSwitchCountMoving * multiplier).toInt().coerceAtLeast(2),
-            // Sightings before a cell is trusted: MORE sightings = more sensitive, so divide
-            trustedCellThreshold = (default.trustedCellThreshold / multiplier).toInt().coerceAtLeast(1),
+            // Sightings before a cell is trusted: MORE sightings = more sensitive, so divide.
+            // Floored at the default: no preset trusts a cell sooner than the default does
+            // (ESSENTIAL would otherwise get 5 / 1.5 = 3). PARANOID still asks for more.
+            trustedCellThreshold = (default.trustedCellThreshold / multiplier).toInt()
+                .coerceAtLeast(default.trustedCellThreshold),
             minAnomalyIntervalMs = (default.minAnomalyIntervalMs * multiplier).toLong(),
             movementSpeedThreshold = default.movementSpeedThreshold // Keep same
         )

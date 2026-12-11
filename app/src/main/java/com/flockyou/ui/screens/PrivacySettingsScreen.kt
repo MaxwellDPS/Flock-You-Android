@@ -295,9 +295,12 @@ private fun PrivacyConfirmDialog(
     when (pending) {
         PendingConfirm.EPHEMERAL_ON -> ConfirmDialog(
             title = "Enable ephemeral mode?",
-            message = "This permanently deletes all saved detections from the encrypted database. " +
-                "From now on detections are kept in memory only and are lost when the " +
-                "service restarts.\n\nThis cannot be undone.",
+            message = "This permanently deletes the saved history: detections, recorded drone flights, " +
+                "cell tower history, remembered Wi-Fi network fingerprints, tyre sensor history and " +
+                "device integrity events. From now on all of that is kept in memory only and is " +
+                "lost when the service restarts. Saved places keep what they have learned but " +
+                "learn nothing new, scan capture is not available, and microphone / camera use is " +
+                "notified but not listed.\n\nThis cannot be undone.",
             confirmLabel = "Delete history and enable",
             onConfirm = onConfirm,
             onDismiss = onDismiss,
@@ -306,8 +309,9 @@ private fun PrivacyConfirmDialog(
         )
         PendingConfirm.EPHEMERAL_OFF -> ConfirmDialog(
             title = "Turn off ephemeral mode?",
-            message = "The detections currently held in memory are deleted. New detections are saved " +
-                "to the encrypted database again.",
+            message = "Everything currently held in memory (detections, cell tower history, remembered " +
+                "networks, tyre sensors) is deleted, not saved. New detections are saved to the " +
+                "encrypted database again.",
             confirmLabel = "Clear and turn off",
             onConfirm = onConfirm,
             onDismiss = onDismiss,

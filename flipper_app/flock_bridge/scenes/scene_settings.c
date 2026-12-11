@@ -13,6 +13,7 @@ enum SettingsMenuIndex {
     SettingsMenuNfc,
     SettingsMenuProbes,
     SettingsMenuSave,
+    SettingsMenuCount,
 };
 
 // ============================================================================
@@ -22,6 +23,68 @@ enum SettingsMenuIndex {
 // Check if external radio (ESP32) is connected
 static bool is_esp32_connected(FlockBridgeApp* app) {
     return app->external_radio && external_radio_is_connected(app->external_radio);
+}
+
+// Label of one menu item (with its current value)
+static void flock_bridge_settings_item_label(
+    FlockBridgeApp* app, uint32_t index, char* buf, size_t size) {
+
+    bool esp32_connected = is_esp32_connected(app);
+
+    switch (index) {
+    case SettingsMenuExtRadio:
+        // ESP32/External Radio status (info item)
+        snprintf(buf, size, "ESP32: %s", esp32_connected ? "Connected" : "Not Found");
+        break;
+    case SettingsMenuSubGhz:
+        snprintf(buf, size, "Sub-GHz: %s", app->radio_settings.enable_subghz ? "ON" : "OFF");
+        break;
+    case SettingsMenuBle:
+        // BLE scanning needs an external radio (the Flipper's own radio
+        // cannot scan); the preference can still be set beforehand.
+        snprintf(buf, size, "BLE: %s%s",
+            app->radio_settings.enable_ble ? "ON" : "OFF",
+            esp32_connected ? "" : " (no ESP32)");
+        break;
+    case SettingsMenuWifi:
+        // Show status and requirement
+        // (Do not force the saved preference off just because the ESP32 has not
+        // been detected yet - that would be auto-saved on exit.)
+        snprintf(buf, size, "WiFi: %s%s",
+            app->radio_settings.enable_wifi ? "ON" : "OFF",
+            esp32_connected ? "" : " (no ESP32)");
+        break;
+    case SettingsMenuIr:
+        snprintf(buf, size, "IR: %s", app->radio_settings.enable_ir ? "ON" : "OFF");
+        break;
+    case SettingsMenuNfc:
+        snprintf(buf, size, "NFC: %s", app->radio_settings.enable_nfc ? "ON" : "OFF");
+        break;
+    case SettingsMenuProbes:
+        // Active probes arm/disarm (transmitting probes are refused unless armed)
+        if (flock_bridge_probes_armed(app)) {
+            uint32_t left_ms = (app->probes_armed_until - furi_get_tick()) * 1000 /
+                               furi_kernel_get_tick_frequency();
+            snprintf(buf, size, "Active Probes: ARMED %lum", (unsigned long)(left_ms / 60000 + 1));
+        } else {
+            snprintf(buf, size, "Active Probes: OFF");
+        }
+        break;
+    case SettingsMenuSave:
+    default:
+        snprintf(buf, size, "Save Settings");
+        break;
+    }
+}
+
+// Update the labels in place. The menu is NOT rebuilt (submenu_reset would
+// throw the cursor back to the first item after every toggle).
+static void flock_bridge_settings_refresh(FlockBridgeApp* app) {
+    char buf[40];
+    for (uint32_t index = 0; index < SettingsMenuCount; index++) {
+        flock_bridge_settings_item_label(app, index, buf, sizeof(buf));
+        submenu_change_item_label(app->submenu_settings, index, buf);
+    }
 }
 
 // Submenu callback for settings
@@ -67,8 +130,8 @@ static void flock_bridge_settings_submenu_callback(void* context, uint32_t index
         break;
     }
 
-    // Refresh the menu
-    flock_bridge_scene_settings_on_enter(app);
+    // Show the new values; the cursor stays on the item just toggled
+    flock_bridge_settings_refresh(app);
 }
 
 void flock_bridge_scene_settings_on_enter(void* context) {
@@ -78,47 +141,14 @@ void flock_bridge_scene_settings_on_enter(void* context) {
     submenu_set_header(app->submenu_settings, "Radio Settings");
 
     char buf[40];
-    bool esp32_connected = is_esp32_connected(app);
-
-    // ESP32/External Radio status (info item)
-    snprintf(buf, sizeof(buf), "ESP32: %s", esp32_connected ? "Connected" : "Not Found");
-    submenu_add_item(app->submenu_settings, buf, SettingsMenuExtRadio, flock_bridge_settings_submenu_callback, app);
-
-    // Sub-GHz toggle
-    snprintf(buf, sizeof(buf), "Sub-GHz: %s", app->radio_settings.enable_subghz ? "ON" : "OFF");
-    submenu_add_item(app->submenu_settings, buf, SettingsMenuSubGhz, flock_bridge_settings_submenu_callback, app);
-
-    // BLE toggle
-    snprintf(buf, sizeof(buf), "BLE: %s", app->radio_settings.enable_ble ? "ON" : "OFF");
-    submenu_add_item(app->submenu_settings, buf, SettingsMenuBle, flock_bridge_settings_submenu_callback, app);
-
-    // WiFi toggle - show status and requirement
-    // (Do not force the saved preference off just because the ESP32 has not
-    // been detected yet - that would be auto-saved on exit.)
-    snprintf(buf, sizeof(buf), "WiFi: %s%s",
-        app->radio_settings.enable_wifi ? "ON" : "OFF",
-        esp32_connected ? "" : " (no ESP32)");
-    submenu_add_item(app->submenu_settings, buf, SettingsMenuWifi, flock_bridge_settings_submenu_callback, app);
-
-    // IR toggle
-    snprintf(buf, sizeof(buf), "IR: %s", app->radio_settings.enable_ir ? "ON" : "OFF");
-    submenu_add_item(app->submenu_settings, buf, SettingsMenuIr, flock_bridge_settings_submenu_callback, app);
-
-    // NFC toggle
-    snprintf(buf, sizeof(buf), "NFC: %s", app->radio_settings.enable_nfc ? "ON" : "OFF");
-    submenu_add_item(app->submenu_settings, buf, SettingsMenuNfc, flock_bridge_settings_submenu_callback, app);
-
-    // Active probes arm/disarm (transmitting probes are refused unless armed)
-    if (flock_bridge_probes_armed(app)) {
-        uint32_t left_ms = (app->probes_armed_until - furi_get_tick()) * 1000 / furi_kernel_get_tick_frequency();
-        snprintf(buf, sizeof(buf), "Active Probes: ARMED %lum", (unsigned long)(left_ms / 60000 + 1));
-    } else {
-        snprintf(buf, sizeof(buf), "Active Probes: OFF");
+    for (uint32_t index = 0; index < SettingsMenuCount; index++) {
+        flock_bridge_settings_item_label(app, index, buf, sizeof(buf));
+        submenu_add_item(
+            app->submenu_settings, buf, index, flock_bridge_settings_submenu_callback, app);
     }
-    submenu_add_item(app->submenu_settings, buf, SettingsMenuProbes, flock_bridge_settings_submenu_callback, app);
 
-    // Save option
-    submenu_add_item(app->submenu_settings, "Save Settings", SettingsMenuSave, flock_bridge_settings_submenu_callback, app);
+    // ESP32 presence and the probe-arming countdown change while this is open
+    flock_bridge_scene_refresh_timer_start(app);
 
     view_dispatcher_switch_to_view(app->view_dispatcher, FlockBridgeViewSettings);
 }
@@ -128,16 +158,9 @@ bool flock_bridge_scene_settings_on_event(void* context, SceneManagerEvent event
     bool consumed = false;
 
     if (event.type == SceneManagerEventTypeCustom) {
-        // Handle custom events (e.g., external radio connection changes)
-        switch (event.event) {
-        case FlockBridgeEventBtConnected:
-        case FlockBridgeEventBtDisconnected:
-            // Refresh menu to update any BLE-related status
-            flock_bridge_scene_settings_on_enter(app);
+        if (event.event == FlockBridgeEventRefreshStatus) {
+            flock_bridge_settings_refresh(app);
             consumed = true;
-            break;
-        default:
-            break;
         }
     } else if (event.type == SceneManagerEventTypeBack) {
         // Apply settings to the detection scheduler when leaving settings
@@ -150,5 +173,6 @@ bool flock_bridge_scene_settings_on_event(void* context, SceneManagerEvent event
 
 void flock_bridge_scene_settings_on_exit(void* context) {
     FlockBridgeApp* app = context;
+    flock_bridge_scene_refresh_timer_stop(app);
     submenu_reset(app->submenu_settings);
 }

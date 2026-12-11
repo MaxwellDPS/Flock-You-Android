@@ -36,9 +36,13 @@ static inline void flock_probe_send_error(FlockBridgeApp* app, uint8_t code, con
     furi_mutex_release(app->mutex);
 }
 
+// Positive reply: a ProbeDone frame naming the probe being handled
+// (app->probe_current_type, set by the dispatcher). A bare heartbeat cannot be
+// told from the periodic one, so the phone could not confirm completion.
 static inline void flock_probe_send_ok(FlockBridgeApp* app) {
     furi_mutex_acquire(app->mutex, FuriWaitForever);
-    size_t len = flock_protocol_create_heartbeat(app->tx_buffer, sizeof(app->tx_buffer));
+    size_t len = flock_protocol_create_probe_done(
+        app->probe_current_type, app->tx_buffer, sizeof(app->tx_buffer));
     if (len > 0) {
         flock_bridge_send_data(app, app->tx_buffer, len);
     }

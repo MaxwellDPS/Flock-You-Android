@@ -356,6 +356,11 @@ sealed class FlipperMessage {
     data class NfcScanResult(val result: FlipperNfcScanResult) : FlipperMessage()
     data class WipsAlert(val alert: FlipperWipsAlert) : FlipperMessage()
     data class StatusResponse(val status: FlipperStatusResponse) : FlipperMessage()
+    /**
+     * The Flipper finished the active probe whose command had message type [probeType].
+     * This is the only positive confirmation of a probe; a heartbeat says nothing.
+     */
+    data class ProbeDone(val probeType: Int) : FlipperMessage()
     data class Error(val code: Int, val message: String) : FlipperMessage()
 }
 

@@ -287,9 +287,10 @@ internal fun CellularMonitor.recordSightingIfDue(snapshot: CellSnapshot) {
 
     // Without a fix now, keep the last known position so the 200 m rule still has a reference
     lastSightings[cellId] = LastSighting(now, lat ?: last?.latitude, lon ?: last?.longitude)
-    // Ephemeral mode: the sighting is not even built, so there is nothing that could be
-    // written later. Leaving the mode must never flush sightings observed during it.
-    if (ephemeralModeEnabled) return
+    // Ephemeral mode, or the stored privacy settings not read yet: the sighting is not even
+    // built, so there is nothing that could be written later. Leaving the mode must never
+    // flush sightings observed during it.
+    if (!persistenceAllowed) return
 
     val radio = radioFor(snapshot)
     val generation = getNetworkGeneration(snapshot.networkType)
@@ -321,11 +322,12 @@ internal fun CellularMonitor.recordSightingIfDue(snapshot: CellSnapshot) {
  * only while [CellularMonitor.storeSightingLocation] is set. The cell is not logged.
  */
 internal fun CellularMonitor.persistCellSighting(sighting: CellSighting) {
-    if (ephemeralModeEnabled) return
+    if (!persistenceAllowed) return
     val ticket = sightingWriter.ticket()
     persistenceScope.launch {
         try {
-            sightingWriter.write(sighting, ticket, { ephemeralModeEnabled }, { storeSightingLocation })
+            // Both conditions are read again when the row is written
+            sightingWriter.write(sighting, ticket, { !persistenceAllowed }, { storeSightingLocation })
         } catch (e: Exception) {
             Log.e(TAG, "Failed to persist cell sighting", e)
         }

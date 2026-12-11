@@ -34,6 +34,9 @@ internal fun ScanningService.startPlaceBaseline() {
         }
     }
     val appContext = applicationContext
+    // Ephemeral mode writes nothing that was observed to disk: no learning while it is on
+    // (or while the stored setting is not known yet)
+    placeBaselineEngine.isLearningAllowed = { !currentPrivacySettings.ephemeralModeEnabled && !storagePrivacyAssumed }
     placeBaselineEngine.isLocationEnabled = {
         try {
             val manager = appContext.getSystemService(android.content.Context.LOCATION_SERVICE)

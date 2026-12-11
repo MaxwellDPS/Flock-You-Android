@@ -77,6 +77,8 @@ class TpmsMonitor @Inject constructor(
 
     @Volatile private var enabled = false
     @Volatile private var persistAllowed = false
+    /** Ephemeral mode as last delivered by the settings; null before the first delivery. */
+    @Volatile private var ephemeral: Boolean? = null
     @Volatile private var storeLocation = false
     private var loaded = false
     private var lastSaveTime = 0L
@@ -102,6 +104,17 @@ class TpmsMonitor @Inject constructor(
                 // The history must not stay on disk once the user asked for RAM-only
                 // operation or for positions not to be stored
                 if (!allowed && persistAllowed) store.delete()
+                // Ephemeral mode switched off (seen as a change here, not at start): the
+                // sensors seen during it are dropped, not written by the next save
+                val leftEphemeral = ephemeral == true && !p.ephemeralModeEnabled
+                ephemeral = p.ephemeralModeEnabled
+                if (leftEphemeral) {
+                    mutex.withLock {
+                        engine.clear()
+                        store.delete()
+                        publish()
+                    }
+                }
                 persistAllowed = allowed
             }
         }
@@ -183,7 +196,8 @@ class TpmsMonitor @Inject constructor(
                 is TpmsEvent.Passing -> listOf(TpmsOutput(TpmsDetectionFactory.passing(event.record)))
                 is TpmsEvent.Learned -> {
                     Log.i(TAG, "Learned ${event.sensorIds.size} tyre sensor(s) as the user's vehicle")
-                    scope.launch { ownVehicleRepository.addLearned(event.sensorIds) }
+                    // In ephemeral mode the learned sensors stay in the engine's memory only
+                    if (ephemeral != true) scope.launch { ownVehicleRepository.addLearned(event.sensorIds) }
                     event.sensorIds.map { TpmsOutput(TpmsDetectionFactory.learned(it, timestamp)) }
                 }
                 null -> emptyList()
@@ -230,6 +244,7 @@ class TpmsMonitor @Inject constructor(
             val p = privacySettingsRepository.settings.first()
             storeLocation = p.storeLocationWithDetections
             persistAllowed = !p.ephemeralModeEnabled && p.storeLocationWithDetections
+            if (ephemeral == null) ephemeral = p.ephemeralModeEnabled
         } catch (e: Exception) {
             Log.w(TAG, "Privacy settings unavailable, keeping TPMS history in memory only: ${e.message}")
         }

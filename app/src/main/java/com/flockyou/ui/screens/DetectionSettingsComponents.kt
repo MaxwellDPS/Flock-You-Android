@@ -448,6 +448,8 @@ internal fun <T : Enum<T>> SensorSettingsList(
     patternFeasibility: (T, PrivilegeMode) -> PatternFeasibility?,
     onTogglePattern: (T, Boolean) -> Unit,
     thresholds: Any,
+    /** One extra settings group under the privilege-mode note (a sensor's own switch), or null. */
+    extraGroup: (@Composable () -> Unit)? = null,
     thresholdsContent: @Composable () -> Unit
 ) {
     val feasibilityByPattern = remember(allPatterns, privilegeMode) {
@@ -476,6 +478,9 @@ internal fun <T : Enum<T>> SensorSettingsList(
         }
         item(key = "feasibility", contentType = "feasibility") {
             FeasibilityInfoBanner(feasibility = feasibility)
+        }
+        if (extraGroup != null) {
+            item(key = "extraGroup", contentType = "extraGroup") { extraGroup() }
         }
         item(key = "thresholds", contentType = "thresholds") {
             ThresholdsSection { thresholdsContent() }

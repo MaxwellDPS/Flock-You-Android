@@ -133,6 +133,9 @@ void subghz_scanner_stop(SubGhzScanner* scanner);
 
 /**
  * Switch to a different frequency (while running).
+ * Returns true only if the radio was retuned. Returns false if the scanner is
+ * not running, the frequency is not allowed, or the change was deferred
+ * because a frame is being received (subghz_decoder_is_active()); retry later.
  */
 bool subghz_scanner_set_frequency(SubGhzScanner* scanner, uint32_t frequency);
 
@@ -200,8 +203,21 @@ void subghz_scanner_cycle_preset(SubGhzScanner* scanner);
 // ============================================================================
 
 /**
- * Check if decoder is actively processing a signal.
- * Returns true if decode is in progress or within cooldown period.
- * Use this to defer frequency hopping during active reception.
+ * Check if a frame appears to be on the air at the current frequency
+ * (pulses arriving with RSSI above the reporting threshold, or within the
+ * cooldown after them). Use this to defer frequency hopping. Bounded: after
+ * 1.5 s per visit to a frequency it returns false until the next hop.
  */
 bool subghz_decoder_is_active(SubGhzScanner* scanner);
+
+/**
+ * True while a strong carrier is being timed for jamming detection and the
+ * scheduler should stay on this frequency so the measurement can complete.
+ * Bounded (2.5 s after the carrier first appeared on this visit).
+ */
+bool subghz_scanner_hop_hold_requested(SubGhzScanner* scanner);
+
+/**
+ * True if jamming is currently detected at the tuned frequency.
+ */
+bool subghz_scanner_is_jamming(SubGhzScanner* scanner);

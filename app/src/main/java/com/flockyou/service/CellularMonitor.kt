@@ -239,22 +239,35 @@ class CellularMonitor(
     @Volatile internal var ephemeralModeEnabled = false
 
     /**
+     * The stored privacy settings are not known yet (they could not be read when scanning
+     * started): write nothing until they are, but delete nothing either. Set by the service.
+     */
+    @Volatile internal var persistenceHeld = false
+
+    /** Whether cellular history may be written to the database right now. */
+    internal val persistenceAllowed: Boolean get() = !ephemeralModeEnabled && !persistenceHeld
+
+    /**
      * Set ephemeral mode state. When enabled, cellular data is stored in RAM only
      * and NOT persisted to the database for maximum privacy.
      */
     fun setEphemeralMode(enabled: Boolean) {
         val wasEnabled = ephemeralModeEnabled
+        if (!enabled && wasEnabled) {
+            // Leaving ephemeral mode: what was observed during it is dropped, never written.
+            // (It used to be persisted here: towers, trusted cells and timeline events of the
+            // ephemeral session, with their coordinates, ended up in the database.)
+            // Cleared while the flag still blocks writes, so a callback in between cannot
+            // persist a part of it.
+            Log.d(TAG, "Ephemeral mode disabled - dropping the cellular data held in memory")
+            clearSensitiveData()
+        }
         ephemeralModeEnabled = enabled
 
         if (enabled && !wasEnabled) {
             // Transitioning to ephemeral mode - clear any persisted data
             Log.d(TAG, "Ephemeral mode enabled - clearing persisted cellular data")
             clearPersistedData()
-        } else if (!enabled && wasEnabled && isMonitoring) {
-            // Transitioning from ephemeral to normal mode while monitoring
-            // Persist current in-memory data
-            Log.d(TAG, "Ephemeral mode disabled - persisting current cellular data")
-            persistAllCurrentData()
         }
     }
 
