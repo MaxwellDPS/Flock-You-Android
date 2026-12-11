@@ -121,7 +121,7 @@ internal fun DronesSheet(
         shadowElevation = FlockTheme.elevation.level3
     ) {
         Column(modifier = Modifier.navigationBarsPadding()) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = FlockTheme.sizes.touchTarget)
@@ -140,31 +140,34 @@ internal fun DronesSheet(
                         onClickLabel = if (expanded) "Collapse" else "Expand"
                     ) { onExpandedChange(!expanded) }
                     .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-                    .padding(start = FlockTheme.spacing.lg, end = FlockTheme.spacing.sm),
-                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    Column {
-                        Box(
-                            modifier = Modifier
-                                .padding(top = FlockTheme.spacing.sm, bottom = FlockTheme.spacing.xs)
-                                .align(Alignment.CenterHorizontally)
-                                .size(width = 32.dp, height = 4.dp)
-                                .background(
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = FlockTheme.opacity.muted),
-                                    FlockTheme.shapes.full
-                                )
+                // Handle, centred on the sheet
+                Box(
+                    modifier = Modifier
+                        .padding(top = FlockTheme.spacing.sm, bottom = FlockTheme.spacing.xs)
+                        .align(Alignment.CenterHorizontally)
+                        .size(width = 32.dp, height = 4.dp)
+                        .background(
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = FlockTheme.opacity.muted),
+                            FlockTheme.shapes.full
                         )
-                        header()
-                        Spacer(modifier = Modifier.size(FlockTheme.spacing.sm))
-                    }
-                }
-                Icon(
-                    imageVector = if (expanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(FlockTheme.spacing.sm)
                 )
+                Row(
+                    modifier = Modifier.padding(
+                        start = FlockTheme.spacing.lg,
+                        end = FlockTheme.spacing.sm,
+                        bottom = FlockTheme.spacing.sm
+                    ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.weight(1f)) { header() }
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(FlockTheme.spacing.sm)
+                    )
+                }
             }
             if (expanded) {
                 Box(modifier = Modifier.heightIn(max = maxContentHeight)) { content() }
