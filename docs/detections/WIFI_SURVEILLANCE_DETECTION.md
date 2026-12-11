@@ -862,7 +862,7 @@ The `FollowingNetworkAnalysis` data class computes:
 ```kotlin
 // From RogueWifiVehicleRules.kt (VehicleWifiRules); SURVEILLANCE_VAN_PATTERNS is both lists
 
-// Fleet-router vendor default SSIDs: strong on their own
+// Fleet-router vendor default SSIDs: MEDIUM on their own, HIGH with a vendor MAC or movement
 "(?i)^mp70[-_]?[0-9a-f]+$"              // Sierra Wireless MP70
 "(?i)^ibr[-_]?[0-9]+.*"                  // Cradlepoint IBR series
 "(?i)^airlink[-_]?[0-9a-f]+$"           // Sierra Wireless AirLink
@@ -882,7 +882,7 @@ The `FollowingNetworkAnalysis` data class computes:
 
 **Important**: Real surveillance operations use **bland, generic names** - NOT "FBI_Van"! Joke names ("FBI Van", "Surveillance Van" and similar, `JOKE_SURVEILLANCE_SSID_PATTERNS`) are skipped.
 
-A vendor default SSID is reported on its own, at HIGH (base score 85). A bland numbered name, or a fleet-router vendor OUI, is a weak indicator on its own because car hotspots, kiosks and buses use the same names and routers. It gets the HIGH level only when corroborated: the other weak indicator is also present, or the access point was seen at points at least 1000 m apart (`MOBILE_MIN_SPREAD_M`), meaning it travels with the user. Uncorroborated matches are still recorded, at LOW: score 35 for a name only (30 on a randomized MAC), 40 for a fleet-router OUI only.
+A name alone never gives HIGH (`VanVerdict.supportedBeyondName`, `RogueWifiVehicleRules.kt`). HIGH, which is also the level that notifies, needs something besides the network name: a fleet-router vendor MAC, or the access point seen at points at least 1000 m apart (`MOBILE_MIN_SPREAD_M`), meaning it travels with the user. A vendor default SSID on its own is MEDIUM and stored without a notification, because the same routers sit in shops, buses and kiosks. A bland numbered name on its own, or a fleet-router vendor OUI on its own, is recorded at LOW: score 35 for a name only (30 on a randomized MAC), 40 for a fleet-router OUI only. (In v0.0.16 only, a vendor default SSID alone was HIGH and notified; v0.0.17 corrected that.)
 
 ### Signal Mapping
 
