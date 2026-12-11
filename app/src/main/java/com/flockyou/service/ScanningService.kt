@@ -246,6 +246,15 @@ class ScanningService : Service() {
 
     @Volatile
     internal var remoteIdNanScanner: com.flockyou.scanner.remoteid.RemoteIdNanScanner? = null
+
+    // Recorded drone flights for the Drones map replay (RemoteIdFlightRecording.kt)
+    @Inject
+    lateinit var droneFlightRepository: com.flockyou.data.repository.DroneFlightRepository
+    internal val droneFlightRecorder = com.flockyou.detection.remoteid.DroneFlightRecorder()
+
+    @Volatile
+    internal var droneFlightFlushJob: kotlinx.coroutines.Job? = null
+    internal val droneFlightFlushLock = Any()
     // WiFi monitor-mode capture (OEM images with the sniffer daemon): WifiMonitorSubsystem.kt
     internal var wifiMonitorScanner: com.flockyou.scanner.monitor.WifiMonitorModeScanner? = null
     internal var wifiMonitorJob: Job? = null
@@ -985,6 +994,9 @@ class ScanningService : Service() {
     internal fun stopScanning() {
         scanStatus.value = ScanStatus.Stopping
         isScanning.value = false
+
+        // The end of the flights being recorded (RemoteIdFlightRecording.kt)
+        flushDroneFlightsOnStop()
 
         // Notify IPC clients that scanning has stopped
         broadcastScanningStopped()

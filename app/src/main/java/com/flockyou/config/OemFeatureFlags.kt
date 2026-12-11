@@ -154,6 +154,7 @@ object OemFeatureFlags {
     private val routeFlags: Map<String, () -> Boolean> = mapOf(
         "map" to { MAP_ENABLED },
         "known_cameras" to { MAP_ENABLED },
+        "drones" to { MAP_ENABLED },
         "nuke_settings" to { NUKE_ENABLED },
         "ai_settings" to { AI_ENABLED },
         "ultrasonic_detection" to { ULTRASONIC_DETECTION_ENABLED },

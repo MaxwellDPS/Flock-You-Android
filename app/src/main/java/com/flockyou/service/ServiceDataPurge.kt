@@ -31,6 +31,8 @@ internal fun ScanningService.clearWifiRfAnomalies() {
     ScanningServiceState.rfAnomalies.value = emptyList()
     ScanningServiceState.rfEvents.value = emptyList()
     ScanningServiceState.detectedDrones.value = emptyList()
+    // Flights being recorded: their rows go with the detections, the memory copy goes here
+    clearDroneFlightRecorder()
     broadcastRogueWifiData()
     broadcastRfData()
     // Every purge path (quick wipe, screen-lock purge, nuke) comes through here; the nuke
