@@ -40,6 +40,8 @@ import javax.inject.Singleton
  * - SIGNAL_SPIKE               -> AnomalyType.SIGNAL_SPIKE
  * - LAC_TAC_ANOMALY            -> AnomalyType.LAC_TAC_ANOMALY
  * - UNKNOWN_CELL_TOWER         -> AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA
+ * - NEIGHBOUR_LIST_COLLAPSE    -> AnomalyType.NEIGHBOUR_LIST_COLLAPSE (also switches the rule off at the monitor)
+ * - TIMING_ADVANCE_NEAR_ZERO   -> AnomalyType.TIMING_ADVANCE_NEAR_ZERO (also switches the rule off at the monitor)
  * - ROAMING_ANOMALY            -> Not yet wired to any AnomalyType; roaming state
  *                                 is tracked in CellularAnomalyAnalysis.isRoaming
  *                                 but no anomaly is currently emitted for unexpected
@@ -306,7 +308,9 @@ class CellularDetectionHandler @Inject constructor(
             CellularMonitor.AnomalyType.RAPID_CELL_SWITCHING,
             CellularMonitor.AnomalyType.SIGNAL_SPIKE,
             CellularMonitor.AnomalyType.LAC_TAC_ANOMALY,
-            CellularMonitor.AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA
+            CellularMonitor.AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA,
+            CellularMonitor.AnomalyType.NEIGHBOUR_LIST_COLLAPSE,
+            CellularMonitor.AnomalyType.TIMING_ADVANCE_NEAR_ZERO
         ) || context.anomalyType.isOemTelephonyType
     }
 
@@ -954,6 +958,8 @@ class CellularDetectionHandler @Inject constructor(
             CellularMonitor.AnomalyType.SIGNAL_SPIKE -> CellularPattern.SIGNAL_SPIKE
             CellularMonitor.AnomalyType.LAC_TAC_ANOMALY -> CellularPattern.LAC_TAC_ANOMALY
             CellularMonitor.AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA -> CellularPattern.UNKNOWN_CELL_TOWER
+            CellularMonitor.AnomalyType.NEIGHBOUR_LIST_COLLAPSE -> CellularPattern.NEIGHBOUR_LIST_COLLAPSE
+            CellularMonitor.AnomalyType.TIMING_ADVANCE_NEAR_ZERO -> CellularPattern.TIMING_ADVANCE_NEAR_ZERO
             // Privileged-source anomalies are switched on/off in OemCellularSettings, at the
             // source, rather than by a CellularPattern toggle.
             CellularMonitor.AnomalyType.MODEM_NULL_CIPHER,

@@ -28,6 +28,8 @@ enum class CellularPattern(val displayName: String, val description: String, val
     UNKNOWN_CELL_TOWER("Unknown Cell Tower", "Alerts on connection to untrusted cell towers", true),
     CELL_ID_CHANGE("Cell ID Change", "Logs all cell tower changes", false),
     ROAMING_ANOMALY("Roaming Anomaly", "Detects unexpected roaming state changes", true),
+    NEIGHBOUR_LIST_COLLAPSE("Neighbour Cells Disappeared", "Phone normally sees nearby cells but now reports none while its cell is strong. Weak hint; can be normal next to a tower or indoors", true),
+    TIMING_ADVANCE_NEAR_ZERO("Cell Unusually Close", "Strong 4G cell this phone does not know reports a distance near zero. Weak hint; can be normal indoors or with a small cell nearby", true),
     // Shannon SDM modem-level patterns (OEM only, requires /dev/umts_dm0 access)
     SDM_NULL_CIPHER("SDM Null Cipher", "Definitive: modem-level null cipher detection", true),
     SDM_IMSI_PAGING("SDM IMSI Paging", "Modem-level IMSI identity request detection", true),
