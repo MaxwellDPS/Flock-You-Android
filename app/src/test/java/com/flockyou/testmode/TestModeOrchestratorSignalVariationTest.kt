@@ -44,11 +44,8 @@ class TestModeOrchestratorSignalVariationTest {
     @After
     fun tearDown() {
         orchestrator?.destroy()
-        // android.util.Log stays mocked on purpose. The mock scanners emit on
-        // Dispatchers.Default; an iteration already running when stop() cancels it can
-        // still log after this method returns, and with Log unmocked that throws in a
-        // coroutine nobody awaits, which kotlinx-coroutines-test then reports against
-        // whichever runTest starts next in the same JVM.
+        // Wait for the orchestrator's and its scanners' coroutines to end: see TestCoroutineDrain
+        TestCoroutineDrain.drain(orchestrator)
     }
 
     /** @param persisted config the store returns; [gate] holds the start-up restore back until completed */

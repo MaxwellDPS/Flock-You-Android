@@ -32,6 +32,7 @@ class MockScannerSignalVariationTest {
     }
 
     private val stoppers = mutableListOf<() -> Unit>()
+    private val scanners = mutableListOf<Any>()
 
     @Before
     fun setUp() {
@@ -48,11 +49,8 @@ class MockScannerSignalVariationTest {
     @After
     fun tearDown() {
         stoppers.forEach { it() }
-        // android.util.Log stays mocked on purpose. The mock scanners emit on
-        // Dispatchers.Default; an iteration already running when stop() cancels it can
-        // still log after this method returns, and with Log unmocked that throws in a
-        // coroutine nobody awaits, which kotlinx-coroutines-test then reports against
-        // whichever runTest starts next in the same JVM.
+        // Wait for the scanners' coroutines to end: see TestCoroutineDrain
+        TestCoroutineDrain.drain(*scanners.toTypedArray())
     }
 
     // ---- BLE ----
@@ -61,6 +59,7 @@ class MockScannerSignalVariationTest {
         MockBleScanner(SignalVariation(LowestRandom)).apply {
             setRssiVariationEnabled(enabled)
             stoppers += { stop() }
+            scanners += this
         }
 
     @Test
@@ -88,7 +87,7 @@ class MockScannerSignalVariationTest {
 
     @Test
     fun `BLE default scanner varies within the spread`() {
-        val scanner = MockBleScanner()
+        val scanner = MockBleScanner().also { scanners += it }
         assertTrue(scanner.isRssiVariationEnabled())
         val device = ScannerBleDevice(name = "Tile", address = "C0:A5:3E:00:00:01", rssi = -70)
         val values = (1..300).map { scanner.emittedRssi(device) }
@@ -104,7 +103,7 @@ class MockScannerSignalVariationTest {
 
     @Test
     fun `WiFi uses the scenario RSSI exactly when variation is off`() {
-        val scanner = MockWifiScanner(SignalVariation(LowestRandom))
+        val scanner = MockWifiScanner(SignalVariation(LowestRandom)).also { scanners += it }
         scanner.setSignalVariationEnabled(false)
         val network = MockWifiNetwork(ssid = "Flock-1A2B", bssid = "B4:1E:52:00:00:01", rssi = -55)
         repeat(10) { assertEquals(-55, scanner.emittedRssi(network)) }
@@ -113,11 +112,11 @@ class MockScannerSignalVariationTest {
 
     @Test
     fun `WiFi varies the RSSI when variation is on`() {
-        val scripted = MockWifiScanner(SignalVariation(LowestRandom))
+        val scripted = MockWifiScanner(SignalVariation(LowestRandom)).also { scanners += it }
         val network = MockWifiNetwork(ssid = "Flock-1A2B", bssid = "B4:1E:52:00:00:01", rssi = -55)
         assertEquals(-60, scripted.emittedRssi(network))
 
-        val default = MockWifiScanner()
+        val default = MockWifiScanner().also { scanners += it }
         assertTrue(default.isSignalVariationEnabled())
         val values = (1..300).map { default.emittedRssi(network) }
         assertTrue(values.all { it in -60..-50 })
@@ -130,6 +129,7 @@ class MockScannerSignalVariationTest {
         MockCellularScanner(SignalVariation(LowestRandom)).apply {
             setSignalVariation(enabled)
             stoppers += { stop() }
+            scanners += this
         }
 
     private fun stingray(signal: Int) = MockCellularState(
@@ -179,6 +179,7 @@ class MockScannerSignalVariationTest {
         MockAudioScanner(SignalVariation(LowestRandom)).apply {
             setAmplitudeVariation(enabled)
             stoppers += { stop() }
+            scanners += this
         }
 
     private val beacon = MockAudioBeacon(
