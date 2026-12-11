@@ -3,6 +3,8 @@
 package com.flockyou.ui.screens.settings
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -25,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
@@ -34,6 +37,7 @@ import com.flockyou.data.DetectionSettings
 import com.flockyou.ui.components.ConfirmDialog
 import com.flockyou.ui.components.ErrorState
 import com.flockyou.ui.components.FlockTopBar
+import com.flockyou.ui.components.openAppPermissionSettings
 import com.flockyou.ui.components.toColor
 import com.flockyou.ui.navigation.ProtectionSensors
 import com.flockyou.ui.navigation.Route
@@ -46,6 +50,7 @@ import com.flockyou.ui.screens.RfSettingsContent
 import com.flockyou.ui.screens.SatelliteSettingsContent
 import com.flockyou.ui.screens.UltrasonicSettingsContent
 import com.flockyou.ui.screens.WifiSettingsContent
+import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 
 /**
@@ -73,6 +78,13 @@ fun ProtectionSensorScreen(
     var showResetDialog by rememberSaveable { mutableStateOf(false) }
     var showHelpDialog by rememberSaveable { mutableStateOf(false) }
     val name = sensorDisplayName(sensor)
+    val context = LocalContext.current
+    // Ultrasonic with consent given but no microphone: ask for it right here, then retry the same enable call.
+    val micGate = rememberUltrasonicEnableGate { on -> viewModel.setSensorEnabled(sensor, on) }
+    val setEnabled: (Boolean) -> Unit = { on ->
+        if (sensor == ProtectionSensors.ULTRASONIC) micGate.set(on) else viewModel.setSensorEnabled(sensor, on)
+    }
+    val enabled = sensorEnabled(sensor, settings)
 
     Scaffold(
         topBar = {
@@ -83,9 +95,9 @@ fun ProtectionSensorScreen(
                 actions = {
                     SensorHeaderActions(
                         name = name,
-                        enabled = sensorEnabled(sensor, settings),
-                        resyncKey = consentNeeded,
-                        onEnabledChange = { viewModel.setSensorEnabled(sensor, it) },
+                        enabled = enabled,
+                        resyncKey = consentNeeded to micGate.resync,
+                        onEnabledChange = setEnabled,
                         onHelp = { showHelpDialog = true },
                         onReset = { showResetDialog = true },
                         onAlertCustomization = { onNavigate(Route.AlertCustomization) }
@@ -94,12 +106,26 @@ fun ProtectionSensorScreen(
             )
         }
     ) { padding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            SensorContent(sensor = sensor, settings = settings, viewModel = viewModel)
+            val denial = micGate.denial
+            if (sensor == ProtectionSensors.ULTRASONIC && denial != null && !enabled) {
+                UltrasonicMicDeniedLine(
+                    denial = denial,
+                    onOpenSettings = { openAppPermissionSettings(context) },
+                    modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                SensorContent(sensor = sensor, settings = settings, viewModel = viewModel, onSetEnabled = setEnabled)
+            }
         }
     }
 
@@ -196,14 +222,19 @@ private fun SensorHeaderActions(
 
 /** The matching *SettingsContent, wired to [viewModel] as the old Detection Patterns screen did. */
 @Composable
-private fun SensorContent(sensor: String, settings: DetectionSettings, viewModel: DetectionSettingsViewModel) {
+private fun SensorContent(
+    sensor: String,
+    settings: DetectionSettings,
+    viewModel: DetectionSettingsViewModel,
+    onSetEnabled: (Boolean) -> Unit
+) {
     val privilegeMode = viewModel.privilegeMode
     when (sensor) {
         ProtectionSensors.CELLULAR -> CellularSettingsContent(
             settings = settings,
             privilegeMode = privilegeMode,
             onTogglePattern = viewModel::toggleCellularPattern,
-            onToggleGlobal = { viewModel.setSensorEnabled(sensor, it) },
+            onToggleGlobal = onSetEnabled,
             onUpdateSignalSpike = viewModel::updateCellularSignalSpikeThreshold,
             onUpdateRapidSwitchStationary = viewModel::updateCellularRapidSwitchStationary,
             onUpdateRapidSwitchMoving = viewModel::updateCellularRapidSwitchMoving,
@@ -215,7 +246,7 @@ private fun SensorContent(sensor: String, settings: DetectionSettings, viewModel
             settings = settings,
             privilegeMode = privilegeMode,
             onTogglePattern = viewModel::toggleSatellitePattern,
-            onToggleGlobal = { viewModel.setSensorEnabled(sensor, it) },
+            onToggleGlobal = onSetEnabled,
             onUpdateUnexpectedThreshold = viewModel::updateSatelliteUnexpectedThreshold,
             onUpdateRapidHandoffThreshold = viewModel::updateSatelliteRapidHandoffThreshold,
             onUpdateMinTerrestrialSignal = viewModel::updateSatelliteMinTerrestrialSignal,
@@ -227,7 +258,7 @@ private fun SensorContent(sensor: String, settings: DetectionSettings, viewModel
             settings = settings,
             privilegeMode = privilegeMode,
             onTogglePattern = viewModel::toggleBlePattern,
-            onToggleGlobal = { viewModel.setSensorEnabled(sensor, it) },
+            onToggleGlobal = onSetEnabled,
             onUpdateMinRssi = viewModel::updateBleMinRssi,
             onUpdateProximityRssi = viewModel::updateBleProximityRssi,
             onUpdateTrackingDuration = viewModel::updateBleTrackingDuration,
@@ -238,7 +269,7 @@ private fun SensorContent(sensor: String, settings: DetectionSettings, viewModel
             settings = settings,
             privilegeMode = privilegeMode,
             onTogglePattern = viewModel::toggleWifiPattern,
-            onToggleGlobal = { viewModel.setSensorEnabled(sensor, it) },
+            onToggleGlobal = onSetEnabled,
             onUpdateMinSignal = viewModel::updateWifiMinSignal,
             onUpdateStrongSignal = viewModel::updateWifiStrongSignal,
             onUpdateTrackingDuration = viewModel::updateWifiTrackingDuration,
@@ -252,7 +283,7 @@ private fun SensorContent(sensor: String, settings: DetectionSettings, viewModel
             settings = settings,
             privilegeMode = privilegeMode,
             onTogglePattern = viewModel::toggleGnssPattern,
-            onToggleGlobal = { viewModel.setSensorEnabled(sensor, it) },
+            onToggleGlobal = onSetEnabled,
             onUpdateCn0Deviation = viewModel::updateGnssCn0Deviation,
             onUpdateClockDrift = viewModel::updateGnssClockDrift,
             onUpdateMinSatellites = viewModel::updateGnssMinSatellites,
@@ -262,7 +293,7 @@ private fun SensorContent(sensor: String, settings: DetectionSettings, viewModel
             settings = settings,
             privilegeMode = privilegeMode,
             onTogglePattern = viewModel::toggleRfPattern,
-            onToggleGlobal = { viewModel.setSensorEnabled(sensor, it) },
+            onToggleGlobal = onSetEnabled,
             onUpdateHiddenNetworkThreshold = viewModel::updateRfHiddenNetworkThreshold,
             onUpdateJammerDetectionThreshold = viewModel::updateRfJammerDetectionThreshold,
             showMasterSwitch = false
@@ -271,7 +302,7 @@ private fun SensorContent(sensor: String, settings: DetectionSettings, viewModel
             settings = settings,
             privilegeMode = privilegeMode,
             onTogglePattern = viewModel::toggleUltrasonicPattern,
-            onToggleGlobal = { viewModel.setSensorEnabled(sensor, it) },
+            onToggleGlobal = onSetEnabled,
             onUpdateMinAmplitude = viewModel::updateUltrasonicMinAmplitude,
             onUpdateFreqStart = viewModel::updateUltrasonicFreqStart,
             onUpdateFreqEnd = viewModel::updateUltrasonicFreqEnd,

@@ -395,8 +395,11 @@ internal fun MapSummarySheet(
                             overflow = TextOverflow.Ellipsis
                         )
                         if (advanced) {
+                            val identifier = remember(top.macAddress, top.ssid) {
+                                mapIdentifierLine(top.macAddress, top.ssid, advanced = true)
+                            }
                             Text(
-                                text = listOfNotNull(top.macAddress ?: top.ssid, "${top.rssi} dBm").joinToString(" · "),
+                                text = listOfNotNull(identifier, "${top.rssi} dBm").joinToString(" · "),
                                 style = FlockTheme.typography.dataSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

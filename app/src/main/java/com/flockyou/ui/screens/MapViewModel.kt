@@ -43,7 +43,7 @@ enum class MapGpsStatus {
 }
 
 /**
- * Everything the map chrome (status chip, count, empty states, accuracy circle) needs, computed
+ * Everything the map chrome (status chip, count, empty states) needs, computed
  * off the main thread so the screen does no list work in composition.
  */
 data class MapLocationSummary(
@@ -57,8 +57,8 @@ data class MapLocationSummary(
     /** Position of the most recent filtered detection. */
     val latestLatitude: Double? = null,
     val latestLongitude: Double? = null,
-    /** Rough accuracy estimated from the latest detection's signal strength (as before). */
-    val accuracyMeters: Float? = null,
+    // map-accuracy fix: no accuracy figure. It used to be derived from the detected device's signal strength,
+    // which says nothing about this phone's position fix, and Detection stores no fix accuracy.
     /** Most severe threat level among the placed detections (bottom sheet badge). */
     val highestThreat: ThreatLevel? = null,
     /** Most severe placed detection, latest first among equals (bottom sheet row). */
@@ -221,7 +221,7 @@ class MapViewModel @Inject constructor(
             initialValue = emptyList()
         )
 
-    /** Status chip, count, empty states and accuracy circle inputs. */
+    /** Status chip, count and empty states inputs. */
     val locationSummary: StateFlow<MapLocationSummary> = combine(
         detectionsWithLocation,
         _uiState.map { it.allDetectionsWithLocation.size }.distinctUntilChanged()
@@ -491,16 +491,6 @@ class MapViewModel @Inject constructor(
             filtered.isEmpty() -> MapGpsStatus.SEARCHING
             else -> MapGpsStatus.DISABLED
         }
-        // Estimate accuracy based on signal strength (rough approximation, unchanged)
-        val accuracy = latest?.let {
-            when (it.signalStrength) {
-                SignalStrength.EXCELLENT -> 10f
-                SignalStrength.GOOD -> 25f
-                SignalStrength.MEDIUM -> 50f
-                SignalStrength.WEAK -> 100f
-                else -> 150f
-            }
-        }
         return MapLocationSummary(
             filteredCount = filtered.size,
             locationCount = locationCount,
@@ -508,7 +498,6 @@ class MapViewModel @Inject constructor(
             gpsStatus = status,
             latestLatitude = latest?.latitude,
             latestLongitude = latest?.longitude,
-            accuracyMeters = accuracy,
             highestThreat = top?.threatLevel,
             topDetection = top
         )

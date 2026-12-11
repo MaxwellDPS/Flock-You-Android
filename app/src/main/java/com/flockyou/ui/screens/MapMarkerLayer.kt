@@ -18,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flockyou.config.NetworkConfig
@@ -31,12 +30,10 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Polygon
-import kotlin.math.cos
 
 /**
  * The MapView side of the detection map: the detection marker layer (diffed against the one
- * MapView, never cleared and rebuilt), the GPS accuracy circle, view fitting, the tile source,
+ * MapView, never cleared and rebuilt), view fitting, the tile source,
  * and the map chrome (GPS chip, empty state). MapScreen.kt holds the screen scaffold and
  * MapSheets.kt the one bottom sheet.
  */
@@ -65,8 +62,6 @@ internal class MapMarkerLayer(
     private var advanced = false
     private val markers = HashMap<String, DetectionClusterMarker>()
     private val iconCache = HashMap<Int, Drawable>()
-    private var accuracyCircle: Polygon? = null
-    private var accuracyKey: Triple<Double, Double, Float>? = null
 
     /** Apply [clusters] to the map. @return true when anything changed. */
     fun submit(clusters: List<MapCluster>): Boolean {
@@ -139,32 +134,10 @@ internal class MapMarkerLayer(
         }
     }
 
-    /**
-     * Show the GPS accuracy circle at ([latitude], [longitude]) or remove it when any is null.
-     * Rebuilt only when the inputs change; kept at the bottom so markers draw over it.
-     */
-    fun setAccuracyCircle(latitude: Double?, longitude: Double?, accuracyMeters: Float?) {
-        val key = if (latitude != null && longitude != null && accuracyMeters != null) {
-            Triple(latitude, longitude, accuracyMeters)
-        } else null
-        if (key == accuracyKey) return
-        accuracyKey = key
-        accuracyCircle?.let { map.overlays.remove(it) }
-        accuracyCircle = key?.let {
-            createAccuracyCircle(GeoPoint(it.first, it.second), it.third.toDouble(), colors).also { circle ->
-                map.overlays.add(0, circle)
-            }
-        }
-        map.invalidate()
-    }
-
     /** Remove everything this layer added. */
     fun clear() {
         markers.values.forEach { map.overlays.remove(it) }
         markers.clear()
-        accuracyCircle?.let { map.overlays.remove(it) }
-        accuracyCircle = null
-        accuracyKey = null
         map.invalidate()
     }
 
@@ -285,36 +258,7 @@ private class SeverityMarkerDrawable(
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
 
-/**
- * Create GPS accuracy circle overlay. Coloured with the info accent of [colors] (the "your
- * position" blue), at the token tint / muted opacities.
- */
-private fun createAccuracyCircle(center: GeoPoint, radiusMeters: Double, colors: FlockColors): Polygon {
-    val circle = Polygon()
-    val points = mutableListOf<GeoPoint>()
-
-    // Convert meters to degrees (rough approximation)
-    // 1 degree latitude ~ 111km
-    // 1 degree longitude ~ 111km * cos(latitude)
-    val radiusLatDegrees = radiusMeters / 111000.0
-    val radiusLonDegrees = radiusMeters / (111000.0 * cos(Math.toRadians(center.latitude)))
-
-    // Create circle points
-    for (i in 0..36) {
-        val angle = Math.toRadians(i * 10.0)
-        val lat = center.latitude + radiusLatDegrees * kotlin.math.sin(angle)
-        val lon = center.longitude + radiusLonDegrees * kotlin.math.cos(angle)
-        points.add(GeoPoint(lat, lon))
-    }
-
-    val accent: Color = colors.threatInfo.accent
-    circle.points = points
-    circle.fillPaint.color = accent.copy(alpha = DesignTokens.Opacity.tint).toArgb()
-    circle.outlinePaint.color = accent.copy(alpha = DesignTokens.Opacity.muted).toArgb()
-    circle.outlinePaint.strokeWidth = 3f
-
-    return circle
-}
+// map-accuracy fix: createAccuracyCircle() removed with its only caller
 
 internal fun zoomToFitPoints(map: MapView, points: List<GeoPoint>, minZoom: Double? = null) {
     if (points.isEmpty()) return
@@ -392,10 +336,8 @@ internal val HTTPS_MAPNIK: OnlineTileSourceBase by lazy {
 @Composable
 internal fun GpsStatusIndicator(
     status: MapGpsStatus,
-    accuracyMeters: Float?,
     modifier: Modifier = Modifier
 ) {
-    val advancedMode = LocalAdvancedMode.current
     val (statusColor, statusIcon, statusText) = when (status) {
         MapGpsStatus.ACTIVE -> Triple(
             FlockTheme.colors.statusActive,
@@ -445,15 +387,7 @@ internal fun GpsStatusIndicator(
                     fontWeight = FontWeight.Medium,
                     color = statusColor
                 )
-                // Estimated from signal strength, not the GPS fix: advanced mode only, labelled
-                if (advancedMode && status == MapGpsStatus.ACTIVE && accuracyMeters != null) {
-                    Text(
-                        text = mapAccuracyEstimateLabel(accuracyMeters),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FlockFonts.Mono,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                // map-accuracy fix: no accuracy figure (it was estimated from signal strength)
             }
         }
     }

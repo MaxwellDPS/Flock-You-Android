@@ -22,10 +22,15 @@ import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** One bundled third-party component whose licence text ships in `assets/licenses/`. */
+/** One licence or notice text that ships in `assets/licenses/`. */
 private data class BundledLicense(val title: String, val assetPath: String)
 
 private val BUNDLED_LICENSES = listOf(
+    // Copy of the repository's NOTICE.md (kept byte-identical by NoticesAssetTest).
+    BundledLicense(
+        title = "Flock You notices (GNU GPL version 3 or later, upstream MIT notice, libraries)",
+        assetPath = "licenses/NOTICE.md"
+    ),
     BundledLicense(
         title = "IBM Plex Sans and IBM Plex Mono: SIL Open Font License 1.1",
         assetPath = "licenses/IBM-Plex-OFL.txt"
@@ -41,7 +46,8 @@ private fun readAsset(context: Context, path: String): String =
     }
 
 /**
- * Lists the licences of components bundled in the APK (currently the IBM Plex fonts) with their full text.
+ * Shows the app's own notices (NOTICE.md: GPL-3.0-or-later, the upstream MIT notice, libraries, fonts)
+ * followed by the licences of components bundled in the APK (the IBM Plex fonts), with their full text.
  * The text is read from assets off the main thread.
  */
 @Composable

@@ -5,11 +5,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -23,8 +26,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.DetectionSettings
 import com.flockyou.data.FeasibilityData
+import com.flockyou.data.FeasibilityLevel
+import com.flockyou.data.PatternFeasibility
 import com.flockyou.data.WifiPattern
 import com.flockyou.data.WifiThresholds
+import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.ui.components.ConfirmDialog
@@ -40,6 +46,19 @@ import com.flockyou.ui.theme.FlockYouTheme
 import kotlin.math.roundToInt
 
 // ==================== Wi-Fi Settings ====================
+
+/** Title of the group of patterns that need raw 802.11 frames (RTS/CTS, probe requests). */
+private const val RAW_FRAME_GROUP_TITLE = "Raw-frame capture"
+
+/** Hint under the raw-frame group (plain text, no link: the monitor-mode switch is on this page when compiled in). */
+private const val RAW_FRAME_HINT = "Needs raw-frame capture (monitor mode or a USB sniffer board)"
+
+/** Hint and per-row note when neither raw-frame capture source is compiled into this build. */
+private const val RAW_FRAME_UNAVAILABLE = "Not available in this build"
+
+/** A raw-frame capture source (monitor mode or a USB sniffer board) is compiled into this build. */
+private val RAW_FRAME_CAPTURE_IN_BUILD: Boolean
+    get() = OemFeatureFlags.WIFI_MONITOR_ENABLED || OemFeatureFlags.ESP32_SNIFFER_ENABLED
 
 /** Device list of the Wi-Fi sensor; every [WifiPattern] value is listed (leftovers go to "Other"). */
 private val WIFI_PATTERN_GROUPS: List<PatternGroup<WifiPattern>> = patternGroups(
@@ -58,6 +77,7 @@ private val WIFI_PATTERN_GROUPS: List<PatternGroup<WifiPattern>> = patternGroups
         WifiPattern.DRONE_FOLLOWING,
         WifiPattern.DRONE_WIFI
     ),
+    RAW_FRAME_GROUP_TITLE to FeasibilityData.RAW_FRAME_WIFI_PATTERNS.toList(),
     "Other" to listOf(WifiPattern.GENERIC_SUSPECT)
 )
 
@@ -65,6 +85,12 @@ private val WIFI_PATTERN_TEXT = PatternText<WifiPattern>(
     displayName = { it.displayName },
     description = { it.description },
     defaultEnabled = { it.defaultEnabled }
+)
+
+/** Detection methods reported by the raw-frame patterns (same order as [FeasibilityData.RAW_FRAME_WIFI_PATTERNS]). */
+private val RAW_FRAME_METHODS: List<DetectionMethod> = listOf(
+    DetectionMethod.WIFI_CHANNEL_RESERVATION_FLOOD,
+    DetectionMethod.WIFI_PROBE_REQUEST_MATCH
 )
 
 private const val METRES_PER_MILE = 1609.0
@@ -91,11 +117,28 @@ internal fun WifiSettingsContent(
     val feasibility = remember(privilegeMode) {
         FeasibilityData.getProtocolFeasibility(DetectionProtocol.WIFI, privilegeMode)
     }
-    val patternFeasibility = remember(privilegeMode) {
-        WifiPattern.values().associateWith { FeasibilityData.getPatternFeasibility(it, privilegeMode) }
+    val rawFrameInBuild = RAW_FRAME_CAPTURE_IN_BUILD
+    val patternFeasibility = remember(privilegeMode, rawFrameInBuild) {
+        WifiPattern.values().associateWith { pattern ->
+            if (!rawFrameInBuild && FeasibilityData.requiresRawFrameCapture(pattern)) {
+                // Still listed (no data hidden); NOT_FEASIBLE disables the toggle in PatternSwitchRow.
+                PatternFeasibility(level = FeasibilityLevel.NOT_FEASIBLE, note = RAW_FRAME_UNAVAILABLE)
+            } else {
+                FeasibilityData.getPatternFeasibility(pattern, privilegeMode)
+            }
+        }
     }
     val enabledNames = remember(settings.enabledWifiPatterns) {
         WifiPattern.values().filter { it in settings.enabledWifiPatterns }.joinToString("\n") { it.name }
+    }
+    val rawFramePatternNames = remember {
+        FeasibilityData.RAW_FRAME_WIFI_PATTERNS.joinToString("\n") { it.name }
+    }
+    val rawFrameMethodNames = remember {
+        RAW_FRAME_METHODS.joinToString("\n") { it.name }
+    }
+    val rawFrameEnabledNames = remember(settings.enabledWifiPatterns) {
+        FeasibilityData.RAW_FRAME_WIFI_PATTERNS.joinToString("\n") { "${it.name}: ${it in settings.enabledWifiPatterns}" }
     }
 
     LazyColumn(
@@ -131,14 +174,25 @@ internal fun WifiSettingsContent(
             key = { "wifi_group:${it.title}" },
             contentType = { "patternGroup" }
         ) { group ->
-            PatternGroupCard(
-                group = group,
-                enabledPatterns = settings.enabledWifiPatterns,
-                globalEnabled = settings.enableWifiDetection,
-                text = WIFI_PATTERN_TEXT,
-                feasibility = patternFeasibility,
-                onTogglePattern = onTogglePattern
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)) {
+                PatternGroupCard(
+                    group = group,
+                    enabledPatterns = settings.enabledWifiPatterns,
+                    globalEnabled = settings.enableWifiDetection,
+                    text = WIFI_PATTERN_TEXT,
+                    feasibility = patternFeasibility,
+                    onTogglePattern = onTogglePattern
+                )
+                if (group.title == RAW_FRAME_GROUP_TITLE) {
+                    Text(
+                        text = if (rawFrameInBuild) RAW_FRAME_HINT else "$RAW_FRAME_HINT. $RAW_FRAME_UNAVAILABLE",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (rawFrameInBuild) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg)
+                    )
+                }
+            }
         }
 
         item(key = "wifi_thresholds", contentType = "thresholds") {
@@ -165,6 +219,11 @@ internal fun WifiSettingsContent(
                 KeyValueRow(label = "Enabled patterns", value = enabledNames)
                 KeyValueRow(label = "WIFI_MONITOR_ENABLED (OEM flag)", value = OemFeatureFlags.WIFI_MONITOR_ENABLED.toString())
                 KeyValueRow(label = "enableWifiMonitorMode", value = wifiMonitorModeOn.toString())
+                KeyValueRow(label = "ESP32_SNIFFER_ENABLED (flag)", value = OemFeatureFlags.ESP32_SNIFFER_ENABLED.toString())
+                KeyValueRow(label = "Raw-frame capture in build", value = rawFrameInBuild.toString())
+                KeyValueRow(label = "Raw-frame patterns", value = rawFramePatternNames)
+                KeyValueRow(label = "Raw-frame patterns enabled", value = rawFrameEnabledNames)
+                KeyValueRow(label = "Raw-frame DetectionMethods", value = rawFrameMethodNames)
                 PrivilegeScanLimitRows(privilegeMode = privilegeMode, feasibility = feasibility)
                 RawFieldsSection(obj = settings.wifiThresholds, title = "WifiThresholds (raw)")
             }

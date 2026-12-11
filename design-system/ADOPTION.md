@@ -100,6 +100,17 @@ Settings pages: rows from the shared set; switches move at once and sliders save
 details section per page; every new setting gets a `SettingsSearchEntry`; secrets show only as set / not set. See README
 "Settings pages", `pattern-settings.html` and `pattern-protection.html`.
 
+Onboarding: one permission group per step with the in-context system dialog, requested only from a button; background
+location alone, last, and only after foreground location; the microphone only in context (an onboarding step only when
+Ultrasonic is on, otherwise `rememberMicrophonePermissionRequest` where Ultrasonic is switched on); actions pinned in
+`OnboardingStepLayout`. See README "Onboarding, alert and lock" and `pattern-onboarding.html`.
+
+Alert: `FlockYouTheme` and severity tokens, no infinite or relayout animation, actions pinned, never dismiss the keyguard
+(only "Open detection" asks to unlock), Technical details with every intent extra in advanced mode. See `pattern-alert.html`.
+
+Lock: PIN dots are `pinDotCount(entered)` = max(4, entered), never the configured length; a wrong PIN gives REJECT haptics;
+two panes in short landscape windows (`lockScreenLayout`); no advanced content before authentication. See `pattern-lock.html`.
+
 Advanced mode: read `LocalAdvancedMode.current` (one app-wide switch, `AdvancedMode.kt`). Simple mode shows the
 design; advanced mode must show everything simple mode shows plus the technical fields. Technical details sections
 and `RawFieldsSection` never filter unknown keys.
@@ -155,6 +166,9 @@ Update its preview card in the same change, then run `python3 scripts/design_tok
 | `SettingsNavRow`, `PresetOptionCard`, `SensorSettingsRow`, `SettingsLinkRow`, `SensitivitySlider`, `SettingsSearchField`, `SettingsFooter`, `SensorHardwareCard` | `component-settings-rows-v2.html` |
 | `SettingsHubScreen`, `SettingsHubSummary`, `SettingsSearchResults` | `pattern-settings.html` |
 | `ProtectionScreen`, `ProtectionSections`, `ProtectionSensorScreen`, `DetectionCategoryCard` | `pattern-protection.html` |
+| `OnboardingScreen`, `OnboardingStepLayout`, `OnboardingTechnicalDetails`, `BatteryOptimizationScreen` | `pattern-onboarding.html` |
+| `EmergencyAlertScreen` | `pattern-alert.html` |
+| `LockScreenContent`, `PinDots`, `NumberPad` | `pattern-lock.html` |
 | `EmptyStateView`, `ErrorState`, `LoadingState` | `component-feedback-states.html` |
 | `ConfirmDialog` | `component-dialogs.html` |
 | `ThreatHeader` | `component-threat-header.html` |

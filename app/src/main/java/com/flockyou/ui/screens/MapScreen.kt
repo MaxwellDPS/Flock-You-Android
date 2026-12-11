@@ -181,15 +181,7 @@ fun MapScreen(
         markerLayer?.setAdvanced(advancedMode)
     }
 
-    // GPS accuracy circle (only while there are detections with coordinates, as before)
-    LaunchedEffect(markerLayer, summary) {
-        val layer = markerLayer ?: return@LaunchedEffect
-        if (summary.hasLocationData) {
-            layer.setAccuracyCircle(summary.latestLatitude, summary.latestLongitude, summary.accuracyMeters)
-        } else {
-            layer.setAccuracyCircle(null, null, null)
-        }
-    }
+    // map-accuracy fix: the "GPS accuracy" circle is no longer drawn (its radius was invented from RSSI)
 
     KnownCameraMapLayer(
         mapView = mapView,
@@ -333,7 +325,6 @@ fun MapScreen(
                 MapLegend(showKnownCameras = knownCamerasVisible)
                 GpsStatusIndicator(
                     status = summary.gpsStatus,
-                    accuracyMeters = summary.accuracyMeters,
                     modifier = Modifier.padding(top = FlockTheme.spacing.xs)
                 )
             }

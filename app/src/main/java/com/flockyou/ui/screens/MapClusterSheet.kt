@@ -131,7 +131,7 @@ internal fun MapClusterSheetContent(
 
 /**
  * One detection of a group: severity badge (glyph + word, never colour alone), plain title and time; the protocol on the right.
- * Advanced mode adds the identifier (MAC, else SSID) and RSSI.
+ * Advanced mode adds every identifier, labelled (MAC / Source key / ID, SSID), and RSSI.
  */
 @Composable
 private fun MapClusterRow(
@@ -163,7 +163,9 @@ private fun MapClusterRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (advanced) {
-                val identifier = detection.macAddress ?: detection.ssid
+                val identifier = remember(detection.macAddress, detection.ssid) {
+                    mapIdentifierLine(detection.macAddress, detection.ssid, advanced = true)
+                }
                 Text(
                     text = listOfNotNull(identifier, "${detection.rssi} dBm").joinToString(" · "),
                     style = FlockTheme.typography.dataSmall,

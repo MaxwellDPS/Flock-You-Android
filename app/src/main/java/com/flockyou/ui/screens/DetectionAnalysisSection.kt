@@ -100,6 +100,8 @@ internal fun DetectionAnalysisSection(
     val state = EnrichmentStatus.stateOf(detection.analyzedAt, detection.llmAnalyzed)
     val userVerdict = EnrichmentStatus.hasUserVerdict(detection.fpCategory)
     val canPrioritize = EnrichmentStatus.canPrioritize(state, llmEngineActive, userVerdict)
+    // Unlabelled strings kept as plain text in the analysis (see MarkdownLite). The macAddress column is
+    // protected whatever it holds (address, source key, peer token); it is never labelled as a MAC here.
     val literals = remember(detection) {
         listOfNotNull(detection.ssid, detection.deviceName, detection.macAddress, detection.manufacturer)
     }

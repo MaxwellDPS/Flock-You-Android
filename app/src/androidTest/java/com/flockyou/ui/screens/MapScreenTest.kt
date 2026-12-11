@@ -445,9 +445,9 @@ class MapSheetTest {
         composeTestRule.setContent {
             FlockYouTheme {
                 Column {
-                    GpsStatusIndicator(status = MapGpsStatus.ACTIVE, accuracyMeters = 12f)
-                    GpsStatusIndicator(status = MapGpsStatus.SEARCHING, accuracyMeters = null)
-                    GpsStatusIndicator(status = MapGpsStatus.DISABLED, accuracyMeters = null)
+                    GpsStatusIndicator(status = MapGpsStatus.ACTIVE)
+                    GpsStatusIndicator(status = MapGpsStatus.SEARCHING)
+                    GpsStatusIndicator(status = MapGpsStatus.DISABLED)
                 }
             }
         }

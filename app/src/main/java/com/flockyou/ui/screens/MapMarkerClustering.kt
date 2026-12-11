@@ -2,6 +2,7 @@ package com.flockyou.ui.screens
 
 import androidx.compose.runtime.Immutable
 import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionAddress
 import com.flockyou.data.model.ThreatLevel
 import kotlin.math.floor
 
@@ -32,7 +33,7 @@ data class MapPoint(
     val threatLevel: ThreatLevel,
     /** Marker title (device type). */
     val title: String,
-    /** Marker snippet (MAC, else SSID, else "Unknown"). */
+    /** Marker snippet; see [mapMarkerSnippet]. */
     val snippet: String
 )
 
@@ -64,7 +65,7 @@ internal fun Detection.toMapPoint(): MapPoint? {
         longitude = lon,
         threatLevel = threatLevel,
         title = deviceType.name.replace("_", " "),
-        snippet = macAddress ?: ssid ?: "Unknown"
+        snippet = mapMarkerSnippet(macAddress, ssid, deviceName)
     )
 }
 
@@ -136,3 +137,60 @@ private fun single(point: MapPoint) = MapCluster(
     highestThreatLevel = point.threatLevel,
     members = listOf(point)
 )
+
+// ---------------------------------------------------------------------------------------------
+// Identifier labels. The macAddress column is not always a hardware address (see
+// [DetectionAddress]): raw-frame and sniffer findings store a synthetic key, cellular rows an
+// internal UUID, Wi-Fi Aware Remote ID a peer token. These helpers name what it holds.
+// ---------------------------------------------------------------------------------------------
+
+private val UUID_SHAPE = Regex("^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$")
+
+/**
+ * Label and value for the macAddress column of a detection: "MAC" for a hardware address,
+ * "Source key" for a synthetic row key, "ID" for a UUID or any other token; null when blank.
+ */
+internal fun mapIdentifierLabel(value: String?): Pair<String, String>? {
+    val trimmed = value?.trim()
+    if (trimmed.isNullOrEmpty()) return null
+    val label = when {
+        DetectionAddress.isDeviceAddress(trimmed) -> "MAC"
+        DetectionAddress.isSyntheticKey(trimmed) -> "Source key"
+        UUID_SHAPE.matches(trimmed) -> "ID"
+        else -> "ID"
+    }
+    return label to trimmed
+}
+
+/**
+ * Marker snippet. A hardware address is shown as before; otherwise the SSID or device name comes
+ * before a synthetic key / UUID, and the key is shown with its label when nothing else is left.
+ * "Unknown" only when there is no identifier at all.
+ */
+internal fun mapMarkerSnippet(macAddress: String?, ssid: String?, deviceName: String?): String {
+    DetectionAddress.deviceAddressOrNull(macAddress)?.let { return it }
+    ssid?.takeIf { it.isNotBlank() }?.let { return it }
+    deviceName?.takeIf { it.isNotBlank() }?.let { return it }
+    mapIdentifierLabel(macAddress)?.let { (label, value) -> return "$label $value" }
+    return "Unknown"
+}
+
+/**
+ * One-line identifier for a detection row (map chrome, group sheet).
+ *
+ * Advanced mode: every identifier, labelled ("MAC aa:bb:..", "Source key probe-for:..",
+ * "SSID home"). Simple mode: a hardware address, else the SSID before a synthetic key or UUID,
+ * else the labelled key; null when the detection has no identifier.
+ */
+internal fun mapIdentifierLine(macAddress: String?, ssid: String?, advanced: Boolean): String? {
+    val key = mapIdentifierLabel(macAddress)
+    val ssidValue = ssid?.takeIf { it.isNotBlank() }
+    if (advanced) {
+        return listOfNotNull(key?.let { "${it.first} ${it.second}" }, ssidValue?.let { "SSID $it" })
+            .joinToString(" · ")
+            .ifEmpty { null }
+    }
+    if (key != null && key.first == "MAC") return "MAC ${key.second}"
+    ssidValue?.let { return "SSID $it" }
+    return key?.let { "${it.first} ${it.second}" }
+}

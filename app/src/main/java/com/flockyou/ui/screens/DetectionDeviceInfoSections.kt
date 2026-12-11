@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.flockyou.data.FeasibilityData
 import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionAddress
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
@@ -309,8 +310,9 @@ internal fun DetectionDetailsSection(
             KeyValueRow(label = "Method", value = detection.detectionMethod.displayName, mono = false)
 
             // Identity fields, labelled for the protocol; a field without a real value is not drawn here
-            // (the raw technical section lists every column).
-            val identity = remember(detection) { detectionIdentityFields(detection) }
+            // (the raw technical section lists every column). The macAddress column is labelled by what it
+            // holds (MAC address / Source key / Identifier); advanced mode also lists an internal UUID.
+            val identity = remember(detection, advanced) { detectionIdentityFields(detection, includeInternal = advanced) }
             identity.forEach { field -> KeyValueRow(label = field.label, value = field.value, mono = field.monospace) }
 
             if (advanced) {
@@ -344,6 +346,16 @@ internal fun DetectionDetailsSection(
     }
 }
 
-/** What the OUI vendor row says when no vendor was resolved. */
-internal fun ouiVendorFallback(detection: Detection): String =
-    if (detection.macAddress.isNullOrBlank()) "No MAC address" else "Not resolved"
+/**
+ * What the OUI vendor row says when no vendor was resolved. Only a hardware address is ever looked up, so a
+ * raw-frame / sniffer-board row key or an internal id says there is no hardware address instead of "Not resolved".
+ */
+internal fun ouiVendorFallback(detection: Detection): String {
+    val value = detection.macAddress
+    return when {
+        value.isNullOrBlank() -> "No MAC address"
+        DetectionAddress.isSyntheticKey(value) -> "No hardware address (source key)"
+        DetectionAddress.isDeviceAddress(value) -> "Not resolved"
+        else -> "No hardware address"
+    }
+}

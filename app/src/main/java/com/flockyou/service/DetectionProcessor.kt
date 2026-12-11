@@ -15,6 +15,7 @@ import com.flockyou.BuildConfig
 import com.flockyou.MainActivity
 import com.flockyou.R
 import com.flockyou.ui.EmergencyAlertActivity
+import com.flockyou.ui.buildEmergencyAlertExtras
 import com.flockyou.data.repository.UpsertResult
 import com.flockyou.data.model.*
 import com.flockyou.detection.handler.BleDetectionContext
@@ -527,34 +528,19 @@ internal fun isInQuietHours(
     hourOfDay: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
 ): Boolean = com.flockyou.data.AlertPolicy.isInQuietHours(settings, hourOfDay)
 
-/** Intent for the full-screen CMAS/WEA-style emergency alert for [detection]. */
+/**
+ * Intent for the full-screen CMAS/WEA-style emergency alert for [detection]. The extras
+ * (plain-language message, identity fields, signal, score, detection id) are built by
+ * [buildEmergencyAlertExtras] so the alert and its tests share one definition.
+ */
 private fun ScanningService.emergencyPopupIntent(detection: Detection): Intent {
     val notifSettings = currentNotificationSettings
-
-    val title = "SURVEILLANCE ALERT"
-    val message = buildString {
-        append("A ")
-        append(detection.deviceType.name.replace("_", " "))
-        append(" has been detected in your vicinity.\n\n")
-        if (!detection.deviceName.isNullOrBlank()) {
-            append("Device: ${detection.deviceName}\n")
-        }
-        if (!detection.ssid.isNullOrBlank()) {
-            append("Network: ${detection.ssid}\n")
-        }
-        append("\nTake appropriate security measures.")
-    }
-
-    return EmergencyAlertActivity.createIntent(
-        context = this,
-        title = title,
-        message = message,
-        deviceType = detection.deviceType.name.replace("_", " "),
-        threatLevel = detection.threatLevel,
-        detectionId = detection.id,
+    val extras = buildEmergencyAlertExtras(
+        detection = detection,
         playSound = notifSettings.sound,
         vibrate = notifSettings.vibrate
     )
+    return EmergencyAlertActivity.createIntent(context = this, extras = extras)
 }
 
 private fun ScanningService.emergencyPopupPendingIntent(detection: Detection): PendingIntent =

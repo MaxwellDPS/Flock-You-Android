@@ -68,7 +68,7 @@ internal fun detectionRawTechnicalFields(detection: Detection, ouiVendor: String
     )
     add(RawField("Detection source", detection.detectionSource.name))
     add(RawField("OUI vendor", ouiVendor ?: ouiVendorFallback(detection)))
-    detectionIdentityFields(detection).forEach { field -> add(RawField(field.label, field.value)) }
+    detectionIdentityFields(detection, includeInternal = true).forEach { field -> add(RawField(field.label, field.value)) }
 }
 
 /**

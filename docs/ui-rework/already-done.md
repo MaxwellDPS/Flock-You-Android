@@ -385,13 +385,119 @@ default in advanced mode and ending in `RawFieldsSection`; secrets shown only as
 | Sensor hardware | 7, 8, 11a | Per board port, firmware, record counts; the boards not covering this radio; sniffer running, boards, waiting for permission; every sniffer field |
 | Nearby Zigbee | 4 | Per device PAN id, address, address length, raw key and raw fields |
 
+## Phase 5 (ui-rework branch)
+
+- Onboarding (`ui/screens/onboarding/`: `OnboardingScreen.kt`, `OnboardingStepContent.kt`, `OnboardingPermissionCatalog.kt`,
+  `OnboardingTechnicalDetails.kt`; pure step model `ui/screens/PermissionWizardLogic.kt`, `OnboardingStepsTest`). Replaces
+  `PermissionSetupWizard.kt`.
+  - Flow: welcome intro (privacy promise, "What happens next" list of the dialogs to come and the battery note), then one
+    counted step per `OnboardingStep` (location, Bluetooth API 31+, nearby Wi-Fi API 33+, phone state, notifications API 33+,
+    background location API 29+, microphone), then the essentials check. The plan is computed once (saved across rotation)
+    and leaves out granted steps and steps absent on the SDK; "n of m" counts it.
+  - One request per step, the system dialog in context, only from the primary button (`RequestMultiplePermissions` for the
+    step's group). Background location is always its own request, placed last, and `nextStepIndex` skips it while neither
+    fine nor coarse location is granted. A denial answered within 400 ms with no rationale (`looksPermanentlyDenied`) turns
+    the button into "Open settings" with an error note; "Not now" still advances. Returning from system settings with the
+    step granted moves on. "Skip" jumps to the essentials check; system back goes to the previous applicable step, and on
+    the welcome intro moves the task to the back.
+  - Each step keeps the old wizard's detection methods (every method, every field) under "What this lets Flock You detect"
+    (collapsed in simple mode, expanded in advanced mode).
+  - Gate semantics (`MainActivity.kt`): the onboarding shows while the essentials (location, plus Bluetooth on Android 12+)
+    are missing, or when a saved instance had it open; it closes only through `OnboardingScreen.onFinished`, which runs once
+    the plan is done and nothing essential is missing, never from `onResume`. The essentials check cannot be passed except by
+    granting. Optional permissions never block the app. Privileged builds whose permissions are pre-granted
+    (`SystemPermissionHelper.shouldSkipPermissionRequests`) skip the onboarding and the battery step. The battery step
+    (`BatteryOptimizationScreen` in `OnboardingGateScreens.kt`) follows in the same `OnboardingStepLayout`, with its own
+    advanced Technical details.
+- Microphone in context (`ui/components/MicrophonePermission.kt`, `MicrophonePermissionTest`): the onboarding has a
+  microphone step only when Ultrasonic is compiled in (`ULTRASONIC_DETECTION_ENABLED`) and switched on (inserted ahead of
+  background location if Ultrasonic is switched on while the onboarding is open); a fresh install never asks. Otherwise
+  RECORD_AUDIO is asked where Ultrasonic is switched on: Protection (row switch, then the same enable call is retried on
+  grant; without consent the "Allow microphone use first?" dialog as before) and the Ultrasonic sensor screen's header
+  switch (a permanent denial shows "Microphone permission is blocked" with a link to system settings; advanced mode shows
+  the "Microphone permission" state). Nothing is requested at composition time.
+- Emergency alert (`ui/EmergencyAlertActivity.kt`, `ui/EmergencyAlertScreen.kt`, `ui/EmergencyAlertContent.kt`;
+  `EmergencyAlertContentTest`, `EmergencyAlertDeepLinkTest`):
+  - Themed (`FlockYouTheme`, severity tokens, IBM Plex), edge to edge with safe-drawing insets. Nothing animates: the
+    severity tile's halo is drawn once in `drawBehind`, and a second alert (singleTop, `onNewIntent`) replaces the content in
+    place and alerts again.
+  - Top row "Flock You · HH:mm" with an outlined Silence pill ("Silenced", disabled, once quiet); scrolling middle (tile,
+    "LEVEL · ALERT" overline, headline, device-type chip, plain-language message, data card, title line), centred when it
+    fits; "Open detection" / "Dismiss" pinned below.
+  - Keyguard: shown over the lock screen with the screen turned on, never dismisses it itself. "Open detection" calls
+    `requestDismissKeyguard` and opens the detail only when unlocking succeeds (a cancelled unlock leaves the alert); the app
+    lock still applies in MainActivity. Back is ignored.
+  - Carries the detection id: `buildEmergencyAlertExtras(detection)` (called from `DetectionProcessor`) puts id, headline,
+    identity fields, rssi, signal label, score, protocol, method and raw device type; `buildViewDetailsExtras` hands a valid
+    id to MainActivity, which opens `Route.DetectionDetail(id)` after unlock.
+  - Sound: alarm stream at maximum, restored on Silence, Dismiss, leaving the alert (`onStop`, not on rotation) and destroy; a
+    recreated silenced alert stays silent.
+- Lock screen (`ui/screens/LockScreen.kt`, `ui/screens/LockScreenLayout.kt`; `LockScreenLayoutTest`):
+  - PIN dots: `pinDotCount(entered) = max(4, entered)`, filled per digit, hollow placeholders up to 4; never the configured
+    length (the duress PIN may differ). The row is one semantics node, "n digits entered". 4-8 digits, verified only from
+    Unlock (enabled at 4).
+  - Wrong PIN: entry cleared, error line as a polite live region, `HapticFeedbackConstants.REJECT` (`LONG_PRESS` below API
+    30) every time, a short shake of the dot row read only in `graphicsLayer`, skipped with reduced motion. The duress PIN
+    still looks exactly like success.
+  - Layout: `lockScreenLayout(width, height)`: two panes (header, dots, error | pad and Unlock) when wider than tall and under
+    600dp tall, otherwise one centred column; key size from the free height (64-80dp portrait, 48-80dp two-pane, never under
+    the 48dp touch target); every pane scrolls inside the safe-drawing insets. Lockout replaces the pad with a countdown card.
+  - Drawn by MainActivity in a full-screen dialog above `AppNavHost`, so locking keeps the back stack and pending results.
+- Integration items (from the notes below):
+  - DetectionAddress everywhere `macAddress` is shown, looked up or exported; synthetic keys read "Source key":
+    `ui/components/DetectionFields.kt` (`detectionAddressLabel`, `detectionAddressText`, `LABEL_SOURCE_KEY`),
+    `ui/components/RelatedDetections.kt`, `ui/components/MarkdownLite.kt`, `ui/screens/DetectionEvidence.kt`,
+    `ui/screens/DetectionDeviceInfoSections.kt`, `ui/screens/DetectionShareExport.kt`, `ui/screens/MainViewModelDebug.kt`,
+    `ui/screens/MapMarkerClustering.kt` (and `MapClusterSheet.kt` labels), `data/oui/OuiLookupService.kt` (no OUI lookup for
+    a synthetic key), exports `export/GpxWriter.kt`, `export/GeoJsonWriter.kt`, `export/WigleCsvWriter.kt`,
+    `export/evidence/EvidenceBundleContent.kt`, `export/sweep/SweepReportRenderer.kt`,
+    `domain/usecase/ExportDetectionsUseCase.kt` (only `deviceAddressOrNull` is exported as a MAC), AI prompts
+    `ai/DescriptionGenerator.kt` (`promptAddressLabel` / `promptAddressLine`, `SOURCE_KEY_LABEL`),
+    `ai/BatchPromptTemplates.kt`, `ai/EnrichedPromptTemplates.kt`, `ai/RuleBasedAnalyzer.kt`.
+  - Raw-frame Wi-Fi patterns in Protection: `CHANNEL_RESERVATION_FLOOD` and `PROBE_REQUEST_MATCH`
+    (`FeasibilityData.RAW_FRAME_WIFI_PATTERNS`, DEGRADED in every mode with the capture source named) listed on Settings >
+    Protection > Wi-Fi under "Raw-frame capture" (`DetectionSettingsWifi.kt`; disabled with "Not available in this build"
+    when neither monitor mode nor the sniffer board is compiled in; advanced shows the pattern and method names), and
+    searchable (`SettingsSearchIndex.kt`).
+  - IBM Plex in `NOTICE.md` (copyright IBM Corp., OFL-1.1, the eight TTFs, `assets/licenses/IBM-Plex-OFL.txt` and
+    `IBM-Plex-NOTICE.txt`); `assets/licenses/NOTICE.md` is the byte-identical copy shown in the in-app open-source notices
+    (`OpenSourceLicensesDialog.kt`, `NoticesAssetTest`).
+  - Licence line "GNU GPL version 3 or later" was already in the About dialog (`SettingsHubScreen.kt`).
+  - ESP32 board status in Service health: already done in Phase 4.
+- Design system: cards `pattern-onboarding` (permission step, background-location step, essentials check after a permanent
+  denial, advanced Technical details), `pattern-alert` (alert with pinned actions and Silence, the silenced top row, advanced
+  Technical details) and `pattern-lock` (portrait with dots growing from 4, the wrong-PIN and lockout states, landscape two
+  panes); all three are required cards in `design_system_artifact.py`. README "Onboarding, alert and lock" and ADOPTION
+  document the rules; CLAUDE.md file map, split table, WIFI raw-frame patterns and the `macAddress` / "Source key" constraint
+  updated.
+- Deviations from the drawings:
+  - Onboarding: a welcome intro, the "What this lets Flock You detect" section, the essentials check and the error-tone
+    permanent-denial state are not drawn; bullets use a check icon; "Skip" leads to the essentials check rather than into the
+    app (the essentials still have to be granted).
+  - Alert: the overline reads "CRITICAL · ALERT" (drawn "CRITICAL"); the headline is the Detections row title (drawn
+    "Phone-extraction kit nearby"), with the device type as a chip when it differs; data rows are labelled by the identity
+    field ("SSID", drawn "Network") and the signal reads "-42 dBm (Excellent)" (drawn "-42 dBm · very close"); a "Time" row
+    and the "SURVEILLANCE ALERT" title line are added (manifest section 14 keeps title and time visible).
+  - Lock: there is no drawing; the plan's "PIN dots match the PIN length" is implemented as max(4, entered) on purpose,
+    since showing the configured length would leak it (and the duress PIN's).
+
+Advanced-mode coverage added in Phase 5 (behind `LocalAdvancedMode`, Technical details expanded by default in advanced
+mode and ending in `RawFieldsSection`):
+
+| Screen | Manifest sections | Advanced adds |
+|---|---|---|
+| Onboarding | - | Detection methods expanded; per step every Android permission string with granted / denied and `shouldShowRationale`, minSdk, essential / optional, looks permanently denied; current SDK, plan position, plan, privilege mode, ultrasonic compiled in / enabled; raw map of all of it. Battery step: ignoring battery optimizations, request action, SDK, raw map |
+| Alert | 14 | Copyable rows; detection id, raw device type, protocol, detection method, threat level, score, RSSI, signal, headline, device type, every field, title and message extras, timestamp ISO and epoch ms, play sound, vibrate, silenced; "All intent extras" (every extra of the intent, unfiltered) |
+| Lock | - | None by design: the screen is pre-authentication. Lock state, attempts, lockout and key storage are in Settings > App lock Technical details (Phase 4) |
+
 ## Integration notes for later phases (added by the coordinating session)
-- LICENSE: since main 5778f02 (PR #53) the repo is GNU GPL version 3 or later, with LICENSE and NOTICE.md. Any About / Settings licence line must say "GNU GPL version 3 or later" and link to the open-source notices (NOTICE.md content: upstream MIT notice + library licences). Replace any remaining "MIT" wording in UI strings or docs/ after merging main.
-- Fonts: IBM Plex Sans / Plex Mono are under the SIL Open Font License 1.1. Ship the OFL text with them and add an entry for IBM Plex (copyright IBM Corp., OFL-1.1, files in app/src/main/res/font) to NOTICE.md and to any in-app open-source notices screen. Any other asset added must be GPL-3.0-compatible and listed in NOTICE.md.
+- DONE (Phase 5: licence line was already in About, NOTICE in the in-app notices). LICENSE: since main 5778f02 (PR #53) the repo is GNU GPL version 3 or later, with LICENSE and NOTICE.md. Any About / Settings licence line must say "GNU GPL version 3 or later" and link to the open-source notices (NOTICE.md content: upstream MIT notice + library licences). Replace any remaining "MIT" wording in UI strings or docs/ after merging main.
+- DONE (Phase 5: IBM Plex entry in NOTICE.md and the in-app copy, OFL text in assets/licenses). Fonts: IBM Plex Sans / Plex Mono are under the SIL Open Font License 1.1. Ship the OFL text with them and add an entry for IBM Plex (copyright IBM Corp., OFL-1.1, files in app/src/main/res/font) to NOTICE.md and to any in-app open-source notices screen. Any other asset added must be GPL-3.0-compatible and listed in NOTICE.md.
 - App version in Settings (user request): Settings shows the app version, from BuildConfig only (no hard-coded strings): a footer line at the bottom of Settings "Flock You <VERSION_NAME> · <flavor> build" plus an "About" row (System group) opening an About page with: version name, version code, flavor (sideload/system/oem), build type, privilege mode detected at runtime, and the licence line ("GNU GPL version 3 or later" + open-source notices). In Advanced mode the About page also shows build commit and build time if exposed via BuildConfig (add BuildConfig fields from git/CI env with safe fallbacks; must not break local or CI builds). Long-press / tap on the version copies it. Release builds get VERSION_NAME from FLOCKYOU_VERSION_NAME (app/build.gradle.kts); debug shows the 1.0.0 default plus suffix, that is fine.
-- From main v0.0.13 (774369f): PRs #46, #48, #49, #50, #51 are merged. DetectionAddress also covers the sniffer board's RF keys (BOARD_RF_ROW_PREFIX = "esp-rf-"). WifiRawFrameReports.shownName already cleans network names before they are stored, so the UI must not clean them again. Still to show: ScanningServiceState.espSnifferStatus (including zigbeeThreadDevices), and "Source key" rows for synthetic keys.
-- IMPORTANT for the Phase 5 planner: Phase 4 merged main before PR #50 (raw-frame detectors and DetectionAddress), #53 (GPL licence) and #54 (NOTICE for firmware) landed, so Phase 4 skipped those items. After the Phase 5 merge of main, Phase 5 must do them:
+- DONE (espSnifferStatus in Phase 4, "Source key" rows in Phase 5). From main v0.0.13 (774369f): PRs #46, #48, #49, #50, #51 are merged. DetectionAddress also covers the sniffer board's RF keys (BOARD_RF_ROW_PREFIX = "esp-rf-"). WifiRawFrameReports.shownName already cleans network names before they are stored, so the UI must not clean them again. Still to show: ScanningServiceState.espSnifferStatus (including zigbeeThreadDevices), and "Source key" rows for synthetic keys.
+- DONE in Phase 5 (see "Phase 5 (ui-rework branch)", integration items). IMPORTANT for the Phase 5 planner: Phase 4 merged main before PR #50 (raw-frame detectors and DetectionAddress), #53 (GPL licence) and #54 (NOTICE for firmware) landed, so Phase 4 skipped those items. After the Phase 5 merge of main, Phase 5 must do them:
   - DetectionAddress at every place that shows, looks up (OUI) or exports macAddress; synthetic keys show as "Source key".
   - New Wi-Fi methods and patterns (WIFI_CHANNEL_RESERVATION_FLOOD, WIFI_PROBE_REQUEST_MATCH) in Protection.
   - Licence line "GNU GPL version 3 or later" in About, plus an IBM Plex entry in NOTICE.md.
   - ESP32 board status in Service health, unless Phase 4 already added it.
+- OPEN when this section was written (not part of the Phase 5 docs unit; check the code): `ui/screens/MapViewModel.kt` still estimated `accuracyMeters` from signal strength and `MapScreen.kt` / `MapMarkerLayer.kt` still drew the accuracy circle. MAP ACCURACY FIX (Phase 5 must do; on main as "// map-accuracy fix" from flock-you-android-99): the map's "GPS accuracy" metres and its circle are made up. MapViewModel derives them from the detected device's signal strength (the EXCELLENT->10f ... ->150f mapping in the location summary), not from the phone's GPS fix. Remove that mapping, MapLocationSummary.accuracyMeters as derived there, MapMarkerLayer.setAccuracyCircle and its overlay, and the advanced-mode accuracy row in the map status. Show an accuracy only if the Detection row stores a real fix accuracy (check what main does after its fix and match it); otherwise show nothing. Never estimate it from RSSI. Clustering is already grid-based O(n) (MapMarkerClustering.clusterMarkers); keep it.

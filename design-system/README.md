@@ -150,6 +150,7 @@ its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 te
 | `SectionHeader(title, icon, action)` | `CommonComponents.kt` | `component-section-header.html` |
 | `ConfirmDialog(...)` | `ConfirmDialog.kt` | `component-dialogs.html` |
 | `LocalAdvancedMode`, `ProvideAdvancedMode` | `AdvancedMode.kt` | - |
+| `rememberMicrophonePermissionRequest(onResult)`, `MicPermissionState`, `openAppPermissionSettings`, `rememberUltrasonicConsentAcknowledged()` | `MicrophonePermission.kt` | `pattern-onboarding.html` (rules) |
 | `FlockBottomBar(selected, onSelect, detectionsBadgeCount)`, `MainTab`, `enabledMainTabs()` | `ui/navigation/FlockBottomBar.kt` | `component-bottom-bar.html` |
 | `SwipeableDetectionRow(model, detection, onClick, onMarkReviewed, onMarkFalsePositive)` | `SwipeableDetectionRow.kt` | `component-swipeable-detection-row.html` |
 | `ToggleFilterChip(label, selected, onToggle)`, `DropdownFilterChip(label, selectedSummary, options, ...)` | `FilterChipMenu.kt` | `component-filter-chips.html` |
@@ -209,6 +210,9 @@ its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 te
 | Cell tower timeline, Tower detail | `ui/screens/cellhistory/` | `pattern-cell-timeline.html` | `CellTimeline.dc.html` |
 | Settings hub and search | `ui/screens/settings/SettingsHubScreen.kt`, `SettingsHubSummary.kt`, `SettingsSearchIndex.kt`, `SettingsSearchResults.kt` | `pattern-settings.html` | `Settings.dc.html` |
 | Protection and the per-sensor pages | `ui/screens/settings/ProtectionScreen.kt`, `ProtectionSections.kt`, `ProtectionSensorScreen.kt` | `pattern-protection.html` | `Protection.dc.html` |
+| Onboarding (permission steps, essentials check, battery step) | `ui/screens/onboarding/OnboardingScreen.kt`, `OnboardingStepContent.kt`, `OnboardingPermissionCatalog.kt`, `OnboardingTechnicalDetails.kt`; step model `ui/screens/PermissionWizardLogic.kt`; battery step `ui/screens/OnboardingGateScreens.kt` | `pattern-onboarding.html` | `Onboarding.dc.html` |
+| Emergency alert | `ui/EmergencyAlertActivity.kt` (window, sound, intent), `ui/EmergencyAlertScreen.kt` (UI), `ui/EmergencyAlertContent.kt` (extras) | `pattern-alert.html` | `Alert.dc.html` |
+| Lock screen | `ui/screens/LockScreen.kt`, `ui/screens/LockScreenLayout.kt` | `pattern-lock.html` | - (no drawing) |
 
 `pattern-detail-sheet.html` and `pattern-history-list.html` describe the retired bottom sheet and History tab, and
 `pattern-settings-category.html` the retired tabbed Detection settings screen; they are kept only for reference (marked
@@ -261,6 +265,40 @@ The Settings hub (`Route.Settings`) leads to one page per row (`ui/screens/setti
 - **OEM flags hide whole rows and pages.** A hub row whose route is compiled out is left out, an empty group is dropped.
 - **Thresholds live on the sensor pages.** Protection carries the preset, the per-sensor switch and one sensitivity slider;
   every other threshold slider is on `Route.ProtectionSensor(sensor)`.
+
+### Onboarding, alert and lock
+
+These three screens sit outside the navigation host: MainActivity shows the onboarding (and the battery step) before
+`AppNavHost`, draws the lock screen in a full-screen dialog above it, and the alert is its own activity. Rules:
+
+- **Onboarding: one request per step.** Each `OnboardingStep` asks for one permission group with the in-context system
+  dialog, only from the step's primary button; nothing is requested at composition time. Granted steps and steps that do
+  not exist on the running SDK are left out of the plan, and "n of m" counts the plan.
+- **Background after foreground.** `ACCESS_BACKGROUND_LOCATION` is always its own request, placed last, and skipped while
+  neither fine nor coarse location is granted (`isStepApplicable`).
+- **Microphone in context only.** The onboarding has a microphone step only when Ultrasonic is compiled in and switched on.
+  Everywhere else the microphone is asked where Ultrasonic is switched on (Protection, the Ultrasonic sensor screen) with
+  `rememberMicrophonePermissionRequest`; a permanent denial offers `openAppPermissionSettings`.
+- **Pinned actions.** `OnboardingStepLayout`: the progress row at the top, a scrolling middle, and the actions (56dp filled
+  pill, 48dp "Not now" text button) pinned at the bottom inside the safe-drawing insets. A permanent denial turns the
+  primary button into "Open settings". The essentials check (location, plus Bluetooth on Android 12+) has one action and no
+  way past it except granting; MainActivity closes the onboarding only through `onFinished`.
+- **Alert: themed and static.** `EmergencyAlertScreen` uses `FlockYouTheme` and the severity tokens; nothing animates (the
+  halo is drawn once, a new alert replaces the content in place). Silence is in the top row, "Open detection" / "Dismiss"
+  are pinned under the scrolling middle.
+- **Alert: no keyguard dismissal.** The alert shows over the lock screen and turns the screen on, but never dismisses the
+  keyguard itself; only "Open detection" asks to unlock (`requestDismissKeyguard`) and then opens
+  `Route.DetectionDetail(id)` through MainActivity, where the app lock still applies.
+- **Alert: Technical details.** Advanced mode adds a Technical details section with every alert value raw and a
+  `RawFieldsSection` of every intent extra (manifest section 14).
+- **Lock: dots = max(4, entered).** `pinDotCount` grows with the digits typed from four placeholders; it never shows the
+  configured PIN length (the duress PIN may have another length). The row is one semantics node, "n digits entered".
+- **Lock: wrong PIN.** `HapticFeedbackConstants.REJECT` (`LONG_PRESS` below API 30) every time, the entry clears, a polite
+  live-region error line, and a short shake read only in `graphicsLayer` (skipped with reduced motion).
+- **Lock: two panes in landscape.** `lockScreenLayout`: wider than tall and under 600dp tall splits into header | pad, each
+  pane scrolling; key size follows the free height (64-80dp portrait, 48-80dp two-pane, never under the touch target).
+- **Lock: no advanced content.** The lock screen is pre-authentication and shows nothing technical in either mode; App lock
+  settings carry the Technical details.
 
 ### Advanced mode
 

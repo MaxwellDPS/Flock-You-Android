@@ -64,6 +64,8 @@ make sideload                            # Build + install + launch debug APK
 | Sensor screens (Phase 3) | `ui/components/sensor/*` (scaffold + shared sensor cards), per sensor `*SensorScreen.kt` / `*DetectionScreen.kt` + `*SensorSections.kt` + `*SensorTechnical.kt`, `ui/screens/cellhistory/*` | Shared template vs per-sensor simple cards vs advanced Technical details |
 | UI screens | `SatelliteDetection*.kt`, `MainScreenFlipper*.kt`, `AllDetections*.kt`, `NearbyDevices*.kt` + `Nearby*.kt`, `Home*.kt`, `Detections*.kt`, `Detection*Section.kt`, `DetectionSettings*.kt`, `AiSettings*Cards.kt`, `ServiceHealthDashboard.kt`, `ServiceHealthDiagnostics.kt`, `SettingsScreenSections.kt`, `*SettingsSections.kt`, `NukeTriggerSections.kt` | One file per tab / card group |
 | `SettingsScreen.kt`, `DetectionSettingsScreen.kt`, `SettingsComponents.kt` (retired in Phase 4) | `ui/screens/settings/` (hub, search, Protection, Protection sensor, Developer, Background scanning, Automation, ESP32), `ui/components/settings/` (shared settings rows) | One page per hub row; shared rows vs page bodies |
+| `EmergencyAlertActivity.kt` (Phase 5) | + `EmergencyAlertScreen.kt`, `EmergencyAlertContent.kt` | Activity (window, keyguard, sound, vibration, intent) vs stateless Compose screen vs pure extras model (build from a `Detection`, read back; JVM-tested) |
+| `PermissionSetupWizard.kt` (retired in Phase 5) | `ui/screens/onboarding/*`, `PermissionWizardLogic.kt`, `OnboardingGateScreens.kt` | Flow and requests vs step layout vs copy / detection-method catalogue vs advanced details; pure step model; battery step and dialogs |
 
 Line counts in the File Map below predate these splits; no source file is over 1,500 lines. `@Synchronized` members, lifecycle overrides, callbacks named in `proguard-rules.pro` and members mocked in tests stay in the class.
 
@@ -261,7 +263,18 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `ui/screens/DangerZonePicker.kt` | 689 | Danger zone map picker (OSMDroid via `PrivateMapGate`, radius slider saved on release) and the coordinate-entry fallback |
 | `ui/screens/UltrasonicDetectionScreen.kt` | ~215 | Ultrasonic sensor screen: banners (mic refused, not scanning), hero, 18-22 kHz band card, 24 h strip, beacons, anomalies, events (old Nearby Audio segment) |
 | `ui/screens/WifiSecurityScreen.kt` | ~280 | Wi-Fi sensor screen: tabs Now / Threats / Networks / Events, Paused (device idle) kept; lists prepared off the main thread (`prepareWifiScreenModel`) |
-| `ui/screens/PermissionSetupWizard.kt` | 1,067 | Permission onboarding wizard |
+| `ui/screens/onboarding/OnboardingScreen.kt` | ~550 | Permission onboarding flow: welcome, one step per permission group (system dialog in context, background location last and only after foreground, microphone only with Ultrasonic on), essentials check, "Open settings" after a permanent denial |
+| `ui/screens/onboarding/OnboardingStepContent.kt` | ~240 | `OnboardingStepLayout`: progress row, scrolling middle, pinned actions (also used by the battery step) |
+| `ui/screens/onboarding/OnboardingPermissionCatalog.kt` | ~505 | Per-step copy, hue, and the detection methods each permission enables (moved verbatim from the old wizard) |
+| `ui/screens/onboarding/OnboardingTechnicalDetails.kt` | ~245 | "What this lets Flock You detect" section; advanced Technical details (permission strings, grant state, rationale, minSdk, plan, privilege mode, raw map) |
+| `ui/screens/PermissionWizardLogic.kt` | ~190 | Pure onboarding step model: `OnboardingStep`, plan, next / previous step, essentials, permanent-denial heuristic (unit-tested) |
+| `ui/screens/OnboardingGateScreens.kt` | ~400 | Battery-optimisation step (in the onboarding layout), `PrivilegeModeInfoCard`, Getting Started dialog |
+| `ui/screens/LockScreen.kt` | ~655 | App lock: PIN verification (duress looks like success), biometrics, device-credential fallback, lockout, REJECT haptic + shake on a wrong PIN |
+| `ui/screens/LockScreenLayout.kt` | ~225 | `pinDotCount` = max(4, entered), `lockScreenLayout` (two panes in short landscape windows, key sizing), `PinDots`, `NumberPad` |
+| `ui/EmergencyAlertActivity.kt` | ~400 | Full-screen alert activity: over the lock screen, never dismisses the keyguard itself, alarm sound / vibration, Silence, "Open detection" with the detection id |
+| `ui/EmergencyAlertScreen.kt` | ~400 | Stateless themed alert UI: static severity tile, pinned actions, advanced Technical details with every intent extra |
+| `ui/EmergencyAlertContent.kt` | ~180 | `buildEmergencyAlertExtras(detection)` / `readEmergencyAlertContent(...)`: the alert's intent extras (pure) |
+| `ui/components/MicrophonePermission.kt` | ~170 | Microphone asked in context (`rememberMicrophonePermissionRequest`, `MicPermissionState`, `openAppPermissionSettings`, `rememberUltrasonicConsentAcknowledged`) |
 | `ui/screens/RfDetectionScreen.kt` | ~300 | RF sensor screen: tabs RF analysis and Flipper Zero (`FLIPPER_ZERO_ENABLED`, also `Route.Flipper`); advanced overflow "Export debug info" |
 | `ui/screens/SecuritySettingsScreen.kt` + `SecuritySettingsSections.kt` | 638 + 376 | App lock: PIN, biometrics, lock timing; turning off / removing the PIN confirmed; advanced lock and lockout state (secrets as set / not set) |
 | `ui/screens/ActiveProbesScreen.kt` | 823 | Active probe configuration and status |
@@ -354,7 +367,7 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `MainActivity.kt` | ~480 | App entry point (hosts `AppNavHost`, providers such as `ProvideAdvancedMode`), permission handling |
+| `MainActivity.kt` | ~395 | App entry point: onboarding gate (open until `OnboardingScreen.onFinished`; skipped by privileged builds with pre-granted permissions), battery step, `AppNavHost`, lock screen dialog above it, `ProvideAdvancedMode` |
 | `scanner/flipper/FlipperScannerManager.kt` | 1,248 | Flipper Zero scanner: BLE/USB connection, sub-GHz scan orchestration |
 | `scanner/flipper/FlipperBluetoothClient.kt` | 794 | Flipper BLE GATT client: service discovery, characteristic read/write |
 | `scanner/flipper/FlipperProtocol.kt` | 772 | Flipper serial protocol: command framing, response parsing, Protobuf |
@@ -462,6 +475,7 @@ Each protocol has a `DetectionHandler<T : DetectionContext>` with methods: `anal
 **2. WIFI** (`WifiDetectionHandler` - 1,244 lines)
 - **Context**: `DetectionContext.WiFi` - ssid, bssid, channel, frequency, capabilities, isHidden, seenCount
 - **Pattern matching**: SSID regex patterns, MAC OUI prefix lookup
+- **Raw-frame patterns**: `WifiPattern.CHANNEL_RESERVATION_FLOOD` (RTS/CTS flood, `WIFI_CHANNEL_RESERVATION_FLOOD`) and `PROBE_REQUEST_MATCH` (probe requests for surveillance SSIDs, `WIFI_PROBE_REQUEST_MATCH`) need raw 802.11 frames from monitor mode (OEM) or a USB sniffer board (`service/WifiRawFrameReports.kt`). `FeasibilityData.RAW_FRAME_WIFI_PATTERNS` marks them DEGRADED; Settings > Protection > Wi-Fi lists them under "Raw-frame capture" (disabled with "Not available in this build" when neither source is compiled in); both are in `SettingsSearchIndex`
 - **Behavioral detection**: Evil twin (same SSID, different BSSID), deauth attack rate, hidden camera patterns, following network (same AP at multiple user locations), surveillance van signatures
 - **Detects**: Flock Safety ALPR, Cellebrite UFED, GrayKey, police tech WiFi hotspots, WiFi Pineapple, rogue APs, hidden cameras, retail analytics
 
@@ -776,6 +790,7 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 - **DataStore is multi-process**: the UI and the `:scanning` service are separate processes. Declare every preferences store with `by multiProcessPreferencesDataStore(name = "...")` (`data/MultiProcessDataStore.kt`), never the stock `preferencesDataStore`; a single-process store caches per process and the other process never sees the change.
 - **UI performance rules**: use `collectAsStateWithLifecycle` only (never `collectAsState`). Screens collect only their feature slice (`MainViewModel.scanStatusState`, `detectionListState`, `cellularState`, ...), not the whole `uiState`. No filtering or sorting in composition: do it in the ViewModel on `Dispatchers.Default` (`MainFeatureFlows.kt`). Every lazy list item gets a stable `key` and a `contentType`; no `hiltViewModel()` inside a lazy item. Infinite animations run only while active (`rememberPulse` / `rememberSweepDegrees` in `ui/components/Motion.kt`) and are read only in `graphicsLayer {}` / `drawBehind {}`. Sliders keep local state and persist in `onValueChangeFinished`. There is a single Advanced mode setting: read it with `LocalAdvancedMode.current` in composables, stored as `DetectionSettingsRepository.advancedMode`.
 - **Registry values**: take OUIs from the bundled IEEE list (`assets/oui.csv`) and Bluetooth company IDs / member UUIDs from the Bluetooth SIG assigned numbers, and cite the source in a comment. Do not write them from memory.
+- **`macAddress` is not always an address**: raw-frame and sniffer-board findings store a synthetic row key (`rts-cts-flood:`, `probe-for:`, `esp-rf-`), cellular rows an internal UUID. Wherever `macAddress` is shown, OUI-looked-up or exported, go through `DetectionAddress` (`data/model/DetectionAddress.kt`): label a synthetic key "Source key" (`detectionAddressLabel` / `LABEL_SOURCE_KEY` in UI, `SOURCE_KEY_LABEL` in AI prompts), never "MAC", and export only `deviceAddressOrNull(...)` as a MAC.
 - **Android scan throttling**: BLE (duty cycling on Android 8+) and WiFi (4 scans per 2 minutes on Android 9+) are throttled on sideload; system/OEM modes bypass these limits.
 - **A missing signal reading is unknown, never a value**: rssi 0 or outside -120..-10 is stored as 0 with `SignalStrength.UNKNOWN`. Check `isMeasuredRssi` (`data/model/MeasuredRssi.kt`; WiFi path: `WifiRssi` in `service/RogueWifiSignal.kt`) before any signal maths or "close by" rule. In the UI use `Detection.signalReading()` / `measuredDbm()` (`ui/components/SignalReading.kt`); never print the stored `signalStrength` next to a live rssi.
 - **Level and score agree**: the threat level is authoritative and the score is clamped into its band by `ThreatScoring.reconcile`, applied on every write path. Do not set one without the other.

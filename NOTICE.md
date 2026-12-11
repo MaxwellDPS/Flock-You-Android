@@ -60,6 +60,32 @@ distributed under Google's own terms and are not free software. Anyone redistrib
 should check those terms; the feature can be compiled out with
 `-POEM_FEATURE_AI_ENABLED=false`.
 
+## Bundled fonts
+
+The app's interface uses IBM Plex Sans and IBM Plex Mono, which ship inside the APK. The app
+never downloads fonts.
+
+Copyright (c) 2017 IBM Corp. with Reserved Font Name "Plex". Licensed under the SIL Open Font
+License, Version 1.1. The full licence text is in
+[`app/src/main/assets/licenses/IBM-Plex-OFL.txt`](app/src/main/assets/licenses/IBM-Plex-OFL.txt)
+and is shown in the app under Settings > About > Open source licenses; the source releases are
+listed in `app/src/main/assets/licenses/IBM-Plex-NOTICE.txt`.
+
+Font files, in `app/src/main/res/font/`:
+
+- `ibm_plex_mono_bold.ttf`
+- `ibm_plex_mono_medium.ttf`
+- `ibm_plex_mono_regular.ttf`
+- `ibm_plex_mono_semibold.ttf`
+- `ibm_plex_sans_bold.ttf`
+- `ibm_plex_sans_medium.ttf`
+- `ibm_plex_sans_regular.ttf`
+- `ibm_plex_sans_semibold.ttf`
+
+The SIL Open Font License permits bundling the fonts with any software, including a program
+distributed under the GNU General Public License version 3 or later. The fonts are not
+relicensed: they remain under the Open Font License, and the GPL covers the rest of the app.
+
 ## Firmware built from this repository
 
 The repository and its releases contain firmware *sources* only (`esp32_sniffer/`,

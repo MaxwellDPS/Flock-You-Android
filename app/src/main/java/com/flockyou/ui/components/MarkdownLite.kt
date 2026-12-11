@@ -185,6 +185,8 @@ internal fun CorrelatedThreat.attackerControlledText(): List<String> = buildList
     detections.forEach { detection ->
         detection.deviceName?.let(::add)
         detection.ssid?.let(::add)
+        // The row's identity column: a MAC, or a source key / peer token (DetectionAddress). Kept
+        // literal either way; these strings are never labelled, so nothing here calls a key a MAC.
         detection.macAddress?.let(::add)
     }
     metadata?.trackerIdentifier?.let(::add)

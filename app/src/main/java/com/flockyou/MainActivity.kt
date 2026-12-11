@@ -1,6 +1,5 @@
 package com.flockyou
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -15,7 +14,6 @@ import android.util.Log
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -36,7 +34,6 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.DetectionSettingsRepository
 import com.flockyou.data.NukeSettingsRepository
 import com.flockyou.data.PrivacySettingsRepository
@@ -53,9 +50,12 @@ import com.flockyou.ui.navigation.AppNavHost
 import com.flockyou.ui.screens.BatteryOptimizationScreen
 import com.flockyou.ui.screens.GettingStartedDialog
 import com.flockyou.ui.screens.LockScreen
-import com.flockyou.ui.screens.PermissionSetupWizard
+import com.flockyou.ui.screens.hasEssentialPermissions
+import com.flockyou.ui.screens.onboarding.OnboardingScreen
 import com.flockyou.ui.theme.FlockYouTheme
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -65,9 +65,9 @@ class MainActivity : FragmentActivity() {
     companion object {
         private const val TAG = "MainActivity"
 
-        // A permission request that returns faster than this was answered by the system
-        // without showing a dialog ("don't ask again" state).
-        private const val PERMISSION_AUTO_DENY_THRESHOLD_MS = 400L
+        // Saved so a recreated activity (rotation, process death) keeps the onboarding open until
+        // it finishes, even when the essential permissions were granted midway.
+        private const val KEY_SHOW_ONBOARDING = "show_onboarding"
 
         // Set when the activity stops for a configuration change (rotation etc.) so the
         // recreated instance does not treat it as a background -> foreground transition.
@@ -96,7 +96,9 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var detectionSettingsRepository: DetectionSettingsRepository
 
-    private var permissionsGranted by mutableStateOf(false)
+    // True while the permission onboarding is shown. Becomes false only through
+    // OnboardingScreen.onFinished (or the privileged-mode skip), never from onResume.
+    private var showOnboarding by mutableStateOf(true)
     private var batteryOptimizationChecked by mutableStateOf(false)
     private var showLockScreen by mutableStateOf(true)
     // False until the first lock check has finished; nothing is drawn before that so neither
@@ -121,68 +123,8 @@ class MainActivity : FragmentActivity() {
     private lateinit var privilegeMode: PrivilegeMode
     private var isPrivilegedMode by mutableStateOf(false)
 
-    private val requiredPermissions = buildList {
-        add(Manifest.permission.ACCESS_FINE_LOCATION)
-        add(Manifest.permission.ACCESS_COARSE_LOCATION)
-        add(Manifest.permission.READ_PHONE_STATE)
-        if (OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) {
-            add(Manifest.permission.RECORD_AUDIO) // For ultrasonic beacon detection
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            add(Manifest.permission.BLUETOOTH_SCAN)
-            add(Manifest.permission.BLUETOOTH_CONNECT)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            add(Manifest.permission.POST_NOTIFICATIONS)
-            add(Manifest.permission.NEARBY_WIFI_DEVICES)
-        }
-    }
-
-    private var permissionRequestStartedAt = 0L
-    private var backgroundLocationRequested = false
-
-    private val backgroundLocationLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { _ ->
-        // Whether granted or not, proceed - background location is important but not blocking
-        checkPermissions()
-        onPermissionsResolved()
-    }
-
-    private val permissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        // Only the essential permissions (location + Bluetooth) gate the app. Optional ones
-        // (microphone, phone state, notifications, nearby WiFi) may be denied.
-        val essentialGranted = hasEssentialPermissions()
-        if (!essentialGranted) {
-            permissionsGranted = false
-            // The system stops showing the dialog after repeated denials; the request then
-            // returns immediately. Send the user to app settings instead of dead-ending.
-            val elapsed = android.os.SystemClock.elapsedRealtime() - permissionRequestStartedAt
-            if (elapsed < PERMISSION_AUTO_DENY_THRESHOLD_MS) {
-                openAppSettings()
-            }
-            return@registerForActivityResult
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            !backgroundLocationRequested &&
-            !permissions.containsKey(Manifest.permission.ACCESS_BACKGROUND_LOCATION) &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                != PackageManager.PERMISSION_GRANTED
-        ) {
-            // Android 10+ requires background location to be requested separately.
-            // Asked once; the answer does not block the app.
-            backgroundLocationRequested = true
-            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-            return@registerForActivityResult
-        }
-        permissionsGranted = true
-        onPermissionsResolved()
-    }
-
     private fun onPermissionsResolved() {
-        if (permissionsGranted) {
+        if (!showOnboarding) {
             checkBatteryOptimization()
             if (!prefs.getBoolean(PREF_GETTING_STARTED_SHOWN, false)) {
                 showGettingStartedDialog = true
@@ -190,33 +132,11 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun hasPermission(permission: String): Boolean =
-        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-
     /** Location (precise or approximate) plus Bluetooth on Android 12+. */
-    private fun hasEssentialPermissions(): Boolean {
-        val location = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
-            hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
-        val bluetooth = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            hasPermission(Manifest.permission.BLUETOOTH_SCAN) &&
-                hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            true
+    private fun hasEssentialPermissionsGranted(): Boolean =
+        hasEssentialPermissions(Build.VERSION.SDK_INT) { permission ->
+            ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
         }
-        return location && bluetooth
-    }
-
-    private fun openAppSettings() {
-        try {
-            startActivity(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.parse("package:$packageName")
-                }
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "Unable to open app settings", e)
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Draw behind the status and navigation bars; screens pad themselves with insets.
@@ -241,10 +161,13 @@ class MainActivity : FragmentActivity() {
         // For privileged modes, skip permission screens if permissions are already granted
         if (isPrivilegedMode && SystemPermissionHelper.shouldSkipPermissionRequests(this)) {
             Log.i(TAG, "Privileged mode: skipping permission screens (permissions pre-granted)")
-            permissionsGranted = true
+            showOnboarding = false
             batteryOptimizationChecked = true
         } else {
-            checkPermissions()
+            // Background location, microphone, phone state, notifications and nearby Wi-Fi are
+            // asked for in the onboarding but never block the app; only the essentials do.
+            showOnboarding = savedInstanceState?.getBoolean(KEY_SHOW_ONBOARDING, false) == true ||
+                !hasEssentialPermissionsGranted()
         }
 
         setContent {
@@ -253,6 +176,12 @@ class MainActivity : FragmentActivity() {
                 val scope = rememberCoroutineScope()
                 val lifecycleOwner = LocalLifecycleOwner.current
                 val currentSecuritySettings by rememberUpdatedState(securitySettings)
+                // The onboarding asks for the microphone only when ultrasonic detection is on.
+                val ultrasonicEnabled by remember {
+                    detectionSettingsRepository.settings
+                        .map { it.enableUltrasonicDetection }
+                        .distinctUntilChanged()
+                }.collectAsStateWithLifecycle(initialValue = false)
 
                 // Keep app content out of screenshots and the recents thumbnail while app lock is on
                 LaunchedEffect(securitySettings.appLockEnabled) {
@@ -329,30 +258,34 @@ class MainActivity : FragmentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    when {
-                        !permissionsGranted -> {
-                            PermissionSetupWizard(
-                                onRequestPermissions = { requestPermissions() },
-                                onRequestBackgroundLocation = { requestBackgroundLocation() }
-                            )
-                        }
-                        !batteryOptimizationChecked -> {
-                            BatteryOptimizationScreen(
-                                isOptimizationDisabled = isBatteryOptimizationDisabled(),
-                                onRequestDisable = { requestDisableBatteryOptimization() },
-                                onSkip = {
-                                    prefs.edit().putBoolean(PREF_BATTERY_OPTIMIZATION_SKIPPED, true).apply()
-                                    batteryOptimizationChecked = true
-                                }
-                            )
-                        }
-                        !lockStateResolved -> {
-                            // Waiting for the initial lock check; draw only the background.
-                        }
-                        else -> {
-                            // The single app-wide Advanced mode switch, readable anywhere below
-                            // via LocalAdvancedMode (the lock screen dialog included).
-                            ProvideAdvancedMode(detectionSettingsRepository) {
+                    // The single app-wide Advanced mode switch, readable anywhere below via
+                    // LocalAdvancedMode: onboarding, battery step, app content and the lock screen.
+                    ProvideAdvancedMode(detectionSettingsRepository) {
+                        when {
+                            showOnboarding -> {
+                                OnboardingScreen(
+                                    ultrasonicEnabled = ultrasonicEnabled,
+                                    onFinished = {
+                                        showOnboarding = false
+                                        onPermissionsResolved()
+                                    },
+                                    onBack = { moveTaskToBack(true) }
+                                )
+                            }
+                            !batteryOptimizationChecked -> {
+                                BatteryOptimizationScreen(
+                                    isOptimizationDisabled = isBatteryOptimizationDisabled(),
+                                    onRequestDisable = { requestDisableBatteryOptimization() },
+                                    onSkip = {
+                                        prefs.edit().putBoolean(PREF_BATTERY_OPTIMIZATION_SKIPPED, true).apply()
+                                        batteryOptimizationChecked = true
+                                    }
+                                )
+                            }
+                            !lockStateResolved -> {
+                                // Waiting for the initial lock check; draw only the background.
+                            }
+                            else -> {
                                 // The lock screen is drawn on top of the navigation host instead of
                                 // replacing it, so locking does not throw away the back stack,
                                 // ViewModels or pending activity results (file picker, share sheet).
@@ -421,15 +354,17 @@ class MainActivity : FragmentActivity() {
     private fun parseDeepLink(intent: Intent?): DeepLink? =
         intent?.let { DeepLink.parse { key -> it.getStringExtra(key) } }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_SHOW_ONBOARDING, showOnboarding)
+    }
+
     override fun onResume() {
         super.onResume()
-        // Re-check permissions when returning from the system settings page
-        if (!permissionsGranted && hasEssentialPermissions()) {
-            permissionsGranted = true
-            onPermissionsResolved()
-        }
+        // The onboarding re-reads grants itself and closes only through onFinished, so returning
+        // from the system settings page never pulls it away mid-flow.
         // Re-check battery optimization when returning to app (user may have just changed it)
-        if (permissionsGranted && !batteryOptimizationChecked) {
+        if (!showOnboarding && !batteryOptimizationChecked) {
             if (isBatteryOptimizationDisabled() || isBatteryOptimizationSkipped()) {
                 batteryOptimizationChecked = true
             }
@@ -454,25 +389,5 @@ class MainActivity : FragmentActivity() {
             data = Uri.parse("package:$packageName")
         }
         startActivity(intent)
-    }
-    
-    private fun checkPermissions() {
-        // Background location, microphone, phone state, notifications and nearby-WiFi are
-        // requested but never block the app.
-        permissionsGranted = hasEssentialPermissions()
-    }
-    
-    private fun requestPermissions() {
-        permissionRequestStartedAt = android.os.SystemClock.elapsedRealtime()
-        permissionLauncher.launch(requiredPermissions.toTypedArray())
-    }
-
-    private fun requestBackgroundLocation() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            // Its own launcher: the multi-permission callback treats a fast answer while the
-            // essential permissions are missing as "don't ask again" and opens app settings
-            backgroundLocationRequested = true
-            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        }
     }
 }

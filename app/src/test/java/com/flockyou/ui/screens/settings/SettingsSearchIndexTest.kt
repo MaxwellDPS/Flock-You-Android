@@ -126,4 +126,33 @@ class SettingsSearchIndexTest {
         assertEquals(Route.ServiceHealth, search("threads").first().route)
         assertEquals(Route.Protection, search("paranoid").first().route)
     }
+
+    @Test
+    fun `raw-frame Wi-Fi patterns are found and open the Wi-Fi sensor page`() {
+        val wifi = Route.ProtectionSensor("wifi")
+        val rts = search("rts")
+        assertEquals("wifi_channel_reservation_flood", rts.first().id)
+        assertEquals(wifi, rts.first().route)
+
+        val probe = search("probe").firstOrNull { it.id == "wifi_probe_request_match" }
+        assertTrue("probe request entry missing", probe != null)
+        assertEquals(wifi, probe!!.route)
+        assertEquals(wifi, search("probe request").first().route)
+    }
+
+    @Test
+    fun `raw-frame Wi-Fi entries are visible in simple mode in every build`() {
+        val ids = listOf("wifi_channel_reservation_flood", "wifi_probe_request_match")
+        listOf(true, false).forEach { monitor ->
+            val entries = buildSettingsSearchEntries(wifiMonitorEnabled = monitor, torEnabled = false)
+            ids.forEach { id ->
+                val entry = entries.firstOrNull { it.id == id }
+                assertTrue("$id missing (monitor=$monitor)", entry != null)
+                assertFalse(entry!!.advancedOnly)
+                assertEquals("Protection › Wi-Fi", entry.breadcrumb)
+            }
+        }
+        assertTrue(search("raw frame", advanced = false).any { it.id == "wifi_probe_request_match" })
+        assertTrue(search("cts", advanced = false).any { it.id == "wifi_channel_reservation_flood" })
+    }
 }

@@ -427,7 +427,7 @@ internal fun detectionRowTechnicalFields(model: DetectionRowModel, detection: De
         add(DetectionField("Threat score", "${model.threatScore}/100", monospace = true))
         add(DetectionField("Signal", "${model.signal.label} (${model.signalShortLabel})", monospace = true))
         if (detection != null) {
-            addAll(detectionIdentityFields(detection))
+            addAll(detectionIdentityFields(detection, includeInternal = true))
         } else {
             add(DetectionField("Identifier", model.identifierLine, monospace = true))
             model.deviceName?.takeIf { it.isNotBlank() }?.let { add(DetectionField("Name", it)) }

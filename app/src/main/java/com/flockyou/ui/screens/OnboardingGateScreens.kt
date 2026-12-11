@@ -1,5 +1,7 @@
 package com.flockyou.ui.screens
 
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -15,246 +17,99 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.flockyou.R
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.privilege.PrivilegeModeDetector
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.RawFieldsSection
+import com.flockyou.ui.components.TechnicalDetailsSection
+import com.flockyou.ui.screens.onboarding.OnboardingStepLayout
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.FlockYouTheme
 
 /*
- * Screens MainActivity shows before the navigation host: permission request, battery
- * optimisation, the privilege mode card and the Getting Started dialog. The full-screen ones
- * pad themselves with the safe-drawing insets because the activity draws edge to edge.
+ * Screens MainActivity shows around the navigation host: battery optimisation (in the onboarding
+ * step template, see onboarding/OnboardingStepContent.kt), the privilege mode card and the Getting
+ * Started dialog. The permission requests are in onboarding/OnboardingScreen.kt.
  */
 
-@Composable
-fun PermissionScreen(
-    onRequestPermissions: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = Icons.Default.Security,
-            contentDescription = null,
-            modifier = Modifier.size(80.dp),
-            tint = MaterialTheme.colorScheme.primary
-        )
-        
-        Spacer(modifier = Modifier.height(24.dp))
-        
-        Text(
-            text = "Permissions Required",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold
-        )
-        
-        Spacer(modifier = Modifier.height(16.dp))
-        
-        Text(
-            text = stringResource(R.string.permission_intro),
-            style = MaterialTheme.typography.bodyLarge,
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        
-        Spacer(modifier = Modifier.height(24.dp))
-        
-        PermissionItem(
-            icon = Icons.Default.LocationOn,
-            title = "Location (Always)",
-            description = "Required for WiFi/Bluetooth scanning and background detection. Location is stored locally with detections."
-        )
-        
-        PermissionItem(
-            icon = Icons.Default.Bluetooth,
-            title = "Bluetooth",
-            description = "Scan for BLE surveillance devices"
-        )
-        
-        PermissionItem(
-            icon = Icons.Default.Notifications,
-            title = "Notifications",
-            description = "Alert you when devices are detected"
-        )
-        
-        Spacer(modifier = Modifier.height(32.dp))
-        
-        Button(
-            onClick = onRequestPermissions,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Default.CheckCircle, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Grant Permissions")
-        }
-        
-        Spacer(modifier = Modifier.height(16.dp))
-        
-        Text(
-            text = "Your privacy is important. All scanning happens locally on your device.",
-            style = MaterialTheme.typography.bodySmall,
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
-fun PermissionItem(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    description: String
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(modifier = Modifier.width(16.dp))
-        Column {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
+/**
+ * Battery optimisation step, in the onboarding step template: request the exemption ("Allow") or skip
+ * ("Not now"). When the exemption is already granted, a single "Continue".
+ */
 @Composable
 fun BatteryOptimizationScreen(
     isOptimizationDisabled: Boolean,
     onRequestDisable: () -> Unit,
     onSkip: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = Icons.Default.BatteryChargingFull,
-            contentDescription = null,
-            modifier = Modifier.size(80.dp),
-            tint = if (isOptimizationDisabled) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.error
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Text(
-            text = if (isOptimizationDisabled) "Battery Optimization Disabled"
-            else "Disable Battery Optimization",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (isOptimizationDisabled) {
-            Text(
-                text = stringResource(R.string.battery_optimization_success),
-                style = MaterialTheme.typography.bodyLarge,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(32.dp))
-
-            Button(
-                onClick = onSkip,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.CheckCircle, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Continue")
-            }
-        } else {
-            Text(
-                text = stringResource(R.string.battery_optimization_request),
-                style = MaterialTheme.typography.bodyLarge,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer
+    val technicalDetails: @Composable () -> Unit = {
+        TechnicalDetailsSection(visibleInSimpleMode = false) {
+            KeyValueRow(label = "Ignoring battery optimizations", value = isOptimizationDisabled.toString())
+            KeyValueRow(label = "Request action", value = Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+            KeyValueRow(label = "Current SDK", value = Build.VERSION.SDK_INT.toString())
+            RawFieldsSection(
+                map = mapOf(
+                    "isIgnoringBatteryOptimizations" to isOptimizationDisabled,
+                    "requestAction" to Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    "sdkInt" to Build.VERSION.SDK_INT
                 )
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "Without this, surveillance devices may go undetected while your screen is off.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onErrorContainer
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(32.dp))
-
-            Button(
-                onClick = onRequestDisable,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.BatteryChargingFull, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Disable Battery Optimization")
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            TextButton(
-                onClick = onSkip,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Skip for now")
-            }
+            )
         }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = "This is a sideloaded app setting that allows continuous background operation.",
-            style = MaterialTheme.typography.bodySmall,
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-        )
+    }
+    if (isOptimizationDisabled) {
+        OnboardingStepLayout(
+            icon = Icons.Default.BatteryChargingFull,
+            hue = MaterialTheme.colorScheme.primary,
+            headline = "Keep scanning in the background",
+            body = stringResource(R.string.battery_optimization_success),
+            bullets = listOf("Battery optimization is disabled for Flock You."),
+            primaryLabel = "Continue",
+            onPrimary = onSkip
+        ) {
+            technicalDetails()
+        }
+    } else {
+        OnboardingStepLayout(
+            icon = Icons.Default.BatteryChargingFull,
+            hue = MaterialTheme.colorScheme.primary,
+            headline = "Keep scanning in the background",
+            body = stringResource(R.string.battery_optimization_request),
+            bullets = listOf(
+                "Scans stay on this phone. Nothing is uploaded.",
+                "Android asks you to confirm in a system dialog.",
+                "You can change this later in Android settings."
+            ),
+            primaryLabel = "Allow",
+            onPrimary = onRequestDisable,
+            secondaryLabel = "Not now",
+            onSecondary = onSkip
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                )
+                Text(
+                    text = "Without this, surveillance devices may go undetected while your screen is off.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+            Text(
+                text = "This is a sideloaded app setting that allows continuous background operation.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            technicalDetails()
+        }
     }
 }
 
@@ -507,3 +362,37 @@ private fun GettingStartedFeatureItem(
         }
     }
 }
+
+// region Previews
+
+@Preview(name = "Battery step - request", widthDp = 390, heightDp = 844)
+@Composable
+private fun BatteryStepRequestPreview() {
+    FlockYouTheme {
+        ProvideAdvancedMode(advancedMode = false) {
+            BatteryOptimizationScreen(isOptimizationDisabled = false, onRequestDisable = {}, onSkip = {})
+        }
+    }
+}
+
+@Preview(name = "Battery step - request, advanced", widthDp = 390, heightDp = 844)
+@Composable
+private fun BatteryStepAdvancedPreview() {
+    FlockYouTheme {
+        ProvideAdvancedMode(advancedMode = true) {
+            BatteryOptimizationScreen(isOptimizationDisabled = false, onRequestDisable = {}, onSkip = {})
+        }
+    }
+}
+
+@Preview(name = "Battery step - already disabled", widthDp = 390, heightDp = 844)
+@Composable
+private fun BatteryStepDonePreview() {
+    FlockYouTheme {
+        ProvideAdvancedMode(advancedMode = false) {
+            BatteryOptimizationScreen(isOptimizationDisabled = true, onRequestDisable = {}, onSkip = {})
+        }
+    }
+}
+
+// endregion

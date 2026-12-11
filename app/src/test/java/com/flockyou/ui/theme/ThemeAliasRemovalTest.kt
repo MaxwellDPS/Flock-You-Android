@@ -69,7 +69,6 @@ class ThemeAliasRemovalTest {
      * to tokens; remove entries as they go. A file not listed here must not introduce a literal.
      */
     private val legacyLiteralFiles = setOf(
-        "EmergencyAlertActivity.kt",
         "screens/RfDetectionScreen.kt",
         "screens/MainScreenFlipperStatus.kt",
         "screens/SatelliteDetectionGnssCards.kt",

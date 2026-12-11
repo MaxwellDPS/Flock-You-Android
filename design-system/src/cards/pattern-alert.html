@@ -1,0 +1,87 @@
+<!-- card
+group: Patterns
+title: Screen pattern: alert
+description: Full-screen emergency alert (ui/EmergencyAlertActivity.kt: window, sound, vibration, intent; ui/EmergencyAlertScreen.kt: the stateless UI; ui/EmergencyAlertContent.kt: extras built from a Detection and read back). Themed, static (no animation), actions pinned under a scrolling middle, Silence in the top row, carries the detection id to Route.DetectionDetail. Advanced mode adds Technical details with every value and every intent extra. Design docs/ui-rework/designs/Alert.dc.html.
+height: 2300
+-->
+<p class="ds-label">Simple mode - as drawn in Alert.dc.html (CRITICAL, Wi-Fi forensic kit)</p>
+<div class="phone sev-critical">
+  <div class="stack" style="padding:var(--fy-space-lg) var(--fy-space-xl);gap:var(--fy-space-lg)">
+    <div class="row" style="gap:var(--fy-space-md)">
+      <span class="t-body-medium muted grow">Flock You &middot; 14:02</span>
+      <span class="btn outlined" role="button" style="color:var(--fy-on-surface)">Silence</span>
+    </div>
+    <div class="stack" style="gap:var(--fy-space-lg);padding:var(--fy-space-sm) 0">
+      <div style="margin:var(--fy-space-sm);width:96px;height:96px;border-radius:var(--fy-radius-xl);background:var(--sev-container);color:var(--sev-text);display:grid;place-items:center;box-shadow:0 0 0 var(--fy-space-sm) color-mix(in srgb, var(--sev-accent) calc(var(--fy-opacity-tint) * 100%), transparent)" role="img" aria-label="Critical alert">{{icon:dangerous xl}}</div>
+      <span class="t-label-large sev-text" style="font-weight:700;letter-spacing:0.07em">CRITICAL &middot; ALERT</span>
+      <h2 class="t-headline-large" style="font-weight:400">Phone-extraction kit</h2>
+      <span class="t-label-large" style="align-self:flex-start;background:var(--fy-surface-variant);color:var(--fy-on-surface-variant);border-radius:var(--fy-radius-sm);padding:var(--fy-space-xs) var(--fy-space-md)">Cellebrite UFED</span>
+      <p class="t-body-large muted">A Cellebrite UFED was detected very close to you. These kits copy the contents of a phone that is plugged into them.</p>
+      <div class="card" style="padding:var(--fy-space-sm) var(--fy-space-lg)">
+        <div class="kv t-body-medium"><span>SSID</span><span class="t-data-medium">UFED-4PC-0192</span></div>
+        <div class="kv t-body-medium"><span>Signal</span><span class="t-data-medium">-42 dBm (Excellent)</span></div>
+        <div class="kv t-body-medium"><span>Threat score</span><span class="sev-text" style="font-weight:500">96 / 100</span></div>
+        <div class="kv t-body-medium"><span>Time</span><span>Dec 10, 2026, 14:02:11</span></div>
+      </div>
+      <span class="t-label-small muted">SURVEILLANCE ALERT</span>
+    </div>
+    <div class="stack" style="gap:var(--fy-space-sm);padding-top:var(--fy-space-sm);border-top:1px solid var(--fy-outline-variant)">
+      <span class="btn filled t-title-medium" role="button" style="min-height:var(--fy-size-row-min-height)">Open detection</span>
+      <span class="btn text" role="button" style="min-height:var(--fy-size-touch-target)">Dismiss</span>
+    </div>
+  </div>
+</div>
+<p class="ds-label">The hairline only marks the pinned actions in this card. The middle scrolls and is centred when it fits; the top row and the actions never move</p>
+
+<p class="ds-label">Silenced - sound and vibration stopped (Silence, Home, power or another app), the alert stays on screen; a new alert replaces the content in place and alerts again</p>
+<div class="card pad">
+  <div class="row" style="gap:var(--fy-space-md)">
+    <span class="t-body-medium muted grow">Flock You &middot; 14:02</span>
+    <span class="btn outlined disabled" role="button" aria-disabled="true">Silenced</span>
+  </div>
+</div>
+
+<p class="ds-label">Advanced mode - fields copyable, then Technical details (manifest section 14): every value raw and every intent extra</p>
+<div class="phone sev-critical">
+  <div class="screen" style="gap:var(--fy-space-lg)">
+    <div class="card"><div class="row" role="button" aria-expanded="true" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:tune}}</span><div class="grow t-title-small">Technical details</div><span class="t-label-small muted" style="background:var(--fy-surface-variant);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">ADVANCED</span><span class="muted row" style="transform:rotate(180deg)">{{icon:expand_more}}</span></div>
+      <div style="padding:0 var(--fy-space-lg) var(--fy-space-md)">
+        <div class="kv t-body-small"><span>Detection id</span><span class="t-data-medium">3f2b9c1e-7a4d-4e2b-9c11-0d5e6f7a8b9c</span></div>
+        <div class="kv t-body-small"><span>Device type (raw)</span><span class="t-data-medium">CELLEBRITE_FORENSICS</span></div>
+        <div class="kv t-body-small"><span>Protocol</span><span class="t-data-medium">WIFI</span></div>
+        <div class="kv t-body-small"><span>Detection method</span><span class="t-data-medium">SSID_PATTERN</span></div>
+        <div class="kv t-body-small"><span>Threat level</span><span class="t-data-medium">CRITICAL</span></div>
+        <div class="kv t-body-small"><span>Threat score</span><span class="t-data-medium">96</span></div>
+        <div class="kv t-body-small"><span>RSSI</span><span class="t-data-medium">-42 dBm</span></div>
+        <div class="kv t-body-small"><span>Signal</span><span class="t-data-medium">-42 dBm (Excellent)</span></div>
+        <div class="kv t-body-small"><span>Headline</span><span class="t-data-medium">Phone-extraction kit</span></div>
+        <div class="kv t-body-small"><span>Device type</span><span class="t-data-medium">Cellebrite UFED</span></div>
+        <div class="kv t-body-small"><span>Field</span><span class="t-data-medium">SSID=UFED-4PC-0192</span></div>
+        <div class="kv t-body-small"><span>Title extra</span><span class="t-data-medium">SURVEILLANCE ALERT</span></div>
+        <div class="kv t-body-small"><span>Message extra</span><span>A Cellebrite UFED was detected very close to you. &hellip;</span></div>
+        <div class="kv t-body-small"><span>Timestamp</span><span class="t-data-medium">2026-12-10T14:02:11Z</span></div>
+        <div class="kv t-body-small"><span>Timestamp (epoch ms)</span><span class="t-data-medium">1796911331000</span></div>
+        <div class="kv t-body-small"><span>Play sound</span><span class="t-data-medium">true</span></div>
+        <div class="kv t-body-small"><span>Vibrate</span><span class="t-data-medium">true</span></div>
+        <div class="kv t-body-small"><span>Silenced</span><span class="t-data-medium">true</span></div>
+        <div class="t-title-small" style="padding-top:var(--fy-space-sm)">All intent extras</div>
+        <div class="kv t-body-small"><span>extra_detection_id</span><span class="t-data-medium">3f2b9c1e-7a4d-4e2b-9c11-0d5e6f7a8b9c</span></div>
+        <div class="kv t-body-small"><span>extra_field_labels</span><span class="t-data-medium">[SSID]</span></div>
+        <div class="kv t-body-small"><span>extra_rssi</span><span class="t-data-medium">-42</span></div>
+        <div class="kv t-body-small"><span>extra_threat_level</span><span class="t-data-medium">CRITICAL</span></div>
+        <div class="kv t-body-small"><span>&hellip; every other extra, sorted</span><span class="t-data-medium">RawFieldsSection</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Themed</td><td><code>FlockYouTheme</code> like every screen: <code>background</code>, severity from <code>level.toContainerColor()</code> / <code>toTextColor()</code> / <code>toColor()</code>, data rows <code>KeyValueRow</code> in IBM Plex Mono. Severity = 96dp tile + glyph + the word in the overline, never colour alone</td></tr>
+  <tr><td>No infinite animation</td><td>Nothing on the screen animates: the halo is drawn once with <code>drawBehind</code>, and a second alert swaps the content in place (singleTop + <code>onNewIntent</code>) without relayout motion</td></tr>
+  <tr><td>Pinned actions</td><td>Top row: app name and clock, outlined Silence pill (40dp; "Silenced", disabled, once quiet). Bottom: "Open detection" filled 56dp pill and "Dismiss" 48dp text button, outside the scroll, padded with the safe-drawing insets</td></tr>
+  <tr><td>Keyguard</td><td>Shown over the lock screen with the screen turned on (<code>setShowWhenLocked</code>, <code>setTurnScreenOn</code>); never dismisses the keyguard itself. Only "Open detection" calls <code>requestDismissKeyguard</code>, and opens the detail only when unlocking succeeds; the app lock still applies in MainActivity. Back is ignored</td></tr>
+  <tr><td>Detection id</td><td><code>buildEmergencyAlertExtras(detection)</code> puts the id; <code>buildViewDetailsExtras</code> passes a valid id to MainActivity, which opens <code>Route.DetectionDetail(id)</code> after unlock</td></tr>
+  <tr><td>Sound</td><td>Alarm stream at maximum, restored on Silence, Dismiss, Home / power (<code>onStop</code>, not on rotation) and destroy; a recreated, silenced alert stays silent</td></tr>
+  <tr><td>Advanced</td><td>Rows copyable; Technical details (advanced only, expanded) with every <code>EmergencyAlertContent</code> value raw, then <code>RawFieldsSection</code> "All intent extras" of the unfiltered bundle</td></tr>
+</tbody></table>

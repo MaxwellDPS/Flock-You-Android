@@ -377,9 +377,9 @@ Target: live list, segments Bluetooth | Wi-Fi | Cell, "Hold list", first-seen or
 | Marker title | `d.deviceType.name` (raw today) | S/MapScreen.kt:242 [S] | YES (displayName) | YES |
 | Marker snippet MAC / SSID | `d.macAddress ?: d.ssid` | S/MapScreen.kt:243, 286 [S] | YES | YES |
 | Cluster "N detections", colour = highest threat | `cluster.detections` | S/MapScreen.kt:230-265, 761-763 [S][cond] | YES | YES |
-| Accuracy circle | `gpsAccuracyMeters` | S/MapScreen.kt:300-301 [S][cond] | YES | YES |
+| Accuracy circle | `gpsAccuracyMeters` | removed (map-accuracy fix: value was estimated from RSSI, Detection stores no fix accuracy; see already-done.md). Was S/MapScreen.kt:300-301 (`MapMarkerLayer.setAccuracyCircle` / `createAccuracyCircle`) | n/a (removed) | n/a (removed; no real data is lost, do not restore) |
 | GPS status chip Active / Searching / Disabled | derived from detections with coordinates | S/MapScreen.kt:159-166, 1104-1148 [S] | YES | YES |
-| "+/- Nm" (invented from signal strength, not GPS) | latest `d.signalStrength` | S/MapScreen.kt:175-180 [S][cond] | NO (fix or label as estimate) | YES |
+| "+/- Nm" / "≈ N m, estimated from signal" (invented from signal strength, not GPS) | latest `d.signalStrength` | removed (map-accuracy fix: value was estimated from RSSI, Detection stores no fix accuracy; see already-done.md). Was S/MapScreen.kt:175-180 (`GpsStatusIndicator`, `mapAccuracyEstimateLabel`, `MapLocationSummary.accuracyMeters`) | n/a (removed) | n/a (removed; no real data is lost, do not restore) |
 | "N locations" | count with latitude | S/MapScreen.kt:509-510 [S] | YES | YES |
 | Legend threat levels + known cameras | static | S/MapScreen.kt:524-534 [S][cond] | YES | YES |
 | Empty states (no location / no detections / filters) | `allDetectionsWithLocation` | S/MapScreen.kt:421-476 [S][cond] | YES | YES |
@@ -938,4 +938,4 @@ Heuristic rules and Raven UUIDs belong under Settings > Detection rules. They ar
 
 ---
 
-Totals (data rows): Home 35; Detections 50; Detection detail 137; Nearby 29; Map 24; Cellular 37; Wi-Fi 26; Bluetooth LE 8; Satellite+GNSS 70; Ultrasonic 22; RF (Flipper) 55; Service health 42; Developer 20; Alert 9 (564 shown-today rows); never shown today 94. Phase 1 adds 3 shown-today rows (main Clear-all dialog, two OUI vendor rows) and 9 never-shown rows (AI analysis text, threat assessment card, status summary count, removed SatelliteScreen cards, Flipper status ×2, pattern counts, pattern lists, rule settings). The selection-bar row stays but is marked n/a (removed feature). Total 670.
+Totals (data rows): Home 35; Detections 50; Detection detail 137; Nearby 29; Map 24 (2 marked n/a: accuracy circle and "+/- Nm" estimate, removed by the map-accuracy fix); Cellular 37; Wi-Fi 26; Bluetooth LE 8; Satellite+GNSS 70; Ultrasonic 22; RF (Flipper) 55; Service health 42; Developer 20; Alert 9 (564 shown-today rows); never shown today 94. Phase 1 adds 3 shown-today rows (main Clear-all dialog, two OUI vendor rows) and 9 never-shown rows (AI analysis text, threat assessment card, status summary count, removed SatelliteScreen cards, Flipper status ×2, pattern counts, pattern lists, rule settings). The selection-bar row stays but is marked n/a (removed feature). The two Map accuracy rows stay but are marked n/a (fabricated value removed), so 3 rows in all are n/a. Total 670 (667 required in advanced mode).

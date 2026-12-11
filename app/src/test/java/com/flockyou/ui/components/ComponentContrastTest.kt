@@ -50,6 +50,7 @@ class ComponentContrastTest(
         val surfaceVariant: Long,
         val onSurfaceVariant: Long,
         val primary: Long,
+        val onPrimary: Long,
         val primaryContainer: Long,
         val onPrimaryContainer: Long,
         val secondaryContainer: Long,
@@ -80,6 +81,7 @@ class ComponentContrastTest(
                 surfaceVariant = surfaceVariant,
                 onSurfaceVariant = onSurfaceVariant,
                 primary = primary,
+                onPrimary = onPrimary,
                 primaryContainer = primaryContainer,
                 onPrimaryContainer = onPrimaryContainer,
                 secondaryContainer = secondaryContainer,
@@ -119,6 +121,7 @@ class ComponentContrastTest(
                 surfaceVariant = surfaceVariant,
                 onSurfaceVariant = onSurfaceVariant,
                 primary = primary,
+                onPrimary = onPrimary,
                 primaryContainer = primaryContainer,
                 onPrimaryContainer = onPrimaryContainer,
                 secondaryContainer = secondaryContainer,
@@ -393,6 +396,20 @@ class ComponentContrastTest(
 
             // sensor/ObservationMap.kt: placeholder notice on surfaceVariant.
             add("ObservationMap: notice onSurfaceVariant on surfaceVariant", p.onSurfaceVariant, p.surfaceVariant, TEXT)
+
+            // ui/EmergencyAlertScreen.kt: overline and threat score in the level's text colour on the background /
+            // the data card surface; the tile icon in the text colour on the opaque container; the "Open detection"
+            // pill label onPrimary on primary; top row, message and device chip in onSurfaceVariant.
+            p.threat.forEach { (level, c) ->
+                add("EmergencyAlert: $level overline text on background", c[1], p.background, TEXT)
+                add("EmergencyAlert: $level threat score text on surface", c[1], p.surface, TEXT)
+                add("EmergencyAlert: $level tile icon text on container", c[1], c[2], NON_TEXT)
+            }
+            add("EmergencyAlert: open detection label onPrimary on primary", p.onPrimary, p.primary, TEXT)
+            add("EmergencyAlert: headline onBackground on background", p.onBackground, p.background, TEXT)
+            add("EmergencyAlert: message/top row onSurfaceVariant on background", p.onSurfaceVariant, p.background, TEXT)
+            add("EmergencyAlert: device chip onSurfaceVariant on surfaceVariant", p.onSurfaceVariant, p.surfaceVariant, TEXT)
+            add("EmergencyAlert: dismiss primary on background", p.primary, p.background, TEXT)
         }
 
         @JvmStatic
@@ -420,7 +437,7 @@ class ComponentContrastMathTest {
             "FilterChipMenu", "CountSegmentedRow", "SensorScreen", "SensorAlertBanner", "SensorHeroCard",
             "SensorHistoryStrip", "SensorStatGrid", "ObservationMap", "SettingsNavRow", "PresetOptionCard",
             "SensorSettingsRow", "SettingsLinkRow", "SensitivitySlider", "SettingsSearchField", "SettingsFooter",
-            "SensorHardwareCard"
+            "SensorHardwareCard", "EmergencyAlert"
         )) {
             for (mode in listOf("dark", "light")) {
                 assertTrue("no $component case in $mode", names.any { it.startsWith("$component:") && it.endsWith("($mode)") })

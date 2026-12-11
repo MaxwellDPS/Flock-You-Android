@@ -3,21 +3,31 @@ package com.flockyou.ui.screens.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -29,6 +39,10 @@ import com.flockyou.privilege.PrivilegeModeDetector
 import com.flockyou.ui.components.ConfirmDialog
 import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.MicPermissionState
+import com.flockyou.ui.components.MicrophonePermissionRequest
+import com.flockyou.ui.components.rememberMicrophonePermissionRequest
+import com.flockyou.ui.components.rememberUltrasonicConsentAcknowledged
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.SettingsDivider
@@ -257,14 +271,117 @@ internal fun ProtectionTechnicalDetails(
 internal fun UltrasonicConsentDialog(onOpenPrivacy: () -> Unit, onDismiss: () -> Unit) {
     ConfirmDialog(
         title = "Allow microphone use first?",
-        message = "Ultrasonic detection listens with the microphone. Turn it on from Privacy, where you can " +
-            "review what is recorded and grant the microphone permission.",
+        message = "Ultrasonic detection listens with the microphone, so it needs your consent first. Give it in " +
+            "Privacy, where you can review what is recorded and grant the microphone permission. Nothing " +
+            "listens until you do.",
         confirmLabel = "Open Privacy",
         dismissLabel = "Not now",
         icon = Icons.Filled.Mic,
         onConfirm = onOpenPrivacy,
         onDismiss = onDismiss
     )
+}
+
+/**
+ * Switching ultrasonic on from a Protection page. With consent already given but RECORD_AUDIO missing, [set]
+ * shows the system microphone dialog first and retries the same enable call on grant; on deny the switch
+ * resyncs ([resync]) and [denial] says how it was refused. Without consent [set] goes straight to [enable], whose
+ * refusal raises the "Allow microphone use first?" dialog as before. Never enables anything itself.
+ */
+@Stable
+internal class UltrasonicEnableGate internal constructor(
+    private val request: MicrophonePermissionRequest,
+    private val consentGiven: () -> Boolean,
+    private val enable: (Boolean) -> Unit,
+    private val denialState: MutableState<MicPermissionState?>,
+    private val resyncState: MutableIntState
+) {
+    /** Null, or how the last in-context microphone request was refused. */
+    val denial: MicPermissionState? get() = denialState.value
+
+    /** Changes when a microphone denial must drop the switch's optimistic state. */
+    val resync: Int get() = resyncState.intValue
+
+    fun set(on: Boolean) {
+        if (on && consentGiven() && !request.isGranted()) {
+            request.launch()
+            return
+        }
+        if (on) denialState.value = null
+        enable(on)
+    }
+
+    internal fun onResult(granted: Boolean, permanentlyDenied: Boolean) {
+        if (granted) {
+            denialState.value = null
+            enable(true)
+        } else {
+            denialState.value = MicPermissionState.of(granted = false, permanentlyDenied = permanentlyDenied)
+            resyncState.intValue++
+        }
+    }
+}
+
+/** Remembers an [UltrasonicEnableGate]; [enable] is the screen's own ultrasonic enable call. */
+@Composable
+internal fun rememberUltrasonicEnableGate(enable: (Boolean) -> Unit): UltrasonicEnableGate {
+    val consent = rememberUltrasonicConsentAcknowledged()
+    val currentConsent by rememberUpdatedState(consent)
+    val currentEnable by rememberUpdatedState(enable)
+    val denialState = rememberSaveable { mutableStateOf<MicPermissionState?>(null) }
+    val resyncState = remember { mutableIntStateOf(0) }
+    val gateHolder = remember { arrayOfNulls<UltrasonicEnableGate>(1) }
+    val request = rememberMicrophonePermissionRequest { granted, permanent ->
+        gateHolder[0]?.onResult(granted, permanent)
+    }
+    val gate = remember(request) {
+        UltrasonicEnableGate(
+            request = request,
+            consentGiven = { currentConsent },
+            enable = { currentEnable(it) },
+            denialState = denialState,
+            resyncState = resyncState
+        )
+    }
+    gateHolder[0] = gate
+    return gate
+}
+
+/** Short line shown after the microphone was refused from a Protection page; "Open settings" if permanent. */
+@Composable
+internal fun UltrasonicMicDeniedLine(
+    denial: MicPermissionState,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val permanent = denial == MicPermissionState.PERMANENTLY_DENIED
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+    ) {
+        Icon(
+            imageVector = Icons.Filled.MicOff,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = if (permanent) {
+                "Ultrasonic stays off: the microphone permission is blocked. Allow it in system settings."
+            } else {
+                "Ultrasonic stays off: the microphone permission was not allowed."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        if (permanent) {
+            TextButton(onClick = onOpenSettings) { Text("Open settings") }
+        }
+    }
+    if (LocalAdvancedMode.current) {
+        KeyValueRow(label = "Microphone permission", value = denial.label)
+    }
 }
 
 /** Detection tuning help, ported from the old Detection Patterns screen. */

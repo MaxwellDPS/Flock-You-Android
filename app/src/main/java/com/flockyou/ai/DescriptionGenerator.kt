@@ -2,12 +2,49 @@ package com.flockyou.ai
 
 import com.flockyou.util.CopyText
 import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionAddress
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DetectionSource
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.privilege.PrivilegeMode
+
+/** Label for a `macAddress` value that is a producer's own row key, not a radio address. */
+internal const val SOURCE_KEY_LABEL = "Source key (not a device address)"
+
+/** Label for a `macAddress` value that is neither a hardware address nor a known row key. */
+internal const val IDENTIFIER_LABEL = "Identifier"
+
+/**
+ * Label for the `macAddress` column of a detection in prompts and descriptions: [macLabel]
+ * for a hardware address, [SOURCE_KEY_LABEL] for a synthetic row key (e.g.
+ * "rts-cts-flood:5180"), [IDENTIFIER_LABEL] for anything else, null when there is no value.
+ * See [DetectionAddress].
+ */
+internal fun promptAddressLabel(value: String?, macLabel: String): String? = when {
+    value.isNullOrBlank() -> null
+    DetectionAddress.isDeviceAddress(value) -> macLabel
+    DetectionAddress.isSyntheticKey(value) -> SOURCE_KEY_LABEL
+    else -> IDENTIFIER_LABEL
+}
+
+/**
+ * "label: value" for the `macAddress` column, or null when there is no value. [shorten]
+ * trims hardware addresses and other identifiers (e.g. to the last octets); a synthetic key
+ * is printed whole, since it is short and not personal. The value always goes through
+ * [sanitize] (prompt-injection invariant).
+ */
+internal fun promptAddressLine(
+    value: String?,
+    macLabel: String,
+    shorten: (String) -> String = { it }
+): String? {
+    val label = promptAddressLabel(value, macLabel) ?: return null
+    val raw = value!!.trim()
+    val shown = if (label == SOURCE_KEY_LABEL) raw else shorten(raw)
+    return "$label: ${sanitize(shown, 64)}"
+}
 
 /**
  * Generates enterprise-grade detection descriptions with comprehensive, actionable intelligence.
@@ -726,7 +763,7 @@ object DescriptionGenerator {
         details.appendLine("Detection Method: ${detection.detectionMethod.name}")
         details.appendLine("Signal: ${SignalLabels.value(detection)}")
         details.appendLine("Threat Score: ${detection.threatScore}/100")
-        detection.macAddress?.let { details.appendLine("MAC: $it") }
+        promptAddressLine(detection.macAddress, "MAC")?.let { details.appendLine(it) }
         detection.manufacturer?.let { details.appendLine("Manufacturer OUI: $it") }
         detection.ssid?.let { details.appendLine("SSID: $it") }
         detection.matchedPatterns?.let { details.appendLine("Matched Patterns: $it") }

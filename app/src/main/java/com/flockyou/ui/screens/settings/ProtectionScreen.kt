@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -37,6 +38,8 @@ import com.flockyou.ui.components.ConfirmDialog
 import com.flockyou.ui.components.FlockTopBar
 import com.flockyou.ui.components.LoadingState
 import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.MicPermissionState
+import com.flockyou.ui.components.openAppPermissionSettings
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.settings.PresetSelectionPolicy
 import com.flockyou.ui.navigation.ProtectionSensors
@@ -57,17 +60,26 @@ fun ProtectionScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val consentNeeded by viewModel.ultrasonicConsentNeeded.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    // Consent given but no microphone: ask for it right here, then retry the same enable call.
+    val micGate = rememberUltrasonicEnableGate { on ->
+        viewModel.setSensorEnabled(ProtectionSensors.ULTRASONIC, on)
+    }
 
     ProtectionContent(
         state = state,
         privilegeMode = viewModel.privilegeMode,
         onNavigateBack = onNavigateBack,
         onApplyPreset = viewModel::applyPreset,
-        onSensorEnabled = viewModel::setSensorEnabled,
+        onSensorEnabled = { id, on ->
+            if (id == ProtectionSensors.ULTRASONIC) micGate.set(on) else viewModel.setSensorEnabled(id, on)
+        },
         onSensitivity = viewModel::setSensitivity,
         onOpenSensor = { id -> onNavigate(Route.ProtectionSensor(id)) },
         onResetAll = viewModel::resetAllToDefaults,
-        resyncKey = consentNeeded
+        resyncKey = consentNeeded to micGate.resync,
+        micDenial = micGate.denial,
+        onOpenMicSettings = { openAppPermissionSettings(context) }
     )
 
     if (consentNeeded) {
@@ -92,6 +104,8 @@ private fun ProtectionContent(
     onOpenSensor: (String) -> Unit,
     onResetAll: () -> Unit = {},
     resyncKey: Any? = null,
+    micDenial: MicPermissionState? = null,
+    onOpenMicSettings: () -> Unit = {},
     initiallyExpanded: List<String> = listOf(ProtectionSensors.BLE)
 ) {
     val advanced = LocalAdvancedMode.current
@@ -144,6 +158,12 @@ private fun ProtectionContent(
                     currentPreset = state.currentPreset,
                     onPresetTapped = onPresetTapped
                 )
+            }
+            val ultrasonicOn = state.rows.any { it.summary.id == ProtectionSensors.ULTRASONIC && it.summary.enabled }
+            if (micDenial != null && !ultrasonicOn) {
+                item(key = "mic_denied", contentType = "mic_denied") {
+                    UltrasonicMicDeniedLine(denial = micDenial, onOpenSettings = onOpenMicSettings)
+                }
             }
             // One card: SettingsGroup draws the rows on a single surface. Seven rows at most, and the
             // quiet-trackers block inside is a single ViewModel-backed block, not one per row.

@@ -234,6 +234,7 @@ private fun CompactDetectionCard(
     showRssi: Boolean = false
 ) {
     val threatColor = detection.threatLevel.toColor()
+    val advanced = LocalAdvancedMode.current
     val timeAgo = lastSeenRowLabel(detection, System.currentTimeMillis())
 
     Card(
@@ -288,14 +289,16 @@ private fun CompactDetectionCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // Secondary info (MAC or SSID)
-            val secondaryInfo = detection.macAddress
+            // Secondary info (address or SSID). The macAddress column is labelled by what it holds
+            // ("Source key rts-cts-flood:5180", "Identifier ..."); an internal UUID only in advanced mode.
+            val addressText = detectionAddressText(detection.macAddress, includeInternal = advanced)
+            val secondaryInfo = addressText
                 ?: detection.ssid
                 ?: detection.manufacturer
             if (secondaryInfo != null) {
                 Text(
                     text = secondaryInfo,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = if (addressText != null) FlockTheme.typography.dataSmall else MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

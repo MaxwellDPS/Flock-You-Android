@@ -89,7 +89,13 @@ internal fun buildDetectionExportJson(detection: Detection): String {
     put("deviceType", detection.deviceType.name)
     put("deviceTypeDisplayName", detection.deviceType.displayName)
     put("deviceName", detection.deviceName)
-    put("macAddress", detection.macAddress)
+    // The macAddress column is not always an address (DetectionAddress): a hardware address is
+    // written as macAddress, a raw-frame / sniffer-board row key as sourceKey, anything else
+    // (anomaly UUID, peer token) as identifier. All three are always present, null when unused.
+    val address = com.flockyou.domain.usecase.ExportAddressColumns.of(detection.macAddress)
+    put("macAddress", address.mac)
+    put("sourceKey", address.sourceKey)
+    put("identifier", address.identifier)
     put("ssid", detection.ssid)
     put("rssi", detection.rssi)
     put("signalStrength", detection.signalStrength.name)

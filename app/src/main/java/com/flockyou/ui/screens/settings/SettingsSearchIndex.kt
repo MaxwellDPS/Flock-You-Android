@@ -124,6 +124,16 @@ fun buildSettingsSearchEntries(
             Route.ProtectionSensor(ProtectionSensors.WIFI),
             "monitor mode", "raw frames", "frame capture", "deauth", "pcap", "packet capture")
     }
+    // Raw-frame Wi-Fi patterns: the toggles are listed in every build (disabled when no capture
+    // source is compiled in), so their entries are not gated on a feature flag.
+    e("wifi_channel_reservation_flood", "Long channel reservations (RTS/CTS flood)",
+        G_PROTECTION + SEP + sensorDisplayName(ProtectionSensors.WIFI),
+        Route.ProtectionSensor(ProtectionSensors.WIFI),
+        "rts", "cts", "rts/cts", "jamming", "jammer", "flood", "monitor mode", "raw frame", "raw frames")
+    e("wifi_probe_request_match", "Devices looking for surveillance networks (probe requests)",
+        G_PROTECTION + SEP + sensorDisplayName(ProtectionSensors.WIFI),
+        Route.ProtectionSensor(ProtectionSensors.WIFI),
+        "probe request", "probe requests", "monitor mode", "raw frame", "raw frames")
     ProtectionSensors.all.forEach { sensor ->
         val name = sensorDisplayName(sensor)
         e("thresholds_$sensor", "$name sensitivity and thresholds", G_PROTECTION + SEP + name,

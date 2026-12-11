@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.ai.EnrichedDetectorData
 import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionAddress
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
@@ -25,6 +26,8 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.detection.tpms.TpmsFormat
 import com.flockyou.ui.components.DetectionField
 import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.LABEL_MAC_ADDRESS
+import com.flockyou.ui.components.LABEL_SOURCE_KEY
 import com.flockyou.ui.components.detectionIdentityFields
 import com.flockyou.ui.components.signalReading
 import com.flockyou.ui.theme.FlockTheme
@@ -55,12 +58,11 @@ internal object EvidenceLabels {
     const val BSSID = "BSSID"
     const val CHANNEL = "Channel"
     const val VENDOR = "Vendor"
+    const val SOURCE_KEY = LABEL_SOURCE_KEY
 }
 
 /** Longer "keys" are prose that happens to contain a colon. */
 private const val MAX_RAW_KEY_LENGTH = 30
-
-private val MAC_SHAPE = Regex("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 
 private fun String?.meaningful(): String? = this?.trim()?.takeUnless { CopyText.isPlaceholder(it) }
 
@@ -124,7 +126,7 @@ internal fun detectionEvidenceFacts(detection: Detection, enriched: EnrichedDete
     // Identity fields cover every protocol (and the other protocols entirely). Skip the ones a
     // protocol fact above already shows under its own label.
     val covered = listOfNotNull(
-        "MAC address".takeIf { EvidenceLabels.ADDRESS in facts || EvidenceLabels.BSSID in facts },
+        LABEL_MAC_ADDRESS.takeIf { EvidenceLabels.ADDRESS in facts || EvidenceLabels.BSSID in facts },
         "Cell ID".takeIf { EvidenceLabels.CELL_LAC in facts },
         EvidenceLabels.MANUFACTURER.takeIf { EvidenceLabels.VENDOR in facts }
     ).toSet()
@@ -167,12 +169,13 @@ private fun cellularFacts(detection: Detection, enriched: EnrichedDetectorData?,
 private fun bleFacts(detection: Detection, enriched: EnrichedDetectorData?, signalText: String?, add: AddFact) {
     val ble = (enriched as? EnrichedDetectorData.Ble)?.analysis
     add(EvidenceLabels.NAME, detection.deviceName ?: ble?.deviceName, false)
-    val mac = detection.macAddress.meaningful()?.takeIf { MAC_SHAPE.matches(it) }
+    val mac = DetectionAddress.deviceAddressOrNull(detection.macAddress.meaningful())
     mac?.let {
         val firstOctet = it.take(2).toIntOrNull(16)
         val kind = if (firstOctet != null && firstOctet and 0x02 != 0) "random" else "public"
         add(EvidenceLabels.ADDRESS, "$it ($kind)", true)
     }
+    addSourceKey(detection, add)
     add(EvidenceLabels.MANUFACTURER, detection.manufacturer ?: ble?.manufacturer, false)
     add(EvidenceLabels.SIGNAL, signalText, true)
     val uuidCount = detection.serviceUuids.orEmpty().split(',').count { it.isNotBlank() }
@@ -181,10 +184,18 @@ private fun bleFacts(detection: Detection, enriched: EnrichedDetectorData?, sign
     ble?.let { if (it.isFollowingUser) add("Places seen", it.distinctLocationCount.toString(), true) }
 }
 
+/** A raw-frame / sniffer-board row key in the macAddress column: kept as "Source key", never as an address. */
+private fun addSourceKey(detection: Detection, add: AddFact) {
+    detection.macAddress.meaningful()
+        ?.takeIf { DetectionAddress.isSyntheticKey(it) }
+        ?.let { add(EvidenceLabels.SOURCE_KEY, it, true) }
+}
+
 private fun wifiFacts(detection: Detection, enriched: EnrichedDetectorData?, signalText: String?, add: AddFact) {
     val match = enriched as? EnrichedDetectorData.WifiSsidMatch
     add(EvidenceLabels.SSID, detection.ssid ?: match?.ssid?.takeIf { it.isNotBlank() }, true)
-    add(EvidenceLabels.BSSID, detection.macAddress?.takeIf { MAC_SHAPE.matches(it.trim()) } ?: match?.bssid, true)
+    add(EvidenceLabels.BSSID, DetectionAddress.deviceAddressOrNull(detection.macAddress) ?: match?.bssid, true)
+    addSourceKey(detection, add)
     match?.takeIf { it.channel > 0 }?.let { add(EvidenceLabels.CHANNEL, "${it.channel} · ${it.frequencyBand}", true) }
     add(EvidenceLabels.SIGNAL, signalText, true)
     add(EvidenceLabels.VENDOR, match?.ouiVendor ?: detection.manufacturer, false)

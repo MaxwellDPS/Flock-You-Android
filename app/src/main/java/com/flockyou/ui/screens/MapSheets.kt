@@ -131,13 +131,6 @@ internal fun deviceTypeForMarkerTitle(title: String): DeviceType? = markerTitleL
 internal fun mapMarkerTitleFor(pointTitle: String, advanced: Boolean): String =
     deviceTypeForMarkerTitle(pointTitle)?.let { mapMarkerTitle(it, advanced) } ?: pointTitle
 
-/**
- * The GPS chip's accuracy text. The value is estimated from the latest detection's signal strength, not read from
- * the GPS fix, so it is labelled as an estimate.
- */
-internal fun mapAccuracyEstimateLabel(meters: Float): String =
-    "≈ ${meters.toInt()} m, estimated from signal"
-
 /** Threat levels of the legend, most severe first. */
 internal fun mapLegendLevels(): List<ThreatLevel> = ThreatLevel.entries.sortedByDescending { it.severity }
 
@@ -306,10 +299,10 @@ private fun MapDetectionSheetContent(
         Spacer(modifier = Modifier.height(FlockTheme.spacing.md))
 
         // Identifiers and signal
-        detection.macAddress?.let {
-            // A row key of another kind (raw-frame / sniffer findings) is not a device address
-            val label = if (com.flockyou.data.model.DetectionAddress.isDeviceAddress(it)) "MAC" else "ID"
-            SheetIconLine(Icons.Default.Bluetooth, "$label: $it", mono = true)
+        // A row key of another kind (raw-frame / sniffer findings, cellular UUID) is not a device address
+        val identifier = remember(detection.macAddress) { mapIdentifierLabel(detection.macAddress) }
+        identifier?.let { (label, value) ->
+            SheetIconLine(Icons.Default.Bluetooth, "$label: $value", mono = true)
         }
         detection.ssid?.let { SheetIconLine(Icons.Default.Wifi, "SSID: $it") }
         SheetIconLine(Icons.Default.SignalCellularAlt, "Signal: ${detection.signalReading().label}")

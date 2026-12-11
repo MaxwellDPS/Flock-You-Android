@@ -42,13 +42,6 @@ class MapSheetContentTest {
     }
 
     @Test
-    fun `accuracy text is labelled as an estimate`() {
-        val label = mapAccuracyEstimateLabel(25f)
-        assertEquals("≈ 25 m, estimated from signal", label)
-        assertFalse(label.contains("+/-"))
-    }
-
-    @Test
     fun `legend lists the five levels most severe first`() {
         val levels = mapLegendLevels()
         assertEquals(

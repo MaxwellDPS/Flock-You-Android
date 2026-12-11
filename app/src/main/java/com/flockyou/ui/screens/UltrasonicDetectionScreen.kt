@@ -11,11 +11,17 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.ThreatLevel
+import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.MicPermissionState
+import com.flockyou.ui.components.openAppPermissionSettings
+import com.flockyou.ui.components.rememberMicrophonePermissionRequest
 import com.flockyou.ui.components.toColor
+import com.flockyou.ui.components.sensor.SensorAlertBanner
 import com.flockyou.ui.components.sensor.SensorEmptyState
 import com.flockyou.ui.components.sensor.SensorHeaderStatus
 import com.flockyou.ui.components.sensor.SensorHistoryStrip
@@ -25,6 +31,8 @@ import com.flockyou.ui.components.sensor.sensorSectionHeader
 import com.flockyou.ui.navigation.Route
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /**
@@ -59,6 +67,28 @@ fun UltrasonicDetectionScreen(
 
     // Set when the header switch refused to turn the sensor on (consent or microphone missing).
     var consentRefused by rememberSaveable { mutableStateOf(false) }
+
+    // Microphone asked in context: with consent already given but RECORD_AUDIO missing, the switch shows the
+    // system dialog and retries the same enable call on grant. Without consent the refused call below shows
+    // UltrasonicConsentNotice as before; nothing listens without consent.
+    val consentFlow = remember(viewModel) {
+        viewModel.privacySettingsRepository.settings
+            .map { it.ultrasonicConsentAcknowledged }
+            .distinctUntilChanged()
+    }
+    val consentGiven by consentFlow.collectAsStateWithLifecycle(initialValue = false)
+    // Null, or how the last in-context microphone request was refused.
+    var micDenial by rememberSaveable { mutableStateOf<MicPermissionState?>(null) }
+    val context = LocalContext.current
+    val micRequest = rememberMicrophonePermissionRequest { granted, permanent ->
+        if (granted) {
+            micDenial = null
+            val applied = viewModel.setSensorEnabled(DetectionProtocol.AUDIO, true)
+            consentRefused = !applied
+        } else {
+            micDenial = MicPermissionState.of(granted = false, permanentlyDenied = permanent)
+        }
+    }
 
     val noiseFloor = state.status?.noiseFloorDb
     val lists by produceState(UltrasonicLists(), state.beacons, state.anomalies, state.events, advanced, noiseFloor) {
@@ -97,8 +127,14 @@ fun UltrasonicDetectionScreen(
         status = SensorHeaderStatus(statusLabel, statusTone),
         enabled = enabled,
         onEnabledChange = { want ->
-            val applied = viewModel.setSensorEnabled(DetectionProtocol.AUDIO, want)
-            consentRefused = want && !applied
+            if (want && consentGiven && !micRequest.isGranted()) {
+                consentRefused = false
+                micRequest.launch()
+            } else {
+                val applied = viewModel.setSensorEnabled(DetectionProtocol.AUDIO, want)
+                consentRefused = want && !applied
+                if (want && applied) micDenial = null
+            }
         },
         hue = DetectionProtocol.AUDIO.toColor()
     ) {
@@ -109,6 +145,31 @@ fun UltrasonicDetectionScreen(
         }
         if (state.microphoneRefused) {
             sensorSection(key = "us-mic-refused", contentType = "banner") { UltrasonicMicRefusedBanner() }
+        }
+        val denial = micDenial
+        if (denial != null && !enabled) {
+            // The switch asked for the microphone and was refused: the existing refused notice (unless the
+            // service already shows it), plus a way to system settings when Android no longer asks.
+            if (!state.microphoneRefused) {
+                sensorSection(key = "us-mic-denied", contentType = "banner") { UltrasonicMicRefusedBanner() }
+            }
+            if (denial == MicPermissionState.PERMANENTLY_DENIED) {
+                sensorSection(key = "us-mic-blocked", contentType = "banner") {
+                    SensorAlertBanner(
+                        level = ThreatLevel.LOW,
+                        title = "Microphone permission is blocked",
+                        body = "Android no longer asks for the microphone. Allow it in system settings, then turn " +
+                            "Ultrasonic on again.",
+                        actionLabel = "Open settings",
+                        onAction = { openAppPermissionSettings(context) }
+                    )
+                }
+            }
+            if (advanced) {
+                sensorSection(key = "us-mic-permission", contentType = "key-value") {
+                    KeyValueRow(label = "Microphone permission", value = denial.label)
+                }
+            }
         }
         if (!state.isScanning) {
             sensorSection(key = "us-not-scanning", contentType = "banner") { UltrasonicNotScanningBanner() }
