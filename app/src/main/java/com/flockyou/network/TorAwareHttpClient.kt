@@ -4,6 +4,7 @@ import android.util.Log
 import com.flockyou.config.NetworkConfig
 import com.flockyou.data.NetworkSettings
 import com.flockyou.data.NetworkSettingsRepository
+import com.flockyou.network.geo.IpCountryDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -40,7 +41,9 @@ class TorUnavailableException(message: String) : java.io.IOException(message)
 @Singleton
 class TorAwareHttpClient @Inject constructor(
     private val networkSettingsRepository: NetworkSettingsRepository,
-    private val orbotHelper: OrbotHelper
+    private val orbotHelper: OrbotHelper,
+    /** Local country database for the exit address; also used by the settings screen. */
+    val ipCountryDatabase: IpCountryDatabase
 ) {
     companion object {
         private const val TAG = "TorAwareHttpClient"
@@ -225,7 +228,7 @@ class TorAwareHttpClient @Inject constructor(
 
             // If connected via Tor, get geolocation info
             val (country, countryCode) = if (isTor && !ip.isNullOrEmpty()) {
-                getIpCountry(client, ip)
+                getIpCountry(ip)
             } else {
                 Pair(null, null)
             }
@@ -254,42 +257,11 @@ class TorAwareHttpClient @Inject constructor(
     }
 
     /**
-     * Get country information for the Tor exit IP from [NetworkConfig.IP_LOOKUP_URL], through
-     * the Tor client. The request is `<url>/<exit IP>?fields=country,countryCode`.
-     *
-     * With the default URL (plain http) this returns nothing without making a request; it only
-     * runs in a build that overrides URL_IP_LOOKUP with an https URL.
+     * Country of the Tor exit address, looked up on the phone in the database the user imported
+     * ([IpCountryDatabase]). No request is made; without a database the country stays empty.
      */
-    private fun getIpCountry(client: OkHttpClient, ip: String): Pair<String?, String?> {
-        // Cleartext HTTP is blocked by network_security_config.xml, and a plain-HTTP
-        // lookup would expose the exit IP query to the exit node anyway. Skip it.
-        if (!NetworkConfig.IP_LOOKUP_URL.startsWith("https://", ignoreCase = true)) {
-            Log.d(TAG, "IP lookup URL is not HTTPS; skipping country lookup")
-            return Pair(null, null)
-        }
-        return try {
-            val request = Request.Builder()
-                .url("${NetworkConfig.IP_LOOKUP_URL}/$ip?fields=country,countryCode")
-                .build()
-
-            val response = client.newCall(request).execute()
-            if (response.isSuccessful) {
-                val body = response.body?.string()
-                if (body != null) {
-                    val json = JSONObject(body)
-                    Pair(
-                        if (json.has("country")) json.getString("country") else null,
-                        if (json.has("countryCode")) json.getString("countryCode") else null
-                    )
-                } else {
-                    Pair(null, null)
-                }
-            } else {
-                Pair(null, null)
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to get IP country: ${e.message}")
-            Pair(null, null)
-        }
+    private fun getIpCountry(ip: String): Pair<String?, String?> {
+        val found = ipCountryDatabase.lookup(ip) ?: return Pair(null, null)
+        return Pair(found.country, found.countryCode)
     }
 }

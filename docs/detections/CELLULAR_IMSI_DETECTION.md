@@ -296,6 +296,8 @@ internal val SUSPICIOUS_MCC_MNC = setOf(
 
 **Why this is critical:** Legitimate cell networks **never** use these codes. Detection of these codes is a strong indicator of surveillance equipment or a misconfigured test system.
 
+**Always CRITICAL.** The IMSI score has no term for a test network ID, so `analyzeForAnomaliesImproved` raises the score of this report to at least 90 (`suspiciousNetworkScore` in `CellularMonitorAnalysis.kt`, floor `IMSI_CRITICAL_THRESHOLD`). A test network ID is therefore reported and stored at CRITICAL whatever the other indicators say, and no further checks run on that snapshot.
+
 ### 2.3 LAC/TAC Anomaly Detection
 
 **Detection Method:** `CELL_LAC_TAC_ANOMALY`
@@ -371,7 +373,7 @@ internal const val SIGNAL_SPIKE_TIME_WINDOW = 5_000L // 5 seconds
 internal const val SUSPICIOUSLY_STRONG_SIGNAL_DBM = -55
 ```
 
-A spike is an increase of more than 25 dBm between two snapshots taken less than 5 seconds apart.
+A spike is an increase of more than 25 dBm between two snapshots taken less than 5 seconds apart. The 25 dBm is the default: the "Signal Spike Threshold" slider in Detection Settings moves it by the same number of dBm (`CellularMonitor.applyThresholds`, `ThresholdMapping.cellular`, limited to 5-60).
 
 **Why it matters:**
 - IMSI catchers broadcast **strong signals** to attract nearby phones
@@ -447,6 +449,8 @@ internal const val RAPID_SWITCH_COUNT_DRIVING = 12 // per minute while moving
 
 The count must exceed the threshold (more than 5, or more than 12, cell changes in the last 60 seconds). When movement is unknown the stricter stationary threshold is used.
 
+These are the values with the sliders at their defaults. The "Rapid Switch (Stationary)" and "Rapid Switch (Moving)" sliders in Detection Settings (`CellularThresholds`, defaults 3 while stationary and 8 while moving) scale the built-in 5 and 12 proportionally through `ThresholdMapping.cellular` (`CellularMonitor.applyThresholds`): the slider defaults map onto 5 and 12, they are not the limits themselves.
+
 **Scoring:**
 - Exceeds threshold while stationary: +25 additional points
 
@@ -472,6 +476,8 @@ internal const val TRUSTED_CELL_LOCATION_RADIUS = 0.002 // ~200m
 // seenCount = 1   -> 10%
 // never seen      -> 0%
 ```
+
+The 5 visits are the default of the "Trusted Cell Threshold" slider (`CellularThresholds.trustedCellThreshold`), applied by `CellularMonitor.applyThresholds`. With another value, a cell below the chosen number of visits scores 30% (2 or more visits) or 10% and is not trusted; at or above it the 60 / 80 / 100% steps apply (`CellTrust.score` in `CellularMonitorRestore.kt`).
 
 ### 2.9 Privileged Sources (System / OEM Builds)
 
@@ -859,6 +865,8 @@ return when {
     else -> ThreatLevel.INFO                         // 0-29%
 }
 ```
+
+A suspicious network ID (section 2.2) is the exception to the score alone deciding: its score is raised to at least 90 before this mapping, so it is always CRITICAL.
 
 **Which anomalies are stored as detections.** `CellularDetectionHandler.evaluate()` stores HIGH and CRITICAL anomalies, and MEDIUM anomalies whose IMSI score is at least 30 (privileged-source MEDIUM anomalies are always stored). LOW and INFO anomalies stay in the cellular timeline and anomaly list but are not stored as detections. The anomaly's pattern must also be enabled in settings: `CELL_TOWER_CHANGE` and `STATIONARY_CELL_CHANGE` are controlled by the "Cell ID Change" pattern, which is off by default. All cellular detections use device type `STINGRAY_IMSI`.
 

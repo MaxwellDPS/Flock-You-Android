@@ -697,7 +697,9 @@ internal const val TRACKING_LIKELIHOOD_LOW = 40f     // LOW alert - possible, ne
 | 40-59% | **MEDIUM** | Possible tracking, continue monitoring |
 | < 40% | **INFO** | No anomaly record created |
 
-These are the levels stored with the detection (`UltrasonicDetectorScanProcessing.kt`). Each drops one step (CRITICAL to HIGH, HIGH to MEDIUM, MEDIUM to LOW) when the false-positive likelihood is above 40%. The in-app timeline entry for the same beacon uses HIGH / MEDIUM / LOW for the three bands. The stored threat score is the fixed base score of the anomaly type: Cross-Device Tracking 85, Tracking Beacon 80, Continuous Ultrasonic 75, Advertising Beacon 70, Retail Beacon 65, Unknown Ultrasonic 60.
+These are the levels stored with the detection (`UltrasonicDetectorScanProcessing.kt`). Each drops one step (CRITICAL to HIGH, HIGH to MEDIUM, MEDIUM to LOW) when the false-positive likelihood is above 40%. The in-app timeline entry for the same beacon shows the same level as the stored detection (`AnomalyConfidence.toThreatLevel()`). The stored threat score is the fixed base score of the anomaly type: Cross-Device Tracking 85, Tracking Beacon 80, Continuous Ultrasonic 75, Advertising Beacon 70, Retail Beacon 65, Unknown Ultrasonic 60.
+
+**Settings toggles (`UltrasonicPattern` in `data/DetectionSettings.kt`).** Ad Tracking Beacons (`AD_TRACKING`, which also controls TV attribution / smart-TV beacons such as Alphonso, Zapr, Samba TV and TVision, because they are reported as Advertising Beacon), Retail Analytics, Cross-Device Linking and Continuous Monitoring. The separate "TV Attribution" and "Location Verification" toggles were removed: no check read them. Tracking Beacon and Unknown Ultrasonic have no toggle and are reported whenever ultrasonic detection is on (`DetectionSettingsGate.ultrasonicAnomalyPattern`).
 
 ### Environmental Context Multipliers
 

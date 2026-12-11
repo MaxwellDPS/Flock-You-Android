@@ -66,7 +66,7 @@ class SettingsViewModel @Inject constructor(
     private val broadcastSettingsRepository: BroadcastSettingsRepository,
     private val privacySettingsRepository: PrivacySettingsRepository,
     private val orbotHelper: OrbotHelper,
-    private val torAwareHttpClient: TorAwareHttpClient,
+    val torAwareHttpClient: TorAwareHttpClient,
     private val workManager: WorkManager,
     private val serviceConnection: ScanningServiceConnection,
     private val repository: DetectionRepository,

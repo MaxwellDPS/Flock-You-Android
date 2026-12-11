@@ -185,10 +185,6 @@ android {
         // Network Check URLs
         buildConfigField("String", "URL_TOR_CHECK",
             "\"${project.findProperty("URL_TOR_CHECK") ?: "https://check.torproject.org/api/ip"}\"")
-        // The default is plain http, which TorAwareHttpClient.getIpCountry() refuses, so the
-        // exit-country lookup only runs when a build overrides this with an https URL.
-        buildConfigField("String", "URL_IP_LOOKUP",
-            "\"${project.findProperty("URL_IP_LOOKUP") ?: "http://ip-api.com/json"}\"")
 
         // Data Source URLs
         buildConfigField("String", "URL_OUI_DATABASE",

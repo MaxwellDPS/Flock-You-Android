@@ -38,13 +38,15 @@ The project uses GitHub Actions for continuous integration and deployment.
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| `android-ci.yml` | Push, PR, Manual | Build and unit tests for each flavor (oem, sideload, system), lint, and optionally a release with all three APKs |
+| `android-ci.yml` | Push, PR, Manual | Build and unit tests for each flavor (oem, sideload, system), lint, a build of the Flipper app through Gradle (`bundle-fap`), and optionally a release with all three APKs |
 | `release-on-tag.yml` | Tag push (`v*.*.*`) | Automatic release of the sideload APK when a version tag is pushed |
 | `design-tokens.yml` | Push, PR (design-system and theme files) | `python3 scripts/design_tokens.py --check`: generated token files match `design-system/tokens/tokens.json` |
 | `esp32-sniffer-tests.yml` | Push, PR (`esp32_sniffer/**`) | Host tests of the ESP32 sniffer firmware's protocol code (`make -C esp32_sniffer/test test`) |
 | `flipper-fap-ci.yml` | Push, PR (`flipper_app/**`), Manual | Builds the Flipper Zero FAP |
 
 On push and pull request, `android-ci.yml` runs only when files under `app/`, the Gradle files or the workflow itself change.
+
+The release build steps of both workflows install `ufbt`, build the Flipper app from `flipper_app/flock_bridge/` and fail unless the APK contains that build (`scripts/ci-check-bundled-fap.sh`). No built `.fap` is committed: a local build on a machine without `ufbt` produces an APK without the Flipper app.
 
 ### Manual Release
 

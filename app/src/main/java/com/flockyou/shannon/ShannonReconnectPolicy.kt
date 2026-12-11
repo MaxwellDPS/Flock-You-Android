@@ -6,8 +6,9 @@ package com.flockyou.shannon
  *
  * Background: the modem streams nothing until a client writes the SDM start commands, so
  * the node has to be opened read-write. Where the image only grants read access (node mode
- * or group, or SELinux), the read-only open succeeds and the first read returns end of
- * stream at once. That is a stable state of the device, not a transient fault: it is
+ * or group, or SELinux), a read-only open can succeed but the session
+ * stays silent (a read on an empty queue returns 0 after at most 100 ms; it is not an end of
+ * stream). That is a stable state of the device, not a transient fault: it is
  * reported once, re-checked rarely, and never counted towards a failure budget. Real faults
  * (the node disappears while the modem restarts, a read error) back off exponentially up to
  * a ceiling and are retried for as long as the monitor runs.

@@ -6,6 +6,7 @@ import com.flockyou.locate.LocateTarget
 import com.flockyou.locate.TrackerLocate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,12 +32,19 @@ class RouteTest {
     )
 
     /** Routes in scripts/capture_screenshots.sh (SCREENS map), kept in sync below. */
+    // The plain routes in scripts/capture_screenshots.sh; "detection_detail?id=TOP" is a
+    // parameterised route and is checked separately below.
     private val screenshotRoutes = listOf(
-        "main", "map", "settings", "all_detections", "nearby", "detection_settings",
-        "rf_detection", "ultrasonic_detection", "satellite_detection", "wifi_security",
-        "service_health", "ai_settings", "security", "privacy", "nuke_settings",
-        "flipper_settings", "notifications", "test_mode", "detections"
+        "home", "detections", "nearby", "map", "cellular", "bluetooth", "wifi_security", "gnss",
+        "satellite_detection", "rf_detection", "ultrasonic_detection", "flipper", "settings",
+        "protection", "service_health", "ai_settings", "security", "privacy", "nuke_settings",
+        "test_mode"
     )
+
+    @Test
+    fun `screenshot detail route with TOP id resolves to the detection detail`() {
+        assertNotNull(Route.fromLegacyName("detection_detail?id=TOP"))
+    }
 
     @Test
     fun `fromLegacyName round-trips every legacy route`() {

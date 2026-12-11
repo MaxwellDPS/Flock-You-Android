@@ -98,17 +98,6 @@ object NetworkConfig {
     val TOR_CHECK_URL: String
         get() = BuildConfig.URL_TOR_CHECK
 
-    /**
-     * IP geolocation API for looking up the country of the Tor exit node, used only by the
-     * user-started Tor connection test ([com.flockyou.network.TorAwareHttpClient.testTorConnection]).
-     * The default value is a plain-http URL and the client refuses anything that is not https
-     * (cleartext is also blocked by network_security_config.xml), so with the default no lookup
-     * is made and the test shows the exit IP without a country. It runs only in a build that
-     * overrides URL_IP_LOOKUP with an https URL.
-     */
-    val IP_LOOKUP_URL: String
-        get() = BuildConfig.URL_IP_LOOKUP
-
     // ================================================================
     // Data Source URLs
     // ================================================================

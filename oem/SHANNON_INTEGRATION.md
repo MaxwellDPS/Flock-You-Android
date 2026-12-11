@@ -9,7 +9,8 @@ itself, so findings come from the signalling exchange rather than from heuristic
 inference. RRC is not requested and not decoded.
 
 Code: `app/src/main/java/com/flockyou/shannon/` (`ShannonDiagMonitor.kt`,
-`ShannonCapabilityDetector.kt`, `ShannonReconnectPolicy.kt`, `sdm/`).
+`ShannonCapabilityDetector.kt`, `ShannonModemIdentity.kt`, `ShannonReconnectPolicy.kt`,
+`ShannonStatusReport.kt`, `sdm/`).
 
 **Status: experimental.** The wire format follows SCAT and the parsers are unit
 tested, but on the device tested so far (Pixel 9 Pro XL) the app has received zero
@@ -140,8 +141,9 @@ started: a node that is readable but not writable is reported as "Access denied"
 not opened. (Its check is an `access(2)` call, which is a hint, not proof.) If that check
 passes and the read-write open is refused all the same, the monitor opens the node
 read-only, cannot start a session, and reports "Diagnostic session cannot be started: no
-write access to /dev/umts_dm0" (status `NO_WRITE_ACCESS`). It keeps the node open, uses
-any data another client's session delivers, and re-checks every 30 minutes.
+write access to /dev/umts_dm0" (status `NO_WRITE_ACCESS`). It uses any data another
+client's session delivers; when nothing has arrived after 10 minutes it closes the node and
+tries again 30 minutes later.
 
 ## Build Configuration
 
@@ -209,7 +211,9 @@ SDM session ended: <cause> (access=..., sessionStarted=..., bytes=...)
 
 States, as shown in the Service Health row. The reason for a non-capturing state is also
 logged once under the same tag and reported once as an error of the detector named
-"Shannon Diagnostics":
+"Shannon Diagnostics". The exception is a failed check in `ShannonCapabilityDetector`: the
+monitor is then not started, and the only warning-level line is the detector's, under the
+tag `ShannonCapability`: `No read+write access to /dev/umts_dm0 (read=... write=...)`.
 
 | Row text | Meaning |
 |----------|---------|
@@ -217,7 +221,7 @@ logged once under the same tag and reported once as an error of the detector nam
 | Starting | Opening the node |
 | No data from modem | Session requested, nothing received for 30 s: "Diagnostic session started but the modem sent no data on /dev/umts_dm0. Another client of the node (for example the vendor DM daemon) may be consuming the stream." |
 | Access denied | No read and write access to the node: the detector's check failed, or the monitor's own open was refused ("No access to /dev/umts_dm0 (permission denied)"; re-checked every 30 minutes) |
-| No write access / Listening read-only | Node open read-only; see "Read-only access" |
+| No write access / Listening read-only | Node open read-only; see "Read-only access". Also shown when the node opened read-write but the start commands could not be written (detail: "The SDM start commands could not be written; listening only.") |
 | Reconnecting | The node failed or disappeared; retrying with backoff |
 | Modem diagnostic node missing | `/dev/umts_dm0` does not exist |
 | No Shannon modem | Not a Shannon/Exynos modem device |

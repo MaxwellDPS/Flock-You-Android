@@ -583,9 +583,9 @@ RF spectrum detection remains the weakest link even with a custom OS, because th
 
 - `TelephonyCallback.DisplayInfoListener` (API 31+): Detects NTN overlay type changes
 - `ServiceState.getNetworkRegistrationInfoList()` (API 31+): NTN registration keywords
-- `CellIdentityNr.getNrarfcn()`: NTN band identification (L-Band: 422,000-434,000; S-Band: 434,001-440,000)
+- `CellIdentityNr.getNrarfcn()`: NTN band check. The app's NTN downlink ranges are 303,600-311,800 (n253/n255), 434,000-440,000 (n256) and 496,700-500,000 (n254); 422,000-434,000 is not an NTN range (it is the terrestrial n1/n66 downlink). The ranges overlap terrestrial bands, so the app only reports an ARFCN outside them on a link already classified as satellite
 - `SatelliteManager` (API 34+, via reflection): `requestIsEnabled()`, `requestIsSupported()`, `requestIsProvisioned()`
-- Application-layer RTT: HTTP HEAD to DNS endpoints for timing analysis (LEO 20-80ms, MEO 100-250ms, GEO >250ms, ground-based spoofing <15ms)
+- Application-layer RTT: HTTP HEAD to DNS endpoints for timing analysis (LEO 20-80ms, MEO 100-250ms, GEO >250ms, ground-based spoofing <15ms). **Not in the app:** the RTT probe and its DNS check URLs were removed (it sent traffic off-device and did not measure the radio link), so no timing check runs
 
 #### Detection Methods
 
@@ -687,13 +687,15 @@ Example: Cellular encryption downgrade + signal spike + unknown tower, while sta
   threat_score = 90 x 2.0 x 1.0 = 100 (CRITICAL)
 ```
 
+> **Status:** this formula is the design of `ThreatScoring.calculateThreat`, which has no production caller. In the app as shipped, no stored score is computed this way: each detector sets its own score and level (for example a per-pattern score for a name match, the IMSI-catcher score for cellular, and a test network ID such as 001-01 is always CRITICAL), and the score is then kept inside the band of its level. The examples show the intended calibration, not live arithmetic.
+
 This means:
 - A single weak signal matching one pattern = INFO (logged, not alerted)
 - Multiple strong corroborating indicators = CRITICAL (immediate alert)
 - The minimum confidence clamp (0.1) ensures nothing is completely invisible, but single-indicator detections stay at low severity
 
 The four protection presets formalize this:
-- **ESSENTIAL** (1.5x threshold): Only IMSI catchers, body cameras, Flock Safety. Minimal false positives.
+- **ESSENTIAL** (1.5x threshold): Only IMSI catchers, body cameras, Flock Safety, plus the satellite anomalies the monitor can raise (unexpected satellite connection, unknown satellite network, NTN band mismatch). Minimal false positives.
 - **BALANCED** (1.0x default): All default patterns. Moderate false positive rate.
 - **PARANOID** (0.7x sensitive): All patterns including GNSS and RF. Higher false positive rate accepted.
 - **CUSTOM**: User-defined balance.
