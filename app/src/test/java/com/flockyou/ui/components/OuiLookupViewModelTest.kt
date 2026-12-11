@@ -46,4 +46,18 @@ class OuiLookupViewModelTest {
         vm.lookupManufacturer("00:11:22:33:44:55")
         assertEquals("Acme", vm.lookupManufacturer("00:11:22:33:44:55"))
     }
+
+    @Test
+    fun `failing lookup does not crash and is retried`() {
+        val service = mockk<OuiLookupService>()
+        var calls = 0
+        coEvery { service.getManufacturer(any()) } answers {
+            if (calls++ == 0) throw IllegalStateException("db closed") else "Acme"
+        }
+        val vm = OuiLookupViewModel(service)
+
+        assertNull(vm.lookupManufacturer("00:11:22:33:44:55"))
+        vm.lookupManufacturer("00:11:22:33:44:55")
+        assertEquals("Acme", vm.lookupManufacturer("00:11:22:33:44:55"))
+    }
 }

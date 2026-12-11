@@ -1,5 +1,6 @@
 package com.flockyou.ui.components
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flockyou.data.oui.OuiLookupService
@@ -7,6 +8,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -50,10 +52,18 @@ class OuiLookupViewModel @Inject constructor(
         // Start async lookup
         loading.add(normalized)
         viewModelScope.launch {
-            val result = ouiLookupService.getManufacturer(macOrOui)
-            if (result != null) cache[normalized] = result else misses.add(normalized)
-            loading.remove(normalized)
-            _lookupResults.value = misses.associateWith { null as String? } + cache
+            try {
+                val result = ouiLookupService.getManufacturer(macOrOui)
+                if (result != null) cache[normalized] = result else misses.add(normalized)
+                _lookupResults.value = misses.associateWith { null as String? } + cache
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A failing lookup must not crash the screen; the prefix is retried next time.
+                Log.w(TAG, "OUI lookup failed: ${e.javaClass.simpleName}")
+            } finally {
+                loading.remove(normalized)
+            }
         }
 
         return null
@@ -76,5 +86,9 @@ class OuiLookupViewModel @Inject constructor(
             .replace(":", "")
             .replace(".", "")
             .take(6)
+    }
+
+    private companion object {
+        const val TAG = "OuiLookupViewModel"
     }
 }
