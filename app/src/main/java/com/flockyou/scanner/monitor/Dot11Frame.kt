@@ -29,7 +29,21 @@ data class Dot11Frame(
     /** Data frames: the frame came down from the access point. */
     val fromAp: Boolean = false,
     /** Retry bit: a retransmission of a frame that was not acknowledged. */
-    val retry: Boolean = false
+    val retry: Boolean = false,
+    /**
+     * RTS / CTS: the Duration field in microseconds, the time the frame asks every other
+     * station to stay silent (802.11-2020 9.2.4.2: a duration when bit 15 is 0, at most 32767).
+     */
+    val durationMicros: Int? = null,
+    /** Management frames: the subtype number (802.11-2020 Table 9-1). */
+    val managementSubtype: Int? = null,
+    /**
+     * Management frames: a read-only view of the frame body, for the detectors that need an
+     * information element or an action frame payload the fields above do not carry. Never
+     * set for data frames. Not part of what makes two frames equal in a useful sense: it
+     * compares by identity.
+     */
+    val body: Dot11Body? = null
 ) {
     enum class Kind {
         BEACON, PROBE_RESPONSE, PROBE_REQUEST, DEAUTH, DISASSOC,
@@ -43,6 +57,10 @@ data class Dot11Frame(
         private const val TYPE_CONTROL = 1
         private const val TYPE_DATA = 2
 
+        // Management subtypes, 802.11-2020 Table 9-1
+        const val SUBTYPE_ASSOCIATION_REQUEST = 0
+        const val SUBTYPE_REASSOCIATION_REQUEST = 2
+        const val SUBTYPE_ACTION = 13
         private const val SUBTYPE_PROBE_REQUEST = 4
         private const val SUBTYPE_PROBE_RESPONSE = 5
         private const val SUBTYPE_BEACON = 8
@@ -63,6 +81,10 @@ data class Dot11Frame(
         /** Timestamp (8), beacon interval (2), capability information (2). */
         private const val BEACON_FIXED_BYTES = 12
         private const val MGMT_HEADER_BYTES = 24
+        /** Association request: capability (2), listen interval (2) (802.11-2020 9.3.3.5). */
+        private const val ASSOC_REQUEST_FIXED_BYTES = 4
+        /** Reassociation request: the same plus the current AP address (6) (9.3.3.7). */
+        private const val REASSOC_REQUEST_FIXED_BYTES = 10
         private const val MAX_SSID_BYTES = 32
 
         /**
@@ -99,7 +121,11 @@ data class Dot11Frame(
                         SUBTYPE_CTS -> Kind.CTS
                         else -> Kind.OTHER_CONTROL
                     }
-                    Dot11Frame(kind, addr1, addr2, bssid = null)
+                    // Bit 15 set means the field is not a duration (PS-Poll carries an AID there)
+                    val duration = u16(data, offset + 2).takeIf {
+                        (kind == Kind.RTS || kind == Kind.CTS) && it and 0x8000 == 0
+                    }
+                    Dot11Frame(kind, addr1, addr2, bssid = null, durationMicros = duration)
                 }
                 TYPE_DATA -> {
                     if (end - offset < MGMT_HEADER_BYTES) return null
@@ -132,22 +158,43 @@ data class Dot11Frame(
                                 receiver = addr1, transmitter = addr2, bssid = addr3,
                                 ssid = elements.ssid ?: "",
                                 dsChannel = elements.dsChannel,
-                                capabilities = capabilityString(capability, elements)
+                                capabilities = capabilityString(capability, elements),
+                                managementSubtype = subtype,
+                                body = Dot11Body(data, body, end, BEACON_FIXED_BYTES)
                             )
                         }
                         SUBTYPE_PROBE_REQUEST -> {
                             val elements = parseElements(data, body, end)
                             Dot11Frame(
                                 Kind.PROBE_REQUEST, addr1, addr2, bssid = addr3.takeIf { it != BROADCAST },
-                                ssid = elements.ssid ?: ""
+                                ssid = elements.ssid ?: "",
+                                managementSubtype = subtype,
+                                body = Dot11Body(data, body, end, 0)
+                            )
+                        }
+                        // The station names the network it is joining: this is how the name of
+                        // a hidden network is learned without a probe response
+                        SUBTYPE_ASSOCIATION_REQUEST, SUBTYPE_REASSOCIATION_REQUEST -> {
+                            val fixed = if (subtype == SUBTYPE_ASSOCIATION_REQUEST) {
+                                ASSOC_REQUEST_FIXED_BYTES
+                            } else REASSOC_REQUEST_FIXED_BYTES
+                            val ssid = if (end - body >= fixed) parseElements(data, body + fixed, end).ssid else null
+                            Dot11Frame(
+                                Kind.OTHER_MANAGEMENT, addr1, addr2, addr3, ssid = ssid,
+                                managementSubtype = subtype,
+                                body = if (end - body >= fixed) Dot11Body(data, body, end, fixed) else null
                             )
                         }
                         SUBTYPE_DEAUTH, SUBTYPE_DISASSOC -> Dot11Frame(
                             kind = if (subtype == SUBTYPE_DEAUTH) Kind.DEAUTH else Kind.DISASSOC,
                             receiver = addr1, transmitter = addr2, bssid = addr3,
-                            reasonCode = if (end - body >= 2) u16(data, body) else null
+                            reasonCode = if (end - body >= 2) u16(data, body) else null,
+                            managementSubtype = subtype
                         )
-                        else -> Dot11Frame(Kind.OTHER_MANAGEMENT, addr1, addr2, addr3)
+                        else -> Dot11Frame(
+                            Kind.OTHER_MANAGEMENT, addr1, addr2, addr3,
+                            managementSubtype = subtype, body = Dot11Body(data, body, end, Dot11Body.NO_ELEMENTS)
+                        )
                     }
                 }
                 else -> null

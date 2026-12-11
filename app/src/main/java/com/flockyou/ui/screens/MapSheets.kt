@@ -306,7 +306,11 @@ private fun MapDetectionSheetContent(
         Spacer(modifier = Modifier.height(FlockTheme.spacing.md))
 
         // Identifiers and signal
-        detection.macAddress?.let { SheetIconLine(Icons.Default.Bluetooth, "MAC: $it", mono = true) }
+        detection.macAddress?.let {
+            // A row key of another kind (raw-frame / sniffer findings) is not a device address
+            val label = if (com.flockyou.data.model.DetectionAddress.isDeviceAddress(it)) "MAC" else "ID"
+            SheetIconLine(Icons.Default.Bluetooth, "$label: $it", mono = true)
+        }
         detection.ssid?.let { SheetIconLine(Icons.Default.Wifi, "SSID: $it") }
         SheetIconLine(Icons.Default.SignalCellularAlt, "Signal: ${detection.signalReading().label}")
 

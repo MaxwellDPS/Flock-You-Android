@@ -228,10 +228,13 @@ internal class MainFeatureFlows(
                 rows = rows.map { rowOf(it) }
             )
         }
-        val visibleCorrelations = inputs.correlatedThreats
-            .filter { it.id !in inputs.dismissedCorrelationIds }
-            // ids key LazyColumn items and must be unique
-            .distinctBy { it.id }
+        // Cards made only of quieted trackers are hidden while the "Show" row is on screen
+        val visibleCorrelations = effective.correlationsWithoutQuietedCards(
+            inputs.correlatedThreats
+                .filter { it.id !in inputs.dismissedCorrelationIds }
+                // ids key LazyColumn items and must be unique
+                .distinctBy { it.id }
+        )
         val correlatedIds = visibleCorrelations.flatMapTo(HashSet()) { threat -> threat.detections.map { it.id } }
         val uncorrelated = items.filter { it.id !in correlatedIds }
         return DetectionListUiState(

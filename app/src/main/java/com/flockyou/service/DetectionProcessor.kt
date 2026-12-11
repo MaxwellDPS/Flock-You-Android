@@ -394,6 +394,9 @@ internal fun ScanningService.alertUser(
     // Never a following / behavioural, HIGH+, correlated or user-confirmed one.
     val quietedTracker = isQuietedTrackerNow(detection)
     if (quietedTracker) {
+        // Warning level (release builds strip lower ones): the only way to see on a device
+        // that the setting reached this process and held an alert back. Type only, no address.
+        Log.w("ScanningService", "Alert held back: quiet tracker ${detection.deviceType.name} (${detection.threatLevel.name})")
         QuietedTrackerLedger.markQuieted(detection.id)
     } else {
         QuietedTrackerLedger.takeIfQuieted(detection.id)
@@ -614,7 +617,8 @@ internal fun ScanningService.sendDetectionBroadcast(detection: Detection) {
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_DETECTION_ID, detection.id)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_DEVICE_TYPE, detection.deviceType.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_DEVICE_NAME, detection.deviceName)
-        putExtra(com.flockyou.data.BroadcastSettings.EXTRA_MAC_ADDRESS, detection.macAddress)
+        // A row key that is not a hardware address is not handed out as one
+        putExtra(com.flockyou.data.BroadcastSettings.EXTRA_MAC_ADDRESS, com.flockyou.data.model.DetectionAddress.deviceAddressOrNull(detection.macAddress))
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_SSID, detection.ssid)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, detection.threatLevel.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_SCORE, detection.threatScore)

@@ -92,6 +92,9 @@ object DetectionSettingsGate {
         if (com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(d.detectionMethod)) return null
         if (d.detectionMethod == DetectionMethod.WIFI_SURVEILLANCE_VAN) return WifiPattern.SURVEILLANCE_VAN
         if (d.detectionMethod in JOINED_NETWORK_METHODS) return WifiPattern.JOINED_NETWORK_MITM
+        // Raw-frame findings (service/WifiRawFrameDetections.kt)
+        if (d.detectionMethod == DetectionMethod.WIFI_CHANNEL_RESERVATION_FLOOD) return WifiPattern.CHANNEL_RESERVATION_FLOOD
+        if (d.detectionMethod == DetectionMethod.WIFI_PROBE_REQUEST_MATCH) return WifiPattern.PROBE_REQUEST_MATCH
         return when (d.deviceType) {
             DeviceType.POLICE_RADIO, DeviceType.POLICE_VEHICLE, DeviceType.MOTOROLA_POLICE_TECH -> WifiPattern.POLICE_HOTSPOT
             DeviceType.SURVEILLANCE_VAN -> WifiPattern.SURVEILLANCE_VAN

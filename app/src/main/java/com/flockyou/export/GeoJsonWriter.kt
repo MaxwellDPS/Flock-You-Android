@@ -27,7 +27,8 @@ object GeoJsonWriter {
                 "threatLevel" to json(d.threatLevel.name),
                 "threatScore" to d.threatScore.toString(),
                 "rssi" to d.rssi.toString(),
-                "macAddress" to (d.macAddress?.let(::json) ?: "null"),
+                // Null for a row key that is not a hardware address
+                "macAddress" to (com.flockyou.data.model.DetectionAddress.deviceAddressOrNull(d.macAddress)?.let(::json) ?: "null"),
                 "ssid" to (d.ssid?.let(::json) ?: "null"),
                 "manufacturer" to (d.manufacturer?.let(::json) ?: "null"),
                 "firstSeen" to json(ExportEscaping.isoUtc(d.timestamp)),

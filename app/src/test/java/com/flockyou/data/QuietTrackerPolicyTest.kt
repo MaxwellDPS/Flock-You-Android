@@ -315,4 +315,70 @@ class QuietTrackerPolicyTest {
             assertEquals(list.size, visible.size + QuietTrackerPolicy.hiddenCount(list, types, correlated))
         }
     }
+
+    // ---- Pattern cards ----
+
+    @Test
+    fun `a tracker network or cluster made only of quieted ordinary trackers is hidden`() {
+        val a = ble("a"); val b = ble("b")
+        for (type in listOf(CorrelationType.TRACKER_NETWORK, CorrelationType.SPATIAL_CLUSTERING)) {
+            assertTrue(QuietTrackerPolicy.isQuietedCard(correlation(type, a, b), setOf(air)))
+        }
+    }
+
+    @Test
+    fun `no switch on hides no card`() {
+        val card = correlation(CorrelationType.TRACKER_NETWORK, ble("a"), ble("b"))
+        assertFalse(QuietTrackerPolicy.isQuietedCard(card, emptySet()))
+        assertEquals(listOf(card), QuietTrackerPolicy.visibleCards(listOf(card), emptySet(), showHidden = false))
+    }
+
+    @Test
+    fun `a member of a brand that is not quieted keeps the card`() {
+        val card = correlation(CorrelationType.TRACKER_NETWORK, ble("a"), ble("t", type = tile))
+        assertFalse(QuietTrackerPolicy.isQuietedCard(card, setOf(air)))
+        assertTrue(QuietTrackerPolicy.isQuietedCard(card, setOf(air, tile)))
+    }
+
+    @Test
+    fun `any exempt or other member keeps the card at every switch setting`() {
+        val keepers = listOf(
+            ble("f", method = DetectionMethod.TRACKER_FOLLOWING),
+            ble("h", level = ThreatLevel.HIGH),
+            ble("c", confirmed = true),
+            ble("g", type = DeviceType.GENERIC_BLE_TRACKER),
+            ble("x", type = DeviceType.FLOCK_SAFETY_CAMERA)
+        )
+        for (keeper in keepers) {
+            val card = correlation(CorrelationType.SPATIAL_CLUSTERING, ble("a"), keeper)
+            assertFalse(keeper.id, QuietTrackerPolicy.isQuietedCard(card, allThree))
+        }
+    }
+
+    @Test
+    fun `other kinds of correlation and cards without members are never hidden`() {
+        val a = ble("a"); val b = ble("b")
+        for (type in CorrelationType.values()) {
+            if (type == CorrelationType.TRACKER_NETWORK || type == CorrelationType.SPATIAL_CLUSTERING) continue
+            assertFalse(type.name, QuietTrackerPolicy.isQuietedCard(correlation(type, a, b), allThree))
+        }
+        assertFalse(QuietTrackerPolicy.isQuietedCard(correlation(CorrelationType.TRACKER_NETWORK), allThree))
+    }
+
+    @Test
+    fun `a member that has escalated in the store since the card was built keeps the card`() {
+        val a = ble("a"); val b = ble("b")
+        val card = correlation(CorrelationType.TRACKER_NETWORK, a, b)
+        val now = mapOf("a" to a, "b" to b.copy(detectionMethod = DetectionMethod.TRACKER_FOLLOWING))
+        assertFalse(QuietTrackerPolicy.isQuietedCard(card, allThree) { now[it] })
+        assertTrue(QuietTrackerPolicy.isQuietedCard(card, allThree) { mapOf("a" to a, "b" to b)[it] })
+    }
+
+    @Test
+    fun `show returns every card and order is kept`() {
+        val hidden = correlation(CorrelationType.TRACKER_NETWORK, ble("a"), ble("b"))
+        val kept = correlation(CorrelationType.FOLLOWING_PATTERN, ble("a"), ble("b"))
+        assertEquals(listOf(kept), QuietTrackerPolicy.visibleCards(listOf(hidden, kept), allThree, showHidden = false))
+        assertEquals(listOf(hidden, kept), QuietTrackerPolicy.visibleCards(listOf(hidden, kept), allThree, showHidden = true))
+    }
 }

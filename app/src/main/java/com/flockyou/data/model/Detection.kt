@@ -126,6 +126,9 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     WIFI_FOLLOWING("Following Network", "Network appearing at multiple locations you visit"),
     WIFI_SURVEILLANCE_VAN("Surveillance Van", "Mobile hotspot matching surveillance patterns"),
     WIFI_KARMA_ATTACK("Karma Attack", "AP responding to all probe requests"),
+    // Raw-frame findings (monitor-mode capture, scanner/monitor/)
+    WIFI_CHANNEL_RESERVATION_FLOOD("Long Channel Reservations", "Many RTS/CTS frames each reserving a WiFi channel for close to the maximum time (at flood rate this jams the channel)"),
+    WIFI_PROBE_REQUEST_MATCH("Device Looking for Surveillance Network", "A nearby client device asked by name for a network that matches a surveillance signature"),
     // Joined-network (network-layer) methods, see service/JoinedNetworkMonitor.kt
     WIFI_NETWORK_MITM("Network Interception", "Several independent changes on the joined network that match traffic interception"),
     WIFI_GATEWAY_CHANGE("Gateway Change", "Default gateway address or hardware address changed on the joined network"),

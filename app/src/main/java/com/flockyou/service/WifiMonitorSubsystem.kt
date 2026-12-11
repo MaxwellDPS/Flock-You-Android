@@ -27,6 +27,8 @@ import kotlinx.coroutines.launch
  *   every WiFi rule, the rogue-AP monitor, user rules and the capture recorder see them;
  * - deauthentication floods are reported through `RogueWifiMonitor.reportAnomaly`, which
  *   until now could only infer them from the phone's own disconnects;
+ * - the raw-frame detectors (karma responder, beacon inconsistency, RTS/CTS flood, probe
+ *   requests for surveillance networks, drone Remote ID) run in [processRawFrameFindings];
  * - stations (devices that are not access points) with a vendor address are checked against
  *   the WiFi OUI signatures. Stations with a private (rotating) address are counted and
  *   otherwise ignored: nothing is stored about them.
@@ -224,6 +226,8 @@ internal suspend fun ScanningService.processWifiMonitorBatch(
     for (flood in deauthDetector.onBursts(batch.deauthBursts, now)) {
         reportDeauthFlood(flood, ssidByBssid[flood.bssid]?.takeIf { it.isNotEmpty() }, source)
     }
+    // Karma, beacon inconsistency, RTS/CTS flood, probe matches, Remote ID (WifiRawFrameDetections.kt)
+    processRawFrameFindings(batch, source.label)
 
     if (com.flockyou.capture.CaptureTaps.replayActive) return
     processMonitorStations(batch.stations, batch.accessPoints.size, source)

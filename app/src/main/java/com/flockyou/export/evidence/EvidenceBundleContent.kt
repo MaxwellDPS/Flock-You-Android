@@ -71,7 +71,8 @@ object EvidenceBundleContent {
                 addProperty("deviceType", d.deviceType.name)
                 addProperty("deviceTypeName", d.deviceType.displayName)
                 addProperty("deviceName", d.deviceName)
-                addProperty("macAddress", d.macAddress)
+                // Only a hardware address; a row key of another kind (DetectionAddress) is left out
+                addProperty("macAddress", com.flockyou.data.model.DetectionAddress.deviceAddressOrNull(d.macAddress))
                 addProperty("ssid", d.ssid)
                 addProperty("manufacturer", d.manufacturer)
                 addProperty("firmwareVersion", d.firmwareVersion)
@@ -130,7 +131,7 @@ object EvidenceBundleContent {
                         if (atLast) d.rssi.toString() else "",
                         if (atLast) d.latitude?.let(ExportEscaping::coordinate).orEmpty() else "",
                         if (atLast) d.longitude?.let(ExportEscaping::coordinate).orEmpty() else "",
-                        csvQuoted(d.macAddress.orEmpty()),
+                        csvQuoted(com.flockyou.data.model.DetectionAddress.deviceAddressOrNull(d.macAddress).orEmpty()),
                         csvQuoted(d.ssid.orEmpty()),
                         d.seenCount.toString()
                     ).joinToString(",")
