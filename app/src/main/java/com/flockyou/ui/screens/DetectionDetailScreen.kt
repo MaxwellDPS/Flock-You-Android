@@ -381,7 +381,8 @@ private fun DetectionDetailBody(
         detailItem("technical") {
             TechnicalDetailsSection(
                 title = "Technical details",
-                subtitle = "Raw data, scoring and enriched analysis"
+                subtitle = "Raw data, scoring and enriched analysis",
+                initiallyExpanded = false
             ) {
                 // Own-device state (the list row's "Yours" marker); otherwise only implied by the menu label
                 KeyValueRow(label = "Own device", value = ownDeviceLabel(state), copyable = false)
