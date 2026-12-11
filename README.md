@@ -39,7 +39,7 @@ Flock-You is a privacy-first surveillance detection application that empowers in
 ### Privacy-First Design
 - **100% On-Device Processing**: No cloud, no telemetry, no analytics
 - **Encrypted Database**: SQLCipher (AES-256); the database key is wrapped by an AES-256-GCM key in the Android Keystore
-- **Ephemeral Mode**: Optional RAM-only storage that leaves no trace
+- **Ephemeral Mode**: Optional RAM-only operation: detections, drone flights, cell and network history, tyre sensor history and device integrity events stay in memory and are never written to storage (saved places stop learning, scan capture is unavailable)
 - **Configurable Retention**: Control how long detection history is kept
 
 ### Security Features

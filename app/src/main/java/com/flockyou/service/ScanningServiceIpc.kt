@@ -160,6 +160,10 @@ object ScanningServiceIpc {
     const val MSG_DELETE_EPHEMERAL_DETECTION = 19
     // Client -> service: learn the signature of a stored detection (KEY_DETECTION_ID)
     const val MSG_LEARN_DEVICE_SIGNATURE = 20
+    // Client -> service: add a detection made in the UI process (Flipper Zero, TPMS) to the
+    // service's in-memory list, the one the app shows in ephemeral mode (KEY_DETECTION_JSON).
+    // Ignored unless the service is storing in memory.
+    const val MSG_ADD_EPHEMERAL_DETECTION = 21
     // Client -> service: wipe the in-memory WiFi / RF anomaly and event lists (quick wipe)
     const val MSG_CLEAR_WIFI_RF_ANOMALIES = 40
     const val KEY_DETECTION_JSON = "detection_json"

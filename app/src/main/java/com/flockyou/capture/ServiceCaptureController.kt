@@ -56,6 +56,8 @@ internal class ServiceCaptureController(private val service: ScanningService) {
 
         /** Time for the cellular analysis and asynchronous anomaly collectors to drain. */
         private const val REPLAY_TAIL_MS = 1_500L
+
+        const val EPHEMERAL_REFUSAL = "Scan capture is not available in ephemeral mode: a capture is written to storage"
     }
 
     private val repository = CaptureControlRepository(service.applicationContext)
@@ -117,10 +119,21 @@ internal class ServiceCaptureController(private val service: ScanningService) {
         }
     }
 
+    /** Ephemeral mode was switched on: a running recording ends (what is on disk so far stays, it was the user's recording). */
+    fun onEphemeralModeEnabled() {
+        CaptureTaps.recorder?.stop(ScanCaptureRecorder.REASON_USER)
+    }
+
     // ==================== Recording ====================
 
     private suspend fun startRecording(request: CaptureRequest) {
         val now = System.currentTimeMillis()
+        if (service.currentPrivacySettings.ephemeralModeEnabled || service.storagePrivacyAssumed) {
+            // A capture is a file of everything scanned: not while nothing observed may be
+            // written to disk
+            repository.reportRecordingStopped(EPHEMERAL_REFUSAL)
+            return
+        }
         if (CaptureTaps.replayActive) {
             repository.reportRecordingStopped("Cannot record while a capture is being replayed")
             return

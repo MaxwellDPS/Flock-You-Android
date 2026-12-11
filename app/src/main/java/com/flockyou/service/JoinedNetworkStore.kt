@@ -15,7 +15,48 @@ import java.security.MessageDigest
  *
  * With [persist] false (ephemeral mode) nothing is read from or written to disk.
  */
-class JoinedNetworkStore(private val file: File?, @Volatile var persist: Boolean = true) {
+class JoinedNetworkStore(private val file: File?, persist: Boolean = true) {
+
+    @Volatile
+    var persist: Boolean = persist
+        private set
+
+    /**
+     * Nothing is written while set, and nothing is deleted: the stored privacy settings are
+     * not known yet. The first save after it is cleared writes everything.
+     */
+    @Volatile
+    var holdWrites: Boolean = false
+
+    /**
+     * Switch between disk and memory-only operation.
+     *
+     * To memory only (ephemeral mode on): the file is deleted, nothing stays on disk. Back to
+     * disk (ephemeral mode off): the networks remembered meanwhile are forgotten, so that what
+     * was observed in ephemeral mode is not written by the next save.
+     */
+    @Synchronized
+    fun setPersist(value: Boolean) {
+        if (value == persist) return
+        persist = value
+        if (value) {
+            entries.clear()
+            loaded = false
+        } else {
+            ensureLoadedFromMemory()
+            try {
+                file?.delete()
+                file?.let { File(it.parentFile, it.name + ".tmp").delete() }
+            } catch (e: Exception) {
+                // Nothing else to do
+            }
+        }
+    }
+
+    /** Nothing more is read from the file once it is being deleted. */
+    private fun ensureLoadedFromMemory() {
+        loaded = true
+    }
 
     private val gson = Gson()
     private val entries = LinkedHashMap<String, NetworkFingerprint>()
@@ -93,7 +134,7 @@ class JoinedNetworkStore(private val file: File?, @Volatile var persist: Boolean
     }
 
     private fun save() {
-        val f = file?.takeIf { persist } ?: return
+        val f = file?.takeIf { persist && !holdWrites } ?: return
         try {
             val tmp = File(f.parentFile, f.name + ".tmp")
             tmp.writeText(gson.toJson(entries.values.toList()))

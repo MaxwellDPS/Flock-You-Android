@@ -382,6 +382,12 @@ class SettingsViewModel @Inject constructor(
             if (enabled) {
                 // Clear persistent storage when enabling ephemeral mode
                 repository.deleteAllDetections()
+                // Device Integrity events (microphone / camera / USB) are history too
+                try {
+                    com.flockyou.integrity.IntegritySettingsRepository(application).clearEvents()
+                } catch (e: Exception) {
+                    android.util.Log.w("SettingsViewModel", "Could not clear integrity events: ${e.message}")
+                }
             } else {
                 // The detections live in the scanning service's process, so the clear has to go
                 // over IPC; the local call only covers this process's (normally empty) instance.

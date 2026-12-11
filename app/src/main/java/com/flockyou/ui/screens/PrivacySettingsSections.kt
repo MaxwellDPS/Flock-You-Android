@@ -133,7 +133,8 @@ internal fun EphemeralGroup(
         }
         if (settings.ephemeralModeEnabled) {
             SettingsInlineNote(
-                text = "No detection data is written to disk. All history is lost when the service restarts."
+                text = "Nothing that is detected or observed is written to disk. All history is lost when the " +
+                    "service restarts. Saved places learn nothing new; scan capture is not available."
             )
         }
     }

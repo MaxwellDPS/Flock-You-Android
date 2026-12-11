@@ -286,7 +286,7 @@ internal fun CellularMonitor.recordSightingIfDue(snapshot: CellSnapshot) {
 
     // Without a fix now, keep the last known position so the 200 m rule still has a reference
     lastSightings[cellId] = LastSighting(now, lat ?: last?.latitude, lon ?: last?.longitude)
-    if (ephemeralModeEnabled) return
+    if (!persistenceAllowed) return
 
     val radio = radioFor(snapshot)
     val generation = getNetworkGeneration(snapshot.networkType)
@@ -321,7 +321,7 @@ internal const val MAX_SIGHTINGS_PER_CELL = 500
  * mapping remains once the entity exists.
  */
 internal fun CellularMonitor.persistCellSighting(sighting: CellSighting) {
-    if (ephemeralModeEnabled) return
+    if (!persistenceAllowed) return
     Log.v(TAG, "Cell sighting ${sighting.cellId} (${sighting.networkGeneration}, ${sighting.dbm} dBm)")
 }
 

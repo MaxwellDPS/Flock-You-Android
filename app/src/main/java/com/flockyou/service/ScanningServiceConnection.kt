@@ -782,6 +782,18 @@ class ScanningServiceConnection(private val context: Context) {
         _rfEvents.update { emptyList() }
     }
 
+    /**
+     * Add a detection made in this process (Flipper Zero, TPMS) to the service-side in-memory
+     * list, which is the list shown in ephemeral mode. The service merges it with a row it
+     * already has for the same device and sends the list back.
+     *
+     * @return false when the service is not connected (nothing was sent)
+     */
+    fun addEphemeralDetection(detection: com.flockyou.data.model.Detection): Boolean =
+        sendDetectionCommand(ScanningServiceIpc.MSG_ADD_EPHEMERAL_DETECTION) {
+            putString(ScanningServiceIpc.KEY_DETECTION_JSON, ScanningServiceIpc.gson.toJson(detection))
+        }
+
     /** Replace one service-side in-memory detection (review / false-positive / note edits). */
     fun updateEphemeralDetection(detection: com.flockyou.data.model.Detection) {
         val sent = sendDetectionCommand(ScanningServiceIpc.MSG_UPDATE_EPHEMERAL_DETECTION) {

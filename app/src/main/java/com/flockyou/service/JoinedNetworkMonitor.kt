@@ -81,7 +81,12 @@ class JoinedNetworkMonitor(
 
     /** In ephemeral mode nothing about joined networks is written to disk. */
     fun setEphemeralMode(ephemeral: Boolean) {
-        store.persist = !ephemeral
+        store.setPersist(!ephemeral)
+    }
+
+    /** The stored privacy settings are not known yet: write nothing, delete nothing. */
+    fun setWritesHeld(held: Boolean) {
+        store.holdWrites = held
     }
 
     @Synchronized
