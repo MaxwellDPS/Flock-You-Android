@@ -79,6 +79,7 @@ Analyze each section systematically:
 | ENCRYPTION_DOWNGRADE | Rural areas with only 2G, some international roaming | Urban area with good coverage, sudden downgrade from 5G/4G |
 | SIGNAL_SPIKE | Moving closer to tower, exiting building | Stationary + sudden strong signal from unknown cell |
 | RAPID_CELL_SWITCHING | Driving, train travel | Stationary + rapid switching |
+| SUSPICIOUS_NETWORK | A lab or carrier test network in range (rare) | A test / reserved network ID (e.g. 001-01) on a phone in normal use. Always reported at CRITICAL (`suspiciousNetworkScore` in `service/CellularMonitorAnalysis.kt`); do not lower it |
 
 **DO NOT automatically reduce IMSI scores because:**
 - 10-20% IMSI likelihood is still worth monitoring
@@ -152,6 +153,13 @@ ELSE IF weak_variable_signal:
 ---
 
 ## Threshold Tuning Guidelines
+
+### Where the Thresholds Live (check before proposing a change)
+
+- **User sliders are applied to the detectors.** `ServiceSettingsCollectors.kt` calls `applyThresholds(...)` on `BleDetectionHandler`, `WifiDetectionHandler`, `RogueWifiMonitor`, `CellularMonitor`, `GnssSatelliteMonitor`, `RfSignalAnalyzer` and `UltrasonicDetector`; `detection/config/ThresholdMapping.kt` maps slider values onto the built-in constants. A slider default is not always the detector's limit: the cellular rapid-switch sliders default to 3 (stationary) and 8 (moving) and map onto the monitor's built-in 5 and 12 changes per minute; the RF jammer slider default 30 maps onto a 25 dB drop.
+- **GNSS, ultrasonic and RF detections come from the monitors** (`monitoring/GnssSatelliteMonitor.kt`, `service/UltrasonicDetector.kt`, `service/RfSignalAnalyzer.kt`). `GnssDetectionHandler`, `UltrasonicDetectionHandler` and `RfDetectionHandler` are not on the live path; tuning a constant there changes nothing.
+- **Stored scores do not use likelihood x impact x confidence.** `ThreatScoring.calculateThreat` has no production caller. Each detector sets its own score and level and `ThreatScoring.reconcile` keeps the score inside the band of the level; impact factors only steer loud or quiet alerts and the UI breakdown.
+- **A settings toggle exists only where a live check reads it** (`service/DetectionSettingsGate.kt`). An anomaly type with no toggle is reported whenever its protocol is on.
 
 ### When to INCREASE Sensitivity (Lower Thresholds)
 

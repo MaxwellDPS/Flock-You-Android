@@ -63,6 +63,16 @@ distributed under Google's terms. Anyone redistributing a build should check tho
 `-POEM_FEATURE_AI_ENABLED=false` switches the AI feature off in the OEM flavor only; the
 libraries stay declared as dependencies of every flavor in `app/build.gradle.kts`.
 
+## IP country database (not included)
+
+The Tor connection test can show the country of the exit address. It reads that from a
+database file the user imports; the app does not download or contain one. The file the feature
+is written for is IPinfo Lite (https://ipinfo.io/lite), which IPinfo publishes under the
+Creative Commons Attribution-ShareAlike 4.0 International license and which requires
+attribution to IPinfo. The app shows "IP address data powered by IPinfo" next to the import
+control when a database is installed. Anyone who distributes a build with such a file inside
+takes on those terms.
+
 ## Firmware built from this repository
 
 For the ESP32 boards the repository and its releases contain *sources* only
@@ -73,8 +83,11 @@ The Flipper Zero application is the exception. No built package is tracked in th
 but release APKs built by CI contain one, `assets/flipper/flock_bridge.fap`, for in-app
 installation: the release workflows build it with `ufbt` from `flipper_app/flock_bridge/` at
 the commit being released (Gradle task `bundleFlipperFap`) and fail if the APK does not
-contain that build. Debug APKs and local builds on a machine without `ufbt` contain no Flipper
-application. The two ESP32 sketches are packaged next to it as source
+contain that build. Only release variants run that task, and it is skipped when `ufbt` is not
+installed or `SKIP_FLIPPER_BUILD=true`: debug APKs built by CI and any APK built from a fresh
+checkout without `ufbt` contain no Flipper application. The task writes the package to
+`app/src/main/assets/flipper/` (ignored by git), so a later local build of any variant in that
+checkout packages the copy left there. The two ESP32 sketches are packaged next to it as source
 (`assets/flipper/esp32/*.ino`).
 
 A binary built from `esp32_sniffer/` links ESP-IDF and NimBLE (Apache License 2.0) and

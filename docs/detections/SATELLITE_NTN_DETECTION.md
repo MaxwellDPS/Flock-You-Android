@@ -2,7 +2,7 @@
 
 **Document Version:** 1.1
 **Last Updated:** January 2026
-**Implementation Reference:** `monitoring/SatelliteMonitor.kt` (+ `SatelliteMonitorConnection.kt`, `SatelliteMonitorAnomalyChecks.kt`, `SatelliteMonitorDetection.kt`, `SatelliteMonitorManager.kt`, `SatelliteMonitorConversion.kt`), `monitoring/SatelliteNameMatcher.kt`, `monitoring/SatelliteDetectionHeuristics.kt` (+ `...Rules.kt`, `...Environment.kt`, `...LlmText.kt`), `detection/handler/SatelliteDetectionHandler.kt`
+**Implementation Reference:** `monitoring/SatelliteMonitor.kt` (+ `SatelliteMonitorConnection.kt`, `SatelliteMonitorAnomalyChecks.kt`, `SatelliteMonitorManager.kt`, `SatelliteMonitorConversion.kt`), `monitoring/SatelliteNameMatcher.kt`, `monitoring/SatelliteDetectionHeuristics.kt` (+ `...Rules.kt`, `...Environment.kt`, `...LlmText.kt`), `detection/handler/SatelliteDetectionHandler.kt`
 
 ---
 
@@ -554,7 +554,9 @@ The anomalies that `SatelliteMonitor` actually raises are:
 
 How a satellite connection is recognised (`SatelliteMonitorConnection.kt`): known Starlink / Skylo names always count; generic tokens (`SAT`, `SATELLITE`, `NTN`, `D2D`) count unless the platform explicitly reports the registration as terrestrial; an explicit NTN registration counts even with an ordinary operator name; a modem-reported satellite link from `SatelliteManager` is treated as authoritative. Names are matched token by token (`SatelliteNameMatcher`), not by substring, so "INDOSAT" or "COMCAST" do not match `SAT` / `AST`. NR-ARFCN is never used to decide that a connection is satellite, because every NTN band overlaps a terrestrial band.
 
-`SatelliteDetectionHandler` stores HIGH and CRITICAL anomalies. MEDIUM anomalies are stored only if they pass the user thresholds (`SatelliteThresholds`: unexpected-satellite window 5,000 ms, minimum terrestrial signal -100 dBm, rapid-switching count 3, rapid-handoff window 2,000 ms; missing context never suppresses an anomaly). LOW and INFO are dropped. The other `SatelliteAnomalyType` values (timing, orbital, protocol, security, provider-specific and so on) exist in the enum and in `SatelliteMonitor.runComprehensiveDetection()`, but nothing calls that function, so they are not produced.
+`SatelliteDetectionHandler` stores HIGH and CRITICAL anomalies. MEDIUM anomalies are stored only if they pass the user thresholds (`SatelliteThresholds`: unexpected-satellite window 5,000 ms, minimum terrestrial signal -100 dBm, rapid-switching count 3, rapid-handoff window 2,000 ms; missing context never suppresses an anomaly). LOW and INFO are dropped. The other `SatelliteAnomalyType` values (timing, orbital, protocol, security, provider-specific and so on) exist only in the enum (the UI and the handler enumerate the type) and nothing produces them: the "comprehensive detection engine" that had checks for them (`SatelliteMonitorDetection.kt`, `runComprehensiveDetection()`) was never called and has been removed, because its inputs (Doppler, HARQ, timing advance, TLE, polarisation) are not available to an Android app.
+
+The ESSENTIAL protection preset enables the satellite patterns behind three of these checks (`UNEXPECTED_SATELLITE`, `UNKNOWN_SATELLITE_NETWORK`, `NTN_BAND_MISMATCH`) in addition to `FORCED_HANDOFF` and `DOWNGRADE_TO_SATELLITE`, which nothing raises today (`data/ProtectionPreset.kt`). A stored, unmodified ESSENTIAL selection from an older version is updated once (`migrateEssentialSatellitePatterns` in `data/DetectionSettings.kt`). Rapid switching is not part of ESSENTIAL.
 
 **There is no RTT measurement.** The earlier network RTT probe was removed (it sent traffic off-device and did not measure the radio link), and Android exposes no radio RTT for NTN links. `measuredRttMs` is always null, `estimatedOrbit` stays `UNKNOWN`, and `RTT_ORBIT_MISMATCH` is never raised. The RTT material below describes the reference tables only.
 

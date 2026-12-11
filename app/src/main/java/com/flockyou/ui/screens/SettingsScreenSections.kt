@@ -3,6 +3,8 @@ package com.flockyou.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +23,7 @@ import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.PrivacySettings
 import com.flockyou.network.OrbotHelper
 import com.flockyou.network.TorConnectionStatus
+import com.flockyou.network.geo.IpCountryDatabase
 import kotlinx.coroutines.launch
 import java.util.*
 
@@ -173,6 +176,86 @@ fun NetworkPrivacySection(viewModel: MainViewModel) {
                         Text("Test Connection")
                     }
                 }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                TorExitCountryDatabase(database = viewModel.torAwareHttpClient.ipCountryDatabase)
+            }
+        }
+    }
+}
+
+/**
+ * Import / remove row for the database that names the exit country. The lookup runs on the
+ * phone ([IpCountryDatabase]); the app neither downloads nor ships the file.
+ */
+@Composable
+private fun TorExitCountryDatabase(database: IpCountryDatabase) {
+    val scope = rememberCoroutineScope()
+    var info by remember { mutableStateOf(database.info()) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            busy = true
+            scope.launch {
+                val result = database.importFrom(uri)
+                info = database.info()
+                message = result.fold(
+                    onSuccess = { "Database imported." },
+                    onFailure = { "Not imported: ${it.message ?: "the file could not be read"}" }
+                )
+                busy = false
+            }
+        }
+    }
+
+    Text(
+        text = "Exit country",
+        style = MaterialTheme.typography.titleSmall
+    )
+    Spacer(modifier = Modifier.height(4.dp))
+    val current = info
+    Text(
+        text = if (current == null) {
+            "The country of the exit address is looked up on this phone, in a database file you " +
+                "import. Nothing is sent. Get the free IPinfo Lite database (MMDB format) from " +
+                "ipinfo.io/lite and pick the file here. Without it only the address is shown."
+        } else {
+            val built = if (current.buildEpochSeconds > 0) {
+                java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(current.buildEpochSeconds * 1000))
+            } else {
+                "unknown date"
+            }
+            "Looked up on this phone; nothing is sent. Database: " +
+                "${current.databaseType.ifBlank { "unnamed" }}, built $built, " +
+                "${current.sizeBytes / (1024 * 1024)} MB. IP address data powered by IPinfo (ipinfo.io) " +
+                "when the file is IPinfo Lite."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    message?.let {
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(text = it, style = MaterialTheme.typography.bodySmall)
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(
+            onClick = { picker.launch(arrayOf("*/*")) },
+            enabled = !busy
+        ) {
+            Text(if (busy) "Importing..." else if (current == null) "Import database file" else "Replace file")
+        }
+        if (current != null) {
+            TextButton(
+                onClick = {
+                    database.remove()
+                    info = null
+                    message = "Database removed."
+                },
+                enabled = !busy
+            ) {
+                Text("Remove")
             }
         }
     }
