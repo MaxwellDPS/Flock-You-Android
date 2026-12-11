@@ -5,6 +5,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flockyou.data.PrivacySettingsRepository
+import com.flockyou.data.repository.CellSightingEntity
+import com.flockyou.data.repository.CellSightingRepository
 import com.flockyou.service.CellSighting
 import com.flockyou.service.CellularMonitor
 import com.flockyou.service.ScanningServiceConnection
@@ -14,8 +16,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -42,15 +47,19 @@ data class CellTowerDetailUiState(
 
 /**
  * Tower detail (Route.CellTower): the tower record, its events and the places the phone was when the tower
- * served it. Data comes from the scanning service over IPC (seen towers and the event timeline it holds);
- * sightings are the located events of this tower (the user's position, never a tower lookup). The tower id is
- * read from the SavedStateHandle key "cellId" (Route.CellTower.cellId).
+ * served it. The tower and its events come from the scanning service over IPC (seen towers and the event
+ * timeline it holds). Sightings are the stored sighting history of this tower (`cell_sightings`, written by
+ * the scanning service, read here from the database and so kept across service restarts) together with the
+ * located events of this tower; always the user's position, never a tower lookup. Private mode stores no
+ * sightings and reads none. The tower id is read from the SavedStateHandle key "cellId" (Route.CellTower.cellId).
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class CellTowerDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     serviceConnection: ScanningServiceConnection,
-    privacySettingsRepository: PrivacySettingsRepository
+    privacySettingsRepository: PrivacySettingsRepository,
+    cellSightingRepository: CellSightingRepository
 ) : ViewModel() {
 
     private val cellId: String = savedStateHandle.get<String>("cellId").orEmpty()
@@ -66,17 +75,30 @@ class CellTowerDetailViewModel @Inject constructor(
         val points: List<MapPoint>
     )
 
-    private val source = combine(serviceConnection.cellularEvents, serviceConnection.seenCellTowers) { events, towers ->
+    // Ids of every sighting row, in list order (the list itself is paged)
+    @Volatile private var allSightingIds: List<String> = emptyList()
+
+    private val storedSightings = ephemeral.flatMapLatest { eph ->
+        if (eph || cellId.isEmpty()) flowOf(emptyList())
+        else cellSightingRepository.observeForCell(cellId).catch { emit(emptyList()) }
+    }
+
+    private val source = combine(
+        serviceConnection.cellularEvents, serviceConnection.seenCellTowers, storedSightings
+    ) { events, towers, stored ->
         val towerMap = towers.associateBy { it.cellId }
         val tower = towerMap[cellId]
         val rows = newestFirstUnique(events)
             .filter { it.cellId == cellId || it.previousCellId == cellId }
             .map { toRow(it, towerMap) }
-        val sightings = sightingsOf(rows, tower)
-        val points = sightings.map {
-            MapPoint(id = it.id, lat = it.sighting.latitude!!, lon = it.sighting.longitude!!,
+        val sightings = sightingsOf(rows, tower, stored)
+        // A stored sighting made without a location fix is listed but has no marker
+        val points = sightings.mapNotNull {
+            MapPoint(id = it.id, lat = it.sighting.latitude ?: return@mapNotNull null,
+                lon = it.sighting.longitude ?: return@mapNotNull null,
                 tone = com.flockyou.ui.components.StatusTone.INFO, label = it.sighting.networkType)
         }
+        allSightingIds = sightings.map { it.id }
         Source(tower, rows, sightings, points)
     }.flowOn(Dispatchers.Default)
 
@@ -110,8 +132,8 @@ class CellTowerDetailViewModel @Inject constructor(
 
     fun selectMapPoint(id: String) {
         selectedSighting.value = id
-        // Page the list far enough to hold the selected row (points and rows share order and ids)
-        val index = uiState.value.sightingPoints.indexOfFirst { it.id == id }
+        // Page the list far enough to hold the selected row (points and rows share ids)
+        val index = allSightingIds.indexOf(id)
         if (index >= 0) sightingLimit.update { maxOf(it, index + 1) }
     }
 
@@ -124,12 +146,26 @@ class CellTowerDetailViewModel @Inject constructor(
     }
 }
 
-/** Located events of the tower as sightings, newest first; the tower's last recorded position when there are none. */
-internal fun sightingsOf(rows: List<CellEventRow>, tower: CellularMonitor.SeenCellTower?): List<TowerSightingUi> {
+/** A located event this close in time to a stored sighting is the same observation: listed once. */
+internal const val SIGHTING_EVENT_DEDUPE_MS = 60_000L
+
+/**
+ * Sightings of the tower, newest first: the [stored] sighting history plus the located events of the tower
+ * that no stored sighting already covers. When no row has a position, the tower's last recorded position is
+ * added so the map still has a marker.
+ */
+internal fun sightingsOf(
+    rows: List<CellEventRow>,
+    tower: CellularMonitor.SeenCellTower?,
+    stored: List<CellSightingEntity> = emptyList()
+): List<TowerSightingUi> {
+    val storedRows = stored.map { TowerSightingUi(id = "sighting-db-${it.id}", sighting = it.toSighting()) }
+    val storedTimes = stored.map { it.timestamp }.sorted()
     val fromEvents = rows.mapNotNull { row ->
         val e = row.event
         val lat = e.latitude ?: return@mapNotNull null
         val lon = e.longitude ?: return@mapNotNull null
+        if (hasTimeWithin(storedTimes, e.timestamp, SIGHTING_EVENT_DEDUPE_MS)) return@mapNotNull null
         TowerSightingUi(
             id = "sighting-${e.id}",
             sighting = CellSighting(
@@ -148,8 +184,11 @@ internal fun sightingsOf(rows: List<CellEventRow>, tower: CellularMonitor.SeenCe
             )
         )
     }
-    if (fromEvents.isNotEmpty() || tower?.latitude == null || tower.longitude == null) return fromEvents
-    return listOf(
+    val all = (storedRows + fromEvents).sortedByDescending { it.sighting.timestamp }
+    if (all.any { it.sighting.latitude != null && it.sighting.longitude != null } ||
+        tower?.latitude == null || tower.longitude == null
+    ) return all
+    return (all + listOf(
         TowerSightingUi(
             id = "sighting-last-${tower.cellId}",
             sighting = CellSighting(
@@ -160,5 +199,16 @@ internal fun sightingsOf(rows: List<CellEventRow>, tower: CellularMonitor.SeenCe
                 arfcn = tower.arfcn
             )
         )
-    )
+    )).sortedByDescending { it.sighting.timestamp }
+}
+
+/** Whether the ascending [sortedTimes] hold a value within [windowMs] of [time]. */
+internal fun hasTimeWithin(sortedTimes: List<Long>, time: Long, windowMs: Long): Boolean {
+    if (sortedTimes.isEmpty()) return false
+    val at = sortedTimes.binarySearch(time)
+    if (at >= 0) return true
+    val insertion = -(at + 1)
+    val after = sortedTimes.getOrNull(insertion)
+    val before = sortedTimes.getOrNull(insertion - 1)
+    return (after != null && after - time <= windowMs) || (before != null && time - before <= windowMs)
 }
