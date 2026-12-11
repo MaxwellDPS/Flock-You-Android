@@ -1,10 +1,12 @@
 package com.flockyou.detection.config
 
 import com.flockyou.data.BleThresholds
+import com.flockyou.data.CellularThresholds
 import com.flockyou.data.GnssThresholds
 import com.flockyou.data.RfThresholds
 import com.flockyou.data.UltrasonicThresholds
 import com.flockyou.data.WifiThresholds
+import com.flockyou.service.CellularMonitor
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -120,6 +122,42 @@ object ThresholdMapping {
             ),
             minSightingsForTracking = scaled(
                 WIFI_BUILTIN_MIN_SIGHTINGS, t.minSeenCountForTracking, d.minSeenCountForTracking, 2, 50
+            )
+        )
+    }
+
+    // ==================== Cellular ====================
+
+    data class CellularEffective(
+        /** Rise in serving-cell signal (dBm, within the spike time window) that counts as a spike. */
+        val signalSpikeDbm: Int,
+        /** Cell changes per minute above which switching is "rapid" while stationary or movement unknown. */
+        val rapidSwitchCountStationary: Int,
+        /** The same while moving. */
+        val rapidSwitchCountMoving: Int,
+        /** Visits before a cell counts as trusted. */
+        val trustedCellVisits: Int
+    )
+
+    /**
+     * The monitor's switching limits (5 and 12 per minute) are higher than the slider defaults
+     * (3 and 8), so those two are proportional. "Anomaly Cooldown" is not mapped here: it is
+     * read directly by CellularDetectionHandler's report rate limiter.
+     */
+    fun cellular(t: CellularThresholds): CellularEffective {
+        val d = CellularThresholds()
+        return CellularEffective(
+            signalSpikeDbm = shifted(
+                CellularMonitor.SIGNAL_SPIKE_THRESHOLD, t.signalSpikeThreshold, d.signalSpikeThreshold, 5, 60
+            ),
+            rapidSwitchCountStationary = scaled(
+                CellularMonitor.RAPID_SWITCH_COUNT_WALKING, t.rapidSwitchCountStationary, d.rapidSwitchCountStationary, 1, 60
+            ),
+            rapidSwitchCountMoving = scaled(
+                CellularMonitor.RAPID_SWITCH_COUNT_DRIVING, t.rapidSwitchCountMoving, d.rapidSwitchCountMoving, 2, 120
+            ),
+            trustedCellVisits = scaled(
+                CellularMonitor.TRUSTED_CELL_THRESHOLD, t.trustedCellThreshold, d.trustedCellThreshold, 1, 100
             )
         )
     }

@@ -54,9 +54,13 @@ import javax.inject.Singleton
  * 3GPP NTN Band Reporting:
  *   - NTN uses dedicated bands: n255 (L-band, 1525-1559/1626-1660 MHz) and
  *     n256 (S-band, 1980-2010/2170-2200 MHz) per 3GPP TS 38.101-5
- *   - On 5G NR NTN, CellIdentityNr.getNrarfcn() reports ARFCN in NTN ranges:
- *     L-band: 422000-434000, S-band: 434001-440000
- *   - Band detection: compare NRARFCN against known NTN ranges (see NTNBands)
+ *   - On 5G NR NTN, CellIdentityNr.getNrarfcn() reports an ARFCN in the NTN downlink
+ *     ranges of NTNBands: 303600-311800 (n253/n255), 434000-440000 (n256),
+ *     496700-500000 (n254). 422000-434000 is NOT an NTN range: it is 2110-2170 MHz, the
+ *     terrestrial n1/n66 downlink.
+ *   - The NTN ranges overlap terrestrial bands, so an ARFCN inside them never proves a
+ *     satellite link; the monitor only reports an ARFCN OUTSIDE them on a link already
+ *     classified as satellite (NRARFCN_NTN_BAND_INVALID)
  *   - Note: Some devices may not expose NRARFCN for satellite connections,
  *     especially when using NB-IoT NTN (Skylo) vs NR-NTN (Starlink D2D)
  *
@@ -199,7 +203,7 @@ enum class OrbitalType(val displayName: String, val minRttMs: Long, val maxRttMs
  *
  * - T-Mobile Starlink Direct to Cell: SatelliteProvider.STARLINK
  *   PLMNs 310260/311490/310120, network names "T-Mobile SpaceX", "T-Satellite", etc.
- *   Expected LEO timing: 20-80ms RTT. L-band and S-band NTN frequencies.
+ *   L-band and S-band NTN frequencies.
  *
  * - Skylo NTN (Pixel 9/10 Satellite SOS): SatelliteProvider.SKYLO
  *   Network names "Skylo", "Skylo NTN", "Satellite SOS".
@@ -214,8 +218,8 @@ enum class OrbitalType(val displayName: String, val minRttMs: Long, val maxRttMs
  *    SatelliteMonitor. Unknown providers receive +10 threat score and are flagged.
  * 2. Contextual analysis: hasTerrestrialCoverage, isUrbanArea, timeSinceGoodTerrestrial
  *    determine whether satellite usage is expected for the current environment.
- * 3. Timing validation: RTT measurements are compared against expected orbital ranges.
- *    RTT < 10ms on a claimed satellite = ground-based spoofing indicator.
+ * 3. Timing validation: not performed. There is no on-device RTT source (the network RTT
+ *    probe was removed), so no RTT is ever compared against an orbit.
  * 4. Frequency validation: NRARFCN and frequency are checked against valid NTN bands.
  *    Non-NTN frequencies on a claimed satellite connection = strong spoofing indicator.
  * 5. The SATELLITE_SWITCHOVER anomaly (always fires, INFO severity) is treated as

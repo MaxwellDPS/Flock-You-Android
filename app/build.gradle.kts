@@ -178,16 +178,10 @@ android {
         // Network Check URLs
         buildConfigField("String", "URL_TOR_CHECK",
             "\"${project.findProperty("URL_TOR_CHECK") ?: "https://check.torproject.org/api/ip"}\"")
+        // The default is plain http, which TorAwareHttpClient.getIpCountry() refuses, so the
+        // exit-country lookup only runs when a build overrides this with an https URL.
         buildConfigField("String", "URL_IP_LOOKUP",
             "\"${project.findProperty("URL_IP_LOOKUP") ?: "http://ip-api.com/json"}\"")
-
-        // DNS Check URLs (for network RTT measurement)
-        buildConfigField("String", "URL_DNS_CHECK_CLOUDFLARE",
-            "\"${project.findProperty("URL_DNS_CHECK_CLOUDFLARE") ?: "https://1.1.1.1"}\"")
-        buildConfigField("String", "URL_DNS_CHECK_GOOGLE",
-            "\"${project.findProperty("URL_DNS_CHECK_GOOGLE") ?: "https://dns.google"}\"")
-        buildConfigField("String", "URL_DNS_CHECK_OPENDNS",
-            "\"${project.findProperty("URL_DNS_CHECK_OPENDNS") ?: "https://208.67.222.222"}\"")
 
         // Data Source URLs
         buildConfigField("String", "URL_OUI_DATABASE",

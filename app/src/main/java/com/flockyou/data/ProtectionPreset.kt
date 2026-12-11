@@ -47,9 +47,18 @@ enum class ProtectionPreset(
      * Returns the set of satellite patterns that should be enabled for this preset.
      */
     fun getEnabledSatellitePatterns(): Set<SatellitePattern> = when (this) {
+        // The monitor's live checks raise UNEXPECTED_SATELLITE (switched to satellite right
+        // after good terrestrial signal: the forced handoff / downgrade case as it is actually
+        // observed), UNKNOWN_SATELLITE_NETWORK and NTN_BAND_MISMATCH. Without them this preset
+        // reported no satellite anomaly at all: nothing raises the FORCED_HANDOFF or
+        // DOWNGRADE_TO_SATELLITE anomaly types today (kept for when something does).
+        // Rapid switching stays out, like rapid cell switching in the cellular set.
         ESSENTIAL -> setOf(
-            SatellitePattern.FORCED_HANDOFF,        // Critical: Forced satellite handoff
-            SatellitePattern.DOWNGRADE_TO_SATELLITE // Critical: Forced downgrade
+            SatellitePattern.UNEXPECTED_SATELLITE,      // Critical: on satellite despite terrestrial signal
+            SatellitePattern.UNKNOWN_SATELLITE_NETWORK, // Critical: unrecognised satellite network
+            SatellitePattern.NTN_BAND_MISMATCH,         // Critical: "satellite" on a terrestrial band
+            SatellitePattern.FORCED_HANDOFF,            // Critical: Forced satellite handoff
+            SatellitePattern.DOWNGRADE_TO_SATELLITE     // Critical: Forced downgrade
         )
         BALANCED -> SatellitePattern.values().filter { it.defaultEnabled }.toSet()
         PARANOID -> SatellitePattern.values().toSet()

@@ -9,12 +9,10 @@ import com.flockyou.service.CellularMonitor.CellularAnomalyAnalysis
 import com.flockyou.service.CellularMonitor.Companion.KNOWN_US_MNC_CODES_310
 import com.flockyou.service.CellularMonitor.Companion.KNOWN_US_MNC_CODES_311
 import com.flockyou.service.CellularMonitor.Companion.MIN_SPEED_SAMPLE_INTERVAL_MS
-import com.flockyou.service.CellularMonitor.Companion.SIGNAL_SPIKE_THRESHOLD
 import com.flockyou.service.CellularMonitor.Companion.SIGNAL_SPIKE_TIME_WINDOW
 import com.flockyou.service.CellularMonitor.Companion.SUSPICIOUSLY_STRONG_SIGNAL_DBM
 import com.flockyou.service.CellularMonitor.Companion.SUSPICIOUS_LAC_VALUES
 import com.flockyou.service.CellularMonitor.Companion.SUSPICIOUS_TAC_VALUES
-import com.flockyou.service.CellularMonitor.Companion.TRUSTED_CELL_THRESHOLD
 import com.flockyou.service.CellularMonitor.Companion.isSuspiciousCellIdPattern
 import com.flockyou.service.CellularMonitor.EncryptionStrength
 import com.flockyou.service.CellularMonitor.MovementType
@@ -287,7 +285,7 @@ private fun CellularMonitor.countNearbyTrustedCells(lat: Double?, lon: Double?):
     if (lat == null || lon == null) return 0
 
     return trustedCells.values.count { cell ->
-        cell.seenCount >= TRUSTED_CELL_THRESHOLD &&
+        cell.seenCount >= trustedCellThreshold &&
         cell.locations.any { (cellLat, cellLon) ->
             val distance = haversineDistanceMeters(lat, lon, cellLat, cellLon)
             distance < 500 // Within 500 meters
@@ -370,20 +368,13 @@ internal fun CellularMonitor.buildCellularAnalysis(
 
     // Signal analysis
     val signalDelta = previous?.let { current.signalStrength - it.signalStrength } ?: 0
-    val signalSpiked = signalDelta > SIGNAL_SPIKE_THRESHOLD &&
+    val signalSpiked = signalDelta > signalSpikeThresholdDbm &&
         timeBetweenMs < SIGNAL_SPIKE_TIME_WINDOW
 
     // Cell trust analysis
     val cellIdStr = current.cellId?.toString()
     val trustedInfo = cellIdStr?.let { trustedCells[it] }
-    val cellTrustScore = when {
-        trustedInfo == null -> 0
-        trustedInfo.seenCount >= 20 -> 100
-        trustedInfo.seenCount >= 10 -> 80
-        trustedInfo.seenCount >= 5 -> 60
-        trustedInfo.seenCount >= 2 -> 30
-        else -> 10
-    }
+    val cellTrustScore = CellTrust.score(trustedInfo?.seenCount, trustedCellThreshold)
     val cellSeenCount = trustedInfo?.seenCount ?: 0
     val cellAgeSeconds = trustedInfo?.let { (now - it.firstSeen) / 1000 } ?: 0
 

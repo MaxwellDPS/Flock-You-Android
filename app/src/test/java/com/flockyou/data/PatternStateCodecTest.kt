@@ -82,4 +82,30 @@ class PatternStateCodecTest {
         assertNull(PatternStateCodec.parseNames(null))
         assertEquals(setOf("A", "B"), PatternStateCodec.parseNames(" A, ,B "))
     }
+
+    @Test
+    fun `names of patterns that no longer exist are ignored when loading`() {
+        // Lists as a version wrote them that still had the removed GNSS toggles
+        val enabled = PatternStateCodec.resolveEnabled(
+            GnssPattern.values(),
+            disabledCsv = "MULTIPATH,CONSTELLATION_CROSSCHECK",
+            knownCsv = "SPOOFING,JAMMING,SIGNAL_ANOMALY,GEOMETRY_ANOMALY,CLOCK_ANOMALY,MULTIPATH,CONSTELLATION_CROSSCHECK,POSITION_JUMP",
+            defaultEnabled = { it.defaultEnabled },
+            newPatternEnabled = { false }
+        )
+        assertEquals(GnssPattern.values().toSet() - GnssPattern.MULTIPATH, enabled)
+
+        // ... and a removed name that was enabled switches nothing else on or off
+        val ultrasonic = PatternStateCodec.resolveEnabled(
+            UltrasonicPattern.values(),
+            disabledCsv = "LOCATION_VERIFICATION,CONTINUOUS_MONITORING",
+            knownCsv = "AD_TRACKING,TV_ATTRIBUTION,RETAIL_ANALYTICS,CROSS_DEVICE_LINKING,LOCATION_VERIFICATION,CONTINUOUS_MONITORING",
+            defaultEnabled = { it.defaultEnabled },
+            newPatternEnabled = { false }
+        )
+        assertEquals(
+            setOf(UltrasonicPattern.AD_TRACKING, UltrasonicPattern.RETAIL_ANALYTICS, UltrasonicPattern.CROSS_DEVICE_LINKING),
+            ultrasonic
+        )
+    }
 }

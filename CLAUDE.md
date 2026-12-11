@@ -49,7 +49,7 @@ make sideload                            # Build + install + launch debug APK
 | `BleDetectionHandler.kt` | + `BleDetectionModels.kt`, `BleSpamDetection.kt`, `BleTrackerAnalysis.kt`, `BleSignatureChecks.kt` | Models, spam detection, tracker/following analysis, signature checks and prompts |
 | `CellularMonitor.kt` | + `CellularMonitorAnalysis.kt`, `CellularMonitorScoring.kt`, `CellularMonitorDescriptions.kt`, `CellularMonitorPersistence.kt`, `CellularMonitorSnapshots.kt` | Anomaly analysis, IMSI-catcher scoring, wording, persistence, cell snapshots |
 | `GnssSatelliteMonitor.kt` | + `GnssSatelliteMonitorAnalysis.kt`, `...Patterns.kt`, `...Conversion.kt`, `...Measurements.kt` | Spoofing/jamming analysis, attack patterns, analysis building, raw measurements |
-| `SatelliteMonitor.kt` | + `SatelliteMonitorDetection.kt`, `...Connection.kt`, `...AnomalyChecks.kt`, `...Manager.kt`, `...Conversion.kt` | Heuristics, telephony handlers, connection checks, SatelliteManager probing |
+| `SatelliteMonitor.kt` | + `...Connection.kt`, `...AnomalyChecks.kt`, `...Manager.kt`, `...Conversion.kt` | Heuristics, telephony handlers, connection checks, SatelliteManager probing |
 | `SatelliteDetectionHeuristics.kt` | + `SatelliteDetectionHeuristicsLlmText.kt`, `...Environment.kt`, `...Rules.kt` | LLM text, environment detection, rule tables |
 | `UltrasonicDetector.kt` | + `UltrasonicDetectorAnalysis.kt`, `...Descriptions.kt`, `...ScanProcessing.kt` | Beacon analysis, wording, per-scan processing |
 | `RogueWifiMonitor.kt` | + `RogueWifiEvilTwinDetection.kt`, `RogueWifiNetworkAnalysis.kt` | Evil twin, per-network and following analysis |
@@ -189,6 +189,8 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `service/CellularMonitor.kt` | 1,298 | Cell tower monitoring core; anomaly analysis, IMSI-catcher scoring, wording, persistence and snapshots are in `CellularMonitor*.kt`
 | `service/CellularNeighbourWatch.kt` | ~320 | Pure rules: neighbour-list collapse and LTE timing advance near zero, plus `RadioWatchScoring` (weak signals, capped at MEDIUM alone) |
 | `service/CellularMonitorRadioWatch.kt` | ~220 | CellInfo inputs (neighbour count, timing advance, info age), service-state reset and glue between `CellularMonitor` and the rules |
+| `service/RogueWifiHiddenCamera.kt` | ~140 | Rating of hidden-camera WiFi matches: maker-only or generic setup-mode name LOW, camera name MEDIUM, never HIGH; 30-minute per-network cooldown |
+| `service/telephony/ListenerSignatureCheck.kt` | ~45 | Reflection check that `OemSecurityCallback` implements the platform's hidden listener interfaces; a mismatch is logged and shown in the status |
 | `service/telephony/OemTelephonyMonitor.kt` | 761 | Cellular features that need system/OEM privileges: modem security events (null/weak cipher, identifier disclosure) and related monitors |
 | `service/UltrasonicDetector.kt` | 1,181 | Audio capture and ultrasonic beacon detection core (spectrum maths in `UltrasonicSpectrum.kt`; analysis, wording and per-scan processing in `UltrasonicDetector*.kt`)
 | `service/UltrasonicSpectrum.kt` | 137 | Hann-windowed spectrum of the ultrasonic band: dBFS peaks per 100 Hz bucket, median noise floor |
@@ -432,6 +434,8 @@ Additional pattern types in `DetectionPatterns.kt`:
 
 ### Threat Scoring (`detection/ThreatScoring.kt`, `detection/ImpactFactors.kt`)
 
+**What stored scores really are**: no stored `threatScore` or `threatLevel` is computed with the formula below. Each protocol sets its own score (BLE / WiFi signatures: a per-pattern constant; WiFi, RF and ultrasonic anomalies: the anomaly type's base score with the monitor's confidence as level; GNSS: confidence mapped to 95/75/50/25; cellular: the IMSI score; satellite: severity base plus context bonuses), and `ThreatScoring.reconcile` then clamps the score into the band of its level on every write. `ImpactFactors` is live only in `AlertPrecisionPolicy` and the UI breakdown. The formula and factor tables below describe `ThreatScoring.calculateThreat`, which has no production caller.
+
 **Formula**: `threat_score = base_likelihood × impact_factor × confidence`
 
 **Impact factors by device type** (0.5-2.0, the table is `ImpactFactors.kt`):
@@ -469,7 +473,7 @@ Additional pattern types in `DetectionPatterns.kt`:
 
 **Settings flow**: User changes a setting in `DetectionSettingsScreen` → `DetectionSettingsViewModel` → `DetectionSettingsRepository` (multi-process DataStore). The `:scanning` process reads the same DataStore file directly: `ScanningService.startSettingsCollectors()` (`service/ServiceSettingsCollectors.kt`) collects `detectionSettingsRepository.settings` and pushes changes into the detectors. Settings do not travel over the Messenger IPC.
 
-**Threshold sliders**: the collector calls `applyThresholds(...)` on `BleDetectionHandler`, `WifiDetectionHandler`, `RogueWifiMonitor`, `GnssSatelliteMonitor`, `RfSignalAnalyzer` and `UltrasonicDetector`. `detection/config/ThresholdMapping.kt` converts slider values to detector thresholds relative to the slider's own default (additive for dBm/dB/Hz, proportional for durations/counts), so default sliders reproduce the built-in constants exactly. A new slider needs a mapping there plus a use in the detector, otherwise it is saved but has no effect.
+**Threshold sliders**: the collector calls `applyThresholds(...)` on `BleDetectionHandler`, `WifiDetectionHandler`, `RogueWifiMonitor`, `CellularMonitor`, `GnssSatelliteMonitor`, `RfSignalAnalyzer` and `UltrasonicDetector`. `detection/config/ThresholdMapping.kt` converts slider values to detector thresholds relative to the slider's own default (additive for dBm/dB/Hz, proportional for durations/counts), so default sliders reproduce the built-in constants exactly. A new slider needs a mapping there plus a use in the detector, otherwise it is saved but has no effect.
 
 **DetectionSettingsScreen**: Tab-based UI with 7 categories (Cellular, Satellite, BLE, WiFi, GNSS, RF, Ultrasonic). Each category has a `DetectionCategoryCard` showing: master toggle, "X of Y patterns enabled" badge, expandable individual pattern toggles with descriptions, collapsible threshold sliders (RSSI, timing, signal), and reset-to-defaults button.
 

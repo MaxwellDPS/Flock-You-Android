@@ -70,7 +70,11 @@ class RfSignalAnalyzer(
         internal const val JAMMER_DETECTION_WINDOW_MS = 30_000L // 30 seconds
         internal const val NORMAL_NETWORK_FLOOR = 5 // Minimum networks for reliable baseline
         internal const val SIGNAL_HISTORY_SIZE = 120 // ~2 minutes for stable baseline
-        internal const val JAMMER_SIGNAL_DROP_THRESHOLD = 25 // dBm drop required
+        // dB drop of the average RSSI below baseline. This is what the detector uses when the
+        // "Jammer Detection Threshold" slider is at its default: the slider's default value
+        // (RfThresholds.jammerDetectionThreshold = 30) maps to this 25 dB, and each dB on the
+        // slider moves it by one dB (ThresholdMapping.rf). The slider value is not the drop.
+        internal const val JAMMER_SIGNAL_DROP_THRESHOLD = 25
         internal const val ANOMALY_COOLDOWN_MS = 180_000L // 3 minutes between same alert type
         private const val MAX_DETECTED_ANOMALIES = 100
         private const val ANOMALY_LIST_HARD_LIMIT = 500
@@ -520,15 +524,6 @@ class RfSignalAnalyzer(
         lastScanTimestamp = now
     }
 
-    /**
-     * Analyze BLE scan for RF patterns
-     */
-    @Suppress("UNUSED_PARAMETER")
-    fun analyzeBleEnvironment(deviceCount: Int, averageRssi: Int) {
-        // BLE can help detect jammer (if WiFi and BLE both drop simultaneously)
-        // This is a supplementary signal
-    }
-
     private fun buildSnapshot(results: List<ScanResult>, timestamp: Long): RfSnapshot {
         val signals = results.mapNotNull { it.level.takeIf { l -> l != 0 } }
         val avgSignal = if (signals.isNotEmpty()) signals.average().toInt() else -100
@@ -766,7 +761,7 @@ class RfSignalAnalyzer(
                 val existing = detectedDrones[bssid]
                 val manufacturer = when {
                     oui.startsWith("60:60:1F") || oui.startsWith("34:D2:62") ||
-                    oui.startsWith("48:1C:B9") || oui.startsWith("60:C7:98") -> "DJI"
+                    oui.startsWith("48:1C:B9") -> "DJI"
                     oui.startsWith("A0:14:3D") || oui.startsWith("90:03:B7") ||
                     oui.startsWith("00:12:1C") || oui.startsWith("00:26:7E") -> "Parrot"
                     ssid.lowercase().contains("skydio") -> "Skydio"
