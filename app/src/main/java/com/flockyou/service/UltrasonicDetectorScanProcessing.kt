@@ -220,12 +220,9 @@ internal fun UltrasonicDetector.processDetectedFrequencies(
                     }
                 } else baseConfidence
 
-                // Determine threat level for timeline
-                val timelineThreatLevel = when {
-                    analysis.trackingLikelihood >= TRACKING_LIKELIHOOD_HIGH -> ThreatLevel.HIGH
-                    analysis.trackingLikelihood >= TRACKING_LIKELIHOOD_MEDIUM -> ThreatLevel.MEDIUM
-                    else -> ThreatLevel.LOW
-                }
+                // The timeline shows the level the detection is stored with (reportAnomaly
+                // derives the same level from this confidence), not a separate scale.
+                val timelineThreatLevel = confidence.toThreatLevel()
 
                 val reported = reportAnomaly(
                     type = anomalyType,
