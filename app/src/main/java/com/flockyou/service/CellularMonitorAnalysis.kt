@@ -32,6 +32,14 @@ import kotlinx.coroutines.*
 
 // Anomaly detection of CellularMonitor: cell-change analysis, stationary cell patterns and anomaly reporting.
 
+/**
+ * IMSI score of a report for a test / reserved network ID (SUSPICIOUS_MCC_MNC). Such an ID on
+ * a public network is definitive by itself, so the report is never rated below CRITICAL
+ * whatever the rest of the heuristics say.
+ */
+internal fun suspiciousNetworkScore(heuristicScore: Int): Int =
+    maxOf(heuristicScore, com.flockyou.detection.config.DetectionConstants.Cellular.IMSI_CRITICAL_THRESHOLD).coerceAtMost(100)
+
 internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot, current: CellSnapshot) {
     // Global cooldown - don't spam alerts. The analysis below always runs, because it
     // also tracks state (downgrade chain, operator), and because a suspicious network or
@@ -75,7 +83,10 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
             confidence = AnomalyConfidence.CRITICAL,
             current = current,
             previous = previous,
-            analysis = analysis
+            // Severity is derived from the IMSI score, which has no term for a test network
+            // ID. Without the floor a test network on an otherwise quiet LTE cell scored
+            // under 30, was rated INFO and was dropped by the detection handler.
+            analysis = analysis.copy(imsiCatcherScore = suspiciousNetworkScore(analysis.imsiCatcherScore))
         )
         return // Don't analyze further - this is definitive
     }

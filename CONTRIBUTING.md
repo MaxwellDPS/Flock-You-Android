@@ -6,7 +6,7 @@ Thank you for your interest in contributing! This document covers how to set up 
 
 ### Prerequisites
 
-- Android Studio Hedgehog (2023.1.1) or newer
+- Android Studio Ladybug (2024.2.1) or newer (AGP 8.7.3, Gradle 8.10.2 via the wrapper)
 - JDK 17
 - Android SDK 34
 - Git
@@ -15,25 +15,20 @@ Thank you for your interest in contributing! This document covers how to set up 
 
 1. **Fork and clone the repository**
    ```bash
-   git clone https://github.com/YOUR_USERNAME/flock-you-android.git
-   cd flock-you-android
+   git clone https://github.com/YOUR_USERNAME/Flock-You-Android.git
+   cd Flock-You-Android
    ```
 
 2. **Open in Android Studio**
    - File → Open → Select the project folder
    - Wait for Gradle sync to complete
 
-3. **Add Google Maps API Key** (optional, for map features)
-   - Get an API key from [Google Cloud Console](https://console.cloud.google.com/)
-   - Add to `local.properties`:
-     ```properties
-     MAPS_API_KEY=your_api_key_here
-     ```
-   - Or set in `AndroidManifest.xml` directly for testing
-
-4. **Run the app**
+3. **Run the app**
+   - Select the `sideloadDebug` build variant (the flavors are `sideload`, `system` and `oem`)
    - Select a device/emulator
    - Click Run (▶️)
+
+No API key is needed: the map uses osmdroid with OpenStreetMap tiles.
 
 ## CI/CD Pipeline
 
@@ -43,8 +38,13 @@ The project uses GitHub Actions for continuous integration and deployment.
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| `android-ci.yml` | Push, PR, Manual | Build, lint, test, and optionally release |
-| `release-on-tag.yml` | Tag push (`v*.*.*`) | Automatic release when a version tag is pushed |
+| `android-ci.yml` | Push, PR, Manual | Build and unit tests for each flavor (oem, sideload, system), lint, and optionally a release with all three APKs |
+| `release-on-tag.yml` | Tag push (`v*.*.*`) | Automatic release of the sideload APK when a version tag is pushed |
+| `design-tokens.yml` | Push, PR (design-system and theme files) | `python3 scripts/design_tokens.py --check`: generated token files match `design-system/tokens/tokens.json` |
+| `esp32-sniffer-tests.yml` | Push, PR (`esp32_sniffer/**`) | Host tests of the ESP32 sniffer firmware's protocol code (`make -C esp32_sniffer/test test`) |
+| `flipper-fap-ci.yml` | Push, PR (`flipper_app/**`), Manual | Builds the Flipper Zero FAP |
+
+On push and pull request, `android-ci.yml` runs only when files under `app/`, the Gradle files or the workflow itself change.
 
 ### Manual Release
 
@@ -65,7 +65,7 @@ git tag v1.2.0
 git push origin v1.2.0
 ```
 
-This automatically triggers a release build.
+This automatically triggers a release build of the sideload flavor. The version name comes from the tag (`v1.2.0` → `1.2.0`, passed as `FLOCKYOU_VERSION_NAME`) and the version code is derived from it.
 
 ## Setting Up Release Signing
 
@@ -121,7 +121,9 @@ base64 release-keystore.jks | xclip      # Linux
 
 ### Without Signing Secrets
 
-If secrets aren't configured, the CI will build an **unsigned** release APK. This is fine for testing but shouldn't be distributed to users.
+If none of the four secrets is configured, the release APKs are signed with a one-off key generated for that build (`scripts/ci-release-signing.sh`). Such a release cannot be installed over a previous release, and a later one cannot be installed over it, without uninstalling the app first, which erases its data; the release notes carry a warning and the certificate fingerprints. If only some of the secrets are set, the release job fails. An unsigned APK is never published.
+
+Local release builds (`./gradlew assembleSideloadRelease`) are unsigned unless the `FLOCKYOU_RELEASE_*` environment variables are set. The OEM release APK is always built unsigned by Gradle, to be signed with the platform key.
 
 ## Code Style
 
@@ -170,15 +172,20 @@ ci(deps): update gradle to 8.2.2
 ### Running Tests Locally
 
 ```bash
-# Unit tests
-./gradlew testDebugUnitTest
+# Unit tests (one flavor; `./gradlew test` or `make test` runs all)
+./gradlew testSideloadDebugUnitTest
 
 # Lint
 ./gradlew lint
 
-# Build debug APK
-./gradlew assembleDebug
+# Build debug APK (sideload flavor; `assembleDebug` builds all three flavors)
+./gradlew assembleSideloadDebug
+
+# Design tokens are in sync (also run in CI)
+python3 scripts/design_tokens.py --check
 ```
+
+Unit tests are in `app/src/test/`, instrumented tests in `app/src/androidTest/` (`./gradlew connectedAndroidTest`, needs a device).
 
 ### Testing Detection
 
@@ -186,22 +193,44 @@ For testing surveillance device detection without actual devices:
 
 1. Create a WiFi hotspot with an SSID like `Flock_Test_Camera`
 2. Use a BLE advertising app to broadcast as `Flock-Device`
-3. The app should detect these as test devices
+3. The app should report both as Flock Safety cameras (pattern `(?i)^flock[_-]?.*`)
+
+The "Test mode" screen (route `test_mode`) writes mock detections for a set of scenarios. To run recorded scanner input through the real detection pipeline, use scan capture and replay (`docs/SCAN_CAPTURE_FORMAT.md`).
 
 ## Project Structure
 
 ```
 app/src/main/java/com/flockyou/
+├── ai/                 # On-device LLM analysis, prompts, rule-based descriptions
+├── auto/               # Android Auto screens
+├── baseline/           # Place baselines
+├── capture/            # Scan capture & replay
+├── config/             # Feature flags, network URLs
 ├── data/
 │   ├── model/          # Data classes & detection patterns
 │   └── repository/     # Database & data access
+├── detection/          # Detection handlers, scoring, deduplication, Remote ID, TPMS
 ├── di/                 # Dependency injection
+├── export/             # GPX / GeoJSON / WiGLE CSV, route sweep, evidence bundle
+├── integrity/          # Device integrity checks (monitoring-app audit, mic/camera, USB)
+├── locate/             # Tracker locate
+├── monitoring/         # Satellite and GNSS monitors
+├── privilege/          # Sideload / system / OEM capability detection
+├── scanner/            # Scanners: standard, system, Flipper, ESP32 (esp/), monitor mode (monitor/)
+├── security/           # App lock, nuke
 ├── service/            # Background scanning service
-└── ui/
-    ├── components/     # Reusable UI components
-    ├── screens/        # Screen composables & ViewModels
-    └── theme/          # Material 3 theming
+├── shannon/            # Shannon modem diagnostics (OEM)
+├── surface/            # Widget, Quick Settings tiles
+├── sweep/              # Bug sweep
+├── testmode/           # Test scenarios
+├── ui/
+│   ├── components/     # Reusable UI components
+│   ├── screens/        # Screen composables & ViewModels
+│   └── theme/          # Material 3 theming
+└── worker/             # WorkManager jobs
 ```
+
+OEM-only code is in `app/src/oem/`. Other top-level directories: `flipper_app/` (Flipper Zero app), `esp32_sniffer/` (ESP32 sniffer firmware), `system/` and `oem/` (ROM integration), `design-system/` (design tokens), `docs/`. `CLAUDE.md` has a file-by-file map and the project's constraints (privacy, file size, registry values).
 
 ## Questions?
 
@@ -209,6 +238,10 @@ Open an issue for:
 - Bug reports
 - Feature requests
 - Questions about the codebase
+
+## License
+
+The project is licensed under the GNU General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
 
 ---
 

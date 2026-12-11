@@ -81,24 +81,25 @@ From TS 38.101-5 and TS 36.102:
 
 ## Surveillance Detection Heuristics
 
+`SAT_001`-`SAT_007` are the rule list in `SatelliteDetectionHeuristicsRules.kt`, which the app displays. The anomalies `SatelliteMonitor` actually raises are: `SATELLITE_SWITCHOVER` (INFO, informational, not stored as a detection), `UNEXPECTED_SATELLITE_CONNECTION` (MEDIUM), `UNKNOWN_SATELLITE_NETWORK` (HIGH), `RAPID_SATELLITE_SWITCHING` (MEDIUM) and `NRARFCN_NTN_BAND_INVALID` (MEDIUM). The rule severities below are those of the rule list. SAT_003, SAT_005 and SAT_007 have no live check. See `docs/detections/SATELLITE_NTN_DETECTION.md` section 4.
+
 ### SAT_001: Unexpected Satellite Connection
-**Severity:** HIGH
+**Severity:** HIGH (live anomaly: MEDIUM)
 
 Detects when device switches to satellite despite having good terrestrial signal.
 
 **Indicators:**
 - Recent terrestrial signal > -100 dBm
 - Switch occurred < 5 seconds after good signal
-- No user-initiated satellite action
 
 **Potential Threat:** Cell site simulator forcing satellite fallback to intercept communications.
 
 ### SAT_002: Unknown Satellite Network
-**Severity:** CRITICAL
+**Severity:** CRITICAL (live anomaly: HIGH)
 
-Connection to unrecognized satellite network.
+Connection to unrecognized satellite network. Raised only for a connection known solely by its operator name; a session the platform confirms (explicit NTN registration flag or modem-reported satellite link) is not flagged.
 
-**Known Networks:** T-Mobile SpaceX, T-Sat+Starlink, Skylo, Globalstar, AST SpaceMobile, Lynk, Iridium, Inmarsat
+**Known Networks:** T-Mobile SpaceX, T-Sat+Starlink, T-Satellite, Starlink, Skylo, Globalstar, AST SpaceMobile, Lynk, Iridium, Inmarsat. Names are matched as whole tokens (`SatelliteNameMatcher.kt`), so operators such as "INDOSAT" or "COMCAST" do not match `SAT` / `AST`.
 
 **Potential Threat:** Spoofed satellite network for interception.
 
@@ -107,7 +108,9 @@ Connection to unrecognized satellite network.
 
 Satellite connection timing inconsistent with claimed orbital position.
 
-**Expected RTT:**
+**Not active.** The app does not measure RTT: the network RTT probe was removed because it sent traffic off-device, and Android exposes no radio RTT for NTN links. `measuredRttMs` is always null and the estimated orbit stays `UNKNOWN`. The table is the reference data kept in `SatelliteDetectionHeuristics.TimingHeuristics`.
+
+**Expected RTT (reference):**
 | Orbit Type | Min RTT | Max RTT |
 |------------|---------|---------|
 | LEO | 20ms | 80ms |
@@ -118,7 +121,7 @@ Satellite connection timing inconsistent with claimed orbital position.
 ### SAT_004: Rapid Switching
 **Severity:** MEDIUM
 
-Abnormally frequent satellite handoffs (>10 per hour).
+Abnormally frequent satellite handoffs. The live check fires on 3 or more satellite connection events within 60 seconds; the reference heuristic (`SwitchingHeuristics`) treats more than 10 handoffs per hour as unusual.
 
 **Expected:** LEO satellites pass overhead in ~10-15 minutes, with predictable handoff patterns.
 
@@ -128,9 +131,9 @@ Abnormally frequent satellite handoffs (>10 per hour).
 Network forced from better technology (5G/LTE) to satellite when terrestrial signal was adequate.
 
 ### SAT_006: Frequency Mismatch
-**Severity:** CRITICAL
+**Severity:** CRITICAL (live anomaly `NRARFCN_NTN_BAND_INVALID`: MEDIUM)
 
-Claimed satellite connection using non-NTN frequency bands.
+Claimed satellite connection using non-NTN frequency bands. The live check compares the registered NR cell's NR-ARFCN with the NTN downlink ranges 303600-311800 (n253/n255), 434000-440000 (n256) and 496700-500000 (n254).
 
 ### SAT_007: Urban Satellite
 **Severity:** MEDIUM
@@ -140,6 +143,8 @@ Satellite connection activated in urban area with known cellular coverage.
 ## Android API Integration
 
 ### SatelliteManager API (Android 14+)
+
+The app reaches `SatelliteManager` by reflection (`SatelliteMonitorManager.kt`, `SatelliteManagerBridge.kt`); the snippet below is illustrative. Its listeners need `SATELLITE_COMMUNICATION`, which only OEM/platform builds are granted.
 
 ```kotlin
 // Check satellite support
@@ -204,13 +209,26 @@ object ModemState {
 ## Implementation Files
 
 ```
-flock-you-android/
-└── app/src/main/java/com/flockyou/android/
-    ├── monitoring/
-    │   ├── SatelliteMonitor.kt           # Core monitoring service
-    │   └── SatelliteDetectionHeuristics.kt # Detection rules & specs
-    └── ui/screens/
-        └── SatelliteScreen.kt            # UI composables
+app/src/main/java/com/flockyou/
+├── monitoring/
+│   ├── SatelliteMonitor.kt                 # Core monitor: state, constants, anomaly types
+│   ├── SatelliteMonitorConnection.kt       # Telephony callbacks, connection type / provider detection
+│   ├── SatelliteMonitorAnomalyChecks.kt    # Connection anomaly checks, NR-ARFCN check
+│   ├── SatelliteMonitorDetection.kt        # Comprehensive detection categories (not invoked)
+│   ├── SatelliteMonitorManager.kt          # SatelliteManager probing (reflection)
+│   ├── SatelliteManagerBridge.kt           # SatelliteManager listener bridge
+│   ├── SatelliteMonitorConversion.kt       # Anomaly -> DetectionMethod mapping
+│   ├── SatelliteNameMatcher.kt             # Token-based operator name matching
+│   ├── SatelliteAnomalyKeys.kt             # Detail keys, SatelliteClassification
+│   ├── SatelliteDetectionHeuristics.kt     # Reference specs & heuristics
+│   ├── SatelliteDetectionHeuristicsRules.kt       # SAT_001-SAT_007 rule list, confirmation steps
+│   ├── SatelliteDetectionHeuristicsEnvironment.kt # Environment classification helpers
+│   └── SatelliteDetectionHeuristicsLlmText.kt     # LLM text
+├── detection/handler/
+│   └── SatelliteDetectionHandler.kt        # Anomaly -> Detection, thresholds, scoring
+└── ui/screens/
+    ├── SatelliteScreen.kt                  # Satellite status overview
+    └── SatelliteDetection*.kt              # Satellite detection screen, tabs and cards
 ```
 
 ## Permissions Required
@@ -218,9 +236,11 @@ flock-you-android/
 ```xml
 <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-<uses-feature android:name="android.hardware.telephony.satellite" 
-              android:required="false" />
+<!-- signature|privileged: granted to OEM/platform builds only -->
+<uses-permission android:name="android.permission.SATELLITE_COMMUNICATION" />
 ```
+
+The manifest declares no `uses-feature` for satellite; the `android.hardware.telephony.satellite` system feature is queried at runtime with `hasSystemFeature()`.
 
 ## References
 

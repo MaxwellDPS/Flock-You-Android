@@ -98,6 +98,30 @@ flowchart TB
 
 The system implements multiple detection methods, each targeting different aspects of GNSS spoofing and jamming attacks.
 
+### Implementation Status: What Runs on the Device
+
+GNSS detection is **disabled by default** (`enableGnssDetection = false` in `data/DetectionSettings.kt`); the PARANOID preset or the GNSS master toggle turns it on. The code lives in `monitoring/GnssSatelliteMonitor.kt` and its split files (`GnssSatelliteMonitorAnalysis.kt` - anomaly checks and reporting, `...Patterns.kt` - cross-constellation, environment and geometry analysis, `...Conversion.kt` - likelihood calculation, `...Measurements.kt` - raw measurements, clock and multipath), plus `detection/gnss/GnssConstellationMatcher.kt` and `detection/gnss/GnssSignalLossClassifier.kt`.
+
+The monitor reports these anomalies (stored with device type `GNSS_SPOOFER`, impact factor 1.8):
+
+| Anomaly | Reported when | Reported at |
+|---------|---------------|-------------|
+| `SPOOFING_DETECTED` | Spoofing likelihood >= 80% or spoofing risk level CRITICAL, and the signals do not look like indoor attenuation | CRITICAL |
+| `JAMMING_DETECTED` | Sudden loss of signals (jamming indicators, jamming likelihood >= 80%, at most 8 satellites visible), for as long as the loss lasts | MEDIUM; HIGH once the loss has lasted 3 minutes; CRITICAL when receiver gain (AGC) fell >= 5 dB (see 2.3) |
+| `SIGNAL_UNIFORMITY` | C/N0 variance < 0.15 without a good fix (or with other strong indicators); variance < 0.5 only with other strong indicators; never with 30+ satellites in the fix or while jamming is flagged | MEDIUM (< 0.15) or LOW |
+| `CLOCK_ANOMALY` | More than 10 drift jumps and an ERRATIC drift trend | HIGH |
+| `ELEVATION_ANOMALY` | More than 5 low-elevation/high-signal satellites and spoofing likelihood >= 50% | HIGH |
+| `MULTIPATH_SEVERE` | See 2.7 (the Multipath pattern is off by default) | - |
+
+`IMPOSSIBLE_GEOMETRY`, `SUDDEN_SIGNAL_LOSS`, `CONSTELLATION_DROPOUT` and `CN0_SPIKE` exist in the `GnssAnomalyType` enum but nothing reports them (constellation dropout is deliberately suppressed). The Kremlin-pattern, gradual-drift and constellation-targeting analysers (`detectKremlinPattern`, `detectGradualDrift`, `detectConstellationTargeting` in `GnssSatelliteMonitorPatterns.kt`) are **not called**: as written they would raise false alarms, so sections 2.8, 3.1 and 3.2 describe those attacks as background, not as live checks.
+
+Every anomaly passes two gates before it is reported (`reportAnomaly` in `GnssSatelliteMonitorAnalysis.kt`):
+
+1. **Confirmation**: repeated detections inside a window - spoofing and jamming 6 in 2 minutes, signal uniformity and elevation anomaly 8 in 5 minutes, clock anomaly 10 in 5 minutes, multipath 10 in 10 minutes. At CRITICAL confidence 3 detections in the window are enough.
+2. **Cooldown**: one report per anomaly type per 5 minutes (`DEFAULT_ANOMALY_COOLDOWN_MS`; adjustable 60-300 s), except that a report more severe than the previous one of its type is let through.
+
+The diagrams below are conceptual. In particular the reported threat level is taken from the anomaly's confidence (CRITICAL/HIGH/MEDIUM/LOW), not from likelihood bands, and the state machine's timings stand in for the confirmation and cooldown rules above.
+
 ### Detection Pipeline Overview
 
 The following diagram illustrates how incoming satellite data flows through the detection system:
@@ -211,7 +235,9 @@ const val LOW_ELEVATION_HIGH_SIGNAL_CN0 = 40.0       // dB-Hz
 
 // Detection: Count satellites where:
 //   elevation < 5 degrees AND C/N0 > 40 dB-Hz
+// (only satellites with ephemeris or almanac: elevation reads 0 before that)
 // If count > 2, this is a strong spoofing indicator
+// A separate ELEVATION_ANOMALY is reported when count > 5 and spoofing likelihood >= 50%
 ```
 
 ### 2.3 Jamming Detection
@@ -236,6 +262,18 @@ const val JAMMING_MAX_SATELLITES_FOR_DETECTION = 8   // Can't claim jamming with
 3. Loss of position fix
 4. All constellations affected uniformly (not just one)
 
+`analyzeJamming` (`GnssSatelliteMonitorAnalysis.kt`) flags jamming when at least 3 of these 4 hold: signal drop greater than `JAMMING_MIN_SIGNAL_DROP_DB`, loss of 10+ satellites leaving fewer than 4, every constellation averaging below 25 dB-Hz, fewer than 4 satellites visible. It never flags with more than 8 satellites visible or 4+ used in the fix.
+
+**Jamming versus a tunnel:** a sudden total loss looks the same on C/N0 and satellite counts whether the cause is a jammer or a tunnel, car park or lift, so `GnssSignalLossClassifier` (`detection/gnss/`) grades it:
+
+| Evidence | Reported at |
+|----------|-------------|
+| Loss alone | MEDIUM, worded as possibly environmental |
+| Loss has lasted 3 minutes (`STRUCTURE_ENTRY_WINDOW_MS = 180_000`) | HIGH |
+| Receiver gain (AGC) fell >= 5 dB below baseline (`AGC_JAMMING_DROP_DB`), sample no older than 10 s | CRITICAL |
+
+AGC rises when a structure blocks the sky and falls when strong in-band power arrives. The AGC baseline is a slow average (5% weight per new sample) updated only while a fix is held, so a jammer cannot drag it down. Many devices do not report AGC; on those the level cannot exceed HIGH.
+
 ### 2.4 Cross-Constellation Validation
 
 Different satellite constellations should provide consistent positions. If one constellation behaves differently, it may indicate selective interference.
@@ -249,8 +287,10 @@ const val GPS_GLONASS_DEVIATION_THRESHOLD = 15.0             // dB-Hz
 // Spoofing indicators:
 // - All constellations have identical signal strength (range < 2 dB-Hz)
 // - All constellations have suspiciously similar low variance
-// - GPS anomalous but GLONASS normal = "Kremlin pattern"
+// - GPS anomalous but GLONASS normal = "Kremlin pattern" (analyser exists but is not called)
 ```
+
+**Expected constellations:** `GnssConstellationMatcher` compares the tracked constellations with those expected at the location (GPS, GLONASS, Galileo and BeiDou everywhere; QZSS and NavIC in their service areas; SBAS never required). A match below 50% counts as "missing expected constellations". The comparison is not scored when fewer than 4 satellites are tracked or nothing is observed (the score is then 100 and marked not meaningful), and a constellation the receiver has never reported is not expected.
 
 ### 2.5 Clock Drift Analysis
 
@@ -259,7 +299,7 @@ GNSS provides highly accurate timing. Clock anomalies can indicate signal manipu
 ```kotlin
 // Thresholds from GnssSatelliteMonitor.kt
 const val MAX_CLOCK_DRIFT_NS = 1_000_000L              // 1ms max drift between measurements
-const val driftJumpThresholdNs = 100_000L             // 100 microseconds
+var driftJumpThresholdNs = 100_000L                   // 100 microseconds (default; follows the clock-drift slider)
 
 // Clock drift trends:
 enum class DriftTrend {
@@ -269,6 +309,8 @@ enum class DriftTrend {
     ERRATIC      // Unstable - possible meaconing attack
 }
 ```
+
+The drift is computed from the receiver's `fullBiasNanos`; a hardware clock discontinuity restarts the tracking instead of counting as a jump. A `CLOCK_ANOMALY` is reported only when there are more than 10 drift jumps and the trend is ERRATIC (the raw-measurement path additionally requires the last drift to exceed 10x `MAX_CLOCK_DRIFT_NS`).
 
 ### 2.6 Geometry Anomaly Detection
 
@@ -327,6 +369,7 @@ flowchart TB
 - Good geometry = wide elevation spread + good azimuth coverage
 - Geometry score ranges from 0.0 to 1.0
 - Score < 0.4 indicates poor geometry (may be environmental or spoofing)
+- `analyzeGeometry` (`GnssSatelliteMonitorPatterns.kt`) classifies the elevation distribution as "Clustered" (variance < 100 and mean > 30 degrees, score 0.3), "Narrow" (variance < 200) or "Normal"; azimuth coverage is the share of twelve 30-degree sectors that contain a satellite. A "Clustered" distribution adds to the spoofing likelihood (5.1); no separate geometry anomaly is reported.
 
 ### 2.7 Multipath Detection
 
@@ -345,9 +388,13 @@ const val MULTIPATH_SUPPRESS_ABOVE_SATELLITES = 15  // Don't report with 15+ sat
 // - Areas with trees or vegetation
 ```
 
+Multipath is reported only when more than 85% of raw measurements carry the multipath indicator, at least 4 measurements exist, the fix is degraded (fewer than 15 satellites used and no good fix), fewer than 30 satellites are in the fix, and either all constellations are affected alike or there is no fix. The Multipath pattern is disabled by default.
+
 ### 2.8 Gradual Drift Detection (Iranian-Style Attack)
 
-Detects steady position drift in one direction - characteristic of "lead-away" spoofing.
+Describes steady position drift in one direction - characteristic of "lead-away" spoofing.
+
+> **Not active.** `detectGradualDrift` and `updatePositionForDriftDetection` have no callers. Without an independent motion reference, walking or driving in a straight line is indistinguishable from this attack, so the check is not run. The constants below exist in the code but produce no detections.
 
 ```kotlin
 // Thresholds from GnssSatelliteMonitor.kt
@@ -379,7 +426,7 @@ stateDiagram-v2
     INVESTIGATING --> NORMAL: All indicators clear
 
     CONFIRMED_THREAT --> NORMAL: Threat clears\nfor > 30 seconds
-    FALSE_POSITIVE --> NORMAL: Suppression expires\n(2 minutes for indoor)
+    FALSE_POSITIVE --> NORMAL: Suppression expires\n(5 minutes for indoor)
 
     note right of NORMAL
         Continuous monitoring
@@ -469,9 +516,10 @@ flowchart TB
     style GLO fill:#69db7c,stroke:#37b24d,color:#000
 ```
 
-**Detection:**
+**Detection (not active - `detectKremlinPattern` exists in `GnssSatelliteMonitorPatterns.kt` but is not called):**
 ```kotlin
-// Kremlin pattern detected when:
+// Kremlin pattern would be detected when:
+// 0. At least 4 GPS and 4 GLONASS satellites are tracked
 // 1. GPS anomaly score >= 40%
 // 2. GLONASS health score >= 70%
 // 3. GPS-GLONASS signal deviation > 5 dB-Hz or GPS anomaly score >= 50%
@@ -487,7 +535,7 @@ flowchart TB
 - Position drift is gradual (meters per second) to avoid detection
 - Requires persistent signal manipulation
 
-**Detection:**
+**Detection (not active, see 2.8):**
 - Track position history over time
 - Look for consistent drift in one direction
 - Flag if drift rate exceeds 5 m/s with >80% directional consistency
@@ -656,7 +704,8 @@ flowchart TB
 
 **Expected Visibility:**
 ```kotlin
-// Expected when: latitude 20-50 AND longitude 120-150 (Japan region)
+// Expected when: latitude -50..55 AND longitude 90..180 (Asia-Oceania service area)
+// GnssConstellationMatcher.inQzssServiceArea
 ```
 
 ### 4.6 IRNSS/NavIC (India)
@@ -672,7 +721,8 @@ flowchart TB
 
 **Expected Visibility:**
 ```kotlin
-// Expected when: latitude 0-40 AND longitude 60-100 (India region)
+// Expected when: latitude -10..50 AND longitude 50..115 (India and surroundings)
+// GnssConstellationMatcher.inNavicServiceArea
 ```
 
 ### 4.7 SBAS (Augmentation Systems)
@@ -705,8 +755,10 @@ The system calculates spoofing likelihood as a percentage (0-100%).
 | Very low uniformity score (<0.01) | +20% |
 | Abnormally high signal (>55 dB-Hz) | +15% |
 | No ephemeris data | +10% |
-| All constellations identical signals | +20% |
-| Cross-constellation identical variance | +15% |
+| All constellations identical signals (3+ constellations, range < 2 dB-Hz) | +25% and +20% |
+| All constellations similar low variance | +15% |
+
+Consistent, healthy constellations subtract 15 or 25 points in the cross-constellation check. The uniformity factor is not counted when the signals look like indoor attenuation (variance < 0.15 with an average below 25 dB-Hz).
 
 **Reducing Factors (Strong fix evidence against spoofing):**
 
@@ -716,6 +768,8 @@ The system calculates spoofing likelihood as a percentage (0-100%).
 | 20+ satellites in fix | x0.5 (50% reduction) |
 | 10+ satellites in fix | x0.7 (30% reduction) |
 | 4+ consistent constellations | x0.6 (40% reduction) |
+
+After these reductions a CRITICAL spoofing risk level multiplies the score by 1.3 (capped at 95) and a HIGH level by 1.2 (capped at 85). The risk level comes from `analyzeSpoofingRisk`, which counts risk factors: uniform C/N0 (+2), any C/N0 above 55 dB-Hz (+1), more than 2 low-elevation/high-signal satellites (+2), a single constellation with 6+ satellites (+1), no ephemeris (+1); 5+ = CRITICAL, 4 = HIGH, 3 = MEDIUM, 1-2 = LOW.
 
 ### 5.2 Jamming Likelihood Calculation
 
@@ -733,10 +787,16 @@ Jamming likelihood is ZERO if:
 | C/N0 below baseline with satellite loss | Up to +25% |
 | Lost >50% satellites, now <4 | +35% |
 
+The result is halved if 4 or more satellites are still visible.
+
 ### 5.3 Severity Level Mapping
 
+Stored detections take their threat level from the anomaly's confidence (`reportAnomaly`: CRITICAL/HIGH/MEDIUM/LOW confidence map to the same threat level) and their score from `anomalyToDetection` in `GnssSatelliteMonitor.kt`: CRITICAL 95, HIGH 75, MEDIUM 50, LOW 25. Which confidence each anomaly is reported at is listed in section 2.
+
+`GnssDetectionHandler` also contains the likelihood-band mapping below, but the scanning service does not route monitor anomalies through it:
+
 ```kotlin
-// From GnssDetectionHandler.kt
+// From GnssDetectionHandler.kt (not on the live path)
 fun calculateThreatLevel(spoofing: Float, jamming: Float): ThreatLevel {
     val maxLikelihood = maxOf(spoofing, jamming)
     return when {
@@ -757,6 +817,8 @@ fun calculateThreatLevel(spoofing: Float, jamming: Float): ThreatLevel {
 | HIGH | Strong indication of attack | 3 contributing factors |
 | MEDIUM | Suspicious, investigate | 2 contributing factors |
 | LOW | Minor anomaly, monitor | 1 contributing factor |
+
+The factor counts are the `minFactors` values declared on `AnomalyConfidence`; the monitor does not count factors to pick a level. Each check assigns its confidence directly (see the table in section 2).
 
 ---
 
@@ -996,7 +1058,7 @@ flowchart TB
     ENV --> OPEN{Open Sky?}
 
     INDOOR -->|Yes| IND_CHECK{Signal < 25 dB-Hz\nAND < 4 satellites?}
-    IND_CHECK -->|Yes| IND_SUPPRESS[Suppress Alert\n80% threat reduction\n2 minute duration]
+    IND_CHECK -->|Yes| IND_SUPPRESS[Suppress Alert\n80% threat reduction\n5 minute duration]
     IND_CHECK -->|No| INVESTIGATE[Investigate Further]
 
     URBAN -->|Yes| URB_CHECK{CN0 variance > 8 dB-Hz?}
@@ -1019,6 +1081,8 @@ flowchart TB
     style OPEN_ALERT fill:#ff6b6b,stroke:#c92a2a,color:#000
 ```
 
+**How this is applied in the code:** `assessEnvironmentContext` (`GnssSatelliteMonitorPatterns.kt`) computes a suppression factor (0.8 indoor, 0.4 urban, 0.3 natural obstruction, otherwise 0). The factor is reported as the environment confidence shown in the UI and given to the LLM prompt; it is not multiplied into the likelihood or the threat score. What actually blocks reports is: spoofing and signal-uniformity anomalies are not reported when the signals look like indoor attenuation (C/N0 variance < 0.15 with an average below 25 dB-Hz and 4+ satellites), and the fix-quality multipliers in 5.1.
+
 ### 8.1 Urban Canyon Behavior
 
 **Characteristics:**
@@ -1037,7 +1101,7 @@ flowchart TB
 ```kotlin
 // Detection logic from GnssSatelliteMonitor.kt
 val likelyUrban = cn0Variance > URBAN_MULTIPATH_CN0_VARIANCE_THRESHOLD // 8.0 dB-Hz
-// Applies 40% threat score reduction when detected
+// Sets a 0.4 suppression factor (environment confidence 60%); see the note above
 ```
 
 ### 8.2 Indoor/Tunnel Behavior
@@ -1060,9 +1124,9 @@ val likelyUrban = cn0Variance > URBAN_MULTIPATH_CN0_VARIANCE_THRESHOLD // 8.0 dB
 val likelyIndoor = avgSignal < INDOOR_SIGNAL_THRESHOLD  // 25.0 dB-Hz
                    && satellitesUsedInFix < MIN_SATELLITES_FOR_FIX  // 4
 
-// Applies 80% threat score reduction
-// Suppression continues for 2 minutes after indoor detection
-const val INDOOR_SUPPRESSION_DURATION_MS = 120_000L
+// Sets a 0.8 suppression factor (environment confidence 20%); see the note above
+// The indoor state is held for 5 minutes after indoor detection
+const val INDOOR_SUPPRESSION_DURATION_MS = 300_000L
 ```
 
 ### 8.3 Near Water Reflections
@@ -1133,7 +1197,7 @@ const val INDOOR_SUPPRESSION_DURATION_MS = 120_000L
 
 1. **Indoor environments:**
    - Weak signals and reduced variance
-   - Suppressed after 2 minutes of indoor detection
+   - Indoor state is held for 5 minutes after indoor detection
 
 2. **Device calibration issues:**
    - Some receivers have AGC that normalizes signal levels
@@ -1307,19 +1371,26 @@ const val DRIFT_DIRECTION_CONSISTENCY_THRESHOLD = 0.8f
 
 // Environmental suppression
 const val INDOOR_SIGNAL_THRESHOLD = 25.0              // dB-Hz
-const val INDOOR_SUPPRESSION_DURATION_MS = 120_000L   // 2 minutes
+const val INDOOR_SUPPRESSION_DURATION_MS = 300_000L   // 5 minutes
 const val URBAN_MULTIPATH_CN0_VARIANCE_THRESHOLD = 8.0  // dB-Hz
 
 // Jamming detection
 const val JAMMING_MIN_SATELLITE_LOSS = 10
 const val JAMMING_MIN_SIGNAL_DROP_DB = 10.0           // dB
 
-// Spoofing/Jamming likelihood thresholds
-const val SPOOFING_HIGH_THRESHOLD = 70f
-const val SPOOFING_MEDIUM_THRESHOLD = 40f
-const val JAMMING_HIGH_THRESHOLD = 70f
-const val JAMMING_MEDIUM_THRESHOLD = 40f
+// Spoofing/Jamming likelihood thresholds (DetectionConstants.Gnss, used by GnssDetectionHandler)
+const val SPOOFING_HIGH_THRESHOLD = 85f
+const val SPOOFING_MEDIUM_THRESHOLD = 75f
+const val JAMMING_HIGH_THRESHOLD = 85f
+const val JAMMING_MEDIUM_THRESHOLD = 75f
+
+// Signal-loss grading (GnssSignalLossClassifier)
+const val AGC_JAMMING_DROP_DB = 5.0                   // dB
+const val AGC_SAMPLE_MAX_AGE_MS = 10_000L
+const val STRUCTURE_ENTRY_WINDOW_MS = 180_000L        // 3 minutes
 ```
+
+The constants above are in the `GnssSatelliteMonitor` companion object unless noted. The threshold sliders (C/N0 deviation, clock drift, minimum satellites) adjust `JAMMING_MIN_SIGNAL_DROP_DB`, `MAX_CLOCK_DRIFT_NS`, the drift-jump threshold and `MIN_SATELLITES_FOR_FIX` through `detection/config/ThresholdMapping.kt`; default sliders reproduce these values. The position-jump slider is not applied to any check.
 
 ---
 

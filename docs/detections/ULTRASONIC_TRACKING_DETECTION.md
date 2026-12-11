@@ -81,13 +81,15 @@ sequenceDiagram
 
 ## 2. Detection Methods
 
+Ultrasonic detection is **disabled by default** (`enableUltrasonicDetection = false` in `data/DetectionSettings.kt`) because it uses the microphone; it must be enabled in detection settings, and OEM builds can remove it with the `OEM_FEATURE_ULTRASONIC_ENABLED` flag. Audio is analysed in memory in an encrypted buffer and is never written to disk or sent off the device; only frequency and level figures are kept. Detections are stored as device type `ULTRASONIC_BEACON` (impact factor 1.0).
+
 ### Detection Pipeline Overview
 
 The system uses a multi-stage pipeline to detect and classify ultrasonic beacons:
 
 ```mermaid
 flowchart LR
-    A[Audio Input] --> B[FFT Analysis]
+    A[Audio Input] --> B[Spectrum Analysis]
     B --> C[Frequency Detection]
     C --> D[Pattern Matching]
     D --> E[Confidence Scoring]
@@ -165,32 +167,16 @@ gantt
 | 20.0 kHz | Shopkick | Retail Presence |
 | 20.0-21.0 kHz | Samba TV | Smart TV ACR |
 
-### Goertzel Algorithm
+### Spectrum Analysis
 
-Rather than performing a full FFT (Fast Fourier Transform), the system uses the **Goertzel algorithm** for efficient single-frequency detection:
+Each 4096-sample frame is analysed by `UltrasonicSpectrum.analyze` (`service/UltrasonicSpectrum.kt`):
 
-```kotlin
-// From UltrasonicDetector.kt - Goertzel implementation
-private fun goertzel(samples: ShortArray, count: Int, targetFreq: Int): Double {
-    val normalizedFreq = targetFreq.toDouble() / SAMPLE_RATE
-    val coeff = 2 * kotlin.math.cos(2 * Math.PI * normalizedFreq)
+1. A **Hann window** is applied so a strong tone does not leak into every other bin.
+2. **Every DFT bin** in the analysed band is evaluated (each with a Goertzel recurrence), not just a fixed grid of frequencies. Levels are in **dBFS**: a full-scale sine reads 0 dB regardless of frame length.
+3. Bins are grouped into **100 Hz buckets**; the strongest bin of each bucket is kept, and its frequency is refined by parabolic interpolation so the real tone frequency can be tracked for the stability check.
+4. The **median bin level** across the band is the noise-floor estimate. The median ignores the few bins a beacon occupies, so the floor follows the room, not the signal. The detector smooths it (90% previous, 10% new) after seeding it from the first frame.
 
-    var s0: Double
-    var s1 = 0.0
-    var s2 = 0.0
-
-    for (i in 0 until minOf(count, samples.size)) {
-        s0 = samples[i] / 32768.0 + coeff * s1 - s2
-        s2 = s1
-        s1 = s0
-    }
-
-    val power = s1 * s1 + s2 * s2 - s1 * s2 * coeff
-    return sqrt(abs(power))
-}
-```
-
-The Goertzel algorithm is O(N) per frequency and more efficient than FFT when detecting a small number of specific frequencies.
+A bucket counts as detected in a frame when its peak is more than the detection threshold above the noise floor; a frequency needs at least 3 such frames in one scan to be processed.
 
 ### FFT Configuration
 
@@ -209,24 +195,27 @@ private const val BUFFER_SIZE_MULTIPLIER = 4
 
 ```kotlin
 // From UltrasonicDetector.kt
-private const val DETECTION_THRESHOLD_DB = 30.0  // Signal must be 30dB above noise floor
-private const val AMPLITUDE_STABILITY_THRESHOLD = 3.0  // dB variance for steady signal
+private const val DETECTION_THRESHOLD_DB = 20.0  // dB above the median noise floor
+internal const val AMPLITUDE_STABILITY_THRESHOLD = 3.0  // dB variance for steady signal
 ```
 
-A signal must be **30 dB above the noise floor** to be considered for detection. This threshold reduces false positives from ambient noise while still catching legitimate beacons.
+A signal must be **20 dB above the noise floor** (the median level of the analysed band) to be considered for detection. The amplitude slider and the frequency-range sliders in detection settings shift this threshold and the analysed band through `detection/config/ThresholdMapping.kt` (threshold limited to 6-60 dB, upper edge to the 22,050 Hz Nyquist limit); default sliders give exactly 20 dB and 17,500-22,000 Hz.
 
 ### Persistence Requirements
 
 ```kotlin
 // From UltrasonicDetector.kt
 private const val BEACON_DURATION_THRESHOLD_MS = 5_000L   // Must persist for 5 seconds
-private const val MIN_DETECTIONS_TO_CONFIRM = 5           // Require 5 detections
-private const val MIN_PERSISTENCE_FOR_ALERT_MS = 5_000L   // 5+ seconds for alert
+internal const val MIN_DETECTIONS_TO_CONFIRM = 5          // Require 5 detections
+internal const val MIN_PERSISTENCE_FOR_ALERT_MS = 5_000L  // 5+ seconds for alert
 ```
 
 - A beacon must be detected **at least 5 times** before being shown in the UI
 - Detection must persist for **at least 5 seconds** to trigger an alert
 - This filters out transient noise spikes and brief environmental interference
+- A detection counts once per scan (5-second scan every 20 seconds by default), so confirmation takes five scans
+- A confirmed beacon becomes an anomaly only if it also has tracking likelihood >= 40%, false-positive likelihood <= 60%, and either a stable frequency or a known-source match (`UltrasonicDetectorScanProcessing.kt`). If a gate or the cooldown rejects it, it is re-evaluated on later scans
+- The same anomaly type is reported at most once per minute (`ANOMALY_COOLDOWN_MS = 60_000`); beacons not heard for 2 minutes are dropped
 
 ### Modulation Pattern Detection
 
@@ -254,7 +243,7 @@ True tracking beacons maintain precise frequencies (within +/-10 Hz), while envi
 
 ```kotlin
 // From UltrasonicDetector.kt
-private const val FREQUENCY_STABILITY_TOLERANCE_HZ = 10  // True beacons are precise
+internal const val FREQUENCY_STABILITY_TOLERANCE_HZ = 10  // True beacons are precise
 ```
 
 ---
@@ -575,22 +564,22 @@ The system applies multiple heuristics to reduce false positives:
 
 1. **Concurrent Detection Check**: If 5+ frequencies are detected simultaneously, likely ambient noise
    ```kotlin
-   private const val MAX_CONCURRENT_BEACONS_FOR_NOISE = 4
+   internal const val MAX_CONCURRENT_BEACONS_FOR_NOISE = 4
    ```
 
 2. **Frequency Stability**: True beacons are precise (+/-10 Hz), noise drifts
    ```kotlin
-   private const val FREQUENCY_STABILITY_TOLERANCE_HZ = 10
+   internal const val FREQUENCY_STABILITY_TOLERANCE_HZ = 10
    ```
 
 3. **Amplitude Stability**: True beacons have consistent amplitude
    ```kotlin
-   private const val AMPLITUDE_STABILITY_THRESHOLD = 3.0  // dB variance
+   internal const val AMPLITUDE_STABILITY_THRESHOLD = 3.0  // dB variance
    ```
 
 4. **Duration Filtering**: Require 5+ seconds persistence
    ```kotlin
-   private const val MIN_PERSISTENCE_FOR_ALERT_MS = 5_000L
+   internal const val MIN_PERSISTENCE_FOR_ALERT_MS = 5_000L
    ```
 
 5. **Amplitude Profile Analysis**: ERRATIC profiles indicate noise
@@ -664,7 +653,7 @@ stateDiagram-v2
 The system calculates a **tracking likelihood percentage** (0-100%) based on multiple factors:
 
 ```kotlin
-// From UltrasonicDetector.kt
+// From UltrasonicDetectorAnalysis.kt
 var trackingLikelihood = confidence * 0.4f
 
 // Cross-location detection boosts (strongest indicators)
@@ -685,24 +674,30 @@ if (hasKnownModulation) trackingLikelihood += 15f
 // Category adjustments
 if (category == SourceCategory.TRACKING) trackingLikelihood += 10f
 if (category == SourceCategory.ADVERTISING) trackingLikelihood += 5f
+
+// Environmental context adjustments
+trackingLikelihood *= envContext.baseThreatMultiplier
+if (envContext == EnvironmentalContext.HOME && !followingUser) trackingLikelihood *= 0.5f
 ```
 
 ### Alert Thresholds
 
 ```kotlin
 // From UltrasonicDetector.kt
-private const val TRACKING_LIKELIHOOD_HIGH = 80f    // HIGH alert - definite tracking beacon
-private const val TRACKING_LIKELIHOOD_MEDIUM = 60f  // MEDIUM alert - likely tracking
-private const val TRACKING_LIKELIHOOD_LOW = 40f     // LOW alert - possible, needs monitoring
+internal const val TRACKING_LIKELIHOOD_HIGH = 80f    // HIGH alert - definite tracking beacon
+internal const val TRACKING_LIKELIHOOD_MEDIUM = 60f  // MEDIUM alert - likely tracking
+internal const val TRACKING_LIKELIHOOD_LOW = 40f     // LOW alert - possible, needs monitoring
 // Below 40% = INFO only, don't create anomaly record
 ```
 
 | Likelihood | Alert Level | Action |
 |------------|-------------|--------|
-| >= 80% | **CRITICAL/HIGH** | Immediate attention required |
-| 60-79% | **MEDIUM** | Likely tracking, monitor closely |
-| 40-59% | **LOW** | Possible tracking, continue monitoring |
+| >= 80% | **CRITICAL** | Immediate attention required |
+| 60-79% | **HIGH** | Likely tracking, monitor closely |
+| 40-59% | **MEDIUM** | Possible tracking, continue monitoring |
 | < 40% | **INFO** | No anomaly record created |
+
+These are the levels stored with the detection (`UltrasonicDetectorScanProcessing.kt`). Each drops one step (CRITICAL to HIGH, HIGH to MEDIUM, MEDIUM to LOW) when the false-positive likelihood is above 40%. The in-app timeline entry for the same beacon uses HIGH / MEDIUM / LOW for the three bands. The stored threat score is the fixed base score of the anomaly type: Cross-Device Tracking 85, Tracking Beacon 80, Continuous Ultrasonic 75, Advertising Beacon 70, Retail Beacon 65, Unknown Ultrasonic 60.
 
 ### Environmental Context Multipliers
 
@@ -774,6 +769,7 @@ if (followingUser) fpScore -= 30f
 if (beacon.seenAtOtherLocations > 0 && beacon.seenAtHomeLocation) fpScore -= 40f
 if (persistenceScore > 0.7f) fpScore -= 20f
 if (matchedSource != KnownBeaconType.UNKNOWN && confidence > 70f) fpScore -= 35f
+if (profile == AmplitudeProfile.PULSING || profile == AmplitudeProfile.MODULATED) fpScore -= 15f
 if (isFrequencyStable) fpScore -= 20f
 if (hasKnownModulation) fpScore -= 25f
 ```
@@ -1062,7 +1058,7 @@ Even after app uninstall, collected data persists with data brokers.
 
 ### Frequencies Outside Detection Range
 
-- **Below 17.5 kHz**: Near-ultrasonic frequencies not monitored
+- **Below 17.5 kHz**: Near-ultrasonic frequencies not monitored with the default frequency-range setting
 - **Above 22 kHz**: Beyond Nyquist limit with 44.1 kHz sampling
 - Some systems may use higher frequencies (48 kHz sampling would be needed)
 
@@ -1213,7 +1209,7 @@ ULTRASONIC_HIGH = 22000                // Hz
 NYQUIST_LIMIT = 22050                  // Hz
 
 // Detection Thresholds
-DETECTION_THRESHOLD_DB = 30.0          // dB above noise floor
+DETECTION_THRESHOLD_DB = 20.0          // dB above the median noise floor
 BEACON_DURATION_THRESHOLD_MS = 5000    // Minimum persistence
 MIN_DETECTIONS_TO_CONFIRM = 5          // Detection count
 ANOMALY_COOLDOWN_MS = 60000            // Between alerts
@@ -1236,4 +1232,4 @@ DEFAULT_SCAN_INTERVAL_MS = 20000       // Between scans
 
 ---
 
-*Document generated from UltrasonicDetector.kt and TrackerDatabase.kt source code analysis*
+*Document generated from source code analysis: `service/UltrasonicDetector.kt` and its split files (`UltrasonicDetectorAnalysis.kt`, `UltrasonicDetectorDescriptions.kt`, `UltrasonicDetectorScanProcessing.kt`), `service/UltrasonicSpectrum.kt` and `detection/framework/TrackerDatabase.kt`.*

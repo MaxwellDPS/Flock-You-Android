@@ -11,7 +11,7 @@ python3 -m pip install cryptography
 python3 scripts/open_evidence_bundle.py bundle.fyeb
 ```
 
-The script asks for the passphrase, decrypts, checks every file against the manifest, and unpacks into `bundle_contents/`. It runs offline. `--info` shows the header without a passphrase; `--verify-only` checks without writing files.
+The script asks for the passphrase (or takes it from the `FYEB_PASSPHRASE` environment variable), decrypts, checks every file against the manifest, and unpacks into `bundle_contents/` (the bundle's name without its extension plus `_contents`; `-o DIR` chooses another directory). It runs offline. `--info` shows the header and the SHA-256 of the whole file without a passphrase; `--verify-only` checks without writing files.
 
 Share the passphrase over a different channel than the file (in person, by phone, or a secure messenger), never in the same email.
 
@@ -33,6 +33,8 @@ All integers are big-endian.
 - Cipher: AES-256-GCM, 96-bit nonce, 128-bit tag.
 - Associated data: the 38 header bytes. A change to any header field therefore fails authentication exactly like a change to the ciphertext.
 - A wrong passphrase and a modified file give the same error. That is inherent to authenticated encryption.
+- The app requires a passphrase of at least 12 characters when it creates a bundle. The format itself sets no minimum.
+- A reader rejects a format version other than `1` or a KDF id other than `1`.
 
 The `openssl enc` command cannot decrypt this file: it does not support AES-GCM. Any library with PBKDF2 and AES-GCM can (Python `cryptography`, Go `crypto/cipher`, Java `javax.crypto`, WebCrypto).
 
@@ -62,6 +64,8 @@ The decrypted payload is an ordinary ZIP archive with flat file names:
   ]
 }
 ```
+
+Readers (the app and the script) refuse an archive with more than 64 members, more than 128 MiB of unpacked content, a duplicate member name, or a member name that is not a plain file name (`[A-Za-z0-9][A-Za-z0-9._-]{0,99}`). A file in the archive that the manifest does not list is reported, as is a listed file that is missing or whose size or hash differs.
 
 ## What the integrity checks prove
 

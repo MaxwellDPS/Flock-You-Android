@@ -284,6 +284,15 @@ sequenceDiagram
     User->>User: Document & Report if Needed
 ```
 
+### How the App Detects Drones
+
+Two independent paths, both using the phone's own radios:
+
+1. **Remote ID reception** (`detection/remoteid/`, `service/RemoteIdScanHooks.kt`): the app parses ASTM F3411 / OpenDroneID messages from Bluetooth advertisements (service data of 16-bit UUID 0xFFFA, legacy and extended), from the vendor element of WiFi beacons (Android 11+ only, where scan results expose beacon elements) and, opt-in, from WiFi Aware. Transports are merged into one detection per drone with method `DRONE_REMOTE_ID`. The flight track is then judged relative to the phone: approaching (`DRONE_INTERCEPT`, score 80), circling (`DRONE_CIRCLING`, 85) and following (`DRONE_FOLLOWING`, 88). Remote ID data is unauthenticated and can be wrong or forged.
+2. **WiFi drone signatures** (`RfSignalAnalyzer.checkForDrones`, part of RF analysis, off by default): a drone OUI match is reported at once (HIGH); an SSID-only match needs 2 sightings (MEDIUM). Reported as `RF_DRONE`, at most once per 5 minutes.
+
+A drone that does not broadcast Remote ID and has no recognisable WiFi signature is **not** detected. The app does not raise a "no Remote ID" alert: it cannot see a drone that transmits nothing it can parse. The "No Remote ID Detected" branch of the diagram above describes what an observer can conclude, not an app alert.
+
 ### DJI Drones
 
 DJI is the dominant consumer drone manufacturer. Their drones broadcast Remote ID via WiFi beacon.
@@ -294,7 +303,7 @@ DJI is the dominant consumer drone manufacturer. Their drones broadcast Remote I
 - **Remote ID Broadcast**: WiFi Beacon
 - **WiFi SSID Patterns**: `(?i)^mavic[-_]?(pro|air|mini|[0-9]).*`
 - **BLE Name Patterns**: `(?i)^(mavic|dji)[-_]?.*`
-- **MAC OUI Prefixes**: 60:60:1F, 34:D2:62, 48:1C:B9, 60:C7:98
+- **MAC OUI Prefixes**: 60:60:1F, 34:D2:62, 48:1C:B9, 60:C7:98 (profile data; the live WiFi drone check in `RfSignalAnalyzer` does not match 60:C7:98, which the IEEE registry assigns to Verifone)
 - **Typical Range**: Up to 10km (OcuSync 3.0)
 
 **Suspicious Indicators**:
@@ -409,6 +418,12 @@ stateDiagram-v2
         Bluetooth disconnects
     end note
 ```
+
+### How the App Detects Jamming
+
+- **WiFi environment** (`RfSignalAnalyzer.checkForJammer`): after a baseline of at least 10 scans with 5+ networks, a scan looks jammed when the network count falls to one third of the baseline or less **and** either no networks remain, or strong stable networks vanished abruptly (at least 2 networks at -70 dBm or better seen in 3 consecutive scans, and at least a third of such networks; `RfJammerEvidence.kt`), or the average signal fell by the jammer slider value (25 dB with the default slider). Three consecutive such scans are reported as `RF_JAMMER` at MEDIUM, five at HIGH. The baseline follows normal readings, and 20 low readings in a row are adopted as the new normal so a rural road does not alert forever. One report per anomaly type per 3 minutes.
+- **USB sniffer board energy readings** (`scanner/esp/EspRfEnergyDetector.kt`): with an ESP32 sniffer board that has a CC1101 or nRF24 module, a sub-GHz frequency (315, 433.92, 868.35, 915 MHz) held for 10 s at -65 dBm or more and 20 dB above its learned level, or 80% of the 2.4 GHz channels showing a strong carrier for 10 s, is reported. One held sub-GHz frequency is MEDIUM (score 60); several at once or the whole 2.4 GHz band is HIGH (score 85).
+- **GNSS jamming** is detected by the GNSS monitor, not here (see GNSS_SPOOFING_DETECTION.md). The app has no cellular-jammer detector; the cellular and GPS frequency tables below are background.
 
 ### GPS Jammers
 
@@ -708,7 +723,7 @@ Detection indicators include WiFi access points in patrol vehicles for data uplo
 #### Flock Safety
 - **WiFi SSID Patterns**: `(?i)^flock.*`, `(?i)^falcon.*`, `(?i)^sparrow.*`, `(?i)^condor.*`
 - **BLE Name Patterns**: `(?i)^flock.*`
-- **MAC OUI Prefixes**: 50:29:4D, 86:25:19 (Quectel LTE modems)
+- **MAC OUI Prefixes**: 50:29:4D (field-observed on Flock cameras; IEEE registrant is Nanjing IoT Sensor Technology), B4:1E:52 (Flock Safety's own IEEE assignment). 86:25:19 is no longer matched: it is a locally administered address whose universal form belongs to Samsung, and it was flagging phone hotspots
 - **Threat Score**: 95
 
 **Capabilities**:
@@ -889,7 +904,7 @@ The system identifies devices through multiple BLE characteristics:
 3. **Manufacturer Data**: BLE advertisement manufacturer-specific data
    - Apple (0x004C)
    - Samsung (0x0075)
-   - Tile (0x00C7)
+   - Tile (0x067C; also the Tile member service UUIDs 0xFEED/0xFEEC/0xFD84/0xFD83)
    - Nordic Semiconductor (0x0059)
 
 ### WiFi Pattern Matching
@@ -900,11 +915,31 @@ WiFi detection uses multiple methods:
    - Example: `(?i)^flock[_-]?.*` for Flock Safety cameras
 
 2. **MAC Address Prefix (OUI) Lookup**: First 3 octets identify manufacturer
-   - Quectel (50:29:4D) - used in Flock cameras
+   - 50:29:4D (IEEE: Nanjing IoT Sensor Technology) - field-observed on Flock cameras
    - Sierra Wireless (00:0E:8E) - used in police vehicles
    - Cradlepoint (00:30:44) - used in mobile surveillance
 
 3. **Hidden AP Detection**: Networks not broadcasting SSID but responding to probes
+
+### RF Environment Analysis
+
+RF analysis is **disabled by default** (`enableRfDetection = false` in `data/DetectionSettings.kt`; the PARANOID preset enables it). `service/RfSignalAnalyzer.kt` (with `RfHiddenNetworkAnalysis.kt`, `RfJammerEvidence.kt`, `RfSignalAnalyzerDebug.kt`) works on the phone's WiFi scan results (the BLE environment hook is currently a no-op); it does not need extra hardware. It reports:
+
+| Anomaly | Method / device type | Trigger | Base score |
+|---------|----------------------|---------|-----------|
+| Possible jammer | `RF_JAMMER` / `RF_JAMMER` | See section 4 | 85 |
+| Drone | `RF_DRONE` / `DRONE` | Drone OUI or SSID pattern (section 3) | 70 |
+| Surveillance area | `RF_SURVEILLANCE_AREA` / `SURVEILLANCE_INFRASTRUCTURE` | 8+ surveillance-camera WiFi networks in one scan (HIGH at 15+) | 65 |
+| Signal interference | `RF_INTERFERENCE` / `RF_INTERFERENCE` | Average signal changed by more than 20 dB for 3 consecutive scans (LOW; pattern off by default) | 55 |
+| Unusual activity (hidden networks) | `RF_UNUSUAL_ACTIVITY` / `RF_ANOMALY` | Only with the hidden-network option on (off by default): more than 40 networks, over 40% hidden, and at least 15 hidden with the default slider | 50 |
+
+The threat level comes from the confidence assigned by each check; the same anomaly type is reported at most once per 3 minutes. The jammer and hidden-network sliders map to these thresholds through `detection/config/ThresholdMapping.kt`; default sliders reproduce the built-in values.
+
+Additional inputs:
+
+- **Flipper Zero** (`scanner/flipper/`): sub-GHz scan results produce `RF_SPECTRUM_ANOMALY` and `RF_HIDDEN_TRANSMITTER` detections, and decoded tyre-pressure sensor frames feed TPMS following detection.
+- **TPMS vehicle following** (`detection/tpms/`): a tyre sensor ID seen at 3 places at least 500 m and 5 minutes apart, or re-encountered after 30 minutes of silence somewhere else, is reported as `RF_TPMS_FOLLOWING` (device type `VEHICLE_TPMS`). Evidence is kept for 14 days; sensors of the user's own vehicle are learned and excluded. Plain sightings are stored as INFO.
+- **ESP32 USB sniffer board** (`scanner/esp/`, `service/EspSnifferSubsystem.kt`): an optional board on the USB port that adds WiFi, BLE and 802.15.4 capture and, with CC1101 / nRF24 modules, the energy readings used for jammer detection (section 4).
 
 ### Behavioral Analysis
 
@@ -955,12 +990,20 @@ threat_score = base_likelihood * impact_factor * confidence
 | Cellebrite/GrayKey | 2.0 |
 | GNSS Spoofer/Jammer | 1.8 |
 | WiFi Pineapple | 1.8 |
+| RF Jammer | 1.8 |
 | Flipper Zero (spam mode) | 1.9 |
+| Flipper Zero | 1.5 |
 | Trackers (AirTag, Tile) | 1.5 |
+| Vehicle tyre sensor (TPMS) | 1.5 |
+| Drone | 1.4 |
 | Hidden Camera | 1.3 |
+| Hidden Transmitter | 1.3 |
 | Flock Safety Camera | 1.2 |
 | Ring Doorbell | 0.8 |
-| Traffic Camera | 0.6 |
+| Toll Reader | 0.6 |
+| Traffic Sensor, RF Interference, RF Anomaly | 0.5 |
+
+Values are from `detection/ImpactFactors.kt`.
 
 ---
 
@@ -1552,5 +1595,5 @@ Most states have laws against:
 ---
 
 *Document Version: 1.1*
-*Based on DetectionPatterns.kt and Detection.kt implementations*
+*Based on the pattern tables (`data/model/DetectionPatterns*.kt`, `SsidPatterns.kt`, `BleNamePatterns.kt`), `data/model/Detection.kt`, `service/RfSignalAnalyzer.kt`, `detection/remoteid/`, `detection/tpms/` and `scanner/esp/`.*
 *Last Updated: January 2026*

@@ -329,8 +329,8 @@ typedef struct __attribute__((packed)) {
 // IR Strobe (Opticom Verifier) - Traffic preemption test
 typedef struct __attribute__((packed)) {
     uint16_t frequency_hz;   // Strobe frequency (14=High Prio, 10=Low Prio)
-    uint8_t duty_cycle;      // PWM duty cycle 0-100
-    uint16_t duration_ms;    // How long to strobe (100-10000ms)
+    uint8_t duty_cycle;      // PWM duty cycle 1-100
+    uint16_t duration_ms;    // How long to strobe (100-5000ms)
 } FlockIrStrobePayload;
 
 // Wi-Fi Probe (Honey-Potter) - Fleet SSID probing
@@ -352,7 +352,7 @@ typedef struct __attribute__((packed)) {
 // GPIO Pulse (Ghost Car) - Inductive loop spoof
 typedef struct __attribute__((packed)) {
     uint32_t frequency_hz;   // Resonant frequency (20000-150000 Hz typical)
-    uint16_t duration_ms;    // Pulse duration (50-5000ms)
+    uint16_t duration_ms;    // Pulse duration (10-5000ms)
     uint16_t pulse_count;    // Number of pulses (1-20)
 } FlockGpioPulsePayload;
 
@@ -361,8 +361,8 @@ typedef struct __attribute__((packed)) {
 typedef struct __attribute__((packed)) {
     uint32_t frequency;      // Target frequency in Hz
     uint16_t data_len;       // Length of raw signal data
-    uint8_t repeat_count;    // Number of replays (1-100)
-    uint8_t data[MAX_REPLAY_DATA_SIZE]; // Captured signal data
+    uint8_t repeat_count;    // Number of replays (1-10)
+    uint8_t data[MAX_REPLAY_DATA_SIZE]; // Pulse durations in us: u16 pairs, HIGH byte first
 } FlockSubGhzReplayPayload;
 
 // Wiegand Replay (Replay Injector) - Card bypass

@@ -27,19 +27,24 @@ Flock You supports three build flavors, each designed for different deployment s
 | Flavor | Description | Installation Location | Signing | Privileges |
 |--------|-------------|----------------------|---------|------------|
 | **sideload** | Standard APK for end users | User space (`/data/app/`) | Any certificate | Standard Android permissions |
-| **system** | Privileged system app | `/system_ext/priv-app/` or `/system/priv-app/` | PRESIGNED (your certificate) | Enhanced permissions via whitelist |
+| **system** | Privileged system app | `/system_ext/priv-app/` or `/system/priv-app/` | Presigned (your certificate) | Enhanced permissions via whitelist |
 | **oem** | Platform-signed OEM app | `/system_ext/priv-app/` | Platform certificate | Maximum privileges |
 
 ### Privilege Levels and Capabilities
 
 | Capability | Sideload | System | OEM |
 |------------|----------|--------|-----|
-| WiFi Scanning | Subject to throttling (4 scans/2min) | Can disable throttling | Can disable throttling |
-| BLE Scanning | Duty-cycled by OS | Continuous (with whitelist) | Continuous |
-| MAC Address Access | Randomized only | Real hardware addresses | Real hardware addresses |
+| WiFi Scanning | Subject to throttling (4 scans/2min) | Throttling disabled only if `NETWORK_SETTINGS` is granted (a signature permission, so normally not for a presigned priv-app) | Can disable throttling |
+| WiFi scanning in deep doze | Paused by the system | Continues through `WifiScanner` only if `NETWORK_SETTINGS` is granted | Continues through `WifiScanner` |
+| BLE Scanning | Duty-cycled by OS | Continuous (with `BLUETOOTH_PRIVILEGED` in the whitelist) | Continuous |
+| MAC Address Access | Randomized only | Real addresses where `PEERS_MAC_ADDRESS` / `LOCAL_MAC_ADDRESS` are granted | Real hardware addresses |
 | Phone State (IMEI/IMSI) | Limited | Limited | Full access |
-| Process Persistence | Standard (may be killed) | Persistent | Persistent |
-| Background Start | Restricted | Allowed | Allowed |
+| Process Persistence | Standard (may be killed) | Standard; Doze exemption via `sysconfig-flockyou.xml` | Opt-in: `android:persistent` only when built with `-POEM_PERSISTENT_PROCESS=true` (default `false`) |
+| Background Start | Restricted | Allowed (`START_ACTIVITIES_FROM_BACKGROUND` in the whitelist) | Allowed |
+| Shannon modem diagnostics | No (flag fixed `false`) | No (flag fixed `false`) | Yes, if the image grants access to `/dev/umts_dm0` (see section 6) |
+| WiFi monitor-mode capture | No (flag fixed `false`) | No (flag fixed `false`) | Yes, if the image ships the sniffer daemon (see section 6) |
+
+The mode is detected at runtime by `PrivilegeModeDetector` (`privilege/PrivilegeMode.kt`) from the installed app's flags and granted permissions, not from the flavor alone.
 
 ### Target Audience
 
@@ -58,7 +63,7 @@ This guide is intended for:
 **Prerequisites:**
 - JDK 17
 - Android SDK with API 34
-- Gradle 8.x
+- Gradle 8.10.2 (via the wrapper, `./gradlew`)
 
 **Build Commands:**
 
@@ -75,20 +80,24 @@ This guide is intended for:
 
 **Output locations:**
 - Debug: `app/build/outputs/apk/oem/debug/app-oem-debug.apk`
-- Release: `app/build/outputs/apk/oem/release/app-oem-release.apk`
+- Release: `app/build/outputs/apk/oem/release/app-oem-release-unsigned.apk` (the `oem` flavor has no Gradle signing config; the ROM build signs it with the platform key)
+
+`assembleOemRelease` also runs `generateOemSystemFiles`, which writes the permission XML files for the configured package name to `app/build/generated/oem/` (see [System Integration](#5-system-integration-for-rom-builders)).
+
+The debug build type appends `.debug` to the application ID, so `oemDebug` installs as `com.flockyou.debug` and does not match the permission files keyed on `com.flockyou`. Put release builds in system images.
 
 ### Minimum Required Customizations
 
 For a basic OEM integration, you must:
 
-1. **Update the app name** in `app/src/main/res/values/strings.xml`:
+1. **Update the app name** in `app/src/oem/res/values/strings.xml` (the OEM label is `app_name_oem`; its default in `app/src/main/res/values/strings.xml` is "Flock You (OEM)"):
    ```xml
    <string name="app_name_oem">Your Brand Scanner</string>
    ```
 
-2. **Replace launcher icons** in `app/src/main/res/mipmap-*` directories
+2. **Replace launcher icons**: the app ships an adaptive icon only (`app/src/main/res/mipmap-anydpi-v26/` plus `drawable/ic_launcher_foreground.xml`). Override those in `app/src/oem/res/` (see [Replacing Launcher Icons](#replacing-launcher-icons))
 
-3. **Sign the APK** with your platform certificate or your own release key
+3. **Sign the APK** with your platform certificate (normally done by the ROM build)
 
 4. **Include permission whitelists** (see [System Integration](#5-system-integration-for-rom-builders))
 
@@ -98,7 +107,7 @@ For a basic OEM integration, you must:
 
 ### Changing the App Name
 
-The app name is controlled via string resources. For OEM builds, override these in a flavor-specific resource directory.
+The app name is controlled via string resources. The launcher label of each flavor comes from the `appLabel` manifest placeholder: `@string/app_name` (sideload), `@string/app_name_system` (system), `@string/app_name_oem` (oem). For OEM builds, override these in the flavor-specific resource directory.
 
 **Option 1: Override in main strings.xml**
 
@@ -108,16 +117,16 @@ Edit `app/src/main/res/values/strings.xml`:
     <!-- Default app names -->
     <string name="app_name">Flock You</string>
     <string name="app_name_system">Flock You (System)</string>
-    <string name="app_name_oem">Your Brand Scanner</string>  <!-- Change this -->
+    <string name="app_name_oem">Flock You (OEM)</string>  <!-- Change this -->
 
     <!-- App description shown in About screen -->
     <string name="app_description">Surveillance detection app</string>
 </resources>
 ```
 
-**Option 2: Create flavor-specific resources (recommended)**
+**Option 2: Flavor-specific resources (recommended)**
 
-Create: `app/src/oem/res/values/strings.xml`:
+Edit `app/src/oem/res/values/strings.xml` (it exists with the overrides commented out):
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
@@ -135,16 +144,18 @@ Create: `app/src/oem/res/values/strings.xml`:
 
 **File:** `app/src/main/res/values/colors.xml`
 
+The Compose theme (`ui/theme/Theme.kt`) reads its colors from these resources, so overriding a name in the `oem` source set changes the theme. The file defines the full Material 3 set as `md_theme_dark_*` and `md_theme_light_*`; excerpt:
+
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Primary brand color -->
-    <color name="primary">#00E676</color>
+    <!-- Primary brand color (dark theme) -->
+    <color name="md_theme_dark_primary">#00E676</color>
+    <color name="md_theme_dark_secondary">#FFB74D</color>
 
-    <!-- Background colors -->
-    <color name="ic_launcher_background">#0D1117</color>
-    <color name="background">#0D1117</color>
-    <color name="surface">#161B22</color>
+    <!-- Background colors (dark theme) -->
+    <color name="md_theme_dark_background">#0D1117</color>
+    <color name="md_theme_dark_surface">#161B22</color>
 
     <!-- Threat level colors (keep consistent for UX) -->
     <color name="threat_critical">#FF1744</color>
@@ -152,10 +163,16 @@ Create: `app/src/oem/res/values/strings.xml`:
     <color name="threat_medium">#FFB300</color>
     <color name="threat_low">#8BC34A</color>
     <color name="threat_info">#64B5F6</color>
+
+    <!-- Aliases -->
+    <color name="primary">@color/md_theme_dark_primary</color>
+    <color name="background">@color/md_theme_dark_background</color>
+    <color name="surface">@color/md_theme_dark_surface</color>
+    <color name="ic_launcher_background">@color/md_theme_dark_background</color>
 </resources>
 ```
 
-For flavor-specific colors, create: `app/src/oem/res/values/colors.xml`
+For flavor-specific colors, edit `app/src/oem/res/values/colors.xml` (it exists as a template; the `brand_primary` / `brand_secondary` names in its comments are not referenced by the app, use the names above).
 
 ### Replacing Launcher Icons
 
@@ -168,14 +185,13 @@ For flavor-specific colors, create: `app/src/oem/res/values/colors.xml`
 | `app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml` | Adaptive icon definition |
 | `app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml` | Round variant |
 
-**Legacy Icons (fallback):**
+**Legacy PNG icons:**
 
-Place PNG files in:
-- `app/src/main/res/mipmap-mdpi/` (48x48)
-- `app/src/main/res/mipmap-hdpi/` (72x72)
-- `app/src/main/res/mipmap-xhdpi/` (96x96)
-- `app/src/main/res/mipmap-xxhdpi/` (144x144)
-- `app/src/main/res/mipmap-xxxhdpi/` (192x192)
+`minSdk` is 26, so the adaptive icon is always used and `app/src/main` contains no PNG launcher icons. The adaptive definition in `mipmap-anydpi-v26` takes precedence over density-specific PNGs, so PNGs are used only if your own adaptive icon definition refers to them. Placeholder directories exist in the `oem` source set:
+- `app/src/oem/res/mipmap-hdpi/` (72x72)
+- `app/src/oem/res/mipmap-xhdpi/` (96x96)
+- `app/src/oem/res/mipmap-xxhdpi/` (144x144)
+- `app/src/oem/res/mipmap-xxxhdpi/` (192x192)
 
 ### Customizing Notification Icons
 
@@ -183,7 +199,10 @@ Notification small icons must be:
 - Monochrome (white with transparency)
 - 24dp x 24dp vector or appropriately sized PNGs
 
-Place in: `app/src/main/res/drawable/ic_notification.xml`
+There is no single `ic_notification` resource. The notifications use these drawables in `app/src/main/res/drawable/`, which can be overridden in `app/src/oem/res/drawable/`:
+- `ic_radar.xml`: scanning (foreground service) notification
+- `ic_warning.xml`: detection alerts
+- `ic_surface_neutral.xml`: redacted alerts
 
 ---
 
@@ -209,9 +228,26 @@ kotlin.code.style=official
 # Non-transitive R classes (reduces APK size)
 android.nonTransitiveRClass=true
 
-# Skip Flipper FAP build (if not using Flipper integration)
-skipFlipperBuild=true
+# OEM feature flags (oem flavor only; see section 6)
+OEM_FEATURE_FLIPPER_ENABLED=true
+OEM_FEATURE_ULTRASONIC_ENABLED=true
+OEM_FEATURE_ANDROID_AUTO_ENABLED=true
+OEM_FEATURE_NUKE_ENABLED=true
+OEM_FEATURE_AI_ENABLED=true
+OEM_FEATURE_TOR_ENABLED=true
+OEM_FEATURE_MAP_ENABLED=true
+OEM_FEATURE_SHANNON_DIAG_ENABLED=true
+OEM_FEATURE_WIFI_MONITOR_ENABLED=true
+OEM_FEATURE_ESP32_SNIFFER_ENABLED=true
+OEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED=false
+OEM_PERSISTENT_PROCESS=false
+
+# Optional, commented out in the file:
+# OEM_PACKAGE_NAME=com.partner.surveillancedetector
+# URL_GITHUB_REPO=..., URL_AI_MODEL_*=..., URL_MAP_TILE_A/B/C=..., URL_OUI_DATABASE=..., ...
 ```
+
+Not in the file but read by the build: `skipFlipperBuild=true` (skip building the Flipper FAP), `OEM_ABI_FILTERS` (comma-separated native ABIs for the `oem` flavor, e.g. `arm64-v8a`), `FLOCKYOU_VERSION_NAME` / `FLOCKYOU_VERSION_CODE` (release version).
 
 **Environment variables for CI:**
 ```bash
@@ -221,26 +257,19 @@ export SKIP_FLIPPER_BUILD=true
 
 ### Application ID Customization
 
-In `app/build.gradle.kts`, the OEM flavor can customize the application ID:
+The application ID of the `oem` flavor comes from the `OEM_PACKAGE_NAME` Gradle property (default `com.flockyou`); there is no need to edit `app/build.gradle.kts`. The `sideload` and `system` flavors always use `com.flockyou`.
 
-```kotlin
-productFlavors {
-    create("oem") {
-        dimension = "installMode"
-        // Change application ID for your OEM package
-        applicationId = "com.yourbrand.securityscanner"
-        // Or use suffix: applicationIdSuffix = ".oem"
-
-        versionNameSuffix = "-oem"
-
-        buildConfigField("boolean", "IS_SYSTEM_BUILD", "true")
-        buildConfigField("boolean", "IS_OEM_BUILD", "true")
-        buildConfigField("String", "BUILD_MODE", "\"oem\"")
-
-        manifestPlaceholders["appLabel"] = "@string/app_name_oem"
-    }
-}
+```properties
+# gradle.properties
+OEM_PACKAGE_NAME=com.yourbrand.securityscanner
 ```
+
+```bash
+# or on the command line
+./gradlew assembleOemRelease -POEM_PACKAGE_NAME=com.yourbrand.securityscanner
+```
+
+The value is also exposed as `BuildConfig.OEM_PACKAGE_NAME` (oem flavor only). With a custom package name the permission XML files must name that package: use the ones `generateOemSystemFiles` writes to `app/build/generated/oem/` instead of the static `system/*.xml`.
 
 ### Version Naming Conventions
 
@@ -250,8 +279,11 @@ Current configuration in `app/build.gradle.kts`:
 defaultConfig {
     versionCode = 1
     versionName = "1.0.0"
+    // overridden by FLOCKYOU_VERSION_NAME / FLOCKYOU_VERSION_CODE when set
 }
 ```
+
+The flavors append `-system` / `-oem` and the debug build type `-debug`. A release version is passed as `-PFLOCKYOU_VERSION_NAME=0.0.6` or as an environment variable of the same name (a leading `v` is dropped). `FLOCKYOU_VERSION_CODE` is optional; without it the code is derived as `major * 1_000_000 + minor * 10_000 + patch * 100 + 99` (`1..98` instead of `99` for a pre-release such as `-rc3`).
 
 **Recommended OEM versioning:**
 - Format: `MAJOR.MINOR.PATCH-oem.BUILD`
@@ -270,6 +302,9 @@ The following flags are available at runtime via `BuildConfig`:
 | `APPLICATION_ID` | String | Package name |
 | `VERSION_NAME` | String | Version string |
 | `VERSION_CODE` | Int | Version code |
+| `OEM_PACKAGE_NAME` | String | Configured OEM package name (oem flavor only) |
+| `FEATURE_FLIPPER_ENABLED`, `FEATURE_ULTRASONIC_ENABLED`, `FEATURE_ANDROID_AUTO_ENABLED`, `FEATURE_NUKE_ENABLED`, `FEATURE_AI_ENABLED`, `FEATURE_TOR_ENABLED`, `FEATURE_MAP_ENABLED`, `FEATURE_SHANNON_DIAG_ENABLED`, `FEATURE_WIFI_MONITOR_ENABLED`, `FEATURE_ESP32_SNIFFER_ENABLED`, `FEATURE_DIRECT_BOOT_SCAN_ENABLED` | Boolean | Feature flags (see section 6); read them through `config/OemFeatureFlags.kt` |
+| `URL_*` | String | Network URLs, overridable with the Gradle properties of the same names |
 
 **Usage in code:**
 ```kotlin
@@ -293,11 +328,15 @@ when (BuildConfig.BUILD_MODE) {
 ```
 system/
 ├── Android.bp              # Soong build configuration
-├── Android.mk              # Legacy make configuration
+├── Android.mk              # Legacy make configuration (use instead of Android.bp, never both)
 ├── flockyou.mk            # Product makefile include
+├── integrate-grapheneos.sh # Copies the files and the APK into a source tree
 ├── privapp-permissions-flockyou.xml
-└── default-permissions-flockyou.xml
+├── default-permissions-flockyou.xml
+└── sysconfig-flockyou.xml  # Doze / App Standby exemption
 ```
+
+The three XML files are also the templates of `./gradlew generateOemSystemFiles`, which writes copies for the configured `OEM_PACKAGE_NAME` to `app/build/generated/oem/` (`privapp-permissions-<package>.xml`, `default-permissions-<package>.xml`, `sysconfig-<package>.xml`, with dots in the package replaced by dashes) together with `setup-oem-integration.sh <aosp-root> [vendor-dir]`, which copies them into `vendor/<vendor-dir>/`. The task runs automatically before `assembleOemRelease`.
 
 ### Android.bp Configuration (Soong)
 
@@ -315,7 +354,7 @@ android_app_import {
 
     // Signing configuration:
     // - Use "platform" for OEM builds (maximum privileges)
-    // - Use "PRESIGNED" if APK is already signed
+    // - Replace with `presigned: true` if the APK is already signed (System mode)
     certificate: "platform",
 
     // DEX optimization
@@ -327,6 +366,7 @@ android_app_import {
     required: [
         "privapp_permissions_flockyou",
         "default_permissions_flockyou",
+        "sysconfig_flockyou",
     ],
 }
 
@@ -346,6 +386,15 @@ prebuilt_etc {
     sub_dir: "default-permissions",
     system_ext_specific: true,
     filename: "default-permissions-flockyou.xml",
+}
+
+// Doze / App Standby exemption
+prebuilt_etc {
+    name: "sysconfig_flockyou",
+    src: "sysconfig-flockyou.xml",
+    sub_dir: "sysconfig",
+    system_ext_specific: true,
+    filename: "sysconfig-flockyou.xml",
 }
 ```
 
@@ -368,8 +417,8 @@ LOCAL_MODULE_SUFFIX := $(COMMON_ANDROID_PACKAGE_SUFFIX)
 LOCAL_DEX_PREOPT := true
 LOCAL_REQUIRED_MODULES := \
     privapp-permissions-flockyou.xml \
-    default-permissions-flockyou.xml
-LOCAL_OVERRIDES_PACKAGES := FlockYou
+    default-permissions-flockyou.xml \
+    sysconfig-flockyou.xml
 include $(BUILD_PREBUILT)
 
 # Permission whitelist
@@ -391,7 +440,19 @@ LOCAL_SYSTEM_EXT_MODULE := true
 LOCAL_MODULE_PATH := $(TARGET_OUT_SYSTEM_EXT_ETC)/default-permissions
 LOCAL_SRC_FILES := default-permissions-flockyou.xml
 include $(BUILD_PREBUILT)
+
+# Doze / App Standby exemption
+include $(CLEAR_VARS)
+LOCAL_MODULE := sysconfig-flockyou.xml
+LOCAL_MODULE_CLASS := ETC
+LOCAL_MODULE_TAGS := optional
+LOCAL_SYSTEM_EXT_MODULE := true
+LOCAL_MODULE_PATH := $(TARGET_OUT_SYSTEM_EXT_ETC)/sysconfig
+LOCAL_SRC_FILES := sysconfig-flockyou.xml
+include $(BUILD_PREBUILT)
 ```
+
+`Android.bp` and `Android.mk` both define a module named `FlockYou`: copy one of them, never both.
 
 ### Privileged Permissions Setup
 
@@ -421,15 +482,28 @@ This file whitelists privileged permissions for system/OEM installations:
         <permission name="android.permission.PERSISTENT_ACTIVITY"/>
         <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"/>
 
-        <!-- Multi-user support -->
-        <permission name="android.permission.INTERACT_ACROSS_USERS"/>
-        <permission name="android.permission.MANAGE_USERS"/>
+        <!-- Precise telephony state for cellular anomaly detection -->
+        <permission name="android.permission.READ_PRECISE_PHONE_STATE"/>
 
-        <!-- Usage stats for battery optimization -->
-        <permission name="android.permission.PACKAGE_USAGE_STATS"/>
+        <!-- Privileged telephony controls used by the OEM cellular hardening settings -->
+        <permission name="android.permission.MODIFY_PHONE_STATE"/>
+
+        <!-- Cell-broadcast (WEA/CMAS/ETWS) deliveries -->
+        <permission name="android.permission.READ_CELL_BROADCASTS"/>
+
+        <!-- Device Integrity: name the app using the microphone / camera -->
+        <permission name="android.permission.WATCH_APPOPS"/>
+
+        <!-- Satellite (NTN) state for SatelliteManager -->
+        <permission name="android.permission.SATELLITE_COMMUNICATION"/>
+
+        <!-- Exact alarms for service restart -->
+        <permission name="android.permission.SCHEDULE_EXACT_ALARM"/>
     </privapp-permissions>
 </permissions>
 ```
+
+The list must contain every privileged permission the manifest (`app/src/main/AndroidManifest.xml`) requests; `scripts/check-privapp-allowlist.py` checks that. `INTERACT_ACROSS_USERS`, `MANAGE_USERS` and `PACKAGE_USAGE_STATS` are no longer requested: remove them from an allowlist copied from an older release.
 
 **Installation paths:**
 - Android 11+: `/system_ext/etc/permissions/privapp-permissions-flockyou.xml`
@@ -457,6 +531,10 @@ Pre-grants runtime permissions on first boot:
         <!-- Phone state for cellular monitoring -->
         <permission name="android.permission.READ_PHONE_STATE" fixed="false"/>
 
+        <!-- Microphone for ultrasonic beacon detection (the generated file omits
+             it when built with OEM_FEATURE_ULTRASONIC_ENABLED=false) -->
+        <permission name="android.permission.RECORD_AUDIO" fixed="false"/>
+
         <!-- Notifications -->
         <permission name="android.permission.POST_NOTIFICATIONS" fixed="false"/>
 
@@ -468,24 +546,37 @@ Pre-grants runtime permissions on first boot:
 
 **Installation path:** `/system_ext/etc/default-permissions/default-permissions-flockyou.xml`
 
+### Doze Exemption Setup
+
+**File:** `system/sysconfig-flockyou.xml`
+
+```xml
+<config>
+    <allow-in-power-save package="com.flockyou"/>
+</config>
+```
+
+**Installation path:** `/system_ext/etc/sysconfig/sysconfig-flockyou.xml`
+
 ### Platform Signing vs Pre-signed Options
 
-| Option | Certificate | Privileges | Use Case |
+| Option | `Android.bp` | Privileges | Use Case |
 |--------|-------------|------------|----------|
 | Platform | `certificate: "platform"` | Maximum | OEM-embedded builds |
-| Pre-signed | `certificate: "PRESIGNED"` | Whitelist only | Third-party system apps |
+| Pre-signed | `presigned: true` (replaces the `certificate` line) | Whitelist only; signature-only permissions such as `NETWORK_SETTINGS` are not granted | Third-party system apps |
 
-**For pre-signed APKs**, add to `Android.bp`:
+**For pre-signed APKs**, change `Android.bp` (`system/integrate-grapheneos.sh <path> presigned` does this):
 ```blueprint
 android_app_import {
     name: "FlockYou",
     apk: "FlockYou.apk",
     privileged: true,
-    certificate: "PRESIGNED",
     presigned: true,
     // ... rest of config
 }
 ```
+
+A presigned APK must already be signed: the `oem` flavor output is unsigned, and the `sideload` / `system` release outputs are signed by Gradle only when the `FLOCKYOU_RELEASE_STORE_FILE`, `FLOCKYOU_RELEASE_STORE_PASSWORD`, `FLOCKYOU_RELEASE_KEY_ALIAS` and `FLOCKYOU_RELEASE_KEY_PASSWORD` environment variables are all set.
 
 ### Adding to Your Build
 
@@ -503,9 +594,9 @@ PRODUCT_PACKAGES += FlockYou
 
 ## 6. Feature Configuration
 
-### Configurable Features
+### Privacy Settings Defaults
 
-All features are controlled via `PrivacySettings` (stored in DataStore):
+User-facing privacy settings live in `PrivacySettings` (stored in DataStore):
 
 | Feature | Default (Sideload) | Default (OEM) | Config Key |
 |---------|-------------------|---------------|------------|
@@ -516,11 +607,50 @@ All features are controlled via `PrivacySettings` (stored in DataStore):
 | Data Retention | 3 days | 3 days | `retentionPeriod` |
 | Quick Wipe Confirmation | ON | ON | `quickWipeRequiresConfirmation` |
 
+### OEM Feature Flags
+
+Compile-time flags for the `oem` flavor, set in `gradle.properties` or with `-P`, e.g. `./gradlew assembleOemRelease -POEM_FEATURE_FLIPPER_ENABLED=false`. They become `BuildConfig.FEATURE_*` fields, read through `config/OemFeatureFlags.kt`. The `sideload` and `system` flavors ignore the properties: every feature is on there except Shannon diagnostics, WiFi monitor mode and direct-boot capture, which are off.
+
+| Flag | Default | When `false` |
+|------|---------|--------------|
+| `OEM_FEATURE_FLIPPER_ENABLED` | true | Flipper settings entry and route removed; Flipper alert receiver built `android:enabled="false"` |
+| `OEM_FEATURE_ULTRASONIC_ENABLED` | true | Ultrasonic UI and route removed, detector not started; `RECORD_AUDIO` left out of the generated default-permissions file |
+| `OEM_FEATURE_ANDROID_AUTO_ENABLED` | true | `FlockYouCarAppService` built `android:enabled="false"` |
+| `OEM_FEATURE_NUKE_ENABLED` | true | Emergency Wipe settings entry and route removed; nuke receivers built `android:enabled="false"` |
+| `OEM_FEATURE_AI_ENABLED` | true | AI settings entry and route removed |
+| `OEM_FEATURE_TOR_ENABLED` | true | Tor / Orbot settings section removed |
+| `OEM_FEATURE_MAP_ENABLED` | true | Map and known-cameras routes removed |
+| `OEM_FEATURE_SHANNON_DIAG_ENABLED` | true | Shannon diagnostic monitor not created |
+| `OEM_FEATURE_WIFI_MONITOR_ENABLED` | true | No monitor-mode capture, no WiFi presence check; `WifiMonitorShellReceiver` disabled |
+| `OEM_FEATURE_ESP32_SNIFFER_ENABLED` | true | ESP32 USB sniffer settings entry removed, subsystem not started |
+| `OEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED` | **false** | Direct-boot receiver built `android:enabled="false"`. Skeleton: keep `false`, enabling it crashes the `:directboot` process on every boot |
+| `OEM_PERSISTENT_PROCESS` | **false** | `android:persistent="false"` |
+
+Code of a disabled feature stays in the APK; the flags gate it at runtime and in the manifest. The manifest keeps requesting `RECORD_AUDIO` when ultrasonic detection is off.
+
+### Features That Need Support From the System Image
+
+These are compiled into the `oem` flavor but do nothing unless the image provides the other half. Each one degrades to normal behaviour when that half is missing.
+
+**Shannon modem diagnostics** (`shannon/`, flag `OEM_FEATURE_SHANNON_DIAG_ENABLED`). On devices with a Samsung Shannon modem the scanning service opens `/dev/umts_dm0` read-write, starts a diagnostic session limited to NAS signalling and decodes identity requests, null ciphers, silent SMS and authentication anomalies. The image must make the node readable and writable for the app (node mode and SELinux). It runs only while cellular monitoring is enabled. Experimental; details and current device status in `oem/SHANNON_INTEGRATION.md`.
+
+**WiFi monitor-mode capture** (`scanner/monitor/`, `service/WifiMonitorSubsystem.kt`, flag `OEM_FEATURE_WIFI_MONITOR_ENABLED`). The app reads a pcap stream of raw 802.11 frames from a sniffer daemon over the local socket `/dev/socket/chaos_wifi_monitor`. The daemon, its init service and its SELinux policy belong to the image; the contract is `docs/WIFI_MONITOR_DAEMON.md`. While capture runs the phone has no WiFi connectivity. There is no settings switch yet; the OEM build takes it from the shell:
+
+```bash
+adb shell am broadcast -a com.flockyou.SET_WIFI_MONITOR --ez enabled true -p com.flockyou
+```
+
+The receiver (`com.flockyou.monitor.WifiMonitorShellReceiver`, declared in `app/src/oem/AndroidManifest.xml`) requires the sender to hold `android.permission.DUMP`. The same daemon provides the WiFi presence check, the one feature that transmits a frame; it stays shut unless active probes are authorized in the app.
+
+**WiFi scanning in deep doze** (`scanner/system/WifiScannerIdleBridge.kt`). Needs `NETWORK_SETTINGS`, which only a platform-signed build is granted. Nothing else is required from the image.
+
+**Persistent process** (`OEM_PERSISTENT_PROCESS`) and **direct-boot capture** (`OEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED`): both default `false`; see the table above.
+
 ### Disabling Specific Features
 
 **Flipper Zero Integration:**
 
-To disable Flipper integration entirely, skip the FAP build:
+`OEM_FEATURE_FLIPPER_ENABLED=false` removes the feature from an OEM build. Skipping the FAP build is a separate switch: it only stops the Flipper application from being built and bundled (needed when `ufbt` is not installed):
 
 ```bash
 # Environment variable
@@ -532,10 +662,7 @@ export SKIP_FLIPPER_BUILD=true
 
 **Ultrasonic Detection:**
 
-Ultrasonic detection is opt-in by default. To prevent users from enabling it:
-
-1. Remove the microphone permission from the manifest (not recommended)
-2. Or hide the UI toggle via a custom build flag
+Ultrasonic detection is opt-in by default. To prevent users from enabling it, build with `-POEM_FEATURE_ULTRASONIC_ENABLED=false`.
 
 **Cellular/IMSI Catcher Detection:**
 
@@ -589,7 +716,15 @@ The project includes comprehensive OEM readiness tests:
 
 ./gradlew connectedOemDebugAndroidTest \
     -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.oem.OemFeatureTogglesE2ETest
+
+./gradlew connectedOemDebugAndroidTest \
+    -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.oem.OemBuildVariantsE2ETest
+
+./gradlew connectedOemDebugAndroidTest \
+    -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.oem.OemResourceIsolationE2ETest
 ```
+
+See `app/src/androidTest/java/com/flockyou/oem/README.md` for what each class covers.
 
 ### What the Tests Validate
 
@@ -659,9 +794,11 @@ The project includes comprehensive OEM readiness tests:
 # 4. Run instrumented tests (requires emulator/device)
 ./gradlew connectedOemDebugAndroidTest
 
-# 5. Generate test report
-./gradlew jacocoTestReportOem
+# 5. Check the privapp allowlist against the merged manifests
+scripts/check-privapp-allowlist.py
 ```
+
+The build has no code-coverage (JaCoCo) task.
 
 ### Test Reports
 
@@ -697,7 +834,13 @@ Test reports are generated in:
 - [ ] **Permissions**
   - [ ] `privapp-permissions-flockyou.xml` included in ROM
   - [ ] `default-permissions-flockyou.xml` included in ROM
-  - [ ] Package name matches in permission files
+  - [ ] `sysconfig-flockyou.xml` included in ROM
+  - [ ] Package name matches in permission files (use the generated files for a custom `OEM_PACKAGE_NAME`)
+  - [ ] `scripts/check-privapp-allowlist.py` passes
+
+- [ ] **Image-side features** (only if used)
+  - [ ] `/dev/umts_dm0` access for Shannon diagnostics (`oem/SHANNON_INTEGRATION.md`)
+  - [ ] WiFi sniffer daemon and its socket (`docs/WIFI_MONITOR_DAEMON.md`)
 
 - [ ] **Testing**
   - [ ] All unit tests pass
@@ -723,7 +866,7 @@ Test reports are generated in:
 - Custom theme colors
 - Custom notification icons
 - Modified privacy defaults
-- Disabled features (Flipper, ultrasonic)
+- Disabled features (OEM feature flags, section 6)
 - Custom retention period defaults
 - Localized strings for additional languages
 
@@ -733,14 +876,15 @@ Test reports are generated in:
 
 ### Common Issues and Solutions
 
-#### Issue: App crashes on launch with "SecurityException"
+#### Issue: Privileged permissions not granted (or a user build does not boot)
 
-**Cause:** Privileged permissions not whitelisted.
+**Cause:** Privileged permissions not whitelisted. On `user` builds a priv-app that requests a privileged permission missing from the allowlist stops the device from booting; the app itself checks each grant before a privileged call and falls back to sideload behaviour.
 
 **Solution:**
 1. Verify `privapp-permissions-flockyou.xml` is in correct location
 2. Check package name matches in XML file
-3. Rebuild ROM and reflash
+3. Run `scripts/check-privapp-allowlist.py`
+4. Rebuild ROM and reflash
 
 ```bash
 # Verify permission file exists
@@ -749,14 +893,14 @@ adb shell cat /system_ext/etc/permissions/privapp-permissions-flockyou.xml
 
 #### Issue: WiFi scan throttling still active
 
-**Cause:** CONNECTIVITY_INTERNAL permission not granted.
+**Cause:** `NETWORK_SETTINGS` not granted. The bypass calls `WifiManager.setScanThrottleEnabled`, which needs that signature permission, so a priv-app that is not platform-signed keeps throttled scanning.
 
 **Solution:**
-1. Ensure permission is in whitelist
+1. Sign with the platform certificate (OEM mode)
 2. Verify app is in `/system_ext/priv-app/` (not `/system/app/`)
 3. Check with:
 ```bash
-adb shell dumpsys package com.flockyou | grep "CONNECTIVITY_INTERNAL"
+adb shell dumpsys package com.flockyou | grep "NETWORK_SETTINGS"
 ```
 
 #### Issue: BuildConfig.IS_OEM_BUILD is false
@@ -796,7 +940,7 @@ manifestPlaceholders["appLabel"] = "@string/app_name_oem"
 
 #### Issue: Flipper FAP not building
 
-**Cause:** ufbt not installed or SKIP_FLIPPER_BUILD set.
+**Cause:** ufbt not installed or SKIP_FLIPPER_BUILD set. The Gradle build does not fail in either case; the FAP is just not built.
 
 **Solution:**
 ```bash
@@ -841,7 +985,10 @@ For OEM integration support:
 | File | Purpose |
 |------|---------|
 | `app/build.gradle.kts` | Build configuration, flavors, signing |
-| `gradle.properties` | Gradle settings, memory allocation |
+| `gradle.properties` | Gradle settings, memory allocation, OEM feature flags, `OEM_PACKAGE_NAME`, URL overrides |
+| `app/src/main/java/com/flockyou/config/OemFeatureFlags.kt` | Runtime access to the feature flags |
+| `app/src/oem/AndroidManifest.xml` | OEM manifest overlay: `android:persistent`, direct-boot receiver, WiFi-monitor shell receiver |
+| `app/src/oem/res/` | OEM resource overrides (strings, colors, icons) |
 | `app/src/main/res/values/strings.xml` | App strings, names, descriptions |
 | `app/src/main/res/values/colors.xml` | Theme colors |
 | `app/src/main/res/mipmap-*/` | Launcher icons |
@@ -851,6 +998,11 @@ For OEM integration support:
 | `system/Android.mk` | Make build configuration |
 | `system/privapp-permissions-flockyou.xml` | Privileged permission whitelist |
 | `system/default-permissions-flockyou.xml` | Pre-granted runtime permissions |
+| `system/sysconfig-flockyou.xml` | Doze / App Standby exemption |
+| `system/integrate-grapheneos.sh` | Copies integration files and APK into a ROM source tree |
+| `scripts/check-privapp-allowlist.py` | Checks the allowlist against the merged manifests |
+| `oem/SHANNON_INTEGRATION.md`, `oem/sepolicy/flockyou_shannon.te` | Shannon modem diagnostics: image requirements and example policy |
+| `docs/WIFI_MONITOR_DAEMON.md` | Contract of the WiFi monitor-mode sniffer daemon |
 
 ### Test Files
 
@@ -860,3 +1012,5 @@ For OEM integration support:
 | `app/src/androidTest/java/com/flockyou/oem/OemBrandingE2ETest.kt` | Branding customization tests |
 | `app/src/androidTest/java/com/flockyou/oem/OemConfigurationE2ETest.kt` | Configuration flexibility tests |
 | `app/src/androidTest/java/com/flockyou/oem/OemFeatureTogglesE2ETest.kt` | Feature toggle tests |
+| `app/src/androidTest/java/com/flockyou/oem/OemBuildVariantsE2ETest.kt` | Build variant correctness |
+| `app/src/androidTest/java/com/flockyou/oem/OemResourceIsolationE2ETest.kt` | Data isolation tests |
