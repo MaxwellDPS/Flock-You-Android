@@ -205,6 +205,7 @@ its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 te
 | Detections | `DetectionsScreen.kt`, `DetectionsFilterBar.kt`, `DetectionsList.kt` | `component-swipeable-detection-row.html`, `component-filter-chips.html` | `Detections.dc.html` |
 | Detection detail (full screen) | `DetectionDetailRoute.kt`, `DetectionDetailScreen.kt` + section files | `pattern-detection-detail.html` | `Detail.dc.html` |
 | Nearby | `NearbyDevicesScreen.kt`, `NearbyDeviceRow.kt` | `pattern-nearby.html` | `Nearby.dc.html` |
+| Drones map | `drones/DronesScreen.kt`, `DronesPanels.kt`, `DroneReplayPanel.kt` | `pattern-drones-map.html` | `Map.dc.html` (same chrome and sheet) |
 | Sensor screens (Cellular, Wi-Fi, Bluetooth LE, Satellite + GNSS, Ultrasonic, RF + Flipper) | `ui/components/sensor/SensorScreen.kt` + each sensor's `*Sensor*.kt` / `*DetectionScreen.kt` files | `pattern-sensor.html`, `component-sensor-anomaly-card.html` | `Sensor.dc.html`, `Wifi.dc.html`, `Bluetooth.dc.html`, `Satellite.dc.html`, `Ultrasonic.dc.html`, `Rf.dc.html` |
 | Cell info | `CellInfoScreen.kt`, `CellInfoSections.kt`, `CellInfoFormat.kt` | `pattern-sensor.html` (same scaffold) | `Sensor.dc.html` |
 | Cell tower timeline, Tower detail | `ui/screens/cellhistory/` | `pattern-cell-timeline.html` | `CellTimeline.dc.html` |
