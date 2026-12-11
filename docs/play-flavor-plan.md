@@ -27,7 +27,7 @@ Checked against main `f21d7eb`: `targetSdk 34`, one shared manifest
 | 1 | `targetSdk 34` | New apps and updates must target Android 16 (API 36) since 31 Aug 2026 [1] | Upload refused |
 | 2 | Privileged / signature permissions in the shared manifest (`READ_PRIVILEGED_PHONE_STATE`, `MODIFY_PHONE_STATE`, `NETWORK_SETTINGS`, `BLUETOOTH_PRIVILEGED`, `PEERS_MAC_ADDRESS`, `LOCAL_MAC_ADDRESS`, `CONNECTIVITY_INTERNAL`, `WATCH_APPOPS`, `PERSISTENT_ACTIVITY`, `SATELLITE_COMMUNICATION`, `READ_CELL_BROADCASTS`, `START_ACTIVITIES_FROM_BACKGROUND`) | Never granted to a store app; declared-but-unusable sensitive permissions draw review findings *(judgement)* | Must leave the manifest |
 | 3 | `ACCESS_BACKGROUND_LOCATION` | Only for core functionality; declaration form, one feature, video of 30 s or less, in-app prominent disclosure with explicit consent [6][7] | Review, can be refused |
-| 4 | Foreground service types `location`, `connectedDevice`, `microphone`, `specialUse`, `dataSync` | Each type declared in Play Console and reviewed; microphone type expects recording the user can see [3][4] | Review per type |
+| 4 | Foreground service types `location`, `connectedDevice`, `microphone`, `specialUse` on the scanning service, and `dataSync` on WorkManager's foreground service (used for long-running workers) | Each type declared in Play Console and reviewed; microphone type expects recording the user can see [3][4] | Review per type |
 | 5 | `USE_EXACT_ALARM` | Alarm, timer and calendar apps only [5] | Must be removed |
 | 6 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` and the direct exemption dialog | Prohibited unless Doze or App Standby breaks the core function [5] | Needs justification, can be refused |
 | 7 | `QUERY_ALL_PACKAGES` (stalkerware audit) | Allowed where broad visibility is the core, user-facing function, for example antivirus; declaration form [2] | Review |
@@ -35,7 +35,7 @@ Checked against main `f21d7eb`: `targetSdk 34`, one shared manifest
 | 9 | Native libraries (SQLCipher, MediaPipe, LiteRT) | 16 KB page-size compatibility required for updates from 1 Feb 2027 [9] | Must be verified per library |
 | 10 | No privacy policy, no data-safety answers | Required for any app requesting sensitive permissions [7] | Must be written |
 | 11 | Releases signed with a one-off key | Play needs a stable upload key and Play App Signing | Needs repository secrets only Max can create |
-| 12 | `SYSTEM_ALERT_WINDOW`, `USE_FULL_SCREEN_INTENT` and a full-screen alert styled like a government emergency alert | Full-screen intent and overlay use is reviewed [3]; imitation of official alerts is a deceptive-behaviour risk *(judgement)* | Restyle, or remove from this build |
+| 12 | `SYSTEM_ALERT_WINDOW` and a full-screen alert described in the app as a "CMAS/WEA-style alert ... like government emergency broadcasts" | Full-screen intent and overlay use is reviewed [3]; imitation of official alerts is a deceptive-behaviour risk *(judgement)* | Restyle, or remove from this build |
 
 Not confirmed from Google's own text and therefore open: how a `specialUse` foreground service
 must be justified, and how non-SDK (hidden API) reflection in code paths that never run in a
@@ -58,7 +58,9 @@ Recommended by the app-core session, checked against `app/build.gradle.kts`:
   someone adds a permission to `main`. It also cleans the sideload APK, where those permissions
   are never granted.
 - The scanning service's `foregroundServiceType` needs a per-flavor value; today it is one
-  attribute with four types plus a separate `dataSync` service.
+  attribute with four types. The separate `dataSync` type belongs to WorkManager's
+  `SystemForegroundService`, not to an app service; which workers run in the foreground was
+  not checked.
 - A distinct `applicationId` for play (for example a `.play` suffix) is recommended: with Play
   App Signing Google holds the signing key, so a Play install and a GitHub APK can never update
   each other anyway, and a shared id would only make that collision confusing.
@@ -89,20 +91,25 @@ overrides today, the others hard-code values, so `play` would hard-code its own.
 | Ultrasonic detection | Keep as a spot check the user starts while the app is visible; no background microphone | flag exists, plus drop the `microphone` service type | Continuous background listening is the hardest type to get approved |
 | Stalkerware audit | Keep if `QUERY_ALL_PACKAGES` is approved, otherwise drop | new flag | The list of apps stays on the device today |
 | Emergency wipe ("nuke"): duress PIN, dead man's switch, USB / SIM triggers | Decision for Max (section 9) | flag exists | Wiping the app's own data is probably acceptable; any path that hides the app or shows a decoy must be listed exactly for review *(judgement)* |
-| Emergency full-screen popup | Restyle (no siren, no "EMERGENCY ALERT" header) and use a full-screen intent, or drop | new flag | |
+| Emergency full-screen popup | Restyle (no siren, no "EMERGENCY ALERT" header) and show it as a heads-up notification, or drop | new flag | `USE_FULL_SCREEN_INTENT` is not declared on main, so today the popup depends on the overlay permission; adding the full-screen permission is not an option for Play (see step 8) |
 | Automation broadcasts | Keep, but see finding below | new flag | |
 | Tor routing | Keep or drop, low risk either way | flag exists | |
 | WiFi presence check / active confirm | **Remove, at source-set level** | move out of `src/main` | Transmits a frame at another device [8] |
 | WiFi monitor mode | **Remove, at source-set level** | move out of `src/main` | Needs an OEM image; code and wording are compiled into every flavor today |
 | adb shell switch for monitor mode | Already absent | OEM source set | |
-| Shannon modem diagnostics, privileged scanners, 2G lockout, direct-boot scan | Remove (need system privileges) | flags exist / flavor | |
+| Shannon modem diagnostics, privileged scanners, 2G lockout, direct-boot scan | Remove (need system privileges) | flags exist / flavor | For 2G lockout: flavor or runtime privilege check; a flag was not verified |
 | Android Auto UI | Keep or drop; has its own Play review track | flag exists | |
 
-Finding to fix regardless of Play: the automation broadcasts (`com.flockyou.DETECTION` and the
-others) are sent with `setPackage(settings.targetPackageOrNull)`
-(`service/DetectionProcessor.kt`). With no target package configured that is an implicit
-broadcast, readable by any installed app that registers for it. It should be verified, and if
-confirmed, require a target package or a permission.
+Finding to fix regardless of Play (confirmed by the app-core session): the automation
+broadcasts (`com.flockyou.DETECTION` and the others, eight sends in
+`service/DetectionProcessor.kt`) are plain `sendBroadcast(intent)` with no receiver permission
+and `setPackage(settings.targetPackageOrNull)`. With no target package configured the intent
+is implicit and any installed app can receive it. This is a known, opt-in exposure rather than
+an unnoticed leak: the feature is off by default, location is added only when a second switch
+is on (also off by default), and `data/BroadcastSettings.kt` documents the empty target as the
+historical behaviour. When enabled without a target, the payload includes device type and
+name, hardware address, SSID, threat level and score, RSSI, timestamp and manufacturer. Fix:
+require a target package, or a signature / declared permission, when the feature is enabled.
 
 ## 5. What detection loses
 
@@ -111,9 +118,9 @@ relied on.
 
 | Restriction | Loss |
 |---|---|
-| No background location | Largest loss. A scan the user starts with the app on screen keeps working (foreground service of type `location`). Every start without the app visible does not: boot start, restart after the process is killed, direct-boot scanning. Those get no BLE or WiFi results on Android 10+, rows have no coordinates, following detection and the map stop. The app would no longer survive a reboot or a kill unattended. |
+| No background location | Largest loss. A scan the user starts with the app on screen keeps working (foreground service of type `location`). Every start without the app visible does not: boot start (`RECEIVE_BOOT_COMPLETED` is declared, so this exists today), restart after the process is killed, direct-boot scanning. Those get no BLE or WiFi results on Android 10+, rows have no coordinates, following detection and the map stop. The app would no longer survive a reboot or a kill unattended. |
 | No battery-optimisation exemption | Real loss of unknown size. The screen-off and deep-doze results verified on the Pixel 9 Pro XL were with the exemption. Without it, expect scans deferred to maintenance windows on a stationary phone. |
-| No `USE_EXACT_ALARM` | Moderate. Exact alarms are used only to restart a killed service. Substitute: `SCHEDULE_EXACT_ALARM` granted by the user, or inexact alarms plus the existing job. |
+| No `USE_EXACT_ALARM` | Small. Exact alarms are used only to restart a killed service (`ServiceRestartReceiver.kt`). `SCHEDULE_EXACT_ALARM` is already declared and the code already checks `canScheduleExactAlarms` and falls back to inexact alarms and the job, so removing the permission needs no new code. |
 | Microphone only while visible | Ultrasonic detection becomes a manual check. Nothing else depends on it. Android 14 already refuses to start a microphone service from the background. |
 
 So there are two honest versions of a Play build:
@@ -141,9 +148,10 @@ a rewrite, in case A is refused.
 4. **Toolchain and target level.** AGP 8.7.3 is a likely blocker for `compileSdk 36`; the
    upgrade pulls Gradle and possibly Kotlin (the repo records Gradle 8.10.2 as the newest that
    Kotlin plugin 2.1.0 supports). Scope this chain first; it is the largest unknown.
-5. **Target 35, then 36.** Edge-to-edge is enforced: the two UI activities (`MainActivity`,
-   `EmergencyAlertActivity`) already opt in and the rework uses Scaffold insets with Compose BOM
-   2024.12.01; the other two activities in the manifest were not checked. An inset audit is
+5. **Target 35, then 36.** Edge-to-edge is enforced. On main nothing opts in (no
+   `enableEdgeToEdge` call). On the UI rework branch the two UI activities (`MainActivity`,
+   `EmergencyAlertActivity`) do, and it uses Scaffold insets with Compose BOM 2024.12.01; the
+   other two activities in the manifest were not checked. An inset audit is
    needed: bottom sheets, map, keyboard on search, and the full-screen alert activity (shown
    over the lock screen). Foreground-service rules tighten: `dataSync` gets a daily
    time budget and some types cannot be started from `BOOT_COMPLETED`; both the `dataSync`
@@ -166,10 +174,12 @@ a rewrite, in case A is refused.
    permission is requested later (some sensor screens go straight to the system dialog today;
    this is new work, not a reuse of the onboarding screens); a separate background-location
    disclosure using Google's required wording [6]; a privacy-policy entry in Settings > About.
-   Full-screen alerts: the app calls `setFullScreenIntent` and already falls back to a heads-up
-   notification when `USE_FULL_SCREEN_INTENT` is not granted. On Android 14+ Play grants that
-   permission by default only to calling and alarm apps [3], so the Play build should not
-   declare it and should rely on the fallback.
+   Full-screen alerts: the app calls `setFullScreenIntent`
+   (`service/DetectionAlertNotifications.kt`) but main does not declare
+   `USE_FULL_SCREEN_INTENT`, so that path cannot be granted today and the notification falls
+   back to heads-up. On Android 14+ Play allows that permission by default only for calling and
+   alarm apps [3], so the Play build should keep it undeclared, drop `SYSTEM_ALERT_WINDOW`, and
+   rely on the heads-up fallback.
 9. **Store wording as a string / flavor overlay, not code forks.** "Nuke" to "Emergency wipe",
    "Paranoid" to "Maximum", "Hacking tools" to "Security testing tools"; "indicators of" language
    for IMSI-catcher claims. Restyle the full-screen alert so it cannot be mistaken for a
@@ -195,7 +205,11 @@ are observations from published licences, not from reading each dependency's lic
 - **Not compatible on paper:** `com.google.android.gms:play-services-location` and
   `com.google.mlkit:genai-prompt` are proprietary Google SDKs linked into the app. Max as
   copyright holder can ship anyway or add a linking exception; outside contributions under
-  GPL-3 would complicate that. Check whether `NOTICE.md` already covers it. Decision for Max.
+  GPL-3 would complicate that. `NOTICE.md` already names ML Kit GenAI / AICore as not free
+  software; it does not mention play-services-location (21.1.0). Replacing is cheap for
+  location (`service/LocationUpdatesController.kt` already falls back to the platform
+  `LocationManager`) and a real loss only for Gemini Nano (genai-prompt 1.0.0-alpha1).
+  Decision for Max.
 
 ## 8. What transmits and what only receives
 
@@ -223,7 +237,10 @@ flag alone is not enough.
 ## 9. Decisions for Max
 
 1. Do it at all, or use F-Droid / a self-hosted F-Droid repository / Obtainium instead? Those
-   need only the stable signing key (step 2) and none of sections 3 to 6.
+   need only the stable signing key (step 2) and none of sections 3 to 6. Note that
+   F-Droid's main repository builds from source and is understood to reject proprietary
+   dependencies, so the two Google SDKs of section 7 matter there too (not checked against
+   F-Droid's inclusion policy); a self-hosted repository or Obtainium has no such rule.
 2. Version A or B of section 5.
 3. Emergency wipe in the Play build: keep (and describe every trigger to the reviewer) or leave
    out.
