@@ -36,7 +36,7 @@ It does not:
 - `tools/check_rx_only.py` searches the firmware's own source (`.c`, `.h`, `.cpp`, `.S` under
   `main/` and `components/`) for a fixed list of identifiers: transmit, connect, advertise,
   active-scan and networking calls (`FORBIDDEN_SOURCE` in the script). It fails if one
-  appears, or if `main/cap_ble.c` does not contain `.passive = 1` three times (one for each
+  appears, or if `main/cap_ble.c` does not contain `.passive = 1` at least three times (one for each
   scan parameter block). It runs with the host tests and in CI. It is a text search: it
   catches the listed names, not a transmit path written some other way.
 - After every firmware link, PlatformIO runs the same script on the linked image

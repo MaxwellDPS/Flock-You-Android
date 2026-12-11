@@ -97,9 +97,9 @@ C: LOCK freq=<MHz>                      stay on one channel
 C: STOP                                 same as closing the connection
 ```
 
-The app sends none of these today: it never sends `HOP` or `LOCK`, and it stops a capture
-by closing the socket (`MonitorDaemonProtocol.stop()` exists but the scanner does not call
-it). A daemon must therefore treat a closed connection as `STOP`.
+Of `HOP`, `LOCK` and `STOP` the app sends none today (it does send `HELLO`, `START` and,
+for the presence check, `ACTION`). It stops a capture by closing the socket:
+`WifiMonitorModeScanner.stop()` closes it without calling `MonitorDaemonProtocol.stop()`. A daemon must therefore treat a closed connection as `STOP`.
 
 App-side timing (`WifiMonitorModeScanner`, `MonitorReconnectTracker`): if no frame arrives
 on the capture socket for 30 s the app treats the connection as failed and reconnects,

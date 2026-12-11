@@ -102,7 +102,10 @@ the Bluetooth stack starts; the host retries. `channels` holds at most 64 entrie
 at most 32; a longer list is `bad argument`. A `channels` entry that is not a WiFi centre
 frequency (2412..2472 in 5 MHz steps, 2484, 5160..5885 in 5 MHz steps) is `bad argument`;
 one that is, but that the chip cannot tune to (5 GHz on a 2.4 GHz chip, or a 5 GHz channel
-outside the firmware's list), is `unsupported` with detail `channels`. Boolean keys take `0`
+outside the firmware's list), is `unsupported` with detail `channels` when `wifi=1` (with
+`wifi=0` the list is accepted and not used). A `subghz` list on a board with no CC1101 is
+`unsupported` with detail `subghz` before the band is looked at; a zero entry is
+`bad argument`. Boolean keys take `0`
 or `1` only. A key given twice: the last one wins. If a radio fails to start after the
 request was accepted, the ACK is `internal error` and all capture is stopped. The sub-GHz
 dwell (50 ms per frequency) and the nRF24 series (16 sweeps per record) are fixed.
@@ -124,8 +127,9 @@ dwell (50 ms per frequency) and the nRF24 series (16 sweeps per record) are fixe
 `caps` is a comma-separated list of: `wifi`, `ble`, `ble_ext`, `ieee154`, `subghz`, `nrf24`.
 The firmware always lists `wifi` and `ble`; `subghz` and `nrf24` only when the module answered
 at start-up. `fw` is at most 24 characters and `chip` at most 16 (the firmware sends its
-version, currently `0.1.0`, and the ESP-IDF target name such as `esp32c5`). The app refuses a
-board whose HELLO_RSP has no `proto`, a `proto` other than 1, or anything but an explicit
+version, currently `0.1.0`, and the ESP-IDF target name such as `esp32c5`). The app does not
+accept a board whose HELLO_RSP has no `proto` (the reply is not recognised as a sniffer, and
+the session ends as rejected after 6 s), a `proto` other than 1, or anything but an explicit
 `tx=0` (a missing `tx` counts as "may transmit").
 
 ACK status: `0` ok, `1` bad argument, `2` unsupported, `3` busy, `4` internal error. The
@@ -241,9 +245,10 @@ anything else can be): deauthentication, disassociation, ACK, HELLO_RSP, STATS.
   checks. The app cannot verify what a board does with its radio.
 - A board is an untrusted input, like the air: whatever answers HELLO can make the app show
   detections. Rows that come from a board alone say so ("Heard by the USB sniffer board").
-- One board: WiFi and BLE share it, and 802.15.4 is not captured. Two boards: the one with
-  the most WiFi bands does WiFi, the other does BLE and 802.15.4; further boards idle. CC1101
-  and nRF24 modules run on whichever board has them (`EspBoardRoles`).
+- One board: WiFi and BLE share it. Two boards: the one with the most WiFi bands does WiFi,
+  the other does BLE. 802.15.4 never runs on the board doing WiFi; it goes to the first other
+  board that supports it. CC1101 and nRF24 modules run on whichever board has them. A board
+  with no role stands by (`EspBoardRoles`).
 - What the app puts in START (`EspCaptureConfig`, `EspBoardRoles`): `snaplen=512` always
   (not the firmware default 256); `dwell_ms=200` on a WiFi-only board, `250` otherwise; an
   explicit `channels` list (2412, 2437, 2462 and nine 5 GHz channels) only on a dual-band

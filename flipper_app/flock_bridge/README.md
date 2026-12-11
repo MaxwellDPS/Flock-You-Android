@@ -434,7 +434,10 @@ Payload: [address 5 bytes][keycode_count u8][keycodes...]
 
 `FlipperProtocol.kt` in the app is stricter than the firmware in three places: it only builds
 26-bit Wiegand requests, it limits the GPIO pulse frequency to 1000-200000 Hz, and it limits
-its own values before sending (for example LF duration 100-5000 ms, Sub-GHz repeats 1-10).
+its own values before sending (for example LF duration 100-5000 ms, Sub-GHz repeats 1-10,
+GPIO duration 50-5000 ms). For the IR strobe the app is looser than the firmware: it allows
+duty 0-100 and durations of 100-10000 ms, so it can build a request the firmware refuses
+(duty 0, or longer than 5000 ms).
 
 ---
 
