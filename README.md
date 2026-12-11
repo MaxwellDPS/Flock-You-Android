@@ -226,7 +226,7 @@ These are the satellite anomalies the app reports (plus an informational note on
 |---------|----------------|
 | **No Cloud Processing** | All algorithms run locally |
 | **No Telemetry** | Zero analytics or crash reporting |
-| **No Detection Data Leaves the Device** | Detection works fully offline. The only network requests are downloads: the IEEE OUI list (automatic by default, weekly on WiFi; can be set to manual), OpenStreetMap map tiles when the map is open, the AI model when you download one, and a Tor connection check when Tor routing is on. Downloads can be routed through Tor (Orbot) |
+| **No Detection Data Leaves the Device** | Detection works fully offline. The only network requests are downloads: the IEEE OUI list (only when you press Update now or turn on automatic updates, which are off by default; the app ships with a bundled list), OpenStreetMap map tiles when the map is open, the AI model when you download one, and a Tor connection check when Tor routing is on. Downloads can be routed through Tor (Orbot) |
 | **Encrypted Storage** | SQLCipher (AES-256); key wrapped with AES-256-GCM |
 | **Key Protection** | Android Keystore (hardware-backed when available) |
 | **Open Source** | Full code transparency |
