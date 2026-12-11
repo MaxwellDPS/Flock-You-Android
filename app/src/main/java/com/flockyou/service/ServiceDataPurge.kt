@@ -21,6 +21,9 @@ internal fun ScanningService.clearWifiRfAnomalies() {
         analyzer.clearAnomalies()
         analyzer.clearHistory()
     }
+    // clearHistory() also dropped each monitor's location: hand the current one back
+    locationFanout.replay(LocationFanout.KEY_ROGUE_WIFI)
+    locationFanout.replay(LocationFanout.KEY_RF)
     // The mirrored state is only refreshed by collectors while the subsystems run
     ScanningServiceState.rogueWifiAnomalies.value = emptyList()
     ScanningServiceState.rogueWifiEvents.value = emptyList()

@@ -16,7 +16,6 @@ import com.flockyou.data.model.*
 import com.flockyou.detection.handler.SatelliteDetectionContext
 import com.flockyou.detection.handler.SatelliteDetectionHandler
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -179,17 +178,11 @@ internal fun ScanningService.startCellularMonitoring() {
         }
     }
 
-    // Also update cellular location when we get GPS updates. The cached fix is re-pushed
-    // every 5 s; its own fix time is passed so a re-push does not make an old fix fresh.
-    // Cancel first: the watchdog restart calls this function again while scanning.
-    cellularLocationJob?.cancel()
-    cellularLocationJob = serviceScope.launch {
-        while (ScanningServiceState.isScanning.value) {
-            currentLocation?.let { loc ->
-                cellularMonitor?.updateLocation(loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs())
-            }
-            delay(5000)
-        }
+    // Every location fix the service receives, starting with the last known one
+    // (LocationFanout.kt). The fix's own time is passed, so the replay of a cached fix does
+    // not make it fresh. Registering again (watchdog restart) replaces the listener.
+    registerLocationListener(LocationFanout.KEY_CELLULAR) { loc ->
+        cellularMonitor?.updateLocation(loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs())
     }
 }
 
@@ -205,8 +198,7 @@ internal fun android.location.Location.fixElapsedRealtimeMs(): Long {
 }
 
 internal fun ScanningService.stopCellularMonitoring() {
-    cellularLocationJob?.cancel()
-    cellularLocationJob = null
+    locationFanout.unregister(LocationFanout.KEY_CELLULAR)
     cellularAnomalyJob?.cancel()
     cellularAnomalyJob = null
     cellularStatusJob?.cancel()
@@ -476,20 +468,14 @@ internal fun ScanningService.startRogueWifiMonitoring() {
         }
     }
 
-    // Update monitor location when GPS updates
-    rogueWifiLocationJob = serviceScope.launch {
-        while (ScanningServiceState.isScanning.value) {
-            currentLocation?.let { loc ->
-                rogueWifiMonitor?.updateLocation(loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs())
-            }
-            delay(5000)
-        }
+    // Every location fix, starting with the last known one (LocationFanout.kt)
+    registerLocationListener(LocationFanout.KEY_ROGUE_WIFI) { loc ->
+        rogueWifiMonitor?.updateLocation(loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs())
     }
 }
 
 internal fun ScanningService.stopRogueWifiMonitoring() {
-    rogueWifiLocationJob?.cancel()
-    rogueWifiLocationJob = null
+    locationFanout.unregister(LocationFanout.KEY_ROGUE_WIFI)
     suspiciousNetworksJob?.cancel()
     suspiciousNetworksJob = null
     rogueWifiStatusJob?.cancel()
@@ -621,20 +607,14 @@ internal fun ScanningService.startRfSignalAnalysis() {
         }
     }
 
-    // Update analyzer location
-    rfLocationJob = serviceScope.launch {
-        while (ScanningServiceState.isScanning.value) {
-            currentLocation?.let { loc ->
-                rfSignalAnalyzer?.updateLocation(loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs())
-            }
-            delay(5000)
-        }
+    // Every location fix, starting with the last known one (LocationFanout.kt)
+    registerLocationListener(LocationFanout.KEY_RF) { loc ->
+        rfSignalAnalyzer?.updateLocation(loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs())
     }
 }
 
 internal fun ScanningService.stopRfSignalAnalysis() {
-    rfLocationJob?.cancel()
-    rfLocationJob = null
+    locationFanout.unregister(LocationFanout.KEY_RF)
     rfStatusJob?.cancel()
     rfStatusJob = null
     rfAnomalyJob?.cancel()
@@ -756,20 +736,14 @@ internal fun ScanningService.startUltrasonicDetection() {
         }
     }
 
-    // Update detector location
-    ultrasonicLocationJob = serviceScope.launch {
-        while (ScanningServiceState.isScanning.value) {
-            currentLocation?.let { loc ->
-                ultrasonicDetector?.updateLocation(loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs())
-            }
-            delay(5000)
-        }
+    // Every location fix, starting with the last known one (LocationFanout.kt)
+    registerLocationListener(LocationFanout.KEY_ULTRASONIC) { loc ->
+        ultrasonicDetector?.updateLocation(loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs())
     }
 }
 
 internal fun ScanningService.stopUltrasonicDetection() {
-    ultrasonicLocationJob?.cancel()
-    ultrasonicLocationJob = null
+    locationFanout.unregister(LocationFanout.KEY_ULTRASONIC)
     ultrasonicStatusJob?.cancel()
     ultrasonicStatusJob = null
     ultrasonicAnomalyJob?.cancel()
@@ -895,20 +869,14 @@ internal fun ScanningService.startGnssMonitoring() {
         }
     }
 
-    // Update monitor location
-    gnssLocationJob = serviceScope.launch {
-        while (ScanningServiceState.isScanning.value) {
-            currentLocation?.let { loc ->
-                gnssSatelliteMonitor?.updateLocation(loc.latitude, loc.longitude)
-            }
-            delay(5000)
-        }
+    // Every location fix, starting with the last known one (LocationFanout.kt)
+    registerLocationListener(LocationFanout.KEY_GNSS) { loc ->
+        gnssSatelliteMonitor?.updateLocation(loc.latitude, loc.longitude)
     }
 }
 
 internal fun ScanningService.stopGnssMonitoring() {
-    gnssLocationJob?.cancel()
-    gnssLocationJob = null
+    locationFanout.unregister(LocationFanout.KEY_GNSS)
     gnssStatusJob?.cancel()
     gnssStatusJob = null
     gnssAnomalyJob?.cancel()
