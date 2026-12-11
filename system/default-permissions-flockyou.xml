@@ -34,6 +34,11 @@
         <!-- Phone state for cellular monitoring -->
         <permission name="android.permission.READ_PHONE_STATE" fixed="false"/>
 
+        <!-- Cell-broadcast (emergency alert) history for the fake-alert check. In AOSP this
+             is a runtime ("dangerous") permission, so the privapp allowlist entry alone does
+             not grant it, and OEM mode has no permission wizard that could ask for it. -->
+        <permission name="android.permission.READ_CELL_BROADCASTS" fixed="false"/>
+
         <!-- Microphone for ultrasonic beacon detection. OEM mode skips the runtime
              permission wizard, so without this grant ultrasonic detection never gets
              the microphone. Remove if building with OEM_FEATURE_ULTRASONIC_ENABLED=false. -->
