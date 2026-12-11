@@ -69,8 +69,17 @@ class SdmFrameParser {
     /**
      * Feed raw bytes from the diagnostic device into the parser.
      * Returns the complete SDM frames found so far.
+     *
+     * [onHeader], when given, is called with (group, command) of every valid frame; a frame
+     * for which it returns false is counted but not returned, and its payload is not copied.
+     * On a modem that sends hundreds of trace records a second, that is nearly all of them.
      */
-    fun feed(data: ByteArray, offset: Int = 0, length: Int = data.size): List<SdmFrame> {
+    fun feed(
+        data: ByteArray,
+        offset: Int = 0,
+        length: Int = data.size,
+        onHeader: ((group: Int, command: Int) -> Boolean)? = null
+    ): List<SdmFrame> {
         bytesProcessed += length
         append(data, offset, length)
 
@@ -103,15 +112,19 @@ class SdmFrameParser {
             val direction = u8(pos + 8)
             if (direction == IPC_DM_CMD || direction == IPC_CT_CMD) {
                 val groupByte = u8(pos + 9)
-                frames.add(
-                    SdmFrame(
-                        group = groupByte and 0x1F,
-                        command = u8(pos + 10),
-                        radioId = radioIdOf(groupByte),
-                        timestamp = u32(pos + 11),
-                        payload = pending.copyOfRange(pos + 1 + HEADER_SIZE, endPos)
+                val group = groupByte and 0x1F
+                val command = u8(pos + 10)
+                if (onHeader == null || onHeader(group, command)) {
+                    frames.add(
+                        SdmFrame(
+                            group = group,
+                            command = command,
+                            radioId = radioIdOf(groupByte),
+                            timestamp = u32(pos + 11),
+                            payload = pending.copyOfRange(pos + 1 + HEADER_SIZE, endPos)
+                        )
                     )
-                )
+                }
                 framesDecoded++
             } else {
                 framesCorrupt++
@@ -179,7 +192,11 @@ class SdmFrame(
 ) {
     /** True for the records that carry layer-3 signalling this app decodes. */
     val isSignalingFrame: Boolean
-        get() = when (group) {
+        get() = isSignaling(group, command)
+
+    companion object {
+        /** True for the (group, command) pairs that carry layer-3 signalling this app decodes. */
+        fun isSignaling(group: Int, command: Int): Boolean = when (group) {
             SdmFrameParser.GROUP_LTE -> command == SdmFrameParser.LTE_NAS_EMM_MESSAGE
             SdmFrameParser.GROUP_COMMON ->
                 command == SdmFrameParser.COMMON_SIGNALING_INFO ||
@@ -187,4 +204,5 @@ class SdmFrame(
                     command == SdmFrameParser.COMMON_NR_NAS_SIGNALING_INFO
             else -> false
         }
+    }
 }

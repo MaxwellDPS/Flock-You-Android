@@ -58,6 +58,25 @@ class SdmFrameParserTest {
     }
 
     @Test
+    fun `frames refused by the header hook are counted but not returned`() {
+        val parser = SdmFrameParser()
+        val seen = mutableListOf<Pair<Int, Int>>()
+        val stream = packet(0x05, 0x90, ByteArray(700) { 0x7F }) +
+            packet(0x02, 0x5A, hex("0102")) +
+            packet(0x01, 0xF2, ByteArray(300))
+        // Fed in two pieces, split inside the first (skipped) frame
+        val hook = { g: Int, c: Int -> seen.add(g to c); SdmFrame.isSignaling(g, c) }
+        val frames = parser.feed(stream, 0, 100, hook) + parser.feed(stream, 100, stream.size - 100, hook)
+
+        assertEquals(listOf(0x05 to 0x90, 0x02 to 0x5A, 0x01 to 0xF2), seen)
+        assertEquals(1, frames.size)
+        assertEquals(0x5A, frames[0].command)
+        assertArrayEquals(hex("0102"), frames[0].payload)
+        assertEquals(3L, parser.framesDecoded)
+        assertEquals(0L, parser.framesCorrupt)
+    }
+
+    @Test
     fun `frame with empty payload is decoded`() {
         val frames = parser.feed(packet(SdmFrameParser.GROUP_CONTROL, 0x01, ByteArray(0)))
         assertEquals(1, frames.size)
