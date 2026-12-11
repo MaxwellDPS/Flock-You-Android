@@ -74,24 +74,8 @@ object DetectionPatterns {
 
     val trackerSpecifications = detectionPatternsTrackerSpecifications
 
-    // ==================== STALKING DETECTION HEURISTICS ====================
-
-    data class StalkingHeuristic(val name: String, val condition: String, val suspicionLevel: SuspicionLevel, val interpretation: String, val actionRequired: String)
-
-    enum class SuspicionLevel(val score: Int, val color: String) {
-        CRITICAL(100, "RED"), HIGH(75, "ORANGE"), MEDIUM(50, "YELLOW"), LOW(25, "BLUE"), MINIMAL(10, "GREEN")
-    }
-
-    val stalkingHeuristics = listOf(
-        StalkingHeuristic("Multiple Locations", "Same tracker at 3+ distinct locations", SuspicionLevel.CRITICAL, "Tracker is FOLLOWING you.", "Document and contact authorities."),
-        StalkingHeuristic("Extended Presence", "Same tracker 30+ min while moving", SuspicionLevel.HIGH, "Tracker moving with you, hidden in belongings.", "Search belongings and vehicle."),
-        StalkingHeuristic("Possession Signal", "Strong signal (-40 to -60 dBm) with low variance", SuspicionLevel.CRITICAL, "Tracker ON YOUR PERSON.", "Check pockets, bags, shoes immediately."),
-        StalkingHeuristic("Home Departure", "Tracker appears when leaving home", SuspicionLevel.CRITICAL, "Planted at home or on vehicle.", "Check vehicle. Consider home security."),
-        StalkingHeuristic("Person Correlation", "Disappears with specific person", SuspicionLevel.CRITICAL, "That person owns/planted it.", "Document pattern. May be domestic."),
-        StalkingHeuristic("Work Hours Only", "Only appears during work hours", SuspicionLevel.HIGH, "Planted at workplace.", "Search work bag, laptop case, jacket."),
-        StalkingHeuristic("Location-Triggered", "Appears after visiting a location", SuspicionLevel.HIGH, "Planted at that location.", "Think about when it first appeared."),
-        StalkingHeuristic("Weak Fluctuating", "Weak signal with high variance", SuspicionLevel.MINIMAL, "Passing tracker, not targeting you.", "Monitor but likely safe.")
-    )
+    // The stalking rule itself (which sightings raise the suspicion score, and by how much) is
+    // computed and documented in detection/handler/BleTrackerAnalysis.kt (analyzeTracker).
 
     // ==================== STALKING RESPONSE GUIDANCE ====================
 
