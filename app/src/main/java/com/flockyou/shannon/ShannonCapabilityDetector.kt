@@ -1,5 +1,6 @@
 package com.flockyou.shannon
 
+import android.os.Build
 import android.util.Log
 import com.flockyou.config.OemFeatureFlags
 import java.io.File
@@ -12,21 +13,25 @@ import java.io.File
  * and Samsung Exynos devices. The diagnostic interface outputs SDM (Samsung
  * Diagnostic Monitor) framed messages containing raw NAS/RRC signaling.
  *
- * Access requires either root or an OEM SELinux policy granting platform_app
- * read and write access to the character device: the modem only logs after a client
- * writes the SDM session start commands (see ShannonDiagMonitor).
+ * Access requires an OEM image that grants the platform app domains read and write
+ * access to the character device (SELinux policy and node mode, see
+ * oem/SHANNON_INTEGRATION.md): the modem only logs after a client writes the SDM session
+ * start commands (see ShannonDiagMonitor).
  */
 object ShannonCapabilityDetector {
 
     private const val TAG = "ShannonCapability"
     private const val DIAG_DEVICE_PATH = "/dev/umts_dm0"
 
-    /** Known Shannon modem chipname values from ro.hardware.chipname */
+    /**
+     * Older fallback: ro.hardware.chipname values. Not checked on a device; the modem is
+     * identified from the baseband version first ([ShannonModemIdentity]). The former
+     * entries "s5400" (Pixel 8) and "s6000" (Pixel 9) were wrong and are gone: the Pixel 8
+     * has an Exynos Modem 5300 and the Pixel 9 a 5400.
+     */
     private val SHANNON_CHIPNAMES = setOf(
         "s5123ap",  // Pixel 6/6 Pro (Tensor G1)
-        "s5300ap",  // Pixel 7/7 Pro (Tensor G2)
-        "s5400",    // Pixel 8/8 Pro (Tensor G3)
-        "s6000"     // Pixel 9/9 Pro (Tensor G4)
+        "s5300ap"   // Pixel 7/7 Pro (Tensor G2)
     )
 
     /** Known platform values indicating Exynos SoC with Shannon modem */
@@ -58,10 +63,34 @@ object ShannonCapabilityDetector {
         NO_SHANNON_MODEM("No Shannon modem"),
         /** Shannon modem present but /dev/umts_dm0 does not exist */
         NO_DEVICE_NODE("Device node missing"),
-        /** Device node exists but not readable (SELinux denial) */
-        ACCESS_DENIED("Access denied (SELinux)"),
-        /** Shannon diagnostic interface is available and readable */
+        /** Device node exists but this app may not both read and write it (SELinux or node mode) */
+        ACCESS_DENIED("Access denied (read and write access to the node needed)"),
+        /** The node exists and the access check for reading and writing passed */
         AVAILABLE("Available")
+    }
+
+    /**
+     * Result of the node check, from the three facts it looks at. Read access alone is not
+     * enough: the modem logs nothing until a client has written the session start commands,
+     * so a readable node that cannot be written gives a session that stays silent.
+     */
+    internal fun nodeStatus(exists: Boolean, canRead: Boolean, canWrite: Boolean): ShannonStatus = when {
+        !exists -> ShannonStatus.NO_DEVICE_NODE
+        !canRead || !canWrite -> ShannonStatus.ACCESS_DENIED
+        else -> ShannonStatus.AVAILABLE
+    }
+
+    /**
+     * The modem's name ("Exynos Modem 5400"), from the baseband version and, failing that,
+     * the device code name. Null when unknown, for example before the radio reports a
+     * version on a phone that is not in the fallback table.
+     */
+    fun modemName(): String? = ShannonModemIdentity.modemName(radioVersion(), Build.DEVICE)
+
+    private fun radioVersion(): String? = try {
+        Build.getRadioVersion()
+    } catch (e: Exception) {
+        null
     }
 
     /**
@@ -81,27 +110,45 @@ object ShannonCapabilityDetector {
             return ShannonStatus.NO_SHANNON_MODEM
         }
 
-        // 3. Device node existence check
+        // 3. Device node and access check.
+        //
+        // canRead() / canWrite() are access(2) calls: the kernel answers from the node's
+        // mode bits and the SELinux read / write permissions for this process. A "no" is
+        // reliable and saves opening the node. A "yes" is only a hint: access(2) does not
+        // check the SELinux `open` permission, and nothing is opened or written here, so it
+        // does not prove that the session start commands will be accepted. The monitor's
+        // own open is the real test; when that fails with EACCES it ends in the access
+        // denied state with a 30 minute re-check (ShannonReconnectTracker), not a retry loop.
         val deviceNode = File(DIAG_DEVICE_PATH)
-        if (!deviceNode.exists()) {
-            Log.d(TAG, "Shannon modem present but $DIAG_DEVICE_PATH not found")
-            return ShannonStatus.NO_DEVICE_NODE
+        val exists = deviceNode.exists()
+        val canRead = exists && deviceNode.canRead()
+        val canWrite = exists && deviceNode.canWrite()
+        val status = nodeStatus(exists, canRead, canWrite)
+        when (status) {
+            ShannonStatus.NO_DEVICE_NODE ->
+                Log.d(TAG, "Shannon modem present but $DIAG_DEVICE_PATH not found")
+            ShannonStatus.ACCESS_DENIED ->
+                // Warning level: release builds strip debug lines and this is what a tester needs
+                Log.w(TAG, "No read+write access to $DIAG_DEVICE_PATH (read=$canRead write=$canWrite): " +
+                    "the image must grant both (SELinux and node mode)")
+            else ->
+                Log.i(TAG, "Shannon diagnostic interface available at $DIAG_DEVICE_PATH " +
+                    "(modem: ${modemName() ?: "unknown"})")
         }
-
-        // 4. Readability check (will fail if SELinux denies access)
-        if (!deviceNode.canRead()) {
-            Log.d(TAG, "Shannon diagnostic node exists but not readable (SELinux?)")
-            return ShannonStatus.ACCESS_DENIED
-        }
-
-        Log.i(TAG, "Shannon diagnostic interface available at $DIAG_DEVICE_PATH")
-        return ShannonStatus.AVAILABLE
+        return status
     }
 
     /**
      * Check if this device has a Samsung Shannon modem by inspecting system properties.
      */
     private fun hasShannonModem(): Boolean {
+        // Baseband version ("g5300..." / "g5400..."), else the device code name
+        val modem = modemName()
+        if (modem != null) {
+            Log.d(TAG, "Shannon modem detected: $modem")
+            return true
+        }
+
         // Check ro.hardware.chipname (Pixel Tensor devices)
         val chipname = getSystemProperty("ro.hardware.chipname")
         if (chipname != null && chipname.lowercase() in SHANNON_CHIPNAMES) {
