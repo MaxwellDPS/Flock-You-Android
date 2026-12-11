@@ -414,7 +414,8 @@ internal fun MapSummarySheet(
                                 text = listOfNotNull(identifier, "${top.rssi} dBm").joinToString(" · "),
                                 style = FlockTheme.typography.dataSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
+                                // Two lines like MapClusterRow: a MAC plus a long SSID must not be cut off.
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }

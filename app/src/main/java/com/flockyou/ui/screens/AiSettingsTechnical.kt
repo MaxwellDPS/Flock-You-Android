@@ -91,7 +91,7 @@ internal fun AiTechnicalDetailsSection(
         KeyValueRow(label = "isPixel8OrNewer", value = caps?.isPixel8OrNewer?.toString())
         KeyValueRow(label = "hasNpu", value = caps?.hasNpu?.toString())
         KeyValueRow(label = "hasAiCore", value = caps?.hasAiCore?.toString())
-        KeyValueRow(label = "totalRamMb", value = caps?.availableRamMb?.toString())
+        KeyValueRow(label = "availableRamMb", value = caps?.availableRamMb?.toString())
         KeyValueRow(
             label = "supportedModels",
             value = caps?.supportedModels?.joinToString { it.id }

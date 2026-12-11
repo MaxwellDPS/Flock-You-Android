@@ -51,7 +51,8 @@ private const val GNSS_SIMPLE_EVENT_LIMIT = 10
  * 2. Last 24 hours strip.
  * 3. Anomalies ([SensorAnomalyCard], technical details inside each card).
  * 4. Recent events (first [GNSS_SIMPLE_EVENT_LIMIT] + "Show all" in simple mode; all, with location, in advanced).
- * 5. Technical details sections ([gnssTechnicalItems], GnssSensorTechnical.kt).
+ * 5. Technical details sections ([gnssTechnicalItems], GnssSensorTechnical.kt), including the detector state
+ *    section fed by [GnssUiState.detectorAnalyses] (the GNSS monitor's latest per-cycle analyses).
  *
  * No flow is collected here: [state] is the GNSS slice, already filtered and in stable satellite order.
  */
@@ -100,7 +101,7 @@ internal fun LazyListScope.gnssSensorItems(state: GnssUiState, advanced: Boolean
         }
     }
 
-    gnssTechnicalItems(state = state, advanced = advanced)
+    gnssTechnicalItems(state = state, advanced = advanced, detectorAnalyses = state.detectorAnalyses)
 }
 
 @OptIn(ExperimentalLayoutApi::class)

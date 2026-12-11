@@ -321,6 +321,18 @@ private fun AlertTechnicalRows(content: EmergencyAlertContent, times: AlertTimes
     KeyValueRow(label = "Play sound", value = content.playSound.toString())
     KeyValueRow(label = "Vibrate", value = content.vibrate.toString())
     KeyValueRow(label = "Silenced", value = silenced.toString())
+    if (content.allFields.isNotEmpty()) {
+        Text(
+            text = "Identity (all fields)",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .padding(top = FlockTheme.spacing.sm)
+                .semantics { heading() }
+        )
+        content.allFields.forEach { (label, value) -> KeyValueRow(label = label, value = value) }
+    }
 }
 
 @Composable

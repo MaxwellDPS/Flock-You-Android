@@ -45,7 +45,9 @@ import com.flockyou.ui.components.FlockTopBar
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.LocalAppSnackbarHostState
 import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.RawField
 import com.flockyou.ui.components.RawFieldsSection
+import com.flockyou.ui.components.flattenRawFields
 import com.flockyou.ui.components.SettingsDivider
 import com.flockyou.ui.components.SettingsGroup
 import com.flockyou.ui.components.SettingsNavRow
@@ -78,7 +80,8 @@ private const val CONTENT_TYPE_SIGNATURE = "learned_signature"
  * Visible in simple mode too, because it holds THE app-wide Advanced mode switch
  * ([SettingsViewModel.advancedMode], `DetectionSettingsRepository.advancedMode`). Page order: Advanced mode,
  * test mode, debug export, OUI database, service stop / force stop; then, in advanced mode only, Technical
- * details (build, privilege mode, OEM flags, saved scan configuration, scan statistics, detection breakdown)
+ * details (build, privilege mode, OEM flags, live scan configuration reported by the service, requested and saved
+ * scan configuration, scan statistics, detection breakdown)
  * and the learned signatures saved by the scanning service.
  */
 @Composable
@@ -253,12 +256,18 @@ fun DeveloperSettingsScreen(
                         }
                         val detectionSettings by settingsViewModel.detectionSettings.collectAsStateWithLifecycle()
                         val cellularEnabled = detectionSettings.enableCellularDetection
-                        // The service's live ScanConfig lives in the :scanning process and is not sent over
-                        // IPC, so show the config the saved settings request instead: every ScanConfig field,
-                        // mapped the way the service maps them (ServiceSettingsCollectors). Fields the
-                        // settings do not carry (bleCooldown, aggressiveBleMode) show the service defaults.
-                        val requestedConfig = remember(scanSettings, cellularEnabled) {
-                            requestedScanConfig(scanSettings, cellularEnabled)
+                        // The service's live ScanConfig (ScanningServiceState.currentSettings in the :scanning
+                        // process), sent over IPC by ScanningServiceBroadcaster and exposed by
+                        // ScanningServiceConnection / SettingsViewModel. Null until the service has reported it
+                        // (service not bound or not running); then every live field is drawn by RawFieldsSection.
+                        // Collected only while this section is expanded.
+                        val liveScanConfig by settingsViewModel.liveScanConfig.collectAsStateWithLifecycle()
+                        // Secondary view: the config the saved settings ask for, mapped the way
+                        // ServiceSettingsCollectors maps them. Fields the settings do not carry (bleCooldown,
+                        // aggressiveBleMode) show the ScanConfig defaults and are labelled "service default, not
+                        // live"; the live block above holds the values the service actually runs with.
+                        val requestedFields = remember(scanSettings, cellularEnabled) {
+                            requestedScanConfigFields(requestedScanConfig(scanSettings, cellularEnabled))
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)) {
                             DeveloperTechnicalContent(
@@ -268,10 +277,10 @@ fun DeveloperSettingsScreen(
                                 scanSettings = scanSettings,
                                 scanStats = scanStats,
                                 breakdown = breakdown,
-                                liveScanConfig = null
+                                liveScanConfig = liveScanConfig
                             )
                             RawFieldsSection(
-                                obj = requestedConfig,
+                                fields = requestedFields,
                                 title = "Scan configuration (requested)"
                             )
                         }
@@ -281,7 +290,13 @@ fun DeveloperSettingsScreen(
 
             if (showSignatures) {
                 item(key = "signatures_header", contentType = CONTENT_TYPE_HEADER) {
-                    LearnedSignaturesHeader(count = signatures?.size, onReload = { signatureReload++ })
+                    // learningModeEnabled is null until the :scanning process reports it over IPC
+                    // (ScanningServiceState.learningModeEnabled -> broadcaster -> ScanningServiceConnection).
+                    LearnedSignaturesHeader(
+                        count = signatures?.size,
+                        onReload = { signatureReload++ },
+                        learningModeEnabled = settingsViewModel.learningModeEnabled
+                    )
                 }
                 // Bounded: the store keeps at most LearnedSignatureHandler.MAX_LEARNED_SIGNATURES (100).
                 items(
@@ -406,3 +421,21 @@ internal fun requestedScanConfig(settings: ScanSettings, enableCellular: Boolean
         enableCellular = enableCellular,
         trackSeenDevices = settings.trackSeenDevices
     )
+
+/** [ScanConfig] fields that [ScanSettings] does not carry: [requestedScanConfig] leaves them at their defaults. */
+internal val SCAN_CONFIG_DEFAULTED_KEYS: Set<String> = setOf("bleCooldown", "aggressiveBleMode")
+
+internal const val SERVICE_DEFAULT_NOT_LIVE = "service default, not live"
+
+/**
+ * Every field of [config] (via [flattenRawFields], so unknown/new fields still render), with each field in
+ * [SCAN_CONFIG_DEFAULTED_KEYS] labelled as a service default rather than the value the service is using.
+ */
+internal fun requestedScanConfigFields(config: ScanConfig): List<RawField> =
+    flattenRawFields(config).map { field ->
+        if (field.key in SCAN_CONFIG_DEFAULTED_KEYS) {
+            field.copy(value = "${field.value} ($SERVICE_DEFAULT_NOT_LIVE)")
+        } else {
+            field
+        }
+    }

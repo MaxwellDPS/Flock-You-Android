@@ -37,11 +37,16 @@ import com.flockyou.monitoring.GnssSatelliteMonitor.*
 import com.flockyou.service.CellularMonitor
 import com.flockyou.service.UltrasonicDetector
 import com.flockyou.service.UltrasonicDetector.*
+import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.expandedStateDescription
+import com.flockyou.ui.navigation.Route
 import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.sensor.icon
 import kotlinx.coroutines.launch
 import java.util.*
+
+/** Anomalies the Nearby cell segment lists in simple mode; advanced mode lists every anomaly. */
+private const val SIMPLE_ANOMALY_ROWS = 10
 
 @Composable
 internal fun CellularStatusContent(
@@ -50,12 +55,17 @@ internal fun CellularStatusContent(
     seenCellTowers: List<CellularMonitor.SeenCellTower>,
     cellularAnomalies: List<CellularMonitor.CellularAnomaly>,
     isScanning: Boolean,
-    onClearCellularHistory: () -> Unit
+    onClearCellularHistory: () -> Unit,
+    // Opens the Cellular sensor / tower detail; null until the host wires it (the links are then hidden).
+    onNavigate: ((Route) -> Unit)? = null
 ) {
+    val advanced = LocalAdvancedMode.current
     var showClearConfirm by remember { mutableStateOf(false) }
-    // Newest ten anomalies (timestamps never change, so the order is stable), uniquely keyed.
-    val anomalyRows = remember(cellularAnomalies) {
-        withUniqueKeys(cellularAnomalies.sortedByDescending { it.timestamp }.take(10)) { it.id }
+    // Simple mode: newest ten anomalies; advanced mode: every anomaly. Timestamps never change, so the order
+    // is stable; rows are uniquely keyed.
+    val anomalyRows = remember(cellularAnomalies, advanced) {
+        val newestFirst = cellularAnomalies.sortedByDescending { it.timestamp }
+        withUniqueKeys(if (advanced) newestFirst else newestFirst.take(SIMPLE_ANOMALY_ROWS)) { it.id }
     }
     // Towers keep the order the monitor reports; a repeated cell id gets a suffixed key.
     val towerRows = remember(seenCellTowers) { withUniqueKeys(seenCellTowers) { "cell-${it.cellId}" } }
@@ -298,6 +308,9 @@ internal fun CellularStatusContent(
                                 }
                             }
                         }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        NearbyCurrentCellTechnicalDetails(cellStatus = cellStatus, onNavigate = onNavigate)
                     }
                 }
             }
@@ -404,17 +417,25 @@ internal fun CellularStatusContent(
                 key = { it.key },
                 contentType = { "cellular_anomaly" }
             ) { row ->
-                AnomalyCard(anomaly = row.item)
+                AnomalyCard(anomaly = row.item, advanced = advanced)
             }
             
-            if (cellularAnomalies.size > 10) {
+            if (anomalyRows.size < cellularAnomalies.size) {
                 item(key = "anomalies_more", contentType = "cell_more") {
-                    Text(
-                        text = "+${cellularAnomalies.size - 10} more anomalies",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 8.dp)
-                    )
+                    val moreText = "+${cellularAnomalies.size - anomalyRows.size} more anomalies"
+                    if (onNavigate != null) {
+                        // Every anomaly is listed on the Cellular sensor screen.
+                        TextButton(onClick = { onNavigate(NearbyCellularSensorRoute) }) {
+                            Text(text = "$moreText · open Cellular sensor", style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else {
+                        Text(
+                            text = moreText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
                 }
             }
         }
@@ -453,7 +474,8 @@ internal fun CellularStatusContent(
                 SeenCellTowerCard(
                     tower = row.item,
                     expanded = expandedTowers[row.key] == true,
-                    onToggleExpanded = { expandedTowers[row.key] = expandedTowers[row.key] != true }
+                    onToggleExpanded = { expandedTowers[row.key] = expandedTowers[row.key] != true },
+                    onNavigate = onNavigate
                 )
             }
         }
@@ -483,20 +505,21 @@ private fun CellInfoItem(
 
 @Composable
 private fun AnomalyCard(
-    anomaly: CellularMonitor.CellularAnomaly
+    anomaly: CellularMonitor.CellularAnomaly,
+    advanced: Boolean
 ) {
     val severityColor = FlockTheme.colors.threat(anomaly.severity).accent
     
     Card(
-        // One node per anomaly: type, severity (as text, not only colour), description, time, signal.
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics(mergeDescendants = true) {},
+        modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = severityColor.copy(alpha = 0.15f)
         )
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+      Column(modifier = Modifier.padding(12.dp)) {
+        // One node per anomaly summary: type, severity (as text, not only colour), description, time, signal.
+        // The technical details (advanced mode) stay separate nodes so their expander and rows remain usable.
+        Column(modifier = Modifier.semantics(mergeDescendants = true) {}) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -536,8 +559,9 @@ private fun AnomalyCard(
                 text = anomaly.description,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                // Full text in advanced mode; two lines in simple mode.
+                maxLines = if (advanced) Int.MAX_VALUE else 2,
+                overflow = if (advanced) TextOverflow.Clip else TextOverflow.Ellipsis
             )
             
             Spacer(modifier = Modifier.height(4.dp))
@@ -559,6 +583,11 @@ private fun AnomalyCard(
                 )
             }
         }
+        if (advanced) {
+            Spacer(modifier = Modifier.height(8.dp))
+            NearbyAnomalyTechnicalDetails(anomaly)
+        }
+      }
     }
 }
 
@@ -567,7 +596,8 @@ private fun AnomalyCard(
 private fun SeenCellTowerCard(
     tower: CellularMonitor.SeenCellTower,
     expanded: Boolean,
-    onToggleExpanded: () -> Unit
+    onToggleExpanded: () -> Unit,
+    onNavigate: ((Route) -> Unit)?
 ) {    
     Card(
         modifier = Modifier
@@ -702,6 +732,10 @@ private fun SeenCellTowerCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+
+                    // Advanced: every tower field (simple mode: hidden); both modes: "Open tower" when wired.
+                    Spacer(modifier = Modifier.height(4.dp))
+                    NearbyTowerTechnicalDetails(tower = tower, onNavigate = onNavigate)
                 }
             }
         }

@@ -39,14 +39,16 @@ import com.flockyou.service.CellularMonitor
 import com.flockyou.ui.components.LIKELY_SAFE_FP_SCORE
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.LocalPlaceBaseline
+import com.flockyou.ui.components.PlaceBaselineLine
 import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.RawField
+import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.ThreatBadge
 import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.detectionIdentifierLine
 import com.flockyou.ui.components.detectionRowTitle
 import com.flockyou.ui.components.generateDetectionInsight
 import com.flockyou.ui.components.lastSeenAt
-import com.flockyou.ui.components.placeBaselineLabel
 import com.flockyou.ui.components.threatLevelContentDescription
 import com.flockyou.ui.components.toTextColor
 import com.flockyou.ui.theme.FlockTheme
@@ -75,6 +77,75 @@ internal fun detectionConfidenceWord(detection: Detection): ConfidenceWord {
         else -> ConfidenceWord.LOW
     }
 }
+
+/**
+ * Severity plus device class, e.g. "High severity - cell interception device detected".
+ * Ported from the old ThreatHeader (getThreatContextText); shown under the title in both modes.
+ */
+internal fun detectionThreatContext(threatLevel: ThreatLevel, deviceType: DeviceType): String {
+    val severityText = when (threatLevel) {
+        ThreatLevel.CRITICAL -> "Critical severity"
+        ThreatLevel.HIGH -> "High severity"
+        ThreatLevel.MEDIUM -> "Medium severity"
+        ThreatLevel.LOW -> "Low severity"
+        ThreatLevel.INFO -> "Informational"
+    }
+    return "$severityText - ${detectionDeviceClassContext(deviceType)}"
+}
+
+/** [detectionThreatContext] of a detection. */
+internal fun detectionThreatContext(detection: Detection): String =
+    detectionThreatContext(detection.threatLevel, detection.deviceType)
+
+private val CELL_INTERCEPTION_TYPES = setOf(
+    DeviceType.STINGRAY_IMSI, DeviceType.CELLEBRITE_FORENSICS, DeviceType.GRAYKEY_DEVICE
+)
+private val SURVEILLANCE_CAMERA_TYPES = setOf(
+    DeviceType.FLOCK_SAFETY_CAMERA, DeviceType.LICENSE_PLATE_READER,
+    DeviceType.PENGUIN_SURVEILLANCE, DeviceType.PIGVISION_SYSTEM
+)
+private val ACOUSTIC_SENSOR_TYPES = setOf(
+    DeviceType.RAVEN_GUNSHOT_DETECTOR, DeviceType.SHOTSPOTTER, DeviceType.ULTRASONIC_BEACON
+)
+private val TRACKER_TYPES = setOf(
+    DeviceType.AIRTAG, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG,
+    DeviceType.GENERIC_BLE_TRACKER, DeviceType.TRACKING_DEVICE
+)
+private val HACKING_TOOL_TYPES = setOf(
+    DeviceType.FLIPPER_ZERO, DeviceType.FLIPPER_ZERO_SPAM, DeviceType.WIFI_PINEAPPLE, DeviceType.HACKRF_SDR
+)
+private val COVERT_TYPES = setOf(DeviceType.DRONE, DeviceType.HIDDEN_CAMERA, DeviceType.HIDDEN_TRANSMITTER)
+private val SIGNAL_MANIPULATION_TYPES = setOf(DeviceType.GNSS_SPOOFER, DeviceType.GNSS_JAMMER, DeviceType.RF_JAMMER)
+private val SMART_HOME_CAMERA_TYPES = setOf(
+    DeviceType.RING_DOORBELL, DeviceType.NEST_CAMERA, DeviceType.WYZE_CAMERA, DeviceType.ARLO_CAMERA
+)
+
+private fun detectionDeviceClassContext(deviceType: DeviceType): String = when (deviceType) {
+    in CELL_INTERCEPTION_TYPES -> "cell interception device detected"
+    in SURVEILLANCE_CAMERA_TYPES -> "surveillance camera detected"
+    in ACOUSTIC_SENSOR_TYPES -> "acoustic sensor detected"
+    in TRACKER_TYPES -> "tracking device detected"
+    in HACKING_TOOL_TYPES -> "hacking tool detected"
+    in COVERT_TYPES -> "covert surveillance detected"
+    in SIGNAL_MANIPULATION_TYPES -> "signal manipulation detected"
+    in SMART_HOME_CAMERA_TYPES -> "smart home camera nearby"
+    DeviceType.ROGUE_AP -> "rogue access point detected"
+    DeviceType.MAN_IN_MIDDLE -> "network attack detected"
+    else -> "surveillance device detected"
+}
+
+/**
+ * Every field of the place baseline assessment, including the derived [BaselineAssessment.suppressible]
+ * and the never-suppress reason with its wording. Shown in advanced mode under the header.
+ */
+internal fun placeBaselineRawFields(assessment: BaselineAssessment): List<RawField> = listOf(
+    RawField("status", assessment.status.name),
+    RawField("placeId", assessment.placeId ?: "null"),
+    RawField("placeName", assessment.placeName ?: "null"),
+    RawField("blockReason", assessment.blockReason?.name ?: "null"),
+    RawField("blockReason.description", assessment.blockReason?.description ?: "null"),
+    RawField("suppressible", assessment.suppressible.toString())
+)
 
 /** "HH:mm" for a time today, "d MMM HH:mm" for another day. */
 internal fun headerTimeLabel(epochMillis: Long, now: Long): String {
@@ -143,6 +214,7 @@ internal fun detectionHeaderChipSpoken(chip: String): String = chip.replace("×"
 @Immutable
 internal data class DetectionHeaderModel(
     val title: String,
+    val threatContext: String,
     val explanation: String,
     val chips: List<String>,
     val rawTypeName: String,
@@ -155,6 +227,7 @@ internal fun buildDetectionHeaderModel(
     now: Long
 ): DetectionHeaderModel = DetectionHeaderModel(
     title = detectionRowTitle(detection),
+    threatContext = detectionThreatContext(detection),
     explanation = detectionHeaderExplanation(detection, enriched),
     chips = detectionHeaderChips(detection, now),
     rawTypeName = detection.deviceType.name,
@@ -164,8 +237,8 @@ internal fun buildDetectionHeaderModel(
 /**
  * Hero header of the detection detail screen (Detail.dc.html): severity badge and score, the
  * plain-language name, one or two sentences on what was seen, the time / count / confidence chips,
- * and the state words (ACTIVE, CONFIRMED, place baseline) plus the user's note.
- * Advanced mode adds the raw device type and the identifier line in mono.
+ * the state words (ACTIVE, CONFIRMED), the place baseline line with its explanation, and the user's note.
+ * Advanced mode adds the raw device type, the identifier line in mono and every place baseline field.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -222,6 +295,12 @@ internal fun DetectionDetailHeader(
             }
         )
 
+        Text(
+            text = model.threatContext,
+            style = MaterialTheme.typography.labelLarge,
+            color = detection.threatLevel.toTextColor()
+        )
+
         if (advanced) {
             Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)) {
                 Text(text = model.rawTypeName, style = FlockTheme.typography.dataSmall, color = variant)
@@ -252,7 +331,6 @@ internal fun DetectionDetailHeader(
         val states = buildList<Pair<String, Color>> {
             if (detection.isActive) add("ACTIVE" to MaterialTheme.colorScheme.primary)
             if (detection.confirmedThreat) add("CONFIRMED" to detection.threatLevel.toTextColor())
-            placeBaseline?.let(::placeBaselineLabel)?.let { add(it to variant) }
         }
         if (states.isNotEmpty()) {
             FlowRow(
@@ -261,6 +339,14 @@ internal fun DetectionDetailHeader(
             ) {
                 states.forEach { (label, color) -> HeaderStateTag(label, color) }
             }
+        }
+
+        // Label plus explanation (why a baseline device still alerts, or that it is new at the place);
+        // PlaceBaselineLine draws nothing when the assessment has no label.
+        placeBaseline?.let { PlaceBaselineLine(it) }
+        if (advanced && placeBaseline != null) {
+            val baselineFields = remember(placeBaseline) { placeBaselineRawFields(placeBaseline) }
+            RawFieldsSection(fields = baselineFields, title = "Place baseline fields")
         }
 
         detection.userNote?.takeIf { it.isNotBlank() }?.let { note ->

@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.data.AiAnalysisResult
+import com.flockyou.data.AiModelStatus
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
@@ -66,6 +67,7 @@ import com.flockyou.ui.components.DetectionTimeline
 import com.flockyou.ui.components.EnrichedDataSection
 import com.flockyou.ui.components.ExpandableSection
 import com.flockyou.ui.components.FlockTopBar
+import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.RelatedDetectionsSection
@@ -112,6 +114,8 @@ internal class DetectionDetailActions(
  *
  * @param detection the shown detection (the route only calls this once it is found).
  * @param aiResult the AI analysis result requested from this screen, if any.
+ * @param aiModelStatus the on-device AI model status (`DetectionAnalyzer.modelStatus`, collected by the
+ *   route); shown in the analysis section's advanced Technical details. Null reads "not reported".
  * @param snackbarHostState a host to draw here; null when the app scaffold already draws the shared one.
  */
 @Composable
@@ -121,6 +125,7 @@ internal fun DetectionDetailScreen(
     actions: DetectionDetailActions,
     modifier: Modifier = Modifier,
     aiResult: AiAnalysisResult? = null,
+    aiModelStatus: AiModelStatus? = null,
     ouiVendor: String? = null,
     privilegeMode: PrivilegeMode? = null,
     snackbarHostState: SnackbarHostState? = null
@@ -155,6 +160,7 @@ internal fun DetectionDetailScreen(
             state = state,
             actions = actions,
             aiResult = aiResult,
+            aiModelStatus = aiModelStatus,
             ouiVendor = ouiVendor,
             privilegeMode = privilegeMode,
             contentPadding = innerPadding
@@ -300,6 +306,7 @@ private fun DetectionDetailBody(
     state: DetectionDetailUiState,
     actions: DetectionDetailActions,
     aiResult: AiAnalysisResult?,
+    aiModelStatus: AiModelStatus?,
     ouiVendor: String?,
     privilegeMode: PrivilegeMode?,
     contentPadding: PaddingValues
@@ -342,7 +349,8 @@ private fun DetectionDetailBody(
                     isEnrichmentQueued = state.isEnrichmentQueued,
                     onAnalyze = actions.onAnalyze,
                     onPrioritize = actions.onPrioritize,
-                    aiResult = aiResult
+                    aiResult = aiResult,
+                    aiModelStatus = aiModelStatus
                 )
             }
         }
@@ -375,12 +383,24 @@ private fun DetectionDetailBody(
                 title = "Technical details",
                 subtitle = "Raw data, scoring and enriched analysis"
             ) {
+                // Own-device state (the list row's "Yours" marker); otherwise only implied by the menu label
+                KeyValueRow(label = "Own device", value = ownDeviceLabel(state), copyable = false)
                 DetectionRawTechnicalSection(detection = detection, ouiVendor = ouiVendor)
                 DetectionHeuristicsSection(detection)
                 state.enrichedData?.let { EnrichedDataSection(enrichedData = it) }
             }
         }
     }
+}
+
+/**
+ * Value of the "Own device" row: whether the user marked this detection's device as theirs, or that it cannot be
+ * tied to a device ([DetectionDetailUiState.canMarkOwnDevice] false).
+ */
+internal fun ownDeviceLabel(state: DetectionDetailUiState): String = when {
+    state.isOwnDevice -> "Yes (marked as yours)"
+    state.canMarkOwnDevice -> "No"
+    else -> "No (cannot be tied to a device)"
 }
 
 /** "Location, timeline and raw data": collapsed in simple mode, expanded in advanced mode. */

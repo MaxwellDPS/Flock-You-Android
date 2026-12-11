@@ -290,6 +290,23 @@ private fun ScannerAdvancedRows(id: String, state: ScannerThreadingMonitor.Scann
             mono = false
         )
     }
+    // Manifest 15j: JobInfo (Job handle dropped) and ExecutionRecord history, carried in the threading IPC payload.
+    KeyValueRow(label = "Active jobs", value = state.activeJobs.size.toString())
+    state.activeJobs.forEachIndexed { index, job ->
+        KeyValueRow(
+            label = "Job ${index + 1}",
+            value = "${job.name} · started ${UiTimeFormat.format(job.startTime, TIME_PATTERN)} · id ${job.id}"
+        )
+    }
+    KeyValueRow(label = "Recent executions", value = state.recentExecutions.size.toString())
+    state.recentExecutions.forEachIndexed { index, run ->
+        KeyValueRow(
+            label = "Execution ${index + 1}",
+            value = "${UiTimeFormat.format(run.timestamp, TIME_PATTERN)} · ${run.durationMs} ms · " +
+                "${if (run.success) "ok" else "failed"} · ${run.itemsProcessed} items",
+            emphasis = if (run.success) null else StatusTone.WARNING.color()
+        )
+    }
 }
 
 /**

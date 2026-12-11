@@ -7,19 +7,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,14 +78,20 @@ import java.util.Locale
  *   model does not carry (lat/lon, service UUIDs, matched patterns, source, raw data, both MAC
  *   and SSID). Without it advanced mode still shows every row-model field.
  * @param technicalDetailsInitiallyExpanded default state of the advanced "Technical details"
- *   section. Collapsed by default in lists (the history card it replaces was tap-to-expand too);
- *   pass true where a single row is shown.
+ *   section. Expanded by default, as the advanced-mode contract requires for every advanced-only
+ *   section, in lists too (Detections list, Home "Needs attention"). The section is only drawn in
+ *   advanced mode, and the user's collapse is kept per row id across recomposition and recycling.
+ *   Pass false only for a deliberate, documented exception.
  * @param trailingAction optional slot after the badge column (e.g. an overflow button); it keeps
  *   its own semantics and is not merged into the row description
  * @param safe the user reviewed it or marked it a false positive: simple mode draws a "SAFE" badge
  *   in place of the [ThreatBadge]; advanced mode keeps the threat badge and adds "SAFE" under it
  * @param accessibilityActions TalkBack custom actions (label, handler) set on the row's focused
  *   node, e.g. the swipe marks of [SwipeableDetectionRow]; pass a remembered list
+ * @param onPrioritize advanced mode only (manifest 2b): when non-null and
+ *   [DetectionRowModel.showPrioritizeAction] is true, the "Technical details" section offers a
+ *   Prioritize button that queues the detection's AI enrichment (`MainViewModel.prioritizeEnrichment`).
+ *   The live "Analyzing..." / "Queued" state is drawn from [DetectionRowModel.analysisActivityLabel].
  *
  * Stability: [model] is @Immutable; [detection] is a Room entity with only `val` properties
  * (inferred stable); lambdas should be remembered by the caller (DetectionsList does).
@@ -92,10 +104,11 @@ fun DetectionRow(
     modifier: Modifier = Modifier,
     detection: Detection? = null,
     onLongClick: (() -> Unit)? = null,
-    technicalDetailsInitiallyExpanded: Boolean = false,
+    technicalDetailsInitiallyExpanded: Boolean = true,
     trailingAction: (@Composable () -> Unit)? = null,
     safe: Boolean = false,
-    accessibilityActions: List<Pair<String, () -> Unit>> = emptyList()
+    accessibilityActions: List<Pair<String, () -> Unit>> = emptyList(),
+    onPrioritize: (() -> Unit)? = null
 ) {
     val advanced = LocalAdvancedMode.current
     val spacing = FlockTheme.spacing
@@ -105,6 +118,11 @@ fun DetectionRow(
         detectionRowSpokenSummary(model, advanced, identity, safe)
     }
     val stripeColor = model.threatLevel.toColor()
+    // Per-type icon (manifest 2b / 3a): taken from the detection when passed, otherwise resolved
+    // once from the row model's raw enum name; null for an unknown name (tile shows only the glyph).
+    val deviceType = remember(detection?.deviceType, model.rawTypeName) {
+        detection?.deviceType ?: deviceTypeOrNull(model.rawTypeName)
+    }
 
     Column(
         modifier = modifier
@@ -140,7 +158,7 @@ fun DetectionRow(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(spacing.md)
             ) {
-                ProtocolTile(model.protocol)
+                ProtocolTile(protocol = model.protocol, deviceType = deviceType)
                 RowBody(
                     model = model,
                     advanced = advanced,
@@ -171,6 +189,7 @@ fun DetectionRow(
                 model = model,
                 detection = detection,
                 initiallyExpanded = technicalDetailsInitiallyExpanded,
+                onPrioritize = onPrioritize,
                 modifier = Modifier.padding(start = spacing.lg, end = spacing.lg, bottom = spacing.sm)
             )
         }
@@ -187,6 +206,7 @@ private fun RowTechnicalDetails(
     model: DetectionRowModel,
     detection: Detection?,
     initiallyExpanded: Boolean,
+    onPrioritize: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable(model.id, initiallyExpanded) { mutableStateOf(initiallyExpanded) }
@@ -202,6 +222,9 @@ private fun RowTechnicalDetails(
             fields.forEach { field ->
                 KeyValueRow(label = field.label, value = field.value, mono = field.monospace)
             }
+            if (onPrioritize != null && model.showPrioritizeAction) {
+                PrioritizeButton(onClick = onPrioritize)
+            }
             if (detection != null) {
                 MatchedPatternsBlock(matchedPatterns = detection.matchedPatterns)
             }
@@ -212,26 +235,94 @@ private fun RowTechnicalDetails(
     }
 }
 
-/** 40dp tile on surfaceVariant with the protocol glyph in the protocol hue. */
+/**
+ * Advanced only (manifest 2b, ported from the old SwipeableDetectionCard): queues this detection's
+ * AI enrichment ahead of the background worker. Shown only while [DetectionRowModel.showPrioritizeAction]
+ * is true; once queued or analyzing the row's Activity field says so instead.
+ */
 @Composable
-private fun ProtocolTile(protocol: DetectionProtocol) {
+private fun PrioritizeButton(onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = FlockTheme.spacing.xs)
+    ) {
+        Icon(
+            imageVector = Icons.Default.PriorityHigh,
+            contentDescription = null,
+            modifier = Modifier.size(FlockTheme.sizes.iconSm)
+        )
+        Spacer(modifier = Modifier.width(FlockTheme.spacing.xs))
+        Text(text = PRIORITIZE_ACTION_LABEL)
+    }
+}
+
+/** Label of the advanced row's Prioritize action (same text as the detail screen's button). */
+internal const val PRIORITIZE_ACTION_LABEL = "Prioritize AI analysis"
+
+/**
+ * 40dp tile on surfaceVariant with the protocol glyph in the protocol hue, plus (both modes) a
+ * small badge at the bottom-end corner with [DeviceType.toIcon], so a body camera and an AirTag on
+ * the same protocol are told apart at a glance (manifest rows 2b / 3a). Decorative: the type name
+ * is spoken through the row description.
+ */
+@Composable
+private fun ProtocolTile(protocol: DetectionProtocol, deviceType: DeviceType?) {
     // No 40dp size token exists: iconLg (32) + sm spacing (8) gives the design's 40dp tile.
     val tileSize = FlockTheme.sizes.iconLg + FlockTheme.spacing.sm
+    Box(modifier = Modifier.size(tileSize)) {
+        Box(
+            modifier = Modifier
+                .size(tileSize)
+                .clip(FlockTheme.shapes.sm)
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = protocol.toIcon(),
+                contentDescription = null,
+                tint = protocol.toColor(),
+                modifier = Modifier.size(FlockTheme.sizes.iconMd)
+            )
+        }
+        if (deviceType != null) {
+            DeviceTypeBadge(
+                deviceType = deviceType,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    // Hang the badge half outside the tile corner; offset does not change layout.
+                    .offset(x = FlockTheme.spacing.xs, y = FlockTheme.spacing.xs)
+            )
+        }
+    }
+}
+
+/** 18dp round badge with the device-type icon, ringed in the surface colour to lift it off the tile. */
+@Composable
+private fun DeviceTypeBadge(deviceType: DeviceType, modifier: Modifier = Modifier) {
     Box(
-        modifier = Modifier
-            .size(tileSize)
-            .clip(FlockTheme.shapes.sm)
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+        modifier = modifier
+            .size(FlockTheme.sizes.iconSm)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(FlockTheme.spacing.xxs / 2)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.secondaryContainer),
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = protocol.toIcon(),
+            imageVector = deviceType.toIcon(),
             contentDescription = null,
-            tint = protocol.toColor(),
-            modifier = Modifier.size(FlockTheme.sizes.iconMd)
+            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.size(FlockTheme.sizes.iconXs - FlockTheme.spacing.xxs)
         )
     }
 }
+
+/** [DeviceType] for a raw enum name, or null when the name is not a known type. */
+internal fun deviceTypeOrNull(rawTypeName: String): DeviceType? =
+    DeviceType.entries.firstOrNull { it.name == rawTypeName }
 
 @Composable
 private fun RowBody(
@@ -395,12 +486,19 @@ private fun IconLine(
     }
 }
 
-/** "FP 42% · AI analyzed · USER_REVIEWED": every advanced status value that is present. */
+/**
+ * "FP 42% · AI analyzed · Queued · USER_REVIEWED": every advanced status value that is present,
+ * including the live analysis activity ("Analyzing..." / "Queued").
+ */
 internal fun advancedStatusLine(model: DetectionRowModel): String = listOfNotNull(
     model.fpScoreLabel,
     model.enrichmentLabel,
+    model.analysisActivityLabel,
     model.fpCategory?.takeIf { it.isNotBlank() }
 ).joinToString(" · ")
+
+/** Activity value when no analysis of the detection is running or queued. */
+internal const val ANALYSIS_IDLE_LABEL = "Idle"
 
 private const val ROW_TIME_PATTERN = "MMM dd HH:mm"
 
@@ -468,6 +566,10 @@ internal fun detectionRowTechnicalFields(model: DetectionRowModel, detection: De
         add(DetectionField("Active", if (model.isActive) "Yes" else "No"))
         add(DetectionField("Confirmed threat", if (model.confirmedThreat) "Yes" else "No"))
         add(DetectionField("Analysis", model.enrichmentLabel))
+        add(DetectionField("Activity", model.analysisActivityLabel ?: ANALYSIS_IDLE_LABEL))
+        if (model.canPrioritize) {
+            add(DetectionField("Can prioritize", if (model.showPrioritizeAction) "Yes" else "No (${model.analysisActivityLabel})"))
+        }
         model.fpScoreLabel?.let { add(DetectionField("False-positive score", it, monospace = true)) }
         model.fpCategory?.takeIf { it.isNotBlank() }?.let { add(DetectionField("FP category", it, monospace = true)) }
         model.fpReason?.takeIf { it.isNotBlank() }?.let { add(DetectionField("FP reason", it)) }
@@ -558,10 +660,13 @@ private val previewDetections: List<Detection> = listOf(
 
 private val previewModels: List<DetectionRowModel> = previewDetections.mapIndexed { index, detection ->
     val model = buildDetectionRowModel(detection, PREVIEW_NOW, relatedCount = if (index == 0) 2 else index % 2)
-    if (index == previewDetections.lastIndex) {
-        model.copy(title = "An unusually long device title that has to ellipsize before the badge")
-    } else {
-        model
+    when (index) {
+        previewDetections.lastIndex ->
+            model.copy(title = "An unusually long device title that has to ellipsize before the badge")
+        // Live analysis activity (manifest 2b): one row offers Prioritize, one is queued.
+        1 -> model.copy(canPrioritize = true)
+        2 -> model.copy(canPrioritize = true, isQueued = true)
+        else -> model
     }
 }
 
@@ -573,14 +678,16 @@ private fun DetectionRowGallery(darkTheme: Boolean, advanced: Boolean) {
                 Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)) {
                     previewModels.forEachIndexed { index, model ->
                         Surface(color = MaterialTheme.colorScheme.surface) {
-                            // First row open, to show the advanced technical details; the last
-                            // row has no detection, to show the model-only fallback.
+                            // Technical details open by default in advanced mode; the first
+                            // row is collapsed to show the closed state, and the last row has no
+                            // detection, to show the model-only fallback.
                             DetectionRow(
                                 model = model,
                                 onClick = {},
                                 detection = previewDetections.getOrNull(index)
                                     ?.takeIf { index < previewModels.lastIndex },
-                                technicalDetailsInitiallyExpanded = index == 0
+                                technicalDetailsInitiallyExpanded = index != 0,
+                                onPrioritize = {}
                             )
                         }
                     }

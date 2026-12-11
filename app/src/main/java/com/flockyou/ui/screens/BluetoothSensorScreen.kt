@@ -3,6 +3,7 @@ package com.flockyou.ui.screens
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.MyLocation
@@ -23,6 +24,7 @@ import com.flockyou.locate.LocateTarget
 import com.flockyou.service.SubsystemStatus
 import com.flockyou.ui.components.DetectionRow
 import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.lastSeenAt
 import com.flockyou.ui.components.OuiLookupViewModel
 import com.flockyou.ui.components.sensor.SensorEmptyState
 import com.flockyou.ui.components.sensor.SensorHardwareRadio
@@ -36,7 +38,11 @@ import com.flockyou.ui.components.toColor
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 
 /*
  * Bluetooth LE sensor screen on the shared SensorScreen scaffold, laid out as Bluetooth.dc.html. It gathers the BLE
@@ -47,7 +53,8 @@ import kotlinx.coroutines.flow.flowOn
  * last 24 hours, then seen tracker devices with locate), "Bugs and tools" (every other BLE detection: BLE spam,
  * Flipper, body cameras...), the stats grid, a link to Nearby, "What this sensor watches" and "Technical details"
  * (collapsed in simple mode, expanded in advanced mode). Advanced mode adds the 24 h strip, the nearby device
- * preview and the BLE sensor diagnostics. Cards live in BluetoothSensorSections.kt and BluetoothSensorTechnical.kt.
+ * preview and the BLE sensor diagnostics. When the 24 h list is cut to [BLE_DETECTIONS_24H_CAP], a link after
+ * "Bugs and tools" opens the Detections tab filtered to Bluetooth LE, so every detection stays one tap away. Cards live in BluetoothSensorSections.kt and BluetoothSensorTechnical.kt.
  */
 
 private const val CONTENT_BLE_DETECTION = "ble-detection"
@@ -65,7 +72,9 @@ fun BluetoothSensorScreen(
     onNavigateBack: () -> Unit,
     onOpenDetection: (String) -> Unit,
     onOpenNearby: () -> Unit,
-    onLocateTracker: (LocateTarget) -> Unit
+    onLocateTracker: (LocateTarget) -> Unit,
+    /** Opens the Detections tab (Route.Detections). The screen sets the Bluetooth LE protocol filter first. */
+    onOpenDetections: (() -> Unit)? = null
 ) {
     // Row models, tags, grouping and radio figures are derived on Dispatchers.Default once per 1 Hz tick, never
     // in composition.
@@ -82,6 +91,16 @@ fun BluetoothSensorScreen(
         )
     }
     val model by modelFlow.collectAsStateWithLifecycle(initialValue = initialModel)
+    // Uncapped count of BLE detections of the last 24 h, for the "All Bluetooth detections" link label. Counted
+    // off the main thread; composition only sees the Int.
+    val totalFlow = remember(viewModel) {
+        viewModel.uiState
+            .map { s -> countBleDetections24h(s, System.currentTimeMillis()) }
+            .distinctUntilChanged()
+            .conflate()
+            .flowOn(Dispatchers.Default)
+    }
+    val bleTotal24h by totalFlow.collectAsStateWithLifecycle(initialValue = model.state.bleDetections24h.size)
     val enabledMap by viewModel.sensorEnabledState.collectAsStateWithLifecycle()
     val advanced = LocalAdvancedMode.current
 
@@ -102,6 +121,14 @@ fun BluetoothSensorScreen(
         { on: Boolean -> viewModel.setSensorEnabled(DetectionProtocol.BLUETOOTH_LE, on); Unit }
     }
     val state = model.state
+    val openAllBle: (() -> Unit)? = remember(viewModel, onOpenDetections) {
+        onOpenDetections?.let { open ->
+            {
+                viewModel._uiState.update { it.copy(filterProtocols = setOf(DetectionProtocol.BLUETOOTH_LE)) }
+                open()
+            }
+        }
+    }
     // Hardware card (ESP32 boards): the screen collects only whether it shows; the card collects the rest.
     val hardwareVisible = rememberSensorHardwareVisible(viewModel.hardwareState)
 
@@ -122,6 +149,7 @@ fun BluetoothSensorScreen(
         )
         bleTrackers(model = model, advanced = advanced, onOpenDetection = onOpenDetection, actions = nearbyRows)
         bleBugsAndTools(model = model, advanced = advanced, onOpenDetection = onOpenDetection)
+        bleAllDetectionsLink(shown = state.bleDetections24h.size, total = bleTotal24h, onOpenAll = openAllBle)
         sensorSection(key = "stats", contentType = "ble-stats") { BleStatsCard(model = model, settings = settings) }
         if (advanced) {
             sensorSection(key = "history", contentType = "ble-history") { BleHistoryCard(state = state) }
@@ -299,5 +327,31 @@ private fun LazyListScope.bleNearbyPreview(
                 modifier = Modifier.clickActionLabel(label = "Open Nearby", onClick = onOpenNearby)
             )
         }
+    }
+}
+
+/** Uncapped number of BLUETOOTH_LE detections last seen in the last 24 h (same rule as toBluetoothSensorUiState). */
+private fun countBleDetections24h(state: MainUiState, now: Long): Int {
+    val cutoff = now - 24 * SENSOR_HOUR_MS
+    return state.detections.count { it.protocol == DetectionProtocol.BLUETOOTH_LE && it.lastSeenAt() >= cutoff }
+}
+
+/**
+ * "All Bluetooth detections": shown when the 24 h list was cut to [BLE_DETECTIONS_24H_CAP] (or the uncapped count is
+ * above the rows shown). Opens Detections filtered to Bluetooth LE.
+ */
+private fun LazyListScope.bleAllDetectionsLink(shown: Int, total: Int, onOpenAll: (() -> Unit)?) {
+    if (onOpenAll == null) return
+    if (shown < BLE_DETECTIONS_24H_CAP && total <= shown) return
+    val more = (total - shown).coerceAtLeast(0)
+    sensorSection(key = "ble-all-detections", contentType = "ble-link") {
+        SensorLinkRow(
+            icon = Icons.AutoMirrored.Filled.List,
+            title = "All Bluetooth detections",
+            subtitle = if (more > 0) "$more more in Detections" else "See every Bluetooth detection in Detections",
+            trailing = maxOf(total, shown).toString(),
+            onClick = onOpenAll,
+            modifier = Modifier.clickActionLabel(label = "Open Detections", onClick = onOpenAll)
+        )
     }
 }

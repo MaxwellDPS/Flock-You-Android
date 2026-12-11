@@ -277,7 +277,10 @@ class ScannerThreadingMonitor @Inject constructor() {
                     recentErrors = tracker?.getRecentErrors() ?: emptyList(),
                     isStalled = isStalled(scannerId, tracker),
                     stalledDurationMs = getStalledDuration(scannerId, tracker),
-                    threadNames = metrics.getActiveThreadNames()
+                    threadNames = metrics.getActiveThreadNames(),
+                    activeJobs = jobs.filter { it.job.isActive }
+                        .map { ActiveJobRecord(id = it.id, name = it.name, startTime = it.startTime) },
+                    recentExecutions = tracker?.getRecentExecutions() ?: emptyList()
                 )
             }
 
@@ -662,6 +665,9 @@ class ScannerThreadingMonitor @Inject constructor() {
 
         @Synchronized
         fun getRecentErrors(): List<ErrorRecord> = errors.toList()
+
+        @Synchronized
+        fun getRecentExecutions(): List<ExecutionRecord> = executionTimes.toList()
     }
 
     /**
@@ -727,6 +733,13 @@ class ScannerThreadingMonitor @Inject constructor() {
         val job: Job
     )
 
+    /** [JobInfo] without the Job handle, so it can be serialised into the threading IPC payload. */
+    data class ActiveJobRecord(
+        val id: String,
+        val name: String,
+        val startTime: Long
+    )
+
     data class ExecutionRecord(
         val timestamp: Long,
         val durationMs: Long,
@@ -786,7 +799,9 @@ class ScannerThreadingMonitor @Inject constructor() {
         val recentErrors: List<ErrorRecord> = emptyList(),
         val isStalled: Boolean = false,
         val stalledDurationMs: Long = 0,
-        val threadNames: List<String> = emptyList()
+        val threadNames: List<String> = emptyList(),
+        val activeJobs: List<ActiveJobRecord> = emptyList(),
+        val recentExecutions: List<ExecutionRecord> = emptyList()
     )
 
     data class ThreadingAlert(

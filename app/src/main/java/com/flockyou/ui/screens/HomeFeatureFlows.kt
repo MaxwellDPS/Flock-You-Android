@@ -18,6 +18,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -28,8 +31,17 @@ import java.time.ZoneId
 // and the build's optional sensors are parameters, so it is tested without Android.
 
 /**
- * The Home state flow: [state] + [serviceFlags] + [battery], throttled to one value per second
- * (the first at once), derived on [dispatcher], emitted only when it changes.
+ * The Home state flow: [state] + [serviceFlags] + [battery] + [llmEngineActive], throttled to one
+ * value per second (the first at once), derived on [dispatcher], emitted only when it changes.
+ *
+ * The live analysis activity of the "Needs attention" rows (manifest 2b: "Analyzing..." /
+ * "Queued") is overlaid on the built state, like the Detections list does: the detection being
+ * analysed ([MainUiState.analyzingDetectionId]) and the prioritized ids from [queuedIds]. The
+ * overlay runs in the same off-main-thread chain and keeps unchanged rows' instances.
+ *
+ * @param queuedIds supplies `MainViewModel.prioritizedEnrichmentIds`. A provider, read only when
+ *   the flow is first collected, so the ViewModel may declare that flow after this one.
+ * @param llmEngineActive `EnrichmentStatus.llmEngineActive`, for the rows' Prioritize action
  */
 internal fun homeUiStateFlow(
     scope: CoroutineScope,
@@ -39,14 +51,56 @@ internal fun homeUiStateFlow(
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
     now: () -> Long = { System.currentTimeMillis() },
     zone: () -> ZoneId = { ZoneId.systemDefault() },
-    features: HomeSensorFeatures = HomeSensorFeatures.fromBuild()
-): StateFlow<HomeUiState> =
-    combine(state, serviceFlags, battery) { s, flags, b -> Triple(s, flags, b) }
-        .throttleLatest(MainFeatureFlows.THROTTLE_MS)
-        .map { (s, flags, b) -> buildHomeUiState(s, flags, b, now(), zone(), features) }
+    features: HomeSensorFeatures = HomeSensorFeatures.fromBuild(),
+    queuedIds: () -> Flow<Set<String>> = { flowOf(emptySet()) },
+    llmEngineActive: Flow<Boolean> = EnrichmentStatus.llmEngineActive
+): StateFlow<HomeUiState> {
+    val base: Flow<HomeUiState> =
+        combine(state, serviceFlags, battery, llmEngineActive.distinctUntilChanged()) { s, flags, b, engine ->
+            HomeInputs(s, flags, b, engine)
+        }
+            .throttleLatest(MainFeatureFlows.THROTTLE_MS)
+            .map { (s, flags, b, engine) ->
+                buildHomeUiState(s, flags, b, now(), zone(), features, llmEngineActive = engine)
+            }
+            .distinctUntilChanged()
+    val activity: Flow<Pair<String?, Set<String>>> = combine(
+        state.map { it.analyzingDetectionId }.distinctUntilChanged(),
+        flow { emitAll(queuedIds()) }.distinctUntilChanged()
+    ) { analyzingId, queued -> analyzingId to queued }
+    return combine(base, activity) { home, (analyzingId, queued) ->
+        home.withAnalysisActivity(analyzingId, queued)
+    }
         .distinctUntilChanged()
         .flowOn(dispatcher)
         .stateIn(scope, SharingStarted.WhileSubscribed(MainFeatureFlows.STOP_TIMEOUT_MS), HomeUiState())
+}
+
+private data class HomeInputs(
+    val state: MainUiState,
+    val flags: ServiceFlags,
+    val battery: ScanningServiceIpc.BatteryState?,
+    val llmEngineActive: Boolean
+)
+
+/**
+ * Applies the live analysis state to the "Needs attention" rows. Returns `this` when no row
+ * changes, so the Home list is not recomposed. Pure.
+ */
+internal fun HomeUiState.withAnalysisActivity(
+    analyzingDetectionId: String?,
+    queuedIds: Set<String>
+): HomeUiState {
+    var changed = false
+    val items = needsAttention.map { item ->
+        val model = item.model.withAnalysisActivity(analyzingDetectionId, queuedIds)
+        if (model === item.model) item else {
+            changed = true
+            item.copy(model = model)
+        }
+    }
+    return if (changed) copy(needsAttention = items) else this
+}
 
 /** The Detections nav badge: [HomeUiState.needsAttentionTotal], distinct. */
 internal fun detectionsBadgeCountFlow(scope: CoroutineScope, home: StateFlow<HomeUiState>): StateFlow<Int> =
@@ -60,6 +114,8 @@ internal fun detectionsBadgeCountFlow(scope: CoroutineScope, home: StateFlow<Hom
  * @param now wall clock (ms) for the 24 h window, the row time labels and "today"
  * @param zone time zone that decides where "today" starts (local midnight)
  * @param features which optional sensors (ultrasonic, Flipper) this build has
+ * @param queuedIds `MainViewModel.prioritizedEnrichmentIds`, for the rows' "Queued" state
+ * @param llmEngineActive `EnrichmentStatus.llmEngineActive`, for the rows' Prioritize action
  */
 fun buildHomeUiState(
     state: MainUiState,
@@ -67,7 +123,9 @@ fun buildHomeUiState(
     battery: ScanningServiceIpc.BatteryState?,
     now: Long,
     zone: ZoneId,
-    features: HomeSensorFeatures = HomeSensorFeatures.fromBuild()
+    features: HomeSensorFeatures = HomeSensorFeatures.fromBuild(),
+    queuedIds: Set<String> = emptySet(),
+    llmEngineActive: Boolean = false
 ): HomeUiState {
     val attention = needsAttentionDetections(state, now)
     val (sensorsOn, sensorsTotal) = homeSensorCounts(state, features)
@@ -87,7 +145,14 @@ fun buildHomeUiState(
         lastPassAt = lastPass,
         needsAttention = attention.take(HOME_ATTENTION_CAP).map { d ->
             HomeAttentionItem(
-                model = buildDetectionRowModel(d, now, state.relatedDetectionCounts[d.id] ?: 0),
+                model = buildDetectionRowModel(
+                    detection = d,
+                    now = now,
+                    relatedCount = state.relatedDetectionCounts[d.id] ?: 0,
+                    analyzingDetectionId = state.analyzingDetectionId,
+                    queuedIds = queuedIds,
+                    llmEngineActive = llmEngineActive
+                ),
                 detection = d
             )
         },

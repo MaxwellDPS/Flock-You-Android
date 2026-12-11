@@ -66,11 +66,13 @@ import com.flockyou.capture.CaptureStatus
 import com.flockyou.capture.CaptureStore
 import com.flockyou.ui.components.ConfirmDialog
 import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.SectionHeader
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.delay
+import java.time.Instant
 
 /**
  * "Scan capture & replay" section of the test-mode screen: record what the scanners see,
@@ -177,6 +179,18 @@ fun ScanCaptureSection(viewModel: ScanCaptureViewModel = hiltViewModel()) {
             RawFieldsSection(obj = status, title = "Capture status")
             KeyValueRow(label = "Replay speed", value = replaySpeed.toString())
             KeyValueRow(label = "Captures", value = captures.size.toString())
+            // Every capture file in full: untruncated name, exact byte count and absolute
+            // modification time (ISO-8601 UTC plus epoch ms), which the rows above abbreviate.
+            captures.forEachIndexed { index, capture ->
+                key(capture.name) {
+                    KeyValueRow(label = "captures[$index].name", value = capture.name)
+                    KeyValueRow(label = "captures[$index].sizeBytes", value = capture.sizeBytes.toString())
+                    KeyValueRow(
+                        label = "captures[$index].modifiedAtMs",
+                        value = "${Instant.ofEpochMilli(capture.modifiedAtMs)} (${capture.modifiedAtMs})"
+                    )
+                }
+            }
         }
     }
 }
@@ -415,6 +429,7 @@ private fun CaptureRow(
     onDelete: () -> Unit
 ) {
     val context = LocalContext.current
+    val advanced = LocalAdvancedMode.current
     var confirmDelete by rememberSaveable(capture.name) { mutableStateOf(false) }
 
     if (confirmDelete) {
@@ -446,8 +461,9 @@ private fun CaptureRow(
                 Text(
                     text = capture.name,
                     style = FlockTheme.typography.dataMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    // Advanced mode shows the full file name; simple mode keeps the row compact
+                    maxLines = if (advanced) Int.MAX_VALUE else 2,
+                    overflow = if (advanced) TextOverflow.Clip else TextOverflow.Ellipsis
                 )
                 Text(
                     text = Formatter.formatShortFileSize(context, capture.sizeBytes) + ", " +

@@ -15,6 +15,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,12 +39,15 @@ import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.color
+import com.flockyou.ui.components.flattenRawFields
 import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.sensor.SensorDiagnosticsSection
 import com.flockyou.ui.components.sensor.diagnosticsTime
 import com.flockyou.ui.components.sensor.icon
 import com.flockyou.ui.theme.FlockTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /*
@@ -59,11 +64,14 @@ import java.util.Locale
  *
  * Simple mode: a collapsed row ("Advanced mode shows all"). Advanced mode: expanded, with the raw field dumps.
  * [flipper] is null when the Flipper feature flag is off; [rfStatus] is null before the first RF scan.
+ * [snapshots] is [RfUiState.snapshots] (oldest first); advanced mode lists every one, newest first, as raw fields
+ * (manifest 15i, "Scan snapshots").
  */
 @Composable
 internal fun RfScreenTechnicalDetails(
     rfStatus: RfSignalAnalyzer.RfEnvironmentStatus?,
-    flipper: FlipperSensorTabState?
+    flipper: FlipperSensorTabState?,
+    snapshots: List<RfSignalAnalyzer.RfSnapshot> = emptyList()
 ) {
     val advancedMode = LocalAdvancedMode.current
     TechnicalDetailsSection(
@@ -82,6 +90,49 @@ internal fun RfScreenTechnicalDetails(
             if (advanced) RawFieldsSection(obj = rfStatus, title = "All RF status fields")
         } else {
             KeyValueRow(label = "Radio environment", value = "No RF scan yet", mono = false)
+        }
+        if (advanced) RfScanSnapshots(snapshots)
+    }
+}
+
+/** One flattened snapshot: stable key, section title and every field (including its HiddenNetworkAnalysis). */
+private class FlattenedRfSnapshot(val key: String, val title: String, val fields: List<RawField>)
+
+/**
+ * "Scan snapshots (N)": every RfSnapshot of the analyzer's signal history, newest first, each through
+ * [RawFieldsSection]. Flattening (reflection over up to SIGNAL_HISTORY_SIZE snapshots) runs on
+ * [Dispatchers.Default], once per new [snapshots] list.
+ */
+@Composable
+private fun RfScanSnapshots(snapshots: List<RfSignalAnalyzer.RfSnapshot>) {
+    RfTechSubheading("Scan snapshots (${snapshots.size})")
+    if (snapshots.isEmpty()) {
+        KeyValueRow(label = "Scan snapshots", value = "None received yet", mono = false)
+        return
+    }
+    val flattened by produceState<List<FlattenedRfSnapshot>?>(initialValue = null, snapshots) {
+        value = withContext(Dispatchers.Default) {
+            // Timestamps can repeat; suffix the n-th repeat so keys stay unique and stable across updates
+            val seen = HashMap<Long, Int>()
+            snapshots.asReversed().map { snapshot ->
+                val repeat = seen.merge(snapshot.timestamp, 1, Int::plus) ?: 1
+                FlattenedRfSnapshot(
+                    key = "${snapshot.timestamp}-$repeat",
+                    title = "Snapshot ${UiTimeFormat.format(snapshot.timestamp, RF_TIME_PATTERN)}" +
+                        " · ${snapshot.wifiNetworkCount} networks",
+                    fields = flattenRawFields(snapshot)
+                )
+            }
+        }
+    }
+    val list = flattened
+    if (list == null) {
+        KeyValueRow(label = "Scan snapshots", value = "Loading…", mono = false)
+        return
+    }
+    list.forEach { item ->
+        key(item.key) {
+            RawFieldsSection(fields = item.fields, title = item.title)
         }
     }
 }

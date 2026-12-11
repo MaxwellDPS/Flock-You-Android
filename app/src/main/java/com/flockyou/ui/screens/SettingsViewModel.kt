@@ -116,6 +116,8 @@ class SettingsViewModel @Inject constructor(
     /** Service state shown on the settings screen (already process-local StateFlows). */
     val isScanning: StateFlow<Boolean> = serviceConnection.isScanning
     val scanStats: StateFlow<ScanStatistics> = serviceConnection.scanStats
+    val liveScanConfig: StateFlow<com.flockyou.service.ScanConfig?> = serviceConnection.liveScanConfig
+    val learningModeEnabled: StateFlow<Boolean?> = serviceConnection.learningModeEnabled
 
     init {
         // Orbot status, refreshed every 5 s like MainViewModel did. Polls only while a screen

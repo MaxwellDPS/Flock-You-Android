@@ -216,7 +216,14 @@ data class GnssUiState(
     /** GNSS monitor subsystem status (Disabled / PermissionDenied / Active / Idle...). */
     val monitorStatus: SubsystemStatus = SubsystemStatus.Idle,
     /** 24 buckets of GNSS events, severity = worst anomaly in the hour. */
-    val history24h: List<SensorHourBucket> = emptyList()
+    val history24h: List<SensorHourBucket> = emptyList(),
+    /**
+     * Advanced mode: snapshot of GnssSatelliteMonitor's latest per-cycle detector analyses (pending
+     * confirmations, Kremlin pattern, constellation targeting / health, drift, environment), any shape
+     * (data class or map), rendered by GnssDetectorStateSection. Must be a snapshot copy. Null until
+     * the service publishes one over IPC (the section then shows "no snapshot yet").
+     */
+    val detectorAnalyses: Any? = null
 )
 
 @Immutable
@@ -232,7 +239,15 @@ data class WifiSecurityUiState(
     /** Rogue-WiFi timeline, unfiltered. */
     val events: List<RogueWifiMonitor.WifiEvent> = emptyList(),
     /** 24 buckets of WiFi events, severity = worst anomaly in the hour. */
-    val history24h: List<SensorHourBucket> = emptyList()
+    val history24h: List<SensorHourBucket> = emptyList(),
+    /**
+     * Advanced mode (manifest 15f): RogueWifiMonitor's per-BSSID history (BSSID -> history),
+     * including its signal samples. Must be a snapshot copy (lists copied), never the monitor's
+     * live mutable objects. Flatten with RawFieldsSection off the main thread.
+     */
+    val networkHistory: Map<String, RogueWifiMonitor.NetworkHistory> = emptyMap(),
+    /** Advanced mode (manifest 15f): following-network sightings, BSSID -> sightings, snapshot copy. */
+    val networkSightings: Map<String, List<RogueWifiMonitor.NetworkSighting>> = emptyMap()
 )
 
 @Immutable
@@ -249,7 +264,13 @@ data class RfUiState(
     /** RF timeline, unfiltered. */
     val events: List<RfSignalAnalyzer.RfEvent> = emptyList(),
     /** 24 buckets of RF events, severity = worst anomaly of [anomalies] in the hour. */
-    val history24h: List<SensorHourBucket> = emptyList()
+    val history24h: List<SensorHourBucket> = emptyList(),
+    /**
+     * Advanced mode (manifest 15i): bounded copy of RfSignalAnalyzer.signalHistory, oldest first
+     * (newest last), each with its HiddenNetworkAnalysis. Shown in RfScreenTechnicalDetails
+     * "Scan snapshots"; flatten off the main thread.
+     */
+    val snapshots: List<RfSignalAnalyzer.RfSnapshot> = emptyList()
 )
 
 @Immutable

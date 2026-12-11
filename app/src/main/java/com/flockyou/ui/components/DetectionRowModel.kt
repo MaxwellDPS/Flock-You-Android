@@ -37,6 +37,13 @@ internal const val FP_CATEGORY_USER_MARKED_FP = "USER_MARKED_FP"
  * @property relatedCount number of related detections, supplied by the caller
  * @property seenAgain true when the device was seen again after it was first detected
  * @property enrichmentLabel analysis state ("Pending analysis", "Rule-based analysis", "AI analyzed")
+ * @property isAnalyzing an on-demand analysis of this detection is running right now
+ *   (`MainUiState.analyzingDetectionId == id`; advanced mode, manifest 2b)
+ * @property isQueued the user asked to prioritize this detection's enrichment and it has not
+ *   finished yet (`MainViewModel.prioritizedEnrichmentIds` contains id; advanced mode, manifest 2b)
+ * @property canPrioritize the Prioritize / "AI analysis" action makes sense for this row
+ *   ([EnrichmentStatus.canPrioritize]: pending, or rule-based with an active LLM engine, and no
+ *   user verdict; advanced mode, manifest 2b)
  */
 @Immutable
 data class DetectionRowModel(
@@ -67,7 +74,12 @@ data class DetectionRowModel(
     val detectionMethodName: String,
     val enrichmentLabel: String,
     val firstSeen: Long,
-    val lastSeen: Long
+    val lastSeen: Long,
+    // Live analysis activity (manifest 2b). Defaults keep callers that do not track it compiling;
+    // overlay the live values with [withAnalysisActivity].
+    val isAnalyzing: Boolean = false,
+    val isQueued: Boolean = false,
+    val canPrioritize: Boolean = false
 ) {
     /** True when [fpCategory] records the user's own verdict (reviewed / marked false positive / ...). */
     val hasUserVerdict: Boolean get() = EnrichmentStatus.hasUserVerdict(fpCategory)
@@ -75,7 +87,45 @@ data class DetectionRowModel(
     /** "FP 42%" when the detection has a false-positive score, else null. */
     val fpScoreLabel: String?
         get() = fpScore?.let { "FP ${(it.coerceIn(0f, 1f) * 100).toInt()}%" }
+
+    /** "Analyzing..." while a run is active, "Queued" while prioritized, else null (advanced mode). */
+    val analysisActivityLabel: String?
+        get() = when {
+            isAnalyzing -> ANALYZING_LABEL
+            isQueued -> QUEUED_LABEL
+            else -> null
+        }
+
+    /** True when the row should offer the Prioritize / "AI analysis" action (advanced mode). */
+    val showPrioritizeAction: Boolean get() = canPrioritize && !isAnalyzing && !isQueued
+
+    /**
+     * Returns this model with the live analysis state applied: [analyzingDetectionId] from
+     * `MainUiState.analyzingDetectionId`, [queuedIds] from `prioritizedEnrichmentIds`. Returns
+     * `this` (same instance) when nothing changes, so stable lazy-list items are not recomposed.
+     */
+    fun withAnalysisActivity(analyzingDetectionId: String?, queuedIds: Set<String>): DetectionRowModel {
+        val analyzing = analyzingDetectionId == id
+        val queued = id in queuedIds
+        return if (analyzing == isAnalyzing && queued == isQueued) this
+        else copy(isAnalyzing = analyzing, isQueued = queued)
+    }
 }
+
+/** Row label while an on-demand analysis of the detection is running (same text as the old card). */
+const val ANALYZING_LABEL = "Analyzing..."
+
+/** Row label while the detection's enrichment is prioritized and waiting for the worker. */
+const val QUEUED_LABEL = "Queued"
+
+/**
+ * Applies the live analysis state to every row; rows whose state did not change keep their
+ * instance. Pure, so it can run in the same off-main-thread `combine` that builds the rows.
+ */
+fun List<DetectionRowModel>.withAnalysisActivity(
+    analyzingDetectionId: String?,
+    queuedIds: Set<String>
+): List<DetectionRowModel> = map { it.withAnalysisActivity(analyzingDetectionId, queuedIds) }
 
 /**
  * Builds the row model of [detection]. Pure (no Android or Compose calls), so ViewModels can run it
@@ -83,10 +133,21 @@ data class DetectionRowModel(
  *
  * @param now the clock used for [DetectionRowModel.timeLabel]
  * @param relatedCount related-detection count for the "N related" chip
+ * @param analyzingDetectionId `MainUiState.analyzingDetectionId`, for [DetectionRowModel.isAnalyzing]
+ * @param queuedIds `MainViewModel.prioritizedEnrichmentIds`, for [DetectionRowModel.isQueued]
+ * @param llmEngineActive `EnrichmentStatus.llmEngineActive`, for [DetectionRowModel.canPrioritize]
  */
-fun buildDetectionRowModel(detection: Detection, now: Long, relatedCount: Int = 0): DetectionRowModel {
+fun buildDetectionRowModel(
+    detection: Detection,
+    now: Long,
+    relatedCount: Int = 0,
+    analyzingDetectionId: String? = null,
+    queuedIds: Set<String> = emptySet(),
+    llmEngineActive: Boolean = false
+): DetectionRowModel {
     val signal = detection.signalReading()
     val lastSeen = detection.lastSeenAt()
+    val enrichmentState = EnrichmentStatus.stateOf(detection.analyzedAt, detection.llmAnalyzed)
     return DetectionRowModel(
         id = detection.id,
         threatLevel = detection.threatLevel,
@@ -112,11 +173,16 @@ fun buildDetectionRowModel(detection: Detection, now: Long, relatedCount: Int = 
         isActive = detection.isActive,
         threatScore = detection.threatScore,
         detectionMethodName = detection.detectionMethod.displayName,
-        enrichmentLabel = EnrichmentStatus.label(
-            EnrichmentStatus.stateOf(detection.analyzedAt, detection.llmAnalyzed)
-        ),
+        enrichmentLabel = EnrichmentStatus.label(enrichmentState),
         firstSeen = minOf(detection.timestamp, lastSeen),
-        lastSeen = lastSeen
+        lastSeen = lastSeen,
+        isAnalyzing = analyzingDetectionId != null && analyzingDetectionId == detection.id,
+        isQueued = detection.id in queuedIds,
+        canPrioritize = EnrichmentStatus.canPrioritize(
+            enrichmentState,
+            llmEngineActive,
+            EnrichmentStatus.hasUserVerdict(detection.fpCategory)
+        )
     )
 }
 

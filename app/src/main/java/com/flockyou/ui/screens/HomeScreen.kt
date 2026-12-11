@@ -6,6 +6,8 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -28,9 +30,11 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -39,6 +43,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.R
+import com.flockyou.baseline.BaselineAssessment
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.scanner.flipper.FlipperConnectionState
@@ -47,6 +52,8 @@ import com.flockyou.ui.components.DetectionRow
 import com.flockyou.ui.components.FlockTopBar
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.LocalAppSnackbarHostState
+import com.flockyou.ui.components.OwnDeviceMarker
+import com.flockyou.ui.components.PlaceBaselineMarker
 import com.flockyou.ui.components.SectionHeader
 import com.flockyou.ui.components.SettingsDivider
 import com.flockyou.ui.components.SettingsGroup
@@ -58,6 +65,12 @@ import com.flockyou.ui.components.rememberAppSnackbarHostState
 import com.flockyou.ui.navigation.Route
 import com.flockyou.ui.navigation.isEnabled
 import com.flockyou.ui.theme.FlockTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private const val CONTENT_TYPE_HERO = "home_hero"
@@ -86,6 +99,9 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.homeState.collectAsStateWithLifecycle()
+    // "Yours" / place-baseline markers of the attention rows, derived off the main thread.
+    val markersFlow = remember(viewModel) { homeRowMarkersFlow(viewModel) }
+    val markers by markersFlow.collectAsStateWithLifecycle(initialValue = HomeRowMarkers())
     val advanced = LocalAdvancedMode.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -148,6 +164,7 @@ fun HomeScreen(
         ) {
             HomeContent(
                 state = state,
+                markers = markers,
                 privilegeModeText = privilegeModeText,
                 onOpenDetection = onOpenDetection,
                 onNavigate = navigate,
@@ -163,6 +180,7 @@ fun HomeScreen(
 @Composable
 private fun HomeContent(
     state: HomeUiState,
+    markers: HomeRowMarkers,
     privilegeModeText: String,
     onOpenDetection: (String) -> Unit,
     onNavigate: (Route) -> Unit,
@@ -208,12 +226,19 @@ private fun HomeContent(
                 contentType = { DETECTION_ROW_CONTENT_TYPE }
             ) { item ->
                 val id = item.model.id
-                DetectionRow(
-                    model = item.model,
-                    onClick = { onOpenDetection(id) },
-                    detection = item.detection,
-                    modifier = Modifier.clip(FlockTheme.shapes.md)
-                )
+                val isOwnDevice = id in markers.ownDeviceIds
+                val placeTag = markers.placeTags[id]
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (isOwnDevice || placeTag != null) {
+                        HomeRowMarkerStrip(isOwnDevice = isOwnDevice, placeTag = placeTag)
+                    }
+                    DetectionRow(
+                        model = item.model,
+                        onClick = { onOpenDetection(id) },
+                        detection = item.detection,
+                        modifier = Modifier.clip(FlockTheme.shapes.md)
+                    )
+                }
             }
         }
 
@@ -228,6 +253,58 @@ private fun HomeContent(
         item(key = "technical", contentType = CONTENT_TYPE_TECHNICAL) {
             HomeTechnicalDetails(state = state, privilegeModeText = privilegeModeText)
         }
+    }
+}
+
+/**
+ * Markers of the "Needs attention" rows, matching the Detections list rows (manifest 2a):
+ * ids of detections from the user's own devices, and the place-baseline tag per detection id.
+ */
+@Immutable
+internal data class HomeRowMarkers(
+    val ownDeviceIds: Set<String> = emptySet(),
+    val placeTags: Map<String, BaselineAssessment> = emptyMap()
+)
+
+/**
+ * Markers of the current attention rows: [MainViewModel.homeState] + own-device keys + place tags,
+ * restricted to the shown rows, computed on Dispatchers.Default and emitted only when they change.
+ */
+private fun homeRowMarkersFlow(viewModel: MainViewModel): Flow<HomeRowMarkers> =
+    combine(
+        viewModel.homeState.map { it.needsAttention }.distinctUntilChanged(),
+        viewModel.ownDeviceKeys,
+        viewModel.uiState.map { it.placeTags }.distinctUntilChanged()
+    ) { items, keys, tags ->
+        HomeRowMarkers(
+            ownDeviceIds = if (keys.isEmpty()) {
+                emptySet()
+            } else {
+                items.mapNotNullTo(HashSet()) { if (viewModel.isOwnDevice(it.detection, keys)) it.model.id else null }
+            },
+            placeTags = if (tags.isEmpty()) {
+                emptyMap()
+            } else {
+                items.mapNotNull { item -> tags[item.model.id]?.let { item.model.id to it } }.toMap()
+            }
+        )
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+
+/** "Yours" and place-baseline markers above an attention row; same layout as the Detections list. */
+@Composable
+private fun HomeRowMarkerStrip(isOwnDevice: Boolean, placeTag: BaselineAssessment?) {
+    val spacing = FlockTheme.spacing
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = spacing.lg, end = spacing.lg, top = spacing.xs, bottom = spacing.xxs),
+        horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (isOwnDevice) OwnDeviceMarker()
+        if (placeTag != null) PlaceBaselineMarker(placeTag)
     }
 }
 

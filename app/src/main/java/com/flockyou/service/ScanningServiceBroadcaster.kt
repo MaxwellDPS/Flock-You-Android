@@ -321,6 +321,8 @@ internal fun ScanningService.sendAllDataToClient(client: Messenger) {
         val statsMsg = Message.obtain(null, ScanningServiceIpc.MSG_SCAN_STATS)
         statsMsg.data = Bundle().apply {
             putString(ScanningServiceIpc.KEY_SCAN_STATS_JSON, toJson(ScanningServiceState.scanStats.value))
+            putString(ScanningServiceIpc.KEY_SCAN_CONFIG_JSON, toJson(ScanningServiceState.currentSettings.value))
+            putBoolean(ScanningServiceIpc.KEY_LEARNING_MODE_ENABLED, ScanningServiceState.learningModeEnabled.value)
         }
         client.send(statsMsg)
 
@@ -606,10 +608,14 @@ internal fun ScanningService.broadcastErrorLog() {
 internal fun ScanningService.broadcastScanStats() {
     if (ipcClients.isEmpty()) return
     val json = ScanningServiceIpc.gson.toJson(ScanningServiceState.scanStats.value)
+    val configJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.currentSettings.value)
+    val learningMode = ScanningServiceState.learningModeEnabled.value
     broadcastToClients {
         Message.obtain(null, ScanningServiceIpc.MSG_SCAN_STATS).apply {
             data = Bundle().apply {
                 putString(ScanningServiceIpc.KEY_SCAN_STATS_JSON, json)
+                putString(ScanningServiceIpc.KEY_SCAN_CONFIG_JSON, configJson)
+                putBoolean(ScanningServiceIpc.KEY_LEARNING_MODE_ENABLED, learningMode)
             }
         }
     }

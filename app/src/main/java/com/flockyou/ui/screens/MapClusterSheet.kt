@@ -170,7 +170,8 @@ private fun MapClusterRow(
                     text = listOfNotNull(identifier, "${detection.rssi} dBm").joinToString(" · "),
                     style = FlockTheme.typography.dataSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    // Two lines, as NearbyDeviceRow's idLineFull: a long SSID next to a MAC stays readable.
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }

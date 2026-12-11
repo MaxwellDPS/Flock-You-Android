@@ -62,6 +62,10 @@ internal const val SWIPE_ACTION_MARK_FALSE_POSITIVE = "Mark false positive"
  * @param isOwnDevice draws the "Yours" marker above the row
  * @param placeTag draws the place baseline marker ("Baseline at Home" / "New at Home") above the row
  * @param safe reviewed / user-marked-FP row: passed to [DetectionRow], which draws the "SAFE" badge
+ * @param onPrioritize advanced mode only (manifest 2b): queues AI enrichment for [detection]
+ *   (`MainViewModel.prioritizeEnrichment`). Forwarded to [DetectionRow], which draws the Prioritize button in
+ *   its Technical details when [DetectionRowModel.showPrioritizeAction] is true. Null (or a null [detection])
+ *   hides the button. Pass a stable reference; the bound lambda is remembered per row id here.
  */
 @Composable
 fun SwipeableDetectionRow(
@@ -73,8 +77,17 @@ fun SwipeableDetectionRow(
     modifier: Modifier = Modifier,
     isOwnDevice: Boolean = false,
     placeTag: BaselineAssessment? = null,
-    safe: Boolean = false
+    safe: Boolean = false,
+    onPrioritize: ((Detection) -> Unit)? = null
 ) {
+    // Bound per row id (and the current entity), so DetectionRow gets a stable lambda across recompositions.
+    val rowPrioritize: (() -> Unit)? = remember(model.id, detection, onPrioritize) {
+        if (onPrioritize != null && detection != null) {
+            { onPrioritize(detection) }
+        } else {
+            null
+        }
+    }
     val swipeEnabled = !model.hasUserVerdict
     val currentOnMarkReviewed by rememberUpdatedState(onMarkReviewed)
     val currentOnMarkFalsePositive by rememberUpdatedState(onMarkFalsePositive)
@@ -125,7 +138,8 @@ fun SwipeableDetectionRow(
                     safe = safe,
                     // DetectionRow puts the actions on its own (merged, clickable) node, which is the node
                     // TalkBack focuses; on a parent they would not be offered.
-                    accessibilityActions = actions
+                    accessibilityActions = actions,
+                    onPrioritize = rowPrioritize
                 )
             }
         }
@@ -276,6 +290,7 @@ private fun SwipeableDetectionRowPreviewContent(darkTheme: Boolean, advanced: Bo
                             onClick = {},
                             onMarkReviewed = {},
                             onMarkFalsePositive = {},
+                            onPrioritize = {},
                             isOwnDevice = index == 2,
                             placeTag = if (index == 1) {
                                 BaselineAssessment(status = BaselineStatus.NEW_AT_PLACE, placeName = "Home")

@@ -41,11 +41,13 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.flockyou.R
 import com.flockyou.data.AiAnalysisResult
+import com.flockyou.data.AiModelStatus
 import com.flockyou.data.model.Detection
 import com.flockyou.locate.TrackerLocate
 import com.flockyou.ui.components.ConfirmDialog
 import com.flockyou.ui.components.EmptyStateView
 import com.flockyou.ui.components.LoadingState
+import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.LocalAppSnackbarHostState
 import com.flockyou.ui.components.LocalOwnDeviceAction
 import com.flockyou.ui.components.LocalPlaceBaseline
@@ -187,6 +189,7 @@ private fun DetectionDetailFound(
 
     val ouiVendor = rememberDetailOuiVendor(detection)
     val aiResult = rememberDetailAiResult(detection.id, viewModel)
+    val aiModelStatus = if (LocalAdvancedMode.current) rememberDetailAiModelStatus(viewModel) else null
 
     var showNoteDialog by rememberSaveable(detection.id) { mutableStateOf(false) }
     var showDeleteDialog by rememberSaveable(detection.id) { mutableStateOf(false) }
@@ -271,6 +274,7 @@ private fun DetectionDetailFound(
             state = state,
             actions = actions,
             aiResult = aiResult.result,
+            aiModelStatus = aiModelStatus,
             ouiVendor = ouiVendor,
             privilegeMode = viewModel.privilegeMode,
             snackbarHostState = localSnackbarHost
@@ -360,6 +364,16 @@ private fun rememberDetailAiResult(detectionId: String, viewModel: MainViewModel
         }
     }
     return holder
+}
+
+/**
+ * The on-device AI model status ([com.flockyou.ai.DetectionAnalyzer.modelStatus]) for the advanced-mode
+ * "AI model status" row. Called only in advanced mode, so simple mode does not collect the flow.
+ */
+@Composable
+private fun rememberDetailAiModelStatus(viewModel: MainViewModel): AiModelStatus {
+    val status by viewModel.detectionAnalyzer.modelStatus.collectAsStateWithLifecycle()
+    return status
 }
 
 // ==================== Intents ====================

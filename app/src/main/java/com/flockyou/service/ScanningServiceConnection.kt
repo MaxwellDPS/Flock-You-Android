@@ -216,6 +216,14 @@ class ScanningServiceConnection(private val context: Context) {
     private val _scanStats = MutableStateFlow(ScanStatistics())
     val scanStats: StateFlow<ScanStatistics> = _scanStats.asStateFlow()
 
+    // The service's live ScanConfig; null until the service has reported it.
+    private val _liveScanConfig = MutableStateFlow<ScanConfig?>(null)
+    val liveScanConfig: StateFlow<ScanConfig?> = _liveScanConfig.asStateFlow()
+
+    // The service's learning-mode switch; null until the service has reported it.
+    private val _learningModeEnabled = MutableStateFlow<Boolean?>(null)
+    val learningModeEnabled: StateFlow<Boolean?> = _learningModeEnabled.asStateFlow()
+
     // Detection refresh event (notifies UI to refresh detections from database)
     private val _detectionRefreshEvent = MutableSharedFlow<Unit>(replay = 0, extraBufferCapacity = 1)
     val detectionRefreshEvent: SharedFlow<Unit> = _detectionRefreshEvent.asSharedFlow()
@@ -327,6 +335,8 @@ class ScanningServiceConnection(private val context: Context) {
         _shannonAnomalies.value = emptyList()
         _shannonStatistics.value = null
         _gnssMonitorStatus.value = SubsystemStatus.Idle
+        _liveScanConfig.value = null
+        _learningModeEnabled.value = null
     }
 
     /**
@@ -1254,6 +1264,19 @@ class ScanningServiceConnection(private val context: Context) {
             _scanStats.update { stats }
         } catch (e: Exception) {
             Log.e(tag, "Failed to parse scan stats JSON", e)
+        }
+    }
+
+    internal fun updateLearningModeEnabled(enabled: Boolean) {
+        _learningModeEnabled.value = enabled
+    }
+
+    internal fun updateLiveScanConfig(json: String?) {
+        if (json == null) return
+        try {
+            _liveScanConfig.value = ScanningServiceIpc.gson.fromJson(json, ScanConfig::class.java)
+        } catch (e: Exception) {
+            Log.e(tag, "Failed to parse scan config JSON", e)
         }
     }
 

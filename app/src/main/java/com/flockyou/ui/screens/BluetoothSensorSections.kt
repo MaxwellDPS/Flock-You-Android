@@ -59,7 +59,7 @@ internal const val BLE_NEARBY_PREVIEW = 10
 /** How many seen tracker devices (with locate) "Trackers near you" lists. */
 internal const val BLE_TRACKER_NEARBY_PREVIEW = 5
 
-/** How many manufacturer IDs the "Mfr IDs" row lists. */
+/** How many manufacturer IDs the simple-mode "Mfr IDs" row lists (advanced mode lists all of them). */
 private const val BLE_MFR_ID_SUMMARY = 5
 
 /** At or above this font scale the stats grid uses one column. */
@@ -74,7 +74,8 @@ internal data class BleDetectionItem(val model: DetectionRowModel, val detection
  *
  * @param advertsPerSecondLabel sum of the devices' advertising rates, one decimal
  * @param strongest the seen device with the strongest RSSI
- * @param manufacturerIdSummary "004C ×9 · 0075 ×3", most common company IDs first
+ * @param manufacturerIdSummary "004C ×9 · 0075 ×3", the [BLE_MFR_ID_SUMMARY] most common company IDs first (simple mode)
+ * @param manufacturerIdAll every company ID seen with its count, same order and format (advanced mode)
  * @param addressTypeSummary "random resolvable ×12 · public ×3"
  */
 @Immutable
@@ -84,6 +85,7 @@ internal data class BleRadioSummary(
     val connectableCount: Int = 0,
     val strongest: NearbyDeviceRowModel? = null,
     val manufacturerIdSummary: String = "",
+    val manufacturerIdAll: String = "",
     val addressTypeSummary: String = ""
 )
 
@@ -163,11 +165,12 @@ private fun bleTrackerBannerBody(latest: Detection?): String {
 /** Pure: radio figures of the seen devices. */
 internal fun bleRadioSummary(rows: List<NearbyDeviceRowModel>): BleRadioSummary {
     if (rows.isEmpty()) return BleRadioSummary()
-    val mfr = rows.flatMap { it.device.manufacturerData.keys }
+    val mfrLabels = rows.flatMap { it.device.manufacturerData.keys }
         .groupingBy { it }.eachCount()
         .entries.sortedWith(compareByDescending<Map.Entry<Int, Int>> { it.value }.thenBy { it.key })
-        .take(BLE_MFR_ID_SUMMARY)
-        .joinToString(" · ") { (id, n) -> String.format(Locale.ROOT, "%04X ×%d", id, n) }
+        .map { (id, n) -> String.format(Locale.ROOT, "%04X ×%d", id, n) }
+    val mfr = mfrLabels.take(BLE_MFR_ID_SUMMARY).joinToString(" · ")
+    val mfrAll = mfrLabels.joinToString(" · ")
     val addressTypes = rows.mapNotNull { it.device.addressType }
         .groupingBy { it }.eachCount()
         .entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
@@ -178,6 +181,7 @@ internal fun bleRadioSummary(rows: List<NearbyDeviceRowModel>): BleRadioSummary 
         connectableCount = rows.count { it.device.isConnectable == true },
         strongest = rows.maxByOrNull { it.device.rssi },
         manufacturerIdSummary = mfr,
+        manufacturerIdAll = mfrAll,
         addressTypeSummary = addressTypes
     )
 }

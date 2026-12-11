@@ -61,9 +61,20 @@ private const val TIME_PATTERN = "yyyy-MM-dd HH:mm:ss"
  * - raw measurements: counts, availability, clock bias / drift, discontinuities, multipath, time;
  * - analysis (advanced only): the latest anomaly's full heuristics analysis (constellation fingerprint, C/N0
  *   baseline, drift, geometry, cross-constellation, false-positive heuristics, environment);
+ * - detector state (advanced only): the latest per-cycle detector analyses (pending confirmations, Kremlin pattern,
+ *   constellation targeting, constellation health, cross-constellation, gradual drift, environment assessment),
+ *   one RawFieldsSection per top-level field, flattened off the main thread ([GnssDetectorStateSection]);
  * - all fields (advanced only): RawFieldsSection of the status, measurements and monitor status, last.
+ *
+ * [detectorAnalyses] is the GNSS slice's snapshot of those per-cycle analyses (any shape: data class or map;
+ * every field is rendered). `null` renders a "no snapshot yet" note, the section itself is always present in
+ * advanced mode.
  */
-internal fun LazyListScope.gnssTechnicalItems(state: GnssUiState, advanced: Boolean) {
+internal fun LazyListScope.gnssTechnicalItems(
+    state: GnssUiState,
+    advanced: Boolean,
+    detectorAnalyses: Any? = null
+) {
     sensorSection(key = "gnss-tech-summary", contentType = "gnss-tech") {
         GnssTechnicalSummary(status = state.gnssStatus)
     }
@@ -77,6 +88,9 @@ internal fun LazyListScope.gnssTechnicalItems(state: GnssUiState, advanced: Bool
     if (advanced) {
         sensorSection(key = "gnss-tech-analysis", contentType = "gnss-tech") {
             GnssAnalysisSection(state = state)
+        }
+        sensorSection(key = "gnss-tech-detector-state", contentType = "gnss-tech") {
+            GnssDetectorStateSection(detectorAnalyses = detectorAnalyses)
         }
         sensorSection(key = "gnss-tech-raw", contentType = "gnss-tech") {
             GnssRawFields(state = state)
@@ -234,10 +248,10 @@ private fun GnssMeasurementsSection(measurements: GnssMeasurementData?) {
 }
 
 /**
- * Advanced only. The standalone confirmation / Kremlin-pattern / gradual-drift / constellation-targeting /
- * constellation-health objects are computed inside GnssSatelliteMonitor and are not part of [GnssUiState]; what
- * reaches the UI is the per-anomaly [com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomalyAnalysis], which
- * carries the cross-constellation, drift, geometry, false-positive and environment results. Every field is listed.
+ * Advanced only. The per-anomaly [com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomalyAnalysis] of the latest
+ * analysed anomaly (cross-constellation, drift, geometry, false-positive and environment results). Every field is
+ * listed. The standalone per-cycle detector results (confirmations, Kremlin pattern, constellation targeting and
+ * health, ...) are shown by [GnssDetectorStateSection], also when there is no anomaly.
  */
 @Composable
 private fun GnssAnalysisSection(state: GnssUiState) {
@@ -262,6 +276,86 @@ private fun GnssAnalysisSection(state: GnssUiState) {
             RawFieldsSection(obj = analysis, title = "All analysis fields")
         }
     }
+}
+
+/** Pre-flattened rows of [GnssDetectorStateSection], grouped by top-level field (field name, rows), in field order. */
+@Immutable
+private class GnssDetectorFieldGroups(val groups: List<Pair<String, List<RawField>>>)
+
+/** Readable titles for the expected top-level fields; any other key is shown under its own name. */
+private val DETECTOR_GROUP_TITLES = mapOf(
+    "pendingConfirmations" to "Pending confirmations",
+    "kremlinPattern" to "Kremlin pattern (GPS vs GLONASS)",
+    "kremlinPatternAnalysis" to "Kremlin pattern (GPS vs GLONASS)",
+    "constellationTargeting" to "Constellation targeting",
+    "constellationTargetingAnalysis" to "Constellation targeting",
+    "constellationHealth" to "Constellation health",
+    "crossConstellation" to "Cross-constellation",
+    "crossConstellationAnalysis" to "Cross-constellation",
+    "gradualDrift" to "Gradual drift",
+    "gradualDriftAnalysis" to "Gradual drift",
+    "environmentAssessment" to "Environment assessment",
+    "environment" to "Environment assessment"
+)
+
+/** Top-level segment of a flattened key: `a.b[0]` -> `a`, `a[1].x` -> `a`. */
+private fun topLevelKey(key: String): String {
+    val end = key.indexOfFirst { it == '.' || it == '[' }
+    return if (end <= 0) key else key.substring(0, end)
+}
+
+/** Flattens [value] and splits the rows by top-level field, keeping field order. Nothing is dropped. */
+private fun groupDetectorFields(value: Any): GnssDetectorFieldGroups {
+    val grouped = LinkedHashMap<String, MutableList<RawField>>()
+    flattenRawFields(value).forEach { field ->
+        grouped.getOrPut(topLevelKey(field.key)) { ArrayList() }.add(field)
+    }
+    return GnssDetectorFieldGroups(
+        grouped.map { (group, rows) -> group to rows }
+    )
+}
+
+/**
+ * Advanced only: the latest per-cycle GNSS detector analyses, which exist whether or not an anomaly was raised.
+ * Rows are flattened on [Dispatchers.Default] at most once per [RAW_FIELDS_REFRESH_MS], only while expanded.
+ */
+@Composable
+private fun GnssDetectorStateSection(detectorAnalyses: Any?) {
+    TechnicalDetailsSection(
+        title = "Detector state",
+        subtitle = "Latest per-cycle detector analyses",
+        visibleInSimpleMode = false
+    ) { _ ->
+        if (detectorAnalyses == null) {
+            GnssNoData("No detector snapshot yet. It is published after each GNSS analysis cycle.")
+        } else {
+            val groups = rememberGnssDetectorFieldGroups(detectorAnalyses)
+            if (groups == null) {
+                GnssNoData("Reading detector state…")
+            } else {
+                groups.groups.forEach { (group, rows) ->
+                    key(group) {
+                        RawFieldsSection(fields = rows, title = DETECTOR_GROUP_TITLES[group] ?: group)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberGnssDetectorFieldGroups(detectorAnalyses: Any): GnssDetectorFieldGroups? {
+    val latest by rememberUpdatedState(detectorAnalyses)
+    val groups by produceState<GnssDetectorFieldGroups?>(initialValue = null) {
+        snapshotFlow { latest }
+            .distinctUntilChanged()
+            .conflate()
+            .collect { analyses ->
+                value = withContext(Dispatchers.Default) { groupDetectorFields(analyses) }
+                delay(RAW_FIELDS_REFRESH_MS)
+            }
+    }
+    return groups
 }
 
 /** Minimum time between two rebuilds of the "All GNSS fields" rows; GNSS callbacks arrive about once a second. */

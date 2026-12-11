@@ -46,8 +46,11 @@ data class DetectionDetailUiState(
     val aiAvailable: Boolean = false
 )
 
-/** Most related detections loaded for the detail screen. */
-internal const val DETAIL_RELATED_LIMIT = 100
+/**
+ * Smallest per-category limit passed to the repository for the detail screen. The real limit is
+ * the number of stored detections (see [relatedQueryLimit]), so nothing related is ever cut off.
+ */
+internal const val DETAIL_RELATED_MIN_QUERY_LIMIT = 100
 
 /**
  * The live detail state of detection [id].
@@ -136,12 +139,18 @@ private suspend fun MainViewModel.fetchEnrichedData(id: String): EnrichedDetecto
         null
     }
 
-/** Every related detection of [detection] (up to [DETAIL_RELATED_LIMIT]), self excluded, distinct. */
+/**
+ * Every related detection of [detection], self excluded, distinct, not capped (manifest 3h / 15b:
+ * advanced mode lists all of them). The repository takes a per-category LIMIT; it is set to the
+ * number of stored detections, which no related set can exceed, so the list is never truncated.
+ * The in-memory fallback is not capped either.
+ */
 private suspend fun MainViewModel.loadAllRelated(detection: Detection): List<Detection> {
-    val inMemory = { relatedFromList(detection, uiState.value.detections, DETAIL_RELATED_LIMIT) }
+    val inMemory = { relatedFromList(detection, uiState.value.detections, Int.MAX_VALUE) }
     if (ephemeralModeActive) return inMemory()
     return try {
-        dedupeRelated(detection.id, repository.getRelatedDetections(detection, limit = DETAIL_RELATED_LIMIT))
+        val limit = relatedQueryLimit(repository.getTotalDetectionCount())
+        dedupeRelated(detection.id, repository.getRelatedDetections(detection, limit = limit))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -201,6 +210,16 @@ internal class DetailDetectionResolver {
         }
     }
 }
+
+/**
+ * The repository LIMIT that returns every related detection: the stored-detection count (a related
+ * set never exceeds it), at least [DETAIL_RELATED_MIN_QUERY_LIMIT] so a row inserted between the
+ * count and the query is not lost, and kept well below Int.MAX_VALUE because the repository adds
+ * to it (DetectionRepository.getRelatedDetections, same-type step).
+ */
+internal fun relatedQueryLimit(totalStored: Int): Int =
+    totalStored.coerceIn(DETAIL_RELATED_MIN_QUERY_LIMIT, Int.MAX_VALUE / 4) +
+        DETAIL_RELATED_MIN_QUERY_LIMIT
 
 /** [related] without [selfId] and without repeated ids, first occurrence kept. */
 internal fun dedupeRelated(selfId: String, related: List<Detection>): List<Detection> {

@@ -46,7 +46,7 @@ import com.flockyou.ui.navigation.Route
 /** Anomalies shown in simple mode before "Show all". Advanced mode shows every anomaly. */
 private const val SIMPLE_ANOMALY_ROWS = 10
 
-/** Newest towers listed on the screen; the rest are on the tower timeline. */
+/** Newest towers listed on the screen in simple mode; advanced mode lists every seen tower. */
 private const val RECENT_TOWER_ROWS = 5
 
 /**
@@ -90,8 +90,9 @@ fun CellularSensorScreen(
         if (showEveryAnomaly) sortedAnomalies else sortedAnomalies.take(SIMPLE_ANOMALY_ROWS)
     }
     val towers = cellular.seenCellTowers
-    val recentTowers = remember(towers) {
-        withUniqueKeys(towers.take(RECENT_TOWER_ROWS)) { "tower-${cellTowerRowKey(it)}" }
+    // Advanced mode lists every SeenCellTower (the timeline only names towers that have events); simple mode the newest.
+    val recentTowers = remember(towers, advanced) {
+        withUniqueKeys(if (advanced) towers else towers.take(RECENT_TOWER_ROWS)) { "tower-${cellTowerRowKey(it)}" }
     }
     val towerCounts = remember(towers) { towers24hCounts(towers, System.currentTimeMillis()) }
     val generation = cellular.cellStatus?.networkGeneration
@@ -210,7 +211,7 @@ fun CellularSensorScreen(
         if (towers.isNotEmpty()) {
             sensorSectionHeader(
                 key = "towers-header",
-                title = "Recent towers (${towers.size})",
+                title = if (advanced) "Seen towers (${towers.size})" else "Recent towers (${towers.size})",
                 action = "See all" to onOpenTimeline
             )
             items(items = recentTowers, key = { it.key }, contentType = { "cell-tower" }) { row ->

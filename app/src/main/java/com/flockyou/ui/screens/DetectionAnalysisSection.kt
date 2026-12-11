@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.ai.EnrichmentStatus
 import com.flockyou.data.AiAnalysisResult
+import com.flockyou.data.AiModelStatus
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.ui.components.CollapsibleSection
@@ -81,7 +82,9 @@ internal fun fpCategoryText(category: String): String =
  *   is no [aiResult].
  * - Advanced mode adds a "Technical details" section: enrichment state, FP %, analysedAt, the
  *   Analyzing / Queued state, Analyze and Prioritize actions (when the callbacks are given and the user has not
- *   given a verdict), every [aiResult] field and finally all of them again through [RawFieldsSection].
+ *   given a verdict), the on-device AI model status ([aiModelStatus]: class plus download percent / error message,
+ *   collected by the route from `DetectionAnalyzer.modelStatus`), every [aiResult] field and finally all of them
+ *   again through [RawFieldsSection].
  */
 @Composable
 internal fun DetectionAnalysisSection(
@@ -91,6 +94,7 @@ internal fun DetectionAnalysisSection(
     onAnalyze: (() -> Unit)? = null,
     onPrioritize: (() -> Unit)? = null,
     aiResult: AiAnalysisResult? = null,
+    aiModelStatus: AiModelStatus? = null,
     modifier: Modifier = Modifier
 ) {
     val advanced = LocalAdvancedMode.current
@@ -137,7 +141,8 @@ internal fun DetectionAnalysisSection(
                     userVerdict = userVerdict,
                     onAnalyze = onAnalyze,
                     onPrioritize = onPrioritize,
-                    aiResult = aiResult
+                    aiResult = aiResult,
+                    aiModelStatus = aiModelStatus
                 )
             }
         }
@@ -371,7 +376,8 @@ private fun AnalysisTechnicalRows(
     userVerdict: Boolean,
     onAnalyze: (() -> Unit)?,
     onPrioritize: (() -> Unit)?,
-    aiResult: AiAnalysisResult?
+    aiResult: AiAnalysisResult?,
+    aiModelStatus: AiModelStatus?
 ) {
     val state = EnrichmentStatus.stateOf(detection.analyzedAt, detection.llmAnalyzed)
     KeyValueRow(label = "Enrichment", value = EnrichmentStatus.label(state))
@@ -394,6 +400,12 @@ private fun AnalysisTechnicalRows(
         KeyValueRow(label = "Analyzed at", value = text)
     }
     KeyValueRow(label = "User verdict", value = if (userVerdict) "yes" else "no")
+    // Engine / model state (manifest 15a): class plus payload (download percent, error message)
+    KeyValueRow(
+        label = "AI model status",
+        value = aiModelStatus?.let { aiModelStatusText(it) } ?: "not reported",
+        mono = aiModelStatus !is AiModelStatus.Error
+    )
 
     if (!userVerdict && (onAnalyze != null || onPrioritize != null)) {
         Row(

@@ -19,6 +19,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,12 +42,14 @@ import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.color
+import com.flockyou.ui.components.flattenRawFields
 import com.flockyou.ui.components.sensor.SensorDiagnosticsSection
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 /*
  * Screen-level technical details of the Wi-Fi sensor screen (Wifi.dc.html "advanced" tweak):
@@ -250,7 +253,8 @@ private fun WifiChannelBar(channel: Int, count: Int, maxCount: Int) {
 
 /**
  * Advanced-only rows: every field of the environment status and scan statistics, and the rogue-WiFi summary of the
- * debug export (status, suspicious networks, anomalies, timeline size).
+ * debug export (status, suspicious networks, anomalies, timeline size), and the per-BSSID network history and
+ * following sightings of RogueWifiMonitor (manifest 15f).
  */
 @Composable
 private fun WifiAdvancedTechnicalRows(model: WifiScreenModel) {
@@ -290,6 +294,60 @@ private fun WifiAdvancedTechnicalRows(model: WifiScreenModel) {
     }
     RawFieldsSection(obj = stats, title = "Scan statistics · all fields")
     RawFieldsSection(obj = state.history24h, title = "Last 24 hours · buckets")
+
+    WifiNetworkHistorySections(
+        networkHistory = state.networkHistory,
+        networkSightings = state.networkSightings
+    )
+}
+
+/** Flattened rows of the per-BSSID history and the following sightings; null while flattening. */
+@Immutable
+private data class WifiNetworkHistoryRows(
+    val history: List<RawField>,
+    val sightings: List<RawField>
+)
+
+/**
+ * Pure: flattens RogueWifiMonitor's per-BSSID network history (incl. every signal sample and location) and the
+ * following-network sightings, BSSIDs in sorted order. Nothing is filtered. Call off the main thread.
+ */
+internal fun flattenWifiNetworkHistory(
+    networkHistory: Map<String, RogueWifiMonitor.NetworkHistory>,
+    networkSightings: Map<String, List<RogueWifiMonitor.NetworkSighting>>
+): Pair<List<RawField>, List<RawField>> {
+    val history = networkHistory.entries.sortedBy { it.key }.flatMap { (bssid, h) -> flattenRawFields(h, bssid) }
+    val sightings = networkSightings.entries.sortedBy { it.key }.flatMap { (bssid, list) ->
+        flattenRawFields(list, bssid)
+    }
+    return history to sightings
+}
+
+/**
+ * Advanced-only (manifest 15f): "Network history · all fields" (per-BSSID first/last seen, seen count, signal
+ * samples, locations, capabilities, frequency, channel width) and "Following sightings" (per-BSSID sightings with
+ * the user's location and fix time). Rows are flattened on Dispatchers.Default, keyed on the snapshot maps.
+ */
+@Composable
+private fun WifiNetworkHistorySections(
+    networkHistory: Map<String, RogueWifiMonitor.NetworkHistory>,
+    networkSightings: Map<String, List<RogueWifiMonitor.NetworkSighting>>
+) {
+    val rows by produceState<WifiNetworkHistoryRows?>(null, networkHistory, networkSightings) {
+        value = withContext(Dispatchers.Default) {
+            val (history, sightings) = flattenWifiNetworkHistory(networkHistory, networkSightings)
+            WifiNetworkHistoryRows(history = history, sightings = sightings)
+        }
+    }
+    KeyValueRow(label = "Tracked networks (history)", value = networkHistory.size.toString())
+    KeyValueRow(label = "Following candidates (sightings)", value = networkSightings.size.toString())
+    val current = rows
+    if (current == null) {
+        KeyValueRow(label = "Network history", value = "Loading…", mono = false)
+        return
+    }
+    RawFieldsSection(fields = current.history, title = "Network history · all fields")
+    RawFieldsSection(fields = current.sightings, title = "Following sightings")
 }
 
 /** The Wi-Fi slice of the sensor health state, derived off the main thread. */

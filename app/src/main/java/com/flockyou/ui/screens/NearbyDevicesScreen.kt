@@ -313,7 +313,8 @@ fun NearbyDevicesScreen(
                     seenCellTowers = state.seenCellTowers,
                     cellularAnomalies = state.cellularAnomalies,
                     isScanning = state.isScanning,
-                    onClearCellularHistory = { viewModel.clearCellularHistory() }
+                    onClearCellularHistory = { viewModel.clearCellularHistory() },
+                    onNavigate = onNavigate
                 )
                 SEG_ZIGBEE -> ZigbeeDeviceList(snapshot = zigbee)
             }

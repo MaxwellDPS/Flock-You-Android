@@ -138,6 +138,10 @@ object ScanningServiceIpc {
     const val KEY_DETECTOR_HEALTH_JSON = "detector_health_json"
     const val KEY_ERROR_LOG_JSON = "error_log_json"
     const val KEY_SCAN_STATS_JSON = "scan_stats_json"
+    /** The service's live ScanConfig (ScanningServiceState.currentSettings), sent with MSG_SCAN_STATS. */
+    const val KEY_SCAN_CONFIG_JSON = "scan_config_json"
+    /** ScanningServiceState.learningModeEnabled, sent with MSG_SCAN_STATS. */
+    const val KEY_LEARNING_MODE_ENABLED = "learning_mode_enabled"
     const val KEY_THREADING_SYSTEM_STATE_JSON = "threading_system_state_json"
     const val KEY_THREADING_SCANNER_STATES_JSON = "threading_scanner_states_json"
     const val KEY_THREADING_ALERTS_JSON = "threading_alerts_json"
@@ -355,6 +359,10 @@ object ScanningServiceIpc {
                     MSG_SCAN_STATS -> {
                         val json = msg.data?.getString(KEY_SCAN_STATS_JSON)
                         connection.updateScanStats(json)
+                        connection.updateLiveScanConfig(msg.data?.getString(KEY_SCAN_CONFIG_JSON))
+                        msg.data?.takeIf { it.containsKey(KEY_LEARNING_MODE_ENABLED) }?.let {
+                            connection.updateLearningModeEnabled(it.getBoolean(KEY_LEARNING_MODE_ENABLED))
+                        }
                     }
                     MSG_THREADING_DATA -> {
                         val bundle = msg.data

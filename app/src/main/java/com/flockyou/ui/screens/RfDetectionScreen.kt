@@ -155,7 +155,11 @@ fun RfDetectionScreen(
             }
         }
         sensorSection(key = "rf-technical", contentType = "rf-technical") {
-            RfScreenTechnicalDetails(rfStatus = rfState.rfStatus, flipper = flipperState)
+            RfScreenTechnicalDetails(
+                rfStatus = rfState.rfStatus,
+                flipper = flipperState,
+                snapshots = rfState.snapshots
+            )
         }
         if (advanced) {
             if (flipperState != null) flipperTechnicalItems(flipperState)

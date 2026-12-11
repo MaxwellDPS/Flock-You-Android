@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ai.EnrichmentStatus
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.ThreatLevel
@@ -7,6 +8,7 @@ import com.flockyou.service.ServiceFlags
 import com.flockyou.ui.components.DetectionRowModel
 import com.flockyou.ui.components.lastSeenAt
 import com.flockyou.ui.components.buildDetectionRowModel
+import com.flockyou.ui.components.withAnalysisActivity
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -38,6 +41,10 @@ import kotlinx.coroutines.flow.update
  * also happen here, on [defaultDispatcher], instead of in composition.
  *
  * @param now the clock for time filters and time groups (tests pass a fixed one)
+ * @param queuedIds supplies `MainViewModel.prioritizedEnrichmentIds` (ids whose enrichment the
+ *   user prioritized). A provider, read only when [detectionList] is first collected, so the
+ *   ViewModel may declare that flow after this object. Drives the "Queued" row label (manifest 2b).
+ * @param llmEngineActive `EnrichmentStatus.llmEngineActive`, for the rows' Prioritize action
  */
 @OptIn(FlowPreview::class)
 internal class MainFeatureFlows(
@@ -46,7 +53,9 @@ internal class MainFeatureFlows(
     private val ownDeviceKeys: StateFlow<Set<String>>,
     private val isOwnDevice: (Detection, Set<String>) -> Boolean,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val now: () -> Long = { System.currentTimeMillis() }
+    private val now: () -> Long = { System.currentTimeMillis() },
+    private val queuedIds: () -> Flow<Set<String>> = { flowOf(emptySet()) },
+    private val llmEngineActive: Flow<Boolean> = EnrichmentStatus.llmEngineActive
 ) {
 
     private fun <T> slice(initial: T, transform: (MainUiState) -> T): StateFlow<T> =
@@ -176,23 +185,46 @@ internal class MainFeatureFlows(
         )
     }
 
-    val detectionList: StateFlow<DetectionListUiState> = combine(
+    // The LLM-engine flag changes rarely (engine switch), so it re-derives the list; it decides
+    // each row's canPrioritize together with the detection's enrichment state.
+    private val ownKeysAndEngine: Flow<Pair<Set<String>, Boolean>> =
+        combine(ownDeviceKeys, llmEngineActive.distinctUntilChanged()) { keys, engine -> keys to engine }
+
+    private val baseDetectionList: Flow<DetectionListUiState> = combine(
         detectionInputs,
         filterInputs,
         debouncedQuery,
         reorderEpoch,
-        ownDeviceKeys
-    ) { inputs, filters, query, epoch, ownKeys ->
-        ListRequest(inputs, filters, query, epoch, ownKeys)
+        ownKeysAndEngine
+    ) { inputs, filters, query, epoch, (ownKeys, engine) ->
+        ListRequest(inputs, filters, query, epoch, ownKeys, engine)
     }
         // map runs sequentially in this one collector, so listOrder is never used concurrently
         .map { buildDetectionList(it) }
         .distinctUntilChanged()
-        .flowOn(defaultDispatcher)
-        .stateIn(scope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), DetectionListUiState())
+
+    /**
+     * Live analysis activity of the rows (manifest 2b): the detection being analysed right now
+     * and the prioritized (queued) ids. Overlaid on the built list instead of rebuilding it, so
+     * starting or finishing an analysis does not re-filter or re-sort, and rows whose state did
+     * not change keep their instance.
+     */
+    private val analysisActivity: Flow<AnalysisActivity> = combine(
+        state.map { it.analyzingDetectionId }.distinctUntilChanged(),
+        flow { emitAll(queuedIds()) }.distinctUntilChanged()
+    ) { analyzingId, queued -> AnalysisActivity(analyzingId, queued) }
+
+    val detectionList: StateFlow<DetectionListUiState> =
+        combine(baseDetectionList, analysisActivity) { list, activity ->
+            list.withAnalysisActivity(activity.analyzingDetectionId, activity.queuedIds)
+        }
+            .distinctUntilChanged()
+            .flowOn(defaultDispatcher)
+            .stateIn(scope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), DetectionListUiState())
 
     private fun buildDetectionList(request: ListRequest): DetectionListUiState {
         val (inputs, filters, query, epoch, ownKeys) = request
+        val engineActive = request.llmEngineActive
         val clock = now()
         val effective = filters.applyTo(
             MainUiState(
@@ -215,7 +247,13 @@ internal class MainFeatureFlows(
         // One row model per detection, built here off the main thread
         val rowModels = HashMap<String, DetectionRowModel>(items.size * 2)
         fun rowOf(d: Detection): DetectionRowModel = rowModels.getOrPut(d.id) {
-            buildDetectionRowModel(d, clock, inputs.relatedDetectionCounts[d.id] ?: 0)
+            // Analysis activity (analyzing / queued) is overlaid later by [detectionList]
+            buildDetectionRowModel(
+                detection = d,
+                now = clock,
+                relatedCount = inputs.relatedDetectionCounts[d.id] ?: 0,
+                llmEngineActive = engineActive
+            )
         }
         val grouped = groupDetectionsByTime(items, clock)
         val keys = timeGroupHeaderKeys(grouped)
@@ -294,7 +332,13 @@ internal class MainFeatureFlows(
         val filters: ListFilterInputs,
         val query: String,
         val epoch: Int,
-        val ownKeys: Set<String>
+        val ownKeys: Set<String>,
+        val llmEngineActive: Boolean
+    )
+
+    private data class AnalysisActivity(
+        val analyzingDetectionId: String?,
+        val queuedIds: Set<String>
     )
 
     internal companion object {
@@ -379,6 +423,29 @@ internal fun <T> Flow<T>.throttleLatest(periodMs: Long): Flow<T> =
         emit(it)
         delay(periodMs)
     }
+
+/**
+ * Applies the live analysis state ([DetectionRowModel.withAnalysisActivity]) to every row of the
+ * list. Returns `this` when no row changes, and keeps the instance of each unchanged group/list,
+ * so the distinct-until-changed downstream does not emit and stable rows are not recomposed. Pure.
+ */
+internal fun DetectionListUiState.withAnalysisActivity(
+    analyzingDetectionId: String?,
+    queuedIds: Set<String>
+): DetectionListUiState {
+    fun List<DetectionRowModel>.overlay(): List<DetectionRowModel> {
+        val updated = this.withAnalysisActivity(analyzingDetectionId, queuedIds)
+        return if (updated.indices.all { updated[it] === this[it] }) this else updated
+    }
+    var changed = false
+    val newGroups = groups.map { group ->
+        val rows = group.rows.overlay()
+        if (rows === group.rows) group else group.copy(rows = rows).also { changed = true }
+    }
+    val newUncorrelated = uncorrelatedRows.overlay()
+    if (newUncorrelated !== uncorrelatedRows) changed = true
+    return if (!changed) this else copy(groups = newGroups, uncorrelatedRows = newUncorrelated)
+}
 
 /** Snackbar text after a pull-to-refresh, from the change in the total detection count. */
 internal fun refreshResultMessage(delta: Int): String = when {
