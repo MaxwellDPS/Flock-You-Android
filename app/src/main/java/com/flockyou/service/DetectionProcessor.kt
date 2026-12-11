@@ -227,12 +227,14 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         } else {
             // Existing detection - update lastDetection to refresh UI
             ScanningServiceState.lastDetection.value = detectionWithFp
-            broadcastLastDetection()
+            // A re-sighting: coalesced, several arrive per second in a crowd
+            broadcastLastDetection(force = false)
             Log.d(TAG, "Updated detection: ${stored.logLabel()}")
         }
 
         // Emit refresh event to ensure UI updates even if Room Flow doesn't trigger
-        broadcastDetectionRefresh()
+        // (coalesced: this runs for every sighting)
+        broadcastDetectionRefresh(force = false)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: android.database.sqlite.SQLiteException) {
@@ -352,8 +354,8 @@ internal suspend fun ScanningService.recordSubsystemResighting(existing: Detecti
             repository.recordResighting(existing, privacyAware)
         }
         ScanningServiceState.lastDetection.value = updated
-        broadcastLastDetection()
-        broadcastDetectionRefresh()
+        broadcastLastDetection(force = false)
+        broadcastDetectionRefresh(force = false)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {

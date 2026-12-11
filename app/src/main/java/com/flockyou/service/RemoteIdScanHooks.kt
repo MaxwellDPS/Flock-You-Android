@@ -221,7 +221,7 @@ internal suspend fun ScanningService.handleRemoteIdFrame(
         recordDroneFlight(canonical, update.snapshot, update.track)
         // A flight pattern that has just started: raise the row and alert once per episode
         raiseDroneFlightAlert(update, detection, canonical, storeInMemory)
-        broadcastDetectionRefresh()
+        broadcastDetectionRefresh(force = false)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {

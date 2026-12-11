@@ -5,8 +5,10 @@ import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
 import android.util.Log
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 
 /**
  * IPC broadcast methods for ScanningService, extracted for file-size management.
@@ -466,15 +468,36 @@ internal fun ScanningService.broadcastShannonStatisticsThrottled() {
 }
 
 /**
- * Broadcast last detection to all registered IPC clients.
+ * Run [send] by the rule of [coalescer] ([IpcPushCoalescer]): now, once at the end of the
+ * window, or not at all when a scheduled send already covers the request.
  */
-internal fun ScanningService.broadcastLastDetection() {
+private fun ScanningService.coalesced(coalescer: IpcPushCoalescer, force: Boolean, send: () -> Unit) {
+    when (val action = coalescer.request(force)) {
+        IpcPushCoalescer.Action.SendNow -> send()
+        is IpcPushCoalescer.Action.SendLater -> serviceScope.launch {
+            delay(action.delayMs)
+            if (coalescer.trailingDue(action.token)) send()
+        }
+        IpcPushCoalescer.Action.Covered -> Unit
+    }
+}
+
+/**
+ * Broadcast last detection to all registered IPC clients.
+ *
+ * @param force false for a re-sighting of a known device: those arrive several times a second
+ *   in a crowd and are coalesced (the newest one is sent at the end of the window). A new or
+ *   escalated detection keeps the default and is sent at once.
+ */
+internal fun ScanningService.broadcastLastDetection(force: Boolean = true) {
     if (ipcClients.isEmpty()) return
-    val json = ScanningServiceState.lastDetection.value?.let { ScanningServiceIpc.gson.toJson(it) }
-    broadcastToClients {
-        Message.obtain(null, ScanningServiceIpc.MSG_LAST_DETECTION).apply {
-            data = Bundle().apply {
-                putString(ScanningServiceIpc.KEY_LAST_DETECTION_JSON, json)
+    coalesced(ipcPushes.lastDetection, force) {
+        val json = ScanningServiceState.lastDetection.value?.let { ScanningServiceIpc.gson.toJson(it) }
+        broadcastToClients {
+            Message.obtain(null, ScanningServiceIpc.MSG_LAST_DETECTION).apply {
+                data = Bundle().apply {
+                    putString(ScanningServiceIpc.KEY_LAST_DETECTION_JSON, json)
+                }
             }
         }
     }
@@ -484,14 +507,21 @@ internal fun ScanningService.broadcastLastDetection() {
  * Broadcast detection refresh event to all IPC clients.
  * Notifies UI to reload detections from database.
  * Also broadcasts active detections list for cross-process clients like Android Auto.
+ *
+ * @param force false on the per-sighting paths (every handled detection and re-sighting):
+ *   the event and the list are then coalesced instead of sent once per sighting. User
+ *   actions, purges and new subsystem detections keep the default and are sent at once.
  */
-internal fun ScanningService.broadcastDetectionRefresh() {
-    broadcastToClients {
-        Message.obtain(null, ScanningServiceIpc.MSG_DETECTION_REFRESH)
+internal fun ScanningService.broadcastDetectionRefresh(force: Boolean = true) {
+    if (ipcClients.isEmpty()) return
+    coalesced(ipcPushes.refresh, force) {
+        broadcastToClients {
+            Message.obtain(null, ScanningServiceIpc.MSG_DETECTION_REFRESH)
+        }
     }
     // Also broadcast active detections for cross-process clients (e.g., Android Auto)
     // that cannot access the database directly
-    broadcastActiveDetections()
+    broadcastActiveDetections(force)
 }
 
 /**
@@ -512,60 +542,76 @@ internal fun ScanningService.broadcastBoostStatus() {
  * Broadcast active detections list to all IPC clients.
  * Used by cross-process clients like Android Auto that cannot access the database directly.
  */
-internal fun ScanningService.broadcastActiveDetections() {
+/**
+ * @param force send now and whether or not the list changed (full sync, a client's request,
+ *   user actions). Unforced pushes are coalesced and skipped when the list is unchanged
+ *   ([IpcPushCoalescer], [DetectionListFingerprint]).
+ */
+internal fun ScanningService.broadcastActiveDetections(force: Boolean = true) {
     if (ipcClients.isEmpty()) return
-    serviceScope.launch {
-        try {
-            // In ephemeral mode (or with the database unavailable) detections only exist in RAM
-            val activeDetections = if (useEphemeralStorage) {
-                ephemeralRepository.activeDetections.first()
-            } else {
-                repository.activeDetections.first()
-            }
-            broadcastBounded(ScanningServiceIpc.MSG_ACTIVE_DETECTIONS) { truncated ->
-                Bundle().apply {
-                    putString(ScanningServiceIpc.KEY_ACTIVE_DETECTIONS_JSON, detectionsJson(activeDetections, truncated))
+    coalesced(ipcPushes.activeList, force) {
+        serviceScope.launch {
+            try {
+                // Snapshot and send under one lock: a later send never carries an older list
+                ipcPushes.activeSendLock.withLock {
+                    // In ephemeral mode (or with the database unavailable) detections only exist in RAM
+                    val activeDetections = if (useEphemeralStorage) {
+                        ephemeralRepository.activeDetections.first()
+                    } else {
+                        repository.activeDetections.first()
+                    }
+                    val fingerprint = DetectionListFingerprint.of(activeDetections)
+                    if (!ipcPushes.activeDelivered.shouldDeliver(fingerprint, force)) return@withLock
+                    broadcastBounded(ScanningServiceIpc.MSG_ACTIVE_DETECTIONS) { truncated ->
+                        Bundle().apply {
+                            putString(ScanningServiceIpc.KEY_ACTIVE_DETECTIONS_JSON, detectionsJson(activeDetections, truncated))
+                        }
+                    }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error broadcasting active detections", e)
             }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Error broadcasting active detections", e)
         }
     }
 }
-
-/** Minimum spacing between unforced ephemeral-list pushes (the periodic refresh catches up). */
-private const val EPHEMERAL_BROADCAST_MIN_INTERVAL_MS = 1000L
 
 /**
  * Push the in-memory detection list to IPC clients. The list lives only in this process, so
  * the UI process has no other way to see detections made in ephemeral mode.
  * Sends an empty list when in-memory storage is not in use so clients drop stale data.
+ *
+ * Unforced pushes (every detection and re-sighting) are coalesced with a trailing edge, so a
+ * push requested inside the window is sent when it ends instead of being dropped, and are
+ * skipped when the list did not change since the last push. Forced pushes are immediate.
+ * The full list is also sent, forced, with the full sync of every scan cycle.
  */
 internal fun ScanningService.broadcastEphemeralDetections(force: Boolean = false) {
     if (ipcClients.isEmpty()) return
-    val now = System.currentTimeMillis()
-    val last = lastEphemeralBroadcastMs.get()
-    if (!force && now - last < EPHEMERAL_BROADCAST_MIN_INTERVAL_MS) return
-    lastEphemeralBroadcastMs.set(now)
-
-    serviceScope.launch {
-        try {
-            val detections = if (useEphemeralStorage) {
-                ephemeralRepository.getAllDetectionsSnapshot()
-            } else {
-                emptyList()
-            }
-            broadcastBounded(ScanningServiceIpc.MSG_EPHEMERAL_DETECTIONS) { truncated ->
-                Bundle().apply {
-                    putString(ScanningServiceIpc.KEY_EPHEMERAL_DETECTIONS_JSON, detectionsJson(detections, truncated))
+    coalesced(ipcPushes.ephemeralList, force) {
+        serviceScope.launch {
+            try {
+                // Snapshot and send under one lock: a later send never carries an older list
+                ipcPushes.ephemeralSendLock.withLock {
+                    val detections = if (useEphemeralStorage) {
+                        ephemeralRepository.getAllDetectionsSnapshot()
+                    } else {
+                        emptyList()
+                    }
+                    val fingerprint = DetectionListFingerprint.of(detections)
+                    if (!ipcPushes.ephemeralDelivered.shouldDeliver(fingerprint, force)) return@withLock
+                    broadcastBounded(ScanningServiceIpc.MSG_EPHEMERAL_DETECTIONS) { truncated ->
+                        Bundle().apply {
+                            putString(ScanningServiceIpc.KEY_EPHEMERAL_DETECTIONS_JSON, detectionsJson(detections, truncated))
+                        }
+                    }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error broadcasting ephemeral detections", e)
             }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Error broadcasting ephemeral detections", e)
         }
     }
 }

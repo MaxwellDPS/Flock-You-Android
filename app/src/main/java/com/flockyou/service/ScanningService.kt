@@ -410,8 +410,8 @@ class ScanningService : Service() {
     internal val processedRfAnomalyIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     internal val processedUltrasonicAnomalyIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-    // Last time the ephemeral detection list was pushed to IPC clients (throttle)
-    internal val lastEphemeralBroadcastMs = java.util.concurrent.atomic.AtomicLong(0L)
+    // Rate limits of the detection pushes to IPC clients (IpcPushCoalescer.kt)
+    internal val ipcPushes = DetectionIpcPushes()
     // Last time the seen-BLE-device list was pushed to IPC clients (throttle)
     internal val lastSeenBleBroadcastMs = java.util.concurrent.atomic.AtomicLong(0L)
     // Last time per-advertisement scan stats were pushed to IPC clients (throttle)

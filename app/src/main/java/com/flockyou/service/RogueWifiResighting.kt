@@ -54,7 +54,7 @@ internal suspend fun ScanningService.recordWifiAnomalyResighting(existing: Detec
         } else {
             repository.updateDetection(merged)
         }
-        broadcastDetectionRefresh()
+        broadcastDetectionRefresh(force = false)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
