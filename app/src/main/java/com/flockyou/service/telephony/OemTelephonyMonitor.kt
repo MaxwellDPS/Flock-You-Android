@@ -490,10 +490,30 @@ class OemTelephonyMonitor(
                     "setEnableCellularIdentifierDisclosureNotifications")) enabled += "identifier"
         }
 
-        val platformHasListeners = SECURITY_LISTENER_CLASSES.any { isFrameworkClass(it) }
+        val platformListeners = SECURITY_LISTENER_CLASSES.mapNotNull { frameworkClassOrNull(it) }
+        val platformHasListeners = platformListeners.isNotEmpty()
+        // The listener method names are assumptions (see OemSecurityCallback). Where the platform
+        // lets us see its interface, check the assumption before registering: a callback that
+        // does not implement the platform's method would register, report "listening" and then
+        // lose every event to AbstractMethodError.
+        val mismatch = if (platformHasListeners) {
+            try {
+                ListenerSignatureCheck.unimplemented(
+                    Class.forName(SECURITY_CALLBACK_CLASS), platformListeners
+                )
+            } catch (t: Throwable) {
+                listOf("callback class did not load (${t.javaClass.simpleName})")
+            }
+        } else {
+            emptyList()
+        }
+        if (mismatch.isNotEmpty()) {
+            Log.w(TAG, "Modem security listener not registered; platform interface differs: $mismatch")
+            return "modem security events: unavailable (platform listener differs from the expected one)"
+        }
         val registered = platformHasListeners && register(executor) {
             // Reflective construction: see OemSecurityCallback for why.
-            Class.forName("com.flockyou.service.telephony.OemSecurityCallback")
+            Class.forName(SECURITY_CALLBACK_CLASS)
                 .getConstructor(OemSecuritySink::class.java)
                 .newInstance(securitySink) as TelephonyCallback
         }
@@ -630,8 +650,9 @@ class OemTelephonyMonitor(
             Log.d(TAG, "Telephony callback not permitted: ${e.message}")
             false
         } catch (t: Throwable) {
-            // NoClassDefFoundError / LinkageError / IllegalStateException / reflection failures
-            Log.d(TAG, "Telephony callback unavailable: ${t.javaClass.simpleName}: ${t.message}")
+            // NoClassDefFoundError / LinkageError / IllegalStateException / reflection failures.
+            // Warning level: release builds strip Log.d, and this is what a tester needs to see.
+            Log.w(TAG, "Telephony callback unavailable: ${t.javaClass.simpleName}: ${t.message}")
             false
         }
     }
@@ -684,12 +705,13 @@ class OemTelephonyMonitor(
     private fun granted(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-    /** True when [className] resolves to a class supplied by the platform, not our own stub. */
-    private fun isFrameworkClass(className: String): Boolean = try {
-        val loader = Class.forName(className).classLoader
-        loader == null || loader !== OemTelephonyMonitor::class.java.classLoader
+    /** [className] when it resolves to a class supplied by the platform, not our own stub. */
+    private fun frameworkClassOrNull(className: String): Class<*>? = try {
+        val cls = Class.forName(className)
+        val loader = cls.classLoader
+        cls.takeIf { loader == null || loader !== OemTelephonyMonitor::class.java.classLoader }
     } catch (t: Throwable) {
-        false
+        null
     }
 
     private fun callAny(target: Any, method: String): Any? = try {
@@ -742,6 +764,8 @@ class OemTelephonyMonitor(
         private const val API_35 = 35
         private const val NARROWBAND_LTE_MAX_KHZ = 3_000
         private const val PERMISSION_READ_PRIVILEGED_PHONE_STATE = "android.permission.READ_PRIVILEGED_PHONE_STATE"
+
+        private const val SECURITY_CALLBACK_CLASS = "com.flockyou.service.telephony.OemSecurityCallback"
 
         private val SECURITY_LISTENER_CLASSES = listOf(
             "android.telephony.TelephonyCallback\$SecurityAlgorithmsListener",
