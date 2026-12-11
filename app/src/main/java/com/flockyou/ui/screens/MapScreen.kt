@@ -17,6 +17,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,6 +57,8 @@ fun MapScreen(
     val timeRange by viewModel.timeRange.collectAsStateWithLifecycle()
     // Quiet trackers (QuietTrackerPolicy): hidden markers and the "Show" row of the overlay
     val quietState by viewModel.quietState.collectAsStateWithLifecycle()
+    // Spoken map summary (marker / group counts), built off the main thread in the view model
+    val mapDescription by viewModel.mapContentDescription.collectAsStateWithLifecycle()
     var mapView by remember { mutableStateOf<MapView?>(null) }
     // The one bottom sheet: opening a content replaces the current one (never stacked)
     var sheet by remember { mutableStateOf<MapSheetContent?>(null) }
@@ -235,6 +242,7 @@ fun MapScreen(
                 key(client) {
                     DetectionMapView(
                         client = client,
+                        description = mapDescription,
                         onZoomChanged = viewModel::onZoomChanged,
                         onMapView = { mapView = it }
                     )
@@ -259,7 +267,9 @@ fun MapScreen(
                             } else {
                                 "No detections match the current filters"
                             },
-                            style = MaterialTheme.typography.bodyMedium
+                            style = MaterialTheme.typography.bodyMedium,
+                            // Spoken when the map turns empty (filters changed, trackers quieted)
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                         )
                         QuietTrackersHiddenRow(
                             count = quietState.hiddenCount,
@@ -405,6 +415,7 @@ private class MapActivationLatch {
 @Composable
 private fun DetectionMapView(
     client: okhttp3.OkHttpClient,
+    description: String,
     onZoomChanged: (Double) -> Unit,
     onMapView: (MapView?) -> Unit
 ) {
@@ -458,7 +469,10 @@ private fun DetectionMapView(
     }
 
     AndroidView(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag(UiTestTags.MAP_VIEW)
+            .semantics { contentDescription = description },
         factory = { map }
     )
 }

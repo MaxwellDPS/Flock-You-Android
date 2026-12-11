@@ -28,11 +28,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.config.OemFeatureFlags
+import com.flockyou.ui.components.UiTestTags
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 
@@ -72,6 +75,15 @@ val MainTab.isEnabled: Boolean
     get() = when (this) {
         MainTab.MAP -> OemFeatureFlags.MAP_ENABLED
         MainTab.HOME, MainTab.DETECTIONS, MainTab.NEARBY -> true
+    }
+
+/** Test tag of this tab's bar item ([UiTestTags.TAB_HOME] ...). */
+val MainTab.uiTestTag: String
+    get() = when (this) {
+        MainTab.HOME -> UiTestTags.TAB_HOME
+        MainTab.DETECTIONS -> UiTestTags.TAB_DETECTIONS
+        MainTab.NEARBY -> UiTestTags.TAB_NEARBY
+        MainTab.MAP -> UiTestTags.TAB_MAP
     }
 
 /** The tabs shown in the bar, in order, with OEM-disabled tabs removed. */
@@ -121,7 +133,7 @@ fun FlockBottomBar(
     )
     val tabs = remember { enabledMainTabs() }
     NavigationBar(
-        modifier = modifier,
+        modifier = modifier.testTag(UiTestTags.BOTTOM_BAR),
         containerColor = scheme.surface,
         contentColor = scheme.onSurfaceVariant,
         tonalElevation = FlockTheme.elevation.level0
@@ -133,7 +145,11 @@ fun FlockBottomBar(
             NavigationBarItem(
                 selected = isSelected,
                 onClick = { onSelect(tab) },
-                modifier = Modifier.semantics { contentDescription = description },
+                // The badge is drawn without its own semantics; this description speaks it
+                // ("Detections, 2 need review").
+                modifier = Modifier
+                    .testTag(tab.uiTestTag)
+                    .semantics { contentDescription = description },
                 icon = {
                     val icon = if (isSelected) tab.selectedIcon else tab.unselectedIcon
                     if (badgeLabel != null) {
@@ -143,7 +159,12 @@ fun FlockBottomBar(
                                     containerColor = FlockTheme.colors.threatHigh.accent,
                                     contentColor = scheme.background
                                 ) {
-                                    Text(text = badgeLabel, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = badgeLabel,
+                                        fontWeight = FontWeight.Bold,
+                                        // Spoken once, by the item's description; not again as "2".
+                                        modifier = Modifier.clearAndSetSemantics { }
+                                    )
                                 }
                             }
                         ) {

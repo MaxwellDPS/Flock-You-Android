@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -27,12 +28,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import com.flockyou.ui.components.CustomDateRangePicker
 import com.flockyou.ui.components.DropdownFilterChip
@@ -54,6 +58,9 @@ enum class TimelineTrustChip(val label: String) {
 
 /** Network generations offered as chips; the values are the ones the ViewModel filters on. */
 internal val TIMELINE_GENERATIONS = listOf("2G", "3G", "4G", "5G")
+
+/** Trust chips after "New towers" in the chip row (Known, Trusted). */
+private val SECONDARY_TRUST_CHIPS = TimelineTrustChip.entries.filter { it != TimelineTrustChip.NEW }
 
 /** What the chip row shows. Built once per filter change in [CellTimelineScreen]. */
 @Immutable
@@ -126,7 +133,10 @@ private fun TimelineSearchField(text: String, onText: (String) -> Unit) {
             local = it
             onText(it)
         },
-        modifier = Modifier.fillMaxWidth(),
+        // Labelled for TalkBack: the placeholder is only a hint and disappears once text is typed.
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = "Search cell events" },
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyLarge,
         placeholder = { Text("Operator, cell ID, MCC-MNC, TAC, band", maxLines = 1) },
@@ -183,10 +193,24 @@ private fun TimelineChipRow(
     // The preset the user picked last; only used for the chip's label while that range is still the active one.
     var datePreset by rememberSaveable { mutableStateOf<TimelineDatePreset?>(null) }
     val hasDateRange = filter.dateFromMillis != null || filter.dateToMillis != null
+    // Chip summaries: recomputed only when their selection changes, not on every recomposition.
+    val networkSummary = remember(filter.generations) {
+        filter.generations.takeIf { it.isNotEmpty() }
+            ?.let { selected -> TIMELINE_GENERATIONS.filter { it in selected }.joinToString(" · ") }
+    }
+    val simSummary = remember(filter.sims, availableSims) {
+        when (filter.sims.size) {
+            0 -> null
+            1 -> simLabel(filter.sims.first())
+            else -> availableSims.filter { it in filter.sims }.joinToString(" · ") { simLabel(it) }
+        }
+    }
     Row(
+        // One group of filter chips; each chip reports its own selected state.
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+            .horizontalScroll(rememberScrollState())
+            .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -221,8 +245,7 @@ private fun TimelineChipRow(
         )
         DropdownFilterChip(
             label = "Network",
-            selectedSummary = filter.generations.takeIf { it.isNotEmpty() }
-                ?.let { selected -> TIMELINE_GENERATIONS.filter { it in selected }.joinToString(" · ") },
+            selectedSummary = networkSummary,
             options = TIMELINE_GENERATIONS,
             optionLabel = { it },
             isSelected = { it in filter.generations },
@@ -248,11 +271,7 @@ private fun TimelineChipRow(
         if (availableSims.size > 1) {
             DropdownFilterChip(
                 label = "SIM",
-                selectedSummary = when (filter.sims.size) {
-                    0 -> null
-                    1 -> simLabel(filter.sims.first())
-                    else -> availableSims.filter { it in filter.sims }.joinToString(" · ") { simLabel(it) }
-                },
+                selectedSummary = simSummary,
                 options = availableSims,
                 optionLabel = { simLabel(it) },
                 isSelected = { it in filter.sims },
@@ -265,7 +284,7 @@ private fun TimelineChipRow(
                 }
             )
         }
-        TimelineTrustChip.entries.filter { it != TimelineTrustChip.NEW }.forEach { chip ->
+        SECONDARY_TRUST_CHIPS.forEach { chip ->
             ToggleFilterChip(
                 label = chip.label,
                 selected = chip in filter.trust,

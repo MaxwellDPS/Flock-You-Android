@@ -30,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,7 +44,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
@@ -53,9 +57,38 @@ import com.flockyou.ui.theme.FlockTheme
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+/**
+ * The camera and control fields of [IrUiState]. Unlike the frame, result and spots, they change only on
+ * user action or camera start / stop, so the tab around the preview does not recompose per frame.
+ */
+private data class IrChrome(
+    val cameraAvailable: Boolean,
+    val hasFrontCamera: Boolean,
+    val hasBackCamera: Boolean,
+    val backHasFlash: Boolean,
+    val useFront: Boolean,
+    val torchOn: Boolean,
+    val running: Boolean,
+    val error: String?
+)
+
+private fun IrUiState.chrome() = IrChrome(
+    cameraAvailable = cameraAvailable,
+    hasFrontCamera = hasFrontCamera,
+    hasBackCamera = hasBackCamera,
+    backHasFlash = backHasFlash,
+    useFront = useFront,
+    torchOn = torchOn,
+    running = running,
+    error = error
+)
+
 @Composable
 internal fun BugSweepIrTab(viewModel: BugSweepViewModel) {
-    val state by viewModel.ir.collectAsStateWithLifecycle()
+    // The State object, not its value: per-frame fields are read only by IrPreview / IrStatus.
+    val irState = viewModel.ir.collectAsStateWithLifecycle()
+    val state by remember(irState) { derivedStateOf { irState.value.chrome() } }
+    val liveState: () -> IrUiState = remember(irState) { { irState.value } }
     val context = LocalContext.current
     val resumeTick by rememberResumeTick()
     var permissionTick by remember { mutableStateOf(0) }
@@ -107,7 +140,12 @@ internal fun BugSweepIrTab(viewModel: BugSweepViewModel) {
                     modifier = Modifier.padding(FlockTheme.spacing.lg),
                     verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
                 ) {
-                    Text("Camera access needed", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Camera access needed",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() }
+                    )
                     Text(
                         "The IR spotter shows a live camera view and marks bright infrared points. " +
                             "The camera is used only while this tab is open. Frames are analysed in memory: " +
@@ -142,8 +180,8 @@ internal fun BugSweepIrTab(viewModel: BugSweepViewModel) {
             }
 
             else -> {
-                IrPreview(state)
-                IrStatus(state)
+                IrPreview(liveState)
+                IrStatus(liveState)
                 Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                     if (state.hasFrontCamera && state.hasBackCamera) {
                         OutlinedButton(onClick = viewModel::switchCamera, modifier = Modifier.weight(1f)) {
@@ -216,8 +254,8 @@ internal fun BugSweepIrTab(viewModel: BugSweepViewModel) {
     }
 
     if (showSave) {
-        SaveFindingDialog(
-            summary = "Infrared source seen with the camera (${CopyText.count(state.spots.size, "point")} currently marked).",
+        IrSaveDialog(
+            spotCount = { liveState().spots.size },
             onSave = {
                 showSave = false
                 viewModel.saveIrFinding(it)
@@ -227,16 +265,34 @@ internal fun BugSweepIrTab(viewModel: BugSweepViewModel) {
     }
 }
 
+/** Save dialog; reads the live spot count in its own scope. */
 @Composable
-private fun IrPreview(state: IrUiState) {
-    val bitmap = state.bitmap
-    val aspect = if (bitmap != null) bitmap.width.toFloat() / bitmap.height else 3f / 4f
+private fun IrSaveDialog(spotCount: () -> Int, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    SaveFindingDialog(
+        summary = "Infrared source seen with the camera (${CopyText.count(spotCount(), "point")} currently marked).",
+        onSave = onSave,
+        onDismiss = onDismiss
+    )
+}
+
+/**
+ * Live camera preview. The frame and the spots are read in the draw phase, so a new frame redraws the
+ * canvas without recomposing; composition only follows the coarse values (has a frame, aspect, spot count).
+ */
+@Composable
+private fun IrPreview(liveState: () -> IrUiState) {
+    val hasFrame by remember(liveState) { derivedStateOf { liveState().bitmap != null } }
+    val aspect by remember(liveState) {
+        derivedStateOf { liveState().bitmap?.let { it.width.toFloat() / it.height } ?: (3f / 4f) }
+    }
+    val spotCount by remember(liveState) { derivedStateOf { liveState().spots.size } }
+    val error by remember(liveState) { derivedStateOf { liveState().error } }
     // Marks sit on a live camera image, not a themed surface: two status hues that stay apart for
     // colour-blind users, each over a dark halo so they read on bright and dark frames alike.
     val violetMark = MaterialTheme.colorScheme.tertiary
     val neutralMark = FlockTheme.colors.statusDisabled
     val halo = MaterialTheme.colorScheme.scrim
-    val description = "Camera preview, ${state.spots.size} possible infrared sources marked"
+    val description = "Camera preview, $spotCount possible infrared sources marked"
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -246,18 +302,19 @@ private fun IrPreview(state: IrUiState) {
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
     ) {
-        if (bitmap == null) {
+        if (!hasFrame) {
             Text(
-                text = state.error ?: "Starting camera…",
+                text = error ?: "Starting camera…",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(FlockTheme.spacing.lg)
             )
         } else {
-            // frameSequence changes with every frame, which redraws the reused bitmap.
-            val sequence = state.frameSequence
             Canvas(modifier = Modifier.fillMaxSize()) {
-                if (sequence >= 0) {
+                // Read in the draw phase: each frame (new frameSequence) redraws the reused bitmap.
+                val state = liveState()
+                val bitmap = state.bitmap ?: return@Canvas
+                if (state.frameSequence >= 0) {
                     drawImage(
                         image = bitmap.asImageBitmap(),
                         dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
@@ -276,10 +333,28 @@ private fun IrPreview(state: IrUiState) {
     }
 }
 
+/** Status line; recomposes only when the wording changes, not per frame. */
 @Composable
-private fun IrStatus(state: IrUiState) {
+private fun IrStatus(liveState: () -> IrUiState) {
+    val status by remember(liveState) { derivedStateOf { irStatusText(liveState()) } }
+    val (text, warn) = status
+    // Polite live region: the advice changes only on real status changes (too bright, points found)
+    val live = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    if (warn) {
+        Row(modifier = live) { WarningText(text) }
+    } else {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = live
+        )
+    }
+}
+
+private fun irStatusText(state: IrUiState): Pair<String, Boolean> {
     val result = state.result
-    val (text, warn) = when {
+    return when {
         state.error != null -> state.error to true
         result == null -> "Waiting for the camera…" to false
         state.torchOn -> "Torch on: look for small sharp glints that stay put as you move. " +
@@ -291,14 +366,5 @@ private fun IrStatus(state: IrUiState) {
         else -> "${CopyText.count(state.spots.size, "steady bright point")} marked. Check each one with your own eyes: " +
             "invisible to the eye but bright on screen means infrared. Blue circles: pink-violet tint, " +
             "typical of infrared. Amber circles: plain white point." to false
-    }
-    if (warn) {
-        WarningText(text)
-    } else {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
     }
 }

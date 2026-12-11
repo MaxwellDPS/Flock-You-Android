@@ -8,6 +8,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
@@ -76,7 +81,8 @@ internal fun LlmEngineSelectionCard(
 
                 ExposedDropdownMenu(
                     expanded = expanded,
-                    onDismissRequest = { expanded = false }
+                    onDismissRequest = { expanded = false },
+                    modifier = Modifier.selectableGroup()
                 ) {
                     options.forEach { engine ->
                         DropdownMenuItem(
@@ -106,11 +112,16 @@ internal fun LlmEngineSelectionCard(
                                 onEngineChange(engine.id)
                                 expanded = false
                             },
+                            // Radio-style option: TalkBack reads "selected" / "not selected".
+                            modifier = Modifier.semantics {
+                                role = Role.RadioButton
+                                selected = engine == currentPreference
+                            },
                             leadingIcon = {
                                 if (engine == currentPreference) {
                                     Icon(
                                         imageVector = Icons.Default.Check,
-                                        contentDescription = "Selected",
+                                        contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
@@ -217,7 +228,7 @@ internal fun HuggingFaceTokenCard(
                         IconButton(onClick = { showToken = !showToken }) {
                             Icon(
                                 imageVector = if (showToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = if (showToken) "Hide" else "Show"
+                                contentDescription = if (showToken) "Hide token" else "Show token"
                             )
                         }
                     },

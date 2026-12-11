@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
@@ -125,7 +126,8 @@ fun SettingsRow(
     val rowModifier = if (onClick != null) {
         modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     } else {
-        modifier
+        // A read-only row is still one node ("Privilege mode, Sideload, Limited"), not three.
+        modifier.semantics(mergeDescendants = true) { }
     }
     SettingsRowLayout(
         title = title,

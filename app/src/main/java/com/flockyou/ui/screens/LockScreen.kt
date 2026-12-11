@@ -34,6 +34,7 @@ import com.flockyou.R
 import com.flockyou.data.LockMethod
 import com.flockyou.data.SecuritySettings
 import com.flockyou.security.AppLockManager
+import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.rememberReducedMotion
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
@@ -356,7 +357,8 @@ private fun LockHeader(subtitle: String, compact: Boolean) {
         text = stringResource(R.string.lock_screen_title),
         style = MaterialTheme.typography.headlineSmall,
         fontWeight = FontWeight.Bold,
-        textAlign = TextAlign.Center
+        textAlign = TextAlign.Center,
+        modifier = Modifier.headingSemantics()
     )
     Spacer(modifier = Modifier.height(spacing.sm))
     Text(
@@ -376,8 +378,11 @@ private fun LockoutCard(remainingSeconds: Long) {
             contentColor = MaterialTheme.colorScheme.onErrorContainer
         )
     ) {
+        // One node; no live region, since the seconds change every second.
         Row(
-            modifier = Modifier.padding(FlockTheme.spacing.lg),
+            modifier = Modifier
+                .semantics(mergeDescendants = true) {}
+                .padding(FlockTheme.spacing.lg),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(

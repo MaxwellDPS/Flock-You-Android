@@ -12,7 +12,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.ai.DetectionAnalyzer
@@ -141,12 +140,15 @@ internal fun AiTechnicalDetailsSection(
 }
 
 /**
- * Screen item for [AiTechnicalDetailsSection]. Renders nothing in simple mode and collects the
- * advanced-only flows (Play services, Gemini Nano diagnostics) only in advanced mode.
+ * Screen item for [AiTechnicalDetailsSection]. Renders nothing in simple mode. The screen collects
+ * the advanced-only flows (Play services, Gemini Nano diagnostics) only in advanced mode and passes
+ * plain values here, so no ViewModel reaches this composable.
  */
 @Composable
 internal fun AiSettingsTechnicalItem(
-    viewModel: AiSettingsViewModel,
+    playServicesInstalled: Boolean,
+    geminiNanoDiagnostics: GeminiNanoDiagnostics?,
+    onLoadGeminiNanoDiagnostics: () -> Unit,
     settings: AiSettings,
     deviceCapabilities: DetectionAnalyzer.DeviceCapabilities?,
     geminiNanoStatus: GeminiNanoStatus,
@@ -160,14 +162,12 @@ internal fun AiSettingsTechnicalItem(
     downloadedModels: Set<String>
 ) {
     if (!LocalAdvancedMode.current) return
-    val playServicesInstalled by viewModel.playServicesInstalled.collectAsStateWithLifecycle()
-    val diagnostics by viewModel.geminiNanoDiagnostics.collectAsStateWithLifecycle()
     val state = AiTechnicalState(
         settings = settings,
         deviceCapabilities = deviceCapabilities,
         playServicesInstalled = playServicesInstalled,
         geminiNanoStatus = geminiNanoStatus,
-        geminiNanoDiagnostics = diagnostics,
+        geminiNanoDiagnostics = geminiNanoDiagnostics,
         activeEngine = activeEngine,
         backendLabel = backendLabel,
         engineNote = engineNote,
@@ -181,7 +181,7 @@ internal fun AiSettingsTechnicalItem(
         state = state,
         // Diagnostics query AICore: offered only on phones that have it
         onRunGeminiNanoDiagnostics = if (deviceCapabilities?.hasAiCore == true) {
-            { viewModel.loadGeminiNanoDiagnostics() }
+            onLoadGeminiNanoDiagnostics
         } else {
             null
         }

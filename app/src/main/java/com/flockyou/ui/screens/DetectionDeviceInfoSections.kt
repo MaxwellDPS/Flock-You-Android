@@ -26,6 +26,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import com.flockyou.data.FeasibilityData
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionAddress
@@ -56,6 +60,9 @@ private fun sectionKey(base: String, advanced: Boolean): String = if (advanced) 
 /** "What you can do" items for [detection]'s device type, in display order; empty when there are none. */
 internal fun detectionRecommendations(detection: Detection): List<String> =
     DetectionPatterns.getDeviceTypeInfo(detection.deviceType).recommendations
+
+/** Spoken form of the reliability note card. */
+internal fun reliabilityNoteSpoken(note: String): String = "Reliability: $note"
 
 /** The feasibility-aware reliability note for [detection] in [privilegeMode]; null when unknown or none. */
 internal fun detectionReliabilityNote(detection: Detection, privilegeMode: PrivilegeMode?): String? =
@@ -155,10 +162,18 @@ private fun BulletListSection(
         Column {
             items.forEach { item ->
                 Row(
-                    modifier = Modifier.padding(vertical = FlockTheme.spacing.xxs),
+                    // One item per bullet; the bullet glyph itself is not spoken
+                    modifier = Modifier
+                        .padding(vertical = FlockTheme.spacing.xxs)
+                        .semantics(mergeDescendants = true) {},
                     verticalAlignment = Alignment.Top
                 ) {
-                    Text(text = "•", style = MaterialTheme.typography.bodyMedium, color = bulletColor)
+                    Text(
+                        text = "•",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = bulletColor,
+                        modifier = Modifier.clearAndSetSemantics {}
+                    )
                     Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                     Text(
                         text = item,
@@ -191,7 +206,13 @@ internal fun DetectionReliabilityNote(note: String?, modifier: Modifier = Modifi
         )
     ) {
         Row(
-            modifier = Modifier.padding(FlockTheme.spacing.md),
+            // A heading so TalkBack's heading navigation reaches the note; it speaks as "Reliability: <note>"
+            modifier = Modifier
+                .padding(FlockTheme.spacing.md)
+                .clearAndSetSemantics {
+                    heading()
+                    contentDescription = reliabilityNoteSpoken(note)
+                },
             verticalAlignment = Alignment.Top
         ) {
             Icon(
@@ -263,7 +284,8 @@ internal fun DetectionRemoteIdSection(snapshot: RemoteIdSnapshot, modifier: Modi
 /** "Locate this tracker" button; [onLocate] is non-null only for locatable BLE trackers. */
 @Composable
 internal fun DetectionLocateButton(onLocate: () -> Unit, modifier: Modifier = Modifier) {
-    Button(onClick = onLocate, modifier = modifier.fillMaxWidth()) {
+    // Heading too, so the Locate entry is reachable with heading navigation
+    Button(onClick = onLocate, modifier = modifier.fillMaxWidth().semantics { heading() }) {
         Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
         Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
         Text("Locate this tracker")

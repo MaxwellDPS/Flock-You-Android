@@ -20,7 +20,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.flockyou.ui.components.headingSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -96,15 +102,15 @@ fun EvidenceBundleScreen(
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Create") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Open and verify") })
             }
-            if (uiState.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (uiState.busy) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "Working" })
             if (tab == 0) CreateTab(uiState, viewModel) else OpenTab(uiState, viewModel, showMessage)
         }
     }
 }
 
 /** One list item whose children are stacked with consistent spacing. */
-private fun LazyListScope.section(content: @Composable ColumnScope.() -> Unit) {
-    item { Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm), content = content) }
+private fun LazyListScope.section(key: String, content: @Composable ColumnScope.() -> Unit) {
+    item(key = key, contentType = "section") { Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm), content = content) }
 }
 
 @Composable
@@ -162,7 +168,7 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
         modifier = Modifier.fillMaxSize()
     ) {
-        section {
+        section("evid_s165") {
             Text(
                 "One encrypted file with the selected detections (all stored fields and raw data), a timeline, " +
                     "a readable report, and details of this app and phone. For a lawyer, journalist or advocate. " +
@@ -171,14 +177,14 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
             )
         }
         if (uiState.ephemeralMode) {
-            section {
+            section("evid_s174") {
                 WarningText(
                     "Ephemeral mode is on: only detections held in memory since scanning started can be included."
                 )
             }
         }
 
-        section {
+        section("evid_s181") {
             SectionHeader(title = "Which detections")
             ChipRow {
                 EvidenceRange.values().forEach { range ->
@@ -205,7 +211,7 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
             }
         }
 
-        section {
+        section("evid_s208") {
             SectionHeader(title = "Privacy")
             ChipRow {
                 LocationPrecision.values().forEach { precision ->
@@ -239,7 +245,7 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
             )
         }
 
-        section {
+        section("evid_s242") {
             SectionHeader(title = "Passphrase")
             Text(
                 "The recipient needs this passphrase to open the file. Give it to them separately from the file " +
@@ -254,7 +260,7 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
             }
         }
 
-        section {
+        section("evid_s257") {
             // Stacked full-width buttons: side by side they do not fit at large font sizes.
             Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                 Button(
@@ -308,21 +314,21 @@ private fun CreateTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewMod
             }
         }
 
-        section {
+        section("evid_s311") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "${uiState.selectedCount} of ${uiState.candidates.size} selected",
                     style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).headingSemantics()
                 )
                 TextButton(onClick = { viewModel.selectAll(true) }) { Text("Select all") }
                 TextButton(onClick = { viewModel.selectAll(false) }) { Text("Select none") }
             }
         }
         if (uiState.loading) {
-            item { LoadingState(message = "Loading detections...") }
+            item(key = "eviden_323", contentType = "eviden_323") { LoadingState(message = "Loading detections...") }
         } else if (uiState.candidates.isEmpty()) {
-            item {
+            item(key = "eviden_325", contentType = "eviden_325") {
                 EmptyStateView(
                     icon = Icons.Default.SearchOff,
                     title = "No detections match these filters",
@@ -387,7 +393,7 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
         modifier = Modifier.fillMaxSize()
     ) {
-        section {
+        section("evid_s390") {
             Text(
                 "Open a bundle (.fyeb) to check that it decrypts and that every file inside matches its recorded " +
                     "hash. Someone without this app can do the same with scripts/open_evidence_bundle.py; the format " +
@@ -395,7 +401,7 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
                 style = MaterialTheme.typography.bodyMedium
             )
         }
-        section {
+        section("evid_s398") {
             OutlinedButton(
                 enabled = !uiState.busy,
                 onClick = {
@@ -415,7 +421,7 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
 
         val sha = uiState.importFileSha256
         if (sha != null) {
-            section {
+            section("evid_s418") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = FlockTheme.shapes.md,
@@ -425,7 +431,7 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
                         modifier = Modifier.padding(FlockTheme.spacing.lg),
                         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
                     ) {
-                        Text("Encrypted file", style = MaterialTheme.typography.titleMedium)
+                        Text("Encrypted file", style = MaterialTheme.typography.titleMedium, modifier = Modifier.headingSemantics())
                         Text("${uiState.importFileSize} bytes", style = MaterialTheme.typography.bodyMedium)
                         Text(
                             "SHA-256 of the file (compare it with the sender's to confirm you received the same file)",
@@ -440,7 +446,7 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
 
         val opened = uiState.opened
         if (sha != null && opened == null) {
-            section {
+            section("evid_s443") {
                 PassphraseField(passphrase, { passphrase = it }, "Passphrase", enabled = !uiState.busy)
                 Button(
                     enabled = passphrase.isNotEmpty() && !uiState.busy,
@@ -453,8 +459,8 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
         }
 
         if (opened != null) {
-            item { OpenedCard(opened) }
-            section {
+            item(key = "eviden_456", contentType = "eviden_456") { OpenedCard(opened) }
+            section("evid_s457") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = FlockTheme.shapes.md,
@@ -464,10 +470,11 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
                         modifier = Modifier.padding(FlockTheme.spacing.lg),
                         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
                     ) {
-                        Text("Files in the bundle", style = MaterialTheme.typography.titleMedium)
+                        Text("Files in the bundle", style = MaterialTheme.typography.titleMedium, modifier = Modifier.headingSemantics())
                         opened.checks.forEach { check ->
                             val ok = check.status == EvidenceBundle.MemberStatus.OK
                             Row(
+                                modifier = Modifier.semantics(mergeDescendants = true) {},
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
                             ) {
@@ -494,7 +501,7 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
                     }
                 }
             }
-            section {
+            section("evid_s497") {
                 Text(
                     "Saving the decrypted archive writes the content unencrypted to the place you choose.",
                     style = MaterialTheme.typography.bodySmall,
@@ -514,7 +521,10 @@ private fun OpenTab(uiState: EvidenceUiState, viewModel: EvidenceBundleViewModel
                             onMessage("This device has no file picker, so the archive cannot be saved.")
                         }
                     }) { Text("Save decrypted ZIP") }
-                    TextButton(onClick = viewModel::closeImport) { Text("Close") }
+                    TextButton(
+                        onClick = viewModel::closeImport,
+                        modifier = Modifier.semantics { contentDescription = "Close bundle" }
+                    ) { Text("Close") }
                 }
             }
         }
@@ -532,11 +542,15 @@ private fun OpenedCard(opened: OpenedEvidence) {
             contentColor = if (good) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
         )
     ) {
+        // Polite live region: the verification result is announced when decryption finishes
         Column(
-            modifier = Modifier.padding(FlockTheme.spacing.lg),
+            modifier = Modifier
+                .padding(FlockTheme.spacing.lg)
+                .semantics { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
         ) {
             Row(
+                modifier = Modifier.semantics(mergeDescendants = true) { heading() },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
             ) {

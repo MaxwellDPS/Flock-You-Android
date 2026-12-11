@@ -24,9 +24,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import com.flockyou.scanner.flipper.FlipperScanType
 import com.flockyou.scanner.flipper.ScanSchedulerStatus
 import com.flockyou.ui.components.KeyValueRow
@@ -34,12 +39,15 @@ import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.color
+import com.flockyou.ui.components.headingSemantics
+import com.flockyou.ui.components.stateDescriptionSemantics
 import com.flockyou.ui.components.sensor.diagnosticsTime
 import com.flockyou.ui.theme.FlockTheme
 
 // Flipper scan scheduler: pause / resume, one row per scan loop with "Scan now", and the loop timing details.
 
 /** One scan loop of the scheduler, flattened for display. */
+@Immutable
 internal data class FlipperScanLoop(
     val label: String,
     val type: FlipperScanType,
@@ -122,7 +130,7 @@ internal fun FlipperSchedulerCard(
                     modifier = Modifier.size(FlockTheme.sizes.iconMd)
                 )
                 Spacer(Modifier.width(FlockTheme.spacing.sm))
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                     Text(
                         text = if (paused) "Scanning paused" else "Scan scheduler",
                         style = MaterialTheme.typography.titleSmall,
@@ -134,7 +142,11 @@ internal fun FlipperSchedulerCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(onClick = onTogglePause) {
+                // 48dp IconButton; label is the action, state is "Paused" / "Running".
+                IconButton(
+                    onClick = onTogglePause,
+                    modifier = Modifier.stateDescriptionSemantics(if (paused) "Paused" else "Running")
+                ) {
                     Icon(
                         imageVector = if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                         contentDescription = if (paused) "Resume scanning" else "Pause scanning",
@@ -168,7 +180,8 @@ internal fun FlipperSchedulerCard(
                 Text(
                     text = "Scheduler",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.headingSemantics()
                 )
                 KeyValueRow(
                     label = "Sub-GHz range",
@@ -199,8 +212,17 @@ private fun loopState(loop: FlipperScanLoop, paused: Boolean): Pair<String, Stat
 private fun ScanLoopRow(loop: FlipperScanLoop, paused: Boolean, now: Long, onScanNow: () -> Unit) {
     val onCooldown = now < loop.cooldownUntil
     val (stateWord, tone) = loopState(loop, paused)
+    val buttonState = when {
+        loop.scanning -> "Scanning"
+        onCooldown -> "Cooling down"
+        else -> null
+    }
+    // Label, interval / last scan and state chip read as one node; the "Scan now" button stays its own node.
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = FlockTheme.sizes.touchTarget),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = FlockTheme.sizes.touchTarget)
+            .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
     ) {
@@ -217,14 +239,23 @@ private fun ScanLoopRow(loop: FlipperScanLoop, paused: Boolean, now: Long, onSca
             )
         }
         StatusChip(label = stateWord, tone = tone)
-        IconButton(onClick = onScanNow, enabled = !onCooldown && !loop.scanning) {
+        // 48dp IconButton labelled with the loop and its state, also while the spinner replaces the icon.
+        IconButton(
+            onClick = onScanNow,
+            enabled = !onCooldown && !loop.scanning,
+            modifier = Modifier.semantics {
+                contentDescription = "Scan ${loop.label} now"
+                if (buttonState != null) stateDescription = buttonState
+            }
+        ) {
             if (loop.scanning) {
-                CircularProgressIndicator(modifier = Modifier.size(FlockTheme.sizes.iconSm))
-            } else {
-                Icon(
-                    imageVector = Icons.Filled.Refresh,
-                    contentDescription = if (onCooldown) "${loop.label}: scan now (cooling down)" else "${loop.label}: scan now"
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(FlockTheme.sizes.iconSm)
+                        .clearAndSetSemantics { }
                 )
+            } else {
+                Icon(imageVector = Icons.Filled.Refresh, contentDescription = null)
             }
         }
     }
@@ -236,7 +267,9 @@ private fun ScanLoopDetails(loop: FlipperScanLoop, now: Long, advanced: Boolean)
         text = if (loop.onDemand) "${loop.label} (on-demand)" else loop.label,
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = FlockTheme.spacing.xs)
+        modifier = Modifier
+            .padding(top = FlockTheme.spacing.xs)
+            .headingSemantics()
     )
     KeyValueRow(label = if (loop.onDemand) "Enabled" else "Active", value = if (loop.active) "Yes" else "No")
     KeyValueRow(label = "Scanning now", value = if (loop.scanning) "Yes" else "No")

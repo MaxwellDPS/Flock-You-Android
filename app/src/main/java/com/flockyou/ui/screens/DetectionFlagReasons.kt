@@ -16,6 +16,8 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -35,6 +37,7 @@ import com.flockyou.ui.components.toColor
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * One line of the "Why it was flagged" section.
@@ -197,6 +200,18 @@ private fun cellularReasonLabels(a: CellularMonitor.CellularAnomalyAnalysis): Li
     if (a.impossibleSpeed) add("Tower change implies an impossible travel speed")
 }
 
+/**
+ * Spoken form of a flag reason row: the label, then the points and the bar length when the row
+ * shows them. "Confidence 70%: seen 3 times, bar at 70 percent".
+ */
+internal fun flagReasonSpokenText(reason: FlagReason): String = buildString {
+    append(reason.label)
+    reason.points?.let { append(", plus ").append(it).append(if (it == 1) " point" else " points") }
+    reason.share?.let { share ->
+        append(", bar at ").append((share.coerceIn(0f, 1f) * 100).roundToInt()).append(" percent")
+    }
+}
+
 // ==================== UI ====================
 
 /**
@@ -238,7 +253,8 @@ private fun FlagReasonRow(reason: FlagReason, accent: androidx.compose.ui.graphi
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .semantics(mergeDescendants = true) {},
+            // One node; the bar's length is spoken as text, not left to colour and length
+            .clearAndSetSemantics { contentDescription = flagReasonSpokenText(reason) },
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
     ) {
         Row(

@@ -30,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -48,6 +51,7 @@ import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.ThreatBadge
 import com.flockyou.ui.components.UiTimeFormat
+import com.flockyou.ui.components.expandedStateDescription
 import com.flockyou.ui.components.severityStripe
 import com.flockyou.ui.theme.DesignTokens
 import com.flockyou.ui.theme.FlockTheme
@@ -139,7 +143,11 @@ private fun DayHeaderRow(label: String, count: Int, filterActive: Boolean) {
                     top = FlockTheme.spacing.md,
                     bottom = FlockTheme.spacing.sm
                 )
-                .semantics { heading() }
+                .semantics {
+                    heading()
+                    // Spoken in sentence case ("Today, 3 events"), not letter by letter
+                    contentDescription = "$label, $count ${noun.lowercase()}${suffix.lowercase()}"
+                }
         )
     }
 }
@@ -256,14 +264,18 @@ private fun CellEventRowItem(
                         role = Role.Button,
                         onClickLabel = "Show on map",
                         onClick = { onSelect(event.id) },
-                        onLongClickLabel = if (cellId != null) "Open tower" else null,
+                        onLongClickLabel = if (cellId != null) "Open tower detail" else null,
                         onLongClick = if (cellId != null) {
                             { onOpenTower(cellId) }
                         } else {
                             null
                         }
                     )
-                    .semantics { this.selected = selected }
+                    .semantics {
+                        this.selected = selected
+                        // Announced when a tap selects the row: the map centres this event
+                        if (selected) stateDescription = "Selected, shown on map"
+                    }
                     .padding(start = FlockTheme.spacing.lg, top = FlockTheme.spacing.sm, bottom = FlockTheme.spacing.sm),
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
                 verticalAlignment = Alignment.CenterVertically
@@ -316,7 +328,7 @@ private fun EventText(event: CellularMonitor.CellularEvent, advanced: Boolean, m
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
-        val identifiers = identifierLine(event)
+        val identifiers = remember(event) { identifierLine(event) }
         if (identifiers.isNotEmpty()) {
             Text(
                 text = identifiers,
@@ -326,7 +338,7 @@ private fun EventText(event: CellularMonitor.CellularEvent, advanced: Boolean, m
                 overflow = TextOverflow.Ellipsis
             )
         }
-        val simple = simpleSummary(event)
+        val simple = remember(event) { simpleSummary(event) }
         if (simple.isNotEmpty()) {
             Text(
                 text = simple,
@@ -413,7 +425,8 @@ private fun AdvancedChips(event: CellularMonitor.CellularEvent) {
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs),
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
     ) {
-        advancedChipTexts(event).forEach { text ->
+        val chips = remember(event) { advancedChipTexts(event) }
+        chips.forEach { text ->
             Surface(shape = FlockTheme.shapes.xs, color = MaterialTheme.colorScheme.surfaceVariant) {
                 Text(
                     text = text,
@@ -433,7 +446,9 @@ private fun AdvancedRawFields(rowKey: String, row: CellEventRow) {
     Column(modifier = Modifier.padding(start = FlockTheme.spacing.lg, end = FlockTheme.spacing.lg)) {
         TextButton(
             onClick = { open = !open },
-            modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
+            modifier = Modifier
+                .heightIn(min = FlockTheme.sizes.touchTarget)
+                .semantics { stateDescription = expandedStateDescription(open) }
         ) {
             Text(if (open) "Hide all fields" else "All fields")
         }

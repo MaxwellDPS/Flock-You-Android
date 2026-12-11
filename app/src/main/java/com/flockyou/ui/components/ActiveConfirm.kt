@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -70,9 +71,10 @@ fun ActiveProbeBanner(modifier: Modifier = Modifier) {
 fun ActiveProbeBanner(visible: Boolean, modifier: Modifier = Modifier) {
     if (!visible) return
     Surface(
+        // One merged node, so the banner is announced once as a whole (not title and body separately)
         modifier = modifier
             .fillMaxWidth()
-            .semantics { liveRegion = LiveRegionMode.Polite },
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         color = FlockTheme.colors.statusWarning.tintedContainer(strong = true),
         contentColor = MaterialTheme.colorScheme.onSurface,
         shape = FlockTheme.shapes.md
@@ -158,7 +160,7 @@ fun ActiveConfirmSection(
                 )
             }
             is ActiveConfirmUiState.Checking -> Row(
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -175,7 +177,13 @@ fun ActiveConfirmSection(
                         ActiveConfirmOutcome.NOT_ACKNOWLEDGED -> StatusChip("Not acknowledged", StatusTone.INACTIVE)
                         ActiveConfirmOutcome.COULD_NOT_SEND -> StatusChip("Could not send", StatusTone.WARNING)
                     }
-                    TextButton(onClick = onDismissResult, modifier = Modifier.padding(start = FlockTheme.spacing.sm)) {
+                    TextButton(
+                        onClick = onDismissResult,
+                        // Outside the button's own clickable, so this label is the one spoken
+                        modifier = Modifier
+                            .padding(start = FlockTheme.spacing.sm)
+                            .semantics { onClick(label = "Dismiss the result") { onDismissResult(); true } }
+                    ) {
                         Text("Done")
                     }
                 }

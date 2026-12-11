@@ -18,6 +18,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flockyou.config.NetworkConfig
@@ -114,11 +118,15 @@ internal class MapMarkerLayer(
             val point = cluster.members.first()
             marker.title = mapMarkerTitleFor(point.title, advanced)
             marker.snippet = point.snippet
+            // Info windows are not opened (the tap opens the sheet); the texts are what osmdroid
+            // exposes of a marker, so the threat level is there as text too
+            marker.subDescription = mapMarkerThreatText(point.threatLevel)
             marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
             marker.icon = icon(point.threatLevel, SINGLE_SIZE_PX)
         } else {
             marker.title = "${cluster.count} detections"
-            marker.snippet = "Tap to zoom in"
+            marker.snippet = mapClusterMarkerSnippet(cluster)
+            marker.subDescription = mapMarkerThreatText(cluster.highestThreatLevel)
             marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
             marker.icon = icon(cluster.highestThreatLevel, clusterSizePx(cluster.count))
         }
@@ -357,7 +365,8 @@ internal fun GpsStatusIndicator(
     }
 
     Card(
-        modifier = modifier,
+        // One node: the status word is spoken, the dot and icon are decorative
+        modifier = modifier.semantics(mergeDescendants = true) {},
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         )
@@ -430,7 +439,11 @@ internal fun MapEmptyState(
                     else
                         "No Detections Yet",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics {
+                        heading()
+                        liveRegion = LiveRegionMode.Polite
+                    }
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))

@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.ui.components.sensor.MapPoint
 import com.flockyou.ui.components.sensor.ObservationMap
@@ -40,7 +41,14 @@ fun CellTimelineMapPane(
         }
     }
     // Design: the caption sits on the map's bottom-start corner on a background-coloured chip (opaque for contrast).
-    Box(modifier = modifier.padding(horizontal = FlockTheme.spacing.lg)) {
+    // TalkBack: one node, ObservationMap's description ("Map with 3 locations. Selected: ...") followed by the
+    // caption. A list row selection is announced by the row itself ("Selected, shown on map"); no live region here,
+    // so filtering does not speak on every keystroke.
+    Box(
+        modifier = modifier
+            .padding(horizontal = FlockTheme.spacing.lg)
+            .semantics(mergeDescendants = true) {}
+    ) {
         ObservationMap(
             points = points,
             selectedId = selectedId,
@@ -64,3 +72,4 @@ fun CellTimelineMapPane(
         }
     }
 }
+

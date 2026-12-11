@@ -142,10 +142,10 @@ internal fun prepareWifiDetections(detections: List<Detection>, now: Long): Wifi
 
 /** The status pill of the header. [SubsystemStatus.Paused] (device idle) always shows as "Paused". */
 internal fun wifiHeaderStatus(status: SubsystemStatus, isScanning: Boolean): SensorHeaderStatus = when {
-    status is SubsystemStatus.Paused -> SensorHeaderStatus("Paused", StatusTone.PAUSED)
+    status is SubsystemStatus.Paused -> SensorHeaderStatus("Paused", StatusTone.PAUSED, detail = status.reason)
     status is SubsystemStatus.Active -> SensorHeaderStatus("Scanning", StatusTone.ACTIVE)
     !isScanning && status is SubsystemStatus.Idle -> SensorHeaderStatus("Not scanning", StatusTone.INACTIVE)
-    else -> status.presentation().let { SensorHeaderStatus(it.label, it.tone) }
+    else -> status.presentation().let { SensorHeaderStatus(it.label, it.tone, detail = it.detail) }
 }
 
 /** "Show all" state of the lists in simple mode (advanced mode always shows every row). */
@@ -224,13 +224,17 @@ fun WifiSecurityScreen(
     var showAllFlagged by rememberSaveable { mutableStateOf(false) }
     var showAllThreats by rememberSaveable { mutableStateOf(false) }
     var showAllEvents by rememberSaveable { mutableStateOf(false) }
+    // Remembered toggles: the section headers get the same lambda instances on every recomposition.
+    val onToggleFlagged = remember { { showAllFlagged = !showAllFlagged } }
+    val onToggleThreats = remember { { showAllThreats = !showAllThreats } }
+    val onShowAllEvents = remember { { showAllEvents = true } }
     val expansion = WifiListExpansion(
         flagged = advanced || showAllFlagged,
         threats = advanced || showAllThreats,
         events = advanced || showAllEvents,
-        onFlagged = { showAllFlagged = !showAllFlagged },
-        onThreats = { showAllThreats = !showAllThreats },
-        onEvents = { showAllEvents = true }
+        onFlagged = onToggleFlagged,
+        onThreats = onToggleThreats,
+        onEvents = onShowAllEvents
     )
 
     val state = model.state
@@ -239,6 +243,8 @@ fun WifiSecurityScreen(
     }
     val onOpenDetection = remember(onNavigate) { { id: String -> onNavigate(Route.DetectionDetail(id)) } }
     val onOpenMonitorSettings = remember(onNavigate) { { onNavigate(Route.ProtectionSensor(ProtectionSensors.WIFI)) } }
+    val onOpenAllDetections = remember(onNavigate) { { onNavigate(Route.Detections) } }
+    val onOpenServiceHealth = remember(onNavigate) { { onNavigate(Route.ServiceHealth) } }
 
     SensorScreen(
         title = "Wi-Fi",
@@ -250,6 +256,7 @@ fun WifiSecurityScreen(
     ) {
         if (activeConfirmOn) {
             sensorSection(key = "active-probe-banner", contentType = "wifi-active-probe") {
+                // Already one merged node with a polite live region: read once, announced when it appears.
                 ActiveProbeBanner(visible = true)
             }
         }
@@ -290,7 +297,7 @@ fun WifiSecurityScreen(
             advanced = advanced,
             onToggle = expansion.onFlagged,
             onOpenDetection = onOpenDetection,
-            onOpenAllDetections = { onNavigate(Route.Detections) }
+            onOpenAllDetections = onOpenAllDetections
         )
         wifiThreats(
             model = model,
@@ -316,7 +323,7 @@ fun WifiSecurityScreen(
                 monitorModeAvailable = OemFeatureFlags.WIFI_MONITOR_ENABLED,
                 monitorModeOn = monitorModeOn,
                 wifiDetectionsTotal = detections.total,
-                onOpenServiceHealth = { onNavigate(Route.ServiceHealth) }
+                onOpenServiceHealth = onOpenServiceHealth
             )
         }
         sensorSection(key = "diagnostics", contentType = "wifi-diagnostics") {

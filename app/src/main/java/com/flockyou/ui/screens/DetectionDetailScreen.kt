@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.data.AiAnalysisResult
@@ -161,7 +162,7 @@ internal fun DetectionDetailScreen(
     }
 }
 
-/** The "More actions" overflow menu of the top bar. */
+/** The "More options" overflow menu of the top bar. Every entry is a labelled menu item (its text). */
 @Composable
 private fun DetectionDetailMoreMenu(
     detection: Detection,
@@ -171,8 +172,11 @@ private fun DetectionDetailMoreMenu(
     val advanced = LocalAdvancedMode.current
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }) {
-            Icon(Icons.Default.MoreVert, contentDescription = "More actions")
+        IconButton(
+            onClick = { open = true },
+            modifier = Modifier.semantics { stateDescription = if (open) "Menu open" else "Menu closed" }
+        ) {
+            Icon(Icons.Default.MoreVert, contentDescription = MORE_OPTIONS_LABEL)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             val pick: (() -> Unit) -> Unit = { action ->
@@ -231,6 +235,9 @@ private fun MenuEntry(
         onClick = onClick
     )
 }
+
+/** Spoken label of the top bar overflow button. */
+internal const val MORE_OPTIONS_LABEL = "More options"
 
 /** Precomputed, composition-free inputs of the body (Gson parse, pattern lookups, date formatting). */
 @Immutable
@@ -441,7 +448,8 @@ private fun WhatYouCanDoSection(recommendations: List<String>) {
                 modifier = Modifier.semantics { heading() }
             )
             recommendations.forEachIndexed { index, text ->
-                Row {
+                // Number and text read as one item
+                Row(modifier = Modifier.semantics(mergeDescendants = true) {}) {
                     Text(
                         text = "${index + 1}.",
                         style = MaterialTheme.typography.bodyMedium,

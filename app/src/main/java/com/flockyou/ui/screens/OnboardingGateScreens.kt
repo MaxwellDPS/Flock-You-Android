@@ -12,6 +12,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.flockyou.ui.components.accessibleToggleable
+import com.flockyou.ui.components.headingSemantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -90,7 +96,10 @@ fun BatteryOptimizationScreen(
             secondaryLabel = "Not now",
             onSecondary = onSkip
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
+            Row(
+                modifier = Modifier.semantics(mergeDescendants = true) {},
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+            ) {
                 Icon(
                     imageVector = Icons.Default.Warning,
                     contentDescription = null,
@@ -160,7 +169,8 @@ fun PrivilegeModeInfoCard(
                             is PrivilegeMode.Sideload -> "Standard Mode"
                         },
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.headingSemantics()
                     )
                     Text(
                         text = PrivilegeModeDetector.getModeDescription(privilegeMode),
@@ -177,8 +187,12 @@ fun PrivilegeModeInfoCard(
             // Show capabilities
             val capabilities = PrivilegeModeDetector.getCapabilitiesSummary(privilegeMode)
             capabilities.forEach { (name, available) ->
+                // The tick / cross is icon and colour only, so the row speaks "<name>: Available" / "Not available".
+                val capabilityText = privilegeCapabilityDescription(name, available)
                 Row(
-                    modifier = Modifier.padding(vertical = 4.dp),
+                    modifier = Modifier
+                        .clearAndSetSemantics { contentDescription = capabilityText }
+                        .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -251,7 +265,8 @@ fun GettingStartedDialog(
                 Text(
                     text = "Getting Started",
                     style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.headingSemantics()
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -292,12 +307,16 @@ fun GettingStartedDialog(
 
                 // Don't show again checkbox
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = FlockTheme.sizes.touchTarget)
+                        .accessibleToggleable(checked = dontShowAgain, role = Role.Checkbox) { dontShowAgain = it },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // onCheckedChange = null: the row owns the toggle, so there is one focus target.
                     Checkbox(
                         checked = dontShowAgain,
-                        onCheckedChange = { dontShowAgain = it }
+                        onCheckedChange = null
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -328,7 +347,9 @@ private fun GettingStartedFeatureItem(
     description: String
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.Top
     ) {
         Box(
@@ -362,6 +383,10 @@ private fun GettingStartedFeatureItem(
         }
     }
 }
+
+/** Spoken form of one privilege capability row: "Real MAC addresses: Available". Pure. */
+internal fun privilegeCapabilityDescription(name: String, available: Boolean): String =
+    "$name: ${if (available) "Available" else "Not available"}"
 
 // region Previews
 

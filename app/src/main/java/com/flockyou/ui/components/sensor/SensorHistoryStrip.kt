@@ -30,14 +30,17 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.toColor
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * One hour of a sensor's history.
@@ -71,18 +74,39 @@ internal fun sensorBarFractions(buckets: List<SensorHourBucket>): List<Float> {
     }
 }
 
-/** Spoken summary of the strip, e.g. "Last 24 hours: 37 events in 18 hours. Busiest hour: 6 (5G)." */
-internal fun sensorHistoryDescription(title: String, buckets: List<SensorHourBucket>, summary: String?): String {
+private val HOUR_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
+
+/**
+ * Spoken summary of the strip (the bars are drawn, so this is their only spoken form), e.g.
+ * "Last 24 hours: 37 events in 18 of 24 hours. Busiest hour: 6 (5G). Most events at 14:00. Seen: 5G, 4G."
+ *
+ * - No buckets: "Last 24 hours: no data."
+ * - Buckets but no events and no data: "Last 24 hours: no events in 24 hours."
+ * - [summary] (e.g. "12 towers · 1 new") is appended last.
+ *
+ * [zone] formats the busiest hour's start; the strip uses the device zone. Pure, for tests.
+ */
+internal fun sensorHistoryDescription(
+    title: String,
+    buckets: List<SensorHourBucket>,
+    summary: String?,
+    zone: ZoneId = ZoneId.systemDefault()
+): String {
     val total = buckets.sumOf { it.count.coerceAtLeast(0) }
     val withData = buckets.count { it.severity != null || it.count > 0 }
     val busiest = buckets.maxByOrNull { it.count }?.takeIf { it.count > 0 }
     val labels = buckets.mapNotNull { it.label }.distinct()
     return buildString {
-        append("$title: $total events in $withData of ${buckets.size} hours.")
+        when {
+            buckets.isEmpty() -> append("$title: no data.")
+            withData == 0 -> append("$title: no events in ${buckets.size} hours.")
+            else -> append("$title: $total events in $withData of ${buckets.size} hours.")
+        }
         if (busiest != null) {
             append(" Busiest hour: ${busiest.count}")
             if (busiest.label != null) append(" (${busiest.label})")
             append('.')
+            append(" Most events at ${HOUR_FORMAT.format(Instant.ofEpochMilli(busiest.hourStartMs).atZone(zone))}.")
         }
         if (labels.isNotEmpty()) append(" Seen: ${labels.joinToString(", ")}.")
         if (!summary.isNullOrBlank()) append(" $summary")
@@ -109,7 +133,6 @@ fun SensorHistoryStrip(
     title: String = "Last 24 hours"
 ) {
     val fractions = remember(buckets) { sensorBarFractions(buckets) }
-    val description = remember(buckets, summary, title) { sensorHistoryDescription(title, buckets, summary) }
     // outline, not outlineVariant: the no-data tick is a mark and needs 3:1 on the surface.
     val noDataColor = MaterialTheme.colorScheme.outline
     // Colours resolved in composition (colorFor reads the theme); the draw block only reads this list.
@@ -131,13 +154,14 @@ fun SensorHistoryStrip(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.semantics { heading() }
+                modifier = Modifier.headingSemantics()
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(FlockTheme.sizes.touchTarget)
-                    .clearAndSetSemantics { contentDescription = description }
+                    // Built from the buckets when the semantics tree is read (accessibility on), not in composition.
+                    .clearAndSetSemantics { contentDescription = sensorHistoryDescription(title, buckets, summary) }
                     .drawBehind {
                         val n = fractions.size
                         if (n == 0) return@drawBehind

@@ -29,6 +29,7 @@ import com.flockyou.monitoring.GnssSatelliteMonitor.GnssEvent
 import com.flockyou.service.SubsystemStatus
 import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.expandableSemantics
 import com.flockyou.ui.components.presentation
 import com.flockyou.ui.components.sensor.SensorAnomalyCard
 import com.flockyou.ui.components.sensor.SensorHeroCard
@@ -270,7 +271,10 @@ private fun GnssMoreEvents(rest: List<GnssEvent>) {
         }
         TextButton(
             onClick = { showAll = !showAll },
-            modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
+            // Expander: TalkBack reads "Expanded" / "Collapsed" after the label.
+            modifier = Modifier
+                .heightIn(min = FlockTheme.sizes.touchTarget)
+                .expandableSemantics(showAll)
         ) {
             Text(if (showAll) "Show fewer" else "Show all (${rest.size} more)")
         }

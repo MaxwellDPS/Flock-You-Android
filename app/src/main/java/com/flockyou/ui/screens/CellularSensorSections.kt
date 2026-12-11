@@ -32,8 +32,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.CellTrust
 import com.flockyou.service.CellularMonitor
@@ -47,6 +54,8 @@ import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.color
 import com.flockyou.ui.components.presentation
+import com.flockyou.ui.components.signalContentDescription
+import com.flockyou.ui.components.signalReading
 import com.flockyou.ui.components.sensor.SensorAnomalyCard
 import com.flockyou.ui.components.sensor.SensorHeroCard
 import com.flockyou.ui.components.sensor.icon
@@ -75,6 +84,11 @@ internal fun CellularHeroCard(
 ) {
     if (cellStatus == null) {
         SensorHeroCard(
+            modifier = Modifier.summaryButtonSemantics(
+                description = CELL_HERO_NO_CELL_SPOKEN,
+                clickLabel = "Open cell info",
+                onClick = onClick
+            ),
             badge = null,
             badgeTone = null,
             headline = "No serving cell reported",
@@ -91,7 +105,12 @@ internal fun CellularHeroCard(
     }
     val fields = remember(cellStatus) { cellHeroFields(cellStatus) }
     val untrustedNote = if (cellStatus.isTrustedCell) null else CellTrust.untrustedNote(cellStatus.trustScore)
+    // The whole card is spoken as one summary (generation, operator, signal, tower trust, notes) and opens Cell info.
+    val spoken = remember(cellStatus, previousGenerationNote, untrustedNote) {
+        cellHeroSpokenSummary(cellStatus, previousGenerationNote, untrustedNote)
+    }
     SensorHeroCard(
+        modifier = Modifier.summaryButtonSemantics(description = spoken, clickLabel = "Open cell info", onClick = onClick),
         badge = cellStatus.networkGeneration.ifBlank { "?" },
         badgeTone = cellGenerationTone(cellStatus.networkGeneration),
         headline = listOf(cellStatus.networkType.cellOrUnknown(), cellStatus.operator.cellOrUnknown()).joinToString(" · "),
@@ -117,6 +136,7 @@ private fun CellNote(icon: androidx.compose.ui.graphics.vector.ImageVector, text
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = FlockTheme.spacing.sm)
+            .semantics(mergeDescendants = true) {}
     ) {
         Row(
             modifier = Modifier.padding(FlockTheme.spacing.sm),
@@ -252,49 +272,56 @@ internal fun cellAnomalyAdvancedRows(anomaly: CellularMonitor.CellularAnomaly): 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CellTowerRow(tower: CellularMonitor.SeenCellTower, onClick: () -> Unit) {
+    val spoken = remember(tower) { cellTowerSpokenSummary(tower) }
     Card(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickActionLabel(label = "Open tower detail", onClick = onClick),
         shape = FlockTheme.shapes.md,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(modifier = Modifier.padding(FlockTheme.spacing.md)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CellGenerationPill(tower.networkGeneration)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = tower.operator.cellOrUnknown(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Cell ${tower.cellId} · ${tower.networkType.cellOrUnknown()}",
-                        style = FlockTheme.typography.dataSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+            // Header (generation, operator, cell, signal, seen count, trust) read as one sentence; the Technical
+            // details expander below stays its own node.
+            Column(modifier = Modifier.clearAndSetSemantics { contentDescription = spoken }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CellGenerationPill(tower.networkGeneration)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = tower.operator.cellOrUnknown(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Cell ${tower.cellId} · ${tower.networkType.cellOrUnknown()}",
+                            style = FlockTheme.typography.dataSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(text = "${tower.lastSignal} dBm", style = FlockTheme.typography.dataSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Seen ${tower.seenCount}x",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(text = "${tower.lastSignal} dBm", style = FlockTheme.typography.dataSmall, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = "Seen ${tower.seenCount}x",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Spacer(Modifier.height(FlockTheme.spacing.xs))
+                if (tower.isTrusted) {
+                    StatusChip(label = "Trusted", tone = StatusTone.ACTIVE)
+                } else {
+                    StatusChip(label = "Learning", tone = StatusTone.INACTIVE)
                 }
-            }
-            Spacer(Modifier.height(FlockTheme.spacing.xs))
-            if (tower.isTrusted) {
-                StatusChip(label = "Trusted", tone = StatusTone.ACTIVE)
-            } else {
-                StatusChip(label = "Learning", tone = StatusTone.INACTIVE)
             }
             TechnicalDetailsSection { advanced ->
                 KeyValueRow(label = "MCC", value = tower.mcc.cellOrUnknown())
@@ -425,3 +452,64 @@ internal fun cellularBannerLevel(newestAnomaly: CellularMonitor.CellularAnomaly?
     val level = newestAnomaly?.severity ?: return ThreatLevel.MEDIUM
     return if (level.severity >= ThreatLevel.MEDIUM.severity) level else ThreatLevel.MEDIUM
 }
+
+// ==================== TalkBack helpers ====================
+
+/** Spoken when the modem has not reported a serving cell yet. */
+private const val CELL_HERO_NO_CELL_SPOKEN =
+    "Connected now: no serving cell reported. Waiting for the modem to report the cell your phone is on."
+
+/**
+ * Gives an existing click (Card onClick, SensorLinkRow) a spoken action, "Double-tap to [label]", without changing
+ * the click itself. The outer semantics win over the inner clickable's unlabelled action.
+ */
+internal fun Modifier.clickActionLabel(label: String, onClick: () -> Unit): Modifier {
+    val action = onClick
+    return semantics { this.onClick(label = label, action = { action(); true }) }
+}
+
+/**
+ * One button node spoken as [description]: the children (badge, field grid, notes) are not read separately. For
+ * cards whose content is fully covered by the summary; the click keeps working for touch.
+ */
+internal fun Modifier.summaryButtonSemantics(description: String, clickLabel: String, onClick: () -> Unit): Modifier {
+    val action = onClick
+    return clearAndSetSemantics {
+        contentDescription = description
+        role = Role.Button
+        this.onClick(label = clickLabel, action = { action(); true })
+    }
+}
+
+/** Spoken signal of a cellular dBm level, with cellular thresholds ("Signal -95 dBm, Good"). Pure. */
+internal fun cellSignalSpoken(dbm: Int?): String =
+    if (dbm == null) "Signal unknown" else signalContentDescription(signalReading(DetectionProtocol.CELLULAR, dbm))
+
+/**
+ * The "Connected now" card as one sentence: generation, network type and operator, the last generation change,
+ * signal, tower id with new / known / trusted, MCC-MNC, encryption, roaming, LAC / TAC and the notes. Pure.
+ */
+internal fun cellHeroSpokenSummary(
+    cell: CellularMonitor.CellStatus,
+    previousGenerationNote: String?,
+    untrustedNote: String?
+): String = buildList {
+    add("Connected now: ${cell.networkGeneration.cellOrUnknown()}, ${cell.networkType.cellOrUnknown()}, ${cell.operator.cellOrUnknown()}")
+    if (!previousGenerationNote.isNullOrBlank()) add(previousGenerationNote)
+    add("${cellSignalSpoken(cell.signalStrength)}, ${cell.signalBars} of 4 bars")
+    add("Tower ${cell.cellId.cellOrUnknown()}, ${towerTrustWord(cell.isTrustedCell, cell.trustScore)}")
+    add("MCC-MNC ${mccMncText(cell.mcc, cell.mnc)}")
+    add("Encryption ${cellEncryptionText(cell.encryption, cell.networkGeneration)}")
+    add(if (cell.isRoaming) "Roaming on another operator's network" else "Not roaming")
+    add("LAC ${cell.lac?.toString() ?: CELL_UNKNOWN}, TAC ${cell.tac?.toString() ?: CELL_UNKNOWN}")
+    if (!untrustedNote.isNullOrBlank()) add(untrustedNote)
+}.joinToString(". ")
+
+/** One recent-tower row as one sentence: generation, operator, cell, network type, signal, seen count, trust. Pure. */
+internal fun cellTowerSpokenSummary(tower: CellularMonitor.SeenCellTower): String = buildList {
+    add("${tower.networkGeneration.ifBlank { "Unknown generation" }} tower, ${tower.operator.cellOrUnknown()}")
+    add("Cell ${tower.cellId}, ${tower.networkType.cellOrUnknown()}")
+    add(cellSignalSpoken(tower.lastSignal))
+    add(if (tower.seenCount == 1) "Seen once" else "Seen ${tower.seenCount} times")
+    add(if (tower.isTrusted) "Trusted" else "Learning, not trusted yet")
+}.joinToString(". ")

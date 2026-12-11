@@ -26,9 +26,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.data.model.ThreatLevel
@@ -36,12 +36,27 @@ import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.color
+import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.toContainerColor
 import com.flockyou.ui.components.toIcon
 import com.flockyou.ui.components.toOnContainerColor
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 import com.flockyou.ui.theme.tintedContainer
+
+/**
+ * Spoken meaning of a [StatusTone], for badges whose tone is otherwise shown only by colour (e.g. a red "2G").
+ * Pure, for tests.
+ */
+internal fun statusToneDescription(tone: StatusTone): String = when (tone) {
+    StatusTone.ACTIVE -> "OK"
+    StatusTone.WARNING -> "Warning"
+    StatusTone.ERROR -> "Alert"
+    StatusTone.DISABLED -> "Off"
+    StatusTone.INACTIVE -> "Inactive"
+    StatusTone.INFO -> "Info"
+    StatusTone.PAUSED -> "Paused"
+}
 
 /** At or above this font scale the field grid collapses to one column. */
 private const val SINGLE_COLUMN_FONT_SCALE = 1.3f
@@ -78,9 +93,10 @@ fun SensorHeroCard(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.semantics { heading() }
+                modifier = Modifier.headingSemantics()
             )
             Row(
+                modifier = Modifier.semantics(mergeDescendants = true) {},
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
             ) {
@@ -115,8 +131,11 @@ fun SensorHeroCard(
 private fun HeroBadge(text: String, tone: StatusTone?) {
     val content = tone?.color() ?: MaterialTheme.colorScheme.onSurfaceVariant
     val container = tone?.color()?.tintedContainer() ?: MaterialTheme.colorScheme.surfaceVariant
+    // The tone is colour only, so it is also spoken: "2G, Alert".
+    val toneText = tone?.let { statusToneDescription(it) }
     Box(
         modifier = Modifier
+            .semantics { if (toneText != null) stateDescription = toneText }
             .sizeIn(minWidth = FlockTheme.sizes.touchTarget, minHeight = FlockTheme.sizes.touchTarget)
             .background(container, FlockTheme.shapes.md)
             .padding(horizontal = FlockTheme.spacing.md, vertical = FlockTheme.spacing.sm),

@@ -1,5 +1,10 @@
 package com.flockyou.ui.screens.settings
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import com.flockyou.ui.components.headingSemantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -167,6 +172,7 @@ internal fun ProtectionSensorsCard(
                     checked = row.summary.enabled,
                     onCheckedChange = { onSensorEnabled(id, it) },
                     onClick = { onToggleExpanded(id) },
+                    expanded = expanded,
                     expandedContent = if (expanded) {
                         {
                             SensorExpandedContent(
@@ -355,8 +361,11 @@ internal fun UltrasonicMicDeniedLine(
     modifier: Modifier = Modifier
 ) {
     val permanent = denial == MicPermissionState.PERMANENTLY_DENIED
+    // Polite live region: the line appears when the microphone request was just refused.
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
     ) {
@@ -376,7 +385,10 @@ internal fun UltrasonicMicDeniedLine(
             modifier = Modifier.weight(1f)
         )
         if (permanent) {
-            TextButton(onClick = onOpenSettings) { Text("Open settings") }
+            TextButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.semantics { contentDescription = "Open microphone permission settings" }
+            ) { Text("Open settings") }
         }
     }
     if (LocalAdvancedMode.current) {
@@ -390,7 +402,7 @@ internal fun DetectionTuningHelpDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Filled.Info, contentDescription = null) },
-        title = { Text("Detection tuning help") },
+        title = { Text("Detection tuning help", modifier = Modifier.headingSemantics()) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
                 Text(
@@ -443,7 +455,8 @@ private fun HelpSection(title: String, description: String) {
             text = title,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.headingSemantics()
         )
         Text(
             text = description,

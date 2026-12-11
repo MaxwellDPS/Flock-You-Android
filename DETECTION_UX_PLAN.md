@@ -1,5 +1,25 @@
 # Detection Info Page UX Improvement Plan
 
+> **Status (UI rework, `docs/ui-rework-plan.md`).** This plan predates the UI rework and its file names are
+> historical. `MainScreen.kt`, `Components.kt`, `DetectionDetailSheet`, `ThreatHeader.kt` and
+> `DetectionActionBar.kt` no longer exist. Where its ideas live now (paths under
+> `app/src/main/java/com/flockyou/ui/`):
+>
+> - **Detections tab** (bottom bar Home / Detections / Nearby / Map): `screens/DetectionsScreen.kt`,
+>   `DetectionsFilterBar.kt`, `DetectionsList.kt`; rows are `components/DetectionRow.kt` /
+>   `SwipeableDetectionRow.kt` (swipe right = reviewed, left = false positive, also as TalkBack actions). A row
+>   opens the detail on the first tap in every mode.
+> - **Full-screen detail** (`Route.DetectionDetail(id)`, also the target of notification deep links):
+>   `screens/DetectionDetailRoute.kt` + `DetectionDetailScreen.kt`, with the header
+>   (`DetectionDetailHeader.kt`, the threat header of 1.2), "Why it was flagged", evidence, analysis, the timeline
+>   (`components/DetectionTimeline.kt`), related detections (`components/RelatedDetections.kt`), "Location, timeline
+>   and raw data" (collapsible, `components/CollapsibleSection.kt`), Technical details in advanced mode, and the
+>   sticky Safe / Threat bar (`DetectionDetailBottomBar.kt`, the action bar of this plan). User notes are kept.
+> - **Sensor screens** (pushed from the Home sensor tiles): one template, `components/sensor/SensorScreen.kt`, for
+>   Cellular, Wi-Fi, Bluetooth LE, Satellite + GNSS, Ultrasonic and RF (with Flipper Zero).
+>
+> The current file map is in `CLAUDE.md` (UI Screens, UI Components).
+
 ## Overview
 Comprehensive UX improvements for the Flock-You detection info page to enhance usability, information hierarchy, and user engagement.
 

@@ -1,5 +1,11 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.headingSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -176,9 +182,13 @@ private fun OemCellularSettingsContent(
                 Text(
                     text = "Restore 2G after",
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.headingSemantics()
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+                FlowRow(
+                    modifier = Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+                ) {
                     LOCKOUT_CHOICES_MINUTES.forEach { minutes ->
                         FilterChip(
                             selected = settings.auto2gLockoutMinutes == minutes,
@@ -194,7 +204,10 @@ private fun OemCellularSettingsContent(
             SettingsDivider()
             ActiveLockoutRow(record = record, onRestoreNow = onRestoreNow)
         }
-        revertMessage?.let { SettingsInlineNote(text = it) }
+        // Polite live region: the result of "Restore now".
+        revertMessage?.let {
+            SettingsInlineNote(text = it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
 
         if (advanced) {
             val fields = remember(settings, lockout, lockoutSupported) {
@@ -227,7 +240,10 @@ private fun ActiveLockoutRow(record: TwoGLockoutRecord, onRestoreNow: () -> Unit
         icon = Icons.Default.Timer,
         trailing = {
             StatusChip(label = "Active", tone = StatusTone.WARNING)
-            TextButton(onClick = onRestoreNow) { Text("Restore now") }
+            TextButton(
+                onClick = onRestoreNow,
+                modifier = Modifier.semantics { contentDescription = "Restore 2G now" }
+            ) { Text("Restore now") }
         }
     )
 }

@@ -1,5 +1,10 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.headingSemantics
+import com.flockyou.ui.components.expandableSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -85,6 +90,9 @@ internal fun DetectionRulesTechnicalTab(
     var heuristicsExpanded by rememberSaveable { mutableStateOf(true) }
     var rawExpanded by rememberSaveable { mutableStateOf(true) }
     var pendingDelete by remember { mutableStateOf<HeuristicRule?>(null) }
+    // Counted once per settings change, not on every recomposition of the list.
+    val customEnabled = remember(settings.customRules) { settings.customRules.count { it.enabled } }
+    val heuristicEnabled = remember(settings.heuristicRules) { settings.heuristicRules.count { it.enabled } }
 
     LazyColumn(
         contentPadding = PaddingValues(FlockTheme.spacing.lg),
@@ -115,11 +123,11 @@ internal fun DetectionRulesTechnicalTab(
                     builtInTypeCounts.forEach { (label, count) -> KeyValueRow(label = label, value = count.toString()) }
                     KeyValueRow(
                         label = "Custom rules",
-                        value = "${settings.customRules.count { it.enabled }} enabled of ${settings.customRules.size}"
+                        value = "$customEnabled enabled of ${settings.customRules.size}"
                     )
                     KeyValueRow(
                         label = "Heuristic rules",
-                        value = "${settings.heuristicRules.count { it.enabled }} enabled of ${settings.heuristicRules.size}"
+                        value = "$heuristicEnabled enabled of ${settings.heuristicRules.size}"
                     )
                     KeyValueRow(
                         label = "Total",
@@ -204,7 +212,10 @@ private fun LazyListScope.collapsibleHeader(
         SectionHeader(
             title = if (count != null) "$title ($count)" else title,
             action = {
-                IconButton(onClick = { onExpandedChange(!expanded) }) {
+                IconButton(
+                    onClick = { onExpandedChange(!expanded) },
+                    modifier = Modifier.expandableSemantics(expanded)
+                ) {
                     Icon(
                         imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                         contentDescription = if (expanded) "Collapse $title" else "Expand $title"
@@ -231,7 +242,12 @@ private fun TechnicalCard(content: @Composable () -> Unit) {
 @Composable
 private fun RavenUuidCard(info: DetectionPatterns.RavenServiceInfo) {
     TechnicalCard {
-        Text(text = info.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text(
+            text = info.name,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.headingSemantics()
+        )
         KeyValueRow(label = "UUID", value = info.uuid.toString())
         KeyValueRow(label = "Description", value = info.description, mono = false)
         KeyValueRow(label = "Data exposed", value = info.dataExposed, mono = false)
@@ -260,7 +276,11 @@ private fun HeuristicRuleCard(rule: HeuristicRule, onDelete: () -> Unit) {
         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(rule.createdAt))
     }
     TechnicalCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // Name and enabled state are one node; the state is in the chip text, not only its tone.
+        Row(
+            modifier = Modifier.semantics(mergeDescendants = true) { heading() },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Icon(
                 imageVector = rule.scannerType.ruleIcon(),
                 contentDescription = rule.scannerType.displayName,
@@ -309,6 +329,7 @@ private fun HeuristicRuleCard(rule: HeuristicRule, onDelete: () -> Unit) {
         KeyValueRow(label = "Created", value = created)
         TextButton(
             onClick = onDelete,
+            modifier = Modifier.semantics { contentDescription = "Delete heuristic rule ${rule.name}" },
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
         ) {
             Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))

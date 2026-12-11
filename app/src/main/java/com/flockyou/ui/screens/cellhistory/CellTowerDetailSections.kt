@@ -40,6 +40,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -116,7 +119,11 @@ internal fun TowerPagingEffect(listState: LazyListState, canLoadMore: Boolean, o
 
 @Composable
 internal fun TowerEphemeralBanner(modifier: Modifier = Modifier) {
-    Surface(shape = FlockTheme.shapes.sm, color = MaterialTheme.colorScheme.surfaceVariant, modifier = modifier) {
+    Surface(
+        shape = FlockTheme.shapes.sm,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = modifier.semantics(mergeDescendants = true) {}
+    ) {
         Row(
             modifier = Modifier.padding(FlockTheme.spacing.md),
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
@@ -232,7 +239,11 @@ internal fun TowerOverviewTab(
         item(key = "overview_summary", contentType = "card") { TowerSummaryCard(tower, advanced) }
         if (OemFeatureFlags.MAP_ENABLED) {
             item(key = "overview_map", contentType = "map") {
-                Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)) {
+                // One node: the map's own description ("Map with N locations ...") followed by the location note.
+                Column(
+                    modifier = Modifier.semantics(mergeDescendants = true) {},
+                    verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
+                ) {
                     ObservationMap(
                         points = sightingPoints,
                         selectedId = selectedSightingId,
@@ -268,7 +279,10 @@ internal fun TowerLocationNote(modifier: Modifier = Modifier) {
  */
 @Composable
 private fun TowerTrustRow(trust: TowerTrust, tower: CellularMonitor.SeenCellTower, advanced: Boolean) {
+    // One node: the trust word (the chip's colour is not the only cue), the summary and the plain explanation.
+    val spoken = remember(trust, tower, advanced) { towerTrustSpoken(trust, tower, advanced) }
     Row(
+        modifier = Modifier.clearAndSetSemantics { contentDescription = spoken },
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -290,6 +304,15 @@ private fun TowerTrustRow(trust: TowerTrust, tower: CellularMonitor.SeenCellTowe
         }
     }
 }
+
+/** "Tower trust: Trusted. Seen 212 times, trusted, first Nov 3, 09:12. Seen often enough to be trusted." Pure. */
+internal fun towerTrustSpoken(trust: TowerTrust, tower: CellularMonitor.SeenCellTower, advanced: Boolean): String =
+    "Tower trust: ${trust.label}. " +
+        trustSummary(trust, tower, advanced).replace("${tower.seenCount}×", seenTimesSpoken(tower.seenCount))
+            .replace(" · ", ", ") +
+        ". ${trust.explanation}"
+
+private fun seenTimesSpoken(count: Int): String = if (count == 1) "once" else "$count times"
 
 private fun trustSummary(trust: TowerTrust, tower: CellularMonitor.SeenCellTower, advanced: Boolean): String {
     val first = formatTime(tower.firstSeen, advanced)
@@ -443,7 +466,11 @@ private fun SightingRow(row: TowerSightingUi, selected: Boolean, onSelect: (Stri
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
                 .clickable(role = Role.Button, onClickLabel = "Show on map") { onSelect(row.id) }
-                .semantics { this.selected = selected }
+                .semantics {
+                    this.selected = selected
+                    // Announced when a tap selects the sighting: the map centres its marker
+                    if (selected) stateDescription = "Selected, shown on map"
+                }
         ) {
             Box(
                 modifier = Modifier

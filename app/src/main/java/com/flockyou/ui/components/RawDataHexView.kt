@@ -14,6 +14,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.data.model.Detection
@@ -103,6 +109,11 @@ fun RawDataHexView(
         }
     }
 
+    val clipboard = LocalClipboardManager.current
+    // TalkBack reads a summary instead of spelling every byte; the full dump stays on screen and selectable,
+    // and the "Copy raw data" action puts the stored value on the clipboard.
+    val spokenSummary = remember(rawData, byteCount) { rawDataContentDescription(rawData, byteCount) }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
@@ -115,11 +126,23 @@ fun RawDataHexView(
                 else -> "$byteCount bytes"
             },
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // Repeated by the dump's spoken summary below
+            modifier = if (lines.isNotEmpty()) Modifier.clearAndSetSemantics { } else Modifier
         )
         if (lines.isNotEmpty()) {
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clearAndSetSemantics {
+                        contentDescription = spokenSummary
+                        customActions = listOf(
+                            CustomAccessibilityAction("Copy raw data") {
+                                clipboard.setText(AnnotatedString(rawData))
+                                true
+                            }
+                        )
+                    },
                 shape = FlockTheme.shapes.xs,
                 color = MaterialTheme.colorScheme.surface
             ) {
@@ -138,6 +161,16 @@ fun RawDataHexView(
             }
         }
     }
+}
+
+/**
+ * Spoken summary of a hex dump: "Raw data, 24 bytes", "Raw data, 1 byte", or for a value that is not hex bytes
+ * "Raw data, not hex bytes, 15 characters". Pure.
+ */
+internal fun rawDataContentDescription(rawData: String, byteCount: Int?): String = when (byteCount) {
+    null -> "Raw data, not hex bytes, ${rawData.length} characters"
+    1 -> "Raw data, 1 byte"
+    else -> "Raw data, $byteCount bytes"
 }
 
 /**
@@ -169,7 +202,8 @@ fun DetectionRawDataHex(
         Text(
             text = "Raw data",
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.headingSemantics()
         )
         RawDataHexView(rawData = rawData)
     }

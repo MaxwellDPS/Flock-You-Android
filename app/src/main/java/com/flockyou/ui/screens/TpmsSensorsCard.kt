@@ -20,6 +20,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.detection.tpms.TpmsOwnership
@@ -30,6 +33,7 @@ import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.SectionHeader
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.ThreatBadge
+import com.flockyou.ui.components.expandableSemantics
 import com.flockyou.ui.components.sensor.diagnosticsTime
 import com.flockyou.ui.components.toTextColor
 import com.flockyou.ui.theme.FlockTheme
@@ -69,7 +73,7 @@ internal fun LazyListScope.tpmsSensorItems(
         item(key = "flipper-tpms-footer", contentType = "flipper-tpms-footer") {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (!advanced && tpms.sensors.size > collapsedRows) {
-                    TextButton(onClick = onToggleShowAll) {
+                    TextButton(onClick = onToggleShowAll, modifier = Modifier.expandableSemantics(showAll)) {
                         Text(if (showAll) "Show fewer" else "Show all ${tpms.sensors.size}")
                     }
                 }
@@ -187,8 +191,11 @@ private fun TpmsSensorRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
+            // One node per sensor: id, level, status and sightings; the Mine / Not mine button stays its own node.
             Column(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics(mergeDescendants = true) {},
                 verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
             ) {
                 Text(
@@ -216,9 +223,23 @@ private fun TpmsSensorRow(
                 )
             }
             if (isOwn) {
-                TextButton(onClick = { onMarkNotMine(record.sensorId) }) { Text("Not mine") }
+                TextButton(onClick = { onMarkNotMine(record.sensorId) }) {
+                    Text(
+                        "Not mine",
+                        modifier = Modifier.clearAndSetSemantics {
+                            contentDescription = "Mark sensor ${record.sensorId} as not mine"
+                        }
+                    )
+                }
             } else {
-                OutlinedButton(onClick = { onMarkMine(record.sensorId) }) { Text("Mine") }
+                OutlinedButton(onClick = { onMarkMine(record.sensorId) }) {
+                    Text(
+                        "Mine",
+                        modifier = Modifier.clearAndSetSemantics {
+                            contentDescription = "Mark sensor ${record.sensorId} as mine"
+                        }
+                    )
+                }
             }
         }
 

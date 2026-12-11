@@ -11,9 +11,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flockyou.ui.components.MarkdownLiteText
+import com.flockyou.ui.components.headingSemantics
 
 @Composable
 fun AiAnalysisResultDialog(
@@ -33,7 +37,7 @@ fun AiAnalysisResultDialog(
         },
         title = {
             Column {
-                Text("AI Analysis")
+                Text("AI Analysis", modifier = Modifier.headingSemantics())
                 Text(
                     text = "Model: ${result.modelUsed} | ${result.processingTimeMs}ms",
                     style = MaterialTheme.typography.labelSmall,
@@ -64,7 +68,8 @@ fun AiAnalysisResultDialog(
                                     text = "Threat Assessment",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.error
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.headingSemantics()
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
@@ -81,12 +86,15 @@ fun AiAnalysisResultDialog(
                         Text(
                             text = "Recommendations",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.headingSemantics()
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         result.recommendations.forEach { rec ->
                             Row(
-                                modifier = Modifier.padding(vertical = 2.dp)
+                                modifier = Modifier
+                                    .padding(vertical = 2.dp)
+                                    .semantics(mergeDescendants = true) {}
                             ) {
                                 Text("• ", style = MaterialTheme.typography.bodySmall)
                                 Text(
@@ -100,7 +108,12 @@ fun AiAnalysisResultDialog(
                     // Confidence indicator
                     if (result.confidence > 0f) {
                         Spacer(modifier = Modifier.height(12.dp))
+                        val confidencePercent = (result.confidence * 100).toInt()
                         Row(
+                            // One node: "Confidence 85 percent"; the bar colour is not the only cue.
+                            modifier = Modifier.clearAndSetSemantics {
+                                contentDescription = "Confidence $confidencePercent percent"
+                            },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(

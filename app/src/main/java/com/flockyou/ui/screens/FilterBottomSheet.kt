@@ -13,6 +13,11 @@ import androidx.compose.material3.Divider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flockyou.data.model.*
@@ -67,9 +72,13 @@ fun FilterBottomSheet(
                 Text(
                     text = "Filters",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.headingSemantics()
                 )
-                TextButton(onClick = onClearFilters) {
+                TextButton(
+                    onClick = onClearFilters,
+                    modifier = Modifier.semantics { contentDescription = "Clear all filters" }
+                ) {
                     Text("Clear")
                 }
             }
@@ -80,7 +89,8 @@ fun FilterBottomSheet(
             Text(
                 text = "Quick Filters",
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.headingSemantics()
             )
             Spacer(modifier = Modifier.height(8.dp))
             QuickFiltersRow(
@@ -139,12 +149,15 @@ fun FilterBottomSheet(
                 onExpandedChange = { threatExpanded = it }
             ) {
                 FlowRow(
+                    modifier = Modifier.selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ThreatLevel.entries.forEach { level ->
                         FilterChip(
                             selected = currentThreatFilter == level,
+                            // One level at most: spoken as an option of a group.
+                            modifier = Modifier.semantics { role = Role.RadioButton },
                             onClick = {
                                 onThreatFilterChange(if (currentThreatFilter == level) null else level)
                             },
@@ -221,7 +234,8 @@ fun FilterBottomSheet(
                     Text(
                         text = "Filter Logic",
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.headingSemantics()
                     )
                     Text(
                         text = if (filterMatchAll) "Match ALL selected filters"
@@ -231,18 +245,27 @@ fun FilterBottomSheet(
                     )
                 }
                 Row(
+                    modifier = Modifier.selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilterChip(
                         selected = filterMatchAll,
                         onClick = { onMatchAllChange(true) },
-                        label = { Text("AND") }
+                        label = { Text("AND") },
+                        modifier = Modifier.semantics {
+                            role = Role.RadioButton
+                            contentDescription = "Match all filters"
+                        }
                     )
                     FilterChip(
                         selected = !filterMatchAll,
                         onClick = { onMatchAllChange(false) },
-                        label = { Text("OR") }
+                        label = { Text("OR") },
+                        modifier = Modifier.semantics {
+                            role = Role.RadioButton
+                            contentDescription = "Match any filter"
+                        }
                     )
                 }
             }

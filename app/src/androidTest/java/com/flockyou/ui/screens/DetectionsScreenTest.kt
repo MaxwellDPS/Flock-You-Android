@@ -128,7 +128,7 @@ class DetectionsScreenTest {
         return calls
     }
 
-    /** The clickable row node; its single contentDescription carries the title (see detectionRowDescription). */
+    /** The clickable row node; its single contentDescription carries the title (see detectionRowSpokenSummary). */
     private fun row(title: String): SemanticsMatcher =
         hasContentDescription(title, substring = true) and hasClickAction()
 

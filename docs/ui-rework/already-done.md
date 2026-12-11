@@ -490,6 +490,138 @@ mode and ending in `RawFieldsSection`):
 | Alert | 14 | Copyable rows; detection id, raw device type, protocol, detection method, threat level, score, RSSI, signal, headline, device type, every field, title and message extras, timestamp ISO and epoch ms, play sound, vibrate, silenced; "All intent extras" (every extra of the intent, unfiltered) |
 | Lock | - | None by design: the screen is pre-authentication. Lock state, attempts, lockout and key storage are in Settings > App lock Technical details (Phase 4) |
 
+## Phase 6 (ui-rework branch)
+
+Polish and verification: performance infrastructure, Compose stability, a TalkBack pass, the colour-literal guard,
+the stale instrumented tests and the docs. Phase 6 changes how things are built, spoken and tested; it adds no
+screen and moves no data.
+
+- Performance infrastructure:
+  - New test module `:baselineprofile` (`settings.gradle.kts`; plugins `com.android.test` 8.7.3 and
+    `androidx.baselineprofile` 1.3.3 in the root `build.gradle.kts`): `BaselineProfileGenerator` (cold start, Detections
+    fling and detail, Nearby, Map pan), `StartupBenchmark` (cold start, 10 iterations), `DetectionsScrollBenchmark` and
+    `MapPanBenchmark` (`FrameTimingMetric`, 5 iterations), each with `CompilationMode.None()` and
+    `Partial(BaselineProfileMode.Require)`; shared `BenchmarkTargets` (target id from the `targetAppId` argument,
+    permissions granted with `pm grant`, `cmd deviceidle whitelist`, the seed activity). Target: under 5% janky frames
+    for the scroll and the pan on a physical device. Sideload flavor only; device needed. `baselineprofile/README.md`.
+  - `:app` is the profile consumer: `mergeIntoMain` (one profile in `app/src/main/generated/baselineProfiles` for all
+    three flavors), `saveInProjectDir`, `automaticGenerationDuringBuild = false` (assemble and CI need no device);
+    `androidx.profileinstaller` 1.4.1.
+  - Benchmark-only seed data: `app/src/benchmark/` (`BenchmarkSeedActivity`, `BenchmarkSeedData`: 300 synthetic
+    `[TEST_MODE]` detections around a fixed point, first-run prompts marked seen), wired only into the
+    `nonMinifiedRelease` / `benchmarkRelease` build types (`androidComponents.finalizeDsl`), `Theme.NoDisplay`, no
+    intent filters, guarded by `android.permission.DUMP`; those two build types fall back to the debug key when the
+    release signing variables are unset.
+  - Stable test tags: `ui/components/UiTestTags.kt` (bottom bar, tabs, Home list, Detections list, detection rows,
+    map view), applied in `FlockBottomBar.kt`, `HomeScreen.kt`, `DetectionsList.kt`, `MapScreen.kt`; `MainActivity`
+    sets `testTagsAsResourceId = true` on the root so UiAutomator sees them. The benchmark module copies the strings.
+  - Compose compiler: `app/compose_stability.conf` (`kotlin.collections.*`, `java.time.*`; `StateFlow` deliberately not
+    listed) and opt-in reports (`-PcomposeCompilerReports=true` -> `app/build/compose_compiler/`).
+  - Makefile: `make baseline-profile`, `make benchmark` (device), `make compose-reports` (no device).
+- Stability fixes per area (models made `@Immutable`, lists keyed, flows collected where shown):
+  - Shared components: `@Immutable` on `TimelineEvent` (`DetectionTimeline.kt`), `MatchedPatternItem` /
+    `MatchedPatternsDisplay` (`MatchedPatterns.kt`), `SignalReading`, `SubsystemStatusPresentation`; `DetectionRow`
+    spoken summary built in `remember(model, identity, advanced, safe)`; the swipe actions list remembered by the caller.
+  - Map: `MapUiState`, `MapLocationSummary`, `MapQuietState` (`MapViewModel.kt`) and `MapFilterActions` (`MapSheets.kt`)
+    `@Immutable`; the map's spoken summary built in the ViewModel (`mapContentDescription`).
+  - Detection rules and sensor pages: `AllPatternsTabPattern`, `PatternsTabContent` (`AllDetectionsPatternsTab.kt`),
+    `PatternGroup`, `PatternText` (`DetectionSettingsComponents.kt`) `@Immutable`.
+  - Flipper, service health, ultrasonic: `FlipperScanLoop` (`MainScreenFlipperScanControls.kt`),
+    `HardwareHealthFeatures` (`ServiceHealthHardware.kt`), `UltrasonicRawCounts` (`UltrasonicSensorTechnical.kt`)
+    `@Immutable`.
+  - Lazy lists given stable keys and a `contentType` on every item: `FlipperSettingsScreen.kt`, `ActiveProbesScreen.kt`,
+    `DeviceIntegrityScreen.kt`, `KnownCamerasSettingsScreen.kt`, `SignaturePacksScreen.kt`, `RouteSweepScreen.kt`,
+    `PlacesScreen.kt`, `EvidenceBundleScreen.kt`, `NearbyDevicesCellularTab.kt`, `FilterComponents.kt`,
+    `UltrasonicDetectionScreen.kt`.
+  - High-rate screens: `TrackerLocateScreen.kt` reads the live reading through `derivedStateOf` and lambdas so only the
+    gauge recomposes; `BugSweepIrTab.kt` / `BugSweepMagnetTab.kt` the same for sensor values.
+  - Flows collected only where shown: advanced-only flows in `AiSettingsScreen.kt`, `DeveloperSettingsScreen.kt` (scan
+    settings, statistics and detection breakdown only while the Technical details section is expanded),
+    `UltrasonicSensorTechnical.kt`, `SettingsHubScreen.kt`, `AllDetectionsScreen.kt`.
+  - Animations: `StatusComponents.kt` (`ScanningRadar`), `CollapsibleSection.kt` and `DetectionsList.kt` read animated
+    values only in `graphicsLayer` / `drawBehind`.
+- TalkBack pass per area (helpers in the new `ui/components/Accessibility.kt`: `headingSemantics`,
+  `accessibleClickable`, `accessibleToggleable`, `stateDescriptionSemantics`, `expandableSemantics`, `minTouchTarget`,
+  `swipeActionsSemantics`, `signalContentDescription`, `threatLevelContentDescription`, `countContentDescription`):
+  - Shared components: `DetectionRow` is one node with the full spoken summary (title, "Threat level: ...", subtitle,
+    last seen, signal, marks; identifiers in advanced mode) and the swipe marks as custom actions on that node;
+    `ExpandableSection` / `CollapsibleSection` speak Expanded / Collapsed; `KeyValueRow` "label: value";
+    `CountSegmentedRow` a selectable group; `FilterChipMenu`, `FilterComponents`, `FlockTopBar`, `ConfirmDialog`,
+    `FeedbackStates`, `SeverityComponents`, `ThreatBadge`, `StatusComponents` (Paused spoken), `PatternAlertBanner`,
+    `IncidentCard`, `RelatedDetections`, `DetectionTimeline`, `EnrichedDataWidgets`, `RawDataHexView`,
+    `ThreatScoreBreakdown`, `QuietTrackersComponents`, `RemoteId*`, `ActiveConfirm`.
+  - Navigation and Home: `FlockBottomBar` items selectable with the badge in the description; `HomeStatusHero` scan
+    control spoken as a switch with its state, status lines as polite live regions; sensor tiles.
+  - Detections, detail and filter sheet: `DetectionsScreen.kt`, `DetectionsFilterBar.kt`, `MainScreenHistoryList.kt`
+    (group headers as headings), `FilterBottomSheet.kt`, every `Detection*Section.kt`, `DetectionDetailHeader.kt`,
+    `DetectionDetailBottomBar.kt`.
+  - Nearby and Map: `NearbyDevicesScreen.kt`, `NearbyDeviceRow.kt`, `NearbyDevicesCellularTab.kt`,
+    `NearbyZigbeeSection.kt`; `MapChrome.kt` (title menu state, legend), `MapMarkerLayer.kt` / `MapScreen.kt` (the map
+    view's spoken summary of markers), `MapLiveDroneLayer.kt`.
+  - Sensor screens: the `ui/components/sensor/` template (tabs, header switch, hero, history strip summary, anomaly
+    cards, explainer, hardware card, diagnostics, observation map) and every sensor's sections and Technical details.
+  - Settings: hub, search results, Protection and the sensor pages (`SensorSettingsRows`, `DetectionCategoryCard`),
+    Detection rules, notifications, app lock, emergency wipe and danger zones, data and retention, AI, Flipper settings
+    and setup wizard, Developer, service health, test mode and scan capture, OUI and privileged cellular sections.
+  - Tools: tracker locate, bug sweep, route sweep, evidence bundle, places, known cameras, signature packs, device
+    integrity, active probes, TPMS.
+  - Onboarding, alert and lock: `OnboardingScreen.kt`, `OnboardingStepContent.kt`, `OnboardingGateScreens.kt`;
+    `EmergencyAlertScreen.kt` (Silence spoken with its state, polite live region); `LockScreen.kt`.
+  - Unit tests of the spoken text (JVM, no device): `AccessibilityTextTest` (12), `CoreComponentSemanticsTest` (20),
+    `SensorSemanticsTest` (14), `MainTabsSemanticsTest` (11), `MapSemanticsTest` (14).
+- Colour literals removed and guarded: the last literals under `ui/` replaced with tokens in `ThreatScoreBreakdown.kt`
+  (three private `Color(0xFF...)` values), `StatusComponents.kt` (`Color.Gray`), `DetectionTimeline.kt` and
+  `NearbyDevicesCellularTab.kt` (`Color.White`). New guard `NoColorLiteralsInUiTest` (`app/src/test/.../ui/theme/`)
+  fails on `Color(0x`, `parseColor`, `Color.rgb` / `argb` and the named `Color.*` constants anywhere under `ui/`, except
+  the generated `ui/theme/DesignTokens.kt`; `Color.Transparent` / `Unspecified` are allowed.
+- androidTest fixes (findings 16, 17, 19):
+  - 16, confirmed: `AllDetectionsScreenTest` still had `heuristicRulesTab_*` (3 tests) for a tab that no longer exists.
+    Replaced by `technicalDetails_listsStoredHeuristicRules`, `technicalDetails_deletesHeuristicRuleAfterConfirmation`,
+    `technicalDetails_showsPatternCounts`, `technicalDetails_notReachableInSimpleMode` (stored heuristic rules are listed
+    in the advanced Technical details tab); the class went from 44 to 47 tests. Already gone before Phase 6:
+    `mainScreen_serviceHealthButtonVisibleOnHomeTab`, `mainScreen_filterButtonVisibleOnHistoryTab`,
+    `mainScreen_canOpenFilterSheet` (removed in Phase 2 with the pager); their behaviour now has
+    `MainScreenTest.detections_canOpenFilterSheet` and `settings_serviceHealthIsUnderSystem`, plus
+    `detections_listUsesStableRowTag`, `canNavigateToHome_showsHomeList` and `MainScreenE2ETest.bottomBar_exposesStableTestTags`
+    for the test tags.
+  - 17, confirmed and fixed: `AllDetectionsScreenTest`, `FlipperSettingsScreenTest` and `RfDetectionScreenTest` hosted
+    `hiltViewModel()` screens in `createComposeRule()`. They now use `HiltAndroidRule` (order 0) and
+    `createAndroidComposeRule<HiltTestActivity>()` (order 1); `DetectionSettingsScreenTest` moved from `MainActivity` to
+    the same host and was rewritten for Protection and the sensor pages (30 -> 22 tests). New debug-only
+    `app/src/debug/java/com/flockyou/debug/HiltTestActivity.kt` (`@AndroidEntryPoint`, registered with
+    `exported="false"`, no intent filters). `RfDetectionScreenTest` was rewritten for the reworked RF screen: 11 Hilt
+    tests plus 16 stateless `RfFlaggedSignalsTest` (was 39 for the old tabs).
+  - Also updated for the reworked navigation: `NavigationE2ETest` (14), `SettingsScreenE2ETest` (15, hub > Privacy and
+    security), `MainScreenTest` (22), `MapScreenTest` (15 + 10 `MapSheetTest`), `AiSettingsScreenTest`,
+    `NotificationSettingsScreenTest`, `LockScreenE2ETest`; shared Compose helpers (`waitForNode`, `waitForTag`,
+    `assumeMainShell`, `openMainTab`, `openSettingsHub`, `openSettingsRow`, `openSettingsScreen`) in
+    `utils/TestHelpers.kt`.
+  - 19, already gone: `HeuristicRulesTab` was not in the tree at the start of Phase 6; nothing to delete.
+- Docs: `CLAUDE.md` (Build Commands performance targets; UI rows of the split table and the line-count sentence; the
+  Navigation route list with every `legacyName` and the full `Route.isEnabled()` gating; the File Map UI tables
+  rebuilt with `wc -l` counts for every file under `ui/` plus the Phase 6 paths outside `app/src/main`; Key
+  Dependencies baseline profile line; Key Constraints: no colour literals, accessibility baseline, test tags, stability
+  config; Testing: `HiltTestActivity` rule and the benchmark module; decision tree accessibility line),
+  `baselineprofile/README.md` (new), `design-system/README.md` (Accessibility baseline expanded, new Performance
+  section), `design-system/ADOPTION.md` (accessibility checklist lines, new "5b. Performance", the guard test),
+  `app/src/androidTest/README.md` (structure with test counts, "UI and screen tests": hosts, classes, commands),
+  `ui/STATE_UPDATE_TESTS_README.md`, `oem/README.md`, `ui/screens/AllDetectionsScreenTest_README.md` (rewritten),
+  `MAINSCREEN_TEST_COVERAGE.md`, `RUN_MAINSCREEN_TESTS.md`, `README_MAINSCREEN_TESTS.md` (now an index pointing at the
+  other two); UI paths in `CONTRIBUTING.md` (project tree), `DETECTION_UX_PLAN.md` (status note),
+  `docs/SCAN_CAPTURE_FORMAT.md` (Settings > System > Developer > Test mode > Scan capture & replay) and
+  `docs/SIGNATURE_PACKS.md` (Settings > Protection > Detection rules > Packs > Import pack). `README.md` has no "More
+  Tools" section and no old navigation wording in this tree, so it was left unchanged. Test counts in the androidTest
+  docs are `@Test` methods counted in the source; commands use
+  `-Pandroid.testInstrumentationRunnerArguments.class=...` and the debug package `com.flockyou.debug`.
+- Kept visible (v0.0.7): `SubsystemStatus.Paused` (`WifiThrottleStatusSection.kt`, `ServiceHealthDashboard.kt`,
+  `StatusComponents.kt`, now also spoken) and the Shannon status detail `ScanningServiceState.shannonDiagStatus`
+  (Home, Service health, Cellular and Satellite Technical details) are unchanged.
+
+Advanced-mode coverage: Phase 6 added no data and removed none. Every Technical details section, `RawFieldsSection` and
+advanced row from Phases 1-5 is still rendered in advanced mode, and is reachable by TalkBack: Technical details headers
+are headings with an Expanded / Collapsed state, merged rows speak every value they draw (identifiers included in
+advanced mode), and swipe-only actions are custom actions.
+
 ## Integration notes for later phases (added by the coordinating session)
 - DONE (Phase 5: licence line was already in About, NOTICE in the in-app notices). LICENSE: since main 5778f02 (PR #53) the repo is GNU GPL version 3 or later, with LICENSE and NOTICE.md. Any About / Settings licence line must say "GNU GPL version 3 or later" and link to the open-source notices (NOTICE.md content: upstream MIT notice + library licences). Replace any remaining "MIT" wording in UI strings or docs/ after merging main.
 - DONE (Phase 5: IBM Plex entry in NOTICE.md and the in-app copy, OFL text in assets/licenses). Fonts: IBM Plex Sans / Plex Mono are under the SIL Open Font License 1.1. Ship the OFL text with them and add an entry for IBM Plex (copyright IBM Corp., OFL-1.1, files in app/src/main/res/font) to NOTICE.md and to any in-app open-source notices screen. Any other asset added must be GPL-3.0-compatible and listed in NOTICE.md.
@@ -501,3 +633,31 @@ mode and ending in `RawFieldsSection`):
   - Licence line "GNU GPL version 3 or later" in About, plus an IBM Plex entry in NOTICE.md.
   - ESP32 board status in Service health, unless Phase 4 already added it.
 - OPEN when this section was written (not part of the Phase 5 docs unit; check the code): `ui/screens/MapViewModel.kt` still estimated `accuracyMeters` from signal strength and `MapScreen.kt` / `MapMarkerLayer.kt` still drew the accuracy circle. MAP ACCURACY FIX (Phase 5 must do; on main as "// map-accuracy fix" from flock-you-android-99): the map's "GPS accuracy" metres and its circle are made up. MapViewModel derives them from the detected device's signal strength (the EXCELLENT->10f ... ->150f mapping in the location summary), not from the phone's GPS fix. Remove that mapping, MapLocationSummary.accuracyMeters as derived there, MapMarkerLayer.setAccuracyCircle and its overlay, and the advanced-mode accuracy row in the map status. Show an accuracy only if the Detection row stores a real fix accuracy (check what main does after its fix and match it); otherwise show nothing. Never estimate it from RSSI. Clustering is already grid-based O(n) (MapMarkerClustering.clusterMarkers); keep it.
+- UI PARTS DONE in Phase 6, non-UI parts LEFT to other sessions (see SCOPE OVERRIDE). DOC CORRECTIONS (from flock-you-android-94's accuracy pass against main 0ac67c7). The files are in docs/ui-rework/doc-corrections/: CLAUDE-full.patch, CLAUDE.audited.md and excluded-files.patch. Apply what still holds in the final docs step, before the PR; do not apply the patches blindly, because the rework has since moved screens and routes. Key facts:
+  - LEFT to other sessions (non-UI). Impact factors live in detection/ImpactFactors.kt. Fix "Adding a New Detection" step 2 and the decision tree, which still point at ThreatScoring.kt and getImpactFactorForDeviceType.
+  - LEFT to other sessions (non-UI). MediaPipe tasks-genai is 0.10.24.
+  - LEFT to other sessions (non-UI). OEM flags include SHANNON_DIAG and DIRECT_BOOT_SCAN (default false), so "all default to true" is wrong.
+  - LEFT to other sessions (non-UI). The persistent process is opt-in.
+  - LEFT to other sessions (non-UI). proguard uses -keepclassmembers fields, not keepnames.
+  - LEFT to other sessions (non-UI). "75+ signatures" means 75 device types, 67 SSID and 66 BLE name patterns.
+  - DONE for the UI tables (Phase 6: UI Navigation and App Shell, UI Screens, UI ViewModels, UI Components); LEFT to other sessions for the non-UI tables. Refresh the file-map line counts.
+  - DONE (Phase 6). MainScreen test READMEs: count the real number of tests. Use -Pandroid.testInstrumentationRunnerArguments.class=... (not --tests). The package is com.flockyou.debug. No absolute /Users/... paths.
+  - DONE (Phase 6, see findings 16, 17, 19 under Phase 6). Stale tests on main: heuristicRulesTab_* in AllDetectionsScreenTest; mainScreen_serviceHealthButtonVisibleOnHomeTab, mainScreen_filterButtonVisibleOnHistoryTab and mainScreen_canOpenFilterSheet (the description is "Filters"). AllDetectionsScreenTest uses createComposeRule() with a hiltViewModel() screen. HeuristicRulesTab looks dead. Fix or delete these if the rework hasn't already.
+  - DONE (Phase 6; this tree's README has no "More Tools" section, so README is unchanged). Docs that PR #59 updated with paths that v0.1.0 moves: README "More Tools" (Quiet trackers, map layers, Tracker Locate), the CONTRIBUTING project tree, the DETECTION_UX_PLAN status note, and the settings paths in docs/SCAN_CAPTURE_FORMAT.md and docs/SIGNATURE_PACKS.md. Update them to the new navigation.
+  - LEFT to other sessions (item 38). scripts/design_tokens.py --help regenerates files instead of printing help. Fix it if trivial.
+- CODE FINDINGS (Max: "confirm and fix"). Confirm each against the reworked tree, then fix:
+  - DONE (Phase 6). 16: stale instrumented tests (heuristicRulesTab_*, mainScreen_serviceHealthButtonVisibleOnHomeTab, mainScreen_filterButtonVisibleOnHistoryTab, mainScreen_canOpenFilterSheet). Rewrite them for the new screens, or delete them if the screen is gone.
+  - DONE (Phase 6). 17: AllDetectionsScreenTest uses createComposeRule() with a hiltViewModel() screen. Use the Hilt test rule with HiltTestRunner, or test the stateless content composable.
+  - LEFT to other sessions (UI-only scope). 18: no connected* task runs in CI. Document this in CLAUDE.md Testing and in the androidTest README, and list every screen test and E2E class. Do not add an emulator job to CI in this PR.
+  - DONE (Phase 6: already gone, nothing to delete). 19: HeuristicRulesTab is dead code. Delete it if nothing references it.
+  - LEFT to other sessions (UI-only scope). 38: scripts/design_tokens.py --help regenerates files instead of printing help. Make it print help and exit.
+- SCOPE OVERRIDE (Max: "focus on UI only"). This replaces the DOC CORRECTIONS and CODE FINDINGS items above. Do ONLY the UI parts:
+  - UI code findings 16, 17 and 19: stale UI tests, the AllDetectionsScreenTest Hilt setup, and dead HeuristicRulesTab.
+  - Doc corrections about UI only: the File Map UI sections and the split table rows for UI files, the navigation routes, the androidTest/MainScreen READMEs, and docs that quote UI paths (README More Tools, CONTRIBUTING tree, DETECTION_UX_PLAN, the settings paths in SCAN_CAPTURE_FORMAT and SIGNATURE_PACKS).
+  - Skip everything else, which other sessions own: ImpactFactors / "Adding a New Detection", OEM flag defaults, persistent process, proguard, MediaPipe version, signature counts, non-UI file-map rows, the CI connected-test item (18), and design_tokens.py --help (38).
+- MERGE NOTE for CLAUDE.md conflicts with main (PR #59, docs accuracy pass): take main's text for non-UI content. That covers the MediaPipe line and the added library line in Key Dependencies, Adding a New Detection, the Decision Tree's non-UI entries, OEM flags, the persistent process, and the ProGuard sentence (keep -keepnames AND add -keepclassmembers <fields>). Keep ui-rework's text for the Kotlin/Compose dependency line, Navigation, UI Screens/ViewModels/Components, Detection Display & Settings UI, and the UI entries of the Decision Tree.
+- LATE INTEGRATION (for the late-integration step after Phase 6):
+  - PR #66, Shannon status: main adds MainViewModel.shannonStatus, which is collected from ScanningServiceConnection.shannonStatus (shannon/ShannonStatusReport, KEY_SHANNON_STATUS), plus ui/screens/ShannonStatusRow.kt and a call in the old ServiceHealthDashboard.kt, both marked "// audit fix". Show the Shannon row in the rework's Service health screen alongside the other subsystem rows, using design-system components. Keep the labels: Active / Starting / No data from modem / Access denied / Reconnecting / Modem diagnostic node missing / No Shannon modem / Off (cellular monitoring disabled) / Not available on this build, the last in a neutral colour. Keep the debug-export line "Shannon: ...". Remove leftovers of the old dashboard file if it no longer exists in the rework.
+  - PR #65, audit findings: it removes CellularPattern.ROAMING_ANOMALY, GnssPattern.CONSTELLATION_CROSSCHECK, GnssPattern.POSITION_JUMP, UltrasonicPattern.TV_ATTRIBUTION and UltrasonicPattern.LOCATION_VERIFICATION. Remove them from DetectionSettingsCellularSatellite.kt and DetectionSettingsGnssRfUltrasonic.kt, and from every other ui/ list or when. It also deletes the scoring helpers calculateProperThreatScore, calculateAggregateThreatScore and DetectionRegistry.calculateAggregateThreat; remove any UI use. CellTrust's note text changed, so don't hard-code the old text.
+  - SCORE BREAKDOWN (do this regardless of PR status): stored threat scores are not computed as likelihood × impact × confidence. They are per-protocol constants or anomaly scores clamped into their level's band. ThreatScoreBreakdown and any detail or advanced section that shows a likelihood / impact / confidence breakdown must not present it as the derivation. Show the stored score and level as the facts. Show the impact factor for the device type (ImpactFactors) as context. Drop the reverse-estimated likelihood and confidence numbers, or label them clearly as "explanation, not how this score was computed". Update the design's "Score breakdown" row accordingly.
+  - TOR EXIT COUNTRY (branch feat/local-ip-country, PR from flock-you-android-94; do this only if it's on main): main adds a private composable TorExitCountryDatabase(database) to ui/screens/SettingsScreenSections.kt, right after the Tor "Test Connection" button. It has a title "Exit country", one explanatory text, an "Import database file" / "Replace file" button (OpenDocument picker) and "Remove", and it reads viewModel.torAwareHttpClient.ipCountryDatabase. Move it into the rework's Tor settings, after Test Connection, using design-system components and adding no view-model state. It is a local file import only; no network.

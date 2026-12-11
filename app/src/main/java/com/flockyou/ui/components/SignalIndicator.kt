@@ -57,8 +57,9 @@ fun SignalIndicator(
         SignalStrength.UNKNOWN -> Icons.Default.SignalCellularOff
     }
 
-    val spoken = if (signal.isUnknown) "Signal strength unknown"
-    else listOfNotNull(signalLabel, signal.valueText).distinct().joinToString(", ", prefix = "Signal strength: ")
+    // One description for icon + word: "Signal -44 dBm, Excellent", "Signal 38 dB-Hz", "Signal unknown".
+    // The bar icon and its colour are decorative.
+    val spoken = signalContentDescription(signal)
 
     Row(
         modifier = modifier.clearAndSetSemantics {

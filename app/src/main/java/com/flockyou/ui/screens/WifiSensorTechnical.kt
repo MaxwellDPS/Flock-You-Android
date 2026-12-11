@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.monitoring.ScannerThreadingMonitor
@@ -96,6 +97,9 @@ internal fun WifiTechnicalDetailsSection(
     val deauthThreats = remember(model.anomalies) {
         model.anomalies.count { it.type == RogueWifiMonitor.WifiAnomalyType.DEAUTH_ATTACK }
     }
+    val channelList = remember(model.channelsByCount) {
+        model.channelsByCount.map { it.first }.sorted().joinToString(" ").ifEmpty { null }
+    }
     TechnicalDetailsSection(
         title = "Technical details",
         subtitle = if (advanced) null else "Advanced mode shows all",
@@ -127,7 +131,7 @@ internal fun WifiTechnicalDetailsSection(
         KeyValueRow(label = "Strongest signal", value = env?.strongestSignal?.let { "$it dBm" })
         KeyValueRow(
             label = "Channels",
-            value = model.channelsByCount.map { it.first }.sorted().joinToString(" ").ifEmpty { null }
+            value = channelList
         )
         KeyValueRow(label = "Wi-Fi detections (24 h)", value = wifiDetectionsTotal.toString())
 
@@ -163,7 +167,9 @@ private fun WifiNetworkDetailRows(
         text = "Network analysis",
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = FlockTheme.spacing.sm)
+        modifier = Modifier
+            .padding(top = FlockTheme.spacing.sm)
+            .semantics { heading() }
     )
     KeyValueRow(label = "Total networks", value = env.totalNetworks.toString())
     KeyValueRow(label = "Open networks", value = env.openNetworks.toString())
@@ -177,7 +183,9 @@ private fun WifiNetworkDetailRows(
         text = "Channel congestion",
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = FlockTheme.spacing.sm)
+        modifier = Modifier
+            .padding(top = FlockTheme.spacing.sm)
+            .semantics { heading() }
     )
     val most = channelsByCount.firstOrNull()
     Text(
@@ -202,11 +210,17 @@ private fun WifiChannelBar(channel: Int, count: Int, maxCount: Int) {
         count > CHANNEL_MODERATE -> StatusTone.WARNING
         else -> StatusTone.ACTIVE
     }
+    // The bar colour is not the only cue: the congestion word is spoken with the count.
+    val congestion = when {
+        count > CHANNEL_BUSY -> "busy"
+        count > CHANNEL_MODERATE -> "moderate"
+        else -> "light"
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = FlockTheme.spacing.xxs)
-            .semantics(mergeDescendants = true) { contentDescription = "Channel $channel: $count networks" },
+            .semantics(mergeDescendants = true) { contentDescription = "Channel $channel: $count networks, $congestion" },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
     ) {

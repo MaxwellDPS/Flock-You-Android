@@ -1,6 +1,7 @@
 package com.flockyou.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -174,13 +175,18 @@ internal fun RfHeroCard(rfStatus: RfSignalAnalyzer.RfEnvironmentStatus?, isScann
 
 @Composable
 internal fun RfJammerBanner() {
-    SensorAlertBanner(
-        level = ThreatLevel.HIGH,
-        title = "Possible jammer detected",
-        body = "RF signal disruption detected in your area.",
-        actionLabel = null,
-        onAction = null
-    )
+    // One node, announced assertively once when the banner appears (its text never changes per tick).
+    Box(
+        modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Assertive }
+    ) {
+        SensorAlertBanner(
+            level = ThreatLevel.HIGH,
+            title = "Possible jammer detected",
+            body = "RF signal disruption detected in your area.",
+            actionLabel = null,
+            onAction = null
+        )
+    }
 }
 
 /** App state, not a finding: drawn as a neutral status banner (no threat colours or severity glyph). */
@@ -254,39 +260,45 @@ internal fun RfEventRow(event: RfSignalAnalyzer.RfEvent) {
             modifier = Modifier.padding(FlockTheme.spacing.md),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+            // Title, level, time and description read as one node; Technical details stays its own expander.
+            Column(
+                modifier = Modifier.semantics(mergeDescendants = true) {},
+                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
             ) {
-                Icon(
-                    imageVector = event.type.icon(),
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(FlockTheme.sizes.iconSm)
-                )
-                Text(
-                    text = event.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (event.isAnomaly) {
-                    ThreatBadge(threatLevel = event.threatLevel, compact = true)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+                ) {
+                    Icon(
+                        imageVector = event.type.icon(),
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                    )
+                    Text(
+                        text = event.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (event.isAnomaly) {
+                        ThreatBadge(threatLevel = event.threatLevel, compact = true)
+                    }
+                    Text(
+                        text = timeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Text(
-                    text = timeText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (event.description.isNotBlank()) {
-                Text(
-                    text = event.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (event.description.isNotBlank()) {
+                    Text(
+                        text = event.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             TechnicalDetailsSection { advanced ->
                 KeyValueRow(label = "Type", value = event.type.displayName)

@@ -2,9 +2,19 @@
 
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.minTouchTarget
+import com.flockyou.ui.components.headingSemantics
+import com.flockyou.ui.components.expandedStateDescription
+import com.flockyou.ui.components.accessibleClickable
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.runtime.Immutable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,7 +56,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.CustomRule
 import com.flockyou.data.ScannerType
 import com.flockyou.data.model.DetectionPatterns
@@ -54,7 +63,6 @@ import com.flockyou.data.model.DeviceType
 import com.flockyou.ui.components.EmptyStateView
 import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
-import com.flockyou.ui.components.OuiLookupViewModel
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.ThreatBadge
@@ -68,6 +76,7 @@ import com.flockyou.ui.theme.FlockYouTheme
  * @param source the original record ([com.flockyou.data.model.DetectionPattern],
  *   [DetectionPatterns.MacPrefix] or [CustomRule]); advanced mode renders all of its fields.
  */
+@Immutable
 internal data class AllPatternsTabPattern(
     val id: String,
     val name: String,
@@ -166,6 +175,7 @@ private val builtInPatternRows: List<AllPatternsTabPattern> by lazy {
 }
 
 /** Result of [computePatternsTab]: the chips (category, count) and the filtered, sorted rows. */
+@Immutable
 internal data class PatternsTabContent(
     val chips: List<Pair<String, Int>>,
     val patterns: List<AllPatternsTabPattern>
@@ -239,13 +249,13 @@ internal fun AllPatternsTab(
     selectedCategory: String?,
     selectedScannerType: ScannerType?,
     onCategorySelected: (String) -> Unit,
-    ouiLookupViewModel: OuiLookupViewModel
+    ouiResults: Map<String, String?>,
+    onLookupManufacturer: (String) -> Unit
 ) {
     val content = rememberOffMain(customRules, searchQuery, selectedScannerType, selectedCategory) {
         computePatternsTab(customRules, searchQuery, selectedScannerType, selectedCategory)
     }
-    // Collected once for the whole list; rows read their vendor from this map.
-    val ouiResults by ouiLookupViewModel.lookupResults.collectAsStateWithLifecycle()
+    // [ouiResults] is collected once by the screen for the whole list; rows read their vendor from it.
 
     if (content == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -261,7 +271,8 @@ internal fun AllPatternsTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(bottom = FlockTheme.spacing.sm),
+                    .padding(bottom = FlockTheme.spacing.sm)
+                    .selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
             ) {
                 content.chips.forEach { (category, count) ->
@@ -286,7 +297,7 @@ internal fun AllPatternsTab(
             items(content.patterns, key = { it.id }, contentType = { "pattern" }) { pattern ->
                 val needsLookup = pattern.type == "MAC" && pattern.manufacturer == null
                 if (needsLookup) {
-                    LaunchedEffect(pattern.pattern) { ouiLookupViewModel.lookupManufacturer(pattern.pattern) }
+                    LaunchedEffect(pattern.pattern) { onLookupManufacturer(pattern.pattern) }
                 }
                 val vendor = if (needsLookup) ouiResults[ouiCacheKey(pattern.pattern)] else pattern.manufacturer
                 UnifiedPatternCard(pattern = pattern, manufacturer = vendor)
@@ -305,8 +316,18 @@ private fun UnifiedPatternCard(
     val threatLevel = ruleScoreThreatLevel(pattern.threatScore)
     val muted = pattern.isCustom && !pattern.isEnabled
 
+    // One node: name, vendor, threat, type and description, with the expand action and its state.
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics {
+                role = Role.Button
+                stateDescription = expandedStateDescription(expanded)
+                onClick(label = if (expanded) "collapse" else "expand") {
+                    expanded = !expanded
+                    true
+                }
+            },
         onClick = { expanded = !expanded },
         shape = FlockTheme.shapes.md,
         colors = CardDefaults.cardColors(
@@ -360,7 +381,7 @@ private fun UnifiedPatternCard(
                     PatternTag(pattern.type)
                     Icon(
                         imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = if (expanded) "Collapse" else "Expand",
+                        contentDescription = null,
                         modifier = Modifier.size(FlockTheme.sizes.iconMd)
                     )
                 }
@@ -434,7 +455,8 @@ private fun PatternExpandedContent(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .padding(top = FlockTheme.spacing.sm)
-                    .clickable { uriHandler.openUri(url) }
+                    .minTouchTarget()
+                    .accessibleClickable(onClickLabel = "open source link in browser") { uriHandler.openUri(url) }
                     .padding(vertical = FlockTheme.spacing.xs)
             ) {
                 Icon(
@@ -458,7 +480,9 @@ private fun PatternExpandedContent(
                 text = "Technical details",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = FlockTheme.spacing.sm)
+                modifier = Modifier
+                    .padding(top = FlockTheme.spacing.sm)
+                    .headingSemantics()
             )
             KeyValueRow(label = "Row id", value = pattern.id)
             KeyValueRow(label = "Type", value = pattern.type)

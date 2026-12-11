@@ -44,6 +44,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import com.flockyou.ui.components.headingSemantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -338,11 +340,13 @@ private fun WhatHappensNext(plan: List<OnboardingStep>) {
             Text(
                 text = "What happens next",
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.headingSemantics()
             )
             plan.forEach { step ->
                 val copy = step.stepCopy()
                 Row(
+                    modifier = Modifier.semantics(mergeDescendants = true) {},
                     horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -360,7 +364,10 @@ private fun WhatHappensNext(plan: List<OnboardingStep>) {
                     )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
+            Row(
+                modifier = Modifier.semantics(mergeDescendants = true) {},
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+            ) {
                 Icon(
                     imageVector = Icons.Filled.Info,
                     contentDescription = null,

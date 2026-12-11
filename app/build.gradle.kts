@@ -5,6 +5,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.dagger.hilt.android")
     id("com.google.devtools.ksp")
+    // Baseline Profile consumer: adds the nonMinifiedRelease / benchmarkRelease build types and
+    // the generateBaselineProfile task (profile producer is the :baselineprofile module).
+    id("androidx.baselineprofile")
 }
 
 // OEM configurable application ID
@@ -21,6 +24,9 @@ val defaultPackageName = "com.flockyou"
 fun getOemFeatureFlag(name: String, defaultValue: Boolean = true): Boolean {
     return project.findProperty(name)?.toString()?.toBoolean() ?: defaultValue
 }
+
+// Build types created by the androidx.baselineprofile plugin (see "Benchmark-only sources").
+val benchmarkBuildTypeNames = listOf("nonMinifiedRelease", "benchmarkRelease")
 
 val oemFeatureFlipperEnabled = getOemFeatureFlag("OEM_FEATURE_FLIPPER_ENABLED")
 val oemFeatureUltrasonicEnabled = getOemFeatureFlag("OEM_FEATURE_ULTRASONIC_ENABLED")
@@ -357,6 +363,38 @@ android {
         }
     }
 
+    // ================================================================
+    // Benchmark-only sources (seed data for the Macrobenchmarks)
+    // ================================================================
+    // app/src/benchmark/ holds BenchmarkSeedActivity, which inserts synthetic [TEST_MODE]
+    // detections so the scroll / map-pan benchmarks have something to draw. It is wired ONLY
+    // into the build types the androidx.baselineprofile plugin creates (nonMinifiedRelease for
+    // profile generation, benchmarkRelease for benchmarks). debug, release and every shipped
+    // flavor variant never contain it. The plugin creates those build types in its own
+    // finalizeDsl callback, which runs before this one (plugins are applied before this block).
+    androidComponents {
+        finalizeDsl { ext ->
+            benchmarkBuildTypeNames.forEach { name ->
+                val buildType = ext.buildTypes.findByName(name)
+                if (buildType == null) {
+                    logger.warn("Build type '$name' not created by androidx.baselineprofile; benchmark seed sources not added")
+                    return@forEach
+                }
+                ext.sourceSets.getByName(name).apply {
+                    java.srcDir("src/benchmark/java")
+                    manifest.srcFile("src/benchmark/AndroidManifest.xml")
+                }
+                // Release builds are unsigned unless the FLOCKYOU_RELEASE_* env vars are set; an
+                // unsigned APK cannot be installed for benchmarking, so fall back to the debug key
+                // (benchmark builds are local-only and never distributed). With the env vars set,
+                // the sideload flavor's release signing config is used as usual.
+                if (buildType.signingConfig == null && releaseSigningEnv == null) {
+                    buildType.signingConfig = ext.signingConfigs.getByName("debug")
+                }
+            }
+        }
+    }
+
     // Ensure all build variants are visible in Android Studio
     // This creates: sideloadDebug, sideloadRelease, systemDebug, systemRelease, oemDebug, oemRelease
     androidComponents {
@@ -368,11 +406,47 @@ android {
     }
 }
 
+// ================================================================
+// Baseline Profile
+// ================================================================
+// One profile in src/main/generated/baselineProfiles applies to all three flavors. The
+// :baselineprofile module benchmarks the sideload flavor only (system / oem need a privileged
+// install). Generating needs a device or emulator (API 28+):
+//   ./gradlew :app:generateBaselineProfile     (or: make baseline-profile)
+// Never generated during a normal build, so assemble / CI need no device. Until a profile has
+// been generated and committed, no baseline-prof.txt exists and builds ship without one.
+baselineProfile {
+    mergeIntoMain = true
+    saveInSrc = true
+    automaticGenerationDuringBuild = false
+}
+
+// ================================================================
+// Compose compiler: stability configuration and reports
+// ================================================================
+// compose_stability.conf lists external types treated as stable (see the comments in it).
+// Reports (composables' restartable/skippable status, class stability) and metrics:
+//   ./gradlew :app:compileSideloadReleaseKotlin -PcomposeCompilerReports=true
+//   (or: make compose-reports) -> app/build/compose_compiler/
+// Use a release variant: debug builds disable some optimisations, so their reports mislead.
+composeCompiler {
+    stabilityConfigurationFiles.add(project.layout.projectDirectory.file("compose_stability.conf"))
+    if (project.findProperty("composeCompilerReports")?.toString()?.toBoolean() == true) {
+        reportsDestination.set(layout.buildDirectory.dir("compose_compiler"))
+        metricsDestination.set(layout.buildDirectory.dir("compose_compiler"))
+    }
+}
+
 dependencies {
     // Core Android
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.activity:activity-compose:1.9.3")
+
+    // Installs the bundled Baseline Profile on sideload installs (Play installs it otherwise)
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    // Producer of the Baseline Profile (see "Baseline Profile" above)
+    baselineProfile(project(":baselineprofile"))
     
     // Compose
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))

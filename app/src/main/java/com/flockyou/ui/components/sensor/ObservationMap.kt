@@ -54,6 +54,16 @@ import org.osmdroid.views.overlay.Marker
 @Immutable
 data class MapPoint(val id: String, val lat: Double, val lon: Double, val tone: StatusTone, val label: String)
 
+/**
+ * Spoken description of the map: "Map with 3 locations. Selected: Tower 48211." The markers are not separate
+ * accessibility nodes, so the same places must be reachable in the screen's list. Pure, for tests.
+ */
+internal fun observationMapDescription(points: List<MapPoint>, selectedId: String?): String {
+    val count = if (points.size == 1) "1 location" else "${points.size} locations"
+    val selected = selectedId?.let { id -> points.firstOrNull { it.id == id } }?.label?.takeIf { it.isNotBlank() }
+    return if (selected == null) "Map with $count" else "Map with $count. Selected: $selected"
+}
+
 private const val SINGLE_POINT_ZOOM = 16.0
 private const val FIT_SCALE = 1.3f
 private const val DEFAULT_ZOOM = 3.0
@@ -110,7 +120,7 @@ fun ObservationMap(
     Box(
         modifier = modifier
             .clip(FlockTheme.shapes.md)
-            .semantics { contentDescription = "Map with ${points.size} locations" }
+            .semantics { contentDescription = observationMapDescription(points, selectedId) }
     ) {
         PrivateMapGate(modifier = Modifier.fillMaxSize()) { client ->
             val markerSync = remember { ObservationMapController() }
@@ -320,12 +330,14 @@ private fun markerDrawable(fillArgb: Int, selected: Boolean, s: ObservationMarke
 private fun MapNotice(text: String, modifier: Modifier) {
     Row(
         modifier = modifier
+            .semantics(mergeDescendants = true) {}
             .clip(FlockTheme.shapes.md)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(FlockTheme.spacing.lg),
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // Decorative: the text next to it says why there is no map.
         Icon(
             imageVector = Icons.Filled.LocationOff,
             contentDescription = null,

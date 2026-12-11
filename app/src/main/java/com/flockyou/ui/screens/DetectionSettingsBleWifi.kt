@@ -1,7 +1,11 @@
 package com.flockyou.ui.screens
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.selection.selectableGroup
+import com.flockyou.ui.components.headingSemantics
+import com.flockyou.ui.components.expandableSemantics
+import com.flockyou.ui.components.accessibleClickable
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -272,7 +276,8 @@ private fun RssiHelpCard(expanded: Boolean, onToggle: () -> Unit) {
     ) {
         Column(
             modifier = Modifier
-                .clickable(onClick = onToggle)
+                .accessibleClickable(onClickLabel = if (expanded) "collapse" else "expand", onClick = onToggle)
+                .expandableSemantics(expanded)
                 .padding(FlockTheme.spacing.md)
         ) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -289,9 +294,10 @@ private fun RssiHelpCard(expanded: Boolean, onToggle: () -> Unit) {
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f)
                 )
+                // State is spoken by the header (expandableSemantics); the chevron is decorative.
                 Icon(
                     imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary
                 )
             }
@@ -325,7 +331,9 @@ private fun RssiHelpCard(expanded: Boolean, onToggle: () -> Unit) {
 @Composable
 private fun RssiExampleRow(rssi: String, meaning: String, color: Color) {
     Row(
-        modifier = Modifier.padding(vertical = FlockTheme.spacing.xxs),
+        modifier = Modifier
+            .padding(vertical = FlockTheme.spacing.xxs)
+            .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
@@ -360,9 +368,18 @@ private fun RssiPresetButtons(
     }
 
     Column(modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg)) {
-        Text(text = "Quick presets", style = MaterialTheme.typography.labelMedium)
+        Text(
+            text = "Quick presets",
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.headingSemantics()
+        )
         Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
             RssiPreset.values().forEach { preset ->
                 val selected = selectedPreset == preset
                 FilterChip(

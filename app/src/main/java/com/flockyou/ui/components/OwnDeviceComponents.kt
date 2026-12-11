@@ -16,6 +16,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -40,7 +42,8 @@ val LocalOwnDeviceAction = compositionLocalOf<OwnDeviceAction?> { null }
 @Composable
 fun OwnDeviceMarker(modifier: Modifier = Modifier) {
     Surface(
-        modifier = modifier,
+        // One node with a full phrase instead of the bare "Yours"
+        modifier = modifier.clearAndSetSemantics { contentDescription = "Marked as your device" },
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer

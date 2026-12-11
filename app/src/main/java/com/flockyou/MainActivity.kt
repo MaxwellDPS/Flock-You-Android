@@ -25,8 +25,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
@@ -138,6 +141,7 @@ class MainActivity : FragmentActivity() {
             ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
         }
 
+    @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         // Draw behind the status and navigation bars; screens pad themselves with insets.
         // The app ships dark-only, so both bars use light icons on a transparent scrim.
@@ -254,8 +258,12 @@ class MainActivity : FragmentActivity() {
                     pendingDeepLink = null
                 }
 
+                // testTagsAsResourceId exposes the UiTestTags as resource ids to UiAutomator and the
+                // Macrobenchmark module. Dialog windows do not inherit it.
                 Surface(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .semantics { testTagsAsResourceId = true },
                     color = MaterialTheme.colorScheme.background
                 ) {
                     // The single app-wide Advanced mode switch, readable anywhere below via

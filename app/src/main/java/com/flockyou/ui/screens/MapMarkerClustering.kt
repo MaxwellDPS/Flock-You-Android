@@ -194,3 +194,62 @@ internal fun mapIdentifierLine(macAddress: String?, ssid: String?, advanced: Boo
     ssidValue?.let { return "SSID $it" }
     return key?.let { "${it.first} ${it.second}" }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Spoken text (TalkBack). Pure, computed in MapViewModel on Dispatchers.Default, never in
+// composition. Covered by MapSemanticsTest.
+// ---------------------------------------------------------------------------------------------
+
+private fun countPhrase(count: Int, singular: String, pluralForm: String): String =
+    "$count ${if (count == 1) singular else pluralForm}"
+
+/**
+ * contentDescription of the map container: how many detections the markers on the map hold, in how
+ * many markers, and how many of those markers are groups. Says when only quieted trackers are left,
+ * and how many quieted trackers are hidden.
+ *
+ * - "Map of detections. 12 detections in 5 markers, 2 of them groups"
+ * - "Map of detections. 1 detection in 1 marker"
+ * - "Map of detections. Only quieted trackers are here, 3 hidden"
+ * - "Map of detections. No detections on the map"
+ */
+internal fun mapViewContentDescription(
+    clusters: List<MapCluster>,
+    quietHiddenCount: Int,
+    quietShowing: Boolean
+): String {
+    val hiddenQuiet = if (quietShowing) 0 else quietHiddenCount.coerceAtLeast(0)
+    if (clusters.isEmpty()) {
+        return if (hiddenQuiet > 0) {
+            "$MAP_VIEW_NAME. Only quieted trackers are here, $hiddenQuiet hidden"
+        } else {
+            "$MAP_VIEW_NAME. No detections on the map"
+        }
+    }
+    var detections = 0
+    var groups = 0
+    for (c in clusters) {
+        detections += c.count
+        if (!c.isSingle) groups++
+    }
+    return buildString {
+        append(MAP_VIEW_NAME).append(". ")
+        append(countPhrase(detections, "detection", "detections"))
+        append(" in ").append(countPhrase(clusters.size, "marker", "markers"))
+        if (groups > 0) append(", ").append(if (groups == 1) "1 of them a group" else "$groups of them groups")
+        if (hiddenQuiet > 0) append(". ").append(countPhrase(hiddenQuiet, "quieted tracker", "quieted trackers")).append(" hidden")
+    }
+}
+
+/** Spoken name of the map view, the start of [mapViewContentDescription]. */
+internal const val MAP_VIEW_NAME = "Map of detections"
+
+/**
+ * osmdroid sub-description of a single detection marker ("High threat"), so the threat level is
+ * available as text and not only as the marker's colour and shape.
+ */
+internal fun mapMarkerThreatText(level: ThreatLevel): String = "${level.displayName} threat"
+
+/** osmdroid snippet of a group marker: its most severe level and what a tap does. */
+internal fun mapClusterMarkerSnippet(cluster: MapCluster): String =
+    "Most severe: ${cluster.highestThreatLevel.displayName}. Tap to list them"

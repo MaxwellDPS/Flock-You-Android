@@ -11,7 +11,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -36,10 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
@@ -75,8 +70,7 @@ fun ExpandableSection(
         animationSpec = if (reducedMotion) snap() else tween(durationMillis = duration),
         label = "expandableSectionChevron"
     )
-    val stateText = if (expanded) "Expanded" else "Collapsed"
-    val actionText = if (expanded) "Collapse" else "Expand"
+    val actionText = if (expanded) "collapse" else "expand"
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -88,15 +82,10 @@ fun ExpandableSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = FlockTheme.sizes.touchTarget)
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = actionText,
-                        onClick = { onExpandedChange(!expanded) }
-                    )
-                    .semantics {
-                        stateDescription = stateText
-                        heading()
-                    }
+                    // One heading node: title, subtitle, badge, "Expanded" / "Collapsed", button.
+                    .accessibleClickable(onClickLabel = actionText) { onExpandedChange(!expanded) }
+                    .expandableSemantics(expanded)
+                    .headingSemantics()
                     .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm),
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
                 verticalAlignment = Alignment.CenterVertically

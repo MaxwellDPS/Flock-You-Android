@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -180,7 +181,11 @@ private fun RadiusSlider(radius: Float, onChange: (Float) -> Unit) {
             value = localRadius,
             onValueChange = { localRadius = (it / 10f).roundToInt() * 10f },
             onValueChangeFinished = { onChange(localRadius) },
-            valueRange = PlaceBaselinePolicy.MIN_RADIUS_M.toFloat()..PlaceBaselinePolicy.MAX_RADIUS_M.toFloat()
+            valueRange = PlaceBaselinePolicy.MIN_RADIUS_M.toFloat()..PlaceBaselinePolicy.MAX_RADIUS_M.toFloat(),
+            modifier = Modifier.semantics {
+                contentDescription = "Radius"
+                stateDescription = "${localRadius.roundToInt()} metres"
+            }
         )
         Text(
             text = "Large enough to cover the building and where the phone's position drifts indoors.",
@@ -417,7 +422,7 @@ private fun BaselineEntryRow(
             .padding(vertical = FlockTheme.spacing.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
             Text(
                 text = displayName,
                 style = MaterialTheme.typography.bodyMedium,
@@ -444,7 +449,12 @@ private fun BaselineEntryRow(
         }
         // Cell towers are listed for information only; they never affect an alert
         if (entry.kind != IdentityKind.CELL) {
-            TextButton(onClick = { onSetExcluded(!entry.excluded) }) {
+            TextButton(
+                onClick = { onSetExcluded(!entry.excluded) },
+                modifier = Modifier.semantics {
+                    contentDescription = if (entry.excluded) "Mark $displayName normal again" else "Mark $displayName not normal"
+                }
+            ) {
                 Text(if (entry.excluded) "Normal again" else "Not normal")
             }
         }

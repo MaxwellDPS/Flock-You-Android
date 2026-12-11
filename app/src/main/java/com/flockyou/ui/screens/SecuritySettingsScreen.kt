@@ -19,6 +19,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.LockMethod
 import com.flockyou.data.SecuritySettings
 import com.flockyou.security.AppLockManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.flockyou.ui.components.ConfirmDialog
 import com.flockyou.ui.components.FlockTopBar
 import com.flockyou.ui.components.LocalAdvancedMode
@@ -346,7 +348,8 @@ private fun SetPinDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
                     isError = error != null,
-                    supportingText = error?.let { { Text(it) } }
+                    supportingText = error?.let { { Text(it) } },
+                    modifier = Modifier.semantics { contentDescription = if (step == 1) "New PIN" else "Confirm PIN" }
                 )
             }
         },
@@ -455,7 +458,14 @@ private fun ChangePinDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
                     isError = error != null,
-                    supportingText = error?.let { { Text(it) } }
+                    supportingText = error?.let { { Text(it) } },
+                    modifier = Modifier.semantics {
+                        contentDescription = when (step) {
+                            1 -> "Current PIN"
+                            2 -> "New PIN"
+                            else -> "Confirm new PIN"
+                        }
+                    }
                 )
             }
         },

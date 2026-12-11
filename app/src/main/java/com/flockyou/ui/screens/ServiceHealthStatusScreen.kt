@@ -1,5 +1,7 @@
 package com.flockyou.ui.screens
 
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -138,17 +140,30 @@ fun ServiceHealthStatusScreen(
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val scrollToSensors: (String?) -> Unit = { rowKey ->
-        if (rowKey != null) {
-            expandedRows = expandedRows + rowKey
-            filter = HealthSensorFilter.ALL
+    // Remembered: the health flow ticks at 1 Hz, and a new lambda instance per tick would make every
+    // row that captures it (summary attention line, error rows) recompose each second.
+    val scrollToSensors: (String?) -> Unit = remember(listState, scope) {
+        { rowKey ->
+            if (rowKey != null) {
+                expandedRows = expandedRows + rowKey
+                filter = HealthSensorFilter.ALL
+            }
+            scope.launch { listState.animateScrollToItem(INDEX_SENSORS_HEADER) }
         }
-        scope.launch { listState.animateScrollToItem(INDEX_SENSORS_HEADER) }
     }
-    val scrollToErrors: () -> Unit = {
-        scope.launch {
-            listState.animateScrollToItem(if (errorItems.isNotEmpty()) INDEX_ERRORS_HEADER else INDEX_SENSORS_HEADER)
+    val hasErrors = errorItems.isNotEmpty()
+    val scrollToErrors: () -> Unit = remember(listState, scope, hasErrors) {
+        {
+            scope.launch {
+                listState.animateScrollToItem(if (hasErrors) INDEX_ERRORS_HEADER else INDEX_SENSORS_HEADER)
+            }
         }
+    }
+    val onToggleRow: (String) -> Unit = remember {
+        { key -> expandedRows = if (key in expandedRows) expandedRows - key else expandedRows + key }
+    }
+    val hardwareFeatures = remember(features) {
+        HardwareHealthFeatures(wifiMonitor = features.wifiMonitor, espSniffer = features.espSniffer)
     }
 
     val overallTone = remember(rows, errorItems, health.isScanning) {
@@ -176,7 +191,7 @@ fun ServiceHealthStatusScreen(
                         )
                     }
                     IconButton(onClick = { viewModel.requestRefresh() }) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh service health")
                     }
                 }
             )
@@ -232,9 +247,7 @@ fun ServiceHealthStatusScreen(
                         rows = visibleRows,
                         connecting = !isBound && health.detectorHealth.isEmpty(),
                         expandedKeys = expandedRows,
-                        onToggle = { key ->
-                            expandedRows = if (key in expandedRows) expandedRows - key else expandedRows + key
-                        }
+                        onToggle = onToggleRow
                     )
                 }
                 if (errorItems.isNotEmpty()) {
@@ -266,10 +279,7 @@ fun ServiceHealthStatusScreen(
                         health = health,
                         extra = extra,
                         hardware = hardware,
-                        hardwareFeatures = HardwareHealthFeatures(
-                            wifiMonitor = features.wifiMonitor,
-                            espSniffer = features.espSniffer
-                        ),
+                        hardwareFeatures = hardwareFeatures,
                         isBound = isBound,
                         errorItems = errorItems,
                         oemBuild = features.oemBuild,
@@ -304,7 +314,16 @@ private fun HealthSummaryCard(
             modifier = Modifier.padding(FlockTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
         ) {
-            Text(text = title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+            // Heading, and a polite live region: it changes only when a sensor starts, stops or fails.
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                }
+            )
             Text(
                 text = buildString {
                     append(if (isScanning) "Background scanning on" else "Background scanning off")
@@ -332,7 +351,7 @@ private fun AttentionLine(unhealthyCount: Int, errorCount: Int, onClick: () -> U
             .padding(top = FlockTheme.spacing.sm)
             .clip(FlockTheme.shapes.sm)
             .heightIn(min = FlockTheme.sizes.touchTarget)
-            .clickable(role = Role.Button, onClickLabel = "Show details", onClick = onClick)
+            .clickable(role = Role.Button, onClickLabel = "show affected sensors and errors", onClick = onClick)
             .padding(vertical = FlockTheme.spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)

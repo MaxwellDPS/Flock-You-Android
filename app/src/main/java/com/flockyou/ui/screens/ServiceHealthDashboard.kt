@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.expandableSemantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import com.flockyou.service.ScanStatistics
 import com.flockyou.service.SubsystemStatus
@@ -150,9 +150,11 @@ private fun SensorRow(
                                 onClickLabel = if (expanded) "Hide details" else "Show details",
                                 onClick = onToggle
                             )
-                            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                            .expandableSemantics(expanded)
                     } else {
-                        Modifier
+                        // Status-only row: still one node, so the name is read with its status word
+                        // (Running, Paused, Off, Error...), never conveyed by the dot colour alone.
+                        Modifier.semantics(mergeDescendants = true) {}
                     }
                 )
                 .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm),
@@ -281,7 +283,8 @@ internal fun HealthErrorRow(item: HealthErrorItem, onOpenSource: (() -> Unit)?) 
                 if (onOpenSource != null) {
                     Modifier.clickable(role = Role.Button, onClickLabel = "Show sensor", onClick = onOpenSource)
                 } else {
-                    Modifier
+                    // One node either way: source, time, message and the recovery line (the tone is in words).
+                    Modifier.semantics(mergeDescendants = true) {}
                 }
             ),
         shape = FlockTheme.shapes.md,

@@ -2,7 +2,9 @@
 
 package com.flockyou.ui.screens
 
-import androidx.compose.foundation.clickable
+import com.flockyou.ui.components.accessibleClickable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -221,7 +223,7 @@ fun AlertCustomizationDialog(
                     title = "Alerts by device type",
                     actions = {
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "Close")
+                            Icon(Icons.Default.Close, contentDescription = "Close alerts by device type")
                         }
                     }
                 )
@@ -291,7 +293,10 @@ private fun AlertCustomizationContent(
                 modifier = Modifier.padding(top = FlockTheme.spacing.sm),
                 action = {
                     if (settings.deviceTypeAlertModes.isNotEmpty()) {
-                        TextButton(onClick = { confirmReset = true }) { Text("Reset all") }
+                        TextButton(
+                            onClick = { confirmReset = true },
+                            modifier = Modifier.semantics { contentDescription = "Reset all alert modes" }
+                        ) { Text("Reset all") }
                     }
                 }
             )
@@ -396,7 +401,12 @@ private fun OwnDeviceRow(device: OwnDevice, advanced: Boolean, onRemove: () -> U
                 .padding(start = FlockTheme.spacing.lg, top = FlockTheme.spacing.sm, bottom = FlockTheme.spacing.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            // Name, type and identifier are read as one node; the remove button is its own target.
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics(mergeDescendants = true) {}
+            ) {
                 Text(
                     text = device.label ?: device.matchValue,
                     style = MaterialTheme.typography.titleSmall,
@@ -428,7 +438,10 @@ private fun OwnDeviceRow(device: OwnDevice, advanced: Boolean, onRemove: () -> U
                 }
             }
             IconButton(onClick = onRemove) {
-                Icon(Icons.Default.Delete, contentDescription = "Remove from my devices")
+                Icon(
+                    Icons.Default.Delete,
+                    contentDescription = "Remove ${device.label ?: device.matchValue} from my devices"
+                )
             }
         }
     }
@@ -446,7 +459,7 @@ private fun DeviceTypeAlertRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = FlockTheme.sizes.touchTarget)
-            .clickable(role = Role.Button) { expanded = true }
+            .accessibleClickable(onClickLabel = "change alert mode", role = Role.DropdownList) { expanded = true }
             .padding(vertical = FlockTheme.spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)

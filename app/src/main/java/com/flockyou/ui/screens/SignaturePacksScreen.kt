@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import com.flockyou.ui.components.headingSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -80,7 +81,7 @@ fun SignaturePacksScreen(
             contentPadding = PaddingValues(FlockTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
-            item {
+            item(key = "signat_84", contentType = "signat_84") {
                 Text(
                     text = "A pack adds extra detection patterns to the built-in database. It cannot switch off or change " +
                         "built-in detections. Packs are read from a file you choose; the app never downloads them.",
@@ -88,7 +89,7 @@ fun SignaturePacksScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            item {
+            item(key = "signat_92", contentType = "signat_92") {
                 SectionHeader(
                     title = "Installed packs",
                     action = {
@@ -107,7 +108,7 @@ fun SignaturePacksScreen(
                 )
             }
             if (state.packs.isEmpty()) {
-                item {
+                item(key = "signat_111", contentType = "signat_111") {
                     EmptyStateView(
                         icon = Icons.Default.Extension,
                         title = "No packs installed",
@@ -164,7 +165,7 @@ fun SignaturePacksScreen(
                 }
             }
 
-            item {
+            item(key = "signat_168", contentType = "signat_168") {
                 SectionHeader(
                     title = "Trusted publisher keys",
                     modifier = Modifier.padding(top = FlockTheme.spacing.lg)
@@ -192,7 +193,7 @@ fun SignaturePacksScreen(
                 }
             }
             if (state.trustedKeys.isEmpty()) {
-                item {
+                item(key = "signat_196", contentType = "signat_196") {
                     Text(
                         text = "No trusted keys. Every pack will show as unverified.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -315,7 +316,7 @@ private fun PackCard(
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(pack.name, style = MaterialTheme.typography.titleMedium)
+                    Text(pack.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.headingSemantics())
                     Text(
                         text = "v${pack.version} · ${pack.entries.size} entries · ${pack.created}",
                         style = MaterialTheme.typography.bodySmall,
@@ -355,9 +356,13 @@ private fun PackCard(
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
-                TextButton(onClick = onView) { Text("View entries") }
+                TextButton(
+                    onClick = onView,
+                    modifier = Modifier.semantics { contentDescription = "View entries of ${pack.name}" }
+                ) { Text("View entries") }
                 TextButton(
                     onClick = onDelete,
+                    modifier = Modifier.semantics { contentDescription = "Remove pack ${pack.name}" },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                 ) { Text("Delete") }
             }
@@ -432,18 +437,18 @@ private fun PackImportDialog(
         title = { Text(if (invalid) "Pack rejected" else "Import signature pack?") },
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
-                item {
+                item(key = "signat_440", contentType = "signat_440") {
                     Text(pack.name, style = MaterialTheme.typography.titleSmall)
                     Text("Version ${pack.version} · ${pack.entries.size} entries · ${pack.created}", style = MaterialTheme.typography.bodySmall)
                     Text("Author (as stated by the pack): ${pack.author}", style = MaterialTheme.typography.bodySmall)
                     Text("ID: ${pack.id}", style = MaterialTheme.typography.bodySmall)
                 }
-                item { VerificationBadge(verification) }
+                item(key = "signat_446", contentType = "signat_446") { VerificationBadge(verification) }
                 if (verification is PackVerification.Invalid) {
-                    item { Text(verification.reason, color = MaterialTheme.colorScheme.error) }
+                    item(key = "signat_448", contentType = "signat_448") { Text(verification.reason, color = MaterialTheme.colorScheme.error) }
                 }
                 if (replaces != null) {
-                    item {
+                    item(key = "signat_451", contentType = "signat_451") {
                         val older = pack.version < replaces.pack.version
                         val losesTrust = replaces.verification.isVerified && !verification.isVerified
                         Text(
@@ -459,7 +464,7 @@ private fun PackImportDialog(
                     Text(warning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
                 }
                 if (verification.isUnverified) {
-                    item {
+                    item(key = "signat_467", contentType = "signat_467") {
                         Text(unverifiedWarning(verification), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         // The row is the checkbox: one 48dp target, announced with its label
                         Row(

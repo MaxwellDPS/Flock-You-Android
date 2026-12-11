@@ -2,6 +2,14 @@
 
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.headingSemantics
+import com.flockyou.ui.components.expandedStateDescription
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -170,8 +178,19 @@ private fun EnhancedCustomRuleCard(
     var enabled by remember(rule.enabled) { mutableStateOf(rule.enabled) }
     val threatLevel = ruleScoreThreatLevel(rule.threatScore)
 
+    // The card is one node with the expand action and its state; the switch and the Edit / Delete
+    // buttons are their own focus targets, each labelled with the rule name.
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics {
+                role = Role.Button
+                stateDescription = expandedStateDescription(expanded)
+                onClick(label = if (expanded) "collapse" else "expand") {
+                    expanded = !expanded
+                    true
+                }
+            },
         onClick = { expanded = !expanded },
         shape = FlockTheme.shapes.md,
         colors = CardDefaults.cardColors(
@@ -226,7 +245,8 @@ private fun EnhancedCustomRuleCard(
                     onCheckedChange = {
                         enabled = it
                         onToggle(it)
-                    }
+                    },
+                    modifier = Modifier.semantics { contentDescription = "Rule ${rule.name}" }
                 )
             }
 
@@ -277,12 +297,16 @@ private fun EnhancedCustomRuleCard(
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = onEdit) {
+                        TextButton(
+                            onClick = onEdit,
+                            modifier = Modifier.semantics { contentDescription = "Edit rule ${rule.name}" }
+                        ) {
                             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
                             Text("Edit", modifier = Modifier.padding(start = FlockTheme.spacing.xs))
                         }
                         TextButton(
                             onClick = onDelete,
+                            modifier = Modifier.semantics { contentDescription = "Delete rule ${rule.name}" },
                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                         ) {
                             Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
@@ -307,7 +331,9 @@ private fun CustomRuleTechnicalDetails(rule: CustomRule) {
             text = "Technical details",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = FlockTheme.spacing.sm)
+            modifier = Modifier
+                .padding(top = FlockTheme.spacing.sm)
+                .headingSemantics()
         )
         KeyValueRow(label = "Rule id", value = rule.id)
         KeyValueRow(label = "Rule type", value = rule.type.name)

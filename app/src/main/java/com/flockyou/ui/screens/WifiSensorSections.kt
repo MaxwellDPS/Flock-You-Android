@@ -205,7 +205,7 @@ internal fun WifiAnomalyItem(
 @Composable
 internal fun WifiSuspiciousNetworkItem(network: RogueWifiMonitor.SuspiciousNetwork) {
     val advanced = LocalAdvancedMode.current
-    val subtitle = if (advanced) "${network.reason} · ${network.bssid}" else network.reason
+    val subtitle = remember(network, advanced) { if (advanced) "${network.reason} · ${network.bssid}" else network.reason }
     FindingCard(
         threatLevel = network.threatLevel,
         title = network.ssid.ifEmpty { "(Hidden)" },
@@ -237,12 +237,14 @@ internal fun WifiSuspiciousNetworkItem(network: RogueWifiMonitor.SuspiciousNetwo
 internal fun WifiEventItem(event: RogueWifiMonitor.WifiEvent) {
     val advanced = LocalAdvancedMode.current
     val time = remember(event.timestamp) { sensorRelativeTime(event.timestamp, System.currentTimeMillis()) }
-    val subtitle = buildList {
-        add(event.type.displayName)
-        event.ssid?.let { add(it.ifEmpty { "(Hidden)" }) }
-        if (advanced) event.bssid?.let { add(it) }
-        event.rssi?.let { add("$it dBm") }
-    }.joinToString(" · ")
+    val subtitle = remember(event, advanced) {
+        buildList {
+            add(event.type.displayName)
+            event.ssid?.let { add(it.ifEmpty { "(Hidden)" }) }
+            if (advanced) event.bssid?.let { add(it) }
+            event.rssi?.let { add("$it dBm") }
+        }.joinToString(" · ")
+    }
     FindingCard(
         threatLevel = event.threatLevel,
         title = event.title,

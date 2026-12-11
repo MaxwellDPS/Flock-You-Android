@@ -38,6 +38,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
@@ -143,6 +145,7 @@ fun <T> DropdownFilterChip(
             selected = active,
             onClick = { expanded = true },
             label = { Text(text = selectedSummary ?: label, maxLines = 1) },
+            // Read as "Sensor filter, Bluetooth LE, drop-down list"; the selected state comes from the chip.
             modifier = Modifier.semantics {
                 contentDescription = description
                 role = Role.DropdownList
@@ -179,7 +182,17 @@ fun <T> DropdownFilterChip(
                         onOptionClick(option)
                         if (!multiSelect) expanded = false
                     },
-                    modifier = Modifier.semantics { selected = checked },
+                    // Multi-select options read as checkboxes ("checked" / "not checked"), single-select options as
+                    // radio buttons ("selected"), so the check mark is never the only cue.
+                    modifier = Modifier.semantics {
+                        if (multiSelect) {
+                            role = Role.Checkbox
+                            toggleableState = ToggleableState(checked)
+                        } else {
+                            role = Role.RadioButton
+                            selected = checked
+                        }
+                    },
                     leadingIcon = {
                         if (checked) {
                             Icon(imageVector = Icons.Filled.Check, contentDescription = null)

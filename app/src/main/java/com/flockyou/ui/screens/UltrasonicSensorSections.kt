@@ -35,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.UltrasonicDetector
@@ -224,6 +225,8 @@ internal fun UltrasonicEventRow(event: UltrasonicDetector.UltrasonicEvent) {
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = FlockTheme.sizes.touchTarget)
+                // One TalkBack node per event: title, time, description, frequency and level.
+                .semantics(mergeDescendants = true) {}
                 .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.md),
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
             verticalAlignment = Alignment.Top

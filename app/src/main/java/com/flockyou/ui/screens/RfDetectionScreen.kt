@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
@@ -44,6 +45,8 @@ import com.flockyou.ui.components.sensor.sensorSection
 import com.flockyou.ui.components.sensor.sensorSectionHeader
 import com.flockyou.ui.navigation.Route
 import com.flockyou.ui.theme.FlockTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val TAB_ANALYSIS = "analysis"
 private const val TAB_FLIPPER = "flipper"
@@ -95,8 +98,13 @@ fun RfDetectionScreen(
     // Request fresh data when the screen opens
     LaunchedEffect(Unit) { viewModel.requestRefresh() }
 
-    // Derived once per new state, not inside list items.
-    val lists = remember(rfState, advanced) { rfAnalysisLists(rfState, advanced, System.currentTimeMillis()) }
+    // Derived once per new state on Dispatchers.Default (de-duplication and sorting never run in composition per
+    // tick). The first value is built once on entry so the list does not flash empty.
+    val initialLists = remember { rfAnalysisLists(viewModel.rfState.value, advanced, System.currentTimeMillis()) }
+    val lists by produceState(initialLists, rfState, advanced) {
+        val source = rfState
+        value = withContext(Dispatchers.Default) { rfAnalysisLists(source, advanced, System.currentTimeMillis()) }
+    }
 
     val status = when {
         !rfEnabled -> SensorHeaderStatus("Off", StatusTone.DISABLED)
@@ -164,7 +172,7 @@ private fun RfOverflowMenu(onExport: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) {
-            Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+            Icon(Icons.Filled.MoreVert, contentDescription = "Show more options")
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(

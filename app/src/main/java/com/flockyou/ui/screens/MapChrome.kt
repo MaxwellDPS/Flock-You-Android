@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.flockyou.data.model.Detection
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.ThreatBadge
+import com.flockyou.ui.components.expandableSemantics
 import com.flockyou.ui.components.toColor
 import com.flockyou.ui.components.toIcon
 import com.flockyou.ui.theme.DesignTokens
@@ -97,7 +98,7 @@ internal fun MapFloatingTopBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
-            MapRoundButton(icon = Icons.AutoMirrored.Filled.ArrowBack, description = "Back", onClick = onBack)
+            MapRoundButton(icon = Icons.AutoMirrored.Filled.ArrowBack, description = "Go back", onClick = onBack)
         }
         var menuOpen by remember { mutableStateOf(false) }
         Box(modifier = Modifier.weight(1f)) {
@@ -106,7 +107,9 @@ internal fun MapFloatingTopBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = FlockTheme.sizes.touchTarget)
-                    .semantics { stateDescription = if (menuOpen) "Menu open" else "Menu closed" },
+                    .semantics {
+                        stateDescription = if (menuOpen) "Menu open" else "Menu closed"
+                    },
                 shape = FlockTheme.shapes.full,
                 color = MaterialTheme.colorScheme.surface,
                 shadowElevation = FlockTheme.elevation.level2
@@ -177,14 +180,19 @@ internal fun MapFloatingTopBar(
     }
 }
 
-/** Round 48 dp map button on the surface colour (filter, back, map controls). */
+/**
+ * Round 48 dp map button on the surface colour (filter, back, map controls). [description] is the spoken
+ * action, a verb phrase ("Zoom in"); the Surface gives it the Button role.
+ */
 @Composable
 internal fun MapRoundButton(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
         modifier = modifier
             .size(FlockTheme.sizes.touchTarget)
-            .semantics { contentDescription = description },
+            .semantics {
+                contentDescription = description
+            },
         shape = FlockTheme.shapes.full,
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -198,12 +206,14 @@ internal fun MapRoundButton(icon: ImageVector, description: String, onClick: () 
 
 @Composable
 private fun MapFilterButton(filterCount: Int, onClick: () -> Unit) {
-    val description = if (filterCount > 0) "Filters, $filterCount active" else "Filters"
+    val description = mapFilterButtonDescription(filterCount)
     Surface(
         onClick = onClick,
         modifier = Modifier
             .size(FlockTheme.sizes.touchTarget)
-            .semantics { contentDescription = description },
+            .semantics {
+                contentDescription = description
+            },
         shape = FlockTheme.shapes.full,
         color = if (filterCount > 0) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
         contentColor = if (filterCount > 0) MaterialTheme.colorScheme.onSecondaryContainer
@@ -238,7 +248,7 @@ internal fun MapLegend(showKnownCameras: Boolean, modifier: Modifier = Modifier)
             onClick = { expanded = !expanded },
             modifier = Modifier
                 .heightIn(min = FlockTheme.sizes.touchTarget)
-                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+                .expandableSemantics(expanded),
             shape = FlockTheme.shapes.full,
             color = androidx.compose.ui.graphics.Color.Transparent
         ) {
@@ -280,7 +290,9 @@ internal fun MapLegend(showKnownCameras: Boolean, modifier: Modifier = Modifier)
                     levels.forEach { level ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(vertical = FlockTheme.spacing.xxs)
+                            modifier = Modifier
+                                .padding(vertical = FlockTheme.spacing.xxs)
+                                .semantics(mergeDescendants = true) {}
                         ) {
                             Icon(
                                 imageVector = level.toIcon(),
@@ -312,7 +324,7 @@ internal fun MapControlsColumn(
         MapRoundButton(icon = Icons.Default.Add, description = "Zoom in", onClick = onZoomIn)
         MapRoundButton(icon = Icons.Default.Remove, description = "Zoom out", onClick = onZoomOut)
         MapRoundButton(icon = Icons.Default.ZoomOutMap, description = "Show everything", onClick = onFitAll)
-        MapRoundButton(icon = Icons.Default.MyLocation, description = "My location", onClick = onMyLocation)
+        MapRoundButton(icon = Icons.Default.MyLocation, description = "Go to my location", onClick = onMyLocation)
     }
 }
 
@@ -424,3 +436,7 @@ internal fun MapSummarySheet(
         }
     }
 }
+
+/** Spoken label of the round filter button: "Filters", or "Filters, 2 active". */
+internal fun mapFilterButtonDescription(filterCount: Int): String =
+    if (filterCount > 0) "Filters, $filterCount active" else "Filters"

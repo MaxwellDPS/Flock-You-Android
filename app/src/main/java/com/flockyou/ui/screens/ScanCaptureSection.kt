@@ -1,5 +1,8 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.headingSemantics
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.contentDescription
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -245,7 +248,7 @@ private fun RecordingCard(
                 return@Column
             }
 
-            Text("Record", style = MaterialTheme.typography.titleMedium)
+            Text("Record", style = MaterialTheme.typography.titleMedium, modifier = Modifier.headingSemantics())
 
             // The whole row is the switch: one focus target, announced with its title and explanation
             Row(
@@ -355,7 +358,7 @@ private fun ReplayCard(
 
     Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
         Column(modifier = Modifier.padding(FlockTheme.spacing.lg), verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
-            Text("Replay capture", style = MaterialTheme.typography.titleMedium)
+            Text("Replay capture", style = MaterialTheme.typography.titleMedium, modifier = Modifier.headingSemantics())
             Text(
                 "Feeds a capture through the detection handlers, deduplication, scoring and storage. " +
                     "Results are marked [TEST_MODE,REPLAY], never alert, and live Bluetooth / WiFi " +
@@ -438,34 +441,41 @@ private fun CaptureRow(
                 bottom = FlockTheme.spacing.xs
             )
         ) {
-            Text(
-                text = capture.name,
-                style = FlockTheme.typography.dataMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = Formatter.formatShortFileSize(context, capture.sizeBytes) + ", " +
-                    DateUtils.getRelativeTimeSpanString(capture.modifiedAtMs) +
-                    if (isBeingRecorded) " (recording)" else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            // Name, size, age and "(recording)" are read as one node; the actions follow.
+            Column(modifier = Modifier.semantics(mergeDescendants = true) {}) {
+                Text(
+                    text = capture.name,
+                    style = FlockTheme.typography.dataMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = Formatter.formatShortFileSize(context, capture.sizeBytes) + ", " +
+                        DateUtils.getRelativeTimeSpanString(capture.modifiedAtMs) +
+                        if (isBeingRecorded) " (recording)" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onReplay, enabled = canReplay && !isBeingRecorded) {
+                TextButton(
+                    onClick = onReplay,
+                    enabled = canReplay && !isBeingRecorded,
+                    modifier = Modifier.semantics { contentDescription = "Replay capture ${capture.name}" }
+                ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
                     Spacer(modifier = Modifier.width(FlockTheme.spacing.xs))
                     Text("Replay")
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 IconButton(onClick = onShare, enabled = !isBeingRecorded) {
-                    Icon(Icons.Default.Share, contentDescription = "Share capture")
+                    Icon(Icons.Default.Share, contentDescription = "Share capture ${capture.name}")
                 }
                 IconButton(onClick = onSave, enabled = !isBeingRecorded) {
-                    Icon(Icons.Default.Save, contentDescription = "Save capture to a file")
+                    Icon(Icons.Default.Save, contentDescription = "Save capture ${capture.name} to a file")
                 }
                 IconButton(onClick = { confirmDelete = true }, enabled = !isBeingRecorded) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete capture")
+                    Icon(Icons.Default.Delete, contentDescription = "Delete capture ${capture.name}")
                 }
             }
         }
@@ -482,10 +492,17 @@ private fun <T> ChipRow(
     onSelect: (T) -> Unit
 ) {
     Column {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.headingSemantics()
+        )
         Spacer(modifier = Modifier.height(FlockTheme.spacing.xxs))
         Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
             options.forEach { (text, value) ->

@@ -1,6 +1,5 @@
 package com.flockyou.ui.screens
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -26,10 +26,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.monitoring.ScannerThreadingMonitor
@@ -41,11 +39,14 @@ import com.flockyou.ui.components.RawField
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.ThreatBadge
+import com.flockyou.ui.components.accessibleClickable
 import com.flockyou.ui.components.color
+import com.flockyou.ui.components.expandableSemantics
 import com.flockyou.ui.components.severityStripe
 import com.flockyou.ui.components.toColor
 import com.flockyou.ui.components.sensor.SensorDiagnosticsSection
 import com.flockyou.ui.theme.FlockTheme
+import kotlinx.coroutines.flow.StateFlow
 
 // The Beacons heard list and the screen's Technical details of the Ultrasonic sensor screen
 // (design Ultrasonic.dc.html).
@@ -86,15 +87,15 @@ private fun UltrasonicBeaconRowItem(row: UltrasonicBeaconRow) {
             if (row.title != beacon.possibleSource) add(beacon.possibleSource)
         }.joinToString(" · ")
     }
-    val stateText = if (expanded) "Expanded" else "Collapsed"
     Column(modifier = Modifier.severityStripe(stripe, FlockTheme.sizes.severityStripe)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(role = Role.Button, onClickLabel = if (expanded) "Hide details" else "Show details") {
+                // Expander: one node reading the title, subtitle and badge, then "Expanded" / "Collapsed".
+                .accessibleClickable(onClickLabel = if (expanded) "hide details" else "show details") {
                     expanded = !expanded
                 }
-                .semantics { stateDescription = stateText }
+                .expandableSemantics(expanded)
                 .heightIn(min = FlockTheme.sizes.rowMinHeight)
                 .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm),
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
@@ -255,16 +256,17 @@ internal fun UltrasonicTechnicalSection(
 }
 
 /** Sizes of the raw state lists before de-duplication, for the Technical details counts. */
+@Immutable
 internal data class UltrasonicRawCounts(val anomalies: Int, val beacons: Int, val events: Int)
 
 /**
  * Advanced-only per-sensor slice of the service health dashboard: the ultrasonic detector's health and its
- * threading metrics. Collects [MainViewModel.sensorHealthState] only while shown (advanced mode).
+ * threading metrics. Collects [healthFlow] (MainViewModel.sensorHealthState) only while shown (advanced mode).
  */
 @Composable
-internal fun UltrasonicDiagnostics(viewModel: MainViewModel) {
+internal fun UltrasonicDiagnostics(healthFlow: StateFlow<SensorHealthUiState>) {
     if (!LocalAdvancedMode.current) return
-    val health by viewModel.sensorHealthState.collectAsStateWithLifecycle()
+    val health by healthFlow.collectAsStateWithLifecycle()
     SensorDiagnosticsSection(
         subsystemStatus = null,
         detectorHealth = health.detectorHealth[DetectorHealthStatus.DETECTOR_ULTRASONIC],

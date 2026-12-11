@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.headingSemantics
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -61,7 +62,7 @@ fun OpenSourceLicensesDialog(onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Open source licenses") },
+        title = { Text("Open source licenses", modifier = Modifier.headingSemantics()) },
         text = {
             Column(
                 modifier = Modifier
@@ -75,7 +76,8 @@ fun OpenSourceLicensesDialog(onDismiss: () -> Unit) {
                     Text(
                         text = license.title,
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.headingSemantics()
                     )
                     if (loaded == null) {
                         CircularProgressIndicator()

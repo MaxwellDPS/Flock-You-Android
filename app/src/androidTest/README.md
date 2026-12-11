@@ -16,22 +16,49 @@ The test suite validates all critical functionality required for production depl
 
 ## Test Structure
 
+Number of `@Test` methods per class in brackets.
+
 ```
 androidTest/
 ├── java/com/flockyou/
-│   ├── oem/
-│   │   └── OemReadinessE2ETest.kt         # OEM features & white-labeling
+│   ├── HiltTestRunner.kt                  # Instrumentation runner (HiltTestApplication)
+│   ├── ai/LlmE2ETest.kt                   # [29] LLM engines and analysis
+│   ├── data/DataManagementE2ETest.kt      # [21] Database, export, repositories
+│   ├── detection/DetectionSystemE2ETest.kt # [26] All detection protocols & methods
+│   ├── edge/ErrorHandlingE2ETest.kt       # [28] Error handling and edge cases
+│   ├── integration/
+│   │   ├── DetectionFlowE2ETest.kt        # [19] Detection flow end to end
+│   │   └── SecurityFlowE2ETest.kt         # [20] Security flow end to end
+│   ├── nuke/NukeTriggersE2ETest.kt        # [32] Nuke triggers
+│   ├── oem/                               # OEM readiness, see oem/README.md
+│   │   ├── OemBrandingE2ETest.kt          # [21]
+│   │   ├── OemBuildVariantsE2ETest.kt     # [26]
+│   │   ├── OemConfigurationE2ETest.kt     # [29]
+│   │   ├── OemFeatureTogglesE2ETest.kt    # [29]
+│   │   ├── OemReadinessE2ETest.kt         # [31]
+│   │   └── OemResourceIsolationE2ETest.kt # [30]
+│   ├── privacy/PrivacyFeaturesE2ETest.kt  # [28] Ephemeral mode, retention, consent
 │   ├── security/
-│   │   └── SecurityFeaturesE2ETest.kt     # Nuke, duress PIN, secure memory
-│   ├── privacy/
-│   │   └── PrivacyFeaturesE2ETest.kt      # Ephemeral mode, retention, consent
-│   ├── detection/
-│   │   └── DetectionSystemE2ETest.kt      # All detection protocols & methods
-│   ├── data/
-│   │   └── DataManagementE2ETest.kt       # Database, export, repositories
+│   │   ├── AppLockE2ETest.kt              # [38]
+│   │   ├── FailedAuthE2ETest.kt           # [21]
+│   │   └── SecurityFeaturesE2ETest.kt     # [29] Nuke, duress PIN, secure memory
+│   ├── service/
+│   │   ├── QuickWipeE2ETest.kt            # [13]
+│   │   └── ScanningServiceE2ETest.kt      # [11]
+│   ├── ui/                                # UI tests, see "UI and screen tests" below
+│   │   ├── LockScreenE2ETest.kt           # [15]
+│   │   ├── MainScreenE2ETest.kt           # [17]
+│   │   ├── NavigationE2ETest.kt           # [14]
+│   │   ├── SettingsScreenE2ETest.kt       # [15]
+│   │   ├── StateUpdateIntegrationTest.kt  # [33] see ui/STATE_UPDATE_TESTS_README.md
+│   │   └── screens/                       # screen tests (13 classes in 11 files)
+│   ├── worker/
+│   │   ├── DataRetentionWorkerE2ETest.kt  # [10]
+│   │   └── DeadManSwitchWorkerE2ETest.kt  # [19]
 │   └── utils/
+│       ├── MockNukeRule.kt                # Rule that replaces the nuke with a mock
 │       ├── TestDataFactory.kt             # Test data generation
-│       └── TestHelpers.kt                 # Common test utilities
+│       └── TestHelpers.kt                 # Common test utilities (incl. Compose navigation helpers)
 └── README.md (this file)
 ```
 
@@ -71,6 +98,103 @@ androidTest/
 # Test OEM build
 ./gradlew connectedOemDebugAndroidTest
 ```
+
+## UI and screen tests
+
+The UI was reworked (`docs/ui-rework-plan.md`): bottom-bar tabs Home / Detections / Nearby / Map, a full-screen
+detection detail, sensor screens on one template, and a Settings hub. The old `MainScreen` pager, History tab,
+detail bottom sheet, tabbed Detection settings screen and heuristic rules tab are gone, and so are their tests.
+
+### How a screen test is hosted
+
+| Host | When | Rules |
+|---|---|---|
+| `createComposeRule()` | Stateless content composables fed fake state (no `hiltViewModel()` inside) | Compose rule only; wrap content in `FlockYouTheme` and `ProvideAdvancedMode(advancedMode = true/false)` |
+| `createAndroidComposeRule<HiltTestActivity>()` | A screen that calls `hiltViewModel()`, rendered on its own | `HiltAndroidRule` at order 0, compose rule at order 1, `hiltRule.inject()` in `@Before`, then `composeTestRule.setContent { ... }` |
+| `createAndroidComposeRule<MainActivity>()` | App-level tests that drive the real shell and navigation | `HiltAndroidRule` at order 0, compose rule at order 1; skipped by assumption when the onboarding or the lock screen is shown instead of the shell |
+
+`HiltTestActivity` (`app/src/debug/java/com/flockyou/debug/HiltTestActivity.kt`) is an empty `@AndroidEntryPoint`
+`ComponentActivity`, registered only in the debug manifest with `exported="false"` and no intent filters. The plain
+`ComponentActivity` behind `createComposeRule()` is not a Hilt entry point, so a screen that calls `hiltViewModel()`
+crashes there. The runner is `com.flockyou.HiltTestRunner` (set in `app/build.gradle.kts`).
+
+```kotlin
+@HiltAndroidTest
+@RunWith(AndroidJUnit4::class)
+class MyScreenTest {
+    @get:Rule(order = 0)
+    var hiltRule = HiltAndroidRule(this)
+
+    @get:Rule(order = 1)
+    val composeTestRule = createAndroidComposeRule<HiltTestActivity>()
+
+    @Before
+    fun setup() = hiltRule.inject()
+
+    @Test
+    fun showsTitle() {
+        composeTestRule.setContent { FlockYouTheme { MyScreen(onNavigateBack = {}) } }
+        composeTestRule.onNodeWithText("My screen").assertIsDisplayed()
+    }
+}
+```
+
+Advanced mode is the single persisted switch: app-level and Hilt-hosted tests set it with
+`DetectionSettingsRepository.setAdvancedMode(...)` and reset it in `@After`; stateless tests use
+`ProvideAdvancedMode(advancedMode = ...)`. Bottom-bar tabs, the Home list, the Detections list and rows and the map
+view carry the stable tags in `ui/components/UiTestTags.kt` (`TestHelpers.openMainTab(tag)`); the Macrobenchmarks
+use the same tags, so do not rename them.
+
+### UI test classes
+
+| Class (file under `java/com/flockyou/`) | Tests | Host | Subject |
+|---|---:|---|---|
+| `ui.MainScreenE2ETest` (`ui/MainScreenE2ETest.kt`) | 17 | `createComposeRule` | `FlockBottomBar` / `MainTab`: destinations, Map flag, test tags, selection, Detections badge |
+| `ui.NavigationE2ETest` (`ui/NavigationE2ETest.kt`) | 14 | `MainActivity` | Bottom-bar tabs and the Settings hub rows, Back |
+| `ui.SettingsScreenE2ETest` (`ui/SettingsScreenE2ETest.kt`) | 15 | `MainActivity` | Settings hub > Privacy and security: App lock, Data and retention, Emergency wipe |
+| `ui.LockScreenE2ETest` (`ui/LockScreenE2ETest.kt`) | 15 | `createComposeRule` (+ Hilt) | Lock screen: PIN dots, pad, errors, lockout, biometrics |
+| `ui.StateUpdateIntegrationTest` (`ui/StateUpdateIntegrationTest.kt`) | 33 | Hilt, no compose rule | `MainViewModel` state flows, IPC, detection and Flipper flows |
+| `ui.screens.MainScreenTest` | 22 | `MainActivity` | App shell: tabs, Detections -> detail, filter sheet, search, Service health under Settings > System |
+| `ui.screens.DetectionsScreenTest` | 16 | `createComposeRule` | `DetectionsList`: first tap opens the detail, advanced row fields, swipe actions as accessibility actions |
+| `ui.screens.DetectionDetailScreenTest` | 17 | `createComposeRule` | `DetectionDetailScreen`: Technical details in simple and advanced mode, menus, Safe / Threat bar |
+| `ui.screens.NearbyDevicesScreenTest` (`NearbyDevicesScreenTest.kt`) | 11 | `MainActivity` | Nearby segments, Hold list, clear confirmation |
+| `ui.screens.NearbyDeviceRowTest` (`NearbyDevicesScreenTest.kt`) | 9 | `createComposeRule` | `NearbyDeviceRow` raw fields |
+| `ui.screens.MapScreenTest` (`MapScreenTest.kt`) | 15 | `MainActivity` | Map chrome, filter sheet, empty states, Legend chip |
+| `ui.screens.MapSheetTest` (`MapScreenTest.kt`) | 10 | `createComposeRule` (+ Hilt) | The one marker sheet with "Open details" |
+| `ui.screens.AllDetectionsScreenTest` | 47 | `HiltTestActivity` | Detection rules: patterns, categories, custom rules, advanced Technical details (stored heuristic rules) |
+| `ui.screens.DetectionSettingsScreenTest` | 22 | `HiltTestActivity` | Settings > Protection and a sensor page (patterns, thresholds) |
+| `ui.screens.RfDetectionScreenTest` (`RfDetectionScreenTest.kt`) | 11 | `HiltTestActivity` | RF sensor screen, idle / empty states |
+| `ui.screens.RfFlaggedSignalsTest` (`RfDetectionScreenTest.kt`) | 16 | `createComposeRule` | RF "Flagged signals" rows, banners, hero, `rfAnalysisLists` |
+| `ui.screens.FlipperSettingsScreenTest` | 54 | `HiltTestActivity` | Flipper Zero settings |
+| `ui.screens.AiSettingsScreenTest` | 45 | `MainActivity` | AI settings |
+| `ui.screens.NotificationSettingsScreenTest` | 42 | `MainActivity` | Notification settings |
+
+More detail: `ui/screens/MAINSCREEN_TEST_COVERAGE.md` (requirement-to-test map for the tabs, list, detail, Nearby and
+Map), `ui/screens/RUN_MAINSCREEN_TESTS.md` (commands), `ui/screens/AllDetectionsScreenTest_README.md`,
+`ui/STATE_UPDATE_TESTS_README.md`.
+
+### Running UI tests
+
+Gradle's `--tests` filter does not apply to `connected*AndroidTest` tasks; select classes with instrumentation
+runner arguments. The debug app under test is `com.flockyou.debug`.
+
+```bash
+# Every UI test (package filter)
+./gradlew connectedSideloadDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.package=com.flockyou.ui
+
+# One class
+./gradlew connectedSideloadDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.AllDetectionsScreenTest
+
+# One test
+./gradlew connectedSideloadDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.DetectionsScreenTest#advancedMode_firstTapOpensDetail
+```
+
+App-level (`MainActivity`) tests need the main shell: grant the onboarding permissions (for example
+`adb shell pm grant com.flockyou.debug android.permission.ACCESS_FINE_LOCATION`, plus Bluetooth on Android 12+) and
+leave app lock off; otherwise they are reported as skipped. Turn animations off for stable waits.
 
 ## Test Coverage
 

@@ -6,7 +6,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -89,7 +91,13 @@ private fun ShannonRows(cellular: CellularUiState) {
     TechHeading("Modem diag (Shannon)")
     val status = cellular.shannonDiagStatus
     val presentation = remember(status) { status.presentation() }
-    KeyValueRow(label = "Shannon diag", value = presentation.oneLine(), mono = false)
+    // Spoken as "Shannon diag: <status>", and announced politely when the session state changes.
+    KeyValueRow(
+        label = "Shannon diag",
+        value = presentation.oneLine(),
+        mono = false,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    )
     KeyValueRow(label = "Shannon diag (raw)", value = status.toIpcString())
     if (status is SubsystemStatus.Paused) KeyValueRow(label = "Paused because", value = status.reason, mono = false)
     val stats = cellular.shannonStatistics

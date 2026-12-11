@@ -2,6 +2,7 @@
 
 package com.flockyou.ui.screens.settings
 
+import com.flockyou.ui.components.headingSemantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -147,10 +148,12 @@ private fun ProtectionContent(
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.lg)
         ) {
             item(key = "legend", contentType = "legend") {
+                // The legend of the preset radio group: a heading, so TalkBack can jump to the group.
                 Text(
                     text = PROTECTION_LEGEND,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.headingSemantics()
                 )
             }
             item(key = "presets", contentType = "presets") {

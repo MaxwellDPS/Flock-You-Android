@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -28,11 +27,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.data.model.DetectionProtocol
@@ -40,6 +46,9 @@ import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.SettingsDivider
 import com.flockyou.ui.components.SettingsGroup
+import com.flockyou.ui.components.accessibleToggleable
+import com.flockyou.ui.components.expandedStateDescription
+import com.flockyou.ui.components.onOffStateDescription
 import com.flockyou.ui.components.integerSliderSteps
 import com.flockyou.ui.components.sliderValueToInt
 import com.flockyou.ui.components.snapSliderValue
@@ -70,8 +79,12 @@ private const val MAX_TICKED_STEPS = 20
  * The switch is optimistic: it moves at once and resyncs when [checked] changes.
  *
  * - [onClick] null: the whole header toggles (role Switch), announced as one switch with name and subtitle.
- * - [onClick] set: the header opens the sensor (role Button) and the switch is its own focus target, labelled
- *   with [name].
+ * - [onClick] set: a touch on the header opens the sensor and a touch on the switch toggles it. For TalkBack the
+ *   header is still one switch node (double-tap toggles, "On" / "Off" state) and opening the sensor is its
+ *   "Open <name>" custom action, so the header is never two competing focus targets.
+ * - [expanded] set (with [onClick] opening / closing the row in place): the custom action is
+ *   "Expand <name>" / "Collapse <name>" and the state reads "On, Expanded" / "Off, Collapsed", so expanding and
+ *   toggling stay separate actions.
  *
  * @param hue protocol hue, e.g. `DetectionProtocol.BLUETOOTH_LE.toColor()`
  */
@@ -85,6 +98,7 @@ fun SensorSettingsRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
+    expanded: Boolean? = null,
     expandedContent: (@Composable ColumnScope.() -> Unit)? = null
 ) {
     var local by remember(checked) { mutableStateOf(checked) }
@@ -94,53 +108,97 @@ fun SensorSettingsRow(
     }
     val contentAlpha = if (enabled) 1f else FlockTheme.opacity.disabled
     val headerModifier = if (onClick != null) {
-        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        Modifier.clickable(
+            enabled = enabled,
+            role = Role.Button,
+            onClickLabel = expanded?.let { if (it) "collapse" else "expand" },
+            onClick = onClick
+        )
     } else {
-        Modifier.toggleable(value = local, enabled = enabled, role = Role.Switch, onValueChange = toggle)
+        Modifier.accessibleToggleable(checked = local, enabled = enabled, onCheckedChange = toggle)
+    }
+    // With onClick, the header's touch targets (row = open, switch = toggle) are replaced for accessibility
+    // services by one switch node on this wrapper; see the KDoc.
+    val a11yWrapper = if (onClick != null) {
+        val description = sensorSettingsRowDescription(name, subtitle)
+        val openLabel = when (expanded) {
+            null -> "Open $name"
+            true -> "Collapse $name"
+            false -> "Expand $name"
+        }
+        val openAction: () -> Unit = onClick
+        Modifier.clearAndSetSemantics {
+            contentDescription = description
+            role = Role.Switch
+            toggleableState = ToggleableState(local)
+            stateDescription = if (expanded == null) {
+                onOffStateDescription(local)
+            } else {
+                "${onOffStateDescription(local)}, ${expandedStateDescription(expanded)}"
+            }
+            if (enabled) {
+                this.onClick(label = if (local) "turn off" else "turn on") {
+                    toggle(!local)
+                    true
+                }
+            } else {
+                disabled()
+            }
+            customActions = listOf(
+                CustomAccessibilityAction(openLabel) {
+                    openAction()
+                    true
+                }
+            )
+        }
+    } else {
+        Modifier
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = headerModifier
-                .fillMaxWidth()
-                .heightIn(min = FlockTheme.sizes.rowMinHeight + FlockTheme.spacing.sm)
-                .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
-        ) {
-            Box(
-                modifier = Modifier
-                    .alpha(contentAlpha)
-                    .size(FlockTheme.spacing.md)
-                    .clip(FlockTheme.shapes.xs)
-                    .background(hue)
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .alpha(contentAlpha)
+        Box(modifier = a11yWrapper.fillMaxWidth()) {
+            Row(
+                modifier = headerModifier
+                    .fillMaxWidth()
+                    .heightIn(min = FlockTheme.sizes.rowMinHeight + FlockTheme.spacing.sm)
+                    .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
             ) {
-                Text(
-                    text = name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                Box(
+                    modifier = Modifier
+                        .alpha(contentAlpha)
+                        .size(FlockTheme.spacing.md)
+                        .clip(FlockTheme.shapes.xs)
+                        .background(hue)
                 )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (onClick != null) {
-                Switch(
-                    checked = local,
-                    onCheckedChange = toggle,
-                    enabled = enabled,
-                    modifier = Modifier.semantics { contentDescription = name }
-                )
-            } else {
-                // The header owns the interaction, so there is one focus target.
-                Switch(checked = local, onCheckedChange = null, enabled = enabled)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .alpha(contentAlpha)
+                ) {
+                    Text(
+                        text = name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (onClick != null) {
+                    // Touch target of its own; its semantics are replaced by the wrapper's switch node.
+                    Switch(
+                        checked = local,
+                        onCheckedChange = toggle,
+                        enabled = enabled
+                    )
+                } else {
+                    // The header owns the interaction, so there is one focus target.
+                    Switch(checked = local, onCheckedChange = null, enabled = enabled)
+                }
             }
         }
         if (expandedContent != null) {
@@ -158,6 +216,10 @@ fun SensorSettingsRow(
         }
     }
 }
+
+/** Spoken label of a [SensorSettingsRow] header: "Bluetooth LE, Trackers, body cams". Pure. */
+internal fun sensorSettingsRowDescription(name: String, subtitle: String): String =
+    if (subtitle.isBlank()) name else "$name, $subtitle"
 
 /**
  * Primary-coloured text link inside a settings card, e.g. "Which devices to look for (24 of 31)".
@@ -213,7 +275,7 @@ fun SensitivitySlider(
         mutableFloatStateOf(snapSliderValue(value.toFloat(), floatRange, steps))
     }
     val current = sliderValueToInt(local, valueRange)
-    val state = sensitivityStateDescription(current, defaultValue, moreAlertsAtStart)
+    val state = sensitivitySliderStateDescription(current, defaultValue, moreAlertsAtStart)
     val advanced = LocalAdvancedMode.current
     val contentAlpha = if (enabled) 1f else FlockTheme.opacity.disabled
 
@@ -291,7 +353,14 @@ private const val MORE_ALERTS = "More alerts"
 private const val DEFAULT_LABEL = "Default"
 
 /**
- * Spoken state of a [SensitivitySlider]: "Default", "More alerts than default" or "Fewer alerts than default".
+ * Spoken state of a [SensitivitySlider]: the value, then its meaning, e.g. "55, More alerts than default" or
+ * "-90, Default". Read on every step while dragging, so the user hears both the number and which way it goes.
+ */
+internal fun sensitivitySliderStateDescription(value: Int, defaultValue: Int, moreAlertsAtStart: Boolean): String =
+    "$value, ${sensitivityStateDescription(value, defaultValue, moreAlertsAtStart)}"
+
+/**
+ * Meaning of a [SensitivitySlider] value: "Default", "More alerts than default" or "Fewer alerts than default".
  * With [moreAlertsAtStart] a value below the default alerts more.
  */
 internal fun sensitivityStateDescription(value: Int, defaultValue: Int, moreAlertsAtStart: Boolean): String {

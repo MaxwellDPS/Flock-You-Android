@@ -17,7 +17,8 @@ Everything stays on the device. A capture leaves it only when the user shares or
 
 ### Record (on a device)
 
-1. Settings > Test Mode > **Scan Capture & Replay**.
+1. Settings > System > Developer > **Test mode**, section **Scan capture & replay** (or search
+   Settings for "Test mode").
 2. Choose the options:
    - **Redact identifiers** (on by default), see [Redaction](#redaction).
    - **Location**: not recorded (default), coarse (rounded to 0.01 degrees, about 1 km) or exact.
@@ -54,7 +55,7 @@ What a replay does:
 - Results are marked: the first element of `matchedPatterns` is `[TEST_MODE,REPLAY]`. That
   makes them test data like test-mode scenarios: never merged with a real detection, no
   notification or vibration, no automation broadcast, not fed to cross-domain correlation.
-  **Remove test / replay detections** (or switching Test Mode off) deletes them.
+  **Remove test / replay detections** (or switching test mode off) deletes them.
 - Live Bluetooth and WiFi results are ignored while a replay runs, and the BLE / WiFi
   handlers' in-memory history (rate limits, spam windows, tracker sightings) is cleared
   before and after, so the result depends on the capture and not on what was nearby.

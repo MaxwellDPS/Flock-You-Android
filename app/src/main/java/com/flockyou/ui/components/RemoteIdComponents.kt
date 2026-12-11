@@ -23,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -159,7 +158,7 @@ private fun RemoteIdGroupTitle(text: String) {
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier
             .padding(bottom = FlockTheme.spacing.xxs)
-            .semantics { heading() }
+            .headingSemantics()
     )
 }
 
@@ -226,7 +225,8 @@ fun TrackerUwbNote(deviceType: DeviceType, modifier: Modifier = Modifier) {
                 Text(
                     text = "Ultra-wideband (UWB)",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.headingSemantics()
                 )
             }
             Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))

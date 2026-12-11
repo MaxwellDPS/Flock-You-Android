@@ -2,7 +2,14 @@
 
 package com.flockyou.ui.screens
 
-import androidx.compose.foundation.clickable
+import com.flockyou.ui.components.headingSemantics
+import com.flockyou.ui.components.accessibleClickable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -142,7 +149,8 @@ internal fun AddEditRuleBottomSheet(
                 Text(
                     text = if (existingRule != null) "Edit Custom Rule" else "Add Custom Rule",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.headingSemantics()
                 )
             }
 
@@ -160,11 +168,12 @@ internal fun AddEditRuleBottomSheet(
 
             // Scanner type selector
             item(key = "scanner_type", contentType = "chip_row") {
-                Text("Scanner Type", style = MaterialTheme.typography.labelMedium)
+                Text("Scanner Type", style = MaterialTheme.typography.labelMedium, modifier = Modifier.headingSemantics())
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalScroll(rememberScrollState())
+                        .selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
                 ) {
                     ScannerType.entries.forEach { scannerType ->
@@ -186,11 +195,12 @@ internal fun AddEditRuleBottomSheet(
 
             // Pattern type (filtered by scanner type)
             item(key = "pattern_type", contentType = "chip_row") {
-                Text("Pattern Type", style = MaterialTheme.typography.labelMedium)
+                Text("Pattern Type", style = MaterialTheme.typography.labelMedium, modifier = Modifier.headingSemantics())
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalScroll(rememberScrollState())
+                        .selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
                 ) {
                     availableRuleTypes.forEach { ruleType ->
@@ -241,7 +251,8 @@ internal fun AddEditRuleBottomSheet(
                         Text(
                             text = "Test Your Pattern",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.headingSemantics()
                         )
                         Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
                         Row(
@@ -261,7 +272,8 @@ internal fun AddEditRuleBottomSheet(
                             Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                             Button(
                                 onClick = { testResult = testPattern() },
-                                enabled = pattern.isNotEmpty() && testInput.isNotEmpty()
+                                enabled = pattern.isNotEmpty() && testInput.isNotEmpty(),
+                                modifier = Modifier.semantics { contentDescription = "Test the pattern" }
                             ) {
                                 Text("Test")
                             }
@@ -274,8 +286,11 @@ internal fun AddEditRuleBottomSheet(
                                 color = if (matches) FlockTheme.colors.statusActive.tintedContainer()
                                     else FlockTheme.colors.statusError.tintedContainer()
                             ) {
+                                // Polite live region: the result of the test the user just ran.
                                 Row(
-                                    modifier = Modifier.padding(FlockTheme.spacing.sm),
+                                    modifier = Modifier
+                                        .padding(FlockTheme.spacing.sm)
+                                        .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
@@ -299,11 +314,15 @@ internal fun AddEditRuleBottomSheet(
 
             // Device type selector
             item(key = "device_type", contentType = "picker") {
-                Text("Device Type", style = MaterialTheme.typography.labelMedium)
+                Text("Device Type", style = MaterialTheme.typography.labelMedium, modifier = Modifier.headingSemantics())
+                val shownDeviceType = if (advanced) deviceType.name else deviceType.name.replace("_", " ")
                 OutlinedCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { showDeviceTypePicker = true }
+                        .accessibleClickable(onClickLabel = "choose device type", role = Role.DropdownList) {
+                            showDeviceTypePicker = true
+                        }
+                        .semantics { contentDescription = "Device type, $shownDeviceType" }
                 ) {
                     Row(
                         modifier = Modifier
@@ -313,7 +332,7 @@ internal fun AddEditRuleBottomSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (advanced) deviceType.name else deviceType.name.replace("_", " "),
+                            text = shownDeviceType,
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Icon(Icons.Default.ArrowDropDown, contentDescription = null)

@@ -247,7 +247,9 @@ private fun SatelliteHistoryStripSection(buckets: List<SensorHourBucket>, recent
 private fun SatelliteHistoryRowCard(row: SatelliteHistoryRow, advanced: Boolean) {
     val event = row.event
     SatelliteCard {
+        // One TalkBack node per event: "T-Mobile Starlink, Network, Mar 3, 10:12:04, Unexpected".
         Row(
+            modifier = Modifier.semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
         ) {

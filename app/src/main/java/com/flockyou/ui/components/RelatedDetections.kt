@@ -1,7 +1,6 @@
 package com.flockyou.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -14,7 +13,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -151,14 +152,17 @@ private fun RelatedDetectionsHeader(
             text = "Related Detections",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f).headingSemantics()
         )
 
         // Count badge
         if (count > 0) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primaryContainer
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.clearAndSetSemantics {
+                    contentDescription = countContentDescription(count, "related detection", "related detections")
+                }
             ) {
                 Text(
                     text = count.toString(),
@@ -175,7 +179,11 @@ private fun RelatedDetectionsHeader(
             Spacer(modifier = Modifier.width(8.dp))
             TextButton(
                 onClick = onSeeAllClick,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                // Outside the button's own clickable, so this label is the one spoken
+                modifier = Modifier.semantics {
+                    onClick(label = "Show all related detections") { onSeeAllClick(); true }
+                }
             ) {
                 Text(
                     text = "See all ($count)",
@@ -236,14 +244,25 @@ private fun CompactDetectionCard(
     val threatColor = detection.threatLevel.toColor()
     val advanced = LocalAdvancedMode.current
     val timeAgo = lastSeenRowLabel(detection, System.currentTimeMillis())
+    // The address/SSID line and (advanced) RSSI are read too: the description replaces the card's texts.
+    val addressText = detectionAddressText(detection.macAddress, includeInternal = advanced)
+    val secondaryInfo = addressText
+        ?: detection.ssid
+        ?: detection.manufacturer
+    val description = compactDetectionCardDescription(
+        name = detection.deviceName,
+        deviceType = detection.deviceType.displayName,
+        threatLevel = detection.threatLevel,
+        secondary = secondaryInfo,
+        rssi = if (showRssi) detection.rssi else null,
+        timeAgo = timeAgo
+    )
 
     Card(
         modifier = modifier
             .width(160.dp)
-            .clickable(onClick = onClick)
-            .semantics {
-                contentDescription = "${detection.deviceType.displayName}, ${detection.threatLevel.displayName} threat, $timeAgo"
-            },
+            .accessibleClickable(onClickLabel = "Open detection", onClick = onClick)
+            .semantics { contentDescription = description },
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
@@ -291,10 +310,6 @@ private fun CompactDetectionCard(
 
             // Secondary info (address or SSID). The macAddress column is labelled by what it holds
             // ("Source key rts-cts-flood:5180", "Identifier ..."); an internal UUID only in advanced mode.
-            val addressText = detectionAddressText(detection.macAddress, includeInternal = advanced)
-            val secondaryInfo = addressText
-                ?: detection.ssid
-                ?: detection.manufacturer
             if (secondaryInfo != null) {
                 Text(
                     text = secondaryInfo,
@@ -364,7 +379,10 @@ private fun SeeAllCard(
     Card(
         modifier = modifier
             .width(120.dp)
-            .clickable(onClick = onClick),
+            .accessibleClickable(onClickLabel = "Show all related detections", onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = countContentDescription(remainingCount, "more related detection", "more related detections")
+            },
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
         ),
@@ -401,6 +419,26 @@ private fun SeeAllCard(
         }
     }
 }
+
+/**
+ * Spoken label of a compact related-detection card: "AirTag, AirTag, Threat level: High, Identifier AA:BB…,
+ * RSSI -65 dBm, 5m ago". The name is left out when it is the device type. Pure.
+ */
+internal fun compactDetectionCardDescription(
+    name: String?,
+    deviceType: String,
+    threatLevel: ThreatLevel,
+    secondary: String?,
+    rssi: Int?,
+    timeAgo: String
+): String = listOfNotNull(
+    name?.takeIf { it.isNotBlank() && it != deviceType },
+    deviceType,
+    threatLevelContentDescription(threatLevel),
+    secondary,
+    rssi?.let { "RSSI $it dBm" },
+    timeAgo
+).joinToString(", ")
 
 // ============================================================================
 // Previews

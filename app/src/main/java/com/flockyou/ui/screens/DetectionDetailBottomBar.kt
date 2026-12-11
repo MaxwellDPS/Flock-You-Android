@@ -26,8 +26,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
@@ -44,6 +46,20 @@ internal fun userVerdictOf(confirmedThreat: Boolean, fpCategory: String?): UserV
     fpCategory == USER_MARKED_FP_CATEGORY -> UserVerdict.SAFE
     else -> UserVerdict.NONE
 }
+
+/** Spoken label of the Safe button. */
+internal const val MARK_SAFE_LABEL = "Mark as safe"
+
+/** Spoken label of the Threat button. */
+internal const val MARK_THREAT_LABEL = "Mark as threat"
+
+/** Spoken state of the Safe button for [verdict]: "Marked safe" / "Not marked safe". */
+internal fun markSafeStateDescription(verdict: UserVerdict): String =
+    if (verdict == UserVerdict.SAFE) "Marked safe" else "Not marked safe"
+
+/** Spoken state of the Threat button for [verdict]: "Marked as threat" / "Not marked as threat". */
+internal fun markThreatStateDescription(verdict: UserVerdict): String =
+    if (verdict == UserVerdict.THREAT) "Marked as threat" else "Not marked as threat"
 
 /**
  * Pinned bottom bar of the detection detail: the current verdict as text, then "Safe" (outlined) and
@@ -78,6 +94,10 @@ internal fun DetectionDetailBottomBar(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = FlockTheme.sizes.touchTarget)
+                            .semantics {
+                                contentDescription = MARK_SAFE_LABEL
+                                stateDescription = markSafeStateDescription(verdict)
+                            }
                     ) {
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
@@ -93,6 +113,10 @@ internal fun DetectionDetailBottomBar(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = FlockTheme.sizes.touchTarget)
+                            .semantics {
+                                contentDescription = MARK_THREAT_LABEL
+                                stateDescription = markThreatStateDescription(verdict)
+                            }
                     ) {
                         Icon(
                             imageVector = Icons.Default.Warning,

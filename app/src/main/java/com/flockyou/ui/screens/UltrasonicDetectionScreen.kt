@@ -288,7 +288,9 @@ fun UltrasonicDetectionScreen(
 
             sensorSection(key = "us-privacy", contentType = "explainer") { UltrasonicPrivacyCard() }
             sensorSection(key = "us-known-frequencies", contentType = "expandable") { UltrasonicKnownFrequenciesCard() }
-            sensorSection(key = "us-diagnostics", contentType = "diagnostics") { UltrasonicDiagnostics(viewModel) }
+            sensorSection(key = "us-diagnostics", contentType = "diagnostics") {
+                UltrasonicDiagnostics(viewModel.sensorHealthState)
+            }
         }
     }
 }

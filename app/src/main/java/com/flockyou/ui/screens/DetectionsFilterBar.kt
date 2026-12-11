@@ -17,6 +17,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
@@ -103,6 +105,16 @@ internal fun advancedFilterSummary(fpFilterThreshold: Float, matchAll: Boolean):
 
 /** Human name of a device type for its removable chip ("FLOCK SAFETY CAMERA" -> as the old chip read). Pure. */
 internal fun deviceTypeChipLabel(type: DeviceType): String = type.name.replace("_", " ")
+
+/** TalkBack action of a removable chip (drawn with a close glyph): "Double-tap to remove filter". */
+internal const val REMOVE_FILTER_ACTION = "remove filter"
+
+/** TalkBack action of the "+N more" chip. */
+internal const val OPEN_ALL_FILTERS_ACTION = "open all filters"
+
+/** Names what a tap on the chip does; outer semantics win over the chip's own click label. */
+private fun Modifier.chipActionLabel(label: String, action: () -> Unit): Modifier =
+    semantics { onClick(label = label) { action(); true } }
 
 /**
  * Horizontally scrolling chip row. Every change goes straight to the ViewModel setters; nothing is filtered
@@ -216,22 +228,26 @@ internal fun DetectionsFilterBar(
                     label = level.name,
                     selected = true,
                     onToggle = onClearThreatLevel,
-                    leadingIcon = Icons.Filled.Close
+                    leadingIcon = Icons.Filled.Close,
+                    modifier = Modifier.chipActionLabel(REMOVE_FILTER_ACTION, onClearThreatLevel)
                 )
             }
             shownDeviceTypes.forEach { type ->
+                val remove = { onRemoveDeviceType(type) }
                 ToggleFilterChip(
                     label = deviceTypeChipLabel(type),
                     selected = true,
-                    onToggle = { onRemoveDeviceType(type) },
-                    leadingIcon = Icons.Filled.Close
+                    onToggle = remove,
+                    leadingIcon = Icons.Filled.Close,
+                    modifier = Modifier.chipActionLabel(REMOVE_FILTER_ACTION, remove)
                 )
             }
             if (filters.filterDeviceTypes.size > MAX_DEVICE_TYPE_CHIPS) {
                 ToggleFilterChip(
                     label = "+${filters.filterDeviceTypes.size - MAX_DEVICE_TYPE_CHIPS} more",
                     selected = true,
-                    onToggle = onOpenAllFilters
+                    onToggle = onOpenAllFilters,
+                    modifier = Modifier.chipActionLabel(OPEN_ALL_FILTERS_ACTION, onOpenAllFilters)
                 )
             }
             if (filters.filterThreatLevel != null || filters.filterDeviceTypes.isNotEmpty()) {

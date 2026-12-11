@@ -1,7 +1,6 @@
 package com.flockyou.ui.components.sensor
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,14 +30,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.accessibleClickable
 import com.flockyou.ui.components.color
+import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 
@@ -74,7 +75,7 @@ fun SensorExplainerCard(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { heading() }
+                modifier = Modifier.headingSemantics()
             )
             Text(
                 text = body,
@@ -83,6 +84,7 @@ fun SensorExplainerCard(
             )
             bullets.forEach { (icon, text) ->
                 Row(
+                    modifier = Modifier.semantics(mergeDescendants = true) {},
                     horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
                     verticalAlignment = Alignment.Top
                 ) {
@@ -123,7 +125,8 @@ fun SensorLinkRow(
             .heightIn(min = FlockTheme.sizes.touchTarget)
             .clip(FlockTheme.shapes.md)
             .background(MaterialTheme.colorScheme.surface)
-            .clickable(role = Role.Button, onClick = onClick)
+            // One button node: title, subtitle and trailing count merge; "Double-tap to open".
+            .accessibleClickable(onClickLabel = "open", role = Role.Button, onClick = onClick)
             .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.md),
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
         verticalAlignment = Alignment.CenterVertically
@@ -189,7 +192,8 @@ fun SensorEmptyState(
             text = title,
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            modifier = Modifier.headingSemantics()
         )
         Text(
             text = body,
@@ -231,8 +235,10 @@ fun SensorStatGrid(
 
 @Composable
 private fun StatCell(stat: SensorStat, modifier: Modifier) {
+    // A toned value ("Paused" in amber) is also spoken with its meaning, not by colour only.
+    val toneText = stat.tone?.let { statusToneDescription(it) }?.takeIf { !it.equals(stat.value, ignoreCase = true) }
     Column(
-        modifier = modifier.semantics(mergeDescendants = true) {},
+        modifier = modifier.semantics(mergeDescendants = true) { if (toneText != null) stateDescription = toneText },
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
     ) {
         Text(

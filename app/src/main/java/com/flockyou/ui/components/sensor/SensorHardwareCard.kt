@@ -26,8 +26,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.config.OemFeatureFlags
@@ -38,6 +39,7 @@ import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.screens.HardwareState
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
@@ -142,7 +144,7 @@ fun SensorHardwareCard(
                 text = "Hardware",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { heading() }
+                modifier = Modifier.headingSemantics()
             )
             radio.phoneRadio?.let { phone ->
                 HardwareRow(icon = { HardwareIcon(Icons.Filled.PhoneAndroid) }, title = "This phone", subtitle = phone)
@@ -172,7 +174,8 @@ fun SensorHardwareCard(
                     Text(
                         text = "Other boards",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.headingSemantics()
                     )
                     boards.other.forEach { board -> BoardRow(board = board, advanced = true) }
                 }
@@ -229,7 +232,8 @@ private fun HardwareRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = FlockTheme.sizes.touchTarget)
-            .semantics(mergeDescendants = true) {},
+            // One node per row; the board's status chip is spoken as the row's state ("Capturing", "Not working").
+            .semantics(mergeDescendants = true) { if (chip != null) stateDescription = chip.first },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
     ) {
@@ -246,7 +250,9 @@ private fun HardwareRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        if (chip != null) StatusChip(label = chip.first, tone = chip.second)
+        if (chip != null) {
+            StatusChip(label = chip.first, tone = chip.second, modifier = Modifier.clearAndSetSemantics { })
+        }
     }
 }
 

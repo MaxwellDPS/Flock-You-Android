@@ -15,12 +15,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.R
 import com.flockyou.monitoring.ScannerThreadingMonitor
@@ -36,6 +37,7 @@ import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.color
+import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.sensor.SensorDiagnosticsSection
 import com.flockyou.ui.components.sensor.diagnosticsTime
 import com.flockyou.ui.components.sensor.icon
@@ -90,7 +92,9 @@ private fun RfTechSubheading(text: String) {
         text = text,
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = FlockTheme.spacing.sm)
+        modifier = Modifier
+            .padding(top = FlockTheme.spacing.sm)
+            .headingSemantics()
     )
 }
 
@@ -218,12 +222,7 @@ private fun RfEnvironmentRows(rfStatus: RfSignalAnalyzer.RfEnvironmentStatus) {
     KeyValueRow(label = "Environment risk", value = rfStatus.environmentRisk.displayName)
     KeyValueRow(label = "Last scan", value = UiTimeFormat.format(rfStatus.lastScanTime, RF_TIME_PATTERN))
 
-    Text(
-        text = "Band distribution",
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = FlockTheme.spacing.sm)
-    )
+    RfTechSubheading("Band distribution")
     RfBandBar("2.4 GHz", rfStatus.band24GHz, rfStatus.totalNetworks, MaterialTheme.colorScheme.primary)
     RfBandBar("5 GHz", rfStatus.band5GHz, rfStatus.totalNetworks, MaterialTheme.colorScheme.secondary)
     RfBandBar("6 GHz", rfStatus.band6GHz, rfStatus.totalNetworks, MaterialTheme.colorScheme.tertiary)
@@ -235,7 +234,8 @@ private fun RfBandBar(label: String, count: Int, total: Int, color: Color) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .semantics(mergeDescendants = true) { contentDescription = "$label: $count of $total networks" },
+            // One node; the bar's length is spoken as "N of M networks".
+            .clearAndSetSemantics { contentDescription = "$label: $count of $total networks" },
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
     ) {
         Row(modifier = Modifier.fillMaxWidth()) {
@@ -274,15 +274,17 @@ internal fun RfDiagnosticsItem(
     rfState: RfUiState?
 ) {
     val health by healthFlow.collectAsStateWithLifecycle()
-    val extra = buildList {
-        add(RawField("Service scanning", if (health.isScanning) "Yes" else "No"))
-        if (rfState != null) {
-            add(RawField("Anomalies (all)", rfState.allAnomalies.size.toString()))
-            add(RawField("Anomalies (simple mode)", rfState.anomalies.size.toString()))
-            add(RawField("Timeline events", rfState.events.size.toString()))
-            add(RawField("Drones tracked", rfState.detectedDrones.size.toString()))
+    val extra = remember(health.isScanning, lists, rfState) {
+        buildList {
+            add(RawField("Service scanning", if (health.isScanning) "Yes" else "No"))
+            if (rfState != null) {
+                add(RawField("Anomalies (all)", rfState.allAnomalies.size.toString()))
+                add(RawField("Anomalies (simple mode)", rfState.anomalies.size.toString()))
+                add(RawField("Timeline events", rfState.events.size.toString()))
+                add(RawField("Drones tracked", rfState.detectedDrones.size.toString()))
+            }
+            if (lists != null) add(RawField("Hidden from simple mode", lists.advancedOnlyCount.toString()))
         }
-        if (lists != null) add(RawField("Hidden from simple mode", lists.advancedOnlyCount.toString()))
     }
     SensorDiagnosticsSection(
         subsystemStatus = null,

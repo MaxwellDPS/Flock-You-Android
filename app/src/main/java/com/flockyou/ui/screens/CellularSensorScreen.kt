@@ -67,11 +67,14 @@ fun CellularSensorScreen(
     val advanced = LocalAdvancedMode.current
 
     val presentation = remember(cellular.cellularStatus) { cellular.cellularStatus.presentation() }
-    val headerStatus = remember(presentation) { SensorHeaderStatus(presentation.label, presentation.tone) }
+    val headerStatus = remember(presentation) { SensorHeaderStatus(presentation.label, presentation.tone, detail = presentation.detail) }
     val onEnabledChange = remember<(Boolean) -> Unit>(viewModel) {
         { on -> viewModel.setSensorEnabled(DetectionProtocol.CELLULAR, on) }
     }
     val onStartScanning = remember<() -> Unit>(viewModel) { { viewModel.toggleScanning() } }
+    val onOpenCellInfo = remember<() -> Unit>(onNavigate) { { onNavigate(Route.CellInfo) } }
+    val onOpenTimeline = remember<() -> Unit>(onNavigate) { { onNavigate(Route.CellTimeline) } }
+    val onOpenSatellite = remember<() -> Unit>(onNavigate) { { onNavigate(Route.SatelliteDetection) } }
 
     var showAllAnomalies by rememberSaveable { mutableStateOf(false) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
@@ -148,7 +151,7 @@ fun CellularSensorScreen(
             CellularHeroCard(
                 cellStatus = cellular.cellStatus,
                 previousGenerationNote = previousGeneration,
-                onClick = { onNavigate(Route.CellInfo) }
+                onClick = onOpenCellInfo
             )
         }
         sensorSection(key = "cell-info-link", contentType = "link") {
@@ -156,7 +159,8 @@ fun CellularSensorScreen(
                 icon = Icons.Default.CellTower,
                 title = "Cell info",
                 subtitle = "Serving and neighbour cells, radio details",
-                onClick = { onNavigate(Route.CellInfo) }
+                onClick = onOpenCellInfo,
+                modifier = Modifier.clickActionLabel(label = "Open cell info", onClick = onOpenCellInfo)
             )
         }
 
@@ -166,7 +170,7 @@ fun CellularSensorScreen(
                     buckets = cellular.history24h,
                     towersSeen = towerCounts.first,
                     towersNew = towerCounts.second,
-                    onSeeAll = { onNavigate(Route.CellTimeline) }
+                    onSeeAll = onOpenTimeline
                 )
             }
         }
@@ -176,7 +180,8 @@ fun CellularSensorScreen(
                 title = "Tower timeline and map",
                 subtitle = "${cellular.cellularEvents.size} events",
                 trailing = "${towers.size}",
-                onClick = { onNavigate(Route.CellTimeline) }
+                onClick = onOpenTimeline,
+                modifier = Modifier.clickActionLabel(label = "Open tower timeline", onClick = onOpenTimeline)
             )
         }
 
@@ -206,14 +211,15 @@ fun CellularSensorScreen(
             sensorSectionHeader(
                 key = "towers-header",
                 title = "Recent towers (${towers.size})",
-                action = "See all" to { onNavigate(Route.CellTimeline) }
+                action = "See all" to onOpenTimeline
             )
             items(items = recentTowers, key = { it.key }, contentType = { "cell-tower" }) { row ->
                 val tower = row.item
-                CellTowerRow(
-                    tower = tower,
-                    onClick = { if (Route.isValidCellId(tower.cellId)) onNavigate(Route.CellTower(tower.cellId)) }
-                )
+                val cellId = tower.cellId
+                val onOpenTower = remember(cellId, onNavigate) {
+                    { if (Route.isValidCellId(cellId)) onNavigate(Route.CellTower(cellId)) }
+                }
+                CellTowerRow(tower = tower, onClick = onOpenTower)
             }
             sensorSection(key = "towers-clear", contentType = "action") {
                 TextButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) {
@@ -228,7 +234,8 @@ fun CellularSensorScreen(
                 title = "Satellite",
                 subtitle = if (cellular.satelliteConnected) "Connected to a satellite (NTN) network now" else "Not on a satellite link",
                 trailing = if (cellular.satelliteConnected) "Connected" else null,
-                onClick = { onNavigate(Route.SatelliteDetection) }
+                onClick = onOpenSatellite,
+                modifier = Modifier.clickActionLabel(label = "Open satellite screen", onClick = onOpenSatellite)
             )
         }
 

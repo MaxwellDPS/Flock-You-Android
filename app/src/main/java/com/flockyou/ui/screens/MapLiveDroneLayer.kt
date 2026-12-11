@@ -56,6 +56,7 @@ import com.flockyou.detection.remoteid.LiveDrones
 import com.flockyou.service.ScanningServiceConnection
 import com.flockyou.ui.components.DroneMapLayer
 import com.flockyou.ui.components.liveDroneMapPoints
+import com.flockyou.ui.components.expandableSemantics
 import com.flockyou.ui.theme.FlockTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -294,6 +295,7 @@ fun LiveDronePanel(state: LiveDroneMapState, modifier: Modifier = Modifier) {
                     .fillMaxWidth()
                     .heightIn(min = FlockTheme.sizes.touchTarget)
                     .clickable(role = Role.Button, onClickLabel = if (expanded) "Collapse" else "Expand") { expanded = !expanded }
+                    .expandableSemantics(expanded)
                     .padding(horizontal = FlockTheme.spacing.md),
                 verticalAlignment = Alignment.CenterVertically
             ) {

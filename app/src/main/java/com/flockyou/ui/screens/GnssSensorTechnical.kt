@@ -140,6 +140,13 @@ private fun cn0Color(cn0: Float): Color = when {
     else -> FlockTheme.colors.signalWeak
 }
 
+/** Spoken word for the C/N0 colour of [cn0Color]. */
+private fun cn0StrengthWord(cn0: Float): String = when {
+    cn0 >= CN0_STRONG_DBHZ -> "strong"
+    cn0 >= CN0_USABLE_DBHZ -> "usable"
+    else -> "weak"
+}
+
 /** Two compact mono lines per satellite; one accessibility node with every value. */
 @Composable
 private fun GnssSatelliteRow(sv: SatelliteInfo) {
@@ -152,9 +159,11 @@ private fun GnssSatelliteRow(sv: SatelliteInfo) {
         append(if (sv.hasAlmanac) "ALM" else "---")
     }
     val mhz = sv.carrierFrequencyHz?.let { String.format(Locale.US, "%.2f", it / HZ_PER_MHZ) } ?: "—"
-    val spoken = "${sv.constellation.displayName} ${sv.svid}, ${if (sv.usedInFix) "in fix" else "not in fix"}, " +
+    // "GPS 12, C/N0 38.0 dB-Hz, strong, used in fix, ...": the C/N0 colour is spoken as a word.
+    val spoken = "${sv.constellation.displayName} ${sv.svid}, C/N0 $cn0 dB-Hz, ${cn0StrengthWord(sv.cn0DbHz)}, " +
+        "${if (sv.usedInFix) "used in fix" else "not in fix"}, " +
         "elevation ${sv.elevationDegrees.toInt()} degrees, azimuth ${sv.azimuthDegrees.toInt()} degrees, " +
-        "C/N0 $cn0 dB-Hz, baseband $baseband, ephemeris ${yesNo(sv.hasEphemeris)}, " +
+        "baseband $baseband, ephemeris ${yesNo(sv.hasEphemeris)}, " +
         "almanac ${yesNo(sv.hasAlmanac)}, carrier $mhz MHz"
     val mono = FlockTheme.typography.dataSmall
     val dim = MaterialTheme.colorScheme.onSurfaceVariant

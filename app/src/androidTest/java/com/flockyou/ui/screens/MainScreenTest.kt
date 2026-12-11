@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -22,6 +23,9 @@ import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.DetectionSettingsRepository
 import com.flockyou.data.model.Detection
 import com.flockyou.data.repository.DetectionRepository
+import com.flockyou.ui.components.UiTestTags
+import com.flockyou.ui.navigation.MainTab
+import com.flockyou.ui.navigation.uiTestTag
 import com.flockyou.utils.TestDataFactory
 import com.flockyou.utils.TestHelpers
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -49,7 +53,9 @@ import javax.inject.Inject
  * - Home is the start destination; each tab opens its screen; rapid switching does not crash.
  * - A detection inserted into the repository appears on the Detections tab, and one tap opens the
  *   full-screen detail in simple and in advanced mode; Back returns to the list.
- * - Detections search field.
+ * - Detections search field, the stable list / row test tags, and the filter sheet ("Filters")
+ *   opened from the Detections overflow.
+ * - Service health is reached from Settings > System (it is no longer a Home button).
  *
  * Removed with the old UI (see MAINSCREEN_TEST_COVERAGE.md): History / Cellular / Flipper pager
  * tabs, the History filter-button-in-top-bar test, the expand-on-first-tap card and the detail
@@ -94,8 +100,18 @@ class MainScreenTest {
 
     // ==================== Helpers ====================
 
-    /** A bottom bar item: a selectable node whose description starts with the tab label. */
-    private fun tab(label: String): SemanticsMatcher = hasContentDescription(label, substring = true) and isSelectable()
+    /**
+     * A bottom bar item, found by its stable test tag (UiTestTags.TAB_*). Tabs that are not in the
+     * bar (the removed pager tabs) fall back to a description match so absence can be asserted.
+     */
+    private fun tab(label: String): SemanticsMatcher {
+        val tag = MainTab.entries.firstOrNull { it.label == label }?.uiTestTag
+        return if (tag != null) {
+            hasTestTag(tag) and isSelectable()
+        } else {
+            hasContentDescription(label, substring = true) and isSelectable()
+        }
+    }
 
     /** Skips the test when MainActivity is not showing the main shell (permission wizard, lock). */
     private fun assumeShellVisible() {
@@ -197,7 +213,17 @@ class MainScreenTest {
         openTab("Map")
 
         composeTestRule.onNode(tab("Map")).assertIsSelected()
-        composeTestRule.onNodeWithContentDescription("Route sweep report").assertExists()
+        waitForNode(hasTestTag(UiTestTags.MAP_VIEW))
+    }
+
+    @Test
+    fun canNavigateToHome_showsHomeList() {
+        assumeShellVisible()
+
+        openTab("Detections")
+        openTab("Home")
+
+        waitForNode(hasTestTag(UiTestTags.HOME))
     }
 
     @Test
@@ -295,6 +321,47 @@ class MainScreenTest {
 
         waitForNode(tab("Detections"))
         composeTestRule.onNode(tab("Detections")).assertIsSelected()
+    }
+
+    @Test
+    fun detections_listUsesStableRowTag() {
+        assumeShellVisible()
+        val detection = TestDataFactory.createFlockSafetyCameraDetection()
+        insert(detection)
+
+        openTab("Detections")
+
+        waitForNode(hasTestTag(UiTestTags.DETECTIONS_LIST))
+        waitForNode(hasTestTag(UiTestTags.detectionRow(detection.id)))
+    }
+
+    @Test
+    fun detections_canOpenFilterSheet() {
+        assumeShellVisible()
+        openTab("Detections")
+
+        // Filters live on the Detections tab: overflow "More options" > "All filters" opens the sheet
+        composeTestRule.onNode(hasContentDescription("More options", substring = true)).performClick()
+        composeTestRule.onNodeWithText("All filters", substring = true).performClick()
+
+        waitForNode(hasText("Filters"))
+        composeTestRule.onNodeWithText("Quick Filters").assertExists()
+    }
+
+    @Test
+    fun settings_serviceHealthIsUnderSystem() {
+        assumeShellVisible()
+
+        // Home top bar > Settings hub > System > Service health
+        composeTestRule.onNodeWithContentDescription("Settings").performClick()
+        waitForNode(hasText("Settings"))
+        composeTestRule.onAllNodes(hasScrollToIndexAction()).onFirst()
+            .performScrollToNode(hasText("Service health"))
+        composeTestRule.onAllNodes(hasText("System")).onFirst().assertExists()
+        composeTestRule.onAllNodes(hasText("Service health") and hasClickAction()).onFirst().performClick()
+
+        // The pushed Service health screen (its top bar title)
+        waitForNode(hasText("Service health") and hasClickAction().not())
     }
 
     @Test

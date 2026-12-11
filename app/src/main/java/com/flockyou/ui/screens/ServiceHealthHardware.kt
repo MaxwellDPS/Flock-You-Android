@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,6 +37,7 @@ import com.flockyou.ui.theme.FlockYouTheme
 // the Sensors card, and the "USB sniffer boards" section (one row per board). Pure helpers first, then composables.
 
 /** Which hardware features this build has (OemFeatureFlags); a feature compiled out has no row and no section. */
+@Immutable
 internal data class HardwareHealthFeatures(
     val wifiMonitor: Boolean,
     val espSniffer: Boolean
@@ -253,8 +255,11 @@ internal fun EspBoardCard(board: EspBoardRow) {
             modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.md),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
         ) {
+            // Chip, activity and capture state are read as one node ("ESP32-C6, Capturing Wi-Fi..., Capturing").
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {},
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
             ) {

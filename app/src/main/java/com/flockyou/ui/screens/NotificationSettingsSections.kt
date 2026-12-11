@@ -1,5 +1,8 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.headingSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -192,14 +195,19 @@ private fun FullScreenAlertsGroupContent(
         SettingsGroup(title = "Full-screen alerts") {
             // Not an optimistic SwitchRow: turning it on without the overlay permission opens the
             // system permission screen instead, and the switch must stay off.
+            // A switch row for accessibility (role Switch, On / Off), controlled rather than optimistic.
             SettingsRow(
                 title = "Emergency popup",
                 subtitle = "Full-screen CMAS/WEA-style alert for critical threats",
                 icon = Icons.Default.Warning,
-                onClick = {
-                    if (!popupOn && !hasOverlayPermission) onRequestPermission()
-                    else onUpdate { it.copy(emergencyPopupEnabled = !popupOn) }
-                },
+                modifier = Modifier.toggleable(
+                    value = popupOn,
+                    role = Role.Switch,
+                    onValueChange = {
+                        if (!popupOn && !hasOverlayPermission) onRequestPermission()
+                        else onUpdate { it.copy(emergencyPopupEnabled = !popupOn) }
+                    }
+                ),
                 trailing = { Switch(checked = popupOn, onCheckedChange = null) }
             )
             if (popupOn && !hasOverlayPermission) {
@@ -261,7 +269,11 @@ private fun OverlayPermissionWarning(onGrant: () -> Unit) {
                 tint = MaterialTheme.colorScheme.error,
                 modifier = Modifier.size(FlockTheme.sizes.iconSm)
             )
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics(mergeDescendants = true) {}
+            ) {
                 Text(
                     text = "Permission required",
                     style = MaterialTheme.typography.labelMedium,
@@ -274,7 +286,10 @@ private fun OverlayPermissionWarning(onGrant: () -> Unit) {
                     color = MaterialTheme.colorScheme.onErrorContainer
                 )
             }
-            TextButton(onClick = onGrant) { Text("Grant") }
+            TextButton(
+                onClick = onGrant,
+                modifier = Modifier.semantics { contentDescription = "Grant display over other apps permission" }
+            ) { Text("Grant") }
         }
     }
 }
@@ -287,7 +302,7 @@ internal fun VibratePatternDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Vibration pattern") },
+        title = { Text("Vibration pattern", modifier = Modifier.headingSemantics()) },
         text = {
             Column(modifier = Modifier.selectableGroup()) {
                 VibratePattern.entries.forEach { pattern ->
@@ -327,7 +342,7 @@ internal fun QuietHoursDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Quiet hours") },
+        title = { Text("Quiet hours", modifier = Modifier.headingSemantics()) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                 Text(
@@ -335,8 +350,11 @@ internal fun QuietHoursDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text("Start time", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+                Text("Start time", style = MaterialTheme.typography.labelMedium, modifier = Modifier.headingSemantics())
+                Row(
+                    modifier = Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+                ) {
                     hourChoices(listOf(21, 22, 23, 0), startHour).forEach { hour ->
                         FilterChip(
                             selected = selectedStart == hour,
@@ -345,8 +363,11 @@ internal fun QuietHoursDialog(
                         )
                     }
                 }
-                Text("End time", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+                Text("End time", style = MaterialTheme.typography.labelMedium, modifier = Modifier.headingSemantics())
+                Row(
+                    modifier = Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+                ) {
                     hourChoices(listOf(6, 7, 8, 9), endHour).forEach { hour ->
                         FilterChip(
                             selected = selectedEnd == hour,

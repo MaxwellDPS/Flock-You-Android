@@ -2,6 +2,8 @@
 
 package com.flockyou.ui.screens.settings
 
+import androidx.compose.ui.semantics.semantics
+import com.flockyou.ui.components.headingSemantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -134,7 +136,8 @@ private fun AutomationExplainer() {
                 Text(
                     text = "Let automation apps react to detections",
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.headingSemantics()
                 )
                 Text(
                     text = "Flock You can send an Android broadcast intent when it finds something, " +
@@ -145,7 +148,11 @@ private fun AutomationExplainer() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 AUTOMATION_ACTIONS.forEach { (action, label) ->
-                    Column(modifier = Modifier.padding(top = FlockTheme.spacing.xxs)) {
+                    Column(
+                        modifier = Modifier
+                            .padding(top = FlockTheme.spacing.xxs)
+                            .semantics(mergeDescendants = true) {}
+                    ) {
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelMedium,

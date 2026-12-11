@@ -19,10 +19,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.flockyou.shannon.ShannonAnomaly
 import com.flockyou.ui.components.ExpandableSection
@@ -246,7 +249,13 @@ private fun ShannonStatusCard(shannon: ShannonSectionModel, advanced: Boolean) {
             CardTitle(text = "Diag session", icon = Icons.Filled.Memory)
             StatusChip(label = shannon.status.label, tone = shannon.status.tone)
         }
-        KeyValueRow(label = "Status", value = shannon.status.label, mono = false)
+        // The Shannon diag status row is always drawn and announced politely when the session state changes.
+        KeyValueRow(
+            label = "Status",
+            value = shannon.status.label,
+            mono = false,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+        )
         shannon.status.detail?.let { KeyValueRow(label = "Detail", value = it, mono = false) }
         KeyValueRow(label = "Anomalies", value = shannonAnomalyCountText(shannon.anomalies.size), mono = false)
         if (advanced) {
@@ -264,6 +273,9 @@ private fun ShannonStatusCard(shannon: ShannonSectionModel, advanced: Boolean) {
 
 @Composable
 private fun ShannonAnomalyItem(anomaly: ShannonAnomaly) {
+    val details = remember(anomaly) {
+        linkedMapOf<String, Any?>("id" to anomaly.id, "type" to anomaly.type.name) + anomaly.details
+    }
     SensorAnomalyCard(
         icon = Icons.Filled.Memory,
         title = anomaly.type.displayName,
@@ -272,7 +284,7 @@ private fun ShannonAnomalyItem(anomaly: ShannonAnomaly) {
         timestamp = anomaly.timestamp,
         description = anomaly.description,
         subtitle = "Shannon · ${anomaly.severity.displayName}",
-        technicalDetails = linkedMapOf<String, Any?>("id" to anomaly.id, "type" to anomaly.type.name) + anomaly.details,
+        technicalDetails = details,
         rawObject = anomaly
     )
 }

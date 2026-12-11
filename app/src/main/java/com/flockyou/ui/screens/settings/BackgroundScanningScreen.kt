@@ -2,6 +2,7 @@
 
 package com.flockyou.ui.screens.settings
 
+import androidx.compose.ui.semantics.semantics
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -236,7 +237,9 @@ private fun KeepRunningGroup(
 ) {
     val unrestricted = powerState.ignoringBatteryOptimizations
     SettingsGroup(title = "Keep running") {
+        // Static row: merged, so title, subtitle and the status chip are read together.
         SettingsRow(
+            modifier = Modifier.semantics(mergeDescendants = true) {},
             title = "Battery optimization",
             subtitle = if (unrestricted) {
                 "Unrestricted - scanning will run continuously"
@@ -322,6 +325,7 @@ private fun ScanTimingGroup(
         )
         SettingsDivider()
         SettingsRow(
+            modifier = Modifier.semantics(mergeDescendants = true) {},
             title = modeTitle,
             subtitle = modeLine,
             icon = Icons.Filled.Info

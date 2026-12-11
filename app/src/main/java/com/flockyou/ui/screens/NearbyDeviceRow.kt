@@ -47,8 +47,24 @@ import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.TechnicalDetailsSection
+import com.flockyou.ui.components.expandedStateDescription
+import com.flockyou.ui.components.signalContentDescription
 import com.flockyou.ui.theme.FlockTheme
 import java.util.Locale
+
+/**
+ * Spoken summary of a Nearby row (the row is one TalkBack node): sensor, name, tag (Yours /
+ * Tracker / Camera) and signal, e.g. "Bluetooth, Tile, Tracker, Signal -58 dBm, Good". Advanced
+ * mode adds the full identifier line as drawn ("random · 6E:21:4F:0A:11:9A"), so what is on screen
+ * stays readable. Pure.
+ */
+internal fun nearbyRowContentDescription(row: NearbyDeviceRowModel, advanced: Boolean): String = buildString {
+    append(if (row.isBle) "Bluetooth" else "Wi-Fi")
+    append(", ").append(row.device.name ?: "No name")
+    row.tag?.let { append(", ").append(it.label) }
+    if (advanced) append(", ").append(row.idLineFull)
+    append(", ").append(signalContentDescription(row.device.rssi, null))
+}
 
 /**
  * One Nearby device row (design: docs/ui-rework/designs/Nearby.dc.html): icon tinted by RSSI band,
@@ -75,6 +91,7 @@ internal fun NearbyDeviceRow(
     val advanced = LocalAdvancedMode.current
     val device = row.device
     val iconTint = rssiToColor(device.rssi)
+    val description = remember(row, advanced) { nearbyRowContentDescription(row, advanced) }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -90,7 +107,10 @@ internal fun NearbyDeviceRow(
                         onClickLabel = if (expanded) "Collapse" else "Expand",
                         onClick = onToggleExpanded
                     )
-                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                    .semantics { stateDescription = expandedStateDescription(expanded) }
+                    // One node: name, tag and signal (identifier too in advanced mode); the
+                    // icon, chip and bars below are not announced separately.
+                    .clearAndSetSemantics { contentDescription = description }
                     .padding(horizontal = FlockTheme.spacing.md, vertical = FlockTheme.spacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)

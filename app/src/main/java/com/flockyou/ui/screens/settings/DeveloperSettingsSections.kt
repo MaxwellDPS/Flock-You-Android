@@ -17,14 +17,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.R
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.ScanSettings
@@ -44,13 +42,10 @@ import com.flockyou.ui.components.SectionHeader
 import com.flockyou.ui.components.excludingKeys
 import com.flockyou.ui.components.flattenRawFields
 import com.flockyou.ui.screens.MainViewModel
-import com.flockyou.ui.screens.ScanTimingSettingsHolder
-import com.flockyou.ui.screens.SettingsViewModel
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -154,7 +149,12 @@ internal fun LearnedSignaturesHeader(count: Int?, onReload: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)) {
         SectionHeader(
             title = if (count == null) "Learned signatures" else "Learned signatures ($count)",
-            action = { TextButton(onClick = onReload) { Text("Reload") } }
+            action = {
+                TextButton(
+                    onClick = onReload,
+                    modifier = Modifier.semantics { contentDescription = "Reload learned signatures" }
+                ) { Text("Reload") }
+            }
         )
         // The learning-mode switch lives in the :scanning process and is not sent over IPC.
         KeyValueRow(
@@ -187,7 +187,8 @@ internal fun LearnedSignatureCard(row: LearnedSignatureRow, modifier: Modifier =
         Column(modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm)) {
             Text(
                 text = signature.name ?: "Unnamed device",
-                style = MaterialTheme.typography.titleSmall
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() }
             )
             KeyValueRow(label = "id", value = signature.id)
             KeyValueRow(label = "name", value = signature.name)
@@ -258,23 +259,18 @@ internal fun oemFeatureFlagRows(): List<Pair<String, Boolean>> = listOf(
 )
 
 /**
- * The advanced-only "Technical details" section of the Developer page. Its flows (scan settings, scan
- * statistics, live scan configuration, detection breakdown) are collected only while the section is
- * expanded.
- *
- * [liveScanConfig] is the scanning service's current [ScanConfig] as received over IPC (null until
- * the service has reported it). It is a parameter rather than read here because the client-side
- * StateFlow lives on the service connection, which the screen owns.
+ * The advanced-only "Technical details" section of the Developer page: an [ExpandableSection] whose
+ * [content] is composed only while it is expanded, so the flows the caller collects in [content]
+ * (scan settings, scan statistics, live scan configuration, detection breakdown) are collected only then.
+ * The caller collects them and passes plain values to [DeveloperTechnicalContent]; no ViewModel or
+ * StateFlow is passed down here.
  */
 @Composable
 internal fun DeveloperTechnicalDetails(
-    mainViewModel: MainViewModel,
-    settingsViewModel: SettingsViewModel,
-    advancedMode: Boolean,
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    liveScanConfig: StateFlow<ScanConfig?>? = null
+    content: @Composable () -> Unit
 ) {
     ExpandableSection(
         title = "Technical details",
@@ -284,23 +280,7 @@ internal fun DeveloperTechnicalDetails(
         subtitle = "Build, privilege mode, feature flags, scan configuration, detection counts",
         icon = Icons.Filled.Code
     ) {
-        val scanTiming: ScanTimingSettingsHolder = hiltViewModel()
-        val scanSettings by scanTiming.settings.collectAsStateWithLifecycle()
-        val scanStats by settingsViewModel.scanStats.collectAsStateWithLifecycle()
-        val scanConfig = liveScanConfig?.collectAsStateWithLifecycle()?.value
-        val breakdownFlow = remember(mainViewModel) { detectionBreakdownFlow(mainViewModel) }
-        val breakdown by breakdownFlow.collectAsStateWithLifecycle(initialValue = null)
-        val buildInfo = remember(mainViewModel) { DeveloperBuildInfo.current(mainViewModel.getAppVersion()) }
-
-        DeveloperTechnicalContent(
-            buildInfo = buildInfo,
-            advancedMode = advancedMode,
-            privilegeMode = mainViewModel.privilegeMode,
-            scanSettings = scanSettings,
-            scanStats = scanStats,
-            breakdown = breakdown,
-            liveScanConfig = scanConfig
-        )
+        content()
     }
 }
 
@@ -385,7 +365,9 @@ private fun BreakdownGroup(title: String, counts: List<Pair<String, Int>>) {
         text = title,
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = FlockTheme.spacing.sm)
+        modifier = Modifier
+            .padding(top = FlockTheme.spacing.sm)
+            .semantics { heading() }
     )
     counts.forEach { (key, count) -> KeyValueRow(label = key, value = count.toString()) }
 }

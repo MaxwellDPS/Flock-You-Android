@@ -11,6 +11,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flockyou.ai.correlation.CorrelatedThreat
@@ -56,9 +60,15 @@ fun PatternAlertBanner(
         return
     }
 
+    // The header is tinted with the highest combined level among the alerts, not with fy-error.
+    val highestLevel = remember(correlatedThreats) {
+        correlatedThreats.maxBy { it.combinedThreatLevel.severity }.combinedThreatLevel
+    }
+    val headerColors = FlockTheme.colors.threat(highestLevel)
+
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
     ) {
         // Section header
         Row(
@@ -68,27 +78,32 @@ fun PatternAlertBanner(
             Icon(
                 imageVector = Icons.Default.Warning,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(18.dp)
+                tint = headerColors.accent,
+                modifier = Modifier.size(FlockTheme.sizes.iconSm)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(FlockTheme.spacing.xs))
             Text(
                 text = "PATTERN ALERTS",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.error
+                color = headerColors.text,
+                modifier = Modifier.headingSemantics()
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(FlockTheme.spacing.xs))
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.error.copy(alpha = 0.2f)
+                shape = FlockTheme.shapes.full,
+                color = headerColors.container,
+                contentColor = headerColors.onContainer,
+                modifier = Modifier.clearAndSetSemantics {
+                    contentDescription = countContentDescription(correlatedThreats.size, "pattern alert", "pattern alerts")
+                }
             ) {
                 Text(
                     text = "${correlatedThreats.size}",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    color = headerColors.onContainer,
+                    modifier = Modifier.padding(horizontal = FlockTheme.spacing.xs, vertical = FlockTheme.spacing.xxs)
                 )
             }
         }
@@ -134,7 +149,8 @@ private fun PatternAlertCard(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
-                        contentDescription = typeLabel,
+                        // Decorative: the title next to it reads the type
+                        contentDescription = null,
                         tint = threatColor,
                         modifier = Modifier.size(20.dp)
                     )
@@ -149,22 +165,13 @@ private fun PatternAlertCard(
                         text = typeLabel,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = threatColor
+                        // Text role of the level (4.5:1); the accent is for icons and graphics only
+                        color = FlockTheme.colors.threat(correlatedThreat.combinedThreatLevel).text,
+                        modifier = Modifier.headingSemantics()
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    // Severity badge
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = threatColor.copy(alpha = 0.2f)
-                    ) {
-                        Text(
-                            text = correlatedThreat.combinedThreatLevel.name,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = threatColor,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                        )
-                    }
+                    // Shared severity badge: glyph + word, spoken as "Threat level: High"
+                    ThreatBadge(threatLevel = correlatedThreat.combinedThreatLevel, compact = true)
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -185,7 +192,8 @@ private fun PatternAlertCard(
                 if (blockCount > COLLAPSED_BLOCKS) {
                     TextButton(
                         onClick = { showAll = !showAll },
-                        contentPadding = PaddingValues(horizontal = FlockTheme.spacing.xs)
+                        contentPadding = PaddingValues(horizontal = FlockTheme.spacing.xs),
+                        modifier = Modifier.expandableSemantics(showAll)
                     ) {
                         Text(
                             text = if (showAll) "Show less" else "Show more",
@@ -197,7 +205,10 @@ private fun PatternAlertCard(
                 }
 
                 // What the alert rests on. The score is never shown without its basis.
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.semantics(mergeDescendants = true) { },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
                         imageVector = Icons.Default.DeviceHub,
                         contentDescription = null,
@@ -220,7 +231,7 @@ private fun PatternAlertCard(
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,
-                    contentDescription = "Dismiss",
+                    contentDescription = "Dismiss pattern alert",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp)
                 )
@@ -263,7 +274,13 @@ private fun CompactPatternAlerts(
             Text(
                 text = "LINKED PATTERNS \u00b7 ${correlatedThreats.size}",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .headingSemantics()
+                    .semantics {
+                        contentDescription = "Linked patterns, " +
+                            countContentDescription(correlatedThreats.size, "alert", "alerts")
+                    }
             )
         }
         correlatedThreats.forEach { threat ->
@@ -310,7 +327,8 @@ private fun CompactPatternAlertCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = correlatedThreat.correlationType.toIcon(),
-                    contentDescription = typeLabel,
+                    // Decorative: the banner text names the type
+                    contentDescription = null,
                     modifier = Modifier.size(FlockTheme.sizes.iconMd)
                 )
                 Spacer(modifier = Modifier.width(FlockTheme.spacing.md))
@@ -322,7 +340,9 @@ private fun CompactPatternAlertCard(
                 if (onView != null) {
                     TextButton(
                         onClick = onView,
-                        colors = ButtonDefaults.textButtonColors(contentColor = colors.onContainer)
+                        colors = ButtonDefaults.textButtonColors(contentColor = colors.onContainer),
+                        // Outside the button's own clickable, so this label is the one spoken
+                        modifier = Modifier.semantics { onClick(label = "Open incident") { onView(); true } }
                     ) {
                         Text(text = "View", style = MaterialTheme.typography.labelLarge)
                     }
@@ -333,7 +353,7 @@ private fun CompactPatternAlertCard(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = "Dismiss",
+                        contentDescription = "Dismiss linked pattern",
                         modifier = Modifier.size(FlockTheme.sizes.iconSm)
                     )
                 }
@@ -353,7 +373,8 @@ private fun CompactPatternAlertCard(
                 TextButton(
                     onClick = { showAnalysis = !showAnalysis },
                     colors = ButtonDefaults.textButtonColors(contentColor = colors.onContainer),
-                    contentPadding = PaddingValues(horizontal = FlockTheme.spacing.sm)
+                    contentPadding = PaddingValues(horizontal = FlockTheme.spacing.sm),
+                    modifier = Modifier.expandableSemantics(showAnalysis)
                 ) {
                     Text(
                         text = if (showAnalysis) "Hide details" else "Details",

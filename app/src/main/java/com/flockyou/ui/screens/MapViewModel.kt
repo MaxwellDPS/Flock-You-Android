@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flockyou.data.model.Detection
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+@Immutable
 data class MapUiState(
     val allDetectionsWithLocation: List<Detection> = emptyList(),
     val showHeatmap: Boolean = false,
@@ -46,6 +48,7 @@ enum class MapGpsStatus {
  * Everything the map chrome (status chip, count, empty states) needs, computed
  * off the main thread so the screen does no list work in composition.
  */
+@Immutable
 data class MapLocationSummary(
     /** Filtered detections (with or without a position). */
     val filteredCount: Int = 0,
@@ -80,6 +83,7 @@ internal val mapSheetOrder: Comparator<Detection> =
  * @property quietedShownIds ids of quieted detections drawn while [showing]; their sheet is
  *   marked "Quieted" in advanced mode
  */
+@Immutable
 data class MapQuietState(
     val hiddenCount: Int = 0,
     val showing: Boolean = false,
@@ -219,6 +223,23 @@ class MapViewModel @Inject constructor(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = emptyList()
+        )
+
+    /**
+     * TalkBack description of the map container: detections and markers on the map, groups among
+     * them, quieted trackers hidden ([mapViewContentDescription]). Built here on
+     * [Dispatchers.Default] and changed only when the markers or the quiet state change, never per
+     * pan frame.
+     */
+    val mapContentDescription: StateFlow<String> = combine(clusters, quietState) { markers, quiet ->
+        mapViewContentDescription(markers, quiet.hiddenCount, quiet.showing)
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = MAP_VIEW_NAME
         )
 
     /** Status chip, count and empty states inputs. */

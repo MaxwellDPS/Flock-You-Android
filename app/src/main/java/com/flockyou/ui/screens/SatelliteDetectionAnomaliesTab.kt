@@ -33,6 +33,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.semantics
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly
@@ -183,7 +184,12 @@ private fun CategorySummaryCard(summary: List<SatelliteCategoryCount>) {
         ) {
             summary.forEach { entry ->
                 val accent = if (entry.highCount > 0) FlockTheme.colors.statusError else FlockTheme.colors.protocolSatellite
-                Surface(shape = FlockTheme.shapes.sm, color = accent.tintedContainer()) {
+                // One node per category: "Signal & RF, 3 detected (1 high or critical)".
+                Surface(
+                    shape = FlockTheme.shapes.sm,
+                    color = accent.tintedContainer(),
+                    modifier = Modifier.semantics(mergeDescendants = true) {}
+                ) {
                     Row(
                         modifier = Modifier.padding(horizontal = FlockTheme.spacing.md, vertical = FlockTheme.spacing.sm),
                         verticalAlignment = Alignment.CenterVertically,

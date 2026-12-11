@@ -26,6 +26,8 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -213,6 +215,8 @@ private fun ZigbeeDeviceRow(device: ZigbeeDeviceKey, advanced: Boolean) {
     ) {
         Column(modifier = Modifier.padding(horizontal = FlockTheme.spacing.md, vertical = FlockTheme.spacing.sm)) {
             Row(
+                // One node: "Zigbee / Thread device, PAN 1A2B, address ending 6677"
+                modifier = Modifier.clearAndSetSemantics { contentDescription = zigbeeRowDescription(device) },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
             ) {
@@ -257,6 +261,17 @@ private fun ZigbeeDeviceRow(device: ZigbeeDeviceKey, advanced: Boolean) {
             }
         }
     }
+}
+
+/**
+ * Spoken form of a Zigbee row: "Zigbee / Thread device, PAN 1A2B, address ending 6677", or with
+ * the raw key when it could not be parsed. The "…" of the drawn line is put into words. Pure.
+ */
+internal fun zigbeeRowDescription(device: ZigbeeDeviceKey): String {
+    val pan = device.panId ?: return "Zigbee / Thread device, key ${device.raw}"
+    val addr = device.shortAddress ?: return "Zigbee / Thread device, PAN $pan"
+    val addressPart = if ((device.address?.length ?: 0) > 4) "address ending $addr" else "address $addr"
+    return "Zigbee / Thread device, PAN $pan, $addressPart"
 }
 
 /** "PAN 1A2B · …6677"; the raw key when it could not be parsed. */

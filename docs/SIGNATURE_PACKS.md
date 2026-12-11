@@ -2,8 +2,8 @@
 
 A signature pack is a file that adds detection patterns to Flock-You without an app update
 and without any network access. You get the file however you like (USB, SD card, a message),
-pick it in **Settings > All Detection Patterns > Packs > Import pack**, and the app checks it
-before anything is used.
+pick it in **Settings > Protection > Detection rules > Packs > Import pack** (or search
+Settings for "Signature packs"), and the app checks it before anything is used.
 
 - Packs only **add** patterns. A pack has no way to disable, replace or re-score a built-in
   pattern, change a threshold, or touch settings. Pack entries are consulted only for WiFi

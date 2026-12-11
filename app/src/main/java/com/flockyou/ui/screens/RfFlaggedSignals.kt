@@ -23,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.RfSignalAnalyzer
@@ -32,6 +31,8 @@ import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.ThreatBadge
+import com.flockyou.ui.components.accessibleClickable
+import com.flockyou.ui.components.expandableSemantics
 import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.flattenRawFields
 import com.flockyou.ui.components.sensor.icon
@@ -152,16 +153,19 @@ private fun RfFlaggedRow(
     val advanced = LocalAdvancedMode.current
     var expanded by rememberSaveable(advanced) { mutableStateOf(advanced) }
     Surface(
-        onClick = { expanded = !expanded },
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+        modifier = Modifier.fillMaxWidth(),
         shape = FlockTheme.shapes.md,
         color = MaterialTheme.colorScheme.surface
     ) {
+        // The whole card toggles (inside the Surface, so the ripple is clipped to its shape). TalkBack reads the
+        // title, supporting line and level as one button with "Expanded" / "Collapsed" and a "show details" action.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .accessibleClickable(onClickLabel = if (expanded) "hide details" else "show details") {
+                    expanded = !expanded
+                }
+                .expandableSemantics(expanded)
                 .severityStripe(level.toColor(), FlockTheme.sizes.severityStripe)
                 .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.md),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
@@ -205,7 +209,13 @@ private fun RfFlaggedRow(
                 }
                 ThreatBadge(threatLevel = level)
             }
-            if (expanded) details()
+            if (expanded) {
+                // Its own node, so the opened details are not folded into the row's button label.
+                Column(
+                    modifier = Modifier.semantics(mergeDescendants = true) {},
+                    verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+                ) { details() }
+            }
         }
     }
 }

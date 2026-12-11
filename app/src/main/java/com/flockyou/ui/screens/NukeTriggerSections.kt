@@ -37,6 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
+import com.flockyou.ui.components.headingSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -82,12 +85,14 @@ private fun TriggerGroup(
     content: @Composable ColumnScope.() -> Unit
 ) {
     SettingsGroup {
+        // The trigger switch doubles as the group heading, so heading navigation jumps trigger to trigger.
         SwitchRow(
             title = title,
             subtitle = description,
             icon = icon,
             checked = enabled,
-            onCheckedChange = onEnabledChange
+            onCheckedChange = onEnabledChange,
+            modifier = Modifier.semantics { heading() }
         )
         TriggerConsequences(enabled = enabled, whenOnText = whenOnText, whenOffText = whenOffText)
         SettingsDivider()
@@ -130,7 +135,11 @@ private fun ConsequenceLine(
     accent: androidx.compose.ui.graphics.Color
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = FlockTheme.opacity.disabled)
+    // One node per line: "When on: ..., Applies now". The emphasis is otherwise only colour.
     Row(
+        modifier = Modifier.semantics(mergeDescendants = true) {
+            stateDescription = if (active) "Applies now" else "Does not apply now"
+        },
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
     ) {
@@ -398,7 +407,7 @@ internal fun GeofenceTriggerSection(
             text = "Danger zones ($zoneCount)",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm)
+            modifier = Modifier.headingSemantics().padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm)
         )
         zones.forEachIndexed { index, zone ->
             DangerZoneRow(
@@ -577,6 +586,7 @@ private fun FlashStorageLimitationNotice() {
         Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)) {
             Text(
                 text = "Flash storage limitations",
+                modifier = Modifier.headingSemantics(),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

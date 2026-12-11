@@ -192,12 +192,12 @@ private fun SensorHeaderActions(
         modifier = Modifier.semantics { contentDescription = "$name detection" }
     )
     IconButton(onClick = onHelp) {
-        Icon(Icons.Filled.Info, contentDescription = "Help")
+        Icon(Icons.Filled.Info, contentDescription = "Open detection tuning help")
     }
     var menuOpen by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { menuOpen = true }) {
-            Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+            Icon(Icons.Filled.MoreVert, contentDescription = "More $name options")
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
             DropdownMenuItem(

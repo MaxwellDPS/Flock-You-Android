@@ -26,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.flockyou.config.NetworkConfig
@@ -101,6 +103,10 @@ internal fun DetectionLocationSection(
     }
 }
 
+/** Spoken name of the detail mini map: "Map of where Body camera was detected, High threat". */
+internal fun detailMapContentDescription(detection: Detection): String =
+    "Map of where ${detection.deviceType.displayName} was detected, ${mapMarkerThreatText(detection.threatLevel)}"
+
 /** The embedded OSMDroid map with the detection marker and, if any, the Remote ID overlays. */
 @Composable
 private fun DetectionMiniMap(detection: Detection, lat: Double, lon: Double) {
@@ -120,7 +126,9 @@ private fun DetectionMiniMap(detection: Detection, lat: Double, lon: Double) {
             // related detection.
             key(detection.id, lat, lon, client, markerFill, markerOutline) {
                 AndroidView(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .semantics { contentDescription = detailMapContentDescription(detection) },
                     factory = { ctx ->
                         createPrivateMapView(ctx, client, DETAIL_SHEET_TILE_SOURCE).apply {
                             setMultiTouchControls(true)
@@ -130,6 +138,8 @@ private fun DetectionMiniMap(detection: Detection, lat: Double, lon: Double) {
                             val marker = Marker(this).apply {
                                 position = GeoPoint(lat, lon)
                                 title = detection.deviceType.displayName
+                                // Read by osmdroid's marker texts; the threat level is text too, not only colour
+                                subDescription = mapMarkerThreatText(detection.threatLevel)
                                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                                 icon = createDetailMapMarkerDrawable(markerFill, markerOutline)
                             }

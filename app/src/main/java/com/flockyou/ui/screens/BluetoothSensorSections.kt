@@ -19,6 +19,10 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionProtocol
@@ -180,10 +184,10 @@ internal fun bleRadioSummary(rows: List<NearbyDeviceRowModel>): BleRadioSummary 
 
 /** The status pill of the header: Paused, scanning, not scanning, or the subsystem's own label (errors...). */
 internal fun bleHeaderStatus(status: SubsystemStatus, isScanning: Boolean): SensorHeaderStatus = when {
-    status is SubsystemStatus.Paused -> SensorHeaderStatus("Paused", StatusTone.PAUSED)
+    status is SubsystemStatus.Paused -> SensorHeaderStatus("Paused", StatusTone.PAUSED, detail = status.reason)
     status is SubsystemStatus.Active -> SensorHeaderStatus("Scanning", StatusTone.ACTIVE)
     !isScanning && status is SubsystemStatus.Idle -> SensorHeaderStatus("Not scanning", StatusTone.INACTIVE)
-    else -> status.presentation().let { SensorHeaderStatus(it.label, it.tone) }
+    else -> status.presentation().let { SensorHeaderStatus(it.label, it.tone, detail = it.detail) }
 }
 
 /** Plain-language status line, with the Paused reason / error detail when there is one. */
@@ -228,7 +232,20 @@ internal fun BleTrackerBanner(trackerCount: Int, level: ThreatLevel, body: Strin
 
 /** One label / value cell of [BleStatsCard]. */
 @Immutable
-internal data class BleStat(val label: String, val value: String, val tone: StatusTone? = null)
+internal data class BleStat(
+    val label: String,
+    val value: String,
+    val tone: StatusTone? = null,
+    /** What TalkBack says instead of "label: value" when the value is abbreviated ("25 s on · 5 s off"). */
+    val spoken: String? = null
+)
+
+/** Spoken scan schedule for this privilege mode, e.g. "Scan, Sideload: 25 second bursts, 5 seconds off". Pure. */
+internal fun bleScanSpoken(settings: BleScanSettingsUi): String = if (settings.continuousScan) {
+    "Scan, ${settings.privilegeModeName}: continuous, ${settings.baseWindowSeconds} second windows"
+} else {
+    "Scan, ${settings.privilegeModeName}: ${settings.baseWindowSeconds} second bursts, ${settings.baseGapSeconds} seconds off"
+}
 
 /**
  * The stats grid of the design: Devices now, Your devices, Scan, Last pass. A status line follows when the sensor
@@ -251,7 +268,8 @@ internal fun BleStatsCard(model: BluetoothScreenModel, settings: BleScanSettings
                         "Continuous · ${settings.baseWindowSeconds} s"
                     } else {
                         "${settings.baseWindowSeconds} s on · ${settings.baseGapSeconds} s off"
-                    }
+                    },
+                    spoken = bleScanSpoken(settings)
                 )
             )
             add(BleStat("Last pass", lastScan?.let { sensorRelativeTime(it, System.currentTimeMillis()) } ?: "Never"))
@@ -284,10 +302,12 @@ internal fun BleStatsCard(model: BluetoothScreenModel, settings: BleScanSettings
                 }
             }
             if (showStatus) {
+                // Status changes (Paused in device idle, errors) are announced politely.
                 Text(
                     text = bleStatusLine(state.bleStatus, state.isScanning),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = statusTone.color()
+                    color = statusTone.color(),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
             }
         }
@@ -296,8 +316,9 @@ internal fun BleStatsCard(model: BluetoothScreenModel, settings: BleScanSettings
 
 @Composable
 private fun BleStatCell(stat: BleStat, modifier: Modifier) {
+    val spoken = stat.spoken ?: "${stat.label}: ${stat.value}"
     Column(
-        modifier = modifier.semantics(mergeDescendants = true) {},
+        modifier = modifier.clearAndSetSemantics { contentDescription = spoken },
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
     ) {
         Text(

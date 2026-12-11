@@ -1,5 +1,6 @@
 package com.flockyou.ui.components
 
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -89,6 +90,8 @@ private fun SemanticChip(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null
 ) {
+    // Read as its label (the only text); the dot / icon are decorative and the colour only reinforces it. Not a
+    // merge boundary, so inside a clickable row or card it is read as part of that node.
     Surface(
         modifier = modifier,
         shape = FlockTheme.shapes.sm,
@@ -165,7 +168,13 @@ fun FindingCard(
                 .severityStripe(threatLevel.toColor(), FlockTheme.sizes.severityStripe)
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(FlockTheme.spacing.md)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // Header is one node: title, subtitle, "Threat level: High", meta. The stripe and the tinted tile
+                // are colour only; the badge speaks the level. A clickable card already merges, and a nested
+                // merge would split it into two focus stops, so the header merges only when the card is static.
+                Row(
+                    modifier = if (onClick == null) Modifier.semantics(mergeDescendants = true) { } else Modifier,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Box(
                         modifier = Modifier
                             .size(FlockTheme.sizes.avatar)
@@ -190,7 +199,8 @@ fun FindingCard(
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.headingSemantics()
                         )
                         if (subtitle != null) {
                             Text(

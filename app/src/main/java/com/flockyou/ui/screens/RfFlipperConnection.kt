@@ -20,8 +20,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
 import com.flockyou.scanner.flipper.FlipperClient
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.ui.components.StatusTone
@@ -122,17 +124,24 @@ internal fun RfFlipperConnectionCard(
                     }
                     .clip(FlockTheme.shapes.full)
                     .background(tone.color())
+                    // The dot's colour is spoken through the headline below.
+                    .clearAndSetSemantics { }
             )
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .semantics(mergeDescendants = true) { contentDescription = "Flipper Zero: $headline. $supporting" },
+                modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
             ) {
+                // The headline changes only with the connection state, so it is a polite live region: TalkBack
+                // announces "Flipper Zero: Connected over USB" / "Not connected" once. The supporting line (battery,
+                // detection count) changes per tick and is not live.
                 Text(
                     text = headline,
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.clearAndSetSemantics {
+                        contentDescription = "Flipper Zero: $headline"
+                        liveRegion = LiveRegionMode.Polite
+                    }
                 )
                 Text(
                     text = supporting,

@@ -3,7 +3,11 @@ package com.flockyou.ui.screens
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.*
+import com.flockyou.ui.components.accessibleClickable
+import com.flockyou.ui.components.headingSemantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,7 +33,8 @@ import com.flockyou.ui.theme.FlockTheme
 internal fun ModelSelectionCard(
     settings: AiSettings,
     modelStatus: AiModelStatus,
-    downloadProgress: Int,
+    // Read only by the small progress composables below, so a progress tick does not recompose the card.
+    downloadProgress: () -> Int,
     availableModels: List<AiModel>,
     deviceCapabilities: DetectionAnalyzer.DeviceCapabilities?,
     downloadError: String?,
@@ -53,10 +58,14 @@ internal fun ModelSelectionCard(
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(FlockTheme.spacing.lg)) {
             // Current model info
+            // Polite live region: the merged row text changes only on status transitions
+            // (download finished, ready, error); the per-tick percentage is hidden from it below.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = settings.enabled) { onSelectModel() },
+                    .accessibleClickable(onClickLabel = "choose model", enabled = settings.enabled, onClick = onSelectModel)
+                    .heightIn(min = FlockTheme.sizes.touchTarget)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -87,25 +96,33 @@ internal fun ModelSelectionCard(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Medium
                     )
-                    Text(
-                        text = when (modelStatus) {
-                            is AiModelStatus.NotDownloaded -> "Not downloaded"
-                            is AiModelStatus.Downloading -> "Downloading... $downloadProgress%"
-                            is AiModelStatus.Initializing -> "Initializing..."
-                            is AiModelStatus.Ready -> if (settings.modelSizeMb > 0) "${settings.modelSizeMb} MB" else "Ready"
-                            is AiModelStatus.Error -> modelStatus.message
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (modelStatus is AiModelStatus.Error)
-                            MaterialTheme.colorScheme.error
-                        else
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (modelStatus is AiModelStatus.Downloading) {
+                        DownloadPercentText(
+                            progress = downloadProgress,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.clearAndSetSemantics { contentDescription = "Downloading" }
+                        )
+                    } else {
+                        Text(
+                            text = when (modelStatus) {
+                                is AiModelStatus.NotDownloaded -> "Not downloaded"
+                                is AiModelStatus.Initializing -> "Initializing..."
+                                is AiModelStatus.Ready -> if (settings.modelSizeMb > 0) "${settings.modelSizeMb} MB" else "Ready"
+                                is AiModelStatus.Error -> modelStatus.message
+                                else -> ""
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (modelStatus is AiModelStatus.Error)
+                                MaterialTheme.colorScheme.error
+                            else
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 if (settings.enabled) {
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowRight,
-                        contentDescription = "Select model",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -120,15 +137,13 @@ internal fun ModelSelectionCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            LinearProgressIndicator(
-                                progress = downloadProgress / 100f,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            ModelDownloadProgressBar(progress = downloadProgress)
                             Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
-                            Text(
-                                text = "Downloading... $downloadProgress%",
+                            DownloadPercentText(
+                                progress = downloadProgress,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                // The progress bar above already speaks the percentage
+                                modifier = Modifier.clearAndSetSemantics {}
                             )
                         }
                         Spacer(modifier = Modifier.width(FlockTheme.spacing.md))
@@ -288,7 +303,7 @@ internal fun ModelSelectionCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Warning,
-                                contentDescription = "Download error",
+                                contentDescription = "Download error:",
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(FlockTheme.sizes.iconSm)
                             )
@@ -305,7 +320,7 @@ internal fun ModelSelectionCard(
                             ) {
                                 Icon(
                                     Icons.Default.Close,
-                                    contentDescription = "Dismiss",
+                                    contentDescription = "Dismiss error",
                                     modifier = Modifier.size(FlockTheme.sizes.iconSm)
                                 )
                             }
@@ -333,7 +348,7 @@ internal fun ModelSelectionCard(
                                 onClick = onSelectModel,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.Download, contentDescription = "Download LLM")
+                                Icon(Icons.Default.Download, contentDescription = null)
                                 Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                                 Text("Download LLM")
                             }
@@ -364,7 +379,7 @@ internal fun ModelSelectionCard(
                                 onClick = onDownload,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.Download, contentDescription = "Download Gemini Nano")
+                                Icon(Icons.Default.Download, contentDescription = null)
                                 Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                                 Text("Download Gemini Nano")
                             }
@@ -403,7 +418,7 @@ internal fun ModelSelectionCard(
                                 onClick = onDownload,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.Download, contentDescription = "Download model")
+                                Icon(Icons.Default.Download, contentDescription = null)
                                 Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                                 Text("Download")
                             }
@@ -452,6 +467,7 @@ internal fun ModelSelectorDialog(
         },
         text = {
             LazyColumn(
+                modifier = Modifier.selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
             ) {
                 // Built-in section
@@ -520,7 +536,7 @@ internal fun ModelSelectorDialog(
                                 text = "Lightweight (< 600 MB)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(start = FlockTheme.spacing.xs, top = FlockTheme.spacing.xs)
+                                modifier = Modifier.headingSemantics().padding(start = FlockTheme.spacing.xs, top = FlockTheme.spacing.xs)
                             )
                         }
                         items(smallModels, key = { it.id }, contentType = { "engine" }) { model ->
@@ -546,7 +562,7 @@ internal fun ModelSelectorDialog(
                                 text = "Full-Size (500+ MB)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(start = FlockTheme.spacing.xs, top = FlockTheme.spacing.xs)
+                                modifier = Modifier.headingSemantics().padding(start = FlockTheme.spacing.xs, top = FlockTheme.spacing.xs)
                             )
                         }
                         items(largeModels, key = { it.id }, contentType = { "engine" }) { model ->
@@ -588,12 +604,13 @@ private fun EngineCategoryHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .semantics(mergeDescendants = true) { heading() }
             .padding(vertical = FlockTheme.spacing.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = title,
+            contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(FlockTheme.sizes.iconSm)
         )
@@ -632,7 +649,7 @@ private fun EngineOptionCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = isAvailable) { onSelect() },
+            .selectable(selected = isSelected, enabled = isAvailable, role = Role.RadioButton, onClick = onSelect),
         colors = CardDefaults.cardColors(
             containerColor = when {
                 isSelected -> MaterialTheme.colorScheme.primaryContainer
@@ -688,7 +705,7 @@ private fun EngineOptionCard(
                 when {
                     isSelected -> Icon(
                         imageVector = Icons.Default.CheckCircle,
-                        contentDescription = "Selected",
+                        contentDescription = null, // selected state is spoken by the selectable card
                         tint = MaterialTheme.colorScheme.primary
                     )
                     !isAvailable -> Icon(
@@ -741,4 +758,35 @@ private fun EngineOptionCard(
             }
         }
     }
+}
+
+/** Determinate model download bar; reads [progress] here so only this node recomposes per tick. */
+@Composable
+private fun ModelDownloadProgressBar(progress: () -> Int) {
+    val percent = progress()
+    LinearProgressIndicator(
+        progress = percent / 100f,
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics {
+                contentDescription = "Model download"
+                progressBarRangeInfo = ProgressBarRangeInfo(percent / 100f, 0f..1f)
+                stateDescription = "$percent percent"
+            }
+    )
+}
+
+/** "Downloading... n%", reading [progress] in its own scope. */
+@Composable
+private fun DownloadPercentText(
+    progress: () -> Int,
+    style: androidx.compose.ui.text.TextStyle,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = "Downloading... ${progress()}%",
+        style = style,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier
+    )
 }

@@ -16,6 +16,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,7 +56,12 @@ fun IncidentCard(
     val protocols = remember(correlatedThreat) { correlatedThreat.detections.map { it.protocol }.distinct() }
 
     Card(
-        modifier = modifier.fillMaxWidth(),
+        // Spoken as a button that opens/closes the incident, with its expanded state. This semantics block sits
+        // outside the Card's own clickable, so its click label wins; the action is the same toggle.
+        modifier = modifier
+            .fillMaxWidth()
+            .spokenClickLabel(if (expanded) "Hide incident details" else "Show incident details") { expanded = !expanded }
+            .expandableSemantics(expanded),
         colors = CardDefaults.cardColors(
             containerColor = threatColor.copy(alpha = 0.08f)
         ),
@@ -97,10 +106,13 @@ fun IncidentCard(
                     )
                 }
 
-                // Threat badge
+                // Threat badge (spoken as "Threat level: High", not the constant name)
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = threatColor.copy(alpha = 0.2f)
+                    color = threatColor.copy(alpha = 0.2f),
+                    modifier = Modifier.clearAndSetSemantics {
+                        contentDescription = threatLevelContentDescription(correlatedThreat.combinedThreatLevel)
+                    }
                 ) {
                     Text(
                         text = correlatedThreat.combinedThreatLevel.name,
@@ -249,7 +261,8 @@ fun IncidentCard(
             ) {
                 Icon(
                     imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = if (expanded) "Collapse" else "Show details",
+                    // Decorative: the card's click label and expanded state say this
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                     modifier = Modifier.size(16.dp)
                 )
@@ -271,7 +284,10 @@ private fun CompactDetectionItem(
     val threatColor = detection.threatLevel.toColor()
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        // Outside the Surface's own clickable, so TalkBack says "Double-tap to open detection".
+        modifier = Modifier
+            .fillMaxWidth()
+            .spokenClickLabel("Open detection", onClick),
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
         onClick = onClick
@@ -282,12 +298,13 @@ private fun CompactDetectionItem(
                 .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Threat dot
+            // Threat dot: its colour is the level, so it carries the level as text for TalkBack
             Box(
                 modifier = Modifier
                     .size(8.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .background(threatColor)
+                    .semantics { contentDescription = threatLevelContentDescription(detection.threatLevel) }
             )
             Spacer(modifier = Modifier.width(8.dp))
 
@@ -327,6 +344,14 @@ private fun CompactDetectionItem(
         }
     }
 }
+
+/**
+ * Gives the click of a Material component that has no onClickLabel parameter (Card / Surface onClick) a spoken
+ * label. Put it in the component's modifier: this semantics node is outside the component's own clickable, so its
+ * label wins; [action] must be the component's own onClick.
+ */
+private fun Modifier.spokenClickLabel(label: String, action: () -> Unit): Modifier =
+    semantics { onClick(label = label) { action(); true } }
 
 @Composable
 private fun MetadataChip(label: String) {

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.ElevatedAssistChip
@@ -22,11 +21,54 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.flockyou.data.model.ThreatLevel
+import com.flockyou.ui.components.ThreatBadge
+import com.flockyou.ui.components.countContentDescription
+import com.flockyou.ui.components.toColor
 import com.flockyou.ui.theme.FlockTheme
+import java.util.Locale
 
 // groupDetectionsByTime / timeGroupHeaderKeys live in DetectionListArrangement.kt.
+
+/** Threat score from which a group header draws the critical (error) dot. */
+private const val GROUP_DOT_CRITICAL_SCORE = 90
+
+/** Threat score from which a group header draws a dot at all (high). */
+private const val GROUP_DOT_HIGH_SCORE = 70
+
+/**
+ * Spoken text of a day group header, with the colour dot put into words:
+ * "Today, 5 detections, includes critical". The upper-case display label is spoken in sentence
+ * case so TalkBack does not spell it. Pure.
+ */
+internal fun timeGroupHeaderDescription(label: String, count: Int, highestThreat: Int): String {
+    val spokenLabel = label.lowercase(Locale.getDefault()).replaceFirstChar { it.titlecase(Locale.getDefault()) }
+    val base = "$spokenLabel, ${countContentDescription(count, "detection", "detections")}"
+    return when {
+        highestThreat >= GROUP_DOT_CRITICAL_SCORE -> "$base, includes critical"
+        highestThreat >= GROUP_DOT_HIGH_SCORE -> "$base, includes high"
+        else -> base
+    }
+}
+
+/** Severity a day group header shows (critical, high or none), from the group's highest threat score. Pure. */
+internal fun timeGroupHeaderLevel(highestThreat: Int): ThreatLevel? = when {
+    highestThreat >= GROUP_DOT_CRITICAL_SCORE -> ThreatLevel.CRITICAL
+    highestThreat >= GROUP_DOT_HIGH_SCORE -> ThreatLevel.HIGH
+    else -> null
+}
+
+/** Spoken text of [ListOrderPill]. */
+internal const val LIST_ORDER_PILL_DESCRIPTION = "New activity. Update list order"
 
 /**
  * Sticky header for time-grouped detection list.
@@ -44,6 +86,11 @@ internal fun TimeGroupHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                // One heading node; the count and the colour dot are spoken as words.
+                .clearAndSetSemantics {
+                    heading()
+                    contentDescription = timeGroupHeaderDescription(label, count, highestThreat)
+                }
                 .padding(horizontal = 4.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -59,17 +106,20 @@ internal fun TimeGroupHeader(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
             )
-            if (highestThreat >= 70) {
-                Spacer(modifier = Modifier.width(6.dp))
+            val groupLevel = timeGroupHeaderLevel(highestThreat)
+            if (groupLevel != null) {
+                // Dot in the severity token colour plus the shared glyph + word badge, so the group's
+                // severity is never shown by colour alone. Both are cleared from semantics above; the
+                // heading's description says "includes critical/high".
+                Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
-                        .background(
-                            if (highestThreat >= 90) MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.tertiary,
-                            shape = RoundedCornerShape(4.dp)
-                        )
+                        .size(FlockTheme.sizes.statusDot)
+                        .clip(FlockTheme.shapes.full)
+                        .background(groupLevel.toColor())
                 )
+                Spacer(modifier = Modifier.width(FlockTheme.spacing.xs))
+                ThreatBadge(threatLevel = groupLevel, compact = true)
             }
         }
     }
@@ -93,6 +143,11 @@ internal fun ListOrderPill(
     ) {
         ElevatedAssistChip(
             onClick = onClick,
+            // Announced once when it appears (the order really fell behind).
+            modifier = Modifier.semantics {
+                contentDescription = LIST_ORDER_PILL_DESCRIPTION
+                liveRegion = LiveRegionMode.Polite
+            },
             label = { Text("New activity \u00b7 Update order") },
             leadingIcon = {
                 Icon(

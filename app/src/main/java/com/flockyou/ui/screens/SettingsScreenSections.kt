@@ -1,5 +1,11 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.headingSemantics
+import com.flockyou.ui.components.expandableSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.foundation.selection.selectableGroup
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -136,6 +142,7 @@ fun NetworkPrivacySection(viewModel: SettingsViewModel) {
             networkSettings.useTorProxy && isOrbotRunning -> {
                 SettingsDivider()
                 SettingsRow(
+                    modifier = Modifier.semantics(mergeDescendants = true) {},
                     title = "Connected via Tor",
                     subtitle = "${networkSettings.torProxyHost}:${networkSettings.torProxyPort}",
                     icon = Icons.Default.CheckCircle,
@@ -173,10 +180,12 @@ private fun TorExitStatus(status: TorConnectionStatus) {
         status.isConnected -> "Connected (not Tor)" to StatusTone.WARNING
         else -> "Connection failed" to StatusTone.ERROR
     }
+    // One node, announced politely when a connection test finishes.
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.md),
+            .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.md)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
     ) {
         StatusChip(label = label, tone = tone)
@@ -221,10 +230,12 @@ fun AutomationBroadcastSection(viewModel: SettingsViewModel) {
             SettingsRow(
                 title = "Configure broadcast events",
                 onClick = { showDetails = !showDetails },
+                modifier = Modifier.expandableSemantics(showDetails),
                 trailing = {
+                    // Decorative: the row speaks "Expanded" / "Collapsed".
                     Icon(
                         imageVector = if (showDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = if (showDetails) "Collapse" else "Expand",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary
                     )
                 }
@@ -287,9 +298,11 @@ fun AutomationBroadcastSection(viewModel: SettingsViewModel) {
                     Text(
                         text = "Minimum threat level",
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.headingSemantics()
                     )
                     FlowRow(
+                        modifier = Modifier.selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
                         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
                     ) {
@@ -312,7 +325,8 @@ fun AutomationBroadcastSection(viewModel: SettingsViewModel) {
                     Text(
                         text = "Intent actions",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.headingSemantics()
                     )
                     Text(
                         text = BROADCAST_ACTIONS.joinToString("\n"),
@@ -389,6 +403,7 @@ fun DangerZoneSection(
         if (activeDangerousSettings.isNotEmpty()) {
             SettingsDivider()
             SettingsRow(
+                modifier = Modifier.semantics(mergeDescendants = true) {},
                 title = "Active data-deleting settings",
                 subtitle = activeDangerousSettings.joinToString(", "),
                 icon = Icons.Default.NotificationsActive,
@@ -564,13 +579,19 @@ internal fun SettingsInlineNote(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm),
+            .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm)
+            .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
     ) {
+        // The tone is spoken ("Warning" / "Error"), so it is not conveyed by colour alone.
         Icon(
             imageVector = icon,
-            contentDescription = null,
+            contentDescription = when (tone) {
+                SettingsNoteTone.INFO -> null
+                SettingsNoteTone.WARNING -> "Warning"
+                SettingsNoteTone.ERROR -> "Error"
+            },
             tint = color,
             modifier = Modifier.size(FlockTheme.sizes.iconSm)
         )

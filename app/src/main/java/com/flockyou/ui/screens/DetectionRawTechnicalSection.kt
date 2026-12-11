@@ -9,6 +9,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import com.flockyou.data.model.Detection
 import com.flockyou.detection.remoteid.RemoteIdSnapshot
 import com.flockyou.ui.components.HexLine
@@ -122,7 +124,8 @@ internal fun DetectionRawTechnicalSection(
                 Text(
                     text = "Raw data",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() }
                 )
                 RawDataHexView(rawData = rawData)
             }

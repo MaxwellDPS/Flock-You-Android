@@ -11,26 +11,39 @@ Two kinds of test are used:
   state and wrapped in `ProvideAdvancedMode(advancedMode = true/false)` from
   `ui/components/AdvancedMode.kt`. These are the main coverage and need no permissions.
 - **App-level tests** (`createAndroidComposeRule<MainActivity>`, Hilt): drive the real shell. When
-  MainActivity shows the permission wizard or the lock screen instead of the shell, these tests are
+  MainActivity shows the onboarding or the lock screen instead of the shell, these tests are
   skipped with a JUnit assumption instead of failing. Advanced mode is switched through the single
   persisted switch, `DetectionSettingsRepository.setAdvancedMode(...)`.
 
+`MapSheetTest` uses `createComposeRule()` with `HiltAndroidRule` only to get a real `MapViewModel` from the Hilt
+graph. A whole screen that calls `hiltViewModel()` is hosted in `createAndroidComposeRule<HiltTestActivity>()`
+instead (see `app/src/androidTest/README.md`); none of the classes below needs that.
+
+Test counts are the `@Test` methods of each class, counted in the source.
+
 ## Files
 
-| File | Kind | Subject |
-|------|------|---------|
-| `ui/MainScreenE2ETest.kt` | stateless | `FlockBottomBar` / `MainTab`: destinations, Map flag, selection, Detections badge |
-| `ui/screens/MainScreenTest.kt` | app-level | Shell navigation, Detections -> detail flow, search |
-| `ui/screens/DetectionsScreenTest.kt` | stateless | `DetectionsList` (body of `DetectionsScreen`) |
-| `ui/screens/DetectionDetailScreenTest.kt` | stateless | `DetectionDetailScreen` (content of `DetectionDetailRoute`) |
-| `ui/screens/NearbyDevicesScreenTest.kt` | app-level + stateless | `NearbyDevicesScreenTest` (segments, Hold list) and `NearbyDeviceRowTest` (raw fields) |
-| `ui/screens/MapScreenTest.kt` | app-level + stateless | `MapScreenTest` (chrome, empty states, Legend chip) and `MapSheetTest` (marker sheet) |
+| File | Class | Tests | Kind | Subject |
+|------|-------|------:|------|---------|
+| `ui/MainScreenE2ETest.kt` | `MainScreenE2ETest` | 17 | stateless | `FlockBottomBar` / `MainTab`: destinations, Map flag, stable test tags, selection, Detections badge |
+| `ui/screens/MainScreenTest.kt` | `MainScreenTest` | 22 | app-level | Shell navigation, Detections -> detail flow, row tags, filter sheet, search, Service health under Settings > System |
+| `ui/screens/DetectionsScreenTest.kt` | `DetectionsScreenTest` | 16 | stateless | `DetectionsList` (body of `DetectionsScreen`) |
+| `ui/screens/DetectionDetailScreenTest.kt` | `DetectionDetailScreenTest` | 17 | stateless | `DetectionDetailScreen` (content of `DetectionDetailRoute`) |
+| `ui/screens/NearbyDevicesScreenTest.kt` | `NearbyDevicesScreenTest` | 11 | app-level | Segments, Hold list, clear confirmation |
+| `ui/screens/NearbyDevicesScreenTest.kt` | `NearbyDeviceRowTest` | 9 | stateless | Raw fields of one device |
+| `ui/screens/MapScreenTest.kt` | `MapScreenTest` | 15 | app-level | Chrome, controls, title menu, filter sheet, empty states, Legend chip |
+| `ui/screens/MapScreenTest.kt` | `MapSheetTest` | 10 | stateless (Hilt for `MapViewModel`) | Marker sheet |
+
+Total: 117 tests in 8 classes.
 
 ## Required coverage and where it lives
 
 | Requirement | Tests |
 |-------------|-------|
 | Bottom bar shows Home / Detections / Nearby / Map | `MainScreenE2ETest.bottomBar_showsHomeDetectionsNearby`, `bottomBar_showsMapWhenMapEnabled`; `MainScreenTest.bottomBar_*` |
+| Bar, tabs, Home list, Detections list and rows carry the stable `UiTestTags` (used by the Macrobenchmarks) | `MainScreenE2ETest.bottomBar_exposesStableTestTags`; `MainScreenTest.canNavigateToHome_showsHomeList`, `detections_listUsesStableRowTag` |
+| Filter sheet opens from the Detections overflow ("More options" > "All filters") | `MainScreenTest.detections_canOpenFilterSheet` |
+| Service health is reached from Settings > System | `MainScreenTest.settings_serviceHealthIsUnderSystem` |
 | Map absent when MAP is disabled | `MainScreenE2ETest.bottomBar_mapAbsentWhenMapDisabled`, `enabledTabs_followMapFlag`; `MainScreenTest.bottomBar_mapAbsentWhenDisabled`. `OEM_FEATURE_MAP_ENABLED` is a BuildConfig constant, so the "absent" tests run only in a build with `-POEM_FEATURE_MAP_ENABLED=false` and are skipped by assumption otherwise. |
 | Detection row opens the detail on the FIRST tap, simple and advanced | `DetectionsScreenTest.simpleMode_firstTapOpensDetail`, `advancedMode_firstTapOpensDetail`, `longList_lastRowOpensOnFirstTap`; `MainScreenTest.detections_firstTapOpensDetail_simpleMode` / `_advancedMode` |
 | Advanced detail shows "Technical details" with the detection id and MAC | `DetectionDetailScreenTest.advancedMode_showsTechnicalDetailsExpanded`, `advancedMode_technicalDetailsRenderDetectionId`, `advancedMode_technicalDetailsRenderMacAddress` |
@@ -53,7 +66,9 @@ Two kinds of test are used:
 - Nearby: Bluetooth default segment, segment switching, an advanced segment falls back to Bluetooth
   when advanced mode is switched off, Hold list freeze, clear confirmation dialog, row expansion,
   simple-mode technical details (address and UUIDs, no manufacturer data).
-- Map: top bar actions (Filters, Route sweep report, Reset View, My Location), filter sheet, attribution,
+- Map: title pill and Filters (`topBar_showsTitleAndFilterButton`), map controls Zoom in / Zoom out / Show everything /
+  Go to my location (`mapControls_areShown`, `mapControlsDoNotCrash`), title menu with Time range and Route sweep
+  report (`titleMenu_offersTimeRangeAndRouteSweep`), filter sheet "Map filters" (`filtersButton_opensFilterSheet`), attribution,
   "No Detections Yet" / "No Location Data" states, location count and live updates, large and edge-case
   datasets, the sheet's identifiers and location, advanced-only technical details in the sheet, GPS status
   indicator, legend order (by `ThreatLevel.severity`).
@@ -63,7 +78,7 @@ Two kinds of test are used:
 | Old test (file) | Why | Replacement |
 |-----------------|-----|-------------|
 | `mainScreen_canNavigateToHistoryTab`, `..._canNavigateToCellularTab`, `..._canNavigateToFlipperTab`, `..._cellularTabShowsContent`, `..._cellularTabShowsAnomalyBadge`, `..._flipper*` (MainScreenTest) | The pager and its History / Cellular / Flipper tabs were deleted. Cellular moved into Nearby (Cell segment) and the sensor screens; Flipper is reached from Home "More". | `MainScreenE2ETest.bottomBar_oldPagerTabsAreGone`, `MainScreenTest.canNavigateTo*`, `NearbyDevicesScreenTest.canSwitchSegments` |
-| `mainScreen_topBarNavigationButtons`, `..._serviceHealthButtonVisibleOnHomeTab`, `..._filterButtonVisibleOnHistoryTab`, `..._detectionModulesGridVisible`, `..._serviceHealthShortcutVisible` (MainScreenTest) | The shared pager top bar (Map / Settings / Nearby buttons, context buttons) and the modules grid no longer exist; each destination has its own top bar. | Detections search/sort/overflow in `MainScreenTest.detections_searchFieldAcceptsText`; Map actions in `MapScreenTest.topBar_showsActions` |
+| `mainScreen_topBarNavigationButtons`, `..._serviceHealthButtonVisibleOnHomeTab`, `..._filterButtonVisibleOnHistoryTab`, `mainScreen_canOpenFilterSheet`, `..._detectionModulesGridVisible`, `..._serviceHealthShortcutVisible` (MainScreenTest) | The shared pager top bar (Map / Settings / Nearby buttons, context buttons, the "Filter" action) and the modules grid no longer exist; each destination has its own top bar. Service health is a row under Settings > System. | `MainScreenTest.detections_searchFieldAcceptsText`, `detections_canOpenFilterSheet`, `settings_serviceHealthIsUnderSystem`; Map actions in `MapScreenTest.topBar_showsTitleAndFilterButton`, `mapControls_areShown` |
 | `mainScreen_pullToRefresh*`, `..._refresh*` (MainScreenTest) | Pull-to-refresh is now only on the Detections list (a real refresh); it is not driven by a swipe gesture in tests. | List updates: `MainScreenTest.detections_updateWhenDetectionAdded` |
 | `mainScreen_filterBy*`, `..._clearFilter*`, `..._filterIndicator*` (MainScreenTest) | The History filter sheet flow was replaced by the Detections filter bar; filtering runs in the ViewModel. | `DetectionsScreenTest.filtersHideEverything_showsClearFilters` (list side); ViewModel filter logic is unit tested |
 | `mainScreen_detectionCard*`, `..._displays*` (MainScreenTest, MainScreenE2ETest) | The expand-on-first-tap card was deleted; rows open the detail on the first tap. MainScreenE2ETest's old tests only inserted data and waited, asserting nothing. | `DetectionsScreenTest`, `DetectionDetailScreenTest` |
@@ -71,6 +86,7 @@ Two kinds of test are used:
 | `nearbyDevicesScreen_displaysAllTabs`, `..._tabsShowCorrectIcons`, `..._*Tab_*` stats/badge tests (NearbyDevicesScreenTest) | Six pager tabs became segments (three in simple mode); the summary stats line and per-tab badges changed. Most old tests asserted nothing. | `NearbyDevicesScreenTest.*`, `NearbyDeviceRowTest.*` |
 | `mapScreen_*` tests calling `MapScreen(onNavigateBack = ...)` in `createComposeRule` (MapScreenTest) | `MapScreen` needs `hiltViewModel()`, which cannot resolve outside a Hilt activity; the title is now "Map", and marker colour / clustering live in osmdroid overlays with no Compose semantics. | App-level `MapScreenTest.*`; clustering is unit tested |
 | `mapScreen_backButton*` | Map is a bottom-bar tab; whether it shows a back arrow depends on how it is hosted. | (none) |
+| `topBar_showsActions`, `resetAndMyLocationButtonsDoNotCrash` (MapScreenTest) | The Map top bar became floating chrome: a title pill with a menu, Filters, and map controls on the right edge. | `topBar_showsTitleAndFilterButton`, `mapControls_areShown`, `mapControlsDoNotCrash`, `titleMenu_offersTimeRangeAndRouteSweep` |
 
 ## Notes
 

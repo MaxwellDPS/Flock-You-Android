@@ -35,6 +35,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -42,8 +44,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
@@ -54,6 +56,9 @@ import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.accessibleToggleable
+import com.flockyou.ui.components.headingSemantics
+import com.flockyou.ui.components.onOffStateDescription
 import com.flockyou.ui.components.toColor
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
@@ -62,9 +67,31 @@ import com.flockyou.ui.theme.FlockYouTheme
 @Immutable
 data class SensorTab(val id: String, val label: String, val icon: ImageVector, val badge: Int? = null)
 
-/** The status pill next to the title, e.g. ("Scanning", ACTIVE) or ("Paused", PAUSED). */
+/**
+ * The status pill next to the title, e.g. ("Scanning", ACTIVE) or ("Paused", PAUSED).
+ *
+ * [detail] is spoken after the label but not drawn in the pill: the [SubsystemStatus.Paused][com.flockyou.service.SubsystemStatus.Paused]
+ * reason ("device idle"), an error message, or the Shannon diag status. The screen still shows it in its own status
+ * line; the pill stays as drawn.
+ */
 @Immutable
-data class SensorHeaderStatus(val label: String, val tone: StatusTone)
+data class SensorHeaderStatus(val label: String, val tone: StatusTone, val detail: String? = null)
+
+/**
+ * Spoken text of the header status pill: "Status: Scanning", "Status: Paused, device idle". The label is always
+ * spoken (so "Paused" is never colour-only); a blank [SensorHeaderStatus.detail] is left out. Pure, for tests.
+ */
+internal fun sensorHeaderStatusDescription(status: SensorHeaderStatus): String {
+    val label = status.label.trim().ifEmpty { "Unknown" }
+    val detail = status.detail?.trim()?.takeIf { it.isNotEmpty() && !it.equals(label, ignoreCase = true) }
+    return if (detail == null) "Status: $label" else "Status: $label, $detail"
+}
+
+/** Spoken label of a sensor tab: "Anomalies", or "Anomalies, 2" when it has a badge. Pure, for tests. */
+internal fun sensorTabDescription(tab: SensorTab): String {
+    val badge = tab.badge
+    return if (badge != null && badge > 0) "${tab.label}, $badge" else tab.label
+}
 
 /**
  * The shared scaffold of every sensor screen (Cellular, Wi-Fi, Bluetooth LE, Satellite + GNSS, Ultrasonic, RF).
@@ -109,10 +136,14 @@ fun SensorScreen(
                     scrollBehavior = scrollBehavior,
                     actions = {
                         if (status != null) {
+                            // One node with the label and the (undrawn) detail, e.g. the Paused reason.
+                            val statusDescription = remember(status) { sensorHeaderStatusDescription(status) }
                             StatusChip(
                                 label = status.label,
                                 tone = status.tone,
-                                modifier = Modifier.padding(end = FlockTheme.spacing.xs)
+                                modifier = Modifier
+                                    .padding(end = FlockTheme.spacing.xs)
+                                    .clearAndSetSemantics { contentDescription = statusDescription }
                             )
                         }
                         actions()
@@ -163,11 +194,22 @@ private fun SensorList(state: LazyListState, content: LazyListScope.() -> Unit) 
     )
 }
 
+/**
+ * The header On/Off switch: the whole row (state word + switch) is one toggleable node, read as
+ * "<title> detection, On, Switch"; the inner Switch has no handler of its own.
+ */
 @Composable
 private fun SensorEnabledSwitch(title: String, enabled: Boolean, onEnabledChange: ((Boolean) -> Unit)?) {
-    val stateText = if (enabled) "On" else "Off"
+    val stateText = onOffStateDescription(enabled)
     Row(
-        modifier = Modifier.padding(start = FlockTheme.spacing.xs, end = FlockTheme.spacing.sm),
+        modifier = Modifier
+            .heightIn(min = FlockTheme.sizes.touchTarget)
+            .accessibleToggleable(checked = enabled, enabled = onEnabledChange != null) { onEnabledChange?.invoke(it) }
+            .semantics {
+                contentDescription = "$title detection"
+                stateDescription = stateText
+            }
+            .padding(start = FlockTheme.spacing.xs, end = FlockTheme.spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
     ) {
@@ -178,12 +220,8 @@ private fun SensorEnabledSwitch(title: String, enabled: Boolean, onEnabledChange
         )
         Switch(
             checked = enabled,
-            onCheckedChange = onEnabledChange,
-            enabled = onEnabledChange != null,
-            modifier = Modifier.semantics {
-                contentDescription = "$title detection"
-                stateDescription = stateText
-            }
+            onCheckedChange = null,
+            enabled = onEnabledChange != null
         )
     }
 }
@@ -198,14 +236,18 @@ private fun SensorTabRow(tabs: List<SensorTab>, selectedTabId: String?, onTabSel
         contentColor = MaterialTheme.colorScheme.onBackground,
         edgePadding = FlockTheme.spacing.lg
     ) {
+        // Material Tabs are Role.Tab selectables with a selected state, inside the row's selectableGroup.
         tabs.forEachIndexed { index, tab ->
             val selected = index == selectedIndex
+            val tabDescription = sensorTabDescription(tab)
             Tab(
                 selected = selected,
                 onClick = { onTabSelected(tab.id) },
                 selectedContentColor = MaterialTheme.colorScheme.primary,
                 unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget),
+                modifier = Modifier
+                    .heightIn(min = FlockTheme.sizes.touchTarget)
+                    .semantics { contentDescription = tabDescription },
                 text = { Text(text = tab.label, maxLines = 1) },
                 icon = {
                     val badge = tab.badge
@@ -240,13 +282,29 @@ fun LazyListScope.sensorSectionHeader(
     title: String,
     action: Pair<String, () -> Unit>? = null
 ) {
+    val actionLabel = action?.first
+    val onAction = action?.second
     item(key = key, contentType = "sensor-section-header") {
-        SensorSectionHeaderRow(title = title, action = action)
+        // The builder makes a new lambda on every pass; read it through a state so the row gets a stable lambda
+        // and skips when only the lambda instance changed.
+        val latestAction = rememberUpdatedState(onAction)
+        val stableAction = remember { { latestAction.value?.invoke(); Unit } }
+        SensorSectionHeaderRow(
+            title = title,
+            actionLabel = actionLabel,
+            onAction = if (actionLabel != null && onAction != null) stableAction else null
+        )
     }
 }
 
+/** A section title row; see [sensorSectionHeader]. [action] is an optional (label, onClick) text button. */
 @Composable
 internal fun SensorSectionHeaderRow(title: String, action: Pair<String, () -> Unit>?) {
+    SensorSectionHeaderRow(title = title, actionLabel = action?.first, onAction = action?.second)
+}
+
+@Composable
+private fun SensorSectionHeaderRow(title: String, actionLabel: String?, onAction: (() -> Unit)?) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -260,14 +318,14 @@ internal fun SensorSectionHeaderRow(title: String, action: Pair<String, () -> Un
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier
                 .weight(1f)
-                .semantics { heading() }
+                .headingSemantics()
         )
-        if (action != null) {
+        if (actionLabel != null && onAction != null) {
             TextButton(
-                onClick = action.second,
+                onClick = onAction,
                 modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
             ) {
-                Text(action.first)
+                Text(actionLabel)
             }
         }
     }

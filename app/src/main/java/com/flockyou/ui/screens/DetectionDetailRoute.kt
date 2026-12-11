@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
@@ -28,6 +29,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -99,16 +103,25 @@ fun DetectionDetailRoute(
             LoadingState(message = "Loading detection...")
         }
         else -> DetectionDetailPlaceholder(onBack = onNavigateBack) {
-            EmptyStateView(
-                icon = Icons.Default.SearchOff,
-                title = "This detection is no longer available",
-                message = "It may have been deleted or cleared by your retention settings.",
-                actionLabel = "Back",
-                onAction = onNavigateBack
-            )
+            // Spoken when it appears (also when an open detection is deleted or expires)
+            Box(modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                EmptyStateView(
+                    icon = Icons.Default.SearchOff,
+                    title = DETECTION_GONE_TITLE,
+                    message = DETECTION_GONE_MESSAGE,
+                    actionLabel = "Back",
+                    onAction = onNavigateBack
+                )
+            }
         }
     }
 }
+
+/** Title of the "no longer available" state. */
+internal const val DETECTION_GONE_TITLE = "This detection is no longer available"
+
+/** Message of the "no longer available" state. */
+internal const val DETECTION_GONE_MESSAGE = "It may have been deleted or cleared by your retention settings."
 
 /**
  * Keeps the detail state of one detection id alive for the lifetime of its navigation entry.

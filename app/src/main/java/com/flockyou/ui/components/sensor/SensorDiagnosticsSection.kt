@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.monitoring.ScannerThreadingMonitor
@@ -23,6 +24,7 @@ import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.color
+import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.presentation
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
@@ -72,7 +74,9 @@ fun SensorDiagnosticsSection(
         if (subsystemStatus != null) {
             val p = subsystemStatus.presentation()
             DiagHeading("Status")
-            StatusChip(label = p.label, tone = p.tone)
+            // The chip repeats the Status row below, so it is hidden from TalkBack (the row speaks the label,
+            // and the Paused reason / error detail follows it).
+            StatusChip(label = p.label, tone = p.tone, modifier = Modifier.clearAndSetSemantics { })
             KeyValueRow(label = "Status", value = p.label, emphasis = p.tone.emphasisColor())
             if (!p.detail.isNullOrBlank()) {
                 val detailLabel = when (subsystemStatus) {
@@ -167,7 +171,9 @@ private fun DiagHeading(text: String) {
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = FlockTheme.spacing.sm)
+        modifier = Modifier
+            .padding(top = FlockTheme.spacing.sm)
+            .headingSemantics()
     )
 }
 

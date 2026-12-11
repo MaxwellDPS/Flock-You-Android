@@ -34,9 +34,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.Lifecycle
@@ -203,6 +211,20 @@ internal fun lastPassLabel(lastPassAt: Long?, now: Long): String {
     }
 }
 
+/**
+ * Spoken state of the hero's scan toggle (a Switch-role control): "Starting" / "Stopping" while
+ * the service changes state, otherwise "Scanning" or "Stopped" from [isScanning]. Pure.
+ */
+internal fun heroScanStateText(status: ScanStatus, isScanning: Boolean): String = when (status) {
+    is ScanStatus.Starting -> "Starting"
+    is ScanStatus.Stopping -> "Stopping"
+    else -> if (isScanning) "Scanning" else "Stopped"
+}
+
+/** TalkBack action of the scan toggle: "pause scanning" / "start scanning". Pure. */
+internal fun heroScanActionLabel(isScanning: Boolean): String =
+    if (isScanning) "pause scanning" else "start scanning"
+
 // ==================== COMPOSABLES ====================
 
 /**
@@ -242,7 +264,9 @@ fun HomeStatusHero(
                     text = statusWord,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = scanStatusTone(state.scanStatus).color()
+                    color = scanStatusTone(state.scanStatus).color(),
+                    // Announced when the scan status really changes (not on the 1 s "last pass" tick).
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
                 Text(
                     text = "· ${state.sensorsOn} of ${state.sensorsTotal} sensors on ·",
@@ -287,10 +311,25 @@ fun HomeStatusHero(
                     onClick = onReviewDetections,
                     modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
                 ) { Text("Review detections") }
+                val scanEnabled = state.scanStatus !is ScanStatus.Stopping
+                val scanState = heroScanStateText(state.scanStatus, state.isScanning)
+                val scanAction = heroScanActionLabel(state.isScanning)
                 OutlinedButton(
                     onClick = onToggleScan,
-                    enabled = state.scanStatus !is ScanStatus.Stopping,
-                    modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
+                    enabled = scanEnabled,
+                    // The only scan control on Home: spoken as a switch, "Scan, Scanning, Switch".
+                    // Outer semantics win over the button's own role.
+                    modifier = Modifier
+                        .heightIn(min = FlockTheme.sizes.touchTarget)
+                        .semantics {
+                            role = Role.Switch
+                            contentDescription = "Scan"
+                            stateDescription = scanState
+                            toggleableState = ToggleableState(state.isScanning)
+                            if (scanEnabled) {
+                                onClick(label = scanAction) { onToggleScan(); true }
+                            }
+                        }
                 ) { Text(if (state.isScanning) "Pause" else "Start") }
             }
         }

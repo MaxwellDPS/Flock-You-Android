@@ -78,6 +78,11 @@ import java.util.Locale
  *   its own semantics and is not merged into the row description
  * @param safe the user reviewed it or marked it a false positive: simple mode draws a "SAFE" badge
  *   in place of the [ThreatBadge]; advanced mode keeps the threat badge and adds "SAFE" under it
+ * @param accessibilityActions TalkBack custom actions (label, handler) set on the row's focused
+ *   node, e.g. the swipe marks of [SwipeableDetectionRow]; pass a remembered list
+ *
+ * Stability: [model] is @Immutable; [detection] is a Room entity with only `val` properties
+ * (inferred stable); lambdas should be remembered by the caller (DetectionsList does).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -89,28 +94,40 @@ fun DetectionRow(
     onLongClick: (() -> Unit)? = null,
     technicalDetailsInitiallyExpanded: Boolean = false,
     trailingAction: (@Composable () -> Unit)? = null,
-    safe: Boolean = false
+    safe: Boolean = false,
+    accessibilityActions: List<Pair<String, () -> Unit>> = emptyList()
 ) {
     val advanced = LocalAdvancedMode.current
     val spacing = FlockTheme.spacing
     val sizes = FlockTheme.sizes
     val identity = remember(model, detection) { detectionRowIdentityLine(model, detection) }
-    val description = remember(model, identity, advanced) { detectionRowDescription(model, advanced, identity) }
+    val description = remember(model, identity, advanced, safe) {
+        detectionRowSpokenSummary(model, advanced, identity, safe)
+    }
+    val stripeColor = model.threatLevel.toColor()
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .severityStripe(model.threatLevel.toColor(), sizes.severityStripe)
+            // Colour only: the severity is spoken through the row description (threat level).
+            .severityStripe(stripeColor, sizes.severityStripe)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .combinedClickable(
                     role = Role.Button,
+                    onClickLabel = DETECTION_ROW_CLICK_LABEL,
+                    onLongClickLabel = if (onLongClick != null) DETECTION_ROW_LONG_CLICK_LABEL else null,
                     onClick = onClick,
                     onLongClick = onLongClick
                 )
+                // One merged node: the clickable merges descendants, the inner content is cleared
+                // below, and this description says everything the row draws.
                 .semantics { contentDescription = description }
+                // Swipe-only actions (mark reviewed / false positive) must sit on this focused node,
+                // not on a parent, or TalkBack does not offer them.
+                .swipeActionsSemantics(accessibilityActions)
                 .heightIn(min = sizes.rowMinHeight)
                 .padding(horizontal = spacing.lg, vertical = spacing.md),
             verticalAlignment = Alignment.Top
@@ -458,22 +475,36 @@ internal fun detectionRowTechnicalFields(model: DetectionRowModel, detection: De
         model.userNote?.let { add(DetectionField("Note", it)) }
     }
 
+/** TalkBack action label of a row tap: "Double-tap to open details". */
+internal const val DETECTION_ROW_CLICK_LABEL = "open details"
+
+/** TalkBack action label of a row long-press, when the caller handles one. */
+internal const val DETECTION_ROW_LONG_CLICK_LABEL = "show actions"
+
 /**
- * The single spoken description of a row: severity word, title, subtitle, time, the user's marks,
- * and in advanced mode the raw type, identifiers, signal and analysis values.
+ * What TalkBack reads for a row (its single merged contentDescription), in this order: title,
+ * threat level ("Threat level: High", plus "marked safe" for a reviewed row), plain-language
+ * subtitle and meta line, last-seen time, signal ([signalContentDescription]), the user's marks
+ * and note; in advanced mode also the raw device type, every identifier, the score / method /
+ * first and last seen line, and the FP score / analysis / fpCategory line. Everything the row
+ * draws in that mode is spoken; nothing is spoken that the row does not draw.
+ *
+ * Pure, so it is covered by CoreComponentSemanticsTest.
  */
-internal fun detectionRowDescription(
+internal fun detectionRowSpokenSummary(
     model: DetectionRowModel,
     advanced: Boolean,
-    identity: String = model.identifierLine
+    identity: String = model.identifierLine,
+    safe: Boolean = false
 ): String = buildList {
-    add("${model.threatLevel.displayName} severity")
     add(model.title)
+    val level = threatLevelContentDescription(model.threatLevel)
+    add(if (safe) "$level, marked safe" else level)
     if (advanced) add(model.rawTypeName)
     add(model.subtitle)
     add(model.metaLine)
     add("Last seen ${model.timeLabel.replaceFirstChar { it.lowercase() }}")
-    add("Signal ${model.signal.label}")
+    add(signalContentDescription(model.signal))
     if (model.confirmedThreat) add("Confirmed threat")
     if (model.seenCount > 1) add("Seen ${model.seenCount} times")
     if (model.relatedCount > 0) add("${model.relatedCount} related")
@@ -481,11 +512,10 @@ internal fun detectionRowDescription(
     model.userNote?.let { add("Note: $it") }
     if (advanced) {
         add(identity)
-        add("Signal ${model.signalShortLabel}")
         add(advancedScoreLine(model))
-        add(advancedStatusLine(model))
+        advancedStatusLine(model).takeIf { it.isNotBlank() }?.let(::add)
     }
-}.joinToString(". ")
+}.filter { it.isNotBlank() }.joinToString(". ")
 
 // ---- Previews -------------------------------------------------------------------------------
 

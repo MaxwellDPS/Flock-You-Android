@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -339,7 +340,8 @@ private fun ConstellationBar(stat: GnssConstellationStat) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .semantics(mergeDescendants = true) { contentDescription = spoken },
+            // One node with one description; the visible label, bar and "11 · 38 dB" are not read separately.
+            .clearAndSetSemantics { contentDescription = spoken },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
     ) {
@@ -476,9 +478,13 @@ private fun OverviewTechnicalDetails(
                 onClick = { onOpenTab(SATELLITE_TAB_GNSS) },
                 modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
             ) {
+                val rowsText = measurements?.let { "${it.measurementCount} rows" } ?: "None"
                 Text(
-                    text = measurements?.let { "${it.measurementCount} rows ▸" } ?: "None ▸",
-                    style = FlockTheme.typography.dataSmall
+                    text = "$rowsText ▸",
+                    style = FlockTheme.typography.dataSmall,
+                    modifier = Modifier.clearAndSetSemantics {
+                        contentDescription = "$rowsText. Open the GNSS tab"
+                    }
                 )
             }
         }
@@ -487,7 +493,13 @@ private fun OverviewTechnicalDetails(
                 onClick = { onOpenTab(SATELLITE_TAB_LINK) },
                 modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
             ) {
-                Text(text = "All fields ▸", style = FlockTheme.typography.dataSmall)
+                Text(
+                    text = "All fields ▸",
+                    style = FlockTheme.typography.dataSmall,
+                    modifier = Modifier.clearAndSetSemantics {
+                        contentDescription = "All fields. Open the Satellite link tab"
+                    }
+                )
             }
         }
     }

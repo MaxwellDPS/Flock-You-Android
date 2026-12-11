@@ -30,6 +30,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -233,7 +235,8 @@ private fun FpVerdictCard(detection: Detection, fpScore: Float, llmStillPossible
                     text = "Analysis:",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = onContainer
+                    color = onContainer,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
                 Text(text = reason, style = MaterialTheme.typography.bodyMedium, color = onContainer)
@@ -332,7 +335,8 @@ private fun AiResultContent(result: AiAnalysisResult, literals: List<String>) {
                 text = "Recommendations",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() }
             )
             result.recommendations.forEach { recommendation ->
                 Text(
@@ -347,7 +351,8 @@ private fun AiResultContent(result: AiAnalysisResult, literals: List<String>) {
                 text = "Threat assessment",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() }
             )
             MarkdownLiteText(text = it, literals = literals)
         }
@@ -487,7 +492,8 @@ internal fun DetectionInsightSection(detection: Detection, modifier: Modifier = 
                         text = insight.headline,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = content
+                        color = content,
+                        modifier = Modifier.semantics { heading() }
                     )
                 }
                 Text(text = insight.summary, style = MaterialTheme.typography.bodyMedium, color = content)

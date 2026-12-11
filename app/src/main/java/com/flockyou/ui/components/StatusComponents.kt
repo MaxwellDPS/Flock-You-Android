@@ -4,7 +4,6 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,7 +17,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +36,8 @@ import java.util.*
  * Three expanding rings, drawn in a single draw lambda: the sweep value is read only in the draw
  * phase, so a frame is a redraw, never a relayout or recomposition. The animation runs only while
  * [isScanning] and stops entirely (no coroutine, no frames) when idle or with reduced motion.
+ *
+ * Decorative: it has no semantics. The scanning state is spoken by the status text next to it.
  */
 @Composable
 fun ScanningRadar(
@@ -45,25 +49,27 @@ fun ScanningRadar(
     val sweep = rememberSweepDegrees(active = isScanning, periodMillis = RADAR_RING_PERIOD_MS)
 
     Box(
-        modifier = modifier.drawBehind {
-            if (!isScanning) return@drawBehind
-            val strokePx = 2.dp.toPx()
-            val maxRadius = size.minDimension / 2f
-            val phase = sweep.value / 360f
-            repeat(RADAR_RING_COUNT) { index ->
-                val p = (phase + index.toFloat() / RADAR_RING_COUNT) % 1f
-                val ringScale = 0.3f + 0.7f * p
-                val ringAlpha = 0.5f * (1f - p)
-                // Stroke is inset like Modifier.border so the outermost ring stays in bounds.
-                val radius = (maxRadius * ringScale - strokePx / 2f).coerceAtLeast(0f)
-                drawCircle(
-                    color = color.copy(alpha = ringAlpha),
-                    radius = radius,
-                    center = center,
-                    style = Stroke(width = strokePx)
-                )
-            }
-        },
+        modifier = modifier
+            .clearAndSetSemantics { }
+            .drawBehind {
+                if (!isScanning) return@drawBehind
+                val strokePx = 2.dp.toPx()
+                val maxRadius = size.minDimension / 2f
+                val phase = sweep.value / 360f
+                repeat(RADAR_RING_COUNT) { index ->
+                    val p = (phase + index.toFloat() / RADAR_RING_COUNT) % 1f
+                    val ringScale = 0.3f + 0.7f * p
+                    val ringAlpha = 0.5f * (1f - p)
+                    // Stroke is inset like Modifier.border so the outermost ring stays in bounds.
+                    val radius = (maxRadius * ringScale - strokePx / 2f).coerceAtLeast(0f)
+                    drawCircle(
+                        color = color.copy(alpha = ringAlpha),
+                        radius = radius,
+                        center = center,
+                        style = Stroke(width = strokePx)
+                    )
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
         // Center dot
@@ -71,7 +77,7 @@ fun ScanningRadar(
             modifier = Modifier
                 .size(20.dp)
                 .clip(CircleShape)
-                .background(if (isScanning) color else Color.Gray)
+                .background(if (isScanning) color else FlockTheme.colors.statusInactive)
         )
     }
 }
@@ -116,7 +122,12 @@ fun StatusCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                // The status word is the spoken form of the radar; announced politely when the scan state changes.
+                Column(
+                    modifier = Modifier.semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    }
+                ) {
                     Text(
                         text = when (scanStatus) {
                             is com.flockyou.service.ScanStatus.Idle -> "IDLE"
@@ -133,7 +144,7 @@ fun StatusCard(
                             is com.flockyou.service.ScanStatus.Error -> MaterialTheme.colorScheme.error
                             is com.flockyou.service.ScanStatus.Starting,
                             is com.flockyou.service.ScanStatus.Stopping -> MaterialTheme.colorScheme.tertiary
-                            else -> Color.Gray
+                            else -> FlockTheme.colors.statusInactive
                         }
                     )
                     Text(
@@ -192,7 +203,10 @@ fun StatusCard(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { showErrorDetails = !showErrorDetails },
+                        .accessibleClickable(onClickLabel = if (showErrorDetails) "hide error details" else "show error details") {
+                            showErrorDetails = !showErrorDetails
+                        }
+                        .expandableSemantics(showErrorDetails),
                     shape = RoundedCornerShape(8.dp),
                     color = MaterialTheme.colorScheme.errorContainer
                 ) {
@@ -202,7 +216,7 @@ fun StatusCard(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Warning,
-                            contentDescription = "Warning: ${recentErrors.size} recent error${if (recentErrors.size > 1) "s" else ""}",
+                            contentDescription = null,
                             tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(20.dp)
                         )
@@ -224,7 +238,7 @@ fun StatusCard(
                         }
                         Icon(
                             imageVector = if (showErrorDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = "Toggle error details",
+                            contentDescription = null,
                             tint = MaterialTheme.colorScheme.onErrorContainer
                         )
                     }
@@ -283,7 +297,7 @@ fun StatusCard(
             ) {
                 Icon(
                     imageVector = if (isScanning) Icons.Default.Stop else Icons.Default.PlayArrow,
-                    contentDescription = if (isScanning) "Stop scanning" else "Start scanning",
+                    contentDescription = null,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -306,7 +320,7 @@ fun SubsystemIndicator(
     // StatusTone.color()) so every surface draws a state, including Paused, the same way.
     val presentation = status.presentation()
     val color = presentation.tone.color()
-    val statusDescription = presentation.oneLine()
+    val spoken = subsystemIndicatorDescription(name, presentation)
     val icon = when (status) {
         is com.flockyou.service.SubsystemStatus.Active -> Icons.Default.CheckCircle
         is com.flockyou.service.SubsystemStatus.Idle -> Icons.Default.RadioButtonUnchecked
@@ -316,8 +330,9 @@ fun SubsystemIndicator(
         is com.flockyou.service.SubsystemStatus.Paused -> Icons.Default.PauseCircle
     }
 
+    // One node: "Wi-Fi: Paused, device idle". The icon and tone colour only reinforce the spoken state.
     Surface(
-        modifier = modifier.semantics { stateDescription = "$name subsystem: $statusDescription" },
+        modifier = modifier.clearAndSetSemantics { contentDescription = spoken },
         shape = RoundedCornerShape(8.dp),
         color = color.copy(alpha = 0.15f)
     ) {
@@ -328,7 +343,7 @@ fun SubsystemIndicator(
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = "$name: $statusDescription",
+                contentDescription = null,
                 tint = color,
                 modifier = Modifier.size(14.dp)
             )
@@ -351,7 +366,9 @@ fun ErrorLogItem(
     val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) { },
         shape = RoundedCornerShape(4.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
     ) {
@@ -405,7 +422,7 @@ fun StatItem(
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier,
+        modifier = modifier.semantics(mergeDescendants = true) { },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
@@ -422,3 +439,10 @@ fun StatItem(
         )
     }
 }
+
+/**
+ * Spoken form of a [SubsystemIndicator]: "<name>: <label>[, <detail>]", e.g. "WiFi: Paused, device idle" or
+ * "Cell: Error, modem busy (code 3)". Pure, covered by CoreComponentSemanticsTest.
+ */
+internal fun subsystemIndicatorDescription(name: String, presentation: SubsystemStatusPresentation): String =
+    "$name: ${presentation.spoken()}"

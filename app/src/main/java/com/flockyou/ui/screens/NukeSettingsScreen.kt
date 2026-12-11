@@ -46,6 +46,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.flockyou.ui.components.headingSemantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.DangerZone
@@ -279,7 +284,13 @@ private fun ArmCard(
             modifier = Modifier.padding(FlockTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
+            // One heading node ("Emergency wipe, Triggers are active, ARMED"); polite live region so the
+            // arming / disarming result is announced.
             Row(
+                modifier = Modifier.semantics(mergeDescendants = true) {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
             ) {
@@ -306,6 +317,7 @@ private fun ArmCard(
 
             Text(
                 text = if (enabledTriggers.isEmpty()) "No trigger is configured" else "Triggers on",
+                modifier = Modifier.headingSemantics(),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold
             )

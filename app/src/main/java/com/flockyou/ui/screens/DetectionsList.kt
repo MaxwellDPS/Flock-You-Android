@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import com.flockyou.data.model.Detection
 import com.flockyou.ui.components.DETECTION_ROW_CONTENT_TYPE
 import com.flockyou.ui.components.DetectionRowModel
@@ -30,6 +31,7 @@ import com.flockyou.ui.components.FilteredEmptyState
 import com.flockyou.ui.components.IncidentCard
 import com.flockyou.ui.components.PatternAlertBanner
 import com.flockyou.ui.components.SwipeableDetectionRow
+import com.flockyou.ui.components.UiTestTags
 import com.flockyou.ui.theme.FlockTheme
 import java.util.Locale
 
@@ -81,7 +83,9 @@ internal fun DetectionsList(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag(UiTestTags.DETECTIONS_LIST),
         state = lazyListState,
         contentPadding = PaddingValues(top = spacing.sm, bottom = spacing.xl),
         verticalArrangement = Arrangement.spacedBy(spacing.xs)
@@ -213,7 +217,9 @@ private fun DetectionListRow(
         onClick = onClick,
         onMarkReviewed = onReviewed,
         onMarkFalsePositive = onFalsePositive,
-        modifier = if (safe) Modifier.graphicsLayer { alpha = SAFE_ROW_ALPHA } else Modifier,
+        modifier = Modifier
+            .testTag(UiTestTags.detectionRow(model.id))
+            .then(if (safe) Modifier.graphicsLayer { alpha = SAFE_ROW_ALPHA } else Modifier),
         isOwnDevice = isOwnDevice,
         placeTag = placeTag,
         safe = safe

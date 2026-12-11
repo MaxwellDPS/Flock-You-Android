@@ -34,7 +34,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flockyou.data.ScanSettings
 import com.flockyou.service.BootReceiver
+import com.flockyou.service.ScanConfig
 import com.flockyou.service.ScanningService
 import com.flockyou.testmode.TestModeConfig
 import com.flockyou.testmode.TestModeStatus
@@ -43,6 +45,7 @@ import com.flockyou.ui.components.FlockTopBar
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.LocalAppSnackbarHostState
 import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.SettingsDivider
 import com.flockyou.ui.components.SettingsGroup
 import com.flockyou.ui.components.SettingsNavRow
@@ -53,6 +56,7 @@ import com.flockyou.ui.navigation.Route
 import com.flockyou.ui.navigation.isEnabled
 import com.flockyou.ui.screens.MainViewModel
 import com.flockyou.ui.screens.OuiDatabaseSection
+import com.flockyou.ui.screens.ScanTimingSettingsHolder
 import com.flockyou.ui.screens.SettingsViewModel
 import com.flockyou.ui.screens.TestModeActiveBanner
 import com.flockyou.ui.screens.TestModeSettingsViewModel
@@ -235,12 +239,43 @@ fun DeveloperSettingsScreen(
             if (advanced) {
                 item(key = "technical", contentType = CONTENT_TYPE_GROUP) {
                     DeveloperTechnicalDetails(
-                        mainViewModel = mainViewModel,
-                        settingsViewModel = settingsViewModel,
-                        advancedMode = advanced,
                         expanded = technicalExpanded,
                         onExpandedChange = { technicalExpanded = it }
-                    )
+                    ) {
+                        // Composed (and so collected) only while the section is expanded.
+                        val scanTiming: ScanTimingSettingsHolder = hiltViewModel()
+                        val scanSettings by scanTiming.settings.collectAsStateWithLifecycle()
+                        val scanStats by settingsViewModel.scanStats.collectAsStateWithLifecycle()
+                        val breakdownFlow = remember(mainViewModel) { detectionBreakdownFlow(mainViewModel) }
+                        val breakdown by breakdownFlow.collectAsStateWithLifecycle(initialValue = null)
+                        val buildInfo = remember(mainViewModel) {
+                            DeveloperBuildInfo.current(mainViewModel.getAppVersion())
+                        }
+                        val detectionSettings by settingsViewModel.detectionSettings.collectAsStateWithLifecycle()
+                        val cellularEnabled = detectionSettings.enableCellularDetection
+                        // The service's live ScanConfig lives in the :scanning process and is not sent over
+                        // IPC, so show the config the saved settings request instead: every ScanConfig field,
+                        // mapped the way the service maps them (ServiceSettingsCollectors). Fields the
+                        // settings do not carry (bleCooldown, aggressiveBleMode) show the service defaults.
+                        val requestedConfig = remember(scanSettings, cellularEnabled) {
+                            requestedScanConfig(scanSettings, cellularEnabled)
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)) {
+                            DeveloperTechnicalContent(
+                                buildInfo = buildInfo,
+                                advancedMode = advanced,
+                                privilegeMode = mainViewModel.privilegeMode,
+                                scanSettings = scanSettings,
+                                scanStats = scanStats,
+                                breakdown = breakdown,
+                                liveScanConfig = null
+                            )
+                            RawFieldsSection(
+                                obj = requestedConfig,
+                                title = "Scan configuration (requested)"
+                            )
+                        }
+                    }
                 }
             }
 
@@ -355,3 +390,19 @@ private fun DeveloperGroupsPreview() {
 }
 
 // endregion
+
+/**
+ * The [ScanConfig] that [settings] ask the scanning service for, mapped as ServiceSettingsCollectors maps them;
+ * fields [ScanSettings] does not carry keep the [ScanConfig] defaults.
+ */
+internal fun requestedScanConfig(settings: ScanSettings, enableCellular: Boolean): ScanConfig =
+    ScanConfig().copy(
+        wifiScanInterval = settings.wifiScanIntervalSeconds * 1000L,
+        bleScanDuration = settings.bleScanDurationSeconds * 1000L,
+        inactiveTimeout = settings.inactiveTimeoutSeconds * 1000L,
+        seenDeviceTimeout = settings.seenDeviceTimeoutMinutes * 60 * 1000L,
+        enableBle = settings.enableBleScanning,
+        enableWifi = settings.enableWifiScanning,
+        enableCellular = enableCellular,
+        trackSeenDevices = settings.trackSeenDevices
+    )

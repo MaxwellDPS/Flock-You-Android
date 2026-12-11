@@ -53,6 +53,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -69,6 +76,7 @@ import com.flockyou.ui.components.OuiLookupViewModel
 import com.flockyou.ui.components.QuietTrackersHiddenRow
 import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.countContentDescription
 import com.flockyou.ui.navigation.Route
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +90,20 @@ private const val SEG_ZIGBEE = "zigbee"
 
 /** Alpha of a quieted tracker row drawn while "Show" is on (advanced mode). */
 private const val QUIETED_ROW_ALPHA = 0.6f
+
+/**
+ * Spoken state of the "Hold list" switch: "Off, list is live", "On, list is held" or
+ * "On, list is held, 3 new rows". Pure.
+ */
+internal fun holdListStateText(held: Boolean, newCount: Int): String = when {
+    !held -> "Off, list is live"
+    newCount > 0 -> "On, list is held, ${countContentDescription(newCount, "new row", "new rows")}"
+    else -> "On, list is held"
+}
+
+/** Spoken label of the "N new" chip that resumes the live list: "Resume live list, 3 new rows". Pure. */
+internal fun nearbyNewRowsDescription(newCount: Int): String =
+    "Resume live list, ${countContentDescription(newCount, "new row", "new rows")}"
 
 /**
  * Nearby (bottom-bar tab; design docs/ui-rework/designs/Nearby.dc.html): live Bluetooth / Wi-Fi /
@@ -171,11 +193,11 @@ fun NearbyDevicesScreen(
     var showClearConfirm by remember { mutableStateOf(false) }
 
     val segments = buildList {
-        add(CountSegment(SEG_BLE, "Bluetooth", quietView.ble.rows.size))
-        add(CountSegment(SEG_WIFI, "Wi-Fi", quietView.wifi.rows.size))
-        add(CountSegment(SEG_CELL, "Cell", state.seenCellTowers.size))
+        add(CountSegment(SEG_BLE, "Bluetooth", quietView.ble.rows.size, countSingular = "device", countPlural = "devices"))
+        add(CountSegment(SEG_WIFI, "Wi-Fi", quietView.wifi.rows.size, countSingular = "network", countPlural = "networks"))
+        add(CountSegment(SEG_CELL, "Cell", state.seenCellTowers.size, countSingular = "tower", countPlural = "towers"))
         if (OemFeatureFlags.ESP32_SNIFFER_ENABLED && zigbee.offered) {
-            add(CountSegment(SEG_ZIGBEE, "Zigbee / Thread", maxOf(zigbee.totalCount, zigbee.keys.size)))
+            add(CountSegment(SEG_ZIGBEE, "Zigbee / Thread", maxOf(zigbee.totalCount, zigbee.keys.size), countSingular = "device", countPlural = "devices"))
         }
     }
     var selectedSegment by rememberSaveable { mutableStateOf(SEG_BLE) }
@@ -199,11 +221,19 @@ fun NearbyDevicesScreen(
                     )
                 },
                 actions = {
+                    val holdState = holdListStateText(held, newCount)
                     FilterChip(
                         selected = held,
                         onClick = {
                             if (!held) heldRows = liveRows
                             held = !held
+                        },
+                        // Spoken as a switch with its state and the new-row count; outer semantics
+                        // win over the chip's own role.
+                        modifier = Modifier.semantics {
+                            role = Role.Switch
+                            toggleableState = ToggleableState(held)
+                            stateDescription = holdState
                         },
                         label = { Text("Hold list") },
                         leadingIcon = {
@@ -235,6 +265,7 @@ fun NearbyDevicesScreen(
                         AssistChip(
                             onClick = { held = false },
                             label = { Text("$newCount new") },
+                            modifier = Modifier.semantics { contentDescription = nearbyNewRowsDescription(newCount) },
                             leadingIcon = {
                                 Icon(
                                     Icons.Default.PlayArrow,
@@ -401,7 +432,9 @@ private fun NotScanningBanner() {
         color = MaterialTheme.colorScheme.tertiaryContainer
     ) {
         Row(
-            modifier = Modifier.padding(FlockTheme.spacing.md),
+            modifier = Modifier
+                .padding(FlockTheme.spacing.md)
+                .semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -474,7 +507,18 @@ private fun DeviceList(
     ) {
         if (quiet.hiddenCount > 0) {
             item(key = "quiet_trackers", contentType = "quiet_trackers") {
-                QuietTrackersHiddenRow(count = quiet.hiddenCount, showing = quietShowing, onToggle = onToggleQuiet)
+                QuietTrackersHiddenRow(
+                    count = quiet.hiddenCount,
+                    showing = quietShowing,
+                    onToggle = onToggleQuiet,
+                    // "Double-tap to show quiet trackers" rather than the generic wording
+                    modifier = Modifier.semantics {
+                        onClick(label = if (quietShowing) "hide quiet trackers" else "show quiet trackers") {
+                            onToggleQuiet()
+                            true
+                        }
+                    }
+                )
             }
         }
 

@@ -2,7 +2,6 @@ package com.flockyou.ui.components
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -13,7 +12,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.flockyou.ui.theme.FlockFonts
+import com.flockyou.ui.theme.FlockTheme
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flockyou.data.model.Detection
@@ -59,12 +62,23 @@ fun ThreatScoreBreakdown(
 
     var expanded by remember { mutableStateOf(false) }
 
+    // Segment colours: existing protocol hues, distinct from each other and checked at 4.5:1 on surface in both
+    // themes (DesignTokensContrastTest), so they also work for the coloured values in the expanded rows.
+    val likelihoodColor = FlockTheme.colors.protocolBluetoothLe
+    val impactColor = FlockTheme.colors.protocolCellular
+    val confidenceColor = FlockTheme.colors.protocolGnss
+    val barDescription = "Likelihood $estimatedLikelihood percent, impact " +
+        "%.1f".format(impactFactor) + " times, confidence ${(estimatedConfidence * 100).toInt()} percent"
+
     Column(modifier = modifier.fillMaxWidth()) {
         // Compact bar view
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded },
+                .accessibleClickable(onClickLabel = if (expanded) "Hide score breakdown" else "Show score breakdown") {
+                    expanded = !expanded
+                }
+                .expandableSemantics(expanded),
             shape = RoundedCornerShape(6.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
         ) {
@@ -93,7 +107,8 @@ fun ThreatScoreBreakdown(
                     }
                     Icon(
                         imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = if (expanded) "Collapse" else "Show breakdown",
+                        // The header's click label and expanded state already say this
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
                     )
@@ -107,7 +122,8 @@ fun ThreatScoreBreakdown(
                         .fillMaxWidth()
                         .height(6.dp)
                         .clip(RoundedCornerShape(3.dp))
-                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                        .semantics { contentDescription = barDescription },
                     horizontalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
                     // Likelihood segment (blue)
@@ -117,7 +133,7 @@ fun ThreatScoreBreakdown(
                             .weight(likelihoodWeight.coerceAtLeast(0.05f))
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp))
-                            .background(ScoreBlue)
+                            .background(likelihoodColor)
                     )
                     // Impact segment (orange)
                     val impactWeight = (impactFactor / 2.0).toFloat()
@@ -125,7 +141,7 @@ fun ThreatScoreBreakdown(
                         modifier = Modifier
                             .weight(impactWeight.coerceAtLeast(0.05f))
                             .fillMaxHeight()
-                            .background(ScoreOrange)
+                            .background(impactColor)
                     )
                     // Confidence segment (green)
                     val confidenceWeight = estimatedConfidence.toFloat()
@@ -134,20 +150,20 @@ fun ThreatScoreBreakdown(
                             .weight(confidenceWeight.coerceAtLeast(0.05f))
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp))
-                            .background(ScoreGreen)
+                            .background(confidenceColor)
                     )
                 }
 
                 if (!expanded) {
                     Spacer(modifier = Modifier.height(2.dp))
-                    // Compact legend
+                    // Compact legend: decorative, the bar's description already reads the values
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().clearAndSetSemantics { },
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        ScoreLegendDot(color = ScoreBlue, label = "Likelihood")
-                        ScoreLegendDot(color = ScoreOrange, label = "Impact")
-                        ScoreLegendDot(color = ScoreGreen, label = "Confidence")
+                        ScoreLegendDot(color = likelihoodColor, label = "Likelihood")
+                        ScoreLegendDot(color = impactColor, label = "Impact")
+                        ScoreLegendDot(color = confidenceColor, label = "Confidence")
                     }
                 }
             }
@@ -170,7 +186,7 @@ fun ThreatScoreBreakdown(
                 ) {
                     // Likelihood
                     ScoreFactorRow(
-                        color = ScoreBlue,
+                        color = likelihoodColor,
                         label = "Base Likelihood",
                         value = "$estimatedLikelihood%",
                         description = "How likely this device type matches a surveillance device"
@@ -185,7 +201,7 @@ fun ThreatScoreBreakdown(
                         else -> "Infrastructure"
                     }
                     ScoreFactorRow(
-                        color = ScoreOrange,
+                        color = impactColor,
                         label = "Impact Factor",
                         value = "%.1fx".format(impactFactor),
                         description = impactDescription
@@ -200,7 +216,7 @@ fun ThreatScoreBreakdown(
                         if (measuredDbm == null) add("No signal measurement")
                     }
                     ScoreFactorRow(
-                        color = ScoreGreen,
+                        color = confidenceColor,
                         label = "Confidence",
                         value = "${(estimatedConfidence * 100).toInt()}%",
                         description = if (confidenceFactors.isNotEmpty())
@@ -230,8 +246,9 @@ private fun ScoreFactorRow(
     value: String,
     description: String
 ) {
+    // One TalkBack node per factor ("Impact Factor, 1.5x, Stalking/tracking risk"); the colour dot is decorative.
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { },
         verticalAlignment = Alignment.Top
     ) {
         Box(
@@ -290,8 +307,3 @@ private fun ScoreLegendDot(
         )
     }
 }
-
-// Score segment colors
-private val ScoreBlue = Color(0xFF42A5F5)
-private val ScoreOrange = Color(0xFFFFA726)
-private val ScoreGreen = Color(0xFF66BB6A)

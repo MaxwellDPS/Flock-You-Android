@@ -44,7 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
@@ -186,7 +188,10 @@ fun DangerZonePicker(
                     },
                     style = if (placed && advanced) FlockTheme.typography.dataSmall else MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg)
+                    // Announces "Centre placed" when a tap on the map places the centre
+                    modifier = Modifier
+                        .padding(horizontal = FlockTheme.spacing.lg)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
                 )
                 SliderRow(
                     title = "Radius",
@@ -194,7 +199,8 @@ fun DangerZonePicker(
                     onValueChangeFinished = { radius = roundRadius(it) },
                     valueRange = NukeArmingPolicy.PICKER_MIN_RADIUS_M..sliderMax,
                     steps = 0,
-                    valueLabel = { NukeArmingPolicy.formatRadius(roundRadius(it)) }
+                    valueLabel = { NukeArmingPolicy.formatRadius(roundRadius(it)) },
+                    spokenValueLabel = { NukeArmingPolicy.spokenRadius(roundRadius(it)) }
                 )
                 OutlinedTextField(
                     value = name,
@@ -417,7 +423,10 @@ private fun DangerZoneMap(
     Box(
         modifier = modifier
             .clip(FlockTheme.shapes.xs)
-            .semantics { contentDescription = "Map with ${zones.size} danger zones" }
+            .semantics {
+                contentDescription = "Map with ${zones.size} danger zones. Tap to place the zone centre, " +
+                    "or use Enter coordinates in the top bar."
+            }
     ) {
         PrivateMapGate(modifier = Modifier.fillMaxSize()) { client ->
             val controller = remember { DangerZoneMapController() }

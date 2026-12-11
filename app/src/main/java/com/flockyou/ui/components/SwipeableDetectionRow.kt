@@ -27,9 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.baseline.BaselineAssessment
@@ -99,15 +96,14 @@ fun SwipeableDetectionRow(
         }
     )
 
-    val actions = remember(swipeEnabled) {
-        if (swipeEnabled) {
-            listOf(
-                CustomAccessibilityAction(SWIPE_ACTION_MARK_REVIEWED) { currentOnMarkReviewed(); true },
-                CustomAccessibilityAction(SWIPE_ACTION_MARK_FALSE_POSITIVE) { currentOnMarkFalsePositive(); true }
-            )
-        } else {
-            emptyList()
-        }
+    // The same callbacks as the swipe gestures, offered as TalkBack custom actions ("Actions" menu), so
+    // nothing is reachable by swiping alone. The caller's Undo snackbar runs from those callbacks either way.
+    val actions: List<Pair<String, () -> Unit>> = remember(swipeEnabled) {
+        swipeAccessibilityActions(
+            swipeEnabled = swipeEnabled,
+            onMarkReviewed = { currentOnMarkReviewed() },
+            onMarkFalsePositive = { currentOnMarkFalsePositive() }
+        )
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -125,16 +121,35 @@ fun SwipeableDetectionRow(
                 DetectionRow(
                     model = model,
                     onClick = onClick,
-                    // The actions sit on the row's own (merged, clickable) node, which is the node TalkBack
-                    // focuses; on a parent they would not be offered.
-                    modifier = if (actions.isEmpty()) Modifier else Modifier.semantics { customActions = actions },
                     detection = detection,
-                    safe = safe
+                    safe = safe,
+                    // DetectionRow puts the actions on its own (merged, clickable) node, which is the node
+                    // TalkBack focuses; on a parent they would not be offered.
+                    accessibilityActions = actions
                 )
             }
         }
     }
 }
+
+/**
+ * The TalkBack custom actions of a swipeable row, in menu order: [SWIPE_ACTION_MARK_REVIEWED] (swipe start to
+ * end) then [SWIPE_ACTION_MARK_FALSE_POSITIVE] (swipe end to start). Empty once the user has given a verdict,
+ * matching the disabled swipe.
+ */
+internal fun swipeAccessibilityActions(
+    swipeEnabled: Boolean,
+    onMarkReviewed: () -> Unit,
+    onMarkFalsePositive: () -> Unit
+): List<Pair<String, () -> Unit>> =
+    if (swipeEnabled) {
+        listOf(
+            SWIPE_ACTION_MARK_REVIEWED to onMarkReviewed,
+            SWIPE_ACTION_MARK_FALSE_POSITIVE to onMarkFalsePositive
+        )
+    } else {
+        emptyList()
+    }
 
 @Composable
 private fun RowMarkers(isOwnDevice: Boolean, placeTag: BaselineAssessment?) {

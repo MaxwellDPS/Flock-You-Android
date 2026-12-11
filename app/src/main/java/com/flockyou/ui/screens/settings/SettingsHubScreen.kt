@@ -44,6 +44,7 @@ import com.flockyou.data.LockMethod
 import com.flockyou.data.ProtectionPreset
 import com.flockyou.service.ScanStatistics
 import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.FlockTopBar
@@ -58,7 +59,6 @@ import com.flockyou.ui.navigation.Route
 import com.flockyou.ui.screens.OpenSourceLicensesDialog
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
-import kotlinx.coroutines.flow.StateFlow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -122,12 +122,15 @@ fun SettingsHubScreen(
                     onNavigate = onNavigate,
                     onAbout = { showAbout = true },
                     technicalDetails = {
+                        // Collected inside the lazy item, so the scan statistics flow is read only
+                        // while the advanced section is composed, and only this item recomposes.
+                        val scanStats by viewModel.scanStats.collectAsStateWithLifecycle()
                         HubTechnicalDetails(
                             state = state,
                             buildInfo = viewModel.buildInfo,
                             privilege = privilege,
                             patternCounts = viewModel.builtInPatternCounts,
-                            scanStats = viewModel.scanStats
+                            scanStats = scanStats
                         )
                     }
                 )
@@ -215,7 +218,7 @@ private fun HubTechnicalDetails(
     buildInfo: HubBuildInfo,
     privilege: HubPrivilegeInfo?,
     patternCounts: List<Pair<String, Int>>,
-    scanStats: StateFlow<ScanStatistics>
+    scanStats: ScanStatistics
 ) {
     TechnicalDetailsSection(visibleInSimpleMode = false) {
         KeyValueRow(label = "Privilege mode", value = privilege?.summary)
@@ -245,16 +248,17 @@ private fun HubTechnicalDetails(
     }
 }
 
-/** Scan statistics of the old Settings "Scan Statistics" block; collected only while shown. */
+/** Scan statistics of the old Settings "Scan Statistics" block (collected by the caller only while shown). */
 @Composable
-private fun HubScanStatistics(scanStatsFlow: StateFlow<ScanStatistics>) {
-    val stats by scanStatsFlow.collectAsStateWithLifecycle()
+private fun HubScanStatistics(stats: ScanStatistics) {
     val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     Text(
         text = "Scan statistics",
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.padding(top = FlockTheme.spacing.sm)
+        modifier = Modifier
+            .padding(top = FlockTheme.spacing.sm)
+            .headingSemantics()
     )
     KeyValueRow(label = "BLE devices seen", value = stats.bleDevicesSeen.toString())
     KeyValueRow(label = "WiFi networks seen", value = stats.wifiNetworksSeen.toString())
@@ -285,7 +289,7 @@ private fun AboutDialog(
     val context = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.app_title_full)) },
+        title = { Text(stringResource(R.string.app_title_full), modifier = Modifier.headingSemantics()) },
         text = {
             Column(
                 modifier = Modifier

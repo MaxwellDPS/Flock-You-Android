@@ -131,6 +131,26 @@ Colours: `AppColors` and the deprecated aliases (`ThreatCritical`, `StatusActive
 - [ ] Section titles are headings (`SectionHeader` does it).
 - [ ] Meaning is never colour alone: severity has a glyph and a word, status has a word, chart series have labels.
 - [ ] Things that change by themselves and matter (an error appearing, scan state) are live regions.
+- [ ] Clickable rows and cards that are not Material buttons use `Modifier.accessibleClickable(onClickLabel = "<verb>", role = ...)` from `ui/components/Accessibility.kt`, so TalkBack says what a double-tap does. Tabs are selectable with `Role.Tab`; single-choice segments are selectables (`Role.RadioButton`) in a `selectableGroup` (`CountSegmentedRow` does it).
+- [ ] A settings row with a switch uses `Modifier.accessibleToggleable(...)` (or `SwitchRow`, which does it).
+- [ ] State shown only by colour, an icon or a position has a spoken state: `stateDescriptionSemantics(...)`; an expandable header uses `expandableSemantics(expanded)` ("Expanded" / "Collapsed").
+- [ ] Section titles that are not a `SectionHeader` use `Modifier.headingSemantics()`; "Technical details" is a heading too.
+- [ ] Small icons that are clickable get `Modifier.minTouchTarget()` (48dp).
+- [ ] An action reachable by swiping is also a TalkBack custom action (`Modifier.swipeActionsSemantics(...)` on the focused row node), and reachable from the detail screen.
+- [ ] Signal, threat level and counts are spoken with `signalContentDescription`, `threatLevelContentDescription` and `countContentDescription`, not rebuilt per screen.
+- [ ] A merged row's description says everything the row draws (and nothing it does not draw), in reading order; in advanced mode that includes the identifiers.
+
+## 5b. Performance
+
+- [ ] Flows are collected with `collectAsStateWithLifecycle`; the screen collects only the slices it shows.
+- [ ] No filtering, sorting or grouping in composition; lists come ready from the ViewModel (built off the main thread).
+- [ ] Every `items(...)` / `item(...)` in a lazy list has a stable `key` and a `contentType`; no `hiltViewModel()` inside an item.
+- [ ] UI models passed to composables are `@Immutable` (or `@Stable`) classes with `val` properties; no `StateFlow` or mutable collection is passed into a composable. External types that are stable by contract go in `app/compose_stability.conf`, nowhere else.
+- [ ] Lambdas passed to list rows are remembered by the caller; spoken descriptions and formatted text are built in `remember(keys)` or in the model.
+- [ ] Infinite animations run only while active and only through `graphicsLayer {}` / `drawBehind {}` (`ui/components/Motion.kt`), and stop with reduced motion.
+- [ ] Sliders keep local state and persist in `onValueChangeFinished`.
+- [ ] A new screen on the Macrobenchmark path (Home, Detections, detail, Nearby, Map) keeps its `UiTestTags`; renaming a tag means changing `baselineprofile/.../BenchmarkTargets.kt` too.
+- [ ] `make compose-reports` shows the screen's main composables as skippable; on a device, `make benchmark` stays under 5% janky frames for the Detections scroll and the Map pan.
 
 ## 6. ThreatLevel pitfalls
 
@@ -181,4 +201,9 @@ Update its preview card in the same change, then run `python3 scripts/design_tok
 python3 scripts/design_tokens.py --check
 ./gradlew :app:testSideloadDebugUnitTest --tests 'com.flockyou.ui.theme.*' --tests 'com.flockyou.ui.components.*'
 grep -c "Color(0x" <your file>      # should be 0
+./gradlew :app:testSideloadDebugUnitTest --tests 'com.flockyou.ui.theme.NoColorLiteralsInUiTest'
 ```
+
+`NoColorLiteralsInUiTest` fails on any `Color(0x...)`, `Color.White` / `Black` / `Gray` / ..., `Color.rgb` / `argb`
+or `parseColor` under `ui/` (only the generated `DesignTokens.kt` is excluded; `Color.Transparent` and
+`Color.Unspecified` are allowed).

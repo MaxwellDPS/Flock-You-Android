@@ -107,6 +107,15 @@ object NukeArmingPolicy {
             String.format(Locale.US, "%.1f km", radiusMeters / 1000f)
         }
 
+    /** Spoken form of [formatRadius]: "300 metres", "1.5 kilometres". */
+    fun spokenRadius(radiusMeters: Float): String =
+        if (radiusMeters < 1000f) {
+            val m = radiusMeters.toInt()
+            if (m == 1) "1 metre" else "$m metres"
+        } else {
+            String.format(Locale.US, "%.1f kilometres", radiusMeters / 1000f)
+        }
+
     /** Coarse zone description for simple mode: "Zone 1 · 300 m" ([index] is 0-based). */
     fun zoneSummary(index: Int, zone: DangerZone): String = "Zone ${index + 1} · ${formatRadius(zone.radiusMeters)}"
 

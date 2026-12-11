@@ -8,6 +8,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -16,6 +17,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.ui.navigation.FlockBottomBar
 import com.flockyou.ui.navigation.MainTab
+import com.flockyou.ui.navigation.uiTestTag
+import com.flockyou.ui.components.UiTestTags
 import com.flockyou.ui.navigation.enabledMainTabs
 import com.flockyou.ui.theme.FlockYouTheme
 import org.junit.Assert.assertEquals
@@ -106,6 +109,17 @@ class MainScreenE2ETest {
 
         assertEquals(listOf(MainTab.HOME, MainTab.DETECTIONS, MainTab.NEARBY), tabs.take(3))
         assertEquals(OemFeatureFlags.MAP_ENABLED, MainTab.MAP in tabs)
+    }
+
+    @Test
+    fun bottomBar_exposesStableTestTags() {
+        setBar()
+
+        composeTestRule.onNode(hasTestTag(UiTestTags.BOTTOM_BAR)).assertExists()
+        enabledMainTabs().forEach { tab ->
+            composeTestRule.onNode(hasTestTag(tab.uiTestTag) and isSelectable()).assertExists()
+        }
+        composeTestRule.onNode(hasTestTag(UiTestTags.TAB_HOME)).assertIsSelected()
     }
 
     @Test

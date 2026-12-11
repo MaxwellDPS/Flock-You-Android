@@ -2,6 +2,8 @@
 
 package com.flockyou.ui.screens
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -160,7 +162,10 @@ fun AllDetectionsScreen(
                 subtitle = { Text(detectionRulesSummary(builtInPatternCount, settings.customRules.size)) },
                 actions = {
                     // Signature packs: imported pattern bundles (SignaturePacksScreen)
-                    TextButton(onClick = onNavigateToSignaturePacks) {
+                    TextButton(
+                        onClick = onNavigateToSignaturePacks,
+                        modifier = Modifier.semantics { contentDescription = "Open signature packs" }
+                    ) {
                         Icon(
                             Icons.Default.Inventory2,
                             contentDescription = null,
@@ -170,7 +175,7 @@ fun AllDetectionsScreen(
                     }
                     if (tab == TAB_CUSTOM) {
                         IconButton(onClick = { showAddRuleSheet = true }) {
-                            Icon(Icons.Default.Add, contentDescription = "Add Custom Rule")
+                            Icon(Icons.Default.Add, contentDescription = "Add custom rule")
                         }
                     }
                 }
@@ -219,7 +224,7 @@ fun AllDetectionsScreen(
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Clear, contentDescription = "Clear")
+                                Icon(Icons.Default.Clear, contentDescription = "Clear search")
                             }
                         }
                     },
@@ -233,13 +238,13 @@ fun AllDetectionsScreen(
             }
 
             when (tab) {
-                TAB_PATTERNS -> AllPatternsTab(
+                TAB_PATTERNS -> PatternsTabContent(
+                    ouiLookupViewModel = ouiLookupViewModel,
                     searchQuery = debouncedQuery,
                     customRules = settings.customRules,
                     selectedCategory = selectedCategory,
                     selectedScannerType = selectedScannerType,
-                    onCategorySelected = { selectedCategory = if (selectedCategory == it) null else it },
-                    ouiLookupViewModel = ouiLookupViewModel
+                    onCategorySelected = { selectedCategory = if (selectedCategory == it) null else it }
                 )
                 TAB_CATEGORIES -> CategoriesTab(
                     settings = settings,
@@ -277,6 +282,31 @@ fun AllDetectionsScreen(
             }
         )
     }
+}
+
+/**
+ * Patterns tab host. The OUI vendor map is collected here (not in the screen body) so each
+ * vendor result only invalidates this scope, never the tab row, search field or filter chips.
+ */
+@Composable
+private fun PatternsTabContent(
+    ouiLookupViewModel: OuiLookupViewModel,
+    searchQuery: String,
+    customRules: List<CustomRule>,
+    selectedCategory: String?,
+    selectedScannerType: ScannerType?,
+    onCategorySelected: (String) -> Unit
+) {
+    val ouiResults by ouiLookupViewModel.lookupResults.collectAsStateWithLifecycle()
+    AllPatternsTab(
+        searchQuery = searchQuery,
+        customRules = customRules,
+        selectedCategory = selectedCategory,
+        selectedScannerType = selectedScannerType,
+        onCategorySelected = onCategorySelected,
+        ouiResults = ouiResults,
+        onLookupManufacturer = { ouiLookupViewModel.lookupManufacturer(it) }
+    )
 }
 
 @Composable

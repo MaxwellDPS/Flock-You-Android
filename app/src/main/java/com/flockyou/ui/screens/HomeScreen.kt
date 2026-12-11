@@ -34,6 +34,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.R
 import com.flockyou.config.OemFeatureFlags
@@ -50,6 +53,7 @@ import com.flockyou.ui.components.SettingsGroup
 import com.flockyou.ui.components.SettingsRow
 import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.UiTestTags
 import com.flockyou.ui.components.rememberAppSnackbarHostState
 import com.flockyou.ui.navigation.Route
 import com.flockyou.ui.navigation.isEnabled
@@ -70,6 +74,10 @@ private const val CONTENT_TYPE_TECHNICAL = "home_technical"
  * Collects only [MainViewModel.homeState]. The app scaffold collects `userMessages` and pads
  * for the bottom bar, so this screen consumes no navigation-bar insets of its own.
  */
+/** Spoken label of the "See all" button: "See all 7 detections that need attention". Pure. */
+internal fun homeSeeAllDescription(total: Int): String =
+    "See all ${homePlural(total, "detection", "detections")} that need attention"
+
 @Composable
 fun HomeScreen(
     viewModel: MainViewModel,
@@ -162,7 +170,9 @@ private fun HomeContent(
 ) {
     val spacing = FlockTheme.spacing
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag(UiTestTags.HOME),
         contentPadding = PaddingValues(horizontal = spacing.lg, vertical = spacing.md),
         verticalArrangement = Arrangement.spacedBy(spacing.md)
     ) {
@@ -176,12 +186,15 @@ private fun HomeContent(
 
         if (state.needsAttention.isNotEmpty()) {
             item(key = "attention_header", contentType = CONTENT_TYPE_HEADER) {
+                val total = state.needsAttentionTotal
                 val seeAll: (@Composable () -> Unit)? =
-                    if (state.needsAttentionTotal > state.needsAttention.size) {
+                    if (total > state.needsAttention.size) {
                         @Composable {
                             TextButton(
                                 onClick = { onNavigate(Route.Detections) },
-                                modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
+                                modifier = Modifier
+                                    .heightIn(min = FlockTheme.sizes.touchTarget)
+                                    .semantics { contentDescription = homeSeeAllDescription(total) }
                             ) { Text("See all") }
                         }
                     } else {

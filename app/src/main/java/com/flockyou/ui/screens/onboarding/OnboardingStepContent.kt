@@ -198,7 +198,9 @@ private fun OnboardingTopRow(progress: OnboardingProgress?, onSkip: (() -> Unit)
         if (onSkip != null) {
             TextButton(
                 onClick = onSkip,
-                modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
+                modifier = Modifier
+                    .heightIn(min = FlockTheme.sizes.touchTarget)
+                    .semantics { contentDescription = "Skip remaining steps" }
             ) {
                 Text(text = "Skip", style = MaterialTheme.typography.labelLarge)
             }
@@ -226,7 +228,10 @@ internal fun OnboardingIconTile(icon: ImageVector, hue: Color, modifier: Modifie
 
 @Composable
 private fun OnboardingBullet(text: String, icon: ImageVector, tint: Color) {
-    Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
+    Row(
+        modifier = Modifier.semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+    ) {
         Icon(
             imageVector = icon,
             contentDescription = null,

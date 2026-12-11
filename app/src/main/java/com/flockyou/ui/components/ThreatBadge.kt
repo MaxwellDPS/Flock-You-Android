@@ -14,7 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.data.model.ThreatLevel
@@ -40,12 +40,10 @@ fun ThreatBadge(
 ) {
     val contentColor = threatLevel.toOnContainerColor()
     val isCriticalOrHigh = threatLevel.severity >= ThreatLevel.HIGH.severity
-    val spokenSeverity = threatLevelSeverityDescription(threatLevel)
+    val spoken = threatLevelContentDescription(threatLevel)
 
     Surface(
-        // The visible word stays in the semantics tree (tests and TalkBack read "CRITICAL"); the state adds
-        // "Critical severity" so the meaning is spoken, not only the word.
-        modifier = modifier.semantics { stateDescription = spokenSeverity },
+        modifier = modifier,
         shape = FlockTheme.shapes.xs,
         color = threatLevel.toContainerColor(),
         contentColor = contentColor,
@@ -70,8 +68,13 @@ fun ThreatBadge(
                     modifier = Modifier.size(if (compact) FlockTheme.sizes.iconXs else FlockTheme.sizes.iconSm)
                 )
             }
+            // Read as "Threat level: High" (the upper-case word alone is read without its meaning). The description
+            // sits on the text node, not on a merge boundary, so inside a clickable row or card the badge is read as
+            // part of that node; the visible word stays in the tree so tests still find "HIGH" by text. The glyph is
+            // decorative.
             Text(
                 text = threatLevel.name,
+                modifier = Modifier.semantics { contentDescription = spoken },
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (isCriticalOrHigh) FontWeight.Bold else FontWeight.SemiBold,
                 color = contentColor,
@@ -80,9 +83,6 @@ fun ThreatBadge(
         }
     }
 }
-
-/** "CRITICAL severity" style description for the badge; pure so it can be shared and tested. */
-internal fun threatLevelSeverityDescription(threatLevel: ThreatLevel): String = "${threatLevel.name} severity"
 
 // ==================== PREVIEWS ====================
 

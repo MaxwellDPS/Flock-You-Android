@@ -133,7 +133,8 @@ fun BluetoothSensorScreen(
                     title = "All Bluetooth devices",
                     subtitle = "See every device around you in Nearby",
                     trailing = model.nearbyTotal.toString(),
-                    onClick = onOpenNearby
+                    onClick = onOpenNearby,
+                    modifier = Modifier.clickActionLabel(label = "Open Nearby", onClick = onOpenNearby)
                 )
             }
         }
@@ -294,7 +295,8 @@ private fun LazyListScope.bleNearbyPreview(
                 title = "See all in Nearby",
                 subtitle = "${model.nearbyTotal - model.nearbyPreview.size} more Bluetooth devices",
                 trailing = model.nearbyTotal.toString(),
-                onClick = onOpenNearby
+                onClick = onOpenNearby,
+                modifier = Modifier.clickActionLabel(label = "Open Nearby", onClick = onOpenNearby)
             )
         }
     }

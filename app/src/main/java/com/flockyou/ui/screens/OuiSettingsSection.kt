@@ -58,7 +58,9 @@ fun OuiDatabaseSection(
     val failed = !ouiSettings.lastUpdateSuccess
 
     SettingsGroup(modifier = modifier, title = "OUI database") {
+        // Static rows are merged: title, subtitle and the status chip text are read together.
         SettingsRow(
+            modifier = Modifier.semantics(mergeDescendants = true) {},
             title = "IEEE OUI database",
             subtitle = "${ouiSettings.totalEntries.formatWithCommas()} manufacturers",
             icon = if (failed) Icons.Default.Error else Icons.Default.CheckCircle,
@@ -71,6 +73,7 @@ fun OuiDatabaseSection(
         )
         SettingsDivider()
         SettingsRow(
+            modifier = Modifier.semantics(mergeDescendants = true) {},
             title = "Last updated",
             subtitle = when {
                 ouiSettings.lastUpdateTimestamp > 0 -> buildString {
@@ -89,6 +92,7 @@ fun OuiDatabaseSection(
                 modifier = Modifier
                     .padding(horizontal = FlockTheme.spacing.lg)
                     .padding(bottom = FlockTheme.spacing.md)
+                    .semantics { liveRegion = LiveRegionMode.Polite }
             )
         }
         SettingsDivider()

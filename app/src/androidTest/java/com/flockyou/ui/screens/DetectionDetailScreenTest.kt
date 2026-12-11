@@ -175,7 +175,7 @@ class DetectionDetailScreenTest {
     fun advancedMode_moreMenuOffersAiActions() {
         setDetail(advanced = true)
 
-        composeTestRule.onNodeWithContentDescription("More actions").performClick()
+        composeTestRule.onNodeWithContentDescription("More options").performClick()
         composeTestRule.onNodeWithText("Analyze with AI").assertExists()
         composeTestRule.onNodeWithText("Prioritize enrichment").assertExists()
     }
@@ -221,7 +221,7 @@ class DetectionDetailScreenTest {
     fun simpleMode_moreMenuHidesAiActions() {
         setDetail(advanced = false)
 
-        composeTestRule.onNodeWithContentDescription("More actions").performClick()
+        composeTestRule.onNodeWithContentDescription("More options").performClick()
         composeTestRule.onNodeWithText("Export JSON").assertExists()
         composeTestRule.onNodeWithText("Analyze with AI").assertDoesNotExist()
     }
@@ -259,7 +259,7 @@ class DetectionDetailScreenTest {
     fun moreMenu_deleteCallsOnDelete() {
         val recorder = setDetail(advanced = false)
 
-        composeTestRule.onNodeWithContentDescription("More actions").performClick()
+        composeTestRule.onNodeWithContentDescription("More options").performClick()
         composeTestRule.onNodeWithText("Delete").performClick()
         composeTestRule.waitForIdle()
 

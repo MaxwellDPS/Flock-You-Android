@@ -29,6 +29,8 @@ import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.color
+import com.flockyou.ui.components.headingSemantics
+import com.flockyou.ui.components.stateDescriptionSemantics
 import com.flockyou.ui.theme.FlockTheme
 
 // Flipper device status: battery, uptime, scanning, detections, WIPS alerts, capabilities, and the per-scanner
@@ -86,6 +88,8 @@ internal fun FlipperDeviceStatusCard(
                     StatusChip(
                         label = "${status.batteryPercent}%",
                         tone = if (low) StatusTone.ERROR else StatusTone.ACTIVE,
+                        // The red "low" colour is also spoken.
+                        modifier = Modifier.stateDescriptionSemantics(if (low) "Low" else "OK"),
                         icon = when {
                             status.batteryPercent > 80 -> Icons.Filled.BatteryFull
                             status.batteryPercent > 50 -> Icons.Filled.Battery5Bar
@@ -113,7 +117,8 @@ internal fun FlipperDeviceStatusCard(
             Text(
                 text = "Capabilities",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.headingSemantics()
             )
             if (status == null) {
                 Text(
@@ -183,6 +188,8 @@ private fun CapabilityChip(label: String, isAvailable: Boolean) {
 private fun ScannerStatusChip(name: String, isReady: Boolean, count: Int) {
     StatusChip(
         label = "$name ($count)",
-        tone = if (isReady) StatusTone.ACTIVE else StatusTone.INACTIVE
+        tone = if (isReady) StatusTone.ACTIVE else StatusTone.INACTIVE,
+        // Ready / not ready is shown only by colour; speak it.
+        modifier = Modifier.stateDescriptionSemantics(if (isReady) "Ready" else "Not ready")
     )
 }

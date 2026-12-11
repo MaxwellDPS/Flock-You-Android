@@ -27,7 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.monitoring.GnssSatelliteMonitor.SatelliteInfo
@@ -36,6 +35,9 @@ import com.flockyou.service.SubsystemStatus
 import com.flockyou.ui.components.ConfirmDialog
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.accessibleToggleable
+import com.flockyou.ui.components.minTouchTarget
+import com.flockyou.ui.components.onOffStateDescription
 import com.flockyou.ui.components.presentation
 import com.flockyou.ui.components.sensor.SensorHeaderStatus
 import com.flockyou.ui.components.sensor.SensorScreen
@@ -271,9 +273,14 @@ private fun satelliteAnomalyLists(anomalies: List<SatelliteMonitor.SatelliteAnom
  */
 @Composable
 private fun ProtocolEnabledSwitch(label: String, enabled: Boolean, onEnabledChange: (Boolean) -> Unit) {
-    val stateText = if (enabled) "On" else "Off"
+    val stateText = onOffStateDescription(enabled)
+    // One toggleable node: TalkBack reads "Satellite detection, On, Switch" and toggles on double-tap.
     Row(
-        modifier = Modifier.padding(start = FlockTheme.spacing.xs, end = FlockTheme.spacing.sm),
+        modifier = Modifier
+            .padding(start = FlockTheme.spacing.xs, end = FlockTheme.spacing.sm)
+            .minTouchTarget()
+            .accessibleToggleable(checked = enabled, onCheckedChange = onEnabledChange)
+            .semantics { contentDescription = "$label detection" },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
     ) {
@@ -283,14 +290,7 @@ private fun ProtocolEnabledSwitch(label: String, enabled: Boolean, onEnabledChan
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.clearAndSetSemantics { }
         )
-        Switch(
-            checked = enabled,
-            onCheckedChange = onEnabledChange,
-            modifier = Modifier.semantics {
-                contentDescription = "$label detection"
-                stateDescription = stateText
-            }
-        )
+        Switch(checked = enabled, onCheckedChange = null)
     }
 }
 
@@ -298,7 +298,7 @@ private fun ProtocolEnabledSwitch(label: String, enabled: Boolean, onEnabledChan
 internal fun sensorHeaderStatusOf(isScanning: Boolean, status: SubsystemStatus): SensorHeaderStatus {
     if (!isScanning) return SensorHeaderStatus("Not scanning", StatusTone.INACTIVE)
     val p = status.presentation()
-    return SensorHeaderStatus(p.label, p.tone)
+    return SensorHeaderStatus(p.label, p.tone, detail = p.detail)
 }
 
 /**

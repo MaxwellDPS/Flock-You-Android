@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.data.model.ThreatLevel
@@ -30,6 +31,7 @@ import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.flattenRawFields
+import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 
@@ -160,6 +162,7 @@ private fun AnomalyRecommendations(recommendations: List<String>) {
         AnomalySubheading("What to do")
         recommendations.forEach { item ->
             Row(
+                modifier = Modifier.semantics(mergeDescendants = true) {},
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
                 verticalAlignment = Alignment.Top
             ) {
@@ -187,7 +190,9 @@ private fun AnomalySubheading(text: String) {
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = FlockTheme.spacing.xs)
+        modifier = Modifier
+            .padding(top = FlockTheme.spacing.xs)
+            .headingSemantics()
     )
 }
 

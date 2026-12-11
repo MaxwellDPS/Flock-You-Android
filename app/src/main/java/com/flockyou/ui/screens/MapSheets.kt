@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
@@ -40,6 +41,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,14 +84,17 @@ import java.util.Locale
  * The map's one bottom sheet. [MapSheetContent] is held in a single nullable state by MapScreen: opening one
  * content replaces the other inside the same [ModalBottomSheet], so sheets never stack.
  */
+@Immutable
 sealed interface MapSheetContent {
     /** A tapped detection marker. */
+    @Immutable
     data class Detection(val detection: com.flockyou.data.model.Detection) : MapSheetContent
 
     /**
      * A tapped group marker: the detections in it ([detections] already in sheet order, see [mapSheetOrder]),
      * the group centre and the time span text, all resolved on tap.
      */
+    @Immutable
     data class Cluster(
         val clusterId: String,
         val latitude: Double,
@@ -99,6 +104,7 @@ sealed interface MapSheetContent {
     ) : MapSheetContent
 
     /** A tapped camera of the imported known-camera dataset. */
+    @Immutable
     data class Camera(val camera: KnownCamera) : MapSheetContent
 
     /** The map filters. */
@@ -215,7 +221,8 @@ internal fun MapSheetHost(
             MapSheetContent.Filters -> {
                 // The only place that needs the full filter state
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-                MapFilterSheetContent(uiState = uiState, viewModel = viewModel, onDone = onDismiss)
+                val actions = remember(viewModel) { MapFilterActions.of(viewModel) }
+                MapFilterSheetContent(uiState = uiState, actions = actions, onDone = onDismiss)
             }
         }
     }
@@ -492,11 +499,37 @@ private fun KnownCameraDetails(camera: KnownCamera) {
 
 // ==================== FILTERS ====================
 
+/** The filter setters of [MapViewModel] as plain lambdas, so the sheet content takes no view model. */
+@Immutable
+internal class MapFilterActions(
+    val clear: () -> Unit,
+    val setActiveOnly: (Boolean) -> Unit,
+    val setTimeRange: (TimeRange) -> Unit,
+    val setCustomTimeRange: (Long, Long) -> Unit,
+    val toggleProtocol: (com.flockyou.data.model.DetectionProtocol) -> Unit,
+    val setThreat: (ThreatLevel?) -> Unit,
+    val toggleSignalStrength: (com.flockyou.data.model.SignalStrength) -> Unit,
+    val toggleDeviceType: (DeviceType) -> Unit
+) {
+    companion object {
+        fun of(viewModel: MapViewModel) = MapFilterActions(
+            clear = viewModel::clearFilters,
+            setActiveOnly = viewModel::setActiveOnly,
+            setTimeRange = viewModel::setTimeRange,
+            setCustomTimeRange = viewModel::setCustomTimeRange,
+            toggleProtocol = viewModel::toggleProtocolFilter,
+            setThreat = viewModel::setThreatFilter,
+            toggleSignalStrength = viewModel::toggleSignalStrengthFilter,
+            toggleDeviceType = viewModel::toggleDeviceTypeFilter
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MapFilterSheetContent(
     uiState: MapUiState,
-    viewModel: MapViewModel,
+    actions: MapFilterActions,
     onDone: () -> Unit
 ) {
     var timeRangeExpanded by remember { mutableStateOf(uiState.filterTimeRange != TimeRange.ALL_TIME) }
@@ -524,7 +557,7 @@ private fun MapFilterSheetContent(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.semantics { heading() }
             )
-            TextButton(onClick = { viewModel.clearFilters() }) {
+            TextButton(onClick = actions.clear) {
                 Text("Clear")
             }
         }
@@ -539,8 +572,8 @@ private fun MapFilterSheetContent(
         QuickFiltersRow(
             activeOnly = uiState.filterActiveOnly,
             timeRange = uiState.filterTimeRange,
-            onActiveOnlyChange = { viewModel.setActiveOnly(it) },
-            onTimeRangeChange = { viewModel.setTimeRange(it) }
+            onActiveOnlyChange = actions.setActiveOnly,
+            onTimeRangeChange = actions.setTimeRange
         )
 
         FilterDivider()
@@ -554,8 +587,8 @@ private fun MapFilterSheetContent(
                 selected = uiState.filterTimeRange,
                 customStart = uiState.filterCustomStartTime,
                 customEnd = uiState.filterCustomEndTime,
-                onSelectPreset = { viewModel.setTimeRange(it) },
-                onSelectCustom = { start, end -> viewModel.setCustomTimeRange(start, end) }
+                onSelectPreset = actions.setTimeRange,
+                onSelectCustom = actions.setCustomTimeRange
             )
         }
 
@@ -568,7 +601,7 @@ private fun MapFilterSheetContent(
         ) {
             ProtocolFilterSection(
                 selected = uiState.filterProtocols,
-                onToggle = { viewModel.toggleProtocolFilter(it) }
+                onToggle = actions.toggleProtocol
             )
         }
 
@@ -579,7 +612,9 @@ private fun MapFilterSheetContent(
             expanded = threatExpanded,
             onExpandedChange = { threatExpanded = it }
         ) {
+            // One level at a time: a group of selectable options
             FlowRow(
+                modifier = Modifier.selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
                 verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
             ) {
@@ -587,7 +622,7 @@ private fun MapFilterSheetContent(
                     FilterChip(
                         selected = uiState.filterThreatLevel == level,
                         onClick = {
-                            viewModel.setThreatFilter(if (uiState.filterThreatLevel == level) null else level)
+                            actions.setThreat(if (uiState.filterThreatLevel == level) null else level)
                         },
                         label = { Text(level.displayName) },
                         leadingIcon = {
@@ -616,7 +651,7 @@ private fun MapFilterSheetContent(
         ) {
             SignalStrengthFilterSection(
                 selected = uiState.filterSignalStrength,
-                onToggle = { viewModel.toggleSignalStrengthFilter(it) }
+                onToggle = actions.toggleSignalStrength
             )
         }
 
@@ -634,7 +669,7 @@ private fun MapFilterSheetContent(
                 DeviceType.entries.forEach { type ->
                     FilterChip(
                         selected = type in uiState.filterDeviceTypes,
-                        onClick = { viewModel.toggleDeviceTypeFilter(type) },
+                        onClick = { actions.toggleDeviceType(type) },
                         label = { Text(mapMarkerTitle(type, advanced)) },
                         leadingIcon = {
                             Icon(

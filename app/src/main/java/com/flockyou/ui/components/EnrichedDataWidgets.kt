@@ -8,7 +8,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -21,6 +20,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,9 +47,14 @@ fun EnrichedDataSection(
     Column(modifier = modifier.fillMaxWidth()) {
         // Section header
         Surface(
+            // A heading button: "Enriched Analysis, BLE, Collapsed, heading. Double-tap to show analysis"
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded },
+                .accessibleClickable(onClickLabel = if (expanded) "Hide analysis" else "Show analysis") {
+                    expanded = !expanded
+                }
+                .expandableSemantics(expanded)
+                .headingSemantics(),
             shape = RoundedCornerShape(8.dp),
             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.3f)
         ) {
@@ -88,7 +95,7 @@ fun EnrichedDataSection(
                 }
                 Icon(
                     imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = if (expanded) "Collapse" else "Show analysis",
+                    contentDescription = null, // the header's click label and state say this
                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.size(18.dp)
                 )
@@ -563,8 +570,9 @@ private fun MetricRow(
     value: String,
     color: Color
 ) {
+    // One TalkBack node per metric ("IMSI Catcher Score, 72/100"); the tinted icon is decorative.
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { },
         verticalAlignment = Alignment.Top
     ) {
         Icon(
@@ -605,7 +613,8 @@ private fun ThreatGauge(
         else -> FlockTheme.colors.statusActive
     }
 
-    Column(modifier = modifier) {
+    // The bar is read as text: "Spoofing, 42 percent" (the colour only repeats the value).
+    Column(modifier = modifier.clearAndSetSemantics { contentDescription = "$label, ${value.toInt()} percent" }) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
@@ -653,7 +662,8 @@ private fun IndicatorList(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.headingSemantics()
         )
         Spacer(modifier = Modifier.height(4.dp))
         items.take(5).forEach { indicator ->
@@ -664,7 +674,8 @@ private fun IndicatorList(
                 Text(
                     text = "\u2022 ",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clearAndSetSemantics { } // bullet: decoration
                 )
                 Text(
                     text = indicator,
@@ -689,7 +700,7 @@ private fun FpIndicatorRow(
     indicators: List<String>
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { },
         shape = RoundedCornerShape(6.dp),
         color = FlockTheme.colors.statusActive.copy(alpha = 0.1f)
     ) {

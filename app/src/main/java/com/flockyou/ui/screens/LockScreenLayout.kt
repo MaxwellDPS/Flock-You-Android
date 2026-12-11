@@ -158,7 +158,7 @@ internal fun NumberPad(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Fingerprint,
-                        contentDescription = "Biometric",
+                        contentDescription = "Unlock with biometrics",
                         modifier = Modifier.size(FlockTheme.sizes.iconLg),
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -175,7 +175,7 @@ internal fun NumberPad(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Backspace,
-                    contentDescription = "Backspace",
+                    contentDescription = "Delete last digit",
                     modifier = Modifier.size(FlockTheme.sizes.iconLg),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )

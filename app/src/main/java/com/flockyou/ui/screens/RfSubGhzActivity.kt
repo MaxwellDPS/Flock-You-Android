@@ -18,8 +18,8 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.scanner.flipper.FlipperSubGhzScanStatus
 import com.flockyou.ui.theme.FlockTheme
@@ -178,7 +178,8 @@ private fun SubGhzBandRow(reading: SubGhzBandReading) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .semantics(mergeDescendants = true) { contentDescription = spoken },
+            // One node per band; the bar colour (jamming) and length are in the spoken word and dBm.
+            .clearAndSetSemantics { contentDescription = spoken },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
     ) {

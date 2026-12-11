@@ -34,6 +34,8 @@ import kotlin.math.roundToInt
  *
  * @param steps discrete stops between the range ends, as in [Slider]; 0 = continuous
  * @param valueLabel formats the value for the label and for accessibility (stateDescription)
+ * @param spokenValueLabel optional spoken form of the value ("300 metres" for a visual "300 m"); null speaks
+ *   [valueLabel]
  */
 @Composable
 fun SliderRow(
@@ -45,12 +47,14 @@ fun SliderRow(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     steps: Int = 0,
     enabled: Boolean = true,
-    valueLabel: (Float) -> String = { String.format(Locale.getDefault(), "%.1f", it) }
+    valueLabel: (Float) -> String = { String.format(Locale.getDefault(), "%.1f", it) },
+    spokenValueLabel: ((Float) -> String)? = null
 ) {
     var local by remember(value, valueRange, steps) {
         mutableFloatStateOf(snapSliderValue(value, valueRange, steps))
     }
     val label = valueLabel(local)
+    val spokenLabel = spokenValueLabel?.invoke(local) ?: label
     val contentAlpha = if (enabled) 1f else FlockTheme.opacity.disabled
 
     Column(
@@ -97,7 +101,7 @@ fun SliderRow(
                 .fillMaxWidth()
                 .semantics {
                     contentDescription = title
-                    stateDescription = label
+                    stateDescription = spokenLabel
                 }
         )
     }

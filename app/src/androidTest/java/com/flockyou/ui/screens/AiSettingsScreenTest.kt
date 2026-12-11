@@ -6,6 +6,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.flockyou.MainActivity
 import com.flockyou.data.*
 import com.flockyou.utils.TestHelpers
+import com.flockyou.utils.TestHelpers.assumeMainShell
+import com.flockyou.utils.TestHelpers.openSettingsScreen
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import kotlinx.coroutines.flow.first
@@ -67,20 +69,26 @@ class AiSettingsScreenTest {
         }
     }
 
+    /**
+     * Home top bar "Settings" > hub group "Devices and AI" > "On-device AI". Skips the test when
+     * MainActivity shows the permission wizard or lock screen instead of the main shell.
+     */
     private fun navigateToAiSettings() {
-        composeTestRule.waitForIdle()
-        // Navigate to Settings
-        composeTestRule.onNode(
-            hasContentDescription("Settings", substring = true, ignoreCase = true) or
-            hasText("Settings", ignoreCase = true)
-        ).performClick()
-        composeTestRule.waitForIdle()
+        composeTestRule.assumeMainShell()
+        composeTestRule.openSettingsScreen("On-device AI")
+    }
 
-        // Navigate to AI Settings
-        composeTestRule.onNode(
-            hasText("AI Analysis", substring = true, ignoreCase = true) and hasClickAction()
-        ).performClick()
-        composeTestRule.waitForIdle()
+    /**
+     * The node matching [matcher]. Settings screens are one LazyColumn, so a row below the fold
+     * is not composed: scroll the list to it first (no-op when it is already composed or absent).
+     */
+    private fun node(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+        if (composeTestRule.onAllNodes(matcher).fetchSemanticsNodes().isEmpty()) {
+            runCatching {
+                composeTestRule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(matcher)
+            }
+        }
+        return composeTestRule.onNode(matcher)
     }
 
     // ==================== Privacy Notice Tests ====================
@@ -90,9 +98,9 @@ class AiSettingsScreenTest {
         navigateToAiSettings()
 
         // Verify privacy notice is shown
-        composeTestRule.onNode(hasText("100% Local & Private", substring = true, ignoreCase = true))
+        node(hasText("100% Local & Private", substring = true, ignoreCase = true))
             .assertExists()
-        composeTestRule.onNode(
+        node(
             hasText("All AI analysis runs entirely on your device", substring = true, ignoreCase = true)
         ).assertExists()
     }
@@ -104,7 +112,7 @@ class AiSettingsScreenTest {
         navigateToAiSettings()
 
         // Verify AI toggle is visible
-        composeTestRule.onNode(hasText("AI-Powered Analysis", substring = true, ignoreCase = true))
+        node(hasText("AI-Powered Analysis", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -135,7 +143,7 @@ class AiSettingsScreenTest {
         aiSettingsRepository.setEnabled(false)
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNode(
+        node(
             hasText("Enable to get intelligent threat insights", substring = true, ignoreCase = true)
         ).assertExists()
     }
@@ -149,7 +157,7 @@ class AiSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Capabilities section should not be visible
-        composeTestRule.onNode(hasText("Analysis Capabilities", substring = true, ignoreCase = true))
+        node(hasText("Analysis Capabilities", substring = true, ignoreCase = true))
             .assertDoesNotExist()
     }
 
@@ -162,7 +170,7 @@ class AiSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Capabilities section should be visible
-        composeTestRule.onNode(hasText("Analysis Capabilities", substring = true, ignoreCase = true))
+        node(hasText("Analysis Capabilities", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -173,7 +181,7 @@ class AiSettingsScreenTest {
         navigateToAiSettings()
 
         // Model selection should always be visible
-        composeTestRule.onNode(hasText("Rule-Based Analysis", substring = true, ignoreCase = true))
+        node(hasText("Rule-Based Analysis", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -204,13 +212,13 @@ class AiSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Click on model card to open selector
-        composeTestRule.onNode(
+        node(
             hasText("Rule-Based Analysis", substring = true, ignoreCase = true) and hasClickAction()
         ).performClick()
         composeTestRule.waitForIdle()
 
         // Dialog should show available models
-        composeTestRule.onNode(hasText("Select AI Engine", substring = true, ignoreCase = true))
+        node(hasText("Select AI Engine", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -221,15 +229,15 @@ class AiSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Open model selector
-        composeTestRule.onNode(
+        node(
             hasText("Rule-Based Analysis", substring = true, ignoreCase = true) and hasClickAction()
         ).performClick()
         composeTestRule.waitForIdle()
 
         // Should show model categories
-        composeTestRule.onNode(hasText("Built-in", substring = true, ignoreCase = true))
+        node(hasText("Built-in", substring = true, ignoreCase = true))
             .assertExists()
-        composeTestRule.onNode(hasText("Downloadable Models", substring = true, ignoreCase = true))
+        node(hasText("Downloadable Models", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -242,10 +250,10 @@ class AiSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Scroll to performance section
-        composeTestRule.onNode(hasText("Performance", substring = true, ignoreCase = true))
+        node(hasText("Performance", substring = true, ignoreCase = true))
             .performScrollTo()
 
-        composeTestRule.onNode(hasText("GPU Acceleration", substring = true, ignoreCase = true))
+        node(hasText("GPU Acceleration", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -296,7 +304,7 @@ class AiSettingsScreenTest {
         aiSettingsRepository.setEnabled(true)
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNode(hasText("Detection Analysis", substring = true, ignoreCase = true))
+        node(hasText("Detection Analysis", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -319,7 +327,7 @@ class AiSettingsScreenTest {
         aiSettingsRepository.setEnabled(true)
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNode(hasText("Threat Assessments", substring = true, ignoreCase = true))
+        node(hasText("Threat Assessments", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -342,7 +350,7 @@ class AiSettingsScreenTest {
         aiSettingsRepository.setEnabled(true)
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNode(hasText("Device Identification", substring = true, ignoreCase = true))
+        node(hasText("Device Identification", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -365,7 +373,7 @@ class AiSettingsScreenTest {
         aiSettingsRepository.setEnabled(true)
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNode(hasText("Auto-Analyze New Detections", substring = true, ignoreCase = true))
+        node(hasText("Auto-Analyze New Detections", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -391,7 +399,7 @@ class AiSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Scroll to advanced features
-        composeTestRule.onNode(hasText("Advanced Features", substring = true, ignoreCase = true))
+        node(hasText("Advanced Features", substring = true, ignoreCase = true))
             .performScrollTo()
             .assertExists()
     }
@@ -457,7 +465,7 @@ class AiSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Scroll to LLM Engine section
-        composeTestRule.onNode(hasText("LLM Engine", substring = true, ignoreCase = true))
+        node(hasText("LLM Engine", substring = true, ignoreCase = true))
             .performScrollTo()
             .assertExists()
     }
@@ -489,11 +497,11 @@ class AiSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Scroll to LLM Engine section
-        composeTestRule.onNode(hasText("LLM Engine", substring = true, ignoreCase = true))
+        node(hasText("LLM Engine", substring = true, ignoreCase = true))
             .performScrollTo()
 
         // Should show engine availability status
-        composeTestRule.onNode(
+        node(
             hasText("Auto (Recommended)", substring = true, ignoreCase = true)
         ).assertExists()
     }
@@ -507,7 +515,7 @@ class AiSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Scroll to token section
-        composeTestRule.onNode(hasText("Hugging Face Token", substring = true, ignoreCase = true))
+        node(hasText("Hugging Face Token", substring = true, ignoreCase = true))
             .performScrollTo()
             .assertExists()
     }
@@ -537,12 +545,12 @@ class AiSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Scroll to token section
-        composeTestRule.onNode(hasText("Hugging Face Token", substring = true, ignoreCase = true))
-            .performScrollTo()
-
-        // Should show configured status
-        composeTestRule.onNode(hasText("Token configured", substring = true, ignoreCase = true))
-            .assertExists()
+        // The "Hugging Face token" row reads "Set" once a token is stored
+        composeTestRule.waitUntil(TestHelpers.UI_TIMEOUT_MS) {
+            composeTestRule.onAllNodes(hasText("Hugging Face token") and hasText("Set"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        node(hasText("Hugging Face token") and hasText("Set")).assertExists()
     }
 
     // ==================== Test Analysis Tests ====================
@@ -554,7 +562,7 @@ class AiSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Scroll to test section
-        composeTestRule.onNode(hasText("Test AI Analysis", substring = true, ignoreCase = true))
+        node(hasText("Test AI Analysis", substring = true, ignoreCase = true))
             .performScrollTo()
             .assertExists()
     }
@@ -567,10 +575,10 @@ class AiSettingsScreenTest {
 
         // With rule-based model (always ready), button should be enabled
         // This test documents expected behavior
-        composeTestRule.onNode(hasText("Test AI Analysis", substring = true, ignoreCase = true))
+        node(hasText("Test AI Analysis", substring = true, ignoreCase = true))
             .performScrollTo()
 
-        composeTestRule.onNode(hasText("Run Test Analysis", substring = true, ignoreCase = true))
+        node(hasText("Run Test Analysis", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -583,10 +591,10 @@ class AiSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Scroll to performance section where RAM info is shown
-        composeTestRule.onNode(hasText("Performance", substring = true, ignoreCase = true))
+        node(hasText("Performance", substring = true, ignoreCase = true))
             .performScrollTo()
 
-        composeTestRule.onNode(hasText("Available RAM", substring = true, ignoreCase = true))
+        node(hasText("Available RAM", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -651,7 +659,7 @@ class AiSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Navigate back
-        composeTestRule.onNode(
+        node(
             hasContentDescription("Back", substring = true, ignoreCase = true) or
             hasContentDescription("Navigate up", substring = true, ignoreCase = true)
         ).performClick()
@@ -715,7 +723,7 @@ class AiSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Scroll to bottom where info card should be
-        composeTestRule.onNode(hasText("About On-Device AI", substring = true, ignoreCase = true))
+        node(hasText("About On-Device AI", substring = true, ignoreCase = true))
             .performScrollTo()
             .assertExists()
     }

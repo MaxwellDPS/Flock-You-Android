@@ -6,12 +6,15 @@ This directory contains comprehensive end-to-end tests that validate the applica
 
 The OEM test suite covers six critical areas:
 
-1. **OemReadinessE2ETest** - Overall OEM partnership requirements
-2. **OemBrandingE2ETest** - Theme colors, logos, app name customization
-3. **OemConfigurationE2ETest** - Configuration flexibility and externalization
-4. **OemBuildVariantsE2ETest** - Build variant correctness (sideload/system/OEM)
-5. **OemResourceIsolationE2ETest** - Multi-tenant data isolation
-6. **OemFeatureTogglesE2ETest** - Feature toggles and API configuration
+1. **OemReadinessE2ETest** (31 tests) - Overall OEM partnership requirements
+2. **OemBrandingE2ETest** (21 tests) - Theme colors, logos, app name customization
+3. **OemConfigurationE2ETest** (29 tests) - Configuration flexibility and externalization
+4. **OemBuildVariantsE2ETest** (26 tests) - Build variant correctness (sideload/system/OEM)
+5. **OemResourceIsolationE2ETest** (30 tests) - Multi-tenant data isolation
+6. **OemFeatureTogglesE2ETest** (29 tests) - Feature toggles and API configuration
+
+Test counts are the `@Test` methods in each class. These classes test configuration, resources and storage; none of
+them renders a screen. UI and screen tests (and how they are hosted) are described in `app/src/androidTest/README.md`.
 
 ## Test Coverage Summary
 
@@ -361,12 +364,14 @@ jobs:
 
 **Cause:** App doesn't have required permissions.
 
-**Solution:** Grant permissions manually or use `adb shell pm grant`:
+**Solution:** Grant permissions manually or use `adb shell pm grant`. The instrumented tests run against the debug
+build, whose package is `com.flockyou.debug` (the debug build type adds the `.debug` suffix; an OEM build with its own
+`OEM_PACKAGE_NAME` uses that name plus `.debug`):
 
 ```bash
-adb shell pm grant com.flockyou android.permission.BLUETOOTH_SCAN
-adb shell pm grant com.flockyou android.permission.ACCESS_FINE_LOCATION
-adb shell pm grant com.flockyou android.permission.POST_NOTIFICATIONS
+adb shell pm grant com.flockyou.debug android.permission.BLUETOOTH_SCAN
+adb shell pm grant com.flockyou.debug android.permission.ACCESS_FINE_LOCATION
+adb shell pm grant com.flockyou.debug android.permission.POST_NOTIFICATIONS
 ```
 
 ### Tests Fail with "Database Locked"
@@ -398,8 +403,8 @@ adb shell pm grant com.flockyou android.permission.POST_NOTIFICATIONS
 
 ## Additional Resources
 
-- **OEM Integration Guide**: `/OEM_INTEGRATION.md`
-- **Build Configuration**: `/app/build.gradle.kts`
+- **OEM Integration Guide**: `OEM_INTEGRATION.md` (repository root)
+- **Build Configuration**: `app/build.gradle.kts`
 - **System Integration Files**: `/system/` directory
 - **Test Utilities**: `/app/src/androidTest/java/com/flockyou/utils/`
 

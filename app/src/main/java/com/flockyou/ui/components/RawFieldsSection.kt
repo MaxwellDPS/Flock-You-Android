@@ -30,6 +30,9 @@ private const val RAW_FIELDS_INITIAL_ROWS = 50
  *
  * @param excludeKeys keys (and their descendants, `key.x` / `key[0]`) that already have a bespoke row on the same
  *   screen. Nothing else is filtered.
+ *
+ * Accessibility: the header is a heading with its expanded state (see [ExpandableSection]); each field is one
+ * "key: value" node with a long-press "Copy" action (see [KeyValueRow]).
  */
 @Composable
 fun RawFieldsSection(
@@ -86,6 +89,9 @@ fun RawFieldsSection(
  * [RawFieldsSection] over any object (data class, list, map, scalar); fields come from [flattenRawFields].
  * Flattening is remembered per [obj] instance; callers that rebuild [obj] on every recomposition should precompute
  * the `List<RawField>` instead.
+ *
+ * Stability: `Any?` is intentionally unstable (it takes any entity), so this overload is not skippable; it only
+ * flattens and delegates to the `List<RawField>` overload, which is (RawField is a data class of Strings).
  */
 @Composable
 fun RawFieldsSection(

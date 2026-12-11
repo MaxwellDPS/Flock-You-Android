@@ -270,7 +270,9 @@ private fun RttOrbitValidationBanner(
         else -> FlockTheme.colors.statusActive to "RTT matches ${estimatedOrbit.displayName} (${measuredRttMs} ms)"
     }
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
         shape = FlockTheme.shapes.sm,
         color = color.tintedContainer()
     ) {

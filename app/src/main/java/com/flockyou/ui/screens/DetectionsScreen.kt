@@ -49,11 +49,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.model.Detection
 import com.flockyou.ui.components.EmptyState
 import com.flockyou.ui.components.FlockTopBar
 import com.flockyou.ui.components.LocalAppSnackbarHostState
+import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.rememberAppSnackbarHostState
 import com.flockyou.ui.navigation.Route
 import com.flockyou.ui.theme.FlockTheme
@@ -287,6 +293,10 @@ private fun SortAndGroupMenu(
                             onViewMode(mode)
                             expanded = false
                         },
+                        modifier = Modifier.semantics {
+                            role = Role.RadioButton
+                            selected = mode == viewMode
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = if (mode == DetectionViewMode.INCIDENTS) {
@@ -298,7 +308,7 @@ private fun SortAndGroupMenu(
                             )
                         },
                         trailingIcon = {
-                            if (mode == viewMode) Icon(Icons.Filled.Check, contentDescription = "Selected")
+                            if (mode == viewMode) Icon(Icons.Filled.Check, contentDescription = null)
                         }
                     )
                 }
@@ -313,7 +323,9 @@ private fun MenuSectionLabel(text: String) {
         text = text,
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.xs)
+        modifier = Modifier
+            .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.xs)
+            .headingSemantics()
     )
 }
 
@@ -322,9 +334,14 @@ private fun CheckedMenuItem(label: String, checked: Boolean, onClick: () -> Unit
     DropdownMenuItem(
         text = { Text(label) },
         onClick = onClick,
+        // One choice of a group: spoken "Selected" / "Not selected" from the node state.
+        modifier = Modifier.semantics {
+            role = Role.RadioButton
+            selected = checked
+        },
         leadingIcon = {
             if (checked) {
-                Icon(Icons.Filled.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             } else {
                 Box(modifier = Modifier.padding(FlockTheme.sizes.iconMd / 2))
             }
@@ -425,7 +442,8 @@ private fun DetectionsSearchField(
         onValueChange = update,
         modifier = modifier
             .fillMaxWidth()
-            .focusRequester(focusRequester),
+            .focusRequester(focusRequester)
+            .semantics { contentDescription = "Search detections" },
         placeholder = { Text("Search type, MAC, SSID, name, note") },
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
         trailingIcon = {

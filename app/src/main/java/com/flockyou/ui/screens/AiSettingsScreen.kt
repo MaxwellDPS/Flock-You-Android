@@ -15,6 +15,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.headingSemantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.flockyou.data.AiModel
 import com.flockyou.data.AiModelStatus
@@ -113,7 +118,8 @@ fun AiSettingsScreen(
                 ModelSelectionCard(
                     settings = settings,
                     modelStatus = modelStatus,
-                    downloadProgress = downloadProgress,
+                    // Deferred read: a progress tick recomposes only the progress nodes, not this item
+                    downloadProgress = { downloadProgress },
                     availableModels = availableModels,
                     deviceCapabilities = deviceCapabilities,
                     downloadError = downloadError,
@@ -205,8 +211,14 @@ fun AiSettingsScreen(
 
             // Advanced mode only: every capability, engine, model and settings field
             item(key = "technical", contentType = "technical") {
+                // Advanced-only flows are collected only in advanced mode
+                if (LocalAdvancedMode.current) {
+                val playServicesInstalled by viewModel.playServicesInstalled.collectAsStateWithLifecycle()
+                val geminiNanoDiagnostics by viewModel.geminiNanoDiagnostics.collectAsStateWithLifecycle()
                 AiSettingsTechnicalItem(
-                    viewModel = viewModel,
+                    playServicesInstalled = playServicesInstalled,
+                    geminiNanoDiagnostics = geminiNanoDiagnostics,
+                    onLoadGeminiNanoDiagnostics = { viewModel.loadGeminiNanoDiagnostics() },
                     settings = settings,
                     deviceCapabilities = deviceCapabilities,
                     geminiNanoStatus = geminiNanoStatus,
@@ -219,6 +231,7 @@ fun AiSettingsScreen(
                     downloadError = downloadError,
                     downloadedModels = downloadedModels
                 )
+                }
             }
         }
     }
@@ -583,7 +596,7 @@ private fun TestAnalysisCard(
                     enabled = modelStatus is AiModelStatus.Ready,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = "Run test analysis")
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
                     Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                     Text("Run Test Analysis")
                 }
@@ -591,7 +604,7 @@ private fun TestAnalysisCard(
 
             // Show test result
             AnimatedVisibility(visible = testResult != null) {
-                Column {
+                Column(modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
                     Spacer(modifier = Modifier.height(FlockTheme.spacing.md))
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -606,6 +619,7 @@ private fun TestAnalysisCard(
                             ) {
                                 Text(
                                     text = "Analysis Result",
+                                    modifier = Modifier.headingSemantics(),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -615,7 +629,7 @@ private fun TestAnalysisCard(
                                 ) {
                                     Icon(
                                         Icons.Default.Close,
-                                        contentDescription = "Close",
+                                        contentDescription = "Close result",
                                         modifier = Modifier.size(FlockTheme.sizes.iconSm)
                                     )
                                 }

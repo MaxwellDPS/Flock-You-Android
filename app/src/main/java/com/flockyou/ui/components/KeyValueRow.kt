@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -68,14 +69,18 @@ fun KeyValueRow(
 ) {
     val available = !value.isNullOrBlank()
     val shown = if (available) value.orEmpty() else EM_DASH
-    val spoken = if (available) value.orEmpty() else NOT_AVAILABLE_DESCRIPTION
+    val description = keyValueRowDescription(label, value)
     val canCopy = copyable && available
 
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
-    val copy: () -> Unit = {
-        clipboard.setText(AnnotatedString(value.orEmpty()))
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    // Remembered per value so every row of a long technical-details list does not allocate a new lambda (and a
+    // new pointerInput / semantics block) on each recomposition.
+    val copy: () -> Unit = remember(value, clipboard, haptics) {
+        {
+            clipboard.setText(AnnotatedString(value.orEmpty()))
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
     }
 
     val valueStyle: TextStyle = if (mono) FlockTheme.typography.dataMedium else MaterialTheme.typography.bodyMedium
@@ -92,9 +97,9 @@ fun KeyValueRow(
             }
         )
         .clearAndSetSemantics {
-            contentDescription = "$label: $spoken"
+            contentDescription = description
             if (canCopy) {
-                onLongClick(label = "Copy value") {
+                onLongClick(label = KEY_VALUE_COPY_LABEL) {
                     copy()
                     true
                 }
@@ -123,6 +128,16 @@ fun KeyValueRow(
         }
     }
 }
+
+/** TalkBack label of the long-press copy action of a [KeyValueRow]: "Double-tap and hold to Copy". */
+internal const val KEY_VALUE_COPY_LABEL = "Copy"
+
+/**
+ * The single spoken node of a [KeyValueRow]: "label: value", or "label: not available" for a null / blank value.
+ * Pure, covered by CoreComponentSemanticsTest.
+ */
+internal fun keyValueRowDescription(label: String, value: String?): String =
+    "$label: ${if (value.isNullOrBlank()) NOT_AVAILABLE_DESCRIPTION else value}"
 
 /**
  * A labelled row with custom [trailing] content (a chip, a switch, a small graphic) in place of a text value.

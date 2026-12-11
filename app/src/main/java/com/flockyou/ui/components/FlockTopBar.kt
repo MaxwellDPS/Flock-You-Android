@@ -45,6 +45,9 @@ import com.flockyou.ui.theme.FlockYouTheme
  *
  * - Home style: `FlockTopBar("Flock You", actions = { IconButton(...) { Settings } })`
  * - Sensor style: `FlockTopBar("Cellular", onBack = ..., hue = CELLULAR.toColor(), actions = { Switch(...) })`
+ *
+ * Accessibility: the title is a heading; the back button is a 48dp icon button labelled "Back". Icon buttons
+ * passed in [actions] must carry their own verb-phrase contentDescription ("Settings", "More options").
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,6 +67,7 @@ fun FlockTopBar(
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
             ) {
                 if (hue != null) {
+                    // Decorative protocol hue: the title names the protocol.
                     Box(
                         modifier = Modifier
                             .size(FlockTheme.sizes.iconXs)
@@ -72,11 +76,13 @@ fun FlockTopBar(
                     )
                 }
                 Column {
+                    // The screen title is the first heading TalkBack's heading navigation lands on.
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.headingSemantics()
                     )
                     if (subtitle != null) {
                         CompositionLocalProvider(

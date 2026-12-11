@@ -2,6 +2,7 @@
 package com.flockyou.ui.screens
 
 import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.tintedContainer
 import androidx.compose.animation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -21,6 +22,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import com.flockyou.ui.theme.FlockFonts
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -30,6 +37,8 @@ import com.flockyou.monitoring.GnssSatelliteMonitor.*
 import com.flockyou.service.CellularMonitor
 import com.flockyou.service.UltrasonicDetector
 import com.flockyou.service.UltrasonicDetector.*
+import com.flockyou.ui.components.expandedStateDescription
+import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.sensor.icon
 import kotlinx.coroutines.launch
 import java.util.*
@@ -79,7 +88,7 @@ internal fun CellularStatusContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Status card
-        item {
+        item(key = "cell_status", contentType = "cell_status") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
@@ -105,16 +114,19 @@ internal fun CellularStatusContent(
                         Text(
                             text = "Cellular Monitoring",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.headingSemantics()
                         )
                         Spacer(modifier = Modifier.weight(1f))
+                        // Status colour as text on its tinted container (status.* on tint, 4.5:1 in tokens.json)
+                        val cellularStatusColor = when (cellularStatus) {
+                            is com.flockyou.service.SubsystemStatus.Active -> FlockTheme.colors.statusActive
+                            is com.flockyou.service.SubsystemStatus.PermissionDenied -> FlockTheme.colors.statusError
+                            else -> FlockTheme.colors.statusInactive
+                        }
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = when (cellularStatus) {
-                                is com.flockyou.service.SubsystemStatus.Active -> FlockTheme.colors.statusActive
-                                is com.flockyou.service.SubsystemStatus.PermissionDenied -> FlockTheme.colors.statusError
-                                else -> FlockTheme.colors.statusInactive
-                            }
+                            color = cellularStatusColor.tintedContainer()
                         ) {
                             Text(
                                 text = when (cellularStatus) {
@@ -124,7 +136,7 @@ internal fun CellularStatusContent(
                                     else -> "Idle"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
+                                color = cellularStatusColor,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -145,7 +157,7 @@ internal fun CellularStatusContent(
         
         // Current cell info
         if (cellStatus != null) {
-            item {
+            item(key = "current_cell", contentType = "current_cell") {
                 Card(
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -155,7 +167,8 @@ internal fun CellularStatusContent(
                             text = "Current Cell Tower",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.headingSemantics()
                         )
                         
                         Spacer(modifier = Modifier.height(12.dp))
@@ -164,21 +177,23 @@ internal fun CellularStatusContent(
                         Row(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            // Generation colour as text on its tinted container (network.* on tint, 4.5:1)
+                            val generationColor = when (cellStatus.networkGeneration) {
+                                "5G" -> FlockTheme.colors.network5G
+                                "4G" -> FlockTheme.colors.network4G
+                                "3G" -> FlockTheme.colors.network3G
+                                "2G" -> FlockTheme.colors.network2G
+                                else -> FlockTheme.colors.statusInactive
+                            }
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = when (cellStatus.networkGeneration) {
-                                    "5G" -> FlockTheme.colors.network5G
-                                    "4G" -> FlockTheme.colors.network4G
-                                    "3G" -> FlockTheme.colors.network3G
-                                    "2G" -> FlockTheme.colors.network2G
-                                    else -> FlockTheme.colors.statusInactive
-                                }
+                                color = generationColor.tintedContainer()
                             ) {
                                 Text(
                                     text = cellStatus.networkGeneration,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White,
+                                    color = generationColor,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                 )
                             }
@@ -287,7 +302,7 @@ internal fun CellularStatusContent(
                 }
             }
         } else if (!isScanning) {
-            item {
+            item(key = "cell_not_scanning", contentType = "cell_placeholder") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -311,7 +326,7 @@ internal fun CellularStatusContent(
                 }
             }
         } else {
-            item {
+            item(key = "cell_acquiring", contentType = "cell_placeholder") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -335,7 +350,7 @@ internal fun CellularStatusContent(
         // airplane mode, lost signal, right after restart) so recorded IMSI-catcher
         // anomalies never become invisible while the tab badge counts them.
         // Info card about what this monitors
-        item {
+        item(key = "cell_about", contentType = "cell_about") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
@@ -346,7 +361,11 @@ internal fun CellularStatusContent(
                     Text(
                         text = "ℹ️ About Cellular Monitoring",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clearAndSetSemantics {
+                            heading()
+                            contentDescription = "About Cellular Monitoring"
+                        }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -367,14 +386,16 @@ internal fun CellularStatusContent(
         
         // Anomalies section
         if (cellularAnomalies.isNotEmpty()) {
-            item {
+            item(key = "anomalies_header", contentType = "cell_header") {
                 NearbyIconLabel(
                     icon = Icons.Default.Warning,
                     text = "Detected Anomalies (${cellularAnomalies.size})",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = FlockTheme.spacing.sm)
+                    modifier = Modifier
+                        .padding(top = FlockTheme.spacing.sm)
+                        .headingSemantics()
                 )
             }
             
@@ -387,7 +408,7 @@ internal fun CellularStatusContent(
             }
             
             if (cellularAnomalies.size > 10) {
-                item {
+                item(key = "anomalies_more", contentType = "cell_more") {
                     Text(
                         text = "+${cellularAnomalies.size - 10} more anomalies",
                         style = MaterialTheme.typography.bodySmall,
@@ -400,7 +421,7 @@ internal fun CellularStatusContent(
         
         // Cell tower history section
         if (seenCellTowers.isNotEmpty()) {
-            item {
+            item(key = "towers_header", contentType = "cell_header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -412,9 +433,13 @@ internal fun CellularStatusContent(
                         icon = Icons.Default.CellTower,
                         text = "Cell Tower History (${seenCellTowers.size})",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.headingSemantics()
                     )
-                    TextButton(onClick = { showClearConfirm = true }) {
+                    TextButton(
+                        onClick = { showClearConfirm = true },
+                        modifier = Modifier.semantics { contentDescription = "Clear cellular history" }
+                    ) {
                         Text("Clear", style = MaterialTheme.typography.labelSmall)
                     }
                 }
@@ -441,7 +466,7 @@ private fun CellInfoItem(
     value: String,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier) {
+    Column(modifier = modifier.semantics(mergeDescendants = true) {}) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
@@ -463,7 +488,10 @@ private fun AnomalyCard(
     val severityColor = FlockTheme.colors.threat(anomaly.severity).accent
     
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        // One node per anomaly: type, severity (as text, not only colour), description, time, signal.
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
         colors = CardDefaults.cardColors(
             containerColor = severityColor.copy(alpha = 0.15f)
         )
@@ -491,12 +519,12 @@ private fun AnomalyCard(
                 }
                 Surface(
                     shape = RoundedCornerShape(4.dp),
-                    color = severityColor
+                    color = FlockTheme.colors.threat(anomaly.severity).container
                 ) {
                     Text(
                         text = anomaly.severity.displayName,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
+                        color = FlockTheme.colors.threat(anomaly.severity).onContainer,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
@@ -542,7 +570,12 @@ private fun SeenCellTowerCard(
     onToggleExpanded: () -> Unit
 ) {    
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics {
+                stateDescription = expandedStateDescription(expanded)
+                onClick(label = if (expanded) "collapse" else "expand") { onToggleExpanded(); true }
+            },
         onClick = onToggleExpanded
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -553,21 +586,23 @@ private fun SeenCellTowerCard(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // Network generation badge
+                    // Generation colour as text on its tinted container (network.* on tint, 4.5:1)
+                    val generationColor = when (tower.networkGeneration) {
+                        "5G" -> FlockTheme.colors.network5G
+                        "4G" -> FlockTheme.colors.network4G
+                        "3G" -> FlockTheme.colors.network3G
+                        "2G" -> FlockTheme.colors.network2G
+                        else -> FlockTheme.colors.statusInactive
+                    }
                     Surface(
                         shape = RoundedCornerShape(4.dp),
-                        color = when (tower.networkGeneration) {
-                            "5G" -> FlockTheme.colors.network5G
-                            "4G" -> FlockTheme.colors.network4G
-                            "3G" -> FlockTheme.colors.network3G
-                            "2G" -> FlockTheme.colors.network2G
-                            else -> FlockTheme.colors.statusInactive
-                        }
+                        color = generationColor.tintedContainer()
                     ) {
                         Text(
                             text = tower.networkGeneration,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White,
+                            color = generationColor,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }

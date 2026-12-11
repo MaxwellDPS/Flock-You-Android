@@ -49,8 +49,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import com.flockyou.scanner.flipper.DiscoveredFlipperDevice
@@ -63,6 +68,7 @@ import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.color
+import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.mergeFirstSeenOrder
 import com.flockyou.ui.components.rememberPulse
 import com.flockyou.ui.components.rememberReducedMotion
@@ -146,16 +152,20 @@ internal fun FlipperConnectionStatusCard(
                         }
                 )
                 Spacer(Modifier.width(FlockTheme.spacing.md))
-                Column(modifier = Modifier.weight(1f)) {
+                // "Flipper Zero, Connected via USB": the icon colour is spoken through the status line, which is a
+                // polite live region (it changes only with the connection state or the reconnect attempt).
+                val statusText = flipperConnectionStatusText(flipper)
+                Column(modifier = Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                     Text(
                         text = "Flipper Zero",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = flipperConnectionStatusText(flipper),
+                        text = statusText,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
                 if (ready) {
@@ -412,10 +422,11 @@ internal fun FlipperDevicePickerBottomSheet(
                     Text(
                         text = "Connect to Flipper",
                         style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.headingSemantics()
                     )
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close")
+                        Icon(Icons.Filled.Close, contentDescription = "Close device picker")
                     }
                 }
             }
@@ -447,15 +458,26 @@ internal fun FlipperDevicePickerBottomSheet(
                     PickerLabel("Nearby devices")
                     if (isScanning) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(modifier = Modifier.size(FlockTheme.sizes.iconXs))
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(FlockTheme.sizes.iconXs)
+                                    .clearAndSetSemantics { }
+                            )
                             Spacer(Modifier.width(FlockTheme.spacing.sm))
-                            TextButton(onClick = onStopScan) { Text("Stop") }
+                            TextButton(onClick = onStopScan) {
+                                Text("Stop", modifier = Modifier.clearAndSetSemantics { contentDescription = "Stop scanning" })
+                            }
                         }
                     } else {
                         TextButton(onClick = onStartScan) {
                             Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
                             Spacer(Modifier.width(FlockTheme.spacing.xs))
-                            Text("Scan")
+                            Text(
+                                "Scan",
+                                modifier = Modifier.clearAndSetSemantics {
+                                    contentDescription = "Scan for nearby devices"
+                                }
+                            )
                         }
                     }
                 }
@@ -523,7 +545,8 @@ private fun PickerLabel(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.headingSemantics()
     )
 }
 
@@ -537,7 +560,10 @@ private fun PickerRow(
     trailing: @Composable () -> Unit = {}
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth().heightIn(min = FlockTheme.sizes.touchTarget),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = FlockTheme.sizes.touchTarget)
+            .semantics { role = Role.Button },
         onClick = onClick,
         shape = FlockTheme.shapes.md,
         color = MaterialTheme.colorScheme.surfaceVariant

@@ -24,6 +24,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,7 +37,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -80,9 +84,50 @@ internal fun gaugeFraction(absDeviationUt: Float): Float =
 
 private fun ut(value: Float): String = String.format(Locale.US, "%.1f µT", value)
 
+/**
+ * Everything of [MagnetUiState] the tab's controls and notes use. It changes only on phase, setting or
+ * warning changes, not on each sensor sample, so the tab around the live readout does not recompose per tick.
+ */
+private data class MagnetChrome(
+    val sensorAvailable: Boolean,
+    val phase: SweepPhase,
+    val calibrationError: CalibrationError?,
+    val canSave: Boolean,
+    val weakThresholdUt: Float,
+    val lowAccuracy: Boolean,
+    /** Baseline when it is implausible while sweeping, else null. */
+    val implausibleBaselineUt: Float?,
+    val rotatingFast: Boolean,
+    val canVibrate: Boolean,
+    val hapticEnabled: Boolean,
+    val soundEnabled: Boolean,
+    val usingUncalibrated: Boolean
+)
+
+private fun MagnetUiState.chrome(): MagnetChrome {
+    val sweeping = sweep.phase == SweepPhase.SWEEPING
+    return MagnetChrome(
+        sensorAvailable = sensorAvailable,
+        phase = sweep.phase,
+        calibrationError = sweep.calibrationError,
+        canSave = sweep.peakUt >= sweep.weakThresholdUt && sweep.peakUt > 0f,
+        weakThresholdUt = sweep.weakThresholdUt,
+        lowAccuracy = lowAccuracy,
+        implausibleBaselineUt = if (sweeping && !sweep.baselinePlausible) sweep.baselineUt else null,
+        rotatingFast = sweeping && sweep.rotatingFast,
+        canVibrate = canVibrate,
+        hapticEnabled = hapticEnabled,
+        soundEnabled = soundEnabled,
+        usingUncalibrated = usingUncalibrated
+    )
+}
+
 @Composable
 internal fun BugSweepMagnetTab(viewModel: BugSweepViewModel) {
-    val state by viewModel.magnet.collectAsStateWithLifecycle()
+    // The State object, not its value: live values are read only by the readout composables below.
+    val magnetState = viewModel.magnet.collectAsStateWithLifecycle()
+    val state by remember(magnetState) { derivedStateOf { magnetState.value.chrome() } }
+    val sweep: () -> MagneticSweepState = remember(magnetState) { { magnetState.value.sweep } }
     var showSave by remember { mutableStateOf(false) }
 
     WhileResumed(key = "magnet", onStart = viewModel::startMagnet, onStop = viewModel::stopMagnet)
@@ -105,14 +150,13 @@ internal fun BugSweepMagnetTab(viewModel: BugSweepViewModel) {
             return@Column
         }
 
-        val sweep = state.sweep
-        when (sweep.phase) {
-            SweepPhase.IDLE -> CalibrationPrompt(sweep.calibrationError, viewModel::calibrate)
-            SweepPhase.CALIBRATING -> CalibratingCard(sweep.calibrationProgress)
+        when (state.phase) {
+            SweepPhase.IDLE -> CalibrationPrompt(state.calibrationError, viewModel::calibrate)
+            SweepPhase.CALIBRATING -> CalibratingCard(progress = { sweep().calibrationProgress })
             SweepPhase.SWEEPING -> SweepReadout(sweep)
         }
 
-        if (sweep.phase == SweepPhase.SWEEPING) {
+        if (state.phase == SweepPhase.SWEEPING) {
             Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                 OutlinedButton(onClick = viewModel::calibrate, modifier = Modifier.weight(1f)) {
                     Text("Recalibrate")
@@ -121,7 +165,7 @@ internal fun BugSweepMagnetTab(viewModel: BugSweepViewModel) {
                     Text("Reset peak")
                 }
             }
-            val canSave = sweep.peakUt >= sweep.weakThresholdUt && sweep.peakUt > 0f
+            val canSave = state.canSave
             Button(
                 onClick = { showSave = true },
                 enabled = canSave,
@@ -130,7 +174,7 @@ internal fun BugSweepMagnetTab(viewModel: BugSweepViewModel) {
             if (!canSave) {
                 Text(
                     "Saving becomes available once the peak passes the anomaly threshold " +
-                        "(${ut(sweep.weakThresholdUt)}).",
+                        "(${ut(state.weakThresholdUt)}).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -140,13 +184,13 @@ internal fun BugSweepMagnetTab(viewModel: BugSweepViewModel) {
         if (state.lowAccuracy) {
             WarningText("The compass reports low accuracy. Move the phone in a figure-8 a few times, then recalibrate.")
         }
-        if (sweep.phase == SweepPhase.SWEEPING && !sweep.baselinePlausible) {
+        state.implausibleBaselineUt?.let { baselineUt ->
             WarningText(
-                "The baseline (${ut(sweep.baselineUt)}) is outside the Earth's normal 25–65 µT. " +
+                "The baseline (${ut(baselineUt)}) is outside the Earth's normal 25–65 µT. " +
                     "You may have calibrated next to metal or a magnet: move to open space and recalibrate."
             )
         }
-        if (sweep.phase == SweepPhase.SWEEPING && sweep.rotatingFast) {
+        if (state.rotatingFast) {
             WarningText("Turning the phone quickly: keep its orientation steady and move it sideways instead.")
         }
 
@@ -201,8 +245,8 @@ internal fun BugSweepMagnetTab(viewModel: BugSweepViewModel) {
     }
 
     if (showSave) {
-        SaveFindingDialog(
-            summary = "Magnetic anomaly, peak ${ut(state.sweep.peakUt)} above baseline.",
+        MagnetSaveDialog(
+            peakUt = { sweep().peakUt },
             onSave = {
                 showSave = false
                 viewModel.saveMagneticFinding(it)
@@ -212,6 +256,16 @@ internal fun BugSweepMagnetTab(viewModel: BugSweepViewModel) {
     }
 }
 
+/** Save dialog; reads the live peak in its own scope. */
+@Composable
+private fun MagnetSaveDialog(peakUt: () -> Float, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    SaveFindingDialog(
+        summary = "Magnetic anomaly, peak ${ut(peakUt())} above baseline.",
+        onSave = onSave,
+        onDismiss = onDismiss
+    )
+}
+
 @Composable
 private fun CalibrationPrompt(error: CalibrationError?, onCalibrate: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
@@ -219,7 +273,12 @@ private fun CalibrationPrompt(error: CalibrationError?, onCalibrate: () -> Unit)
             modifier = Modifier.padding(FlockTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
-            Text("Calibrate the baseline", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "Calibrate the baseline",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() }
+            )
             Text(
                 "Hold the phone still in open space, away from metal and electronics, and tap Calibrate. " +
                     "It takes about three seconds to learn the ambient magnetic field.",
@@ -234,16 +293,22 @@ private fun CalibrationPrompt(error: CalibrationError?, onCalibrate: () -> Unit)
 }
 
 @Composable
-private fun CalibratingCard(progress: Float) {
-    val percent = (progress.coerceIn(0f, 1f) * 100).toInt()
+private fun CalibratingCard(progress: () -> Float) {
+    val fraction = progress()
+    val percent = (fraction.coerceIn(0f, 1f) * 100).toInt()
     Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
         Column(
             modifier = Modifier.padding(FlockTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
         ) {
-            Text("Calibrating… hold still", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "Calibrating… hold still",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() }
+            )
             LinearProgressIndicator(
-                progress = progress,
+                progress = fraction,
                 modifier = Modifier
                     .fillMaxWidth()
                     .semantics { contentDescription = "Calibration $percent percent complete" }
@@ -252,8 +317,10 @@ private fun CalibratingCard(progress: Float) {
     }
 }
 
+/** Live readout. [sweepState] is read here, so only this card recomposes per sensor sample. */
 @Composable
-private fun SweepReadout(sweep: MagneticSweepState) {
+private fun SweepReadout(sweepState: () -> MagneticSweepState) {
+    val sweep = sweepState()
     val color = levelColor(sweep.level)
     val track = MaterialTheme.colorScheme.surfaceVariant
     val needle = MaterialTheme.colorScheme.onSurface
@@ -304,7 +371,13 @@ private fun SweepReadout(sweep: MagneticSweepState) {
                 fontWeight = FontWeight.Bold,
                 color = color
             )
-            Text(levelLabel(sweep.level), style = MaterialTheme.typography.titleMedium, color = color)
+            // Colour is paired with the level word; the word is announced when the level band changes.
+            Text(
+                levelLabel(sweep.level),
+                style = MaterialTheme.typography.titleMedium,
+                color = color,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            )
 
             Sparkline(sweep.history, sweep.weakThresholdUt, color)
             Text(
@@ -359,7 +432,10 @@ private fun Sparkline(history: List<Float>, thresholdUt: Float, color: Color) {
 
 @Composable
 private fun Stat(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier = Modifier.semantics(mergeDescendants = true) {},
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = FlockTheme.typography.dataMedium, color = MaterialTheme.colorScheme.onSurface)
     }

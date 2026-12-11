@@ -1,5 +1,6 @@
 package com.flockyou.ui.components
 
+import androidx.compose.ui.Modifier
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material3.AlertDialog
@@ -43,7 +44,8 @@ fun ConfirmDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = icon?.let { { Icon(imageVector = it, contentDescription = null, tint = accent) } },
-        title = { Text(text = title) },
+        // The dialog title is a heading, read first when the dialog opens.
+        title = { Text(text = title, modifier = Modifier.headingSemantics()) },
         text = {
             Text(
                 text = message,

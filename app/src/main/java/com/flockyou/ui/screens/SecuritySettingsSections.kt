@@ -15,7 +15,13 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.data.LockMethod
 import com.flockyou.data.SecuritySettings
@@ -103,7 +109,7 @@ internal fun UnlockMethodGroup(
     biometricStatus: String,
     onSelect: (LockMethod) -> Unit
 ) {
-    SettingsGroup(title = "Unlock method") {
+    SettingsGroup(title = "Unlock method", modifier = Modifier.selectableGroup()) {
         LockMethodOption(
             title = "PIN",
             subtitle = if (isPinSet) "PIN is set" else "Set up PIN first",
@@ -142,7 +148,8 @@ private fun LockMethodOption(
         title = title,
         subtitle = subtitle,
         enabled = enabled,
-        onClick = onSelect,
+        // The row is a radio option ("selected" / "not selected"), not a button: selectable instead of onClick.
+        modifier = Modifier.selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect),
         trailing = {
             // The row is the touch target; the radio only shows the state.
             RadioButton(selected = selected, onClick = null, enabled = enabled)
@@ -156,6 +163,8 @@ internal fun BiometricsGroup(biometricStatus: String, canUseBiometric: Boolean) 
     SettingsGroup(title = "Biometrics") {
         SettingsRow(
             title = "Fingerprint / face unlock",
+            // Re-read on resume: announce a changed status (e.g. after enrolling a fingerprint)
+            modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
             subtitle = if (canUseBiometric) {
                 "Status: $biometricStatus"
             } else {

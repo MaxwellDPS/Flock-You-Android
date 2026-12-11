@@ -319,7 +319,9 @@ private fun BoardRow(board: EspBoardStatus, advanced: Boolean) {
                 .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.md),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
         ) {
+            // Board name and capture state are one node ("ESP32-S3, Capturing").
             Row(
+                modifier = Modifier.semantics(mergeDescendants = true) {},
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
             ) {

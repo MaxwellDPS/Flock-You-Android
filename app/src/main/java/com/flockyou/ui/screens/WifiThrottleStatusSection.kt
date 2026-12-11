@@ -147,26 +147,33 @@ internal fun WifiIdleNotice(scanStats: ScanStatistics) {
         nowMs = nowMs
     ) ?: return
 
+    // TalkBack: the state chip and title are one node with a polite live region, so a change of state (Paused in
+    // device idle, scanning on the privileged path, resumed) is announced. The detail line carries the elapsed time
+    // and updates every second, so it is kept out of the live region.
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = FlockTheme.spacing.sm)
-            .semantics { liveRegion = LiveRegionMode.Polite },
+            .padding(top = FlockTheme.spacing.sm),
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
     ) {
-        when (notice.kind) {
-            WifiIdleStatusText.NoticeKind.PAUSED ->
-                StatusChip(label = "Paused", tone = StatusTone.PAUSED, icon = Icons.Filled.PauseCircle)
-            WifiIdleStatusText.NoticeKind.SCANNING_PRIVILEGED ->
-                StatusChip(label = "Scanning", tone = StatusTone.ACTIVE, icon = Icons.Filled.CheckCircle)
-            WifiIdleStatusText.NoticeKind.RESUMED ->
-                StatusChip(label = "Resumed", tone = StatusTone.INFO, icon = Icons.Filled.CheckCircle)
+        Column(
+            modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
+        ) {
+            when (notice.kind) {
+                WifiIdleStatusText.NoticeKind.PAUSED ->
+                    StatusChip(label = "Paused", tone = StatusTone.PAUSED, icon = Icons.Filled.PauseCircle)
+                WifiIdleStatusText.NoticeKind.SCANNING_PRIVILEGED ->
+                    StatusChip(label = "Scanning", tone = StatusTone.ACTIVE, icon = Icons.Filled.CheckCircle)
+                WifiIdleStatusText.NoticeKind.RESUMED ->
+                    StatusChip(label = "Resumed", tone = StatusTone.INFO, icon = Icons.Filled.CheckCircle)
+            }
+            Text(
+                text = notice.title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
-        Text(
-            text = notice.title,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
         Text(
             text = notice.detail,
             style = MaterialTheme.typography.bodySmall,

@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.monitoring.SatelliteDetectionHeuristics
 import com.flockyou.ui.components.ExpandableSection
@@ -75,7 +76,9 @@ internal fun LazyListScope.satelliteCoverageRulesItems(advanced: Boolean) {
         ) {
             UPCOMING_D2D.forEach { carrier ->
                 Row(
-                    modifier = Modifier.padding(vertical = FlockTheme.spacing.xs),
+                    modifier = Modifier
+                        .padding(vertical = FlockTheme.spacing.xs)
+                        .semantics(mergeDescendants = true) {},
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
                 ) {
@@ -117,7 +120,8 @@ private fun CarrierRow(service: D2dService) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = FlockTheme.spacing.sm),
+            .padding(vertical = FlockTheme.spacing.sm)
+            .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
     ) {
@@ -153,7 +157,9 @@ private fun RuleRow(rule: SatelliteRule, advanced: Boolean) {
             .padding(vertical = FlockTheme.spacing.sm),
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
     ) {
+        // Rule name and severity badge read as one node.
         Row(
+            modifier = Modifier.semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {

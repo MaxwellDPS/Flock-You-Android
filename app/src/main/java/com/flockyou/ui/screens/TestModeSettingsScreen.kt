@@ -2,6 +2,10 @@
 
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.headingSemantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -211,8 +215,19 @@ private fun ScenarioCard(
     isEnabled: Boolean,
     onClick: () -> Unit
 ) {
+    // One node: name, description, protocols, threat level and "Running"; the action says what a tap does.
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics {
+                if (isActive) stateDescription = "Running"
+                if (isEnabled) {
+                    onClick(label = "start scenario") {
+                        onClick.invoke()
+                        true
+                    }
+                }
+            },
         onClick = onClick,
         enabled = isEnabled,
         shape = FlockTheme.shapes.md,
@@ -321,8 +336,15 @@ private fun TestModeStatusCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Active scenario", style = MaterialTheme.typography.titleSmall)
-                TextButton(onClick = onStop) { Text("Stop") }
+                Text(
+                    "Active scenario",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.headingSemantics()
+                )
+                TextButton(
+                    onClick = onStop,
+                    modifier = Modifier.semantics { contentDescription = "Stop scenario" }
+                ) { Text("Stop") }
             }
             Text(status.activeScenarioName ?: "Unknown", style = MaterialTheme.typography.bodyMedium)
             KeyValueRow(label = "Detections", value = status.detectionCount.toString(), copyable = false)

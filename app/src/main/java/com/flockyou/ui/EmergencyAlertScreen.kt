@@ -34,8 +34,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -140,6 +144,9 @@ fun EmergencyAlertScreen(
     }
 }
 
+/** Spoken state of the Silence pill: "Silenced" or "Not silenced". Pure. */
+internal fun silenceStateDescription(silenced: Boolean): String = if (silenced) "Silenced" else "Not silenced"
+
 @Composable
 private fun AlertTopRow(clock: String, silenced: Boolean, onSilence: () -> Unit) {
     Row(
@@ -153,11 +160,20 @@ private fun AlertTopRow(clock: String, silenced: Boolean, onSilence: () -> Unit)
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f)
         )
+        // Material buttons already pad the 40dp pill to a 48dp touch target. Spoken "Silence alarm, Not silenced" and,
+        // once tapped, "Silence alarm, Silenced" (politely announced: a real state change).
+        val silenceState = silenceStateDescription(silenced)
         OutlinedButton(
             onClick = onSilence,
             enabled = !silenced,
             shape = FlockTheme.shapes.full,
-            modifier = Modifier.height(SilencePillHeight)
+            modifier = Modifier
+                .height(SilencePillHeight)
+                .semantics {
+                    contentDescription = "Silence alarm"
+                    stateDescription = silenceState
+                    liveRegion = LiveRegionMode.Polite
+                }
         ) {
             Text(text = if (silenced) "Silenced" else "Silence", style = MaterialTheme.typography.labelLarge)
         }

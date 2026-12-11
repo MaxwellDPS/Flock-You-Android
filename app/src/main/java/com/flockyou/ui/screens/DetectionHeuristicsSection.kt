@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import com.flockyou.data.model.Detection
 import com.flockyou.detection.ThreatScoring
@@ -114,7 +115,9 @@ internal fun DetectionHeuristicsContent(detection: Detection, modifier: Modifier
                 }
                 Column {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics(mergeDescendants = true) {},
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -247,7 +250,10 @@ private fun HeuristicNote(text: String, color: Color) {
 @Composable
 private fun HeuristicValueRow(label: String, value: String, labelColor: Color, valueColor: Color) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        // Label and value read as one item
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         HeuristicLabel(label, labelColor)

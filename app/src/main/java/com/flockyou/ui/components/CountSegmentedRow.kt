@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.CellTower
@@ -29,6 +30,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.ui.theme.FlockTheme
@@ -40,15 +45,33 @@ import com.flockyou.ui.theme.FlockYouTheme
  * @param key stable identifier passed back to `onSelect`
  * @param label plain-language name, e.g. "Bluetooth"
  * @param count item count drawn after the label in the mono data style; null hides it (e.g. while loading)
- * @param icon optional leading icon
+ * @param icon optional leading icon (decorative; the label is spoken)
+ * @param countSingular / countPlural noun of the count for TalkBack ("device" / "devices"), so a segment reads
+ *   "Bluetooth, 12 devices"; null speaks the bare number
  */
 @Immutable
 data class CountSegment(
     val key: String,
     val label: String,
     val count: Int?,
-    val icon: ImageVector? = null
+    val icon: ImageVector? = null,
+    val countSingular: String? = null,
+    val countPlural: String? = null
 )
+
+/**
+ * Spoken label of a segment: "Bluetooth, 12 devices", "Wi-Fi, 41", or "Cell" while the count is unknown. TalkBack
+ * adds the selected state and the position ("selected, 1 of 3") from the segment's own semantics.
+ */
+internal fun countSegmentDescription(segment: CountSegment): String {
+    val count = segment.count ?: return segment.label
+    val spokenCount = if (segment.countSingular != null && segment.countPlural != null) {
+        countContentDescription(count, segment.countSingular, segment.countPlural)
+    } else {
+        count.toString()
+    }
+    return "${segment.label}, $spokenCount"
+}
 
 /** Segments beyond this count scroll horizontally instead of sharing the width. */
 internal const val COUNT_SEGMENTS_BEFORE_SCROLL = 4
@@ -67,6 +90,11 @@ internal fun countSegmentsScroll(segmentCount: Int): Boolean = segmentCount > CO
  * fy-on-surface on the screen background, fy-outline border); pairs are checked in ComponentContrastTest
  * ("CountSegmentedRow: ..."). The segments are selectable Surfaces, which pad themselves to the 48dp
  * touch target.
+ *
+ * Accessibility: the row is a selectable group (single choice) and each segment one selectable node with its
+ * selected state and [countSegmentDescription] as its label ("Bluetooth, 12 devices, selected"). Segments switch
+ * the content below them, so each is given Role.Tab; the caller's modifier is the outer semantics modifier on
+ * the segment's node, so it takes precedence over the M3 segmented button's own Role.RadioButton.
  */
 @Composable
 fun CountSegmentedRow(
@@ -90,13 +118,18 @@ fun CountSegmentedRow(
         modifier.horizontalScroll(rememberScrollState())
     } else {
         modifier.fillMaxWidth()
-    }
+    }.selectableGroup()
     SingleChoiceSegmentedButtonRow(modifier = rowModifier) {
         segments.forEachIndexed { index, segment ->
             val isSelected = segment.key == selectedKey
+            val description = countSegmentDescription(segment)
             SegmentedButton(
                 selected = isSelected,
                 onClick = { onSelect(segment.key) },
+                modifier = Modifier.semantics {
+                    role = Role.Tab
+                    contentDescription = description
+                },
                 shape = SegmentedButtonDefaults.itemShape(index = index, count = segments.size),
                 colors = colors,
                 icon = {
@@ -152,9 +185,9 @@ private fun CountSegmentedRowPreviewContent(darkTheme: Boolean) {
                 var selected by remember { mutableStateOf("ble") }
                 CountSegmentedRow(
                     segments = listOf(
-                        CountSegment("ble", "Bluetooth", 23),
-                        CountSegment("wifi", "Wi-Fi", 41),
-                        CountSegment("cell", "Cell", 3)
+                        CountSegment("ble", "Bluetooth", 23, countSingular = "device", countPlural = "devices"),
+                        CountSegment("wifi", "Wi-Fi", 41, countSingular = "network", countPlural = "networks"),
+                        CountSegment("cell", "Cell", 3, countSingular = "tower", countPlural = "towers")
                     ),
                     selectedKey = selected,
                     onSelect = { selected = it }

@@ -6,7 +6,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -19,6 +19,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -50,8 +52,9 @@ fun FilterBadge(
     modifier: Modifier = Modifier
 ) {
     if (count > 0) {
+        val spoken = activeFilterCountDescription(count)
         Badge(
-            modifier = modifier,
+            modifier = modifier.clearAndSetSemantics { contentDescription = spoken },
             containerColor = MaterialTheme.colorScheme.primary
         ) {
             Text(
@@ -75,10 +78,16 @@ fun CollapsibleFilterSection(
     content: @Composable () -> Unit
 ) {
     Column(modifier = modifier.animateContentSize()) {
+        // One heading node: "<title>, N selected, Expanded, button"; the chevron is decorative.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { onExpandedChange(!expanded) }
+                .heightIn(min = FlockTheme.sizes.touchTarget)
+                .accessibleClickable(onClickLabel = if (expanded) "collapse" else "expand") {
+                    onExpandedChange(!expanded)
+                }
+                .expandableSemantics(expanded)
+                .headingSemantics()
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -86,7 +95,7 @@ fun CollapsibleFilterSection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -98,7 +107,11 @@ fun CollapsibleFilterSection(
                 )
             }
             if (selectedCount > 0) {
-                Badge(containerColor = MaterialTheme.colorScheme.primary) {
+                val spokenCount = "$selectedCount selected"
+                Badge(
+                    modifier = Modifier.clearAndSetSemantics { contentDescription = spokenCount },
+                    containerColor = MaterialTheme.colorScheme.primary
+                ) {
                     Text(text = selectedCount.toString())
                 }
             }
@@ -159,7 +172,9 @@ fun TimeRangeFilterSection(
     val dateFormat = remember { SimpleDateFormat("MMM dd", Locale.getDefault()) }
 
     Column(modifier = modifier) {
+        // Single choice: grouped so TalkBack reads "n of m" for each chip.
         FlowRow(
+            modifier = Modifier.selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -314,10 +329,13 @@ fun ActiveOnlyToggle(
     onToggle: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // One switch node ("Active devices only, Show only devices currently broadcasting, On"); the inner Switch is
+    // not separately focusable.
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onToggle(!enabled) }
+            .heightIn(min = FlockTheme.sizes.touchTarget)
+            .accessibleToggleable(checked = enabled, onCheckedChange = onToggle)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -345,7 +363,7 @@ fun ActiveOnlyToggle(
         }
         Switch(
             checked = enabled,
-            onCheckedChange = onToggle
+            onCheckedChange = null
         )
     }
 }
@@ -365,7 +383,7 @@ fun QuickFiltersRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        item {
+        item(key = "active_only", contentType = QUICK_FILTER_CONTENT_TYPE) {
             FilterChip(
                 selected = activeOnly,
                 onClick = { onActiveOnlyChange(!activeOnly) },
@@ -375,7 +393,7 @@ fun QuickFiltersRow(
                 } else null
             )
         }
-        item {
+        item(key = "last_24h", contentType = QUICK_FILTER_CONTENT_TYPE) {
             FilterChip(
                 selected = timeRange == TimeRange.LAST_24H,
                 onClick = {
@@ -389,7 +407,7 @@ fun QuickFiltersRow(
                 } else null
             )
         }
-        item {
+        item(key = "last_hour", contentType = QUICK_FILTER_CONTENT_TYPE) {
             FilterChip(
                 selected = timeRange == TimeRange.LAST_HOUR,
                 onClick = {
@@ -415,18 +433,21 @@ fun FilterButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // The count is part of the button's label ("Filters, 2 active"); the badge itself is not a separate node.
+    val label = filterButtonDescription(filterCount)
     Box(modifier = modifier) {
         IconButton(onClick = onClick) {
             Icon(
                 imageVector = Icons.Default.FilterList,
-                contentDescription = "Filters"
+                contentDescription = label
             )
         }
         if (filterCount > 0) {
             Badge(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset(x = (-4).dp, y = 4.dp),
+                    .offset(x = (-4).dp, y = 4.dp)
+                    .clearAndSetSemantics { },
                 containerColor = MaterialTheme.colorScheme.primary
             ) {
                 Text(
@@ -437,6 +458,16 @@ fun FilterButton(
         }
     }
 }
+
+private const val QUICK_FILTER_CONTENT_TYPE = "quick_filter_chip"
+
+/** Spoken label of a [FilterBadge]: "1 active filter", "3 active filters". */
+internal fun activeFilterCountDescription(count: Int): String =
+    countContentDescription(count, "active filter", "active filters")
+
+/** Spoken label of a [FilterButton]: "Filters", or "Filters, 2 active" when filters are set. */
+internal fun filterButtonDescription(filterCount: Int): String =
+    if (filterCount > 0) "Filters, $filterCount active" else "Filters"
 
 /**
  * Convert a date-picker selection (UTC midnight of the chosen calendar day) to the start of

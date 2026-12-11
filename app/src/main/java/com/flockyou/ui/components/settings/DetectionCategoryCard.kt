@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -40,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.ui.components.ConfirmDialog
@@ -48,6 +51,9 @@ import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.SettingsDivider
 import com.flockyou.ui.components.SwitchRow
+import com.flockyou.ui.components.accessibleToggleable
+import com.flockyou.ui.components.expandableSemantics
+import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 import com.flockyou.ui.theme.tintedContainer
@@ -100,6 +106,9 @@ data class PatternItem(
     val description: String,
     val enabled: Boolean
 )
+
+/** Spoken pattern count of a category card: "2 of 3 patterns enabled". Pure. */
+internal fun categoryPatternCountDescription(enabled: Int, total: Int): String = "$enabled of $total patterns enabled"
 
 /** Title of the reset confirmation for [category]. */
 internal fun resetCategoryTitle(category: DetectionCategory): String =
@@ -180,53 +189,75 @@ fun DetectionCategoryCard(
                 .fillMaxWidth()
                 .padding(FlockTheme.spacing.lg)
         ) {
-            // Header Row - Always visible
+            // Header Row - Always visible. Icon, name, count and switch are one toggleable node (the master
+            // toggle); the chevron is a separate expand button.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
             ) {
-                Icon(
-                    imageVector = category.toIcon(),
-                    contentDescription = null,
-                    tint = if (categoryEnabled) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.size(FlockTheme.sizes.iconLg)
-                )
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = category.toDisplayName(),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = contentColor
-                    )
-                    Text(
-                        text = "$enabledPatternCount of $totalPatternCount patterns on",
-                        style = FlockTheme.typography.dataSmall,
-                        color = if (categoryEnabled) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = FlockTheme.sizes.touchTarget)
+                        .accessibleToggleable(checked = categoryEnabled, onCheckedChange = onCategoryToggle)
+                        .semantics {
+                            // "Cellular, 2 of 3 patterns enabled", then the switch state.
+                            contentDescription = "${category.toDisplayName()}, " +
+                                categoryPatternCountDescription(enabledPatternCount, totalPatternCount)
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+                ) {
+                    Icon(
+                        imageVector = category.toIcon(),
+                        contentDescription = null,
+                        tint = if (categoryEnabled) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
-                        }
+                        },
+                        modifier = Modifier.size(FlockTheme.sizes.iconLg)
+                    )
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = category.toDisplayName(),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = contentColor
+                        )
+                        Text(
+                            text = "$enabledPatternCount of $totalPatternCount patterns on",
+                            style = FlockTheme.typography.dataSmall,
+                            color = if (categoryEnabled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+
+                    // onCheckedChange = null: the row above owns the toggle, so there is one focus target.
+                    Switch(
+                        checked = categoryEnabled,
+                        onCheckedChange = null
                     )
                 }
 
-                Switch(
-                    checked = categoryEnabled,
-                    onCheckedChange = onCategoryToggle
-                )
-
                 IconButton(
                     onClick = onExpandClick,
-                    modifier = Modifier.size(FlockTheme.sizes.touchTarget)
+                    modifier = Modifier
+                        .size(FlockTheme.sizes.touchTarget)
+                        .expandableSemantics(expanded)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ExpandMore,
-                        contentDescription = if (expanded) "Collapse" else "Expand",
+                        contentDescription = if (expanded) {
+                            "Hide ${category.toDisplayName()} patterns"
+                        } else {
+                            "Show ${category.toDisplayName()} patterns"
+                        },
                         modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -247,7 +278,8 @@ fun DetectionCategoryCard(
                         text = "Detection Patterns",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.headingSemantics()
                     )
 
                     Card(
@@ -269,7 +301,10 @@ fun DetectionCategoryCard(
 
                     OutlinedButton(
                         onClick = { confirmReset = true },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = FlockTheme.sizes.touchTarget)
+                            .semantics { contentDescription = "Reset ${category.toDisplayName()} to defaults" },
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.error
                         )
@@ -326,13 +361,15 @@ private fun PatternToggleRow(
         if (advanced) {
             Text(
                 text = pattern.id,
+                modifier = Modifier
+                    .semantics { contentDescription = "Pattern id ${pattern.id}" }
+                    .padding(
+                        start = FlockTheme.spacing.lg,
+                        end = FlockTheme.spacing.lg,
+                        bottom = FlockTheme.spacing.md
+                    ),
                 style = FlockTheme.typography.dataSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(
-                    start = FlockTheme.spacing.lg,
-                    end = FlockTheme.spacing.lg,
-                    bottom = FlockTheme.spacing.md
-                )
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

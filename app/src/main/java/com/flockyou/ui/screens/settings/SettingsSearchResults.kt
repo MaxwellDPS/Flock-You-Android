@@ -11,6 +11,10 @@ import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.ui.components.EmptyStateView
 import com.flockyou.ui.components.SettingsGroup
@@ -46,10 +50,14 @@ fun SettingsSearchResults(
         if (outcome.results.isEmpty()) {
             if (current) {
                 item(key = "search_empty", contentType = "search_empty") {
+                    // Polite live region: the empty result is a real status change of the search.
                     EmptyStateView(
                         icon = Icons.Default.SearchOff,
                         title = "No settings match '${query.trim()}'",
-                        message = "Try another word, such as AirTag, Tor, battery or advanced."
+                        message = "Try another word, such as AirTag, Tor, battery or advanced.",
+                        modifier = Modifier.semantics(mergeDescendants = true) {
+                            liveRegion = LiveRegionMode.Polite
+                        }
                     )
                 }
             }
@@ -60,16 +68,24 @@ fun SettingsSearchResults(
                 contentType = { "search_result" }
             ) { entry ->
                 SettingsGroup(modifier = Modifier.padding(vertical = FlockTheme.spacing.xxs)) {
+                    // One node that reads the breadcrumb, then the title ("System › Developer, Advanced mode").
                     SettingsNavRow(
                         title = entry.title,
                         subtitle = entry.breadcrumb,
-                        onClick = { onNavigate(entry.route) }
+                        onClick = { onNavigate(entry.route) },
+                        modifier = Modifier.semantics {
+                            contentDescription = searchResultContentDescription(entry.breadcrumb, entry.title)
+                        }
                     )
                 }
             }
         }
     }
 }
+
+/** Spoken form of a search result row: breadcrumb, then title. */
+internal fun searchResultContentDescription(breadcrumb: String, title: String): String =
+    if (breadcrumb.isBlank()) title else "$breadcrumb, $title"
 
 // region Previews
 

@@ -5,7 +5,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.*
+import com.flockyou.ui.components.accessibleClickable
+import com.flockyou.ui.components.accessibleToggleable
+import com.flockyou.ui.components.expandableSemantics
+import com.flockyou.ui.components.headingSemantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -84,12 +88,12 @@ fun ActiveProbesScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Warning Banner
-            item {
+            item(key = "active_91", contentType = "active_91") {
                 WarningBanner()
             }
 
             // Master Toggle
-            item {
+            item(key = "active_96", contentType = "active_96") {
                 MasterToggleCard(
                     enabled = settings.activeProbesEnabled,
                     authorizationNote = settings.authorizationNote,
@@ -103,14 +107,14 @@ fun ActiveProbesScreen(
 
             // Execution State Indicator
             if (executionState !is ProbeExecutionState.Idle) {
-                item {
+                item(key = "active_110", contentType = "active_110") {
                     ExecutionStateCard(state = executionState)
                 }
             }
 
             // Flipper Connection Warning
             if (flipperState != FlipperConnectionState.READY) {
-                item {
+                item(key = "active_117", contentType = "active_117") {
                     FlipperConnectionWarning(state = flipperState)
                 }
             }
@@ -118,7 +122,7 @@ fun ActiveProbesScreen(
             // Category Sections (only show if master toggle is on)
             if (settings.activeProbesEnabled) {
                 // Public Safety & Fleet
-                item {
+                item(key = "active_125", contentType = "active_125") {
                     Spacer(modifier = Modifier.height(16.dp))
                     CategorySection(
                         category = ProbeCategory.PUBLIC_SAFETY,
@@ -130,7 +134,7 @@ fun ActiveProbesScreen(
                 }
 
                 // Infrastructure
-                item {
+                item(key = "active_137", contentType = "active_137") {
                     Spacer(modifier = Modifier.height(8.dp))
                     CategorySection(
                         category = ProbeCategory.INFRASTRUCTURE,
@@ -142,7 +146,7 @@ fun ActiveProbesScreen(
                 }
 
                 // Industrial
-                item {
+                item(key = "active_149", contentType = "active_149") {
                     Spacer(modifier = Modifier.height(8.dp))
                     CategorySection(
                         category = ProbeCategory.INDUSTRIAL,
@@ -154,7 +158,7 @@ fun ActiveProbesScreen(
                 }
 
                 // Physical Access
-                item {
+                item(key = "active_161", contentType = "active_161") {
                     Spacer(modifier = Modifier.height(8.dp))
                     CategorySection(
                         category = ProbeCategory.PHYSICAL_ACCESS,
@@ -166,7 +170,7 @@ fun ActiveProbesScreen(
                 }
 
                 // Digital
-                item {
+                item(key = "active_173", contentType = "active_173") {
                     Spacer(modifier = Modifier.height(8.dp))
                     CategorySection(
                         category = ProbeCategory.DIGITAL,
@@ -178,7 +182,7 @@ fun ActiveProbesScreen(
                 }
 
                 // Safety Limits
-                item {
+                item(key = "active_185", contentType = "active_185") {
                     Spacer(modifier = Modifier.height(16.dp))
                     SafetyLimitsCard(
                         settings = settings,
@@ -189,7 +193,7 @@ fun ActiveProbesScreen(
                 }
 
                 // Clear Authorization
-                item {
+                item(key = "active_196", contentType = "active_196") {
                     Spacer(modifier = Modifier.height(8.dp))
                     ClearAuthorizationCard(
                         onClear = { scope.launch { viewModel.clearAuthorization() } }
@@ -197,7 +201,7 @@ fun ActiveProbesScreen(
                 }
             }
 
-            item {
+            item(key = "active_204", contentType = "active_204") {
                 Spacer(modifier = Modifier.height(32.dp))
             }
         }
@@ -225,6 +229,7 @@ private fun WarningBanner() {
             Column {
                 Text(
                     text = "Authorization Required",
+                    modifier = Modifier.headingSemantics(),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onErrorContainer
@@ -263,7 +268,7 @@ private fun MasterToggleCard(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().accessibleToggleable(checked = enabled, onCheckedChange = onToggle).heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -284,10 +289,7 @@ private fun MasterToggleCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = onToggle
-                )
+                Switch(checked = enabled, onCheckedChange = null)
             }
 
             if (enabled && authorizationNote.isNotBlank()) {
@@ -337,9 +339,7 @@ private fun MasterToggleCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )
-                TextButton(onClick = onReauthorize) {
-                    Text("Re-authorize")
-                }
+                TextButton(onClick = onReauthorize) { Text("Re-authorize") }
             }
         }
     }
@@ -428,12 +428,10 @@ private fun ExecutionStateCard(state: ProbeExecutionState) {
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = color.copy(alpha = 0.2f)
-        )
+        colors = CardDefaults.cardColors(containerColor = color.copy(alpha = 0.2f))
     ) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(16.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (state is ProbeExecutionState.Executing) {
@@ -478,7 +476,8 @@ private fun CategorySection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded },
+                    .accessibleClickable(onClickLabel = if (expanded) "collapse probes" else "expand probes") { expanded = !expanded }
+                    .expandableSemantics(expanded),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -506,10 +505,8 @@ private fun CategorySection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = onToggle
-                )
+                Switch(checked = enabled, onCheckedChange = onToggle,
+                    modifier = Modifier.semantics { contentDescription = "Enable ${category.displayName} probes" })
                 Spacer(modifier = Modifier.width(8.dp))
                 Icon(
                     imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
@@ -556,8 +553,8 @@ private fun ProbeRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = categoryEnabled && isActive) { onClick() }
-            .padding(vertical = 12.dp),
+            .accessibleClickable(onClickLabel = "run probe", enabled = categoryEnabled && isActive, onClick = onClick)
+            .heightIn(min = 48.dp).padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Type Badge
@@ -619,7 +616,7 @@ private fun ProbeRow(
             IconButton(onClick = onClick) {
                 Icon(
                     imageVector = Icons.Default.PlayArrow,
-                    contentDescription = "Execute",
+                    contentDescription = "Run ${probe.name}",
                     tint = MaterialTheme.colorScheme.primary
                 )
             }
@@ -639,7 +636,8 @@ private fun SafetyLimitsCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded },
+                    .accessibleClickable(onClickLabel = if (expanded) "collapse" else "expand") { expanded = !expanded }
+                    .expandableSemantics(expanded),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -695,6 +693,7 @@ private fun SafetyLimitsCard(
                         value = localLfMs,
                         onValueChange = { localLfMs = it },
                         onValueChangeFinished = { onUpdateLimits(localLfMs.toInt(), null, null) },
+                        modifier = Modifier.semantics { contentDescription = "Max LF duration"; stateDescription = "${localLfMs.toInt()} milliseconds" },
                         valueRange = 100f..5000f,
                         steps = 48
                     )
@@ -708,6 +707,7 @@ private fun SafetyLimitsCard(
                         value = localIrMs,
                         onValueChange = { localIrMs = it },
                         onValueChangeFinished = { onUpdateLimits(null, localIrMs.toInt(), null) },
+                        modifier = Modifier.semantics { contentDescription = "Max IR strobe duration"; stateDescription = "${localIrMs.toInt()} milliseconds" },
                         valueRange = 100f..10000f,
                         steps = 98
                     )
@@ -721,6 +721,7 @@ private fun SafetyLimitsCard(
                         value = localReplayCount,
                         onValueChange = { localReplayCount = it },
                         onValueChangeFinished = { onUpdateLimits(null, null, localReplayCount.toInt()) },
+                        modifier = Modifier.semantics { contentDescription = "Max replay count"; stateDescription = "${localReplayCount.toInt()}" },
                         valueRange = 1f..100f,
                         steps = 98
                     )
@@ -824,9 +825,7 @@ private fun AuthorizationDialog(
                 tint = MaterialTheme.colorScheme.primary
             )
         },
-        title = {
-            Text("Authorization Context")
-        },
+        title = { Text("Authorization Context") },
         text = {
             Column {
                 Text(
@@ -860,10 +859,6 @@ private fun AuthorizationDialog(
                 Text("Enable Active Probes")
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

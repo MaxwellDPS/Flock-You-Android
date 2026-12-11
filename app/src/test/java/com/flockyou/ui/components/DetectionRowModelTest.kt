@@ -255,9 +255,9 @@ class DetectionRowModelTest {
     @Test
     fun `advanced description includes identifiers, simple does not`() {
         val m = buildDetectionRowModel(detection(level = ThreatLevel.HIGH, mac = "AA:BB:CC:11:22:33"), now)
-        val simple = detectionRowDescription(m, advanced = false)
-        val advanced = detectionRowDescription(m, advanced = true)
-        assertTrue(simple.startsWith("High severity"))
+        val simple = detectionRowSpokenSummary(m, advanced = false)
+        val advanced = detectionRowSpokenSummary(m, advanced = true)
+        assertTrue(simple.startsWith("${m.title}. Threat level: High"))
         assertTrue(simple.contains(m.title))
         assertFalse(simple.contains("AA:BB:CC:11:22:33"))
         assertTrue(advanced.contains("AA:BB:CC:11:22:33"))

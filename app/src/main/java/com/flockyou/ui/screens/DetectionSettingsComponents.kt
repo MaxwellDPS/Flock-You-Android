@@ -1,5 +1,7 @@
 package com.flockyou.ui.screens
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.Immutable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -156,8 +158,11 @@ internal fun FeasibilityInfoBanner(
             containerColor = accent.tintedContainer()
         )
     ) {
+        // One node: the level name is in the text, so the meaning never rests on the accent colour alone.
         Row(
-            modifier = Modifier.padding(FlockTheme.spacing.md),
+            modifier = Modifier
+                .padding(FlockTheme.spacing.md)
+                .semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
@@ -305,6 +310,7 @@ internal fun patternTechnicalLabel(
 internal const val OTHER_GROUP_TITLE = "Other"
 
 /** A themed group of patterns in a sensor's device list. */
+@Immutable
 internal data class PatternGroup<T : Enum<T>>(val title: String, val patterns: List<T>)
 
 /**
@@ -329,6 +335,7 @@ internal fun <T : Enum<T>> patternGroups(
 }
 
 /** Display text of a pattern enum, passed in because the seven pattern enums share no interface. */
+@Immutable
 internal class PatternText<T : Enum<T>>(
     val displayName: (T) -> String,
     val description: (T) -> String,

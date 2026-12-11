@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -46,6 +47,7 @@ import com.flockyou.ui.components.detectionRowTitle
 import com.flockyou.ui.components.generateDetectionInsight
 import com.flockyou.ui.components.lastSeenAt
 import com.flockyou.ui.components.placeBaselineLabel
+import com.flockyou.ui.components.threatLevelContentDescription
 import com.flockyou.ui.components.toTextColor
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
@@ -127,6 +129,16 @@ private fun cellularExplanation(a: CellularMonitor.CellularAnomalyAnalysis): Str
     return first + second
 }
 
+/** Spoken hero title: the name, then the threat level ("Body camera. Threat level: High"). */
+internal fun detectionHeroSpokenTitle(title: String, level: ThreatLevel): String =
+    "$title. ${threatLevelContentDescription(level)}"
+
+/** Spoken threat score: "Threat score 74 out of 100". */
+internal fun detectionScoreSpokenText(score: Int): String = "Threat score ${score.coerceIn(0, 100)} out of 100"
+
+/** Spoken form of a header chip: "Seen 4×" reads "Seen 4 times". */
+internal fun detectionHeaderChipSpoken(chip: String): String = chip.replace("×", " times")
+
 /** Everything the header draws, computed once per detection. */
 @Immutable
 internal data class DetectionHeaderModel(
@@ -174,6 +186,8 @@ internal fun DetectionDetailHeader(
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
     ) {
         Row(
+            // Badge and score read as one node
+            modifier = Modifier.semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
         ) {
@@ -191,7 +205,8 @@ internal fun DetectionDetailHeader(
                     append(" / 100")
                 },
                 style = MaterialTheme.typography.labelMedium,
-                color = variant
+                color = variant,
+                modifier = Modifier.semantics { contentDescription = detectionScoreSpokenText(detection.threatScore) }
             )
         }
 
@@ -200,7 +215,11 @@ internal fun DetectionDetailHeader(
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
-            modifier = Modifier.semantics { heading() }
+            // The hero title is the screen's first heading and speaks the threat level with the name
+            modifier = Modifier.semantics {
+                heading()
+                contentDescription = detectionHeroSpokenTitle(model.title, detection.threatLevel)
+            }
         )
 
         if (advanced) {
@@ -221,7 +240,12 @@ internal fun DetectionDetailHeader(
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
         ) {
             model.chips.forEach { chip ->
-                Text(text = chip, style = MaterialTheme.typography.labelMedium, color = variant)
+                Text(
+                    text = chip,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = variant,
+                    modifier = Modifier.semantics { contentDescription = detectionHeaderChipSpoken(chip) }
+                )
             }
         }
 
@@ -246,7 +270,9 @@ internal fun DetectionDetailHeader(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(FlockTheme.spacing.md),
+                    modifier = Modifier
+                        .padding(FlockTheme.spacing.md)
+                        .semantics(mergeDescendants = true) {},
                     verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
                 ) {
                     Text(text = "Your note", style = MaterialTheme.typography.labelSmall, color = variant)

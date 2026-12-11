@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import com.flockyou.ui.components.headingSemantics
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.ArrowBack
@@ -107,7 +109,7 @@ fun PlacesScreen(
             contentPadding = PaddingValues(FlockTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
         ) {
-            item(key = "intro") {
+            item(key = "intro", contentType = "intro") {
                 Text(
                     text = "Save the places where you spend time. While you are there the app learns " +
                         "which devices are always around (after ${PlaceBaselinePolicy.MIN_DAYS_SEEN} days " +
@@ -121,7 +123,7 @@ fun PlacesScreen(
             }
 
             if (autoPurge) {
-                item(key = "auto_purge_warning") {
+                item(key = "auto_purge_warning", contentType = "auto_purge_warning") {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = FlockTheme.shapes.md,
@@ -152,14 +154,14 @@ fun PlacesScreen(
                 }
             }
 
-            item(key = "alert_mode") {
+            item(key = "alert_mode", contentType = "alert_mode") {
                 AlertBehaviourCard(
                     selected = snapshot.settings.alertMode,
                     onSelect = viewModel::setAlertMode
                 )
             }
 
-            item(key = "add_place") {
+            item(key = "add_place", contentType = "add_place") {
                 val atLimit = snapshot.places.size >= PlaceBaselineRepository.MAX_PLACES
                 Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)) {
                     Button(
@@ -191,7 +193,7 @@ fun PlacesScreen(
             }
 
             if (snapshot.places.isEmpty()) {
-                item(key = "empty") {
+                item(key = "empty", contentType = "empty") {
                     EmptyStateView(
                         icon = Icons.Default.Place,
                         title = "No places yet",
@@ -215,7 +217,7 @@ fun PlacesScreen(
                 )
             }
 
-            item(key = "suggest_toggle") {
+            item(key = "suggest_toggle", contentType = "suggest_toggle") {
                 SettingsGroup {
                     SettingsSwitchRow(
                         title = "Suggest places",
@@ -251,7 +253,7 @@ fun PlacesScreen(
                                 text = "You spend a lot of time at one spot",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f).headingSemantics()
                             )
                         }
                         Text(
@@ -267,7 +269,7 @@ fun PlacesScreen(
                 }
             }
 
-            item(key = "bottom_spacer") { Spacer(Modifier.height(FlockTheme.spacing.xl)) }
+            item(key = "bottom_spacer", contentType = "bottom_spacer") { Spacer(Modifier.height(FlockTheme.spacing.xl)) }
         }
     }
 
@@ -312,9 +314,10 @@ private fun AlertBehaviourCard(
         shape = FlockTheme.shapes.md,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(modifier = Modifier.padding(FlockTheme.spacing.md)) {
+        Column(modifier = Modifier.padding(FlockTheme.spacing.md).selectableGroup()) {
             Text(
                 text = "Alerts for the normal environment",
+                modifier = Modifier.headingSemantics(),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )

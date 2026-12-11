@@ -45,7 +45,9 @@ import com.flockyou.ui.theme.FlockYouTheme
  * - otherwise `onSurfaceVariant`.
  *
  * [advancedDetail] (raw counts, last pass time...) renders only in advanced mode, in the mono
- * data style. The whole tile is one button with a merged description "name, state".
+ * data style. The whole tile is one button with a merged description "name, state" (see
+ * [sensorTileDescription]); [spokenStateText] replaces the state in that description when the
+ * drawn text is terse (the [SubsystemStatus] overload passes "Paused, device idle").
  * No animations.
  */
 @Composable
@@ -59,7 +61,8 @@ fun SensorTile(
     threatLevel: ThreatLevel? = null,
     icon: ImageVector? = null,
     advancedDetail: String? = null,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    spokenStateText: String? = null
 ) {
     val advancedMode = LocalAdvancedMode.current
     val showDetail = advancedMode && !advancedDetail.isNullOrBlank()
@@ -71,17 +74,21 @@ fun SensorTile(
         emphasisTone != null -> emphasisTone.color()
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val description = buildString {
-        append(name).append(", ").append(stateText)
-        if (showDetail) append(", ").append(advancedDetail)
-    }
+    // Colour (hue square, state colour, Paused tone) is never the only carrier: the tile is one button read as
+    // "<name>, <state>[, <detail>]", e.g. "Wi-Fi, Paused, device idle".
+    val description = sensorTileDescription(name, spokenStateText ?: stateText, advancedDetail.takeIf { showDetail })
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = FlockTheme.sizes.rowMinHeight)
             .clip(FlockTheme.shapes.md)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = SENSOR_TILE_CLICK_LABEL,
+                onClick = onClick
+            )
             .semantics { contentDescription = description },
         shape = FlockTheme.shapes.md,
         color = MaterialTheme.colorScheme.surface
@@ -153,6 +160,8 @@ fun SensorTile(
     advancedDetail: String? = null,
     enabled: Boolean = true
 ) {
+    // SubsystemStatus is a sealed class from the service layer and is not annotated, so the compiler treats this
+    // parameter as unstable; the tile body below receives plain Strings and stays skippable.
     val presentation = status.presentation()
     SensorTile(
         name = name,
@@ -163,9 +172,26 @@ fun SensorTile(
         stateTone = presentation.tone,
         icon = icon,
         advancedDetail = advancedDetail,
-        enabled = enabled
+        enabled = enabled,
+        spokenStateText = presentation.spoken()
     )
 }
+
+/** TalkBack action label of a tile: "Double-tap to open sensor". */
+internal const val SENSOR_TILE_CLICK_LABEL = "open sensor"
+
+/**
+ * The spoken description of a [SensorTile]: "<name>, <state>[, <detail>]". The middle dot of the drawn state line
+ * ("Paused · device idle") is read as a pause, so "Wi-Fi, Paused, device idle". [advancedDetail] is included only
+ * when the tile shows it (advanced mode); a blank detail is left out.
+ */
+internal fun sensorTileDescription(name: String, stateText: String, advancedDetail: String?): String =
+    listOfNotNull(name, spokenSeparators(stateText), advancedDetail?.takeIf { it.isNotBlank() }?.let(::spokenSeparators))
+        .filter { it.isNotBlank() }
+        .joinToString(", ")
+
+/** Replaces the " · " separator used in drawn status lines with a spoken comma. */
+internal fun spokenSeparators(text: String): String = text.replace(" · ", ", ").trim()
 
 // ==================== PREVIEWS ====================
 

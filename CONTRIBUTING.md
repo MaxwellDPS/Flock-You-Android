@@ -198,10 +198,22 @@ app/src/main/java/com/flockyou/
 ├── di/                 # Dependency injection
 ├── service/            # Background scanning service
 └── ui/
-    ├── components/     # Reusable UI components
-    ├── screens/        # Screen composables & ViewModels
-    └── theme/          # Material 3 theming
+    ├── EmergencyAlert*.kt  # Full-screen alert activity, screen and intent extras
+    ├── components/     # Reusable UI components (rows, badges, Technical details, Accessibility.kt, UiTestTags.kt)
+    │   ├── sensor/     # SensorScreen template and shared sensor cards
+    │   └── settings/   # Shared settings rows (sensor rows, presets, search field)
+    ├── navigation/     # Typed routes (Route.kt), NavHost, bottom bar, tab scaffold
+    ├── screens/        # Screen composables & ViewModels (tabs, detail, sensor screens, settings pages)
+    │   ├── cellhistory/  # Cell tower timeline and tower detail
+    │   ├── onboarding/   # Permission onboarding
+    │   └── settings/     # Settings hub, search, Protection, Developer, Background scanning, ...
+    └── theme/          # FlockTheme tokens (generated DesignTokens.kt), Material 3 theme, type, fonts
 ```
+
+Outside `app/src/main`: `baselineprofile/` (Baseline Profile generator and Macrobenchmarks, see
+`baselineprofile/README.md`), `app/src/benchmark/` (benchmark-only seed data), `app/src/debug/` (debug-only
+activities such as `HiltTestActivity` for screen tests) and `design-system/` (tokens and component previews, not in
+the APK).
 
 ## Questions?
 

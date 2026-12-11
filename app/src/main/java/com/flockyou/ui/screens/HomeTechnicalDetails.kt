@@ -11,6 +11,7 @@ import com.flockyou.service.SubsystemStatus
 import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.RawField
 import com.flockyou.ui.components.RawFieldsSection
+import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.oneLine
@@ -145,7 +146,9 @@ private fun SubHeader(text: String) {
         text = text,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = FlockTheme.spacing.sm)
+        modifier = Modifier
+            .padding(top = FlockTheme.spacing.sm)
+            .headingSemantics()
     )
 }
 

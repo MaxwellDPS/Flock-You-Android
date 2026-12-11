@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -29,6 +30,7 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.service.ScanningServiceConnection
 import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.UiTestTags
 import com.flockyou.ui.theme.FlockYouTheme
 import com.flockyou.utils.TestDataFactory
 import com.flockyou.utils.TestHelpers
@@ -46,8 +48,9 @@ import org.junit.runner.RunWith
 import javax.inject.Inject
 
 /**
- * App-level tests of the Map tab ([MapScreen]) inside MainActivity: top bar actions, the location
- * count, attribution, empty states and the Legend chip.
+ * App-level tests of the Map tab ([MapScreen]) inside MainActivity: the floating chrome (title
+ * pill with the time range / route sweep menu, round Filters button, zoom / fit / my-location
+ * controls), the "N detections on the map" summary, attribution, empty states and the Legend chip.
  *
  * Map markers are osmdroid overlays, not Compose nodes, so a marker tap cannot be driven from a
  * Compose test. The sheet a marker tap opens ([MapSheetHost] with [MapSheetContent.Detection]) is
@@ -81,18 +84,19 @@ class MapScreenTest {
         runBlocking { detectionRepository.deleteAllDetections() }
     }
 
-    private fun tab(label: String): SemanticsMatcher = hasContentDescription(label, substring = true) and isSelectable()
+    private val mapTab = hasTestTag(UiTestTags.TAB_MAP) and isSelectable()
 
     private fun openMap() {
         assumeTrue("Map is compiled out of this build", OemFeatureFlags.MAP_ENABLED)
         val shown = runCatching {
             composeTestRule.waitUntil(TIMEOUT_MS) {
-                composeTestRule.onAllNodes(tab("Map")).fetchSemanticsNodes().isNotEmpty()
+                composeTestRule.onAllNodes(mapTab).fetchSemanticsNodes().isNotEmpty()
             }
         }.isSuccess
         assumeTrue("Main shell not shown (permissions not granted or app locked)", shown)
-        composeTestRule.onNode(tab("Map")).performClick()
-        waitFor(hasContentDescription("Route sweep report"))
+        composeTestRule.onNode(mapTab).performClick()
+        waitFor(hasTestTag(UiTestTags.MAP_VIEW))
+        waitFor(hasContentDescription("Filters", substring = true))
     }
 
     private fun waitFor(matcher: SemanticsMatcher) {
@@ -111,6 +115,9 @@ class MapScreenTest {
 
     private val legendChip = hasText("Legend") and hasClickAction()
 
+    /** The "Map · <time range>" title pill that opens the time range / tools menu. */
+    private val titlePill = hasText("Map · ", substring = true) and hasClickAction()
+
     private fun stateIs(state: String): SemanticsMatcher =
         SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state)
 
@@ -120,27 +127,47 @@ class MapScreenTest {
     fun mapTab_isSelected() {
         openMap()
 
-        composeTestRule.onNode(tab("Map")).assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+        composeTestRule.onNode(mapTab).assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
     }
 
     @Test
-    fun topBar_showsActions() {
+    fun topBar_showsTitleAndFilterButton() {
         openMap()
 
+        composeTestRule.onNode(titlePill).assertExists()
         composeTestRule.onNodeWithContentDescription("Filters").assertExists()
-        composeTestRule.onNodeWithContentDescription("Route sweep report").assertExists()
-        composeTestRule.onNodeWithContentDescription("Reset View").assertExists()
-        composeTestRule.onNodeWithContentDescription("My Location").assertExists()
     }
 
     @Test
-    fun resetAndMyLocationButtonsDoNotCrash() {
+    fun mapControls_areShown() {
+        openMap()
+
+        composeTestRule.onNodeWithContentDescription("Zoom in").assertExists()
+        composeTestRule.onNodeWithContentDescription("Zoom out").assertExists()
+        composeTestRule.onNodeWithContentDescription("Show everything").assertExists()
+        composeTestRule.onNodeWithContentDescription("Go to my location").assertExists()
+    }
+
+    @Test
+    fun mapControlsDoNotCrash() {
         insertLocated()
         openMap()
 
-        composeTestRule.onNodeWithContentDescription("Reset View").performClick()
-        composeTestRule.onNodeWithContentDescription("My Location").performClick()
+        composeTestRule.onNodeWithContentDescription("Zoom in").performClick()
+        composeTestRule.onNodeWithContentDescription("Zoom out").performClick()
+        composeTestRule.onNodeWithContentDescription("Show everything").performClick()
         composeTestRule.waitForIdle()
+    }
+
+    @Test
+    fun titleMenu_offersTimeRangeAndRouteSweep() {
+        openMap()
+
+        composeTestRule.onNode(titlePill).performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("Time range").assertExists()
+        composeTestRule.onNodeWithText("Route sweep report").assertExists()
     }
 
     @Test
@@ -148,17 +175,18 @@ class MapScreenTest {
         openMap()
 
         composeTestRule.onNodeWithContentDescription("Filters").performClick()
-        composeTestRule.waitForIdle()
 
         // The one sheet now holds the filters (no stacked sheet, no separate filter dialog)
-        composeTestRule.onNodeWithText("Map Filters").assertExists()
+        waitFor(hasText("Map filters"))
+        composeTestRule.onNodeWithText("Apply filters").assertExists()
     }
 
     @Test
     fun attributionIsShown() {
+        insertLocated()
         openMap()
 
-        composeTestRule.onNodeWithText("(C) OpenStreetMap").assertExists()
+        waitFor(hasText("© OpenStreetMap contributors"))
     }
 
     // ==================== Empty states ====================
@@ -187,9 +215,8 @@ class MapScreenTest {
         insertLocated(count = 3)
         openMap()
 
-        waitFor(hasText("locations", substring = true))
+        waitFor(hasText("3 detections on the map"))
         composeTestRule.onNode(hasText("No Detections Yet")).assertDoesNotExist()
-        waitFor(hasText("3 locations"))
     }
 
     // ==================== Legend chip ====================
@@ -236,13 +263,13 @@ class MapScreenTest {
     fun countUpdatesWhenDetectionAdded() {
         insertLocated(count = 1)
         openMap()
-        waitFor(hasText("1 locations"))
+        waitFor(hasText("1 detection on the map"))
 
         runBlocking {
             detectionRepository.insertDetection(TestDataFactory.createDetectionWithLocation(40.7128, -74.0060))
         }
 
-        waitFor(hasText("2 locations"))
+        waitFor(hasText("2 detections on the map"))
     }
 
     @Test
@@ -255,7 +282,7 @@ class MapScreenTest {
         }
         openMap()
 
-        waitFor(hasText("locations", substring = true))
+        waitFor(hasText("on the map", substring = true))
     }
 
     private companion object {

@@ -140,7 +140,7 @@ internal fun TowersInViewCard(towers: List<TowerInViewUi>, onOpenTower: (String)
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = FlockTheme.sizes.rowMinHeight)
-                        .clickable(role = Role.Button, onClickLabel = "Open tower") { onOpenTower(tower.cellId) }
+                        .clickable(role = Role.Button, onClickLabel = "Open tower detail") { onOpenTower(tower.cellId) }
                         .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm),
                     horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
                     verticalAlignment = Alignment.CenterVertically
