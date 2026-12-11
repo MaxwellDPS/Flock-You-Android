@@ -192,6 +192,11 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     MITM_DETECTED("MITM Attack", "Potential man-in-the-middle attack detected"),
     PACKET_CAPTURE("Packet Capture", "Network packet capture device detected"),
     // Flipper Zero and hacking tool detection methods
+    // FLIPPER_ZERO_DETECTED, HACKING_TOOL_DETECTED, KARMA_ATTACK_DETECTED and PINEAPPLE_DETECTED
+    // (above) are assigned by no detector: a Flipper / hacking tool / Pineapple found by its
+    // signature is stored with the method that matched (BLE_DEVICE_NAME, MAC_PREFIX,
+    // SSID_PATTERN) and a karma attack as WIFI_KARMA_ATTACK. The values stay because methods
+    // are persisted and exported by name.
     FLIPPER_ZERO_DETECTED("Flipper Zero", "Flipper Zero multi-tool hacking device detected via BLE"),
     FLIPPER_BLE_SPAM("Flipper BLE Spam", "Flipper Zero BLE spam attack detected (popup flood)"),
     FLIPPER_FAST_PAIR_SPAM("Fast Pair Spam", "Android Fast Pair spam attack detected"),
