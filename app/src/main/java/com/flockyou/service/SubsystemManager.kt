@@ -997,6 +997,9 @@ internal fun ScanningService.startShannonDiagMonitoring() {
     // alerts from it, while the user has cellular scanning switched off.
     if (!ScanningServiceState.currentSettings.value.enableCellular) {
         Log.d(TAG, "Shannon diagnostics not started: cellular monitoring is disabled")
+        ScanningServiceState.shannonStatusReport.value =
+            com.flockyou.shannon.ShannonStatusReport.stopped(featureEnabled = true, cellularEnabled = false)
+        broadcastSubsystemStatus()
         return
     }
 
@@ -1009,12 +1012,17 @@ internal fun ScanningService.startShannonDiagMonitoring() {
         ScanningServiceState.shannonDiagStatus.value = SubsystemStatus.Error(
             -1, "Shannon: ${capability.displayName}"
         )
+        ScanningServiceState.shannonStatusReport.value =
+            com.flockyou.shannon.ShannonStatusReport.fromCapability(capability)
+        broadcastSubsystemStatus()
         Log.d(TAG, "Shannon diagnostics not available: ${capability.displayName}")
         return
     }
 
     shannonDiagMonitor?.startMonitoring()
     ScanningServiceState.shannonDiagStatus.value = SubsystemStatus.Active
+    ScanningServiceState.shannonStatusReport.value =
+        com.flockyou.shannon.ShannonStatusReport(com.flockyou.shannon.ShannonStatusReport.State.STARTING)
     broadcastSubsystemStatus()
     Log.i(TAG, "Shannon SDM diagnostic monitoring started")
 
@@ -1022,6 +1030,8 @@ internal fun ScanningService.startShannonDiagMonitoring() {
     shannonStatusJob = serviceScope.launch {
         val monitor = shannonDiagMonitor ?: return@launch
         monitor.status.combine(monitor.statusDetail) { status, detail -> status to detail }.collect { (status, detail) ->
+            ScanningServiceState.shannonStatusReport.value =
+                com.flockyou.shannon.ShannonStatusReport.fromMonitor(status, detail)
             ScanningServiceState.shannonDiagStatus.value = when (status) {
                 com.flockyou.shannon.ShannonDiagStatus.ACTIVE -> SubsystemStatus.Active
                 com.flockyou.shannon.ShannonDiagStatus.READ_ONLY -> SubsystemStatus.Active
@@ -1097,6 +1107,11 @@ internal fun ScanningService.stopShannonDiagMonitoring() {
     shannonAnomalyJob = null
     shannonDiagMonitor?.stopMonitoring()
     ScanningServiceState.shannonDiagStatus.value = SubsystemStatus.Idle
+    ScanningServiceState.shannonStatusReport.value = com.flockyou.shannon.ShannonStatusReport.stopped(
+        featureEnabled = com.flockyou.config.OemFeatureFlags.SHANNON_DIAG_ENABLED,
+        cellularEnabled = ScanningServiceState.currentSettings.value.enableCellular
+    )
+    broadcastSubsystemStatus()
     Log.d(TAG, "Shannon SDM diagnostic monitoring stopped")
 }
 

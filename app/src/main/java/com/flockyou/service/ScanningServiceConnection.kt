@@ -85,6 +85,12 @@ class ScanningServiceConnection(private val context: Context) {
     private val _satelliteStatus = MutableStateFlow("Idle")
     val satelliteStatus: StateFlow<String> = _satelliteStatus.asStateFlow()
 
+    // Shannon modem diagnostics; "not available on this build" until the service says otherwise
+    private val _shannonStatus = MutableStateFlow(
+        com.flockyou.shannon.ShannonStatusReport.initial(com.flockyou.config.OemFeatureFlags.SHANNON_DIAG_ENABLED)
+    )
+    val shannonStatus: StateFlow<com.flockyou.shannon.ShannonStatusReport> = _shannonStatus.asStateFlow()
+
     // Seen devices (mirrored from service process)
     private val _seenBleDevices = MutableStateFlow<List<SeenDevice>>(emptyList())
     val seenBleDevices: StateFlow<List<SeenDevice>> = _seenBleDevices.asStateFlow()
@@ -878,6 +884,12 @@ class ScanningServiceConnection(private val context: Context) {
         locationStatus?.let { status -> _locationStatus.update { status } }
         cellularStatus?.let { status -> _cellularStatus.update { status } }
         satelliteStatus?.let { status -> _satelliteStatus.update { status } }
+    }
+
+    /** A missing or unreadable value leaves the last known status in place. */
+    internal fun updateShannonStatus(ipcValue: String?) {
+        val report = com.flockyou.shannon.ShannonStatusReport.fromIpcString(ipcValue) ?: return
+        _shannonStatus.update { report }
     }
 
     internal fun updateSeenBleDevices(json: String?) {

@@ -467,6 +467,7 @@ private fun SubsystemStatusCard(uiState: MainUiState) {
             SubsystemRow("Location", uiState.locationStatus)
             SubsystemRow("Cellular", uiState.cellularStatus)
             SubsystemRow("Satellite", uiState.satelliteStatus)
+            ShannonStatusRow(uiState.shannonStatus) // audit fix
         }
     }
 }
