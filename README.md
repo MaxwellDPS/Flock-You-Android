@@ -72,7 +72,7 @@ Flock-You is a privacy-first surveillance detection application that empowers in
 - **Scan Capture & Replay**: Record raw scanner input and replay it through the detection pipeline ([docs/SCAN_CAPTURE_FORMAT.md](docs/SCAN_CAPTURE_FORMAT.md))
 - **Glanceable Surfaces**: Home-screen widget, Quick Settings tiles, Android Auto screen
 
-The release notes state which of these have run on real hardware. As of v0.0.14 the ESP32 sniffer, raw-frame detectors, presence check, drone map and WiFi monitor mode have not, and Shannon diagnostics deliver no data yet.
+The release notes state which of these have run on real hardware. As of v0.0.14 the ESP32 sniffer, raw-frame detectors, presence check, drone map and WiFi monitor mode have not. Shannon diagnostics decode NAS messages on a Pixel 9 Pro XL since v0.1.1, with the vendor DM daemon stopped (see `oem/SHANNON_INTEGRATION.md`).
 
 ---
 

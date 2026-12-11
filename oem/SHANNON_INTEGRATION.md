@@ -13,9 +13,10 @@ Code: `app/src/main/java/com/flockyou/shannon/` (`ShannonDiagMonitor.kt`,
 `ShannonStatusReport.kt`, `sdm/`).
 
 **Status: experimental.** The wire format follows SCAT and the parsers are unit
-tested, but on the device tested so far (Pixel 9 Pro XL) the app has received zero
-bytes while the vendor DM daemon (`dmd`) is running; that is unresolved. See
-"Known limits".
+tested, and on the one device tested so far (Pixel 9 Pro XL, app v0.1.1-oem) NAS messages
+are decoded when the vendor DM daemon (`dmd`) is stopped. With `dmd` running the two
+readers split the stream and the app misses frames. No SDM anomaly rule has fired on
+a device yet, and the read cost (about 19% CPU) is open. See "Known limits".
 
 ## Compatible Devices
 
