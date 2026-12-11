@@ -110,4 +110,25 @@ class VehicleWifiRulesTest {
         assertTrue(VehicleWifiRules.isFleetRouterOui(cradlepointMac))
         assertFalse(VehicleWifiRules.isFleetRouterOui(globalMac))
     }
+
+    @Test
+    fun `a vendor default SSID alone is not supported beyond its name`() {
+        // Stored at MEDIUM without a notification: the same routers sit in shops and buses
+        val verdict = VehicleWifiRules.surveillanceVanVerdict("MP70_1A2B3C", randomizedMac, spreadMeters = 0.0)!!
+        assertTrue(verdict.corroborated)
+        assertFalse(verdict.supportedBeyondName)
+    }
+
+    @Test
+    fun `movement with the user supports a vehicle name beyond the name`() {
+        val moving = VehicleWifiRules.surveillanceVanVerdict(
+            "MP70_1A2B3C", randomizedMac, spreadMeters = VehicleWifiRules.MOBILE_MIN_SPREAD_M + 1
+        )!!
+        assertTrue(moving.supportedBeyondName)
+        val generic = VehicleWifiRules.surveillanceVanVerdict(
+            "unit42", randomizedMac, spreadMeters = VehicleWifiRules.MOBILE_MIN_SPREAD_M + 1
+        )!!
+        assertTrue(generic.corroborated)
+        assertTrue(generic.supportedBeyondName)
+    }
 }

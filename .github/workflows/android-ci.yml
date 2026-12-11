@@ -6,6 +6,8 @@ on:
     branches: [ main, master ]
     paths:
       - 'app/**'
+      - 'flipper_app/**'            # the bundle-fap job builds the Flipper app from this source
+      - 'scripts/ci-check-bundled-fap.sh'
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
       - 'gradle/**'
@@ -20,6 +22,8 @@ on:
     branches: [ main, master ]
     paths:
       - 'app/**'
+      - 'flipper_app/**'            # the bundle-fap job builds the Flipper app from this source
+      - 'scripts/ci-check-bundled-fap.sh'
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
       - 'gradle/**'

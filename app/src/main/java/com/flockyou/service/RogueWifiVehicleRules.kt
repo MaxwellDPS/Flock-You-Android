@@ -106,11 +106,17 @@ object VehicleWifiRules {
 
     /** Result of the surveillance-van SSID check. */
     data class VanVerdict(
-        /** True: reported at HIGH confidence with the anomaly type's base score. */
+        /** True: more than a bland name (vendor default SSID, or a name plus MAC / movement). */
         val corroborated: Boolean,
         /** Explicit score for an uncorroborated match; null uses the anomaly type's base score. */
         val threatScore: Int?,
-        val factors: List<String>
+        val factors: List<String>,
+        /**
+         * True when something besides the network name supports it: a fleet-router vendor MAC
+         * or movement with the user. Only then is the report HIGH and notified. A vendor
+         * default SSID alone is MEDIUM: the same routers sit in shops, buses and kiosks.
+         */
+        val supportedBeyondName: Boolean = false
     )
 
     /**
@@ -122,18 +128,16 @@ object VehicleWifiRules {
         if (!strong && !isGenericVehicleSsid(ssid)) return null
 
         val factors = mutableListOf<String>()
-        if (strong) {
-            factors += "SSID matches fleet router default name"
-            return VanVerdict(corroborated = true, threatScore = null, factors = factors)
-        }
-
-        factors += "SSID matches generic vehicle naming"
         val fleetOui = isFleetRouterOui(bssid)
         val mobile = spreadMeters >= MOBILE_MIN_SPREAD_M
+        factors += if (strong) "SSID matches fleet router default name" else "SSID matches generic vehicle naming"
         if (fleetOui) factors += "Fleet router vendor MAC (${DetectionPatterns.matchMacPrefix(bssid)?.manufacturer})"
         if (mobile) factors += "Seen over ${spreadMeters.toInt()} m - travelling with you"
-        if (fleetOui || mobile) {
-            return VanVerdict(corroborated = true, threatScore = null, factors = factors)
+        if (strong || fleetOui || mobile) {
+            return VanVerdict(
+                corroborated = true, threatScore = null, factors = factors,
+                supportedBeyondName = fleetOui || mobile
+            )
         }
 
         val randomized = isRandomizedMac(bssid)
