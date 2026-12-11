@@ -4,6 +4,7 @@ import android.util.Log
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
+import com.flockyou.data.model.logLabel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -221,7 +222,7 @@ class EphemeralDetectionRepository @Inject constructor(
     suspend fun upsertDetectionWithResult(detection: Detection): UpsertResult {
         // 1. Check throttling first (rapid detection suppression) - outside mutex
         if (deduplicator.shouldThrottle(detection)) {
-            Log.d(TAG, "Throttled rapid detection: ${detection.macAddress ?: detection.ssid}")
+            Log.d(TAG, "Throttled rapid detection: ${detection.logLabel()}")
             return UpsertResult(UpsertResult.Outcome.THROTTLED, detection)
         }
 

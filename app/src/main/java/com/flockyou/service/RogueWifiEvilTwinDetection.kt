@@ -72,7 +72,7 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
         pattern.matches(ssid)
     }
     if (isNeighborhoodCommonSsid) {
-        Log.d(TAG, "SSID '$ssid' matches neighborhood-common pattern - skipping evil twin check")
+        Log.d(TAG, "SSID matches neighborhood-common pattern - skipping evil twin check")
         return
     }
 
@@ -103,14 +103,14 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
         // Real evil twin attacks use DIFFERENT hardware than the target!
         // An attacker wouldn't use the exact same manufacturer OUI.
         if (uniqueOuis.size == 1 && apDetails.size >= 2) {
-            Log.d(TAG, "SSID '$ssid' has ${apDetails.size} APs all with same OUI (${uniqueOuis.first()}) - clearly same household, not evil twin")
+            Log.d(TAG, "SSID has ${apDetails.size} APs all with same OUI - clearly same household, not evil twin")
             return
         }
 
         // High OUI diversity (many different manufacturers) = neighborhood, not attack
         // A real evil twin would use the same or similar OUI to avoid detection
         if (ouiDiversity > 0.7f && uniqueOuis.size >= 3) {
-            Log.d(TAG, "SSID '$ssid' has high OUI diversity (${uniqueOuis.size} different vendors) - likely different homes, not evil twin")
+            Log.d(TAG, "SSID has high OUI diversity (${uniqueOuis.size} different vendors) - likely different homes, not evil twin")
             return
         }
 
@@ -120,7 +120,7 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
 
         // If all BSSIDs belong to the same device group, this is likely a dual/tri-band router
         if (deviceGroups.size <= 1) {
-            Log.d(TAG, "SSID '$ssid' has ${apDetails.size} BSSIDs but they appear to be from same dual/tri-band device")
+            Log.d(TAG, "SSID has ${apDetails.size} BSSIDs but they appear to be from same dual/tri-band device")
             return
         }
 
@@ -140,7 +140,7 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
                 (history?.seenCount ?: 0) >= 2
             }
             if (bothEstablished) {
-                Log.d(TAG, "SSID '$ssid' has 2 APs with same OUI (${uniqueOuis.first()}) - likely dual-band or small mesh, not evil twin")
+                Log.d(TAG, "SSID has 2 APs with same OUI - likely dual-band or small mesh, not evil twin")
                 return
             }
         }
@@ -152,7 +152,7 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
         // 3. All BSSIDs seen frequently (not a new/suspicious AP)
         val isMeshNetwork = isLikelyMeshNetwork(ssid, apDetails)
         if (isMeshNetwork) {
-            Log.d(TAG, "SSID '$ssid' appears to be a mesh network with ${apDetails.size} nodes - not flagging as evil twin")
+            Log.d(TAG, "SSID appears to be a mesh network with ${apDetails.size} nodes - not flagging as evil twin")
             return
         }
 
@@ -164,7 +164,7 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
             (history?.seenCount ?: 0) <= 2
         }
         if (allBriefSightings && apDetails.size >= 3) {
-            Log.d(TAG, "SSID '$ssid' - all ${apDetails.size} APs seen briefly (<=2 times) - likely walking past different homes")
+            Log.d(TAG, "SSID - all ${apDetails.size} APs seen briefly (<=2 times) - likely walking past different homes")
             return
         }
 
@@ -314,7 +314,7 @@ internal fun RogueWifiMonitor.collapseSameRadioSiblings(
             .maxByOrNull { WifiRssi.measuredOrNull(it.rssi) ?: Int.MIN_VALUE }!!
     }
     if (merged.size < apDetails.size) {
-        Log.d(TAG, "SSID '$ssid': ${apDetails.size - merged.size} virtual BSSID(s) of the same radio merged")
+        Log.d(TAG, "SSID: ${apDetails.size - merged.size} virtual BSSID(s) of the same radio merged")
     }
     return merged
 }

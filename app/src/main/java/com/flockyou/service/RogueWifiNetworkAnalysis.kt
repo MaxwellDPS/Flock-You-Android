@@ -117,7 +117,7 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
             }
         } else {
             // Log that we skipped a joke SSID (useful for debugging)
-            Log.d(TAG, "Skipping joke SSID '$ssid' - not real surveillance")
+            Log.d(TAG, "Skipping joke SSID - not real surveillance")
         }
     }
 
@@ -253,7 +253,7 @@ internal fun RogueWifiMonitor.checkForFollowingNetworks() {
             if (reported) bssidsToClear.add(bssid)
         } else if (analysis.falsePositiveLikelihood > 50f) {
             // Log suppressed detection for debugging
-            Log.d(TAG, "FOLLOWING_NETWORK suppressed for $bssid: " +
+            Log.d(TAG, "FOLLOWING_NETWORK suppressed: " +
                 "confidence=${analysis.followingConfidence}%, " +
                 "fpLikelihood=${analysis.falsePositiveLikelihood}%, " +
                 "indicators=${analysis.fpIndicators.joinToString()}")

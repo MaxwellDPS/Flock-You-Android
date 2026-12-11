@@ -101,7 +101,7 @@ internal fun BleDetectionHandler.createTrackerDetection(
     // Build display name - NEVER null
     val displayName = context.getDisplayName(deviceType)
 
-    Log.d(TAG, "Tracker detected: $deviceType at ${context.macAddress} " +
+    Log.d(TAG, "Tracker detected: $deviceType " +
             "(suspicion: ${analysis.suspicionScore}, threat: $adjustedThreatScore)")
 
     // Build comprehensive matched patterns including analysis

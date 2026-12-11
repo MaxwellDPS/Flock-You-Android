@@ -520,7 +520,7 @@ class WifiDetectionHandler @Inject constructor(
             return null
         }
 
-        Log.d(TAG, "SSID pattern match: ${context.ssid} -> ${pattern.deviceType}")
+        Log.d(TAG, "SSID pattern match -> ${pattern.deviceType}")
 
         val detection = Detection(
             protocol = DetectionProtocol.WIFI,
@@ -568,7 +568,7 @@ class WifiDetectionHandler @Inject constructor(
             return null
         }
 
-        Log.d(TAG, "MAC prefix match: ${context.bssid} -> ${macPrefix.deviceType}")
+        Log.d(TAG, "MAC prefix match -> ${macPrefix.deviceType}")
 
         // A fleet-router vendor OUI alone is a weak indicator (the same routers run shops,
         // kiosks, buses): it keeps the table score only with a vehicle SSID or movement,

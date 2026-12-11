@@ -389,7 +389,8 @@ private fun SatelliteMonitor.checkNetworkRegistrationForSatellite(regInfo: Netwo
     // No accessor: match values (including "isNonTerrestrialNetwork=true"), never field names
     val regInfoStr = regInfo.toString()
     if (SatelliteClassification.regInfoStringIndicatesNtn(regInfoStr)) {
-        Log.i(TAG, "NTN detected in NetworkRegistrationInfo: $regInfoStr")
+        // Not the string itself: it contains the cell identity
+        Log.i(TAG, "NTN detected in NetworkRegistrationInfo string")
         return true
     }
 

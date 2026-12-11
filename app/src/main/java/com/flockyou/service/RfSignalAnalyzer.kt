@@ -828,7 +828,7 @@ class RfSignalAnalyzer(
                             threatLevel = ThreatLevel.MEDIUM
                         )
                     } else {
-                        Log.d(TAG, "Potential drone '$ssid' sighting $sightings/$MIN_DRONE_SIGHTINGS")
+                        Log.d(TAG, "Potential drone network sighting $sightings/$MIN_DRONE_SIGHTINGS")
                     }
                 }
             }

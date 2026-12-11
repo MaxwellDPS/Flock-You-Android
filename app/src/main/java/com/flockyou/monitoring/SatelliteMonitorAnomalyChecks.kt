@@ -309,7 +309,7 @@ internal fun SatelliteMonitor.extractSatelliteCellInfo(): SatelliteCellInfo? {
         val isNtnBand = nrarfcn != null && NTNBands.isValidNtnArfcn(nrarfcn)
         val bandName = nrarfcn?.let { NTNBands.getNtnBandFromArfcn(it) }
 
-        Log.d(TAG, "Satellite CellInfo: MCC=$mcc MNC=$mnc NCI=$nci TAC=$tac PCI=$pci NRARFCN=$nrarfcn ssRSRP=$ssRsrp NTN=$isNtnBand")
+        Log.d(TAG, "Satellite CellInfo: MCC=$mcc MNC=$mnc NRARFCN=$nrarfcn ssRSRP=$ssRsrp NTN=$isNtnBand")
 
         SatelliteCellInfo(
             mcc = mcc,

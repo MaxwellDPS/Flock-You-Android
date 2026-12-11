@@ -534,7 +534,8 @@ private fun CellularMonitor.reportAnomalyImproved(
 
     // Enhanced logging with IMSI catcher score
     val imsiInfo = analysis?.let { " | IMSI Score: ${it.imsiCatcherScore}%" } ?: ""
-    Log.w(TAG, "ANOMALY [${confidence.displayName}]: ${type.displayName} - $description$imsiInfo")
+    // No description: it can carry cell ids
+    Log.w(TAG, "ANOMALY [${confidence.displayName}]: ${type.displayName} (${severity.name})$imsiInfo")
 }
 
 internal fun CellularMonitor.isInFamiliarArea(): Boolean {
