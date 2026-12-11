@@ -186,7 +186,9 @@ Interim choices (until Phase 3):
     `CellTowerDetailSections.kt`, `CellTowerDetailViewModel`): trust state with its explanation, sightings map ("where your phone
     was, not where the tower stands"), overview, paged sightings and events.
 - Data layer:
-  - Room schema 11 -> 12 (`MIGRATION_11_12` in `Database.kt`): `cell_tower_sightings` (user position, accuracy, dBm, RSRP / RSRQ /
+  - CORRECTION (release check): the schema is still version 11. No `MIGRATION_11_12`, `cell_tower_sightings` table or
+    `CellHistoryRepository` is in the tree; `persistCellSighting` is a stub, so tower sightings are not stored. Planned:
+    Room schema 11 -> 12 (`MIGRATION_11_12` in `Database.kt`): `cell_tower_sightings` (user position, accuracy, dBm, RSRP / RSRQ /
     SINR, TA, type / generation, SIM slot, PCI, ARFCN per sighting) and metadata columns on cell events and seen towers (cell ids,
     MCC / MNC, LAC / TAC, PCI, ARFCN, band, network type / generation and previous generation, operator, SIM slot, location
     accuracy). `data/repository/CellHistoryRepository.kt` serves the timeline and tower detail.
