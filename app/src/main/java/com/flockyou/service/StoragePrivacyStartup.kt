@@ -57,6 +57,8 @@ internal fun ScanningService.loadStoragePrivacyBeforeScanning() {
     }
     // The detectors created in onCreate() took the default
     cellularMonitor?.setEphemeralMode(stored.ephemeralModeEnabled)
+    // Stored cell sightings keep the user's position only when positions may be stored
+    cellularMonitor?.storeSightingLocation = stored.storeLocationWithDetections
     joinedNetworkMonitor?.setEphemeralMode(stored.ephemeralModeEnabled)
     if (stored.ephemeralModeEnabled) {
         if (joinedNetworkMonitor == null) deleteJoinedNetworkFile()

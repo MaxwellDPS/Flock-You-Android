@@ -100,6 +100,7 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
 
             // Update cellular monitor ephemeral mode
             cellularMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
+            cellularMonitor?.storeSightingLocation = settings.storeLocationWithDetections // stored sightings keep the position only then
             joinedNetworkMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
             // The monitor may never have been created (rogue-WiFi monitoring off)
             if (settings.ephemeralModeEnabled && joinedNetworkMonitor == null) deleteJoinedNetworkFile()

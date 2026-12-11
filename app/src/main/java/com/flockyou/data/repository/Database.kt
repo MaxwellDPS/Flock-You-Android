@@ -834,7 +834,8 @@ object DatabaseKeyManager {
         TrustedCellEntity::class,
         CellularEventEntity::class,
         OwnDevice::class,
-        DroneFlightEntity::class
+        DroneFlightEntity::class,
+        CellSightingEntity::class
     ],
     version = FlockYouDatabase.SCHEMA_VERSION,
     exportSchema = false
@@ -846,6 +847,7 @@ abstract class FlockYouDatabase : RoomDatabase() {
     abstract fun cellularDao(): CellularDao
     abstract fun ownDeviceDao(): OwnDeviceDao
     abstract fun droneFlightDao(): DroneFlightDao
+    abstract fun cellSightingDao(): CellSightingDao
 
     companion object {
         private const val TAG = "FlockYouDatabase"
@@ -856,7 +858,7 @@ abstract class FlockYouDatabase : RoomDatabase() {
          * [ALL_MIGRATIONS]: a missing upgrade path is no longer papered over by wiping the
          * database, Room throws at open instead (DatabaseMigrationCoverageTest guards this).
          */
-        internal const val SCHEMA_VERSION = 12
+        internal const val SCHEMA_VERSION = 13
 
         @Volatile
         private var INSTANCE: FlockYouDatabase? = null
@@ -1033,11 +1035,45 @@ abstract class FlockYouDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v13: per-cell sighting history for the tower detail screen (CellSighting.kt). Only
+         * creates the new table and its indices; no existing table is touched.
+         */
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS cell_sightings (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        cellId TEXT NOT NULL,
+                        timestamp INTEGER NOT NULL,
+                        latitude REAL,
+                        longitude REAL,
+                        accuracyM REAL,
+                        dbm INTEGER NOT NULL,
+                        rsrp INTEGER,
+                        rsrq INTEGER,
+                        sinr INTEGER,
+                        timingAdvance INTEGER,
+                        networkType TEXT NOT NULL,
+                        networkGeneration TEXT NOT NULL,
+                        simSlot INTEGER,
+                        pci INTEGER,
+                        arfcn INTEGER
+                    )
+                """)
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_cell_sightings_cellId_timestamp " +
+                        "ON cell_sightings(cellId, timestamp)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cell_sightings_timestamp ON cell_sightings(timestamp)")
+            }
+        }
+
         /** Every registered migration. Declared after the migrations: initialisation order. */
         internal val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
             MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
-            MIGRATION_11_12
+            MIGRATION_11_12, MIGRATION_12_13
         )
 
         /**
