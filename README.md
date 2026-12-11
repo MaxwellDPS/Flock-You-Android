@@ -108,8 +108,8 @@ The release notes state which of these have run on real hardware. As of v0.0.14 
 **Advanced Detection:**
 - Following network detection (vehicle-mounted APs tracking movement)
 - Deauthentication flood monitoring
-- Hidden network with strong signal alerts
-- Channel congestion analysis
+- Optional alert for an unusually high share of hidden networks in a dense area (off by default)
+- Channel congestion shown on the RF screen (a display, not an alert)
 
 ### Cellular (IMSI Catcher Detection)
 
@@ -138,8 +138,6 @@ The release notes state which of these have run on real hardware. As of v0.0.14 
 **Satellite Analysis:**
 - Multi-constellation support (GPS, GLONASS, Galileo, BeiDou)
 - Carrier-to-noise ratio monitoring
-- Pseudorange consistency checks
-- Position solution validation
 
 ### Ultrasonic Tracking
 
