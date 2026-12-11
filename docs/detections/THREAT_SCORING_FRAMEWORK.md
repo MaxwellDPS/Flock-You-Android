@@ -56,19 +56,19 @@ The Flock-You threat scoring framework follows these principles:
 
 ### What the App Uses Today
 
-Not every part of this framework is on the live detection path. As of v0.0.14:
+Not every part of this framework is on the live detection path. **No stored `threatScore` or `threatLevel` is computed with the likelihood x impact x confidence formula or with an impact factor.** As of v0.0.16:
 
 | Part | Where | Used by the running app |
 |------|-------|-------------------------|
 | Severity bands (score to level) | `ThreatScoring.scoreToSeverity()`, `scoreToThreatLevel()` in `data/model/Detection.kt` | Yes. Pattern matches take the `threatScore` of the matched pattern (pattern tables in `data/model/`) and derive the level from it (for example `BleDetectionHandler`, `WifiDetectionHandler`, `CustomRuleMatcher`). |
 | Level / score consistency | `ThreatScoring.scoreBand()`, `alignScore()`, `reconcile()` | Yes. Applied by the repositories on every write and by the alert path (see [Section 6](#6-severity-level-mapping)). |
-| Impact factors | `detection/ImpactFactors.kt` | Yes. Used by `calculateThreatLevel()` in `Detection.kt` and by `AlertPrecisionPolicy` (loud vs. quiet alerts). |
-| `calculateThreatLevel(baseLikelihood, deviceType, ...)` | `data/model/Detection.kt` | Yes, by `BleAddressTracker`. Same formula, with a shorter list of confidence adjustments. |
+| Impact factors | `detection/ImpactFactors.kt` | Partly. Used by `AlertPrecisionPolicy` (loud vs. quiet alerts) and by the score breakdown shown in the UI (`ThreatScoring.getImpactFactor()`). They do not enter any stored score. |
+| `calculateThreatLevel(baseLikelihood, deviceType, ...)` | `data/model/Detection.kt` | No caller in the app code (`BleAddressTracker` has a private function of the same name with its own point rule). Same formula, with a shorter list of confidence adjustments. |
 | Full formula `ThreatScoring.calculateThreat(ThreatInput)` | `detection/ThreatScoring.kt` | No caller in the app code; exercised by `ThreatScoringTest`. |
-| `BaseDetectionHandler.calculateProperThreatScore()` | `detection/handler/DetectionHandler.kt` | No caller in the app code. |
-| Aggregate threat (`ThreatScoring.calculateAggregateThreat`, `DetectionRegistry.calculateAggregateThreat`) | `detection/` | No caller in the app code. |
+| `BaseDetectionHandler.calculateProperThreatScore()`, `calculateAggregateConfidence()`, `calculateAggregateThreatScore()` | `detection/handler/DetectionHandler.kt` | Removed (they had no caller). |
+| Aggregate threat `ThreatScoring.calculateAggregateThreat` | `detection/ThreatScoring.kt` | No caller in the app code. `DetectionRegistry.calculateAggregateThreat` was removed. |
 
-The protocol handlers and monitors (cellular, GNSS, satellite, ultrasonic, RF, rogue WiFi, tracker analysis) compute their own scores and levels; those are described in the per-protocol documents. Sections 2 to 5 and 7 below describe what the `ThreatScoring` code computes when it is called.
+The protocol handlers and monitors (cellular, GNSS, satellite, ultrasonic, RF, rogue WiFi, tracker analysis) set their own scores and levels: a per-pattern constant for BLE / WiFi signature matches, the IMSI-catcher score for cellular, the confidence mapped to 95 / 75 / 50 / 25 for GNSS, the anomaly type's base score with the monitor's confidence as level for WiFi, RF and ultrasonic anomalies, and a severity base plus context bonuses for satellite. `ThreatScoring.reconcile` then keeps the score inside the band of its level on every write. Details are in the per-protocol documents. Sections 2 to 5 and 7 below describe what the `ThreatScoring` code computes when it is called.
 
 ---
 
@@ -742,7 +742,7 @@ graph LR
 
 When multiple detections occur, the framework can calculate an **aggregate threat level** that is smarter than simply taking the maximum or counting HIGH threats.
 
-There are two implementations of the same algorithm: `DetectionRegistry.calculateAggregateThreat(detections, timeWindowMs)` works on stored `Detection` rows and returns `AggregateThreatResult` (described below), and `ThreatScoring.calculateAggregateThreat(AggregateInput)` works on `ThreatResult` summaries and returns `AggregateResult`. Neither is called by the app code in v0.0.14. Cross-detection correlation shown in the app comes from `ai/correlation/CrossDomainAnalyzer.kt`.
+The implementation is `ThreatScoring.calculateAggregateThreat(AggregateInput)`, which works on `ThreatResult` summaries (`DetectionSummary`) and returns `AggregateResult`. It is not called by the app code (unit tests only). A second implementation on stored `Detection` rows, `DetectionRegistry.calculateAggregateThreat()` returning `AggregateThreatResult`, was removed because nothing called it. Cross-detection correlation shown in the app comes from `ai/correlation/CrossDomainAnalyzer.kt`.
 
 ### Aggregate Threat Calculation Flow
 
@@ -777,7 +777,8 @@ flowchart TD
 ### Aggregation Algorithm
 
 ```kotlin
-fun calculateAggregateThreat(detections: List<Detection>, timeWindowMs: Long = 30 * 60 * 1000L): AggregateThreatResult
+// ThreatScoring.kt; AggregateInput(detections: List<DetectionSummary>, timeWindowMs = 30 minutes)
+fun calculateAggregateThreat(input: AggregateInput): AggregateResult
 ```
 
 #### Step 1: Filter Recent Detections
@@ -815,11 +816,8 @@ Final score = clamped to 0-100
 | `overallSeverity` | Final aggregated severity level |
 | `overallScore` | Numerical score (0-100) |
 | `incidentCount` | Number of unique incidents (deduplicated) |
-| `detectionCount` | Total raw detection count |
-| `highestThreatDetection` | The single most severe detection |
+| `highestIndividualThreat` | The `ThreatResult` of the single most severe detection |
 | `correlatedProtocols` | Set of protocols that detected threats |
-| `hasCorrelation` | Whether cross-protocol correlation exists |
-| `hasRecurringPattern` | Whether recurring patterns detected |
 | `reasoning` | Human-readable explanation |
 
 ### Example Aggregate Calculation
@@ -884,7 +882,7 @@ The detection system uses a handler-based architecture where each protocol has a
 
 Two sets of classes exist, and they are easy to confuse:
 
-- **Protocol handlers** do the detection work: `BleDetectionHandler`, `WifiDetectionHandler`, `CellularDetectionHandler`, `GnssDetectionHandler`, `UltrasonicDetectionHandler`, `RfDetectionHandler`, `SatelliteDetectionHandler` (all in `detection/handler/`). They are called by the scanning service and its monitors, use their own context types (`BleDetectionContext`, `WifiDetectionContext`, ...) and do **not** implement the `DetectionHandler<T>` interface.
+- **Protocol handlers**: `BleDetectionHandler`, `WifiDetectionHandler`, `CellularDetectionHandler`, `GnssDetectionHandler`, `UltrasonicDetectionHandler`, `RfDetectionHandler`, `SatelliteDetectionHandler` (all in `detection/handler/`). The BLE, WiFi, cellular and satellite handlers do detection work: they are called by the scanning service and its monitors. `GnssDetectionHandler`, `UltrasonicDetectionHandler` and `RfDetectionHandler` are **not on the live path**: nothing in production calls their analysis (their only reference is the registry adapter, whose `analyze()` returns null). Stored GNSS, ultrasonic and RF detections come from the monitors (`GnssSatelliteMonitor`, `UltrasonicDetector`, `RfSignalAnalyzer`). The handlers use their own context types (`BleDetectionContext`, `WifiDetectionContext`, ...) and do **not** implement the `DetectionHandler<T>` interface.
 - **Registry adapters** implement `DetectionHandler<T>` by extending `BaseDetectionHandler<T>`: `BleRegistryHandler`, `WifiRegistryHandler`, `CellularRegistryHandler`, `SatelliteRegistryHandler`, `UltrasonicRegistryHandler`, `GnssRegistryHandler`, `RfRegistryHandler` (`detection/handler/RegistryHandlerAdapters.kt`). They give the `DetectionRegistry` a uniform view (protocol, device types, device profiles) and wrap the protocol handler where one is injected. `BleRegistryHandler.analyze()` returns null: BLE analysis is done by the scanning service through `BleDetectionHandler`.
 
 ### Detection Handler Class Diagram
@@ -919,9 +917,6 @@ classDiagram
         #registerProfile(profile: DeviceTypeProfile)
         #registerProfiles(profiles: DeviceTypeProfile...)
         #createResult(): DetectionResult
-        #calculateAggregateConfidence(matches): Float
-        #calculateAggregateThreatScore(matches): Int
-        #calculateProperThreatScore(): ThreatCalculationResult
     }
 
     class BleRegistryHandler {
@@ -1109,10 +1104,9 @@ The `BaseDetectionHandler<T>` abstract class provides common functionality:
 - Threshold storage (`getThresholds()`, `updateThresholds()`; starts with `DefaultDetectionThresholds`)
 - Device profile registration and lookup (`registerProfile()`, `registerProfiles()`)
 - A default AI prompt for LLM analysis (`generatePrompt()`)
-- Aggregate confidence and threat score calculation over pattern matches
-- Threat calculation using the formula (`calculateProperThreatScore()`, returns `ThreatCalculationResult`)
+- Result building and threshold checks (`createResult()`, `meetsRssiThreshold()`, `meetsConfidenceThreshold()`, `meetsThreatScoreThreshold()`)
 
-`calculateProperThreatScore()` has its own private impact table that lists fewer device types than `ImpactFactors.kt` (types it does not list, including all hacking tools, get 1.0), and it has no caller in the app code.
+The base class no longer contains a threat calculator: `calculateProperThreatScore()` (with its private impact table and the `ThreatCalculationResult` type), `calculateAggregateConfidence()` and `calculateAggregateThreatScore()` had no caller and were removed.
 
 ### Handler Registration
 
@@ -1126,7 +1120,7 @@ The registry adapters are provided into a Hilt multibinding set (`@IntoSet` in `
 
 The `DetectionRegistry` is the central coordination point for all detection handlers.
 
-The registry is a lookup service. It is **not** on the path of a detection: scan results go from the scanning service to the protocol handlers directly, and stored detections go through `DetectionProcessor` and the repositories. In v0.0.14 the registry is used by the AI analysis code (`ai/DetectionAnalyzer.kt`, `ai/PatternAnalyzer.kt`, `ai/AnalysisHelpers.kt`), which reads device profiles from it with `getProfile(deviceType)`.
+The registry is a lookup service. It is **not** on the path of a detection: scan results go from the scanning service to the protocol handlers directly, and stored detections go through `DetectionProcessor` and the repositories. The registry is used by the AI analysis code (`ai/DetectionAnalyzer.kt`, `ai/PatternAnalyzer.kt`, `ai/AnalysisHelpers.kt`), which reads device profiles from it with `getProfile(deviceType)`.
 
 ### Detection Flow
 
@@ -1153,8 +1147,7 @@ sequenceDiagram
 1. **Handler Management**: Maintains mappings from protocols and device types to handlers
 2. **Lookup Services**: Provides efficient lookup by protocol or device type
 3. **Lifecycle Coordination**: Starts/stops all handlers together
-4. **Aggregate Calculation**: Calculates aggregate threat from multiple detections
-5. **Statistics**: Provides threat statistics for dashboard displays
+4. **Statistics**: Provides threat statistics for dashboard displays
 
 ### Key Methods
 
@@ -1170,9 +1163,6 @@ fun registerCustomHandler(handler: DetectionHandler<*>)
 
 // Get the profile for a device type from the handler mapped to it
 fun getProfile(deviceType: DeviceType): DeviceTypeProfile?
-
-// Calculate aggregate threat
-fun calculateAggregateThreat(detections: List<Detection>, timeWindowMs: Long = 30 * 60 * 1000L): AggregateThreatResult
 
 // Get threat statistics
 fun getThreatStatistics(detections: List<Detection>): ThreatStatistics
@@ -1190,7 +1180,7 @@ The system supports runtime registration of custom handlers for extensibility:
 registry.registerCustomHandler(myCustomBleHandler)
 ```
 
-A custom handler replaces the registered handler for the same protocol. Nothing in the app calls `registerCustomHandler()` in v0.0.14; there is no plugin mechanism that uses it.
+A custom handler replaces the registered handler for the same protocol. Nothing in the app calls `registerCustomHandler()`; there is no plugin mechanism that uses it.
 
 ---
 
@@ -1244,7 +1234,7 @@ Calibration involved:
 
 ### Sensitivity Presets
 
-`DetectionHandler.kt` defines three `DetectionThresholds` presets. `BaseDetectionHandler` starts with `DefaultDetectionThresholds`; nothing in the app selects the other two in v0.0.14 (`updateThresholds()` has no caller). The sensitivity the user chooses in the app is a **protection preset** (`ESSENTIAL`, `BALANCED`, `PARANOID`, `CUSTOM` in `data/ProtectionPreset.kt`) plus the per-protocol threshold sliders in Detection Settings, which reach the detectors through `detection/config/ThresholdMapping.kt`.
+`DetectionHandler.kt` defines three `DetectionThresholds` presets. `BaseDetectionHandler` starts with `DefaultDetectionThresholds`; nothing in the app selects the other two (`updateThresholds()` has no caller). The sensitivity the user chooses in the app is a **protection preset** (`ESSENTIAL`, `BALANCED`, `PARANOID`, `CUSTOM` in `data/ProtectionPreset.kt`) plus the per-protocol threshold sliders in Detection Settings, which reach the detectors through `detection/config/ThresholdMapping.kt`.
 
 ```mermaid
 graph LR
@@ -1314,19 +1304,6 @@ The threat scoring system provides comprehensive debug output for troubleshootin
 
 ```mermaid
 classDiagram
-    class ThreatCalculationResult {
-        +rawScore: Int
-        +severity: ThreatLevel
-        +likelihood: Int
-        +impactFactor: Double
-        +confidence: Double
-        +confidenceFactors: List~String~
-        +reasoning: String
-        +isSignificantThreat: Boolean
-        +isLikelyFalsePositive: Boolean
-        +toDebugMap(): Map~String, Any~
-    }
-
     class ThreatResult {
         +rawScore: Int
         +adjustedScore: Int
@@ -1338,23 +1315,17 @@ classDiagram
         +reasoning: String
     }
 
-    class AggregateThreatResult {
+    class AggregateResult {
         +overallSeverity: ThreatLevel
         +overallScore: Int
         +incidentCount: Int
-        +detectionCount: Int
-        +highestThreatDetection: Detection?
-        +correlatedProtocols: Set~DetectionProtocol~
-        +hasCorrelation: Boolean
-        +hasRecurringPattern: Boolean
+        +highestIndividualThreat: ThreatResult?
+        +correlatedProtocols: Set~String~
         +reasoning: String
-        +requiresImmediateAction: Boolean
-        +requiresMonitoring: Boolean
-        +toDebugMap(): Map~String, Any~
     }
 ```
 
-`ThreatResult` is returned by `ThreatScoring.calculateThreat()` and exported with `ThreatScoring.generateDebugExport(result)`. `ThreatCalculationResult` is returned by `BaseDetectionHandler.calculateProperThreatScore()`. `AggregateThreatResult` is returned by `DetectionRegistry.calculateAggregateThreat()`. The three are independent types.
+`ThreatResult` is returned by `ThreatScoring.calculateThreat()` and exported with `ThreatScoring.generateDebugExport(result)`. `AggregateResult` is returned by `ThreatScoring.calculateAggregateThreat()` and has no debug export. None of these functions has a production caller (unit tests only), so this output is not produced by the running app. The former `ThreatCalculationResult` (`BaseDetectionHandler.calculateProperThreatScore()`) and `AggregateThreatResult` (`DetectionRegistry.calculateAggregateThreat()`) types and their `toDebugMap()` exports were removed with those functions.
 
 ### ThreatResult Debug Export
 
@@ -1376,28 +1347,6 @@ Returns a map containing:
 | `confidence_factors` | List<String> | Factors that affected confidence |
 | `reasoning` | String | Human-readable calculation breakdown |
 | `calculation_formula` | String | The actual formula with values |
-
-### ThreatCalculationResult Debug Export
-
-```kotlin
-fun toDebugMap(): Map<String, Any>
-```
-
-Returns:
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `raw_score` | Int | Calculated score |
-| `severity` | String | ThreatLevel name |
-| `severity_display` | String | Display name |
-| `likelihood_percent` | Int | Base likelihood |
-| `impact_factor` | Double | Impact multiplier |
-| `confidence_percent` | Int | Confidence percentage |
-| `confidence_factors` | List<String> | Applied adjustments |
-| `reasoning` | String | Full explanation |
-| `is_significant_threat` | Boolean | MEDIUM or higher |
-| `is_likely_false_positive` | Boolean | Score below 30 and confidence below 0.4 |
-| `formula` | String | Calculation formula |
 
 ### Debug Data Flow
 
@@ -1432,30 +1381,6 @@ flowchart LR
 
     style DEBUG fill:#fff9c4
 ```
-
-### AggregateThreatResult Debug Export
-
-```kotlin
-fun toDebugMap(): Map<String, Any>
-```
-
-Returns:
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `overall_severity` | String | Aggregate severity name |
-| `overall_severity_display` | String | Display name |
-| `overall_score` | Int | Aggregate score |
-| `incident_count` | Int | Deduplicated incidents |
-| `detection_count` | Int | Total detections |
-| `correlated_protocols` | List<String> | Protocol names |
-| `has_cross_protocol_correlation` | Boolean | Multi-protocol detected |
-| `has_recurring_pattern` | Boolean | Same type recurring |
-| `requires_immediate_action` | Boolean | HIGH/CRITICAL |
-| `requires_monitoring` | Boolean | MEDIUM |
-| `highest_threat_device` | String | Top threat device name ("none" if there is none) |
-| `highest_threat_score` | Int | Top threat score |
-| `reasoning` | String | Full breakdown |
 
 ### Interpreting Debug Data
 
@@ -1540,13 +1465,8 @@ class MyProtocolHandler @Inject constructor() : BaseDetectionHandler<DetectionCo
     override val supportedMethods = setOf(DetectionMethod.MY_METHOD)
 
     override fun analyze(context: DetectionContext.MyProtocol): DetectionResult? {
-        // Your detection logic here
-        val threatResult = calculateProperThreatScore(   // returns ThreatCalculationResult
-            baseLikelihood = 50,
-            deviceType = DeviceType.MY_DEVICE,
-            rssi = context.rssi,
-            hasMultipleIndicators = false
-        )
+        // Your detection logic here: set the score and level yourself
+        // (the base class has no threat calculator)
         // Return DetectionResult
     }
 
@@ -1597,7 +1517,7 @@ When developing new detection heuristics:
 | `detection/ImpactFactors.kt` | Impact factor per device type |
 | `detection/handler/DetectionHandler.kt` | Handler interface, base class, contexts, threshold presets |
 | `detection/handler/RegistryHandlerAdapters.kt` | Registry adapters (the `DetectionHandler<T>` implementations) |
-| `detection/DetectionRegistry.kt` | Central handler lookup, aggregate threat |
+| `detection/DetectionRegistry.kt` | Central handler lookup, threat statistics |
 | `data/model/Detection.kt` | Data models and enums, `scoreToThreatLevel()`, `calculateThreatLevel()` |
 | `service/AlertPrecisionPolicy.kt` | Which alerts are delivered loud or quiet (uses impact factors) |
 
@@ -1610,12 +1530,11 @@ All paths are relative to `app/src/main/java/com/flockyou/`.
 | `ThreatScoring` | Singleton with all scoring logic |
 | `ThreatInput` | Input data for threat calculation |
 | `ThreatResult` | Complete calculation result |
-| `ThreatCalculationResult` | Result of `BaseDetectionHandler.calculateProperThreatScore()` |
 | `ImpactFactors` | Singleton with the impact factor table |
 | `DetectionHandler<T>` | Protocol handler interface |
 | `BaseDetectionHandler<T>` | Common handler functionality |
 | `DetectionRegistry` | Handler coordination |
-| `AggregateThreatResult` | Multi-detection analysis |
+| `ThreatScoring.AggregateResult` | Multi-detection analysis (no production caller) |
 
 ### Configuration Objects
 

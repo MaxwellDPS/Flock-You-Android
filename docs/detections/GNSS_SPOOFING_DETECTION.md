@@ -319,13 +319,13 @@ Real satellites are distributed across the sky at varying elevations and azimuth
 ```kotlin
 // Thresholds from GnssSatelliteMonitor.kt
 const val ELEVATION_VARIANCE_SUSPICIOUS_THRESHOLD = 100.0  // degrees^2
-const val ELEVATION_MEAN_SUSPICIOUS_HIGH = 60.0            // degrees
 
 // Suspicious geometry indicators:
 // - All satellites clustered at similar elevations
 // - All satellites in one azimuth direction
-// - Mean elevation unusually high (>60 degrees)
 ```
+
+There is no mean-elevation rule: the unused constant `ELEVATION_MEAN_SUSPICIOUS_HIGH` (60 degrees) was removed from the monitor.
 
 ### Satellite Geometry: Normal vs Spoofed
 
@@ -1248,8 +1248,6 @@ C/N0 (Carrier-to-Noise density ratio) is measured in dB-Hz.
 ```kotlin
 // From GnssSatelliteMonitor.kt
 const val MAX_VALID_CN0_DBH = 55.0  // Above this is suspicious
-const val MIN_VALID_CN0_DBH = 10.0  // Below this is noise
-const val TERRESTRIAL_SIGNAL_THRESHOLD = 55.0  // Suggests terrestrial transmitter
 ```
 
 ### 10.2 Expected Satellite Counts by Environment
@@ -1349,8 +1347,6 @@ const val CN0_UNIFORMITY_WARNING_THRESHOLD = 0.5      // dB-Hz
 
 // C/N0 thresholds
 const val MAX_VALID_CN0_DBH = 55.0                    // dB-Hz
-const val MIN_VALID_CN0_DBH = 10.0                    // dB-Hz
-const val JAMMING_CN0_DROP_THRESHOLD = 15.0           // dB-Hz
 
 // Satellite count thresholds
 const val MIN_SATELLITES_FOR_FIX = 4

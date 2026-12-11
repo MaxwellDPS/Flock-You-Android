@@ -214,7 +214,6 @@ app/src/main/java/com/flockyou/
 │   ├── SatelliteMonitor.kt                 # Core monitor: state, constants, anomaly types
 │   ├── SatelliteMonitorConnection.kt       # Telephony callbacks, connection type / provider detection
 │   ├── SatelliteMonitorAnomalyChecks.kt    # Connection anomaly checks, NR-ARFCN check
-│   ├── SatelliteMonitorDetection.kt        # Comprehensive detection categories (not invoked)
 │   ├── SatelliteMonitorManager.kt          # SatelliteManager probing (reflection)
 │   ├── SatelliteManagerBridge.kt           # SatelliteManager listener bridge
 │   ├── SatelliteMonitorConversion.kt       # Anomaly -> DetectionMethod mapping

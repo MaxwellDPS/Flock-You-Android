@@ -650,7 +650,7 @@ The receiver (`com.flockyou.monitor.WifiMonitorShellReceiver`, declared in `app/
 
 **Flipper Zero Integration:**
 
-`OEM_FEATURE_FLIPPER_ENABLED=false` removes the feature from an OEM build. Skipping the FAP build is a separate switch: it only stops the Flipper application from being built and bundled (needed when `ufbt` is not installed):
+`OEM_FEATURE_FLIPPER_ENABLED=false` removes the feature from an OEM build. Skipping the FAP build is a separate switch: it only stops the Flipper application from being built and bundled. Without `ufbt` the build skips it by itself. No built `.fap` is tracked in the repository, so an APK built either way contains no Flipper application and the in-app installer reports "This build does not include the Flipper app":
 
 ```bash
 # Environment variable
@@ -940,7 +940,7 @@ manifestPlaceholders["appLabel"] = "@string/app_name_oem"
 
 #### Issue: Flipper FAP not building
 
-**Cause:** ufbt not installed or SKIP_FLIPPER_BUILD set. The Gradle build does not fail in either case; the FAP is just not built.
+**Cause:** ufbt not installed or SKIP_FLIPPER_BUILD set. The Gradle build does not fail in either case; the FAP is just not built, and the APK then contains no Flipper application (no built `.fap` is tracked in the repository). Only release variants build it.
 
 **Solution:**
 ```bash

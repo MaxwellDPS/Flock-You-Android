@@ -83,7 +83,9 @@ exists. `build-oem-apk.sh` creates it: it copies the app source (mounted read-on
 permission / sysconfig XML files, the optional sepolicy) to `./oem-apps/flockyou-system/`.
 It needs an Android SDK in the container (`ANDROID_HOME` or `ANDROID_SDK_ROOT`, or one of
 `/opt/android-sdk`, `/usr/lib/android-sdk`, `~/Android/Sdk`); `install-deps.sh` does not
-install one. Set `OEM_PACKAGE_NAME` in the container to build with a custom package name.
+install one. It does not install `ufbt` either, so the APK built here contains no Flipper
+application (`flock_bridge.fap` is not tracked in the repository; see `NOTICE.md`). Set
+`OEM_PACKAGE_NAME` in the container to build with a custom package name.
 To skip step 7, put an APK you built elsewhere at `./oem-apps/flock-you.apk`; the
 integration files are then taken from the app source's `system/` directory.
 

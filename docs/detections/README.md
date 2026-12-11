@@ -366,7 +366,7 @@ Flock-You provides comprehensive detection across seven protocols, grouped here 
 Every detection, analysis, and threat assessment happens locally:
 
 - **Pattern Matching**: On-device regex and signature matching
-- **Threat Scoring**: Local calculation using enterprise-grade formula
+- **Threat Scoring**: Local calculation; each detector sets score and level (see [Scoring System](#scoring-system))
 - **LLM Analysis**: Optional local LLM integration (no cloud AI)
 - **Data Retention**: User-controlled, locally encrypted
 
@@ -558,15 +558,15 @@ When Flock-You detects a surveillance device, you receive a notification contain
 
 ### Detection Handler Pattern
 
-Flock-You uses a modular handler architecture where each detection protocol has a dedicated handler class in `detection/handler/`. These classes are called by the scanning service and do the detection work:
+Flock-You uses a modular handler architecture where each detection protocol has a dedicated handler class in `detection/handler/`. The BLE, WiFi, cellular and satellite classes are called by the scanning service and do detection work. The GNSS, ultrasonic and RF handler classes are not on the live path (nothing in production calls their analysis): those detections are produced by the monitors `monitoring/GnssSatelliteMonitor.kt`, `service/UltrasonicDetector.kt` and `service/RfSignalAnalyzer.kt`.
 
 ```
 BleDetectionHandler        (BLUETOOTH_LE)
 WifiDetectionHandler       (WIFI)
 CellularDetectionHandler   (CELLULAR)
-GnssDetectionHandler       (GNSS)
-UltrasonicDetectionHandler (AUDIO)
-RfDetectionHandler         (RF)
+GnssDetectionHandler       (GNSS)       - not on the live path
+UltrasonicDetectionHandler (AUDIO)      - not on the live path
+RfDetectionHandler         (RF)         - not on the live path
 SatelliteDetectionHandler  (SATELLITE)
 ```
 
@@ -654,7 +654,7 @@ The `DetectionRegistry` is a lookup service over the registry adapters (scan res
 
 - **Protocol-based lookup**: `getHandler(DetectionProtocol.BLUETOOTH_LE)`
 - **Device type lookup**: `getHandlerForDeviceType(DeviceType.AIRTAG)`, `getProfile(DeviceType.AIRTAG)` (used by the AI analysis code for device profiles)
-- **Aggregate threat calculation**: `calculateAggregateThreat()` combines multiple detections for an overall assessment and boosts the score when the detections span more than one protocol (available, not called by the app in v0.0.14)
+- **Threat statistics**: `getThreatStatistics()` counts detections per level. The registry's `calculateAggregateThreat()` was removed (nothing called it); `ThreatScoring.calculateAggregateThreat()` remains and has no production caller
 
 ### LLM Integration
 
@@ -668,7 +668,7 @@ Optional local LLM integration for enhanced analysis:
 
 ### Scoring System
 
-Threat scores are calculated using an enterprise-grade formula:
+The scoring framework (`detection/ThreatScoring.kt`) defines this formula:
 
 ```
 threat_score = base_likelihood * impact_factor * confidence
@@ -679,7 +679,7 @@ Where:
 - **impact_factor** (0.5-2.0): Potential harm if threat is real
 - **confidence** (0.1-1.0): Detection quality adjustments, starting from 0.5
 
-A detection's threat level is authoritative: its stored score is kept inside the score band of its level (`ThreatScoring.reconcile`). See [THREAT_SCORING_FRAMEWORK.md](THREAT_SCORING_FRAMEWORK.md) for which parts of the formula the live pipeline uses.
+**This formula is not how stored scores are computed.** `ThreatScoring.calculateThreat`, which implements it, has no production caller. Each protocol sets its own score and level (a per-pattern constant for BLE / WiFi signature matches, the IMSI-catcher score for cellular, the confidence mapped to 95 / 75 / 50 / 25 for GNSS, the anomaly type's base score with the monitor's confidence as level for WiFi, RF and ultrasonic anomalies, a severity base plus context bonuses for satellite). A detection's threat level is authoritative: its stored score is kept inside the score band of its level (`ThreatScoring.reconcile`). Impact factors are used by the alert policy (loud or quiet alert) and the score breakdown in the UI. See [THREAT_SCORING_FRAMEWORK.md](THREAT_SCORING_FRAMEWORK.md) for which parts of the framework the live pipeline uses.
 
 Confidence adjustments include:
 - `+0.3` for cross-protocol correlation
@@ -690,6 +690,8 @@ Confidence adjustments include:
 - `-0.2` for common consumer device
 
 ### Scoring Flow Diagram
+
+The diagram shows the formula of `ThreatScoring.calculateThreat` (no production caller), not the path of a stored score.
 
 ```mermaid
 flowchart LR
@@ -1073,9 +1075,9 @@ If you are concerned about being tracked or surveilled, these organizations can 
 | BleDetectionHandler.kt | `detection/handler/` | Bluetooth LE detection |
 | WifiDetectionHandler.kt | `detection/handler/` | WiFi detection |
 | CellularDetectionHandler.kt | `detection/handler/` | Cellular/IMSI detection |
-| GnssDetectionHandler.kt | `detection/handler/` | GNSS/GPS detection |
-| UltrasonicDetectionHandler.kt | `detection/handler/` | Ultrasonic detection |
-| RfDetectionHandler.kt | `detection/handler/` | RF spectrum detection |
+| GnssDetectionHandler.kt | `detection/handler/` | GNSS/GPS handler (not on the live path; live detection is `monitoring/GnssSatelliteMonitor.kt`) |
+| UltrasonicDetectionHandler.kt | `detection/handler/` | Ultrasonic handler (not on the live path; live detection is `service/UltrasonicDetector.kt`) |
+| RfDetectionHandler.kt | `detection/handler/` | RF handler (not on the live path; live detection is `service/RfSignalAnalyzer.kt`) |
 | SatelliteDetectionHandler.kt | `detection/handler/` | Satellite detection |
 
 Paths are relative to `app/src/main/java/com/flockyou/`. Several handlers are split across more files in the same directory (for example `BleDetectionModels.kt`, `BleSpamDetection.kt`, `BleSpamAttribution.kt`, `BleTrackerAnalysis.kt`, `BleSignatureChecks.kt` for BLE).

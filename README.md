@@ -100,7 +100,7 @@ The release notes state which of these have run on real hardware. As of v0.0.14 
 | **Flock Safety ALPR** | SSID pattern `(?i)^flock[_-]?.*` |
 | **License Plate Readers** | MAC OUI + SSID patterns |
 | **Surveillance Vans** | Mobile hotspot patterns |
-| **Hidden Cameras** | Manufacturer data analysis |
+| **Hidden Cameras** | Camera-style network names and camera-maker MAC prefixes; an access point outside the signature database is recorded at LOW or MEDIUM without a notification |
 | **Rogue Access Points** | Evil twin detection; karma responder detection with raw-frame capture (ESP32 sniffer or monitor mode) |
 | **WiFi Pineapple** | Hak5 signature patterns |
 | **Drones** | DJI, Parrot, Skydio WiFi signatures (OUI / SSID); Remote ID broadcasts |
@@ -115,7 +115,7 @@ The release notes state which of these have run on real hardware. As of v0.0.14 
 
 | Indicator | Severity | Description |
 |-----------|----------|-------------|
-| **Encryption Downgrade** | CRITICAL | Forced from 4G/5G to 2G |
+| **Encryption Downgrade** | MEDIUM to CRITICAL | Forced from 4G/5G to 2G; the level follows the IMSI-catcher score |
 | **Unknown Cell Tower** | MEDIUM-HIGH | Cell not in trusted database |
 | **Stationary Cell Change** | MEDIUM | Tower change without movement |
 | **Rapid Switching** | MEDIUM | Abnormally fast tower changes |
@@ -124,7 +124,7 @@ The release notes state which of these have run on real hardware. As of v0.0.14 
 **Cellular Monitoring:**
 - Trusted cell tower learning
 - LAC/TAC anomaly detection
-- MCC/MNC validation
+- MCC/MNC validation (a test network ID such as 001-01 is always reported as CRITICAL)
 - Cross-reference with location and movement
 
 ### GNSS/GPS Security
@@ -165,9 +165,11 @@ The release notes state which of these have run on real hardware. As of v0.0.14 
 
 **Satellite Heuristics:**
 - Unexpected satellite connection when terrestrial available
-- Timing inconsistent with claimed orbital position
-- Rapid/suspicious handoff patterns
-- Frequency mismatch for claimed satellite type
+- Unknown satellite network name
+- Rapid satellite switching
+- Frequency mismatch for claimed satellite type (NR-ARFCN outside the NTN bands)
+
+These are the satellite anomalies the app reports (plus an informational note on every switch to satellite). Timing against the claimed orbit is not checked: the app has no round-trip-time source.
 
 ### RF Analysis
 
@@ -247,6 +249,8 @@ The release notes state which of these have run on real hardware. As of v0.0.14 
 ## Flipper Zero Integration
 
 Flock-You includes **Flock Bridge**, a Flipper Zero FAP (Flipper Application Package) that extends detection capabilities with dedicated hardware.
+
+The FAP binary is not tracked in the repository. Release APKs built by CI contain one built from source (`flipper_app/flock_bridge`, Gradle task `bundleFlipperFap`) for in-app installation. A debug build does not build it, and a local build on a machine without `ufbt` contains none.
 
 ### Flock Bridge Features
 
@@ -536,11 +540,7 @@ gh attestation verify FlockYou-sideload-v<version>.apk --owner MaxwellDPS
 
 ## Threat Scoring
 
-Flock-You uses an enterprise-grade threat scoring formula:
-
-```
-threat_score = base_likelihood × impact_factor × confidence
-```
+Every detection has a threat level and a score from 0 to 100. Each detector sets them itself (signature matches use a per-pattern score, cellular the IMSI-catcher score, the other monitors the anomaly's confidence or type score), and the score is kept inside the band of its level:
 
 | Severity | Score | User Action |
 |----------|-------|-------------|
@@ -550,12 +550,7 @@ threat_score = base_likelihood × impact_factor × confidence
 | **LOW** | 30-49 | Log and watch |
 | **INFO** | 0-29 | Informational only |
 
-**Confidence Adjustments:**
-- +0.3 Cross-protocol correlation
-- +0.2 Multiple indicators
-- +0.2 Persistence over time
-- -0.3 Single weak indicator
-- -0.5 Known false positive pattern
+The code also contains a general formula, `threat_score = base_likelihood × impact_factor × confidence` (`ThreatScoring.calculateThreat`, with confidence adjustments such as +0.3 cross-protocol correlation, +0.2 multiple indicators, +0.2 persistence, -0.3 single weak indicator, -0.5 known false positive pattern). It is **not** the live path: no stored score is computed with it. See [Threat Scoring Framework](docs/detections/THREAT_SCORING_FRAMEWORK.md).
 
 ---
 
