@@ -404,7 +404,7 @@ internal fun ownDeviceLabel(state: DetectionDetailUiState): String = when {
     else -> "No (cannot be tied to a device)"
 }
 
-/** "Location, timeline and raw data": collapsed in simple mode, expanded in advanced mode. */
+/** "Location, timeline and raw data": collapsed by default in both modes. */
 @Composable
 private fun LocationTimelineRawSection(
     detection: Detection,
@@ -416,7 +416,7 @@ private fun LocationTimelineRawSection(
 ) {
     ExpandableSection(
         title = "Location, timeline and raw data",
-        initiallyExpanded = advanced,
+        initiallyExpanded = false,
         icon = Icons.Default.Timeline,
         badge = if (state.related.isNotEmpty()) "${state.related.size} related" else null
     ) {

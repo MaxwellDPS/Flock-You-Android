@@ -43,7 +43,7 @@ import org.junit.runner.RunWith
  *   tapped, renders the detection id and MAC address.
  * - Simple mode: "Technical details" stays collapsed and the id is not rendered until the user
  *   expands it (nothing becomes unreachable).
- * - "Location, timeline and raw data" follows the mode (collapsed simple / expanded advanced).
+ * - "Location, timeline and raw data" is collapsed by default in both modes.
  * - Top bar (Back, Share, More actions), Safe / Threat bottom bar, advanced-only AI actions.
  */
 @RunWith(AndroidJUnit4::class)
@@ -174,11 +174,11 @@ class DetectionDetailScreenTest {
     }
 
     @Test
-    fun advancedMode_locationTimelineSectionIsExpanded() {
+    fun advancedMode_locationTimelineSectionStaysCollapsed() {
         setDetail(advanced = true)
 
         scrollTo(sectionHeader("Location, timeline and raw data"))
-        header("Location, timeline and raw data").assert(stateIs("Expanded"))
+        header("Location, timeline and raw data").assert(stateIs("Collapsed"))
     }
 
     @Test
