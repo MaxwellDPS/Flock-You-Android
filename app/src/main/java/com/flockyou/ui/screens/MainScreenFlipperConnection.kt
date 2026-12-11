@@ -1,748 +1,405 @@
 package com.flockyou.ui.screens
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.BluetoothSearching
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.UsbOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Divider
-import androidx.compose.runtime.*
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import com.flockyou.data.FlipperUiSettings
-import com.flockyou.data.FlipperViewMode
+import com.flockyou.scanner.flipper.DiscoveredFlipperDevice
 import com.flockyou.scanner.flipper.FlipperClient
-import com.flockyou.scanner.flipper.FlipperConnectionPreference
 import com.flockyou.scanner.flipper.FlipperConnectionState
-import com.flockyou.scanner.flipper.FlipperOnboardingSettings
-import com.flockyou.scanner.flipper.FlipperSettings
-import kotlinx.coroutines.delay
+import com.flockyou.scanner.flipper.RecentFlipperDevice
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.StatusChip
+import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.TechnicalDetailsSection
+import com.flockyou.ui.components.color
+import com.flockyou.ui.components.headingSemantics
+import com.flockyou.ui.components.mergeFirstSeenOrder
+import com.flockyou.ui.components.rememberPulse
+import com.flockyou.ui.components.rememberReducedMotion
+import com.flockyou.ui.components.sensor.diagnosticsTime
+import com.flockyou.ui.components.sensor.sensorRelativeTime
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.tintedContainer
 
-@Composable
-private fun FlipperConnectionCard(
-    connectionState: FlipperConnectionState,
-    connectionType: FlipperClient.ConnectionType,
-    lastError: String?,
-    onConnect: () -> Unit,
-    onDisconnect: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = when (connectionState) {
-                FlipperConnectionState.READY -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-                FlipperConnectionState.ERROR -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)
-                FlipperConnectionState.CONNECTING,
-                FlipperConnectionState.CONNECTED,
-                FlipperConnectionState.DISCOVERING_SERVICES -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.3f)
-                else -> MaterialTheme.colorScheme.surfaceVariant
-            }
-        )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = when (connectionState) {
-                        FlipperConnectionState.READY -> Icons.Default.CheckCircle
-                        FlipperConnectionState.ERROR -> Icons.Default.Error
-                        FlipperConnectionState.CONNECTING,
-                        FlipperConnectionState.CONNECTED,
-                        FlipperConnectionState.DISCOVERING_SERVICES -> Icons.Default.Sync
-                        else -> Icons.Default.UsbOff
-                    },
-                    contentDescription = null,
-                    tint = when (connectionState) {
-                        FlipperConnectionState.READY -> MaterialTheme.colorScheme.primary
-                        FlipperConnectionState.ERROR -> MaterialTheme.colorScheme.error
-                        FlipperConnectionState.CONNECTING,
-                        FlipperConnectionState.CONNECTED,
-                        FlipperConnectionState.DISCOVERING_SERVICES -> MaterialTheme.colorScheme.secondary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.size(32.dp)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Flipper Zero",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = when (connectionState) {
-                            FlipperConnectionState.READY -> "Connected via ${connectionType.name}"
-                            FlipperConnectionState.CONNECTING -> "Connecting..."
-                            FlipperConnectionState.CONNECTED -> "Handshaking..."
-                            FlipperConnectionState.DISCOVERING_SERVICES -> "Discovering services..."
-                            FlipperConnectionState.LAUNCHING_FAP -> "Launching Flock Bridge app..."
-                            FlipperConnectionState.ERROR -> lastError ?: "Connection error"
-                            FlipperConnectionState.DISCONNECTED -> "Not connected"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                // Connection type badge when connected
-                if (connectionState == FlipperConnectionState.READY) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = if (connectionType == FlipperClient.ConnectionType.USB)
-                                    Icons.Default.Usb else Icons.Default.Bluetooth,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = connectionType.name,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-            }
+// Flipper connection: the connection card, connecting / error cards, BLE link bars, and the device picker sheet.
 
-            // Connection control buttons
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                when (connectionState) {
-                    FlipperConnectionState.READY -> {
-                        OutlinedButton(
-                            onClick = onDisconnect,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.LinkOff,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Disconnect")
-                        }
-                    }
-                    FlipperConnectionState.DISCONNECTED,
-                    FlipperConnectionState.ERROR -> {
-                        Button(onClick = onConnect) {
-                            Icon(
-                                imageVector = Icons.Default.Link,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Connect")
-                        }
-                    }
-                    else -> {
-                        // Connecting states - show a loading indicator
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            strokeWidth = 2.dp
-                        )
-                    }
-                }
-            }
+/** Connection status line: reconnecting n/max, connected via, handshaking, ... Pure, for tests. */
+internal fun flipperConnectionStatusText(flipper: FlipperUiState): String {
+    val reconnect = flipper.autoReconnectState
+    return when {
+        reconnect.isReconnecting -> "Reconnecting... (${reconnect.attemptNumber}/${reconnect.maxAttempts})"
+        else -> when (flipper.connectionState) {
+            FlipperConnectionState.READY -> "Connected via ${flipper.connectionType.name}"
+            FlipperConnectionState.CONNECTING -> "Connecting..."
+            FlipperConnectionState.CONNECTED -> "Handshaking..."
+            FlipperConnectionState.DISCOVERING_SERVICES -> "Discovering services..."
+            FlipperConnectionState.LAUNCHING_FAP -> "Launching Flock Bridge app..."
+            FlipperConnectionState.ERROR -> flipper.lastError ?: "Connection error"
+            FlipperConnectionState.DISCONNECTED -> "Not connected"
         }
     }
 }
 
-@Composable
-private fun FlipperDisconnectedCard(
-    onConnect: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(
-                imageVector = Icons.Default.UsbOff,
-                contentDescription = null,
-                modifier = Modifier.size(64.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = "Flipper Zero Not Connected",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Connect your Flipper Zero via USB or Bluetooth to extend scanning capabilities with WiFi Board, Sub-GHz, and more.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Button(onClick = onConnect) {
-                Icon(
-                    imageVector = Icons.Default.Link,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Connect Flipper")
-            }
-        }
-    }
+private fun FlipperUiState.connectionTone(): StatusTone = when {
+    autoReconnectState.isReconnecting -> StatusTone.WARNING
+    connectionState == FlipperConnectionState.READY -> StatusTone.ACTIVE
+    connectionState == FlipperConnectionState.ERROR -> StatusTone.ERROR
+    connectionState == FlipperConnectionState.DISCONNECTED -> StatusTone.INACTIVE
+    else -> StatusTone.INFO
 }
-
-@Composable
-internal fun FlipperConnectingCard() {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.3f)
-        )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(48.dp),
-                color = MaterialTheme.colorScheme.secondary
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = "Connecting to Flipper Zero...",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Establishing connection and discovering services",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-        }
-    }
-}
-
-@Composable
-internal fun FlipperErrorCard(
-    lastError: String?,
-    onRetry: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)
-        )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(
-                imageVector = Icons.Default.Error,
-                contentDescription = null,
-                modifier = Modifier.size(64.dp),
-                tint = MaterialTheme.colorScheme.error
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = "Connection Error",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.error
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = lastError ?: "Failed to connect to Flipper Zero",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Button(onClick = onRetry) {
-                Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Retry Connection")
-            }
-        }
-    }
-}
-
-@Composable
-internal fun FlipperConnectionPreferencesCard(
-    preferredConnection: FlipperConnectionPreference,
-    autoConnectUsb: Boolean,
-    autoConnectBluetooth: Boolean,
-    onPreferredConnectionChange: (FlipperConnectionPreference) -> Unit,
-    onAutoConnectUsbChange: (Boolean) -> Unit,
-    onAutoConnectBluetoothChange: (Boolean) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { expanded = !expanded }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Link,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "CONNECTION PREFERENCES",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = when (preferredConnection) {
-                        FlipperConnectionPreference.USB_PREFERRED -> "USB"
-                        FlipperConnectionPreference.BLUETOOTH_PREFERRED -> "Bluetooth"
-                        FlipperConnectionPreference.USB_ONLY -> "USB Only"
-                        FlipperConnectionPreference.BLUETOOTH_ONLY -> "BT Only"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Icon(
-                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            AnimatedVisibility(visible = expanded) {
-                Column(modifier = Modifier.padding(top = 12.dp)) {
-                    Text(
-                        text = "Preferred Connection",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    FlipperConnectionPreference.values().forEach { pref ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onPreferredConnectionChange(pref) }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = preferredConnection == pref,
-                                onClick = { onPreferredConnectionChange(pref) }
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = when (pref) {
-                                    FlipperConnectionPreference.USB_PREFERRED -> "USB Preferred"
-                                    FlipperConnectionPreference.BLUETOOTH_PREFERRED -> "Bluetooth Preferred"
-                                    FlipperConnectionPreference.USB_ONLY -> "USB Only"
-                                    FlipperConnectionPreference.BLUETOOTH_ONLY -> "Bluetooth Only"
-                                },
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Divider()
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Auto-connect toggles
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Auto-connect USB",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Switch(
-                            checked = autoConnectUsb,
-                            onCheckedChange = onAutoConnectUsbChange
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Auto-connect Bluetooth",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Switch(
-                            checked = autoConnectBluetooth,
-                            onCheckedChange = onAutoConnectBluetoothChange
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ============================================================================
-// Flipper UX Improvements - Device Picker & Enhanced Connection Card
-// ============================================================================
 
 /**
- * Enhanced connection card with signal strength indicator and auto-reconnect state.
+ * Connection card: status line, connection type badge, and the action of the moment (cancel reconnect,
+ * disconnect, scan for devices, or a progress indicator). Technical details: link RSSI with bars, raw state and,
+ * in advanced mode, the auto-reconnect timing.
  */
 @Composable
-internal fun FlipperConnectionCardEnhanced(
-    connectionState: FlipperConnectionState,
-    connectionType: FlipperClient.ConnectionType,
-    lastError: String?,
-    autoReconnectState: com.flockyou.scanner.flipper.AutoReconnectState,
-    connectionRssi: Int?,
-    onConnect: () -> Unit,
+internal fun FlipperConnectionStatusCard(
+    flipper: FlipperUiState,
+    onScanForDevices: () -> Unit,
     onDisconnect: () -> Unit,
     onCancelAutoReconnect: () -> Unit
 ) {
-    // Pulsing animation for reconnecting state
-    val pulseAlpha = if (autoReconnectState.isReconnecting) {
-        val infiniteTransition = rememberInfiniteTransition(label = "reconnect_pulse")
-        infiniteTransition.animateFloat(
-            initialValue = 0.3f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(800, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "pulse_alpha"
-        ).value
-    } else {
-        1f
-    }
+    val reconnect = flipper.autoReconnectState
+    val tone = flipper.connectionTone()
+    // Pulse only while reconnecting; read only in graphicsLayer, so the card does not recompose per frame.
+    val reconnectPulse = rememberPulse(active = reconnect.isReconnecting, periodMillis = 1600)
+    val reducedMotion = rememberReducedMotion()
+    val ready = flipper.connectionState == FlipperConnectionState.READY
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = when {
-                autoReconnectState.isReconnecting -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.3f)
-                connectionState == FlipperConnectionState.READY -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-                connectionState == FlipperConnectionState.ERROR -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)
-                connectionState in listOf(
-                    FlipperConnectionState.CONNECTING,
-                    FlipperConnectionState.CONNECTED,
-                    FlipperConnectionState.DISCOVERING_SERVICES
-                ) -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.3f)
-                else -> MaterialTheme.colorScheme.surfaceVariant
-            }
-        )
+        shape = FlockTheme.shapes.md,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
+            modifier = Modifier.fillMaxWidth().padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Icon with optional pulse animation for reconnecting
-                Box {
-                    Icon(
-                        imageVector = when {
-                            autoReconnectState.isReconnecting -> Icons.Default.Sync
-                            connectionState == FlipperConnectionState.READY -> Icons.Default.CheckCircle
-                            connectionState == FlipperConnectionState.ERROR -> Icons.Default.Error
-                            connectionState in listOf(
-                                FlipperConnectionState.CONNECTING,
-                                FlipperConnectionState.CONNECTED,
-                                FlipperConnectionState.DISCOVERING_SERVICES
-                            ) -> Icons.Default.Sync
-                            else -> Icons.Default.UsbOff
-                        },
-                        contentDescription = null,
-                        tint = when {
-                            autoReconnectState.isReconnecting -> MaterialTheme.colorScheme.tertiary.copy(alpha = pulseAlpha)
-                            connectionState == FlipperConnectionState.READY -> MaterialTheme.colorScheme.primary
-                            connectionState == FlipperConnectionState.ERROR -> MaterialTheme.colorScheme.error
-                            connectionState in listOf(
-                                FlipperConnectionState.CONNECTING,
-                                FlipperConnectionState.CONNECTED,
-                                FlipperConnectionState.DISCOVERING_SERVICES
-                            ) -> MaterialTheme.colorScheme.secondary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = when {
+                        reconnect.isReconnecting -> Icons.Filled.Sync
+                        ready -> Icons.Filled.CheckCircle
+                        flipper.connectionState == FlipperConnectionState.ERROR -> Icons.Filled.Error
+                        flipper.connectionState == FlipperConnectionState.DISCONNECTED -> Icons.Filled.UsbOff
+                        else -> Icons.Filled.Sync
+                    },
+                    contentDescription = null,
+                    tint = tone.color(),
+                    modifier = Modifier
+                        .size(FlockTheme.sizes.iconLg)
+                        .graphicsLayer {
+                            if (reconnect.isReconnecting && !reducedMotion) {
+                                alpha = 0.3f + 0.7f * reconnectPulse.value
+                            }
+                        }
+                )
+                Spacer(Modifier.width(FlockTheme.spacing.md))
+                // "Flipper Zero, Connected via USB": the icon colour is spoken through the status line, which is a
+                // polite live region (it changes only with the connection state or the reconnect attempt).
+                val statusText = flipperConnectionStatusText(flipper)
+                Column(modifier = Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                     Text(
                         text = "Flipper Zero",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = when {
-                            autoReconnectState.isReconnecting ->
-                                "Reconnecting... (${autoReconnectState.attemptNumber}/${autoReconnectState.maxAttempts})"
-                            connectionState == FlipperConnectionState.READY ->
-                                "Connected via ${connectionType.name}"
-                            connectionState == FlipperConnectionState.CONNECTING -> "Connecting..."
-                            connectionState == FlipperConnectionState.CONNECTED -> "Handshaking..."
-                            connectionState == FlipperConnectionState.DISCOVERING_SERVICES -> "Discovering services..."
-                            connectionState == FlipperConnectionState.LAUNCHING_FAP -> "Launching Flock Bridge app..."
-                            connectionState == FlipperConnectionState.ERROR -> lastError ?: "Connection error"
-                            connectionState == FlipperConnectionState.DISCONNECTED -> "Not connected"
-                            else -> "Unknown state"
-                        },
+                        text = statusText,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
-
-                // Signal strength indicator (only for Bluetooth when connected)
-                if (connectionState == FlipperConnectionState.READY && connectionType == FlipperClient.ConnectionType.BLUETOOTH) {
-                    SignalStrengthIndicator(rssi = connectionRssi)
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
-
-                // Connection type badge when connected
-                if (connectionState == FlipperConnectionState.READY) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = if (connectionType == FlipperClient.ConnectionType.USB)
-                                    Icons.Default.Usb else Icons.Default.Bluetooth,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = connectionType.name,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                if (ready) {
+                    StatusChip(
+                        label = flipper.connectionType.name,
+                        tone = StatusTone.ACTIVE,
+                        icon = if (flipper.connectionType == FlipperClient.ConnectionType.USB) {
+                            Icons.Filled.Usb
+                        } else {
+                            Icons.Filled.Bluetooth
                         }
-                    }
+                    )
                 }
             }
 
-            // Connection control buttons
-            Spacer(modifier = Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 when {
-                    autoReconnectState.isReconnecting -> {
-                        // Show cancel button during auto-reconnect
-                        OutlinedButton(
-                            onClick = onCancelAutoReconnect,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Cancel")
-                        }
+                    reconnect.isReconnecting -> OutlinedButton(
+                        onClick = onCancelAutoReconnect,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
+                        Spacer(Modifier.width(FlockTheme.spacing.xs))
+                        Text("Cancel")
                     }
-                    connectionState == FlipperConnectionState.READY -> {
-                        OutlinedButton(
-                            onClick = onDisconnect,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.LinkOff,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Disconnect")
-                        }
+                    ready -> OutlinedButton(
+                        onClick = onDisconnect,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
+                        Spacer(Modifier.width(FlockTheme.spacing.xs))
+                        Text("Disconnect")
                     }
-                    connectionState == FlipperConnectionState.DISCONNECTED ||
-                    connectionState == FlipperConnectionState.ERROR -> {
-                        Button(onClick = onConnect) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Scan for Devices")
-                        }
+                    flipper.connectionState == FlipperConnectionState.DISCONNECTED ||
+                        flipper.connectionState == FlipperConnectionState.ERROR -> Button(onClick = onScanForDevices) {
+                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
+                        Spacer(Modifier.width(FlockTheme.spacing.xs))
+                        Text("Scan for devices")
                     }
-                    else -> {
-                        // Connecting states - show a loading indicator
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            strokeWidth = 2.dp
+                    else -> CircularProgressIndicator(modifier = Modifier.size(FlockTheme.sizes.iconMd))
+                }
+            }
+
+            TechnicalDetailsSection { advanced ->
+                KeyValueRow(label = "Link", value = flipper.connectionType.name)
+                KeyValueRow(label = "State", value = flipper.connectionState.name)
+                KeyValueRow(label = "Bluetooth link") {
+                    if (flipper.connectionType == FlipperClient.ConnectionType.BLUETOOTH && ready) {
+                        FlipperSignalBars(rssi = flipper.connectionRssi)
+                    } else {
+                        Text(
+                            text = "Only for a Bluetooth connection",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+                KeyValueRow(label = "Link RSSI", value = flipper.connectionRssi?.let { "$it dBm" })
+                KeyValueRow(label = "Last error", value = flipper.lastError, mono = false)
+                if (advanced) {
+                    KeyValueRow(label = "Auto-reconnecting", value = if (reconnect.isReconnecting) "Yes" else "No")
+                    KeyValueRow(label = "Reconnect attempt", value = "${reconnect.attemptNumber} of ${reconnect.maxAttempts}")
+                    KeyValueRow(label = "Last reconnect attempt", value = diagnosticsTime(reconnect.lastAttemptTimestamp))
+                    KeyValueRow(label = "Next attempt delay", value = "${reconnect.nextAttemptDelayMs} ms")
                 }
             }
         }
     }
 }
 
-/**
- * Signal strength indicator based on RSSI.
- */
+/** Shown while connecting: the step in progress. */
 @Composable
-private fun SignalStrengthIndicator(rssi: Int?) {
-    val signalLevel = when {
-        rssi == null -> 0
-        rssi >= -50 -> 4  // Excellent
-        rssi >= -60 -> 3  // Good
-        rssi >= -70 -> 2  // Fair
-        rssi >= -80 -> 1  // Weak
-        else -> 0         // Very weak
-    }
+internal fun FlipperConnectingCard(connectionState: FlipperConnectionState) {
+    FlipperStateCard(
+        tone = StatusTone.INFO,
+        title = "Connecting to Flipper Zero...",
+        body = when (connectionState) {
+            FlipperConnectionState.CONNECTED -> "Handshaking with Flock Bridge"
+            FlipperConnectionState.DISCOVERING_SERVICES -> "Discovering services"
+            FlipperConnectionState.LAUNCHING_FAP -> "Launching the Flock Bridge app on the Flipper"
+            else -> "Establishing connection and discovering services"
+        },
+        leading = { CircularProgressIndicator(modifier = Modifier.size(FlockTheme.sizes.iconXl)) }
+    )
+}
 
-    val barColor = when (signalLevel) {
-        4 -> Color(0xFF4CAF50)  // Green
-        3 -> Color(0xFF8BC34A)  // Light Green
-        2 -> Color(0xFFFFC107)  // Amber
-        1 -> Color(0xFFFF9800)  // Orange
-        else -> Color(0xFFF44336)  // Red
-    }
+/** Shown after a failed connection: the last error and a retry. */
+@Composable
+internal fun FlipperErrorCard(lastError: String?, onRetry: () -> Unit) {
+    FlipperStateCard(
+        tone = StatusTone.ERROR,
+        title = "Connection error",
+        body = lastError ?: "Failed to connect to Flipper Zero",
+        leading = {
+            Icon(
+                imageVector = Icons.Filled.Error,
+                contentDescription = null,
+                tint = StatusTone.ERROR.color(),
+                modifier = Modifier.size(FlockTheme.sizes.iconXl)
+            )
+        },
+        action = {
+            Button(onClick = onRetry) {
+                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
+                Spacer(Modifier.width(FlockTheme.spacing.sm))
+                Text("Retry connection")
+            }
+        }
+    )
+}
 
+@Composable
+private fun FlipperStateCard(
+    tone: StatusTone,
+    title: String,
+    body: String,
+    leading: @Composable () -> Unit,
+    action: (@Composable () -> Unit)? = null
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = FlockTheme.shapes.md,
+        colors = CardDefaults.cardColors(containerColor = tone.color().tintedContainer())
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(FlockTheme.spacing.xl),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
+            leading()
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            action?.invoke()
+        }
+    }
+}
+
+/** Signal level 0..4 from an RSSI in dBm. Pure, for tests. */
+internal fun flipperSignalLevel(rssi: Int?): Int = when {
+    rssi == null -> 0
+    rssi >= -50 -> 4
+    rssi >= -60 -> 3
+    rssi >= -70 -> 2
+    rssi >= -80 -> 1
+    else -> 0
+}
+
+private fun signalLevelWord(level: Int): String = when (level) {
+    4 -> "Excellent"
+    3 -> "Good"
+    2 -> "Fair"
+    1 -> "Weak"
+    else -> "Very weak"
+}
+
+/** Four signal bars plus the dBm value; colours from the status tokens. */
+@Composable
+internal fun FlipperSignalBars(rssi: Int?) {
+    val level = flipperSignalLevel(rssi)
+    val barColor: Color = when (level) {
+        4, 3 -> StatusTone.ACTIVE.color()
+        2 -> FlockTheme.colors.statusDisabled
+        1 -> StatusTone.WARNING.color()
+        else -> StatusTone.ERROR.color()
+    }
+    val idle = MaterialTheme.colorScheme.outlineVariant
+    val description = rssi?.let { "$it dBm, ${signalLevelWord(level)}" } ?: "Signal unknown"
     Row(
+        modifier = Modifier.clearAndSetSemantics { contentDescription = description },
         verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
     ) {
         for (i in 1..4) {
             Box(
                 modifier = Modifier
-                    .width(4.dp)
-                    .height((8 + i * 4).dp)
-                    .background(
-                        if (i <= signalLevel) barColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
-                        RoundedCornerShape(2.dp)
-                    )
+                    .width(FlockTheme.spacing.xs)
+                    .height(FlockTheme.spacing.sm * (1 + i) / 2)
+                    .background(if (i <= level) barColor else idle, FlockTheme.shapes.xs)
+            )
+        }
+        if (rssi != null) {
+            Spacer(Modifier.width(FlockTheme.spacing.xs))
+            Text(
+                text = "$rssi dBm",
+                style = FlockTheme.typography.dataSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
-
-    // Show RSSI value in tooltip or small text
-    rssi?.let {
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(
-            text = "${it}dBm",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
 }
 
-/**
- * Bottom sheet dialog for scanning and selecting Flipper devices.
- */
+// ============================================================================
+// Device picker
+// ============================================================================
+
+/** Bottom sheet to scan for and pick a Flipper: recent devices, nearby devices, USB. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FlipperDevicePickerBottomSheet(
-    discoveredDevices: List<com.flockyou.scanner.flipper.DiscoveredFlipperDevice>,
-    recentDevices: List<com.flockyou.scanner.flipper.RecentFlipperDevice>,
+    discoveredDevices: List<DiscoveredFlipperDevice>,
+    recentDevices: List<RecentFlipperDevice>,
     isScanning: Boolean,
     onDismiss: () -> Unit,
     onStartScan: () -> Unit,
     onStopScan: () -> Unit,
-    onSelectDiscovered: (com.flockyou.scanner.flipper.DiscoveredFlipperDevice) -> Unit,
-    onSelectRecent: (com.flockyou.scanner.flipper.RecentFlipperDevice) -> Unit,
+    onSelectDiscovered: (DiscoveredFlipperDevice) -> Unit,
+    onSelectRecent: (RecentFlipperDevice) -> Unit,
     onRemoveRecent: (String) -> Unit,
     onConnectUsb: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val advanced = LocalAdvancedMode.current
+    val now = rememberTickingNow()
 
-    // Keep rows in first-seen order (the scanner re-sorts by RSSI on every
-    // advertisement, which moved rows under the user's finger).
-    // Plain (non-snapshot) holder: only read/written inside the remember below.
+    // Keep rows in first-seen order (the scanner re-sorts by RSSI on every advertisement, which moved rows under
+    // the user's finger). Plain (non-snapshot) holder: only read/written inside the remember below.
     val firstSeenOrder = remember { mutableListOf<String>() }
     val orderedDevices = remember(discoveredDevices) {
-        val merged = com.flockyou.ui.components.mergeFirstSeenOrder(
-            firstSeenOrder.toList(),
-            discoveredDevices.map { it.address }
-        )
+        val merged = mergeFirstSeenOrder(firstSeenOrder.toList(), discoveredDevices.map { it.address })
         firstSeenOrder.clear()
         firstSeenOrder.addAll(merged)
         val byAddress = discoveredDevices.associateBy { it.address }
@@ -750,119 +407,95 @@ internal fun FlipperDevicePickerBottomSheet(
     }
     val distinctRecentDevices = remember(recentDevices) { recentDevices.distinctBy { it.address } }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        // Lazy + scrollable so every row is reachable however many devices are found.
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(16.dp)
+            contentPadding = PaddingValues(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
-          item(key = "header") { Column(Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Connect to Flipper",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close"
+            item(key = "header", contentType = "header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Connect to Flipper",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.headingSemantics()
                     )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close device picker")
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-          } }
-
-            // Recent Devices Section
             if (distinctRecentDevices.isNotEmpty()) {
-              item(key = "recent_header") { Column(Modifier.fillMaxWidth()) {
-                Text(
-                    text = "RECENT DEVICES",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-              } }
-
-                items(distinctRecentDevices, key = { "recent_${it.address}" }) { device ->
+                item(key = "recent_header", contentType = "picker_label") { PickerLabel("Recent devices") }
+                items(distinctRecentDevices, key = { "recent_${it.address}" }, contentType = { "recent_device" }) { device ->
                     RecentDeviceItem(
                         device = device,
+                        now = now,
                         onSelect = { onSelectRecent(device) },
                         onRemove = { onRemoveRecent(device.address) }
                     )
                 }
-
-              item(key = "recent_divider") { Column(Modifier.fillMaxWidth()) {
-                Spacer(modifier = Modifier.height(16.dp))
-                Divider()
-                Spacer(modifier = Modifier.height(16.dp))
-              } }
+                item(key = "recent_divider", contentType = "divider") {
+                    Divider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(vertical = FlockTheme.spacing.sm)
+                    )
+                }
             }
 
-            // Bluetooth Scan Section
-          item(key = "nearby_header") { Column(Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "NEARBY DEVICES",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (isScanning) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        TextButton(onClick = onStopScan) {
-                            Text("Stop")
+            item(key = "nearby_header", contentType = "nearby_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PickerLabel("Nearby devices")
+                    if (isScanning) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(FlockTheme.sizes.iconXs)
+                                    .clearAndSetSemantics { }
+                            )
+                            Spacer(Modifier.width(FlockTheme.spacing.sm))
+                            TextButton(onClick = onStopScan) {
+                                Text("Stop", modifier = Modifier.clearAndSetSemantics { contentDescription = "Stop scanning" })
+                            }
                         }
-                    }
-                } else {
-                    TextButton(onClick = onStartScan) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Scan")
+                    } else {
+                        TextButton(onClick = onStartScan) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
+                            Spacer(Modifier.width(FlockTheme.spacing.xs))
+                            Text(
+                                "Scan",
+                                modifier = Modifier.clearAndSetSemantics {
+                                    contentDescription = "Scan for nearby devices"
+                                }
+                            )
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-          } }
-
-            // Discovered devices list
             if (orderedDevices.isEmpty()) {
-              item(key = "nearby_empty") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(120.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                item(key = "nearby_empty", contentType = "nearby_empty") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = FlockTheme.spacing.xl),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
+                    ) {
                         Icon(
-                            imageVector = Icons.Default.BluetoothSearching,
+                            imageVector = Icons.Filled.BluetoothSearching,
                             contentDescription = null,
-                            modifier = Modifier.size(48.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            modifier = Modifier.size(FlockTheme.sizes.iconLg),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = if (isScanning) "Scanning for Flipper devices..." else "No devices found",
                             style = MaterialTheme.typography.bodyMedium,
@@ -872,165 +505,147 @@ internal fun FlipperDevicePickerBottomSheet(
                             Text(
                                 text = "Make sure your Flipper is powered on",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
-              }
             } else {
-                items(orderedDevices, key = { "found_${it.address}" }) { device ->
+                items(orderedDevices, key = { "found_${it.address}" }, contentType = { "found_device" }) { device ->
                     DiscoveredDeviceItem(
                         device = device,
+                        lastSeenText = if (advanced) "Seen ${sensorRelativeTime(device.lastSeen, now)}" else null,
                         onSelect = { onSelectDiscovered(device) }
                     )
                 }
             }
 
-          item(key = "other_options") { Column(Modifier.fillMaxWidth()) {
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // USB connection option
-            Divider()
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = "OTHER OPTIONS",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onConnectUsb,
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Usb,
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp),
-                        tint = MaterialTheme.colorScheme.primary
+            item(key = "other_options", contentType = "other_options") {
+                Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+                    Divider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(vertical = FlockTheme.spacing.sm)
                     )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "USB Connection",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "Connect Flipper via USB cable",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    PickerLabel("Other options")
+                    PickerRow(
+                        icon = Icons.Filled.Usb,
+                        title = "USB connection",
+                        subtitle = "Connect Flipper via USB cable",
+                        onClick = onConnectUsb
+                    )
+                    Spacer(Modifier.height(FlockTheme.spacing.xl))
                 }
             }
-
-            Spacer(modifier = Modifier.height(32.dp))
-          } }
         }
     }
 }
 
-/**
- * List item for a recently connected device.
- */
+@Composable
+private fun PickerLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.headingSemantics()
+    )
+}
+
+@Composable
+private fun PickerRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String?,
+    onClick: () -> Unit,
+    supporting: List<String> = emptyList(),
+    trailing: @Composable () -> Unit = {}
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = FlockTheme.sizes.touchTarget)
+            .semantics { role = Role.Button },
+        onClick = onClick,
+        shape = FlockTheme.shapes.md,
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Row(
+            modifier = Modifier.padding(FlockTheme.spacing.md),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(FlockTheme.sizes.iconMd),
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.width(FlockTheme.spacing.md))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                supporting.forEach { line ->
+                    Text(
+                        text = line,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            trailing()
+        }
+    }
+}
+
+/** A recently connected device: name, address, connection type, last connected; tap to connect, X to forget. */
 @Composable
 private fun RecentDeviceItem(
-    device: com.flockyou.scanner.flipper.RecentFlipperDevice,
+    device: RecentFlipperDevice,
+    now: Long,
     onSelect: () -> Unit,
     onRemove: () -> Unit
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
+    val isBluetooth = device.connectionType == "BLUETOOTH"
+    PickerRow(
+        icon = if (isBluetooth) Icons.Filled.Bluetooth else Icons.Filled.Usb,
+        title = device.name,
+        subtitle = null,
         onClick = onSelect,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        supporting = listOf(
+            device.address,
+            "${if (isBluetooth) "Bluetooth" else "USB"} · last connected " +
+                sensorRelativeTime(device.lastConnectedTimestamp, now)
+        )
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        IconButton(onClick = onRemove) {
             Icon(
-                imageVector = if (device.connectionType == "BLUETOOTH")
-                    Icons.Default.Bluetooth else Icons.Default.Usb,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.primary
+                imageVector = Icons.Filled.Close,
+                contentDescription = "Forget ${device.name}",
+                modifier = Modifier.size(FlockTheme.sizes.iconSm),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = device.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = device.address,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-            IconButton(onClick = onRemove) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Remove",
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
     }
-    Spacer(modifier = Modifier.height(8.dp))
 }
 
-/**
- * List item for a discovered Bluetooth device.
- */
+/** A nearby Flipper: name, address, signal; advanced mode adds when it was last heard. */
 @Composable
 private fun DiscoveredDeviceItem(
-    device: com.flockyou.scanner.flipper.DiscoveredFlipperDevice,
+    device: DiscoveredFlipperDevice,
+    lastSeenText: String?,
     onSelect: () -> Unit
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
+    PickerRow(
+        icon = Icons.Filled.Bluetooth,
+        title = device.name,
+        subtitle = null,
         onClick = onSelect,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
+        supporting = listOfNotNull(device.address, lastSeenText)
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Default.Bluetooth,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = device.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = device.address,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-            // Signal strength
-            SignalStrengthIndicator(rssi = device.rssi)
-        }
+        FlipperSignalBars(rssi = device.rssi)
     }
-    Spacer(modifier = Modifier.height(8.dp))
 }

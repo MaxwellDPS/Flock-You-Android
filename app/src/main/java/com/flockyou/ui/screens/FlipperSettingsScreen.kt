@@ -3,7 +3,12 @@ package com.flockyou.ui.screens
 import android.content.Context
 import android.hardware.usb.UsbManager
 import android.widget.Toast
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.*
+import com.flockyou.ui.components.accessibleClickable
+import com.flockyou.ui.components.accessibleToggleable
+import com.flockyou.ui.components.headingSemantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,10 +20,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.scanner.flipper.FlipperConnectionPreference
 import com.flockyou.scanner.flipper.FlipperSettings
 import com.flockyou.scanner.flipper.FlipperSubGhzScanStatus
@@ -35,14 +41,14 @@ fun FlipperSettingsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val settings by viewModel.settings.collectAsState()
-    val connectionState by viewModel.connectionState.collectAsState()
-    val isInstalling by viewModel.isInstalling.collectAsState()
-    val installProgress by viewModel.installProgress.collectAsState()
-    val showDevicePicker by viewModel.showDevicePicker.collectAsState()
-    val discoveredDevices by viewModel.discoveredDevices.collectAsState()
-    val isScanning by viewModel.isScanning.collectAsState()
-    val subGhzScanStatus by viewModel.subGhzScanStatus.collectAsState()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
+    val isInstalling by viewModel.isInstalling.collectAsStateWithLifecycle()
+    val installProgress by viewModel.installProgress.collectAsStateWithLifecycle()
+    val showDevicePicker by viewModel.showDevicePicker.collectAsStateWithLifecycle()
+    val discoveredDevices by viewModel.discoveredDevices.collectAsStateWithLifecycle()
+    val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
+    val subGhzScanStatus by viewModel.subGhzScanStatus.collectAsStateWithLifecycle()
 
     // Bluetooth device picker dialog
     if (showDevicePicker) {
@@ -75,11 +81,11 @@ fun FlipperSettingsScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Connection Status Section
-            item {
+            item(key = "flippe_84", contentType = "flippe_84") {
                 SectionHeader(title = "Connection")
             }
 
-            item {
+            item(key = "flippe_88", contentType = "flippe_88") {
                 FlipperConnectionCard(
                     connectionState = connectionState,
                     settings = settings,
@@ -92,12 +98,12 @@ fun FlipperSettingsScreen(
             }
 
             // FAP Installation Section
-            item {
+            item(key = "flippe_101", contentType = "flippe_101") {
                 Spacer(modifier = Modifier.height(16.dp))
                 SectionHeader(title = "Flock Bridge App")
             }
 
-            item {
+            item(key = "flippe_106", contentType = "flippe_106") {
                 FapInstallationCard(
                     isInstalling = isInstalling,
                     installProgress = installProgress,
@@ -111,12 +117,12 @@ fun FlipperSettingsScreen(
             }
 
             // Connection Preferences Section
-            item {
+            item(key = "flippe_120", contentType = "flippe_120") {
                 Spacer(modifier = Modifier.height(16.dp))
                 SectionHeader(title = "Connection Preferences")
             }
 
-            item {
+            item(key = "flippe_125", contentType = "flippe_125") {
                 ConnectionPreferencesCard(
                     settings = settings,
                     onPreferenceChange = { scope.launch { viewModel.setPreferredConnection(it) } },
@@ -126,12 +132,12 @@ fun FlipperSettingsScreen(
             }
 
             // Scan Settings Section
-            item {
+            item(key = "flippe_135", contentType = "flippe_135") {
                 Spacer(modifier = Modifier.height(16.dp))
                 SectionHeader(title = "Scan Modules")
             }
 
-            item {
+            item(key = "flippe_140", contentType = "flippe_140") {
                 ScanModulesCard(
                     settings = settings,
                     onWifiChange = { scope.launch { viewModel.setEnableWifiScanning(it) } },
@@ -144,23 +150,23 @@ fun FlipperSettingsScreen(
 
             // Live Sub-GHz Scan Status Section (only show when connected)
             if (connectionState is ConnectionState.Connected && subGhzScanStatus != null) {
-                item {
+                item(key = "flippe_153", contentType = "flippe_153") {
                     Spacer(modifier = Modifier.height(16.dp))
                     SectionHeader(title = "Live Sub-GHz Scan Status")
                 }
 
-                item {
+                item(key = "flippe_158", contentType = "flippe_158") {
                     SubGhzScanStatusCard(status = subGhzScanStatus!!)
                 }
             }
 
             // WIPS Settings Section
-            item {
+            item(key = "flippe_164", contentType = "flippe_164") {
                 Spacer(modifier = Modifier.height(16.dp))
                 SectionHeader(title = "WIPS (WiFi Intrusion Detection)")
             }
 
-            item {
+            item(key = "flippe_169", contentType = "flippe_169") {
                 WipsSettingsCard(
                     settings = settings,
                     onWipsEnabledChange = { scope.launch { viewModel.setWipsEnabled(it) } },
@@ -172,28 +178,28 @@ fun FlipperSettingsScreen(
             }
 
             // Active Probes Section
-            item {
+            item(key = "flippe_181", contentType = "flippe_181") {
                 Spacer(modifier = Modifier.height(16.dp))
                 SectionHeader(title = "Active Probes")
             }
 
-            item {
+            item(key = "flippe_186", contentType = "flippe_186") {
                 ActiveProbesEntryCard(
                     onNavigateToActiveProbes = onNavigateToActiveProbes
                 )
             }
 
             // About Section
-            item {
+            item(key = "flippe_193", contentType = "flippe_193") {
                 Spacer(modifier = Modifier.height(16.dp))
                 SectionHeader(title = "About")
             }
 
-            item {
+            item(key = "flippe_198", contentType = "flippe_198") {
                 FlipperAboutCard()
             }
 
-            item {
+            item(key = "flippe_202", contentType = "flippe_202") {
                 Spacer(modifier = Modifier.height(32.dp))
             }
         }
@@ -242,12 +248,8 @@ private fun FlipperConnectionCard(
                     }
                 )
                 Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Flipper Zero",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                Column(modifier = Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+                    Text(text = "Flipper Zero", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
                         text = when (connectionState) {
                             is ConnectionState.Connected ->
@@ -260,10 +262,8 @@ private fun FlipperConnectionCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(
-                    checked = settings.flipperEnabled,
-                    onCheckedChange = onToggleEnabled
-                )
+                Switch(checked = settings.flipperEnabled, onCheckedChange = onToggleEnabled,
+                    modifier = Modifier.semantics { contentDescription = "Flipper Zero integration" })
             }
 
             if (settings.flipperEnabled) {
@@ -385,15 +385,10 @@ private fun FapInstallationCard(
             Spacer(modifier = Modifier.height(12.dp))
 
             if (installProgress != null) {
-                LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth()
-                )
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Installing Flock Bridge" })
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = installProgress,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text(text = installProgress, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
@@ -460,23 +455,21 @@ private fun ConnectionPreferencesCard(
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = "Connection Mode",
+                modifier = Modifier.headingSemantics(),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(8.dp))
 
-            FlipperConnectionPreference.entries.forEach { preference ->
+            Column(Modifier.selectableGroup()) { FlipperConnectionPreference.entries.forEach { preference ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onPreferenceChange(preference) }
+                        .selectable(selected = settings.preferredConnection == preference, role = Role.RadioButton) { onPreferenceChange(preference) }
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    RadioButton(
-                        selected = settings.preferredConnection == preference,
-                        onClick = { onPreferenceChange(preference) }
-                    )
+                    RadioButton(selected = settings.preferredConnection == preference, onClick = null)
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text(
@@ -500,12 +493,12 @@ private fun ConnectionPreferencesCard(
                         )
                     }
                 }
-            }
+            } }
 
             Divider(modifier = Modifier.padding(vertical = 8.dp))
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().accessibleToggleable(checked = settings.autoConnectUsb, onCheckedChange = onAutoConnectUsbChange).heightIn(min = 48.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -520,16 +513,13 @@ private fun ConnectionPreferencesCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(
-                    checked = settings.autoConnectUsb,
-                    onCheckedChange = onAutoConnectUsbChange
-                )
+                Switch(checked = settings.autoConnectUsb, onCheckedChange = null)
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().accessibleToggleable(checked = settings.autoConnectBluetooth, onCheckedChange = onAutoConnectBluetoothChange).heightIn(min = 48.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -544,10 +534,7 @@ private fun ConnectionPreferencesCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(
-                    checked = settings.autoConnectBluetooth,
-                    onCheckedChange = onAutoConnectBluetoothChange
-                )
+                Switch(checked = settings.autoConnectBluetooth, onCheckedChange = null)
             }
         }
     }
@@ -614,6 +601,7 @@ private fun ScanToggle(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .accessibleToggleable(checked = checked, onCheckedChange = onCheckedChange)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -635,10 +623,7 @@ private fun ScanToggle(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange
-        )
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -667,7 +652,7 @@ private fun SubGhzScanStatusCard(status: FlipperSubGhzScanStatus) {
                         text = String.format("%.3f MHz", status.frequencyMhz),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = FlockFonts.Mono
                     )
                     Text(
                         text = status.presetName,
@@ -779,14 +764,14 @@ private fun StatItem(
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier,
+        modifier = modifier.semantics(mergeDescendants = true) {},
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = value,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace
+            fontFamily = FlockFonts.Mono
         )
         Text(
             text = label,
@@ -819,7 +804,7 @@ private fun WipsSettingsCard(
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().accessibleToggleable(checked = settings.wipsEnabled, onCheckedChange = onWipsEnabledChange).heightIn(min = 48.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -835,10 +820,7 @@ private fun WipsSettingsCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(
-                    checked = settings.wipsEnabled,
-                    onCheckedChange = onWipsEnabledChange
-                )
+                Switch(checked = settings.wipsEnabled, onCheckedChange = null)
             }
 
             if (settings.wipsEnabled) {
@@ -883,7 +865,8 @@ private fun WipsToggle(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .accessibleToggleable(checked = checked, onCheckedChange = onCheckedChange)
+            .heightIn(min = 48.dp).padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -898,10 +881,7 @@ private fun WipsToggle(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange
-        )
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -1009,12 +989,12 @@ private fun FlipperAboutCard() {
                     Text(
                         text = "Version: 1.2",
                         style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = FlockFonts.Mono
                     )
                     Text(
                         text = "Protocol: Flock Bridge v1",
                         style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = FlockFonts.Mono
                     )
                 }
             }
@@ -1030,6 +1010,8 @@ private fun BluetoothDevicePickerDialog(
     onDismiss: () -> Unit,
     onRescan: () -> Unit
 ) {
+    // Sort once per device-list change, not on every recomposition
+    val sortedDevices = remember(devices) { devices.sortedByDescending { it.rssi } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -1071,12 +1053,13 @@ private fun BluetoothDevicePickerDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    devices.sortedByDescending { it.rssi }.forEach { device ->
+                    sortedDevices.forEach { device ->
+                        key(device.address) {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 4.dp)
-                                .clickable { onDeviceSelected(device) },
+                                .accessibleClickable(onClickLabel = "connect to this Flipper") { onDeviceSelected(device) },
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant
                             )
@@ -1102,7 +1085,7 @@ private fun BluetoothDevicePickerDialog(
                                     Text(
                                         text = device.address,
                                         style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = FlockFonts.Mono,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -1120,6 +1103,7 @@ private fun BluetoothDevicePickerDialog(
                                 )
                             }
                         }
+                        }
                     }
                 }
             }
@@ -1133,10 +1117,6 @@ private fun BluetoothDevicePickerDialog(
                 }
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

@@ -220,8 +220,9 @@ class NukeWorker @AssistedInject constructor(
          */
         suspend fun isNukePending(context: Context, workName: String): Boolean {
             val workManager = WorkManager.getInstance(context)
-            val workInfo = workManager.getWorkInfosForUniqueWork(workName).await() +
-                workManager.getWorkInfosForUniqueWork(workName + IMMEDIATE_SUFFIX).await()
+            // Flow API instead of ListenableFuture.await(), which is restricted to the WorkManager library.
+            val workInfo = workManager.getWorkInfosForUniqueWorkFlow(workName).first() +
+                workManager.getWorkInfosForUniqueWorkFlow(workName + IMMEDIATE_SUFFIX).first()
 
             return workInfo.any { info -> info.state == WorkInfo.State.ENQUEUED || info.state == WorkInfo.State.RUNNING }
         }

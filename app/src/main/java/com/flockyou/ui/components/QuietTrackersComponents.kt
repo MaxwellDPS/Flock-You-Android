@@ -13,6 +13,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import com.flockyou.data.model.DeviceType
 import com.flockyou.ui.theme.FlockTheme
@@ -55,7 +60,10 @@ fun QuietTrackersSwitchRows(
             text = QUIET_TRACKERS_TITLE.uppercase(),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .headingSemantics()
+                .semantics { contentDescription = QUIET_TRACKERS_TITLE }
         )
         Text(
             text = QUIET_TRACKERS_EXPLANATION,
@@ -84,6 +92,12 @@ internal fun quietTrackersRowLabel(count: Int, showing: Boolean): String? {
     return if (showing) "$count quiet $noun shown · Hide" else "$count $noun hidden · Show"
 }
 
+/** Spoken form of [quietTrackersRowLabel], without the "· Show" action part: "3 trackers hidden". Pure. */
+internal fun quietTrackersRowContentDescription(count: Int, showing: Boolean): String {
+    val noun = if (count == 1) "tracker" else "trackers"
+    return if (showing) "$count quiet $noun shown" else "$count $noun hidden"
+}
+
 /**
  * The way back for rows the switches hide: how many are hidden, and a tap shows / hides them.
  * Draws nothing when no tracker is quieted (all switches off, or none in the list).
@@ -100,10 +114,17 @@ fun QuietTrackersHiddenRow(
     modifier: Modifier = Modifier
 ) {
     val label = quietTrackersRowLabel(count, showing) ?: return
+    val spoken = quietTrackersRowContentDescription(count, showing)
     FilterChip(
         selected = showing,
         onClick = onToggle,
-        modifier = modifier,
+        // Read as a button with a plain label ("3 trackers hidden. Double-tap to show them") rather than a
+        // checkbox reading the "· Show" glyph. This node is outside the chip's own clickable, so it wins.
+        modifier = modifier.semantics {
+            role = Role.Button
+            contentDescription = spoken
+            onClick(label = if (showing) "Hide them" else "Show them") { onToggle(); true }
+        },
         label = { Text(text = label, style = MaterialTheme.typography.labelSmall) },
         leadingIcon = {
             Icon(

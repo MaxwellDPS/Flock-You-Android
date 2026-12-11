@@ -4,17 +4,23 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.flockyou.MainActivity
+import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.NukeSettingsRepository
 import com.flockyou.data.PrivacySettingsRepository
 import com.flockyou.data.SecuritySettingsRepository
 import com.flockyou.utils.TestHelpers
+import com.flockyou.utils.TestHelpers.assumeMainShell
+import com.flockyou.utils.TestHelpers.openSettingsHub
+import com.flockyou.utils.TestHelpers.openSettingsRow
+import com.flockyou.utils.TestHelpers.openSettingsScreen
+import com.flockyou.utils.TestHelpers.waitForNode
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.runTest
 import org.junit.After
-import org.junit.Assert.*
+import org.junit.Assert.assertFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -22,15 +28,14 @@ import org.junit.runner.RunWith
 import javax.inject.Inject
 
 /**
- * E2E tests for the Settings screens.
+ * E2E tests for the Settings hub and its Privacy and security screens, in MainActivity.
  *
- * Tests cover:
- * - Settings navigation
- * - Toggle switch persistence
- * - Settings categories display
- * - Privacy settings screen
- * - Security settings screen
- * - Nuke settings screen (UI only)
+ * Path after the UI rework: Home top bar "Settings" > hub group "Privacy and security" >
+ * "App lock" (SecuritySettingsScreen), "Data and retention" (PrivacySettingsScreen) and
+ * "Emergency wipe" (NukeSettingsScreen, only with OEM_FEATURE_NUKE_ENABLED).
+ *
+ * Tests are skipped (assumption) when MainActivity shows the permission wizard or the lock
+ * screen instead of the main shell.
  */
 @HiltAndroidTest
 @RunWith(AndroidJUnit4::class)
@@ -63,300 +68,180 @@ class SettingsScreenE2ETest {
     fun cleanup() {
         runBlocking {
             nukeSettingsRepository.setNukeEnabled(false)
+            privacySettingsRepository.setEphemeralModeEnabled(false)
         }
     }
 
-    private fun navigateToSettings() {
-        composeTestRule.waitForIdle()
-        composeTestRule.onNode(
-            hasContentDescription("Settings", substring = true, ignoreCase = true) or
-            hasText("Settings", ignoreCase = true)
-        ).performClick()
+    private fun openScreen(rowTitle: String) {
+        composeTestRule.assumeMainShell()
+        composeTestRule.openSettingsScreen(rowTitle)
+    }
+
+    /** Scrolls the current screen's LazyColumn to [matcher]. */
+    private fun scrollTo(matcher: SemanticsMatcher) {
+        composeTestRule.waitForNode(hasScrollToIndexAction())
+        composeTestRule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(matcher)
         composeTestRule.waitForIdle()
     }
 
-    // ==================== Settings Categories Tests ====================
+    // ==================== Settings hub ====================
 
     @Test
-    fun settingsScreen_displaysAllCategories() {
-        navigateToSettings()
+    fun settingsHub_showsPrivacyAndSecurityGroup() {
+        composeTestRule.assumeMainShell()
+        composeTestRule.openSettingsHub()
 
-        // Main settings should show category items
-        composeTestRule.onNode(hasText("Security", substring = true, ignoreCase = true))
-            .assertExists()
-
-        composeTestRule.onNode(hasText("Privacy", substring = true, ignoreCase = true))
-            .assertExists()
+        scrollTo(hasText("Privacy and security"))
+        composeTestRule.onAllNodesWithText("Privacy and security").onFirst().assertExists()
+        scrollTo(hasText("App lock") and hasClickAction())
+        scrollTo(hasText("Data and retention") and hasClickAction())
     }
 
     @Test
-    fun settingsScreen_categoriesAreClickable() {
-        navigateToSettings()
+    fun settingsHub_rowsAreClickable() {
+        composeTestRule.assumeMainShell()
+        composeTestRule.openSettingsHub()
 
-        // Security should be clickable
-        composeTestRule.onNode(hasText("Security", substring = true, ignoreCase = true))
-            .assertHasClickAction()
-
-        // Privacy should be clickable
-        composeTestRule.onNode(hasText("Privacy", substring = true, ignoreCase = true))
-            .assertHasClickAction()
+        scrollTo(hasText("App lock") and hasClickAction())
+        composeTestRule.onAllNodes(hasText("App lock") and hasClickAction()).onFirst().assertHasClickAction()
+        scrollTo(hasText("Data and retention") and hasClickAction())
+        composeTestRule.onAllNodes(hasText("Data and retention") and hasClickAction()).onFirst().assertHasClickAction()
     }
 
-    // ==================== Security Settings Tests ====================
+    // ==================== App lock (SecuritySettingsScreen) ====================
 
     @Test
-    fun securitySettings_displaysAppLockToggle() {
-        navigateToSettings()
+    fun appLock_displaysAppLockToggle() {
+        openScreen("App lock")
 
-        composeTestRule.onNode(hasText("Security", substring = true, ignoreCase = true))
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        // App Lock toggle should be visible
-        composeTestRule.onNode(
-            hasText("App Lock", substring = true, ignoreCase = true) or
-            hasText("Lock", substring = true, ignoreCase = true)
-        ).assertExists()
+        scrollTo(hasText("Enable App Lock"))
+        composeTestRule.onNodeWithText("Enable App Lock").assertExists()
     }
 
     @Test
-    fun securitySettings_appLockTogglePersists() = runTest {
-        navigateToSettings()
+    fun appLock_toggleDisabledWithoutPinOrBiometric() {
+        openScreen("App lock")
 
-        composeTestRule.onNode(hasText("Security", substring = true, ignoreCase = true))
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        // Find and click the toggle
-        // Note: The actual toggle mechanics depend on implementation
-        composeTestRule.waitForIdle()
-
-        // Verify setting was persisted
-        val settings = securitySettingsRepository.settings.first()
-        // The exact behavior depends on the toggle implementation
+        // A fresh install has no PIN; the switch stays off until one is set up
+        scrollTo(hasText("Enable App Lock"))
+        composeTestRule.onNode(hasText("Enable App Lock") and isToggleable()).assertIsOff()
+        val settings = runBlocking { securitySettingsRepository.settings.first() }
+        assertFalse("App lock should be off on a fresh install", settings.appLockEnabled)
     }
 
     @Test
-    fun securitySettings_displaysBiometricOption() {
-        navigateToSettings()
+    fun appLock_displaysPinSetup() {
+        openScreen("App lock")
 
-        composeTestRule.onNode(hasText("Security", substring = true, ignoreCase = true))
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        // Biometric option should be visible (if device supports it)
-        composeTestRule.onNode(
-            hasText("Biometric", substring = true, ignoreCase = true) or
-            hasText("Fingerprint", substring = true, ignoreCase = true)
-        )
+        scrollTo(hasText("Set Up PIN"))
+        composeTestRule.onNodeWithText("Set Up PIN").assertExists()
     }
 
-    // ==================== Privacy Settings Tests ====================
+    // ==================== Data and retention (PrivacySettingsScreen) ====================
 
     @Test
-    fun privacySettings_displaysEphemeralModeToggle() {
-        navigateToSettings()
+    fun dataAndRetention_displaysEphemeralModeToggle() {
+        openScreen("Data and retention")
 
-        composeTestRule.onNode(hasText("Privacy", substring = true, ignoreCase = true))
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        // Ephemeral mode toggle should be visible
-        composeTestRule.onNode(
-            hasText("Ephemeral", substring = true, ignoreCase = true) or
-            hasText("RAM", substring = true, ignoreCase = true)
-        ).assertExists()
+        scrollTo(hasText("Ephemeral mode"))
+        composeTestRule.onNodeWithText("Ephemeral mode").assertExists()
     }
 
     @Test
-    fun privacySettings_displaysRetentionPeriod() {
-        navigateToSettings()
+    fun dataAndRetention_displaysRetentionPeriod() {
+        openScreen("Data and retention")
 
-        composeTestRule.onNode(hasText("Privacy", substring = true, ignoreCase = true))
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        // Data retention option should be visible
-        composeTestRule.onNode(
-            hasText("Retention", substring = true, ignoreCase = true) or
-            hasText("Data", substring = true, ignoreCase = true)
-        ).assertExists()
+        scrollTo(hasText("Auto-delete history after"))
+        composeTestRule.onNodeWithText("Auto-delete history after").assertExists()
     }
 
     @Test
-    fun privacySettings_displaysLocationStorageToggle() {
-        navigateToSettings()
+    fun dataAndRetention_displaysLocationStorageToggle() {
+        openScreen("Data and retention")
 
-        composeTestRule.onNode(hasText("Privacy", substring = true, ignoreCase = true))
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        // Location storage toggle should be visible
-        composeTestRule.onNode(
-            hasText("Location", substring = true, ignoreCase = true)
-        ).assertExists()
+        scrollTo(hasText("Store location with detections"))
+        composeTestRule.onNodeWithText("Store location with detections").assertExists()
     }
 
     @Test
-    fun privacySettings_displaysQuickWipeOption() {
-        navigateToSettings()
+    fun dataAndRetention_displaysClearData() {
+        openScreen("Data and retention")
 
-        composeTestRule.onNode(hasText("Privacy", substring = true, ignoreCase = true))
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        // Quick wipe option should be visible
-        composeTestRule.onNode(
-            hasText("Quick", substring = true, ignoreCase = true) or
-            hasText("Wipe", substring = true, ignoreCase = true)
-        )
-    }
-
-    // ==================== Nuke Settings Tests ====================
-
-    @Test
-    fun nukeSettings_displaysMasterSwitch() {
-        navigateToSettings()
-
-        // Navigate to Nuke settings (might be under Privacy or separate)
-        composeTestRule.onNode(
-            hasText("Nuke", substring = true, ignoreCase = true) or
-            hasText("Emergency", substring = true, ignoreCase = true) or
-            hasText("Privacy", substring = true, ignoreCase = true)
-        ).performClick()
-
-        composeTestRule.waitForIdle()
-
-        // If in Privacy, look for Nuke subsection
-        composeTestRule.onNode(
-            hasText("Nuke", substring = true, ignoreCase = true) or
-            hasText("Enable", substring = true, ignoreCase = true)
-        )
+        scrollTo(hasText("Clear data"))
+        composeTestRule.onAllNodesWithText("Clear data").onFirst().assertExists()
     }
 
     @Test
-    fun nukeSettings_subOptionsDisabledWhenMasterOff() = runTest {
-        // Ensure nuke is disabled
-        nukeSettingsRepository.setNukeEnabled(false)
+    fun dataAndRetention_ephemeralToggleAsksForConfirmation() {
+        openScreen("Data and retention")
 
-        navigateToSettings()
+        scrollTo(hasText("Ephemeral mode"))
+        composeTestRule.onNode(hasText("Ephemeral mode") and isToggleable()).performClick()
 
-        // Navigate to Nuke settings
-        composeTestRule.onNode(
-            hasText("Privacy", substring = true, ignoreCase = true)
-        ).performClick()
-
+        composeTestRule.waitForNode(hasText("Enable ephemeral mode?"))
+        composeTestRule.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
         composeTestRule.waitForIdle()
 
-        // Sub-options should be disabled when master switch is off
-        // The specific assertions depend on the UI implementation
+        val settings = runBlocking { privacySettingsRepository.settings.first() }
+        assertFalse("Cancel must not enable ephemeral mode", settings.ephemeralModeEnabled)
+    }
+
+    // ==================== Emergency wipe (NukeSettingsScreen) ====================
+
+    @Test
+    fun emergencyWipe_showsArmWhenDisarmed() {
+        assumeTrue("Emergency wipe is compiled out of this build", OemFeatureFlags.NUKE_ENABLED)
+        runBlocking { nukeSettingsRepository.setNukeEnabled(false) }
+
+        openScreen("Emergency wipe")
+
+        scrollTo(hasText("Arm") and hasClickAction())
+        composeTestRule.onNode(hasText("Arm") and hasClickAction()).assertExists()
     }
 
     @Test
-    fun nukeSettings_subOptionsEnabledWhenMasterOn() = runTest {
-        // Enable nuke master switch
-        nukeSettingsRepository.setNukeEnabled(true)
+    fun emergencyWipe_showsDisarmWhenArmed() {
+        assumeTrue("Emergency wipe is compiled out of this build", OemFeatureFlags.NUKE_ENABLED)
+        runBlocking { nukeSettingsRepository.setNukeEnabled(true) }
 
-        navigateToSettings()
+        openScreen("Emergency wipe")
 
-        // Navigate to Nuke settings
-        composeTestRule.onNode(
-            hasText("Privacy", substring = true, ignoreCase = true)
-        ).performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Sub-options should be enabled when master switch is on
+        scrollTo(hasText("Disarm") and hasClickAction())
+        composeTestRule.onNode(hasText("Disarm") and hasClickAction()).assertExists()
     }
 
-    // ==================== Toggle Persistence Tests ====================
-
     @Test
-    fun settings_toggleChangesArePersisted() = runTest {
-        // This is a general persistence test
-        // The exact behavior depends on which settings are accessible
+    fun emergencyWipe_armAsksForConfirmation() {
+        assumeTrue("Emergency wipe is compiled out of this build", OemFeatureFlags.NUKE_ENABLED)
+        runBlocking { nukeSettingsRepository.setNukeEnabled(false) }
 
-        navigateToSettings()
+        openScreen("Emergency wipe")
+        scrollTo(hasText("Arm") and hasClickAction())
+        composeTestRule.onNode(hasText("Arm") and hasClickAction()).performClick()
 
-        composeTestRule.onNode(hasText("Privacy", substring = true, ignoreCase = true))
-            .performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Make a change (e.g., toggle ephemeral mode)
-        // Verify it persists
-
-        val settings = privacySettingsRepository.settings.first()
-        // Assertions depend on what was changed
+        composeTestRule.waitForNode(hasText("Arm emergency wipe?"))
     }
 
-    // ==================== Edge Cases ====================
+    // ==================== Navigation ====================
 
     @Test
-    fun settings_backNavigationWorks() {
-        navigateToSettings()
+    fun settings_backNavigationReturnsToHub() {
+        openScreen("App lock")
 
-        composeTestRule.onNode(hasText("Security", substring = true, ignoreCase = true))
-            .performClick()
+        composeTestRule.onNodeWithContentDescription("Back").performClick()
 
-        composeTestRule.waitForIdle()
-
-        // Press back
-        composeTestRule.onNode(
-            hasContentDescription("Back", substring = true, ignoreCase = true) or
-            hasContentDescription("Navigate up", substring = true, ignoreCase = true)
-        ).performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Should be back at main settings
-        composeTestRule.onNode(hasText("Security", substring = true, ignoreCase = true))
-            .assertExists()
+        composeTestRule.waitForNode(hasText("Privacy and security") or hasText("Protection"))
+        composeTestRule.onNodeWithText("Settings").assertIsDisplayed()
     }
 
     @Test
     fun settings_deepNavigationAndBackWorks() {
-        navigateToSettings()
+        openScreen("App lock")
 
-        // Navigate deep
-        composeTestRule.onNode(hasText("Security", substring = true, ignoreCase = true))
-            .performClick()
+        composeTestRule.onNodeWithContentDescription("Back").performClick()
+        composeTestRule.waitForNode(hasText("Protection"))
 
-        composeTestRule.waitForIdle()
-
-        // Navigate back
-        composeTestRule.onNode(
-            hasContentDescription("Back", substring = true, ignoreCase = true) or
-            hasContentDescription("Navigate up", substring = true, ignoreCase = true)
-        ).performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Navigate to another section
-        composeTestRule.onNode(hasText("Privacy", substring = true, ignoreCase = true))
-            .performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Should show privacy settings
-    }
-
-    @Test
-    fun settings_rapidTogglingSafelyHandled() {
-        navigateToSettings()
-
-        composeTestRule.onNode(hasText("Privacy", substring = true, ignoreCase = true))
-            .performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Rapidly toggle settings multiple times
-        // Should not crash or corrupt state
-        repeat(5) {
-            composeTestRule.onNode(
-                hasText("Ephemeral", substring = true, ignoreCase = true)
-            ).performClick()
-            composeTestRule.waitForIdle()
-        }
+        composeTestRule.openSettingsRow("Data and retention")
+        composeTestRule.waitForNode(hasText("Data and retention") and !hasClickAction())
     }
 }

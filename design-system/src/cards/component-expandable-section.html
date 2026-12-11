@@ -1,0 +1,37 @@
+<!-- card
+group: Components
+title: Expandable and Technical details sections
+description: ExpandableSection (ui/components/ExpandableSection.kt) and TechnicalDetailsSection (ui/components/TechnicalDetailsSection.kt). Where advanced-only content lives on every screen.
+height: 720
+-->
+<p class="ds-label">ExpandableSection - collapsed, with summary and count badge</p>
+<div class="card">
+  <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)">
+    <span class="muted row">{{icon:history}}</span>
+    <div class="grow"><div class="t-title-small">Cell tower history</div><div class="t-body-small muted">Last 24 hours</div></div>
+    <span class="t-label-small muted" style="background:var(--fy-surface-variant);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">12</span>
+    <span class="muted row">{{icon:expand_more}}</span>
+  </div>
+</div>
+<p class="ds-label">TechnicalDetailsSection - advanced mode, expanded by default</p>
+<div class="card">
+  <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)">
+    <span class="muted row">{{icon:tune}}</span>
+    <div class="grow"><div class="t-title-small">Technical details</div></div>
+    <span class="muted row" style="transform:rotate(180deg)">{{icon:expand_more}}</span>
+  </div>
+  <div style="padding:0 var(--fy-space-lg) var(--fy-space-md)">
+    <div class="kv t-body-small"><span>Detection ID</span><span class="t-data-medium">4f1c9a2e-77b0-4e1d</span></div>
+    <div class="kv t-body-small"><span>Method</span><span class="t-data-medium">SSID_PATTERN</span></div>
+    <div class="kv t-body-small"><span>Matched patterns</span><span class="t-data-medium">SSID: (?i)^flock[_-]?.*</span></div>
+    <div class="kv t-body-small"><span>fpScore</span><span class="t-data-medium">0.12</span></div>
+  </div>
+</div>
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Header</td><td>min <code>sizes.touchTarget</code>, <code>titleSmall</code> onSurface, icon and chevron onSurfaceVariant; heading semantics, state "Expanded" / "Collapsed"</td></tr>
+  <tr><td>Motion</td><td>chevron rotates in the layer phase; body <code>expandVertically + fadeIn</code> over <code>motion.standard</code>; snaps with reduced motion</td></tr>
+  <tr><td>Simple mode</td><td>TechnicalDetailsSection is collapsed (<code>visibleInSimpleMode = true</code>) or absent (<code>false</code>, advanced-only data)</td></tr>
+  <tr><td>Advanced mode</td><td>expanded by default; the saved state is keyed on the mode</td></tr>
+  <tr><td>Never</td><td>filter unknown keys: end the section with a <code>RawFieldsSection</code> excluding only keys that already have a bespoke row</td></tr>
+</tbody></table>

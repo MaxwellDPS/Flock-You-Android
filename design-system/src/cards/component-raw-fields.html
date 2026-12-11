@@ -1,0 +1,33 @@
+<!-- card
+group: Components
+title: Raw fields section
+description: RawFieldsSection(fields | map | obj, excludeKeys) in ui/components/RawFieldsSection.kt, flattening in RawFields.kt. The advanced-mode fallback that renders every key without a bespoke row.
+height: 640
+-->
+<p class="ds-label">Satellite API sample - nested objects, lists, maps and byte arrays flattened to dotted keys</p>
+<div class="card">
+  <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)">
+    <span class="muted row">{{icon:info_outline}}</span>
+    <div class="grow"><div class="t-title-small">All fields</div></div>
+    <span class="t-label-small muted" style="background:var(--fy-surface-variant);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">9</span>
+    <span class="muted row" style="transform:rotate(180deg)">{{icon:expand_more}}</span>
+  </div>
+  <div style="padding:0 var(--fy-space-lg) var(--fy-space-md)">
+    <div class="kv t-body-small"><span>provider</span><span class="t-data-medium">Starlink</span></div>
+    <div class="kv t-body-small"><span>orbit</span><span class="t-data-medium">LEO</span></div>
+    <div class="kv t-body-small"><span>carrierName</span><span class="t-data-medium">null</span></div>
+    <div class="kv t-body-small"><span>satellites[0].svid</span><span class="t-data-medium">12</span></div>
+    <div class="kv t-body-small"><span>satellites[0].cn0DbHz</span><span class="t-data-medium">41.5</span></div>
+    <div class="kv t-body-small"><span>technicalDetails.nrArfcn</span><span class="t-data-medium">2054166</span></div>
+    <div class="kv t-body-small"><span>technicalDetails.pci</span><span class="t-data-medium">null</span></div>
+    <div class="kv t-body-small"><span>payload</span><span class="t-data-medium">4C 00 02 15</span></div>
+    <div class="kv t-body-small"><span>emptyList</span><span class="t-data-medium">[]</span></div>
+  </div>
+</div>
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Input</td><td>a precomputed <code>List&lt;RawField&gt;</code>, a <code>Map</code>, or any object (<code>flattenRawFields</code>, depth 6)</td></tr>
+  <tr><td>Filtering</td><td>only <code>excludeKeys</code> (and their descendants) that already have a bespoke row on the same screen. Unknown keys are always shown; nulls and empty collections are shown, not dropped</td></tr>
+  <tr><td>Long lists</td><td>first 50 rows, then a "Show all N" button; every row stays reachable</td></tr>
+  <tr><td>Rows</td><td>mono <code>KeyValueRow</code>, copyable</td></tr>
+</tbody></table>

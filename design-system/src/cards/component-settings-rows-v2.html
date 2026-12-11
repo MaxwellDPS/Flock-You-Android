@@ -1,0 +1,56 @@
+<!-- card
+group: Components
+title: Settings rows (Phase 4)
+description: The rows of the reworked Settings pages. SettingsNavRow (ui/components/SettingsRows.kt, optional flag chip); PresetOptionGroup / PresetOptionCard (ui/components/settings/SettingsSelectionRows.kt); SensorSettingsRow, SettingsLinkRow, SensitivitySlider (settings/SensorSettingsRows.kt); SettingsSearchField and SettingsFooter (settings/SettingsSearchField.kt); SensorHardwareCard (ui/components/sensor/SensorHardwareCard.kt). SettingsGroup, SwitchRow and SettingsDivider are on the Settings rows card.
+height: 2060
+-->
+<p class="ds-label">SettingsNavRow(title, subtitle, icon, flag, enabled) - one button, chevron at the end; the flag is a StatusChip in the error tone</p>
+<div class="settings-group">
+  <div class="settings-row">{{icon:shield}}<div class="grow"><div class="title">Protection level</div><div class="subtitle">Balanced</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+  <div class="settings-divider"></div>
+  <div class="settings-row" aria-label="Emergency wipe, Duress PIN, dead-man switch, Status: ARMED">{{icon:delete}}<div class="grow"><div class="title">Emergency wipe</div><div class="subtitle">Duress PIN, dead-man switch</div></div><span class="chip tone-error"><span class="chip-dot"></span>ARMED</span><span class="trail">{{icon:chevron_right}}</span></div>
+  <div class="settings-divider"></div>
+  <div class="settings-row disabled" aria-disabled="true"><div class="grow"><div class="title">Flipper Zero</div><div class="subtitle">Not available in this build</div></div><span class="trail" style="opacity:var(--fy-opacity-disabled)">{{icon:chevron_right}}</span></div>
+</div>
+<p class="ds-label">PresetOptionGroup { PresetOptionCard(title, description, selected, onSelect) } - radio cards in one selectable group</p>
+<div class="stack" role="radiogroup" aria-label="Protection level" style="gap:var(--fy-space-sm)">
+  <div class="row" role="radio" aria-checked="true" style="align-items:flex-start;gap:var(--fy-space-md);padding:var(--fy-space-md) var(--fy-space-lg);border-radius:var(--fy-radius-md);border:1px solid var(--fy-primary);background:var(--fy-surface)"><span style="width:20px;height:20px;border-radius:var(--fy-radius-full);border:2px solid var(--fy-primary);box-sizing:border-box;flex:none;margin-top:var(--fy-space-xxs);display:grid;place-items:center"><span style="width:10px;height:10px;border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span></span><div class="grow"><div class="t-title-medium">Balanced</div><div class="t-body-medium muted">Everything with a low false-alarm rate. Recommended.</div></div></div>
+  <div class="row" role="radio" aria-checked="false" style="align-items:flex-start;gap:var(--fy-space-md);padding:var(--fy-space-md) var(--fy-space-lg);border-radius:var(--fy-radius-md);border:1px solid var(--fy-outline-variant)"><span style="width:20px;height:20px;border-radius:var(--fy-radius-full);border:2px solid var(--fy-on-surface-variant);box-sizing:border-box;flex:none;margin-top:var(--fy-space-xxs)"></span><div class="grow"><div class="t-title-medium">Paranoid</div><div class="t-body-medium muted">Every sensor, highest sensitivity. Expect alerts in cities.</div></div></div>
+</div>
+<p class="ds-label">SensorSettingsRow(name, hue, subtitle, checked) { SensitivitySlider(...); SettingsLinkRow(...) } - expanded and collapsed</p>
+<div class="settings-group">
+  <div class="stack" style="padding:var(--fy-space-md) var(--fy-space-lg);gap:var(--fy-space-md)">
+    <div class="row" style="gap:var(--fy-space-md)"><span class="proto-wifi" style="width:10px;height:10px;border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><div class="grow"><div class="t-body-large">Wi-Fi</div><div class="t-body-medium muted">Cameras, fake hotspots, forensic kits</div></div><span class="switch on" role="switch" aria-checked="true" aria-label="Wi-Fi"></span></div>
+    <div>
+      <div class="t-body-medium">Sensitivity</div>
+      <div class="slider" role="slider" aria-label="Sensitivity" aria-valuetext="More alerts than default"><div class="track"><div class="fill" style="width:30%"></div><div class="thumb" style="left:30%"></div></div></div>
+      <div class="slider-labels t-body-small"><span>More alerts</span><span>Default</span><span>Fewer alerts</span></div>
+    </div>
+    <div class="t-label-large" role="button" style="color:var(--fy-primary);min-height:var(--fy-size-touch-target);display:flex;align-items:center">Which devices to look for (18 of 20)</div>
+  </div>
+  <div class="settings-divider"></div>
+  <div class="settings-row"><span class="proto-gnss" style="width:10px;height:10px;border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><div class="grow"><div class="title">GNSS</div><div class="subtitle">GPS spoofing and jamming &middot; noisy in cities</div></div><span class="switch" role="switch" aria-checked="false" aria-label="GNSS"></span></div>
+</div>
+<p class="ds-label">SettingsSearchField(query, onQueryChange) and SettingsFooter(text)</p>
+<div class="row" role="searchbox" aria-label="Search settings" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:0 var(--fy-space-xs) 0 var(--fy-space-lg);border-radius:var(--fy-radius-full);background:var(--fy-surface-variant)">{{icon:search sm}}<span class="t-body-large grow">airtag</span><span class="icon-btn" role="img" aria-label="Clear search">{{icon:close}}</span></div>
+<p class="t-body-small muted" style="text-align:center;margin:var(--fy-space-md) 0">Flock You <span class="t-data-small">0.1.0</span> &middot; Sideload build &middot; all processing stays on this phone</p>
+<p class="ds-label">SensorHardwareCard(status, radio) - Wi-Fi, Bluetooth LE and RF sensor screens; absent without ESP32_SNIFFER_ENABLED or when no board is known</p>
+<div class="card pad stack">
+  <div class="t-title-small" role="heading" aria-level="3">Hardware</div>
+  <div class="row" style="gap:var(--fy-space-md)"><span class="muted row">{{icon:signal}}</span><div class="grow"><div class="t-body-medium">This phone</div><div class="t-body-small muted">Built-in Wi-Fi</div></div></div>
+  <div class="settings-divider" style="margin:0"></div>
+  <div class="row" style="gap:var(--fy-space-md)"><span class="muted row">{{icon:antenna}}</span><div class="grow"><div class="t-body-medium">ESP32 board &middot; ESP32-C5</div><div class="t-body-small muted">WiFi 2.4 and 5 GHz, Bluetooth LE</div></div><span class="chip tone-active"><span class="chip-dot"></span>Capturing</span></div>
+  <div class="kv t-body-small"><span>Port (advanced)</span><span class="t-data-medium">/dev/bus/usb/001/004</span></div>
+  <div class="kv t-body-small"><span>Records received / dropped (advanced)</span><span class="t-data-medium">18204 / 0</span></div>
+</div>
+<h3 class="ds-sub">Spec</h3>
+<table class="tok compact"><tbody>
+  <tr><td>SettingsNavRow</td><td><code>Role.Button</code> on the whole row; the flag chip is read as "Status: &lt;flag&gt;" after title and subtitle (<code>settingsFlagDescription</code>). Disabled: content at <code>opacity.disabled</code>, say why in the subtitle</td></tr>
+  <tr><td>PresetOptionCard</td><td>selected: <code>surface</code> + <code>primary</code> border; unselected: transparent + <code>outlineVariant</code> hairline. The radio ring (onSurfaceVariant, 3:1) carries the state, never the border colour alone. Spoken "Balanced, radio button, selected, 2 of 4"</td></tr>
+  <tr><td>SensorSettingsRow</td><td>hue square (protocol colour), name, subtitle, trailing switch; optimistic switch. <code>onClick</code> null: the header toggles (role Switch); set: the header opens the sensor (role Button) and the switch is its own target</td></tr>
+  <tr><td>SettingsLinkRow</td><td>primary text link inside a settings card, at least <code>sizes.touchTarget</code> tall, announced as a button</td></tr>
+  <tr><td>SensitivitySlider</td><td>"Fewer alerts / Default / More alerts" under-labels (flipped with <code>moreAlertsAtStart</code>); local state, <code>onValueChangeFinished</code> once on release; spoken state "Default" / "More alerts than default" / "Fewer alerts than default"; advanced mode shows "value (default n)" in <code>dataSmall</code></td></tr>
+  <tr><td>SettingsSearchField</td><td>single line, leading search icon, trailing clear while there is text, IME action Search; the caller filters outside composition</td></tr>
+  <tr><td>SettingsFooter</td><td>centred <code>bodySmall</code> onSurfaceVariant at the end of a page; version text from BuildConfig</td></tr>
+  <tr><td>SensorHardwareCard</td><td>the phone's own radio, a "Waiting for USB permission" row, each ESP32 board whose doing text names the radio (and boards that failed to open) with a Capturing / Not capturing / Not working chip. Advanced adds port, firmware, record counts, the other boards and <code>RawFieldsSection</code> of the sniffer status. The screen collects only <code>rememberSensorHardwareVisible</code>; the card collects <code>MainViewModel.hardwareState</code> inside its item</td></tr>
+</tbody></table>

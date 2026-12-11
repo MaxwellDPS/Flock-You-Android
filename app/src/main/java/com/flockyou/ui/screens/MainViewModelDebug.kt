@@ -548,7 +548,14 @@ fun MainViewModel.exportAllDebugInfo(): String {
             sb.appendLine("  Time: ${dateFormat.format(java.util.Date(detection.timestamp))}")
             sb.appendLine("  Protocol: ${detection.protocol}, Method: ${detection.detectionMethod}")
             sb.appendLine("  Threat: ${detection.threatLevel} (score: ${detection.threatScore})")
-            sb.appendLine("  MAC: ${detection.macAddress ?: "unknown"}")
+            // Only a hardware address is printed as MAC (DetectionAddress); other row keys keep their value
+            val address = com.flockyou.domain.usecase.ExportAddressColumns.of(detection.macAddress)
+            when {
+                address.mac != null -> sb.appendLine("  MAC: ${address.mac}")
+                address.sourceKey != null -> sb.appendLine("  Source key: ${address.sourceKey}")
+                address.identifier != null -> sb.appendLine("  Identifier: ${address.identifier}")
+                else -> sb.appendLine("  MAC: unknown")
+            }
             sb.appendLine("  RSSI: ${detection.rssi}dBm")
             detection.matchedPatterns?.let { sb.appendLine("  Patterns: $it") }
             detection.manufacturer?.let { sb.appendLine("  Manufacturer: $it") }

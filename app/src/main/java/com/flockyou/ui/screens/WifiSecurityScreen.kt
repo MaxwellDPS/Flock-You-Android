@@ -1,1066 +1,484 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.flockyou.ui.screens
 
-import androidx.compose.animation.*
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.outlined.WifiFind
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flockyou.config.OemFeatureFlags
+import com.flockyou.data.DetectionSettings
+import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionProtocol
+import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.RogueWifiMonitor
-import com.flockyou.service.RogueWifiMonitor.*
-import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.*
+import com.flockyou.service.SubsystemStatus
+import com.flockyou.ui.components.ActiveProbeBanner
+import com.flockyou.ui.components.DetectionRow
+import com.flockyou.ui.components.DetectionRowModel
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.buildDetectionRowModel
+import com.flockyou.ui.components.lastSeenAt
+import com.flockyou.ui.components.presentation
+import com.flockyou.ui.components.sensor.SensorEmptyState
+import com.flockyou.ui.components.sensor.SensorHardwareRadio
+import com.flockyou.ui.components.sensor.SensorHeaderStatus
+import com.flockyou.ui.components.sensor.SensorLinkRow
+import com.flockyou.ui.components.sensor.SensorScreen
+import com.flockyou.ui.components.sensor.rememberSensorHardwareVisible
+import com.flockyou.ui.components.sensor.sensorHardwareSection
+import com.flockyou.ui.components.sensor.sensorSection
+import com.flockyou.ui.components.sensor.sensorSectionHeader
+import com.flockyou.ui.components.toColor
+import com.flockyou.ui.navigation.ProtectionSensors
+import com.flockyou.ui.navigation.Route
+import com.flockyou.ui.theme.FlockTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+
+/*
+ * Wi-Fi sensor screen on the shared SensorScreen scaffold, laid out as Wifi.dc.html: one list, no tabs.
+ *
+ * Order: active-confirm banner (while active confirm is on), not-scanning banner, open-threat banner (worst Wi-Fi
+ * threat, "Open detection" when it is stored), Scanning card (deep-idle Paused state, monitor-mode row with the live
+ * monitor status on OEM builds), Hardware (ESP32 boards capturing Wi-Fi, ESP32 builds only), Flagged networks
+ * (Wi-Fi detections of the last 24 hours + networks the rogue-AP monitor flagged), Wi-Fi threats (every WifiAnomaly), the last 24 hours strip,
+ * Wi-Fi events (24 h in simple mode, the whole timeline in advanced mode), "What this sensor watches", Technical
+ * details (collapsed in simple mode, expanded in advanced mode) and, in advanced mode, the Wi-Fi sensor diagnostics.
+ *
+ * Simple mode shows the first few rows of each list with an "All" action; advanced mode shows every row.
+ * Cards live in WifiSensorSections.kt / WifiSensorScanning.kt, technical details in WifiSensorTechnical.kt.
+ */
+
+private const val DAY_MS = 24 * 60 * 60 * 1000L
+
+/** Rows of each list shown in simple mode before "All". */
+private const val SIMPLE_PREVIEW = 3
+
+/** Most Wi-Fi detections listed here; the rest are one tap away in Detections. */
+private const val WIFI_DETECTIONS_CAP = 200
 
 /**
- * WiFi Security Screen
+ * The derived lists of the Wi-Fi screen, computed off the main thread once per new [WifiSecurityUiState].
  *
- * Dedicated screen for WiFi threat detection:
- * - Evil twin AP detection
- * - Deauth attack detection
- * - Hidden camera WiFi networks
- * - Surveillance van detection
- * - Rogue access points
- * - Following network detection
+ * @param anomalies unique by id, newest first (the FP-filtered list the screen always showed).
+ * @param networks newest first, one entry per BSSID (duplicate lazy keys throw).
+ * @param eventsAll the whole retained timeline, unique by id, newest first.
+ * @param events24h [eventsAll] of the last 24 hours.
+ * @param channelsByCount every channel with its network count, most congested first.
+ * @param topAnomaly the open-threat banner: the most severe anomaly above INFO, newest first among equals.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@Immutable
+internal data class WifiScreenModel(
+    val state: WifiSecurityUiState,
+    val anomalies: List<RogueWifiMonitor.WifiAnomaly>,
+    val networks: List<RogueWifiMonitor.SuspiciousNetwork>,
+    val eventsAll: List<RogueWifiMonitor.WifiEvent>,
+    val events24h: List<RogueWifiMonitor.WifiEvent>,
+    val channelsByCount: List<Pair<Int, Int>>,
+    val anomalies24h: Int,
+    val topAnomaly: RogueWifiMonitor.WifiAnomaly? = null
+)
+
+/** Pure: sorts and de-duplicates [state] for the screen. */
+internal fun prepareWifiScreenModel(state: WifiSecurityUiState, now: Long): WifiScreenModel {
+    val events = state.events.distinctBy { it.id }.sortedByDescending { it.timestamp }
+    val anomalies = state.anomalies.distinctBy { it.id }.sortedByDescending { it.timestamp }
+    return WifiScreenModel(
+        state = state,
+        anomalies = anomalies,
+        networks = state.suspiciousNetworks.sortedByDescending { it.lastSeen }.distinctBy { it.bssid },
+        eventsAll = events,
+        events24h = events.filter { now - it.timestamp <= DAY_MS },
+        channelsByCount = state.rogueWifiStatus?.channelCongestion
+            ?.toList()
+            ?.sortedWith(compareByDescending<Pair<Int, Int>> { it.second }.thenBy { it.first })
+            .orEmpty(),
+        anomalies24h = anomalies.count { now - it.timestamp <= DAY_MS },
+        // anomalies is newest first, so maxBy keeps the newest of the most severe ones
+        topAnomaly = anomalies
+            .filter { it.severity.severity > ThreatLevel.INFO.severity }
+            .maxByOrNull { it.severity.severity }
+    )
+}
+
+/** One Wi-Fi detection row: its row model and the entity (advanced identity line). */
+@Immutable
+internal data class WifiDetectionItem(val model: DetectionRowModel, val detection: Detection)
+
+/** Wi-Fi detections of the last 24 hours, newest first, at most [WIFI_DETECTIONS_CAP], with the total. */
+@Immutable
+internal data class WifiDetections(val items: List<WifiDetectionItem>, val total: Int, val ids: Set<String>)
+
+/** Pure: the Wi-Fi detections of the last 24 hours, newest first. */
+internal fun prepareWifiDetections(detections: List<Detection>, now: Long): WifiDetections {
+    val cutoff = now - DAY_MS
+    val wifi = detections
+        .filter { it.protocol == DetectionProtocol.WIFI && it.lastSeenAt() >= cutoff }
+        .distinctBy { it.id }
+        .sortedWith(compareByDescending<Detection> { it.lastSeenAt() }.thenBy { it.id })
+    return WifiDetections(
+        items = wifi.take(WIFI_DETECTIONS_CAP).map { WifiDetectionItem(buildDetectionRowModel(it, now), it) },
+        total = wifi.size,
+        ids = detections.asSequence().filter { it.protocol == DetectionProtocol.WIFI }.map { it.id }.toSet()
+    )
+}
+
+/** The status pill of the header. [SubsystemStatus.Paused] (device idle) always shows as "Paused". */
+internal fun wifiHeaderStatus(status: SubsystemStatus, isScanning: Boolean): SensorHeaderStatus = when {
+    status is SubsystemStatus.Paused -> SensorHeaderStatus("Paused", StatusTone.PAUSED, detail = status.reason)
+    status is SubsystemStatus.Active -> SensorHeaderStatus("Scanning", StatusTone.ACTIVE)
+    !isScanning && status is SubsystemStatus.Idle -> SensorHeaderStatus("Not scanning", StatusTone.INACTIVE)
+    else -> status.presentation().let { SensorHeaderStatus(it.label, it.tone, detail = it.detail) }
+}
+
+/** "Show all" state of the lists in simple mode (advanced mode always shows every row). */
+private class WifiListExpansion(
+    val flagged: Boolean,
+    val threats: Boolean,
+    val events: Boolean,
+    val onFlagged: () -> Unit,
+    val onThreats: () -> Unit,
+    val onEvents: () -> Unit
+)
+
+/**
+ * WiFi Security screen: evil twin, deauth, hidden camera, surveillance van, rogue AP, following network and
+ * karma detection, plus the WiFi scan throttle / device-idle state.
+ */
 @Composable
 fun WifiSecurityScreen(
-    viewModel: MainViewModel = hiltViewModel(),
-    onNavigateBack: () -> Unit
+    viewModel: MainViewModel,
+    onNavigateBack: () -> Unit,
+    onNavigate: (Route) -> Unit = {}
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    // Only the Wi-Fi slice; sorting and de-duplication run on Dispatchers.Default, not in composition.
+    val modelFlow = remember(viewModel) {
+        viewModel.wifiSecurityState
+            .map { prepareWifiScreenModel(it, System.currentTimeMillis()) }
+            .flowOn(Dispatchers.Default)
+    }
+    val initialModel = remember(viewModel) {
+        prepareWifiScreenModel(viewModel.wifiSecurityState.value, System.currentTimeMillis())
+    }
+    val model by modelFlow.collectAsStateWithLifecycle(initialValue = initialModel)
 
-    val wifiStatus = uiState.rogueWifiStatus
-    val wifiAnomalies = viewModel.getFilteredRogueWifiAnomalies()
-    val suspiciousNetworks = uiState.suspiciousNetworks
-    val isScanning = uiState.isScanning
-
-    val tabs = listOf("Status", "Threats", "Networks")
-
-    // Pager state for swipe navigation between tabs
-    val pagerState = rememberPagerState(
-        initialPage = 0,
-        pageCount = { tabs.size }
+    // Wi-Fi detections: only the detection list (by reference) is taken from the main state, filtered off-main.
+    val detectionsFlow = remember(viewModel) {
+        viewModel.uiState
+            .map { it.detections }
+            .distinctUntilChanged { a, b -> a === b }
+            .map { prepareWifiDetections(it, System.currentTimeMillis()) }
+            .flowOn(Dispatchers.Default)
+    }
+    val detections by detectionsFlow.collectAsStateWithLifecycle(
+        initialValue = WifiDetections(emptyList(), 0, emptySet())
     )
-    val coroutineScope = rememberCoroutineScope()
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("WiFi Security")
-                        Text(
-                            text = "Evil twin & rogue AP detection",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    // Clear button removed - no clear function in viewModel
-                }
-            )
-        }
-    ) { paddingValues ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-        ) {
-            // Tab row with swipe support
-            TabRow(selectedTabIndex = pagerState.currentPage) {
-                tabs.forEachIndexed { index, title ->
-                    Tab(
-                        selected = pagerState.currentPage == index,
-                        onClick = {
-                            if (pagerState.currentPage != index && !pagerState.isScrollInProgress) {
-                                coroutineScope.launch {
-                                    pagerState.animateScrollToPage(index)
-                                }
-                            }
-                        },
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = when (index) {
-                                        0 -> Icons.Default.Wifi
-                                        1 -> Icons.Default.Warning
-                                        else -> Icons.Outlined.WifiFind
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(title)
-                                when (index) {
-                                    1 -> if (wifiAnomalies.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Badge(
-                                            containerColor = MaterialTheme.colorScheme.error
-                                        ) { Text(wifiAnomalies.size.toString()) }
-                                    }
-                                    2 -> if (suspiciousNetworks.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Badge { Text(suspiciousNetworks.size.toString()) }
-                                    }
-                                }
-                            }
-                        }
-                    )
-                }
-            }
-
-            // Scanning status banner
-            if (!isScanning) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.tertiaryContainer
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Start scanning to monitor WiFi security",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                    }
-                }
-            }
-
-            // Swipeable HorizontalPager for tab content
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize()
-            ) { page ->
-                when (page) {
-                    0 -> WifiStatusContent(
-                        wifiStatus = wifiStatus,
-                        isScanning = isScanning
-                    )
-                    1 -> WifiThreatsContent(
-                        anomalies = wifiAnomalies,
-                        onClear = null
-                    )
-                    2 -> SuspiciousNetworksContent(
-                        networks = suspiciousNetworks
-                    )
-                }
-            }
-        }
+    // Monitor-mode switch (OEM builds only): read from the multi-process detection settings store.
+    val monitorFlow: Flow<Boolean?> = remember(viewModel) {
+        viewModel.settingsRepository.settings.map<DetectionSettings, Boolean?> { it.enableWifiMonitorMode }
+            .distinctUntilChanged()
     }
-}
+    val monitorModeOn by if (OemFeatureFlags.WIFI_MONITOR_ENABLED) {
+        monitorFlow.collectAsStateWithLifecycle(initialValue = null)
+    } else {
+        remember { mutableStateOf<Boolean?>(null) }
+    }
 
-@Composable
-private fun WifiStatusContent(
-    wifiStatus: WifiEnvironmentStatus?,
-    isScanning: Boolean
-) {
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    val enabledMap by viewModel.sensorEnabledState.collectAsStateWithLifecycle()
+    val advanced = LocalAdvancedMode.current
+
+    // active-confirm wiring: the banner is the first item while active confirm is on. Visibility is collected here
+    // (builds without monitor mode never create the view model) so no empty item leaves a gap in the list.
+    val activeConfirmOn by if (OemFeatureFlags.WIFI_MONITOR_ENABLED) {
+        val activeConfirm: ActiveConfirmViewModel = hiltViewModel()
+        activeConfirm.bannerVisible.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf(false) }
+    }
+
+    // Live Wi-Fi monitor status for the monitor-mode row: only that field of hardwareState, collected in its item.
+    val monitorStatusFlow = remember(viewModel) {
+        viewModel.hardwareState.map { it.wifiMonitorStatus }.distinctUntilChanged()
+    }
+    // Hardware card (ESP32 boards): the screen collects only whether it shows; the card collects the rest.
+    val hardwareVisible = rememberSensorHardwareVisible(viewModel.hardwareState)
+
+    var showAllFlagged by rememberSaveable { mutableStateOf(false) }
+    var showAllThreats by rememberSaveable { mutableStateOf(false) }
+    var showAllEvents by rememberSaveable { mutableStateOf(false) }
+    // Remembered toggles: the section headers get the same lambda instances on every recomposition.
+    val onToggleFlagged = remember { { showAllFlagged = !showAllFlagged } }
+    val onToggleThreats = remember { { showAllThreats = !showAllThreats } }
+    val onShowAllEvents = remember { { showAllEvents = true } }
+    val expansion = WifiListExpansion(
+        flagged = advanced || showAllFlagged,
+        threats = advanced || showAllThreats,
+        events = advanced || showAllEvents,
+        onFlagged = onToggleFlagged,
+        onThreats = onToggleThreats,
+        onEvents = onShowAllEvents
+    )
+
+    val state = model.state
+    val onEnabledChange = remember(viewModel) {
+        { on: Boolean -> viewModel.setSensorEnabled(DetectionProtocol.WIFI, on); Unit }
+    }
+    val onOpenDetection = remember(onNavigate) { { id: String -> onNavigate(Route.DetectionDetail(id)) } }
+    val onOpenMonitorSettings = remember(onNavigate) { { onNavigate(Route.ProtectionSensor(ProtectionSensors.WIFI)) } }
+    val onOpenAllDetections = remember(onNavigate) { { onNavigate(Route.Detections) } }
+    val onOpenServiceHealth = remember(onNavigate) { { onNavigate(Route.ServiceHealth) } }
+
+    SensorScreen(
+        title = "Wi-Fi",
+        onNavigateBack = onNavigateBack,
+        status = wifiHeaderStatus(state.wifiStatus, state.isScanning),
+        enabled = enabledMap[DetectionProtocol.WIFI],
+        onEnabledChange = onEnabledChange,
+        hue = DetectionProtocol.WIFI.toColor()
     ) {
-        // Main status card
-        item {
-            WifiEnvironmentCard(wifiStatus = wifiStatus, isScanning = isScanning)
-        }
-
-        // Evil twin detection card
-        if (wifiStatus != null) {
-            item {
-                EvilTwinDetectionCard(wifiStatus = wifiStatus)
-            }
-
-            // Channel analysis card
-            item {
-                ChannelAnalysisCard(wifiStatus = wifiStatus)
-            }
-
-            // Network stats card
-            item {
-                NetworkStatsCard(wifiStatus = wifiStatus)
+        if (activeConfirmOn) {
+            sensorSection(key = "active-probe-banner", contentType = "wifi-active-probe") {
+                // Already one merged node with a polite live region: read once, announced when it appears.
+                ActiveProbeBanner(visible = true)
             }
         }
-
-        // Info card
-        item {
-            WifiSecurityInfoCard()
-        }
-
-        item {
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-    }
-}
-
-@Composable
-private fun WifiEnvironmentCard(
-    wifiStatus: WifiEnvironmentStatus?,
-    isScanning: Boolean
-) {
-    val threatColor = when {
-        wifiStatus == null -> Color(0xFF9E9E9E)
-        wifiStatus.potentialEvilTwins > 0 -> Color(0xFFD32F2F)
-        wifiStatus.suspiciousNetworks > 3 -> Color(0xFFFF9800)
-        wifiStatus.suspiciousNetworks > 0 -> Color(0xFFFFC107)
-        else -> Color(0xFF4CAF50)
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = threatColor.copy(alpha = 0.1f)
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Wifi,
-                            contentDescription = null,
-                            modifier = Modifier.size(48.dp),
-                            tint = threatColor
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isScanning) Color(0xFF4CAF50)
-                                    else Color(0xFF9E9E9E)
-                                )
-                        )
-                    }
-
-                    Column {
-                        Text(
-                            text = "WiFi Environment",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = when {
-                                wifiStatus == null -> "Not scanning"
-                                wifiStatus.potentialEvilTwins > 0 -> "Evil twin detected!"
-                                wifiStatus.suspiciousNetworks > 0 -> "${wifiStatus.suspiciousNetworks} suspicious"
-                                else -> "Environment appears safe"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                // Threat indicator
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = threatColor
-                ) {
-                    Text(
-                        text = when {
-                            wifiStatus == null -> "?"
-                            wifiStatus.potentialEvilTwins > 0 -> "!"
-                            wifiStatus.suspiciousNetworks > 0 -> wifiStatus.suspiciousNetworks.toString()
-                            else -> "OK"
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                }
-            }
-
-            if (wifiStatus != null) {
-                Spacer(modifier = Modifier.height(16.dp))
-                Divider()
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Quick stats row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    WifiStatItem(
-                        icon = Icons.Default.Wifi,
-                        label = "Networks",
-                        value = wifiStatus.totalNetworks.toString()
-                    )
-                    WifiStatItem(
-                        icon = Icons.Default.LockOpen,
-                        label = "Open",
-                        value = wifiStatus.openNetworks.toString(),
-                        highlight = wifiStatus.openNetworks > 5
-                    )
-                    WifiStatItem(
-                        icon = Icons.Default.VisibilityOff,
-                        label = "Hidden",
-                        value = wifiStatus.hiddenNetworks.toString(),
-                        highlight = wifiStatus.hiddenNetworks > 3
-                    )
-                    WifiStatItem(
-                        icon = Icons.Default.PersonSearch,
-                        label = "Evil Twins",
-                        value = wifiStatus.potentialEvilTwins.toString(),
-                        highlight = wifiStatus.potentialEvilTwins > 0
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WifiStatItem(
-    icon: ImageVector,
-    label: String,
-    value: String,
-    highlight: Boolean = false
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(24.dp),
-            tint = if (highlight) MaterialTheme.colorScheme.error
-                   else MaterialTheme.colorScheme.primary
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
-            color = if (highlight) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
-private fun EvilTwinDetectionCard(wifiStatus: WifiEnvironmentStatus) {
-    val hasEvilTwins = wifiStatus.potentialEvilTwins > 0
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = if (hasEvilTwins) {
-                Color(0xFFD32F2F).copy(alpha = 0.1f)
+        wifiBanners(model = model, storedIds = detections.ids, onOpenDetection = onOpenDetection)
+        sensorSectionHeader(key = "scanning-header", title = "Scanning")
+        sensorSection(key = "scanning", contentType = "wifi-scanning") {
+            val env = state.rogueWifiStatus
+            val environment = remember(env) { wifiEnvironmentSummary(env) }
+            val monitorStatus by if (OemFeatureFlags.WIFI_MONITOR_ENABLED) {
+                monitorStatusFlow.collectAsStateWithLifecycle(
+                    initialValue = remember(viewModel) { viewModel.hardwareState.value.wifiMonitorStatus }
+                )
             } else {
-                Color(0xFF4CAF50).copy(alpha = 0.1f)
+                remember { mutableStateOf<SubsystemStatus>(SubsystemStatus.Idle) }
             }
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = if (hasEvilTwins) Icons.Default.Warning else Icons.Default.CheckCircle,
-                contentDescription = null,
-                tint = if (hasEvilTwins) Color(0xFFD32F2F) else Color(0xFF4CAF50),
-                modifier = Modifier.size(40.dp)
+            WifiScanningCard(
+                status = state.wifiStatus,
+                isScanning = state.isScanning,
+                scanStats = state.scanStats,
+                networks = env?.totalNetworks,
+                environment = environment,
+                monitorModeAvailable = OemFeatureFlags.WIFI_MONITOR_ENABLED,
+                monitorModeOn = monitorModeOn,
+                monitorStatus = monitorStatus,
+                onOpenMonitorSettings = onOpenMonitorSettings
             )
-            Spacer(modifier = Modifier.width(16.dp))
-            Column {
-                Text(
-                    text = if (hasEvilTwins) "Evil Twin Warning" else "No Evil Twins Detected",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (hasEvilTwins) Color(0xFFD32F2F) else Color(0xFF4CAF50)
-                )
-                Text(
-                    text = if (hasEvilTwins) {
-                        "${wifiStatus.potentialEvilTwins} SSIDs have multiple APs - may indicate evil twin attack"
-                    } else {
-                        "No duplicate SSIDs from different sources detected"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ChannelAnalysisCard(wifiStatus: WifiEnvironmentStatus) {
-    var expanded by remember { mutableStateOf(false) }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = { expanded = !expanded }
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.BarChart,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Channel Congestion",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                Icon(
-                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Summary
-            val maxCongestion = wifiStatus.channelCongestion.maxByOrNull { it.value }
-            if (maxCongestion != null) {
-                Text(
-                    text = "Most congested: Channel ${maxCongestion.key} (${maxCongestion.value} networks)",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-
-            AnimatedVisibility(visible = expanded) {
-                Column {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Divider()
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Show top 5 congested channels
-                    val topChannels = wifiStatus.channelCongestion
-                        .toList()
-                        .sortedByDescending { it.second }
-                        .take(5)
-
-                    topChannels.forEach { (channel, count) ->
-                        ChannelBar(
-                            channel = channel,
-                            count = count,
-                            maxCount = topChannels.maxOfOrNull { it.second } ?: 1
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChannelBar(
-    channel: Int,
-    count: Int,
-    maxCount: Int
-) {
-    val fraction = count.toFloat() / maxCount
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = "Ch $channel",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.width(50.dp)
+        sensorHardwareSection(
+            visible = hardwareVisible,
+            hardware = viewModel.hardwareState,
+            initial = viewModel.hardwareState.value,
+            radio = SensorHardwareRadio.WIFI
         )
-        LinearProgressIndicator(
-            progress = fraction,
-            modifier = Modifier
-                .weight(1f)
-                .height(8.dp)
-                .clip(RoundedCornerShape(4.dp)),
-            color = when {
-                count > 10 -> Color(0xFFD32F2F)
-                count > 5 -> Color(0xFFFF9800)
-                else -> Color(0xFF4CAF50)
-            },
-            trackColor = MaterialTheme.colorScheme.surfaceVariant
+        wifiFlagged(
+            model = model,
+            detections = detections,
+            showAll = expansion.flagged,
+            advanced = advanced,
+            onToggle = expansion.onFlagged,
+            onOpenDetection = onOpenDetection,
+            onOpenAllDetections = onOpenAllDetections
         )
-        Text(
-            text = count.toString(),
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.width(30.dp),
-            fontFamily = FontFamily.Monospace
+        wifiThreats(
+            model = model,
+            storedIds = detections.ids,
+            showAll = expansion.threats,
+            advanced = advanced,
+            onToggle = expansion.onThreats,
+            onOpenDetection = onOpenDetection
         )
-    }
-}
-
-@Composable
-private fun NetworkStatsCard(wifiStatus: WifiEnvironmentStatus) {
-    Card(
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Analytics,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "Network Analysis",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            WifiDetailRow("Total Networks", wifiStatus.totalNetworks.toString())
-            WifiDetailRow("Open Networks", wifiStatus.openNetworks.toString())
-            WifiDetailRow("Hidden Networks", wifiStatus.hiddenNetworks.toString())
-            WifiDetailRow("Potential Evil Twins", wifiStatus.potentialEvilTwins.toString())
-            WifiDetailRow("Suspicious Networks", wifiStatus.suspiciousNetworks.toString())
-            wifiStatus.strongestSignal?.let { signal ->
-                WifiDetailRow("Strongest Signal", "${signal}dBm")
-            }
-
-            val dateFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-            WifiDetailRow("Last Scan", dateFormat.format(Date(wifiStatus.lastScanTime)))
-        }
-    }
-}
-
-@Composable
-private fun WifiDetailRow(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium,
-            fontFamily = FontFamily.Monospace
-        )
-    }
-}
-
-@Composable
-private fun WifiSecurityInfoCard() {
-    Card(
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Info,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "About WiFi Security",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = "This module monitors for WiFi-based threats:",
-                style = MaterialTheme.typography.bodyMedium
+        sensorSection(key = "history", contentType = "wifi-history") {
+            WifiHistoryCard(
+                buckets = state.history24h,
+                events24h = model.events24h.size,
+                anomalies24h = model.anomalies24h,
+                onSeeAll = expansion.onEvents
             )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            val threats = listOf(
-                "Evil Twin" to "Same SSID from multiple APs - may be impersonating trusted network",
-                "Deauth Attack" to "Rapid disconnections - may force you onto rogue AP",
-                "Hidden Cameras" to "IoT cameras broadcasting WiFi (Hikvision, Dahua, etc.)",
-                "Surveillance Van" to "Mobile hotspots with surveillance-related SSIDs",
-                "Following Network" to "Network seen at multiple locations - may be tracking you",
-                "Karma Attack" to "AP responding to any SSID probe requests"
+        }
+        wifiEvents(model = model, advanced = advanced, showAll = expansion.events, onShowAll = expansion.onEvents)
+        sensorSection(key = "about", contentType = "wifi-explainer") { WifiAboutCard() }
+        sensorSection(key = "technical", contentType = "wifi-technical") {
+            WifiTechnicalDetailsSection(
+                model = model,
+                monitorModeAvailable = OemFeatureFlags.WIFI_MONITOR_ENABLED,
+                monitorModeOn = monitorModeOn,
+                wifiDetectionsTotal = detections.total,
+                onOpenServiceHealth = onOpenServiceHealth
             )
-
-            threats.forEach { (name, desc) ->
-                Text(
-                    text = "• $name",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "  $desc",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-            }
+        }
+        sensorSection(key = "diagnostics", contentType = "wifi-diagnostics") {
+            WifiDiagnosticsSection(viewModel = viewModel, wifiStatus = state.wifiStatus)
         }
     }
 }
 
-@Composable
-private fun WifiThreatsContent(
-    anomalies: List<WifiAnomaly>,
-    onClear: (() -> Unit)? = null
+/** Not-scanning banner, the open-threat banner, and the evil-twin banner when no threat banner is shown. */
+private fun LazyListScope.wifiBanners(
+    model: WifiScreenModel,
+    storedIds: Set<String>,
+    onOpenDetection: (String) -> Unit
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (anomalies.isEmpty()) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp),
-                            tint = Color(0xFF4CAF50)
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "No WiFi Threats",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color(0xFF4CAF50)
-                        )
-                        Text(
-                            text = "No suspicious WiFi activity detected",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+    val state = model.state
+    val env = state.rogueWifiStatus
+    if (!state.isScanning && state.wifiStatus !is SubsystemStatus.Paused) {
+        sensorSection(key = "not-scanning", contentType = "wifi-banner") { WifiNotScanningBanner() }
+    }
+    val top = model.topAnomaly
+    if (top != null) {
+        val stored = top.id in storedIds
+        sensorSection(key = "threat-banner", contentType = "wifi-banner") {
+            val open = remember(top.id, stored, onOpenDetection) {
+                if (stored) ({ onOpenDetection(top.id) }) else null
             }
-        } else {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "WiFi Threats (${anomalies.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    onClear?.let { clearAction ->
-                        TextButton(onClick = clearAction) {
-                            Text("Clear All")
-                        }
-                    }
-                }
-            }
-
-            items(
-                items = anomalies.sortedByDescending { it.timestamp },
-                key = { it.id }
-            ) { anomaly ->
-                WifiAnomalyCard(anomaly = anomaly, dateFormat = dateFormat)
-            }
+            WifiThreatBanner(anomaly = top, openCount = model.anomalies.size, onOpen = open)
         }
-
-        item {
-            Spacer(modifier = Modifier.height(16.dp))
+    } else if (env != null && env.potentialEvilTwins > 0) {
+        sensorSection(key = "evil-twin-banner", contentType = "wifi-banner") {
+            WifiEvilTwinBanner(evilTwins = env.potentialEvilTwins)
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun WifiAnomalyCard(
-    anomaly: WifiAnomaly,
-    dateFormat: SimpleDateFormat
+/** "Flagged networks": Wi-Fi detections of the last 24 hours, then the networks the rogue-AP monitor flagged. */
+private fun LazyListScope.wifiFlagged(
+    model: WifiScreenModel,
+    detections: WifiDetections,
+    showAll: Boolean,
+    advanced: Boolean,
+    onToggle: () -> Unit,
+    onOpenDetection: (String) -> Unit,
+    onOpenAllDetections: () -> Unit
 ) {
-    val severityColor = com.flockyou.ui.theme.FlockTheme.colors.threat(anomaly.severity).accent
-
-    var expanded by remember { mutableStateOf(false) }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = severityColor.copy(alpha = 0.1f)
-        ),
-        onClick = { expanded = !expanded }
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        text = anomaly.type.emoji,
-                        style = MaterialTheme.typography.titleLarge
-                    )
-
-                    Column {
-                        Text(
-                            text = anomaly.type.displayName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        anomaly.ssid?.let { ssid ->
-                            Text(
-                                text = ssid,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Text(
-                            text = dateFormat.format(Date(anomaly.timestamp)),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = severityColor.copy(alpha = 0.2f)
-                ) {
-                    Text(
-                        text = anomaly.confidence.displayName.split(" ")[0],
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = severityColor
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = anomaly.description,
-                style = MaterialTheme.typography.bodyMedium
+    val total = detections.items.size + model.networks.size
+    val canToggle = !advanced && total > SIMPLE_PREVIEW * 2
+    sensorSectionHeader(
+        key = "flagged-header",
+        title = "Flagged networks",
+        action = if (canToggle) (if (showAll) "Fewer" else "All ($total)") to onToggle else null
+    )
+    if (total == 0) {
+        sensorSection(key = "flagged-empty", contentType = "wifi-empty") {
+            SensorEmptyState(
+                icon = Icons.Outlined.WifiFind,
+                title = "No flagged networks",
+                body = "All detected networks appear normal"
             )
-
-            AnimatedVisibility(visible = expanded) {
-                Column {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Divider()
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Text(
-                        text = "Technical Details:",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = anomaly.technicalDetails,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    anomaly.bssid?.let { bssid ->
-                        Spacer(modifier = Modifier.height(8.dp))
-                        WifiDetailRow("BSSID", bssid)
-                    }
-                    anomaly.rssi?.let { rssi ->
-                        WifiDetailRow("Signal", "${rssi}dBm")
-                    }
-
-                    if (anomaly.contributingFactors.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "Contributing Factors:",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        anomaly.contributingFactors.forEach { factor ->
-                            Text(
-                                text = "• $factor",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    if (anomaly.relatedNetworks.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "Related Networks:",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        anomaly.relatedNetworks.take(5).forEach { network ->
-                            Text(
-                                text = "• $network",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-
-            Row(
+        }
+        return
+    }
+    val shownDetections = if (showAll || !canToggle) detections.items else detections.items.take(SIMPLE_PREVIEW)
+    shownDetections.forEach { item ->
+        sensorSection(key = "wifi-detection-${item.model.id}", contentType = "wifi-detection") {
+            val id = item.model.id
+            val onClick = remember(id, onOpenDetection) { { onOpenDetection(id) } }
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center
+                shape = FlockTheme.shapes.md,
+                color = MaterialTheme.colorScheme.surface
             ) {
-                Icon(
-                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                DetectionRow(model = item.model, onClick = onClick, detection = item.detection)
             }
+        }
+    }
+    if ((showAll || !canToggle) && detections.total > detections.items.size) {
+        sensorSection(key = "flagged-all-detections", contentType = "wifi-link") {
+            SensorLinkRow(
+                icon = Icons.AutoMirrored.Filled.List,
+                title = "All Wi-Fi detections",
+                subtitle = "${detections.total - detections.items.size} more in Detections",
+                trailing = detections.total.toString(),
+                onClick = onOpenAllDetections
+            )
+        }
+    }
+    val shownNetworks = if (showAll || !canToggle) model.networks else model.networks.take(SIMPLE_PREVIEW)
+    shownNetworks.forEach { network ->
+        sensorSection(key = "wifi-network-${network.bssid}", contentType = "wifi-network") {
+            WifiSuspiciousNetworkItem(network = network)
         }
     }
 }
 
-@Composable
-private fun SuspiciousNetworksContent(networks: List<SuspiciousNetwork>) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (networks.isEmpty()) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Outlined.WifiFind,
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "No Suspicious Networks",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "All detected networks appear normal",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        )
-                    }
-                }
-            }
-        } else {
-            item {
-                Text(
-                    text = "Suspicious Networks (${networks.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            // The monitor can report the same BSSID more than once in a scan; duplicate
-            // LazyColumn keys throw, so keep the most recent entry per BSSID.
-            items(
-                items = networks.sortedByDescending { it.lastSeen }.distinctBy { it.bssid },
-                key = { it.bssid }
-            ) { network ->
-                SuspiciousNetworkCard(network = network, dateFormat = dateFormat)
-            }
-        }
-
-        item {
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SuspiciousNetworkCard(
-    network: SuspiciousNetwork,
-    dateFormat: SimpleDateFormat
+/** "Wi-Fi threats": every WifiAnomaly (the first few in simple mode until "All"). */
+private fun LazyListScope.wifiThreats(
+    model: WifiScreenModel,
+    storedIds: Set<String>,
+    showAll: Boolean,
+    advanced: Boolean,
+    onToggle: () -> Unit,
+    onOpenDetection: (String) -> Unit
 ) {
-    val threatColor = com.flockyou.ui.theme.FlockTheme.colors.threat(network.threatLevel).accent
-
-    var expanded by remember { mutableStateOf(false) }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = threatColor.copy(alpha = 0.1f)
-        ),
-        onClick = { expanded = !expanded }
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = if (network.isOpen) Icons.Default.LockOpen else Icons.Default.Lock,
-                        contentDescription = null,
-                        tint = threatColor,
-                        modifier = Modifier.size(24.dp)
-                    )
-
-                    Column {
-                        Text(
-                            text = network.ssid.ifEmpty { "(Hidden)" },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = network.reason,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = threatColor
-                        )
-                    }
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.End
-                ) {
-                    Text(
-                        text = "${network.rssi}dBm",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    Text(
-                        text = "${network.seenCount}x",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+    if (model.anomalies.isEmpty()) return
+    val canToggle = !advanced && model.anomalies.size > SIMPLE_PREVIEW
+    sensorSectionHeader(
+        key = "threats-header",
+        title = "Wi-Fi threats (${model.state.anomalies.size})",
+        action = if (canToggle) (if (showAll) "Fewer" else "All") to onToggle else null
+    )
+    val shown = if (showAll || !canToggle) model.anomalies else model.anomalies.take(SIMPLE_PREVIEW)
+    shown.forEach { anomaly ->
+        val stored = anomaly.id in storedIds
+        sensorSection(key = "wifi-anomaly-${anomaly.id}", contentType = "wifi-anomaly") {
+            val open = remember(anomaly.id, stored, onOpenDetection) {
+                if (stored) ({ onOpenDetection(anomaly.id) }) else null
             }
-
-            AnimatedVisibility(visible = expanded) {
-                Column {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Divider()
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    WifiDetailRow("BSSID", network.bssid)
-                    WifiDetailRow("Frequency", "${network.frequency} MHz")
-                    WifiDetailRow("Security", if (network.isOpen) "Open (No encryption)" else "Encrypted")
-                    WifiDetailRow("First Seen", dateFormat.format(Date(network.firstSeen)))
-                    WifiDetailRow("Last Seen", dateFormat.format(Date(network.lastSeen)))
-                    WifiDetailRow("Times Seen", network.seenCount.toString())
-
-                    if (network.latitude != null && network.longitude != null) {
-                        WifiDetailRow(
-                            "Location",
-                            "${String.format("%.5f", network.latitude)}, ${String.format("%.5f", network.longitude)}"
-                        )
-                    }
-                }
-            }
+            WifiAnomalyItem(anomaly = anomaly, onOpenDetection = open)
         }
     }
 }
 
+/** "Wi-Fi events": 24 h in simple mode (first few until "All"), the whole retained timeline in advanced mode. */
+private fun LazyListScope.wifiEvents(
+    model: WifiScreenModel,
+    advanced: Boolean,
+    showAll: Boolean,
+    onShowAll: () -> Unit
+) {
+    val events = if (advanced) model.eventsAll else model.events24h
+    val canExpand = !advanced && !showAll && events.size > SIMPLE_PREVIEW
+    sensorSectionHeader(
+        key = "events-header",
+        title = if (advanced) "All Wi-Fi events (${events.size})" else "Wi-Fi events, last 24 hours (${events.size})",
+        action = if (canExpand) "All" to onShowAll else null
+    )
+    if (events.isEmpty()) {
+        sensorSection(key = "events-empty", contentType = "wifi-empty") {
+            SensorEmptyState(
+                icon = Icons.Filled.History,
+                title = "No Wi-Fi events",
+                body = if (advanced) "The Wi-Fi timeline is empty" else "Nothing happened in the last 24 hours"
+            )
+        }
+        return
+    }
+    val shown = if (canExpand) events.take(SIMPLE_PREVIEW) else events
+    shown.forEach { event ->
+        sensorSection(key = "wifi-event-${event.id}", contentType = "wifi-event") {
+            WifiEventItem(event = event)
+        }
+    }
+}
+
+/** Worst threat level for a [com.flockyou.ui.components.sensor.SensorHourBucket] severity, or null. */
+internal fun wifiLevelForSeverity(severity: Int?): ThreatLevel? =
+    severity?.let { s -> ThreatLevel.entries.firstOrNull { it.severity == s } }

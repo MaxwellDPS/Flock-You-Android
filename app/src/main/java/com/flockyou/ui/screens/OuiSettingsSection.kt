@@ -1,20 +1,47 @@
 package com.flockyou.ui.screens
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.data.OuiSettings
 import com.flockyou.data.OuiUpdateInterval
-import com.flockyou.ui.components.SectionHeader
+import com.flockyou.ui.components.SettingsDivider
+import com.flockyou.ui.components.SettingsGroup
+import com.flockyou.ui.components.SettingsRow
+import com.flockyou.ui.components.SliderRow
+import com.flockyou.ui.components.StatusChip
+import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.SwitchRow
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.FlockYouTheme
 import java.text.SimpleDateFormat
-import java.util.*
+import java.util.Date
+import java.util.Locale
 
+/**
+ * OUI (manufacturer prefix) database settings, on the shared settings rows.
+ *
+ * Every field of manifest 13 stays visible: entry count, last updated / never updated, last error,
+ * update-in-progress, automatic updates, update interval (slider over the interval presets, saved on
+ * release) and Wi-Fi only. Interval and Wi-Fi only are always shown and disabled while automatic
+ * updates are off, so nothing disappears when the switch flips.
+ */
 @Composable
 fun OuiDatabaseSection(
     ouiSettings: OuiSettings,
@@ -22,230 +49,145 @@ fun OuiDatabaseSection(
     onAutoUpdateToggle: (Boolean) -> Unit,
     onIntervalChange: (Int) -> Unit,
     onWifiOnlyToggle: (Boolean) -> Unit,
-    onManualUpdate: () -> Unit
+    onManualUpdate: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault()) }
+    val intervals = remember { OuiUpdateInterval.entries.toList() }
+    val matchedIndex = intervals.indexOfFirst { it.hours == ouiSettings.updateIntervalHours }
+    val failed = !ouiSettings.lastUpdateSuccess
 
-    var showIntervalDialog by remember { mutableStateOf(false) }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        // Section Header
-        SectionHeader(title = "OUI Database")
-
-        // Status Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = if (ouiSettings.lastUpdateSuccess)
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-                else
-                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)
-            )
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = if (ouiSettings.lastUpdateSuccess)
-                            Icons.Default.CheckCircle
-                        else
-                            Icons.Default.Error,
-                        contentDescription = null,
-                        tint = if (ouiSettings.lastUpdateSuccess)
-                            MaterialTheme.colorScheme.primary
-                        else
-                            MaterialTheme.colorScheme.error
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "IEEE OUI Database",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "${ouiSettings.totalEntries.formatWithCommas()} manufacturers",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                if (ouiSettings.lastUpdateTimestamp > 0) {
-                    Text(
-                        text = "Last updated: ${dateFormat.format(Date(ouiSettings.lastUpdateTimestamp))}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    Text(
-                        text = "Never updated - tap below to download",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                if (!ouiSettings.lastUpdateSuccess && ouiSettings.lastUpdateError != null) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Error: ${ouiSettings.lastUpdateError}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Manual Update Button
-                Button(
-                    onClick = onManualUpdate,
-                    enabled = !isUpdating,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isUpdating) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Updating...")
-                    } else {
-                        Icon(Icons.Default.Refresh, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Update Now")
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Auto-update toggle
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Autorenew,
-                    contentDescription = null,
-                    tint = if (ouiSettings.autoUpdateEnabled)
-                        MaterialTheme.colorScheme.primary
-                    else
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Automatic Updates",
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Text(
-                        text = "Keep manufacturer database current",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = ouiSettings.autoUpdateEnabled,
-                    onCheckedChange = onAutoUpdateToggle
+    SettingsGroup(modifier = modifier, title = "OUI database") {
+        // Static rows are merged: title, subtitle and the status chip text are read together.
+        SettingsRow(
+            modifier = Modifier.semantics(mergeDescendants = true) {},
+            title = "IEEE OUI database",
+            subtitle = "${ouiSettings.totalEntries.formatWithCommas()} manufacturers",
+            icon = if (failed) Icons.Default.Error else Icons.Default.CheckCircle,
+            trailing = {
+                StatusChip(
+                    label = if (failed) "Update failed" else "OK",
+                    tone = if (failed) StatusTone.ERROR else StatusTone.ACTIVE
                 )
             }
-        }
-
-        // Update interval and WiFi-only settings (only shown when auto-update enabled)
-        if (ouiSettings.autoUpdateEnabled) {
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Update interval
-            SettingsItem(
-                icon = Icons.Default.Schedule,
-                title = "Update Interval",
-                subtitle = OuiUpdateInterval.entries.find {
-                    it.hours == ouiSettings.updateIntervalHours
-                }?.displayName ?: "Weekly",
-                onClick = { showIntervalDialog = true }
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // WiFi-only toggle
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Wifi,
-                        contentDescription = null,
-                        tint = if (ouiSettings.useWifiOnly)
-                            MaterialTheme.colorScheme.primary
-                        else
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "WiFi Only",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = "Download updates only on WiFi (~3MB)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = ouiSettings.useWifiOnly,
-                        onCheckedChange = onWifiOnlyToggle
-                    )
+        )
+        SettingsDivider()
+        SettingsRow(
+            modifier = Modifier.semantics(mergeDescendants = true) {},
+            title = "Last updated",
+            subtitle = when {
+                ouiSettings.lastUpdateTimestamp > 0 -> buildString {
+                    append(dateFormat.format(Date(ouiSettings.lastUpdateTimestamp)))
+                    if (ouiSettings.lastUpdateFromBundled) append(" (bundled list)")
                 }
-            }
-        }
-    }
-
-    // Interval selection dialog
-    if (showIntervalDialog) {
-        AlertDialog(
-            onDismissRequest = { showIntervalDialog = false },
-            title = { Text("Update Interval") },
-            text = {
-                Column {
-                    OuiUpdateInterval.entries.forEach { interval ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = ouiSettings.updateIntervalHours == interval.hours,
-                                onClick = {
-                                    onIntervalChange(interval.hours)
-                                    showIntervalDialog = false
-                                }
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(interval.displayName)
-                        }
-                    }
-                }
+                else -> "Never updated. Tap Update now to download."
             },
-            confirmButton = {
-                TextButton(onClick = { showIntervalDialog = false }) {
-                    Text("Cancel")
+            icon = Icons.Default.History
+        )
+        if (failed && ouiSettings.lastUpdateError != null) {
+            Text(
+                text = "Error: ${ouiSettings.lastUpdateError}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier
+                    .padding(horizontal = FlockTheme.spacing.lg)
+                    .padding(bottom = FlockTheme.spacing.md)
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+            )
+        }
+        SettingsDivider()
+        SettingsRow(
+            title = if (isUpdating) "Updating…" else "Update now",
+            subtitle = if (isUpdating) "Downloading the IEEE manufacturer list" else "Download the latest list (~3 MB)",
+            icon = Icons.Default.Refresh,
+            enabled = !isUpdating,
+            onClick = onManualUpdate,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            trailing = if (isUpdating) {
+                {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(FlockTheme.sizes.iconSm),
+                        strokeWidth = FlockTheme.spacing.xxs
+                    )
                 }
+            } else {
+                null
             }
+        )
+        SettingsDivider()
+        SwitchRow(
+            title = "Automatic updates",
+            subtitle = "Keep the manufacturer database current",
+            icon = Icons.Default.Autorenew,
+            checked = ouiSettings.autoUpdateEnabled,
+            onCheckedChange = onAutoUpdateToggle
+        )
+        SettingsDivider()
+        // A stored interval that is no preset is shown as is; the thumb then rests on Weekly.
+        SliderRow(
+            title = "Update interval",
+            subtitle = when {
+                matchedIndex < 0 -> "Currently every ${ouiSettings.updateIntervalHours} hours"
+                !ouiSettings.autoUpdateEnabled -> "Turn on automatic updates to use"
+                else -> null
+            },
+            value = if (matchedIndex >= 0) matchedIndex else intervals.indexOf(OuiUpdateInterval.WEEKLY),
+            onValueChangeFinished = { index ->
+                intervals.getOrNull(index)?.let { onIntervalChange(it.hours) }
+            },
+            valueRange = 0..intervals.lastIndex,
+            enabled = ouiSettings.autoUpdateEnabled,
+            valueLabel = { index -> intervals.getOrNull(index)?.displayName ?: "" }
+        )
+        SettingsDivider()
+        SwitchRow(
+            title = "Wi-Fi only",
+            subtitle = "Download updates only on Wi-Fi (~3 MB)",
+            icon = Icons.Default.Wifi,
+            checked = ouiSettings.useWifiOnly,
+            onCheckedChange = onWifiOnlyToggle,
+            enabled = ouiSettings.autoUpdateEnabled
         )
     }
 }
 
-private fun Int.formatWithCommas(): String {
-    return String.format(Locale.US, "%,d", this)
+private fun Int.formatWithCommas(): String = String.format(Locale.US, "%,d", this)
+
+// region Previews
+
+@Preview(name = "OUI database - ok")
+@Composable
+private fun OuiDatabaseSectionPreview() {
+    FlockYouTheme {
+        OuiDatabaseSection(
+            ouiSettings = OuiSettings(totalEntries = 38_412, lastUpdateTimestamp = 1_733_000_000_000L),
+            isUpdating = false,
+            onAutoUpdateToggle = {},
+            onIntervalChange = {},
+            onWifiOnlyToggle = {},
+            onManualUpdate = {}
+        )
+    }
 }
+
+@Preview(name = "OUI database - error, updating")
+@Composable
+private fun OuiDatabaseSectionErrorPreview() {
+    FlockYouTheme(darkTheme = false) {
+        OuiDatabaseSection(
+            ouiSettings = OuiSettings(
+                totalEntries = 0,
+                lastUpdateSuccess = false,
+                lastUpdateError = "Network unavailable",
+                autoUpdateEnabled = false
+            ),
+            isUpdating = true,
+            onAutoUpdateToggle = {},
+            onIntervalChange = {},
+            onWifiOnlyToggle = {},
+            onManualUpdate = {}
+        )
+    }
+}
+
+// endregion

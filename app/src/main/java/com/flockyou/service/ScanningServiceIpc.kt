@@ -138,6 +138,10 @@ object ScanningServiceIpc {
     const val KEY_DETECTOR_HEALTH_JSON = "detector_health_json"
     const val KEY_ERROR_LOG_JSON = "error_log_json"
     const val KEY_SCAN_STATS_JSON = "scan_stats_json"
+    /** The service's live ScanConfig (ScanningServiceState.currentSettings), sent with MSG_SCAN_STATS. */
+    const val KEY_SCAN_CONFIG_JSON = "scan_config_json"
+    /** ScanningServiceState.learningModeEnabled, sent with MSG_SCAN_STATS. */
+    const val KEY_LEARNING_MODE_ENABLED = "learning_mode_enabled"
     const val KEY_THREADING_SYSTEM_STATE_JSON = "threading_system_state_json"
     const val KEY_THREADING_SCANNER_STATES_JSON = "threading_scanner_states_json"
     const val KEY_THREADING_ALERTS_JSON = "threading_alerts_json"
@@ -163,6 +167,30 @@ object ScanningServiceIpc {
     const val MSG_EPHEMERAL_DETECTIONS = 136
     // Service -> client: reply to MSG_REQUEST_ENRICHED_DATA
     const val MSG_ENRICHED_DATA = 137
+    // Service -> client: Home flags (mic FGS refused, DB available, high-activity devices,
+    // Shannon diag status). Payload keys are ServiceFlagsCodec.KEY_*; codec in ServiceFlags.kt.
+    const val MSG_SERVICE_FLAGS = 138
+    const val KEY_SERVICE_FLAGS_MIC_REFUSED = ServiceFlagsCodec.KEY_MIC_FOREGROUND_REFUSED
+    const val KEY_SERVICE_FLAGS_DATABASE_AVAILABLE = ServiceFlagsCodec.KEY_DATABASE_AVAILABLE
+    const val KEY_SERVICE_FLAGS_HIGH_ACTIVITY = ServiceFlagsCodec.KEY_HIGH_ACTIVITY_DEVICES
+    const val KEY_SERVICE_FLAGS_SHANNON_STATUS = ServiceFlagsCodec.KEY_SHANNON_DIAG_STATUS
+    // Service -> client: Shannon SDM anomalies (bounded, newest first) + decoder statistics
+    const val MSG_SHANNON_DATA = 139
+    const val KEY_SHANNON_ANOMALIES_JSON = "shannon_anomalies_json"
+    const val KEY_SHANNON_STATISTICS_JSON = "shannon_statistics_json"
+
+    // Sensor streams added for the sensor pages (advanced-data manifest 15f-15i). Each list is
+    // bounded (IpcPayloadLimits) and newest first; carried in the existing per-sensor messages.
+    /** In MSG_CELLULAR_DATA: per-SIM CellInfoReport; JSON "null" when there is none (cleared). */
+    const val KEY_CELL_INFO_REPORT_JSON = "cell_info_report_json"
+    /** In MSG_ROGUE_WIFI_DATA: RogueWifiMonitor.WifiEvent list. */
+    const val KEY_ROGUE_WIFI_EVENTS_JSON = "rogue_wifi_events_json"
+    /** In MSG_RF_DATA: RfSignalAnalyzer.RfEvent list. */
+    const val KEY_RF_EVENTS_JSON = "rf_events_json"
+    /** In MSG_ULTRASONIC_DATA: UltrasonicDetector.UltrasonicEvent list. */
+    const val KEY_ULTRASONIC_EVENTS_JSON = "ultrasonic_events_json"
+    /** In MSG_STATE_UPDATE / MSG_SUBSYSTEM_STATUS: GNSS monitor SubsystemStatus.toIpcString(). */
+    const val KEY_GNSS_MONITOR_STATUS = "gnss_monitor_status"
 
     // Optional extra fields for MSG_UPDATE_SCAN_SETTINGS
     const val KEY_INACTIVE_TIMEOUT = "inactive_timeout"          // seconds
@@ -218,7 +246,8 @@ object ScanningServiceIpc {
                             wifiStatus = bundle.getString(KEY_WIFI_STATUS, "Idle"),
                             locationStatus = bundle.getString(KEY_LOCATION_STATUS, "Idle"),
                             cellularStatus = bundle.getString(KEY_CELLULAR_STATUS, "Idle"),
-                            satelliteStatus = bundle.getString(KEY_SATELLITE_STATUS, "Idle")
+                            satelliteStatus = bundle.getString(KEY_SATELLITE_STATUS, "Idle"),
+                            gnssMonitorStatus = bundle.getString(KEY_GNSS_MONITOR_STATUS)
                         )
                         connection.updateShannonStatus(bundle.getString(KEY_SHANNON_STATUS))
                     }
@@ -242,7 +271,8 @@ object ScanningServiceIpc {
                             wifiStatus = bundle.getString(KEY_WIFI_STATUS),
                             locationStatus = bundle.getString(KEY_LOCATION_STATUS),
                             cellularStatus = bundle.getString(KEY_CELLULAR_STATUS),
-                            satelliteStatus = bundle.getString(KEY_SATELLITE_STATUS)
+                            satelliteStatus = bundle.getString(KEY_SATELLITE_STATUS),
+                            gnssMonitorStatus = bundle.getString(KEY_GNSS_MONITOR_STATUS)
                         )
                         connection.updateShannonStatus(bundle.getString(KEY_SHANNON_STATUS))
                     }
@@ -260,7 +290,8 @@ object ScanningServiceIpc {
                             cellStatusJson = bundle?.getString(KEY_CELL_STATUS_JSON),
                             seenTowersJson = bundle?.getString(KEY_SEEN_TOWERS_JSON),
                             anomaliesJson = bundle?.getString(KEY_CELLULAR_ANOMALIES_JSON),
-                            eventsJson = bundle?.getString(KEY_CELLULAR_EVENTS_JSON)
+                            eventsJson = bundle?.getString(KEY_CELLULAR_EVENTS_JSON),
+                            cellInfoReportJson = bundle?.getString(KEY_CELL_INFO_REPORT_JSON)
                         )
                     }
                     MSG_SATELLITE_DATA -> {
@@ -276,7 +307,8 @@ object ScanningServiceIpc {
                         connection.updateRogueWifiData(
                             statusJson = bundle?.getString(KEY_ROGUE_WIFI_STATUS_JSON),
                             anomaliesJson = bundle?.getString(KEY_ROGUE_WIFI_ANOMALIES_JSON),
-                            suspiciousJson = bundle?.getString(KEY_SUSPICIOUS_NETWORKS_JSON)
+                            suspiciousJson = bundle?.getString(KEY_SUSPICIOUS_NETWORKS_JSON),
+                            eventsJson = bundle?.getString(KEY_ROGUE_WIFI_EVENTS_JSON)
                         )
                     }
                     MSG_RF_DATA -> {
@@ -284,7 +316,8 @@ object ScanningServiceIpc {
                         connection.updateRfData(
                             statusJson = bundle?.getString(KEY_RF_STATUS_JSON),
                             anomaliesJson = bundle?.getString(KEY_RF_ANOMALIES_JSON),
-                            dronesJson = bundle?.getString(KEY_DETECTED_DRONES_JSON)
+                            dronesJson = bundle?.getString(KEY_DETECTED_DRONES_JSON),
+                            eventsJson = bundle?.getString(KEY_RF_EVENTS_JSON)
                         )
                     }
                     MSG_ULTRASONIC_DATA -> {
@@ -292,7 +325,8 @@ object ScanningServiceIpc {
                         connection.updateUltrasonicData(
                             statusJson = bundle?.getString(KEY_ULTRASONIC_STATUS_JSON),
                             anomaliesJson = bundle?.getString(KEY_ULTRASONIC_ANOMALIES_JSON),
-                            beaconsJson = bundle?.getString(KEY_ULTRASONIC_BEACONS_JSON)
+                            beaconsJson = bundle?.getString(KEY_ULTRASONIC_BEACONS_JSON),
+                            eventsJson = bundle?.getString(KEY_ULTRASONIC_EVENTS_JSON)
                         )
                     }
                     MSG_LAST_DETECTION -> {
@@ -325,6 +359,10 @@ object ScanningServiceIpc {
                     MSG_SCAN_STATS -> {
                         val json = msg.data?.getString(KEY_SCAN_STATS_JSON)
                         connection.updateScanStats(json)
+                        connection.updateLiveScanConfig(msg.data?.getString(KEY_SCAN_CONFIG_JSON))
+                        msg.data?.takeIf { it.containsKey(KEY_LEARNING_MODE_ENABLED) }?.let {
+                            connection.updateLearningModeEnabled(it.getBoolean(KEY_LEARNING_MODE_ENABLED))
+                        }
                     }
                     MSG_THREADING_DATA -> {
                         val bundle = msg.data
@@ -367,6 +405,17 @@ object ScanningServiceIpc {
                             json = bundle.getString(KEY_ENRICHED_DATA_JSON),
                             className = bundle.getString(KEY_ENRICHED_DATA_CLASS)
                         )
+                    }
+                    MSG_SHANNON_DATA -> {
+                        val bundle = msg.data
+                        connection.updateShannonData(
+                            anomaliesJson = bundle?.getString(KEY_SHANNON_ANOMALIES_JSON),
+                            statisticsJson = bundle?.getString(KEY_SHANNON_STATISTICS_JSON)
+                        )
+                    }
+                    MSG_SERVICE_FLAGS -> {
+                        // Decoded here on the handler thread, like the other messages
+                        connection.updateServiceFlags(ServiceFlagsCodec.fromBundle(msg.data))
                     }
                     else -> super.handleMessage(msg)
                 }

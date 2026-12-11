@@ -30,6 +30,20 @@ internal fun ScanningService.clearWifiRfAnomalies() {
     ScanningServiceState.detectedDrones.value = emptyList()
     broadcastRogueWifiData()
     broadcastRfData()
+    // Every purge path (quick wipe, screen-lock purge, nuke) comes through here; the nuke
+    // path does not clear the cellular history first, so drop the live cellular snapshots too.
+    clearCellularSnapshots()
+}
+
+/**
+ * Clear the per-SIM cell info report and the Shannon SDM anomalies / statistics (cell ids,
+ * PLMNs, NAS details) and push the emptied state to IPC clients. Not stored in the database.
+ * Also wanted when ephemeral mode is toggled (ServiceSettingsCollectors).
+ */
+internal fun ScanningService.clearCellularSnapshots() {
+    ScanningServiceState.clearCellularSnapshots()
+    broadcastCellularData()
+    broadcastShannonData()
 }
 
 /**
@@ -44,6 +58,7 @@ internal fun ScanningService.notifyClientsAfterPurge() {
     broadcastSeenBleDevices()
     broadcastSeenWifiNetworks()
     broadcastCellularData()
+    broadcastShannonData()
     broadcastSatelliteData()
     broadcastErrorLog()
     broadcastLastDetection()

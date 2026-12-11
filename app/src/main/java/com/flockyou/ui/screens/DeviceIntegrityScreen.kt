@@ -31,7 +31,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,13 +40,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import com.flockyou.ui.components.headingSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.flockyou.integrity.IntegrityCategory
@@ -80,7 +83,7 @@ fun DeviceIntegrityScreen(
     onNavigateBack: () -> Unit,
     viewModel: DeviceIntegrityViewModel = hiltViewModel()
 ) {
-    val state by viewModel.uiState.collectAsState()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     // Scan when the screen appears and again on return from a system settings page
@@ -95,6 +98,8 @@ fun DeviceIntegrityScreen(
 
     var showDismissed by rememberSaveable { mutableStateOf(false) }
     var showPreinstalled by rememberSaveable { mutableStateOf(false) }
+    // Grouped once per findings change, not per recomposition
+    val findingsByCategory = remember(state.findings) { state.findings.groupBy { it.category } }
 
     val openSettings: (SettingsTarget, String?) -> Unit = { target, pkg ->
         IntegritySettingsLauncher.open(context, target, pkg)
@@ -132,10 +137,10 @@ fun DeviceIntegrityScreen(
             contentPadding = PaddingValues(FlockTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
         ) {
-            item { SummaryCard(state) }
+            item(key = "device_137", contentType = "device_137") { SummaryCard(state) }
 
             if (!state.fullPackageVisibility) {
-                item {
+                item(key = "device_140", contentType = "device_140") {
                     NoteCard(
                         "Partial app audit: this build cannot list every installed app, so only apps holding " +
                             "accessibility, notification or device-admin access were checked."
@@ -144,10 +149,10 @@ fun DeviceIntegrityScreen(
             }
 
             for (category in IntegrityCategory.values()) {
-                val inCategory = state.findings.filter { it.category == category }
-                item(key = "header_${category.name}") { SectionHeader(title = category.displayName) }
+                val inCategory = findingsByCategory[category].orEmpty()
+                item(key = "header_${category.name}", contentType = "header_${category.name}") { SectionHeader(title = category.displayName) }
                 if (category == IntegrityCategory.MIC_CAMERA) {
-                    item(key = "mic_camera") {
+                    item(key = "mic_camera", contentType = "mic_camera") {
                         MicCameraSection(
                             state = state,
                             onToggleMonitor = viewModel::setMicCameraMonitorEnabled,
@@ -158,7 +163,7 @@ fun DeviceIntegrityScreen(
                     continue
                 }
                 if (category == IntegrityCategory.USB) {
-                    item(key = "usb_toggle") {
+                    item(key = "usb_toggle", contentType = "usb_toggle") {
                         ToggleCard(
                             title = "Check USB when something is plugged in",
                             subtitle = "Alerts on a data connection while locked, USB debugging with a host " +
@@ -169,9 +174,9 @@ fun DeviceIntegrityScreen(
                     }
                 }
                 if (inCategory.isEmpty()) {
-                    item(key = "empty_${category.name}") { NoteCard(emptyText(category, state)) }
+                    item(key = "empty_${category.name}", contentType = "empty_${category.name}") { NoteCard(emptyText(category, state)) }
                 } else {
-                    items(inCategory, key = { it.id }) { finding ->
+                    items(inCategory, key = { it.id }, contentType = { "finding" }) { finding ->
                         IntegrityFindingCard(
                             finding = finding,
                             onOpenSettings = { openSettings(finding.settingsTarget, finding.packageName) },
@@ -182,7 +187,7 @@ fun DeviceIntegrityScreen(
                 }
             }
 
-            item(key = "notifications") {
+            item(key = "notifications", contentType = "notifications") {
                 SectionHeader(title = "Alerts")
                 ToggleCard(
                     title = "Notify me",
@@ -193,7 +198,7 @@ fun DeviceIntegrityScreen(
             }
 
             if (state.preinstalled.isNotEmpty()) {
-                item(key = "preinstalled_header") {
+                item(key = "preinstalled_header", contentType = "preinstalled_header") {
                     ExpandableHeader(
                         title = "Preinstalled apps with special access (${state.preinstalled.size})",
                         expanded = showPreinstalled,
@@ -201,7 +206,7 @@ fun DeviceIntegrityScreen(
                     )
                 }
                 if (showPreinstalled) {
-                    items(state.preinstalled, key = { "pre_" + it.id }) { finding ->
+                    items(state.preinstalled, key = { "pre_" + it.id }, contentType = { "finding" }) { finding ->
                         IntegrityFindingCard(
                             finding = finding,
                             onOpenSettings = { openSettings(finding.settingsTarget, finding.packageName) },
@@ -213,7 +218,7 @@ fun DeviceIntegrityScreen(
             }
 
             if (state.dismissed.isNotEmpty()) {
-                item(key = "dismissed_header") {
+                item(key = "dismissed_header", contentType = "dismissed_header") {
                     ExpandableHeader(
                         title = "Dismissed (${state.dismissed.size})",
                         expanded = showDismissed,
@@ -221,7 +226,7 @@ fun DeviceIntegrityScreen(
                     )
                 }
                 if (showDismissed) {
-                    items(state.dismissed, key = { "dis_" + it.id }) { finding ->
+                    items(state.dismissed, key = { "dis_" + it.id }, contentType = { "finding" }) { finding ->
                         IntegrityFindingCard(
                             finding = finding,
                             onOpenSettings = { openSettings(finding.settingsTarget, finding.packageName) },
@@ -232,7 +237,7 @@ fun DeviceIntegrityScreen(
                 }
             }
 
-            item(key = "footer") {
+            item(key = "footer", contentType = "footer") {
                 Text(
                     text = "All checks run on this phone. Nothing about your apps or settings leaves the device, " +
                         "and this screen never changes a system setting: it only opens the page where you can.",
@@ -263,11 +268,15 @@ private fun SummaryCard(state: DeviceIntegrityUiState) {
         shape = FlockTheme.shapes.lg,
         colors = CardDefaults.cardColors(containerColor = container)
     ) {
+        // One node, announced politely when the verdict changes (check finished, new finding)
         Column(
-            modifier = Modifier.padding(FlockTheme.spacing.lg),
+            modifier = Modifier
+                .padding(FlockTheme.spacing.lg)
+                .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
         ) {
             Text(
+                modifier = Modifier.headingSemantics(),
                 text = when {
                     state.lastScanMs == null -> "Checking this phone..."
                     state.findings.isEmpty() -> "Nothing needs your attention"
@@ -293,8 +302,9 @@ private fun SummaryCard(state: DeviceIntegrityUiState) {
                 }
             }
             state.lastScanMs?.let {
+                val timeFormat = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
                 Text(
-                    text = "Last checked ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it))}",
+                    text = "Last checked ${timeFormat.format(Date(it))}",
                     style = MaterialTheme.typography.bodySmall,
                     color = content
                 )
@@ -342,6 +352,7 @@ private fun IntegrityFindingCard(
             }
             Column {
                 Text(
+                    modifier = Modifier.headingSemantics(),
                     text = "What to do",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
@@ -354,9 +365,15 @@ private fun IntegrityFindingCard(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
-                OutlinedButton(onClick = onOpenSettings) { Text("Open settings") }
+                OutlinedButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.semantics { contentDescription = "Open settings for ${finding.title}" }
+                ) { Text("Open settings") }
                 if (actionLabel != null) {
-                    TextButton(onClick = onAction) { Text(actionLabel) }
+                    TextButton(
+                        onClick = onAction,
+                        modifier = Modifier.semantics { contentDescription = "$actionLabel ${finding.title}" }
+                    ) { Text(actionLabel) }
                 }
             }
         }
@@ -467,6 +484,7 @@ private fun MicCameraSection(
                     verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
                 ) {
                     Text(
+                        modifier = Modifier.headingSemantics(),
                         text = "Recent activity",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
@@ -482,7 +500,10 @@ private fun MicCameraSection(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                         OutlinedButton(onClick = onOpenPrivacy) { Text("System privacy settings") }
-                        TextButton(onClick = { confirmClear = true }) { Text("Clear") }
+                        TextButton(
+                            onClick = { confirmClear = true },
+                            modifier = Modifier.semantics { contentDescription = "Clear recent activity" }
+                        ) { Text("Clear") }
                     }
                 }
             }
@@ -494,14 +515,18 @@ private const val MAX_EVENTS_SHOWN = 15
 
 @Composable
 private fun EventRow(event: IntegrityEvent) {
-    Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)) {
+    val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    Column(
+        modifier = Modifier.semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
             ThreatBadge(threatLevel = event.severity, compact = true)
             Text(
-                text = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(event.timestampMs)),
+                text = dateFormat.format(Date(event.timestampMs)),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f)

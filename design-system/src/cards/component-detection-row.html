@@ -1,0 +1,57 @@
+<!-- card
+group: Components
+title: Detection row
+description: DetectionRow(model, onClick) in ui/components/DetectionRow.kt, fed by DetectionRowModel.kt. The list item of Detections and Home "Needs attention"; advanced mode adds identifier lines.
+height: 900
+-->
+<p class="ds-label">Simple mode (default) - stripe, protocol tile, title, plain subtitle, meta, badge, time, signal word</p>
+<div class="stack">
+  <div class="card finding sev-critical"><div class="stripe"></div><div class="body">
+    <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+      <div class="proto-cellular c" style="width:40px;height:40px;border-radius:var(--fy-radius-sm);background:var(--fy-surface-variant);display:grid;place-items:center;flex:none">{{icon:cell_tower}}</div>
+      <div class="grow" style="min-width:0">
+        <div class="t-title-medium ellipsis">Fake cell tower</div>
+        <div class="t-body-small muted ellipsis">May be intercepting calls and texts</div>
+        <div class="t-body-small muted ellipsis">Cellular &middot; seen 4 times</div>
+        <div class="row" style="gap:var(--fy-space-sm);margin-top:var(--fy-space-xxs)"><span class="chip tone-error"><span class="chip-dot"></span>CONFIRMED</span><span class="chip tone-info">{{icon:visibility}}2 related</span></div>
+      </div>
+      <div class="side" style="display:flex;flex-direction:column;align-items:flex-end;gap:var(--fy-space-xs)"><span class="badge compact sev-critical">{{icon:dangerous}}CRITICAL</span><span class="t-label-small muted">2m ago</span><span class="signal sig-good">{{icon:signal xs}}Good</span></div>
+    </div>
+  </div></div>
+  <div class="card finding sev-high"><div class="stripe"></div><div class="body">
+    <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+      <div class="proto-ble c" style="width:40px;height:40px;border-radius:var(--fy-radius-sm);background:var(--fy-surface-variant);display:grid;place-items:center;flex:none">{{icon:bluetooth}}</div>
+      <div class="grow" style="min-width:0">
+        <div class="t-title-medium ellipsis">AirTag following you</div>
+        <div class="t-body-small muted ellipsis">Seen at 3 of your places</div>
+        <div class="t-body-small muted ellipsis">Bluetooth LE</div>
+        <div class="t-label-small muted ellipsis" style="margin-top:var(--fy-space-xxs)">Parked outside the office again</div>
+      </div>
+      <div class="side" style="display:flex;flex-direction:column;align-items:flex-end;gap:var(--fy-space-xs)"><span class="badge compact sev-high">{{icon:warning}}HIGH</span><span class="t-label-small muted">12m ago</span><span class="signal sig-medium">{{icon:signal xs}}Medium</span></div>
+    </div>
+  </div></div>
+</div>
+<p class="ds-label">Advanced mode (LocalAdvancedMode) - strict superset: raw type, identifier + dBm, FP score, analysis state</p>
+<div class="card finding sev-medium"><div class="stripe"></div><div class="body">
+  <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+    <div class="proto-wifi c" style="width:40px;height:40px;border-radius:var(--fy-radius-sm);background:var(--fy-surface-variant);display:grid;place-items:center;flex:none">{{icon:wifi}}</div>
+    <div class="grow" style="min-width:0">
+      <div class="t-title-medium ellipsis">Flock Safety camera</div>
+      <div class="t-data-small muted ellipsis">FLOCK_SAFETY_CAMERA</div>
+      <div class="t-body-small muted ellipsis">Licence plate reader nearby</div>
+      <div class="t-body-small muted ellipsis">Wi-Fi &middot; seen 4 times</div>
+      <div class="row t-data-small muted" style="gap:var(--fy-space-xs)"><span class="proto-wifi c row">{{icon:wifi xs}}</span><span class="ellipsis">Flock-1234 &middot; AA:BB:CC:11:22:33 &middot; -61 dBm</span></div>
+      <div class="row t-data-small muted" style="gap:var(--fy-space-xs)"><span class="ellipsis">FP 12% &middot; AI analyzed &middot; LIKELY_THREAT</span></div>
+    </div>
+    <div class="side" style="display:flex;flex-direction:column;align-items:flex-end;gap:var(--fy-space-xs)"><span class="badge compact sev-medium">{{icon:error}}MEDIUM</span><span class="t-label-small muted">40m ago</span><span class="signal sig-good">{{icon:signal xs}}Good</span></div>
+  </div>
+</div></div>
+<h3 class="ds-sub">Spec</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Stripe</td><td><code>Modifier.severityStripe(level.toColor(), sizes.severityStripe)</code>: accent, 3:1 on surface</td></tr>
+  <tr><td>Tile</td><td>40dp (<code>iconLg + spacing.sm</code>), <code>shapes.sm</code>, <code>surfaceVariant</code>; glyph <code>protocol.toIcon()</code> in <code>protocol.toColor()</code></td></tr>
+  <tr><td>Title / subtitle / meta</td><td><code>titleMedium</code> onSurface / <code>bodySmall</code> onSurfaceVariant, one line each, ellipsized</td></tr>
+  <tr><td>Advanced lines</td><td><code>FlockTheme.typography.dataSmall</code> onSurfaceVariant: raw type, identifier (MAC / SSID / cell id) + measured signal, FP score, analysis state, fpCategory</td></tr>
+  <tr><td>Accessibility</td><td>one <code>contentDescription</code> for the row (<code>detectionRowDescription</code>); the trailing action slot keeps its own semantics</td></tr>
+  <tr><td>Lists</td><td>map with <code>buildDetectionRowModel</code> off the main thread; key by <code>model.id</code>, <code>contentType = DETECTION_ROW_CONTENT_TYPE</code></td></tr>
+</tbody></table>

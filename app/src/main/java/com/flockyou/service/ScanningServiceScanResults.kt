@@ -52,7 +52,10 @@ internal fun ScanningService.trackSeenBleDevice(
     rssi: Int,
     serviceUuids: List<java.util.UUID>,
     manufacturerData: Map<Int, String> = emptyMap(),
-    advertisingRate: Float = 0f
+    advertisingRate: Float = 0f,
+    txPowerLevel: Int? = null,
+    isConnectable: Boolean? = null,
+    addressType: String? = null
 ) {
     // Synchronize to prevent race conditions when multiple scan results arrive concurrently
     synchronized(ScanningServiceState) {
@@ -68,7 +71,10 @@ internal fun ScanningService.trackSeenBleDevice(
                 lastSeen = System.currentTimeMillis(),
                 seenCount = existing.seenCount + 1,
                 manufacturerData = if (manufacturerData.isNotEmpty()) manufacturerData else existing.manufacturerData,
-                advertisingRate = advertisingRate
+                advertisingRate = advertisingRate,
+                txPowerLevel = txPowerLevel ?: existing.txPowerLevel,
+                isConnectable = isConnectable ?: existing.isConnectable,
+                addressType = addressType ?: existing.addressType
             )
         } else {
             // Add new
@@ -86,7 +92,10 @@ internal fun ScanningService.trackSeenBleDevice(
                 manufacturer = manufacturer,
                 serviceUuids = serviceUuids.map { it.toString() },
                 manufacturerData = manufacturerData,
-                advertisingRate = advertisingRate
+                advertisingRate = advertisingRate,
+                txPowerLevel = txPowerLevel,
+                isConnectable = isConnectable,
+                addressType = addressType
             ))
 
             // Limit list size
@@ -112,7 +121,14 @@ internal fun ScanningService.trackSeenBleDevice(
  * Record a seen (unmatched) WiFi network. Does not broadcast: the caller broadcasts once
  * after processing the whole scan result batch.
  */
-internal fun ScanningService.trackSeenWifiNetwork(bssid: String, ssid: String, rssi: Int) = synchronized(ScanningServiceState) {
+internal fun ScanningService.trackSeenWifiNetwork(
+    bssid: String,
+    ssid: String,
+    rssi: Int,
+    frequencyMhz: Int? = null,
+    capabilities: String? = null,
+    channelWidth: Int? = null
+) = synchronized(ScanningServiceState) {
     // Same lock as trackSeenBleDevice/cleanupSeenDevices - this read-modify-write was unguarded
     val currentList = seenWifiNetworks.value.toMutableList()
     val existingIndex = currentList.indexOfFirst { it.id == bssid }
@@ -123,7 +139,10 @@ internal fun ScanningService.trackSeenWifiNetwork(bssid: String, ssid: String, r
             name = ssid,
             rssi = rssi,
             lastSeen = System.currentTimeMillis(),
-            seenCount = existing.seenCount + 1
+            seenCount = existing.seenCount + 1,
+            frequencyMhz = frequencyMhz ?: existing.frequencyMhz,
+            capabilities = capabilities ?: existing.capabilities,
+            channelWidth = channelWidth ?: existing.channelWidth
         )
     } else {
         val manufacturer = try {
@@ -136,7 +155,10 @@ internal fun ScanningService.trackSeenWifiNetwork(bssid: String, ssid: String, r
             name = ssid,
             type = "WiFi",
             rssi = rssi,
-            manufacturer = manufacturer
+            manufacturer = manufacturer,
+            frequencyMhz = frequencyMhz,
+            capabilities = capabilities,
+            channelWidth = channelWidth
         ))
 
         if (currentList.size > 100) {
@@ -222,7 +244,12 @@ internal suspend fun ScanningService.processBleScanResult(result: ScanResult) {
     // ==================== No Detection - Fallback Logic ====================
     // Track as seen device if enabled
     if (currentSettings.value.trackSeenDevices) {
-        trackSeenBleDevice(macAddress, deviceName, rssi, serviceUuids, manufacturerData, advertisingRate)
+        trackSeenBleDevice(
+            macAddress, deviceName, rssi, serviceUuids, manufacturerData, advertisingRate,
+            txPowerLevel = bleTxPowerOrNull(result.scanRecord?.txPowerLevel) ?: bleTxPowerOrNull(result.txPower),
+            isConnectable = result.isConnectable, // API 26+, minSdk is 26
+            addressType = bleAddressTypeFor(device, macAddress)
+        )
     }
 
     // User custom rules (Detection rules screen): ServiceRuleHooks.kt
@@ -233,6 +260,26 @@ internal suspend fun ScanningService.processBleScanResult(result: ScanResult) {
     if (learnedSignatureHandler.hasSignatures()) {
         checkLearnedSignaturesViaHandler(macAddress, deviceName, rssi, serviceUuids, manufacturerData)
     }
+}
+
+/**
+ * BluetoothDevice.getAddressType() (API 35, public API). compileSdk is 34, so it is looked up
+ * reflectively, once; null below API 35 or when the lookup fails.
+ */
+private val getAddressTypeMethod: java.lang.reflect.Method? by lazy {
+    if (Build.VERSION.SDK_INT < 35) null
+    else runCatching { BluetoothDevice::class.java.getMethod("getAddressType") }.getOrNull()
+}
+
+/**
+ * Address type of a BLE device: from the API 35+ address type when available, otherwise from
+ * the address bits ([bleAddressTypeOf]; a public address cannot be told apart there).
+ */
+private fun bleAddressTypeFor(device: BluetoothDevice, macAddress: String): String {
+    val apiType = getAddressTypeMethod?.let { method ->
+        runCatching { method.invoke(device) as? Int }.getOrNull()
+    }
+    return apiType?.let { bleAddressTypeFromApi(it, macAddress) } ?: bleAddressTypeOf(macAddress)
 }
 
 /**
@@ -334,7 +381,12 @@ internal suspend fun ScanningService.processWifiResults(results: List<android.ne
                             result.SSID ?: ""
                         }
                         if (ssid.isNotEmpty()) {
-                            trackSeenWifiNetwork(bssid, ssid, result.level)
+                            trackSeenWifiNetwork(
+                                bssid, ssid, result.level,
+                                frequencyMhz = result.frequency.takeIf { it > 0 },
+                                capabilities = result.capabilities?.takeIf { it.isNotEmpty() },
+                                channelWidth = wifiChannelWidthMhz(result.channelWidth)
+                            )
                         }
                     }
                 }

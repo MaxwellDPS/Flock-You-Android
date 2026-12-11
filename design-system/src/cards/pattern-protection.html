@@ -1,0 +1,108 @@
+<!-- card
+group: Patterns
+title: Screen pattern: protection
+description: Settings > Protection level (ui/screens/settings/ProtectionScreen.kt + ProtectionSections.kt, state from ProtectionViewModel.kt) and the per-sensor page it opens (ProtectionSensorScreen.kt). Preset radio cards, the Sensors card with one SensorSettingsRow per sensor (switch, SensitivitySlider, quiet trackers on Bluetooth LE, link to the device list), advanced Technical details. Route.Protection; the legacy detection_settings route opens the same page. Design docs/ui-rework/designs/Protection.dc.html.
+height: 2380
+-->
+<p class="ds-label">Simple mode - as drawn in Protection.dc.html, Bluetooth LE row expanded</p>
+<div class="phone">
+  <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back">{{icon:arrow_back}}</span><span class="grow">Protection level</span></div>
+  <div class="screen" style="gap:var(--fy-space-lg)">
+    <p class="t-body-medium muted">How much should Flock You tell you about? You can still change any sensor below.</p>
+    <div class="stack" role="radiogroup" aria-label="Protection level" style="gap:var(--fy-space-sm)">
+      <div class="row" role="radio" aria-checked="false" style="align-items:flex-start;gap:var(--fy-space-md);padding:var(--fy-space-md) var(--fy-space-lg);border-radius:var(--fy-radius-md);border:1px solid var(--fy-outline-variant)"><span style="width:20px;height:20px;border-radius:var(--fy-radius-full);border:2px solid var(--fy-on-surface-variant);box-sizing:border-box;flex:none;margin-top:var(--fy-space-xxs)"></span><div class="grow"><div class="t-title-medium">Essential</div><div class="t-body-medium muted">Only fake cell towers, police gear and ALPR cameras. Fewest alerts.</div></div></div>
+      <div class="row" role="radio" aria-checked="true" style="align-items:flex-start;gap:var(--fy-space-md);padding:var(--fy-space-md) var(--fy-space-lg);border-radius:var(--fy-radius-md);border:1px solid var(--fy-primary);background:var(--fy-surface)"><span style="width:20px;height:20px;border-radius:var(--fy-radius-full);border:2px solid var(--fy-primary);box-sizing:border-box;flex:none;margin-top:var(--fy-space-xxs);display:grid;place-items:center"><span style="width:10px;height:10px;border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span></span><div class="grow"><div class="t-title-medium">Balanced</div><div class="t-body-medium muted">Everything with a low false-alarm rate. Recommended.</div></div></div>
+      <div class="row" role="radio" aria-checked="false" style="align-items:flex-start;gap:var(--fy-space-md);padding:var(--fy-space-md) var(--fy-space-lg);border-radius:var(--fy-radius-md);border:1px solid var(--fy-outline-variant)"><span style="width:20px;height:20px;border-radius:var(--fy-radius-full);border:2px solid var(--fy-on-surface-variant);box-sizing:border-box;flex:none;margin-top:var(--fy-space-xxs)"></span><div class="grow"><div class="t-title-medium">Paranoid</div><div class="t-body-medium muted">Every sensor, highest sensitivity. Expect alerts in cities.</div></div></div>
+    </div>
+    <div>
+      <div class="section-header">Sensors</div>
+      <div class="settings-group">
+        <div class="stack" style="padding:var(--fy-space-md) var(--fy-space-lg);gap:var(--fy-space-md)">
+          <div class="row" style="gap:var(--fy-space-md)"><span class="proto-ble" style="width:10px;height:10px;border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><div class="grow"><div class="t-body-large">Bluetooth LE</div><div class="t-body-medium muted">Trackers, body cams, hacking tools</div></div><span class="switch on" role="switch" aria-checked="true" aria-label="Bluetooth LE"></span></div>
+          <div>
+            <div class="t-body-medium">Sensitivity</div>
+            <div class="slider" role="slider" aria-label="Sensitivity" aria-valuetext="Default"><div class="track"><div class="fill" style="width:40%"></div><div class="thumb" style="left:40%"></div></div></div>
+            <div class="slider-labels t-body-small"><span>More alerts</span><span>Default</span><span>Fewer alerts</span></div>
+          </div>
+          <div class="stack" style="gap:var(--fy-space-xs);padding-top:var(--fy-space-sm);border-top:1px solid var(--fy-outline-variant)">
+            <div class="t-title-small">Quiet trackers</div>
+            <div class="t-body-small muted">Hide trackers that are just nearby and don't alert for them. A tracker that follows you still alerts.</div>
+            <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target)"><div class="grow"><div class="t-body-medium">AirTags</div><div class="t-body-small muted">Includes other Apple Find My tags.</div></div><span class="switch on" role="switch" aria-checked="true" aria-label="Quiet AirTags"></span></div>
+            <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target)"><div class="grow"><div class="t-body-medium">Tile trackers</div><div class="t-body-small muted">Tile has no built-in anti-stalking alert.</div></div><span class="switch" role="switch" aria-checked="false" aria-label="Quiet Tile trackers"></span></div>
+            <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target)"><div class="grow t-body-medium">Samsung SmartTags</div><span class="switch" role="switch" aria-checked="false" aria-label="Quiet Samsung SmartTags"></span></div>
+            <div class="t-body-small muted">Always alerts, even when quiet: a tracker that follows you, any HIGH or CRITICAL threat, a tracker you confirmed as a threat, and one linked to other suspicious activity.</div>
+          </div>
+          <div class="t-label-large" role="button" style="color:var(--fy-primary);min-height:var(--fy-size-touch-target);display:flex;align-items:center">Which devices to look for (24 of 31)</div>
+        </div>
+        <div class="settings-divider"></div>
+        <div class="settings-row"><span class="proto-wifi" style="width:10px;height:10px;border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><div class="grow"><div class="title">Wi-Fi</div><div class="subtitle">Cameras, fake hotspots, forensic kits</div></div><span class="switch on" role="switch" aria-checked="true" aria-label="Wi-Fi"></span></div>
+        <div class="settings-divider"></div>
+        <div class="settings-row"><span class="proto-cellular" style="width:10px;height:10px;border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><div class="grow"><div class="title">Cellular</div><div class="subtitle">Fake cell towers, 2G downgrades</div></div><span class="switch on" role="switch" aria-checked="true" aria-label="Cellular"></span></div>
+        <div class="settings-divider"></div>
+        <div class="settings-row"><span class="proto-satellite" style="width:10px;height:10px;border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><div class="grow"><div class="title">Satellite</div><div class="subtitle">Unexpected satellite handoffs</div></div><span class="switch on" role="switch" aria-checked="true" aria-label="Satellite"></span></div>
+        <div class="settings-divider"></div>
+        <div class="settings-row"><span class="proto-audio" style="width:10px;height:10px;border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><div class="grow"><div class="title">Ultrasonic</div><div class="subtitle">Inaudible ad beacons &middot; uses microphone</div></div><span class="switch on" role="switch" aria-checked="true" aria-label="Ultrasonic"></span></div>
+        <div class="settings-divider"></div>
+        <div class="settings-row"><span class="proto-gnss" style="width:10px;height:10px;border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><div class="grow"><div class="title">GNSS</div><div class="subtitle">GPS spoofing and jamming &middot; noisy in cities</div></div><span class="switch" role="switch" aria-checked="false" aria-label="GNSS"></span></div>
+        <div class="settings-divider"></div>
+        <div class="settings-row"><span class="proto-rf" style="width:10px;height:10px;border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><div class="grow"><div class="title">RF</div><div class="subtitle">Jammers, drones, hidden transmitters &middot; needs Flipper Zero or system access</div></div><span class="switch" role="switch" aria-checked="false" aria-label="RF"></span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="ds-label">Choosing another preset asks first (ConfirmDialog, destructive)</p>
+<div class="scrim">
+  <div class="dialog destructive has-icon" role="alertdialog">{{icon:warning lg}}<div class="title">Replace your settings?</div><div class="message">Switching to Paranoid replaces every detection pattern and threshold you have changed. This cannot be undone.</div><div class="actions"><span class="btn text">Keep mine</span><span class="btn text danger">Replace</span></div></div>
+</div>
+<p class="ds-label">Advanced mode - pattern counts in subtitles, raw value beside the slider, Technical details at the end</p>
+<div class="phone">
+  <div class="screen">
+    <div class="settings-group">
+      <div class="stack" style="padding:var(--fy-space-md) var(--fy-space-lg);gap:var(--fy-space-md)">
+        <div class="row" style="gap:var(--fy-space-md)"><span class="proto-ble" style="width:10px;height:10px;border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><div class="grow"><div class="t-body-large">Bluetooth LE</div><div class="t-body-medium muted">Trackers, body cams, hacking tools &middot; 24 of 31 patterns</div></div><span class="switch on" role="switch" aria-checked="true" aria-label="Bluetooth LE"></span></div>
+        <div>
+          <div class="row between"><span class="t-body-medium">Sensitivity</span><span class="t-data-small" style="color:var(--fy-primary)">-80 (default -80)</span></div>
+          <div class="slider"><div class="track"><div class="fill" style="width:40%"></div><div class="thumb" style="left:40%"></div></div></div>
+          <div class="slider-labels t-body-small"><span>More alerts</span><span>Default</span><span>Fewer alerts</span></div>
+          <div class="kv t-body-small"><span>bleThresholds.minRssiForAlert</span><span class="t-data-medium">-80 dBm</span></div>
+          <div class="kv t-body-small"><span>Patterns enabled</span><span class="t-data-medium">24 / 31</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="card"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:tune}}</span><div class="grow t-title-small">Technical details</div><span class="t-label-small muted" style="background:var(--fy-surface-variant);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">ADVANCED</span><span class="muted row" style="transform:rotate(180deg)">{{icon:expand_more}}</span></div>
+      <div style="padding:0 var(--fy-space-lg) var(--fy-space-md)">
+        <div class="kv t-body-small"><span>Current preset</span><span class="t-data-medium">BALANCED</span></div>
+        <div class="kv t-body-small"><span>Threshold multiplier</span><span class="t-data-medium">1.0x</span></div>
+        <div class="kv t-body-small"><span>Changed from preset</span><span class="t-data-medium">no</span></div>
+        <div class="kv t-body-small"><span>Privilege mode</span><span class="t-data-medium">OEM</span></div>
+        <div class="kv t-body-small"><span>All detection settings</span><span class="t-data-medium">RawFieldsSection &hellip;</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="ds-label">Per-sensor page (Route.ProtectionSensor) - "Which devices to look for" opens it; the threshold sliders live here</p>
+<div class="phone">
+  <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back">{{icon:arrow_back}}</span><span class="proto-ble" style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><span class="grow ellipsis">Bluetooth LE</span><span class="switch on" role="switch" aria-checked="true" aria-label="Bluetooth LE detection"></span><span class="icon-btn" role="img" aria-label="Help">{{icon:info_outline}}</span><span class="icon-btn" role="img" aria-label="More options">{{icon:more_vert}}</span></div>
+  <div class="screen">
+    <div class="section-header">Detection patterns<span class="action"><span class="pill-count">24 of 31 patterns on</span></span></div>
+    <div class="settings-group">
+      <div class="settings-row"><div class="grow"><div class="title">AirTag</div><div class="subtitle">Apple Find My tracker</div></div><span class="switch on" role="switch" aria-checked="true"></span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Retail beacons</div><div class="subtitle">Usually harmless; noisy in shops</div></div><span class="switch" role="switch" aria-checked="false"></span></div>
+    </div>
+    <div class="section-header">Threshold sliders</div>
+    <div class="settings-group" style="padding:var(--fy-space-md) var(--fy-space-lg)">
+      <div class="row between"><span class="t-title-small">Minimum signal strength</span><span class="t-data-small" style="color:var(--fy-primary)">-80 dBm</span></div>
+      <div class="slider"><div class="track"><div class="fill" style="width:40%"></div><div class="thumb" style="left:40%"></div></div></div>
+    </div>
+  </div>
+</div>
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Presets</td><td><code>PresetOptionGroup</code> / <code>PresetOptionCard</code> (radio group). Custom is listed only while it is current; choosing a preset over changed settings asks with <code>ConfirmDialog</code> (destructive)</td></tr>
+  <tr><td>Sensor rows</td><td><code>SensorSettingsRow(name, hue, subtitle, checked)</code>: the switch moves at once (optimistic); tapping the row expands it. Ultrasonic is absent without <code>ULTRASONIC_DETECTION_ENABLED</code>; switching it on without microphone consent offers the Privacy page</td></tr>
+  <tr><td>Sensitivity</td><td><code>SensitivitySlider</code> on the sensor's primary threshold (BLE / Wi-Fi minimum signal, cellular signal spike, ultrasonic amplitude, GNSS C/N0 deviation; none for Satellite and RF). Local state while dragging, saved on release. A minimum threshold puts "More alerts" at the start</td></tr>
+  <tr><td>Quiet trackers</td><td>Bluetooth LE row only: <code>QuietTrackersSetting</code> (one block, own small ViewModel) plus the fixed exceptions; detection, storage and broadcasts are unchanged</td></tr>
+  <tr><td>Sensor page</td><td><code>Route.ProtectionSensor(sensor)</code>: header switch, Help, overflow "Alerts by device type" and "Reset to defaults" (ConfirmDialog), device list and every threshold slider; advanced adds a Technical details section with thresholds raw</td></tr>
+  <tr><td>Search</td><td>every sensor page has a "&lt;sensor&gt; sensitivity and thresholds" entry in <code>SettingsSearchIndex</code>; "Quiet trackers" and "Protection presets" open this page</td></tr>
+</tbody></table>

@@ -1,316 +1,186 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.flockyou.ui.screens
 
-import com.flockyou.ui.theme.FlockTheme
-import androidx.compose.animation.*
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Emergency
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import com.flockyou.monitoring.GnssSatelliteMonitor
-import com.flockyou.monitoring.GnssSatelliteMonitor.*
+import androidx.compose.ui.semantics.semantics
+import com.flockyou.data.model.ThreatLevel
 import com.flockyou.monitoring.SatelliteDetectionHeuristics
-import com.flockyou.monitoring.SatelliteMonitor
-import com.flockyou.monitoring.SatelliteMonitor.*
-import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.*
+import com.flockyou.ui.components.ExpandableSection
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.StatusChip
+import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.ThreatBadge
+import com.flockyou.ui.components.sensor.sensorSection
+import com.flockyou.ui.theme.FlockTheme
 
-@Composable
-internal fun SatelliteCoverageContent() {
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Map,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "Active D2D Services (Jan 2026)",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+@Immutable
+private data class D2dService(val carrier: String, val region: String, val status: String, val features: String)
 
-                    Spacer(modifier = Modifier.height(16.dp))
+private val ACTIVE_D2D_SERVICES = listOf(
+    D2dService("T-Mobile + Starlink", "USA (500,000 sq mi)", "Active", "SMS, MMS, Location, 911"),
+    D2dService("One NZ + Starlink", "New Zealand", "Active", "SMS, Emergency"),
+    D2dService("Verizon + Skylo", "USA", "Active", "Emergency SOS"),
+    D2dService("Orange + Skylo", "France", "Active", "Emergency SOS")
+)
 
-                    SatelliteCarrierItem(
-                        carrier = "T-Mobile + Starlink",
-                        region = "USA (500,000 sq mi)",
-                        status = "Active",
-                        features = "SMS, MMS, Location, 911"
-                    )
-                    SatelliteCarrierItem(
-                        carrier = "One NZ + Starlink",
-                        region = "New Zealand",
-                        status = "Active",
-                        features = "SMS, Emergency"
-                    )
-                    SatelliteCarrierItem(
-                        carrier = "Verizon + Skylo",
-                        region = "USA",
-                        status = "Active",
-                        features = "Emergency SOS"
-                    )
-                    SatelliteCarrierItem(
-                        carrier = "Orange + Skylo",
-                        region = "France",
-                        status = "Active",
-                        features = "Emergency SOS"
-                    )
-                }
-            }
-        }
+private val UPCOMING_D2D = listOf(
+    "Telstra (Australia)",
+    "Rogers (Canada)",
+    "KDDI (Japan)",
+    "Salt (Switzerland)",
+    "VMO2 (UK)",
+    "AT&T + AST SpaceMobile (USA)"
+)
 
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp)
-                ) {
-                    Text(
-                        text = "Coming Soon",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+private const val SKYLO_SOS_REGIONS = "USA, Canada, UK, France, Germany, Spain, Switzerland, Australia"
 
-                    Spacer(modifier = Modifier.height(12.dp))
+private typealias SatelliteRule = SatelliteDetectionHeuristics.DetectionRules.SatelliteDetectionRule
 
-                    val upcomingCarriers = listOf(
-                        "Telstra (Australia)",
-                        "Rogers (Canada)",
-                        "KDDI (Japan)",
-                        "Salt (Switzerland)",
-                        "VMO2 (UK)",
-                        "AT&T + AST SpaceMobile (USA)"
-                    )
-
-                    upcomingCarriers.forEach { carrier ->
-                        Row(
-                            modifier = Modifier.padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(FlockTheme.colors.statusDisabled)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = carrier,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp)
-                ) {
-                    Text(
-                        text = "Skylo Emergency SOS Regions",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Text(
-                        text = "USA, Canada, UK, France, Germany, Spain, Switzerland, Australia",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        item {
-            Spacer(modifier = Modifier.height(16.dp))
+/**
+ * Items of the Coverage & rules tab: direct-to-device carriers, upcoming services, Skylo SOS regions and the
+ * satellite detection rules. Sections start collapsed in simple mode and expanded in advanced mode, which also
+ * shows each rule's id, enabled flag and check function.
+ */
+internal fun LazyListScope.satelliteCoverageRulesItems(advanced: Boolean) {
+    sensorSection(key = "coverage-active", contentType = "sat-expandable") {
+        ExpandableSection(
+            title = "Active direct-to-device services (Jan 2026)",
+            initiallyExpanded = advanced,
+            icon = Icons.Filled.Map,
+            badge = ACTIVE_D2D_SERVICES.size.toString()
+        ) {
+            ACTIVE_D2D_SERVICES.forEach { CarrierRow(it) }
         }
     }
-}
-
-@Composable
-private fun SatelliteCarrierItem(
-    carrier: String,
-    region: String,
-    status: String,
-    features: String
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        Box(
-            modifier = Modifier
-                .padding(top = 6.dp)
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(
-                    when (status) {
-                        "Active" -> FlockTheme.colors.statusActive
-                        "Testing" -> FlockTheme.colors.statusWarning
-                        else -> FlockTheme.colors.statusInactive
-                    }
-                )
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column {
+    sensorSection(key = "coverage-upcoming", contentType = "sat-expandable") {
+        ExpandableSection(
+            title = "Coming soon",
+            initiallyExpanded = advanced,
+            icon = Icons.Filled.Schedule,
+            badge = UPCOMING_D2D.size.toString()
+        ) {
+            UPCOMING_D2D.forEach { carrier ->
+                Row(
+                    modifier = Modifier
+                        .padding(vertical = FlockTheme.spacing.xs)
+                        .semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+                ) {
+                    StatusChip(label = "Planned", tone = StatusTone.DISABLED)
+                    Text(text = carrier, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
+    sensorSection(key = "coverage-skylo", contentType = "sat-expandable") {
+        ExpandableSection(
+            title = "Skylo Emergency SOS regions",
+            initiallyExpanded = advanced,
+            icon = Icons.Filled.Emergency
+        ) {
             Text(
-                text = carrier,
+                text = SKYLO_SOS_REGIONS,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "$region • $features",
-                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
-}
-
-@Composable
-internal fun SatelliteRulesContent() {
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Checklist,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "Detection Rules",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Text(
-                        text = "These heuristics detect potential satellite-based surveillance:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        items(SatelliteDetectionHeuristics.DetectionRules.RULES) { rule ->
-            SatelliteRuleCard(rule = rule)
-        }
-
-        item {
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-    }
-}
-
-@Composable
-private fun SatelliteRuleCard(rule: SatelliteDetectionHeuristics.DetectionRules.SatelliteDetectionRule) {
-    val severityColor = when (rule.severity) {
-        "CRITICAL" -> FlockTheme.colors.statusError
-        "HIGH" -> FlockTheme.colors.statusError
-        "MEDIUM" -> FlockTheme.colors.statusWarning
-        else -> FlockTheme.colors.statusActive
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.Top
+    sensorSection(key = "coverage-rules", contentType = "sat-expandable") {
+        val rules = SatelliteDetectionHeuristics.DetectionRules.RULES
+        ExpandableSection(
+            title = "Detection rules",
+            subtitle = "Heuristics that flag possible satellite-based surveillance",
+            initiallyExpanded = advanced,
+            icon = Icons.Filled.Checklist,
+            badge = rules.size.toString()
         ) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 4.dp)
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(severityColor)
+            rules.forEach { rule -> RuleRow(rule, advanced) }
+        }
+    }
+}
+
+@Composable
+private fun CarrierRow(service: D2dService) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = FlockTheme.spacing.sm)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = service.carrier,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = rule.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = rule.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Text(
+                text = "${service.region} · ${service.features}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        StatusChip(
+            label = service.status,
+            tone = when (service.status) {
+                "Active" -> StatusTone.ACTIVE
+                "Testing" -> StatusTone.WARNING
+                else -> StatusTone.INACTIVE
             }
-            Surface(
-                shape = RoundedCornerShape(4.dp),
-                color = severityColor.copy(alpha = 0.1f)
-            ) {
-                Text(
-                    text = rule.severity,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = severityColor
-                )
-            }
+        )
+    }
+}
+
+@Composable
+private fun RuleRow(rule: SatelliteRule, advanced: Boolean) {
+    val level = ThreatLevel.entries.firstOrNull { it.name == rule.severity.uppercase() } ?: ThreatLevel.INFO
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = FlockTheme.spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
+    ) {
+        // Rule name and severity badge read as one node.
+        Row(
+            modifier = Modifier.semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
+            Text(
+                text = rule.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            ThreatBadge(threatLevel = level, compact = true)
+        }
+        Text(
+            text = rule.description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (advanced) {
+            KeyValueRow(label = "id", value = rule.id)
+            KeyValueRow(label = "severity", value = rule.severity)
+            KeyValueRow(label = "enabled", value = rule.enabled.toString())
+            KeyValueRow(label = "checkFunction", value = rule.checkFunction)
         }
     }
 }

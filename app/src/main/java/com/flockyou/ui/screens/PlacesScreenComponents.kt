@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -168,15 +169,23 @@ internal fun AddPlaceDialog(
 
 @Composable
 private fun RadiusSlider(radius: Float, onChange: (Float) -> Unit) {
+    // Local thumb state: the dialog only hears about the value when the drag ends,
+    // so the whole dialog does not recompose on every drag frame.
+    var localRadius by remember(radius) { mutableFloatStateOf(radius) }
     Column {
         Text(
-            text = "Radius: ${radius.roundToInt()} m",
+            text = "Radius: ${localRadius.roundToInt()} m",
             style = MaterialTheme.typography.bodyMedium
         )
         Slider(
-            value = radius,
-            onValueChange = { onChange((it / 10f).roundToInt() * 10f) },
-            valueRange = PlaceBaselinePolicy.MIN_RADIUS_M.toFloat()..PlaceBaselinePolicy.MAX_RADIUS_M.toFloat()
+            value = localRadius,
+            onValueChange = { localRadius = (it / 10f).roundToInt() * 10f },
+            onValueChangeFinished = { onChange(localRadius) },
+            valueRange = PlaceBaselinePolicy.MIN_RADIUS_M.toFloat()..PlaceBaselinePolicy.MAX_RADIUS_M.toFloat(),
+            modifier = Modifier.semantics {
+                contentDescription = "Radius"
+                stateDescription = "${localRadius.roundToInt()} metres"
+            }
         )
         Text(
             text = "Large enough to cover the building and where the phone's position drifts indoors.",
@@ -413,7 +422,7 @@ private fun BaselineEntryRow(
             .padding(vertical = FlockTheme.spacing.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
             Text(
                 text = displayName,
                 style = MaterialTheme.typography.bodyMedium,
@@ -440,7 +449,12 @@ private fun BaselineEntryRow(
         }
         // Cell towers are listed for information only; they never affect an alert
         if (entry.kind != IdentityKind.CELL) {
-            TextButton(onClick = { onSetExcluded(!entry.excluded) }) {
+            TextButton(
+                onClick = { onSetExcluded(!entry.excluded) },
+                modifier = Modifier.semantics {
+                    contentDescription = if (entry.excluded) "Mark $displayName normal again" else "Mark $displayName not normal"
+                }
+            ) {
                 Text(if (entry.excluded) "Normal again" else "Not normal")
             }
         }

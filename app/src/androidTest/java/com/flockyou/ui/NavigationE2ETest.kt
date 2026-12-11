@@ -4,25 +4,34 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.flockyou.MainActivity
+import com.flockyou.config.OemFeatureFlags
+import com.flockyou.ui.components.UiTestTags
 import com.flockyou.utils.TestHelpers
+import com.flockyou.utils.TestHelpers.assumeMainShell
+import com.flockyou.utils.TestHelpers.openMainTab
+import com.flockyou.utils.TestHelpers.openSettingsHub
+import com.flockyou.utils.TestHelpers.openSettingsRow
+import com.flockyou.utils.TestHelpers.waitForNode
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
-import kotlinx.coroutines.runBlocking
-import org.junit.After
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * E2E tests for app navigation.
+ * E2E tests for app navigation in MainActivity.
  *
- * Tests cover:
- * - Bottom navigation bar behavior
- * - Screen transitions
- * - Back navigation handling
- * - Navigation state preservation
- * - Deep link navigation
+ * Hierarchy after the UI rework:
+ * - Bottom bar: Home / Detections / Nearby / Map (Map only with OEM_FEATURE_MAP_ENABLED), found by
+ *   their stable test tags (UiTestTags.TAB_*).
+ * - Settings is pushed from the Home top bar ("Settings") and is a hub of groups: Protection,
+ *   Alerts, Privacy and security, Devices and AI, System. Each row pushes its screen; Back returns
+ *   to the hub.
+ *
+ * Tests are skipped (assumption) when MainActivity shows the permission wizard or the lock screen
+ * instead of the main shell.
  */
 @HiltAndroidTest
 @RunWith(AndroidJUnit4::class)
@@ -42,277 +51,164 @@ class NavigationE2ETest {
         TestHelpers.clearAppData(context)
     }
 
-    @After
-    fun cleanup() {
-        // Clean up if needed
-    }
+    private fun tab(tag: String): SemanticsMatcher = hasTestTag(tag) and isSelectable()
 
     // ==================== Bottom Navigation Tests ====================
 
     @Test
     fun navigation_bottomNavIsDisplayed() {
-        composeTestRule.waitForIdle()
+        composeTestRule.assumeMainShell()
 
-        // Bottom navigation should be visible on main screen
-        // Look for common navigation items
-        composeTestRule.onNode(
-            hasContentDescription("Home", substring = true, ignoreCase = true) or
-            hasContentDescription("Map", substring = true, ignoreCase = true) or
-            hasContentDescription("Settings", substring = true, ignoreCase = true)
-        )
+        composeTestRule.onNode(hasTestTag(UiTestTags.BOTTOM_BAR)).assertIsDisplayed()
+        composeTestRule.onNode(tab(UiTestTags.TAB_HOME)).assertIsDisplayed()
+        composeTestRule.onNode(tab(UiTestTags.TAB_DETECTIONS)).assertIsDisplayed()
+        composeTestRule.onNode(tab(UiTestTags.TAB_NEARBY)).assertIsDisplayed()
     }
 
     @Test
     fun navigation_homeTabIsSelectedByDefault() {
-        composeTestRule.waitForIdle()
+        composeTestRule.assumeMainShell()
 
-        // Home/Detections tab should be selected by default
-        composeTestRule.onNode(
-            hasContentDescription("Home", substring = true, ignoreCase = true) or
-            hasContentDescription("Detections", substring = true, ignoreCase = true)
-        )
+        composeTestRule.onNode(tab(UiTestTags.TAB_HOME)).assertIsSelected()
+        composeTestRule.waitForNode(hasTestTag(UiTestTags.HOME))
+    }
+
+    @Test
+    fun navigation_canNavigateToDetections() {
+        composeTestRule.assumeMainShell()
+
+        composeTestRule.openMainTab(UiTestTags.TAB_DETECTIONS)
+
+        composeTestRule.onNode(tab(UiTestTags.TAB_DETECTIONS)).assertIsSelected()
     }
 
     @Test
     fun navigation_canNavigateToMap() {
-        composeTestRule.waitForIdle()
+        assumeTrue("Map is compiled out of this build", OemFeatureFlags.MAP_ENABLED)
+        composeTestRule.assumeMainShell()
 
-        // Click on Map tab
-        composeTestRule.onNode(
-            hasContentDescription("Map", substring = true, ignoreCase = true) or
-            hasText("Map", ignoreCase = true)
-        ).performClick()
+        composeTestRule.openMainTab(UiTestTags.TAB_MAP)
 
-        composeTestRule.waitForIdle()
-
-        // Map screen should be displayed
-        // Could verify by checking for map-specific elements
+        composeTestRule.onNode(tab(UiTestTags.TAB_MAP)).assertIsSelected()
+        composeTestRule.waitForNode(hasTestTag(UiTestTags.MAP_VIEW))
     }
 
     @Test
     fun navigation_canNavigateToSettings() {
-        composeTestRule.waitForIdle()
+        composeTestRule.assumeMainShell()
 
-        // Click on Settings tab
-        composeTestRule.onNode(
-            hasContentDescription("Settings", substring = true, ignoreCase = true) or
-            hasText("Settings", ignoreCase = true)
-        ).performClick()
+        composeTestRule.openSettingsHub()
 
-        composeTestRule.waitForIdle()
-
-        // Settings screen should be displayed
+        composeTestRule.onNodeWithText("Settings").assertIsDisplayed()
+        // Settings is a pushed screen: no bottom bar
+        composeTestRule.onNode(hasTestTag(UiTestTags.BOTTOM_BAR)).assertDoesNotExist()
     }
 
     @Test
-    fun navigation_canNavigateBackToHome() {
-        composeTestRule.waitForIdle()
+    fun navigation_backFromSettingsReturnsToHome() {
+        composeTestRule.assumeMainShell()
 
-        // Navigate to Settings
-        composeTestRule.onNode(
-            hasContentDescription("Settings", substring = true, ignoreCase = true) or
-            hasText("Settings", ignoreCase = true)
-        ).performClick()
+        composeTestRule.openSettingsHub()
+        composeTestRule.onNodeWithContentDescription("Back").performClick()
 
-        composeTestRule.waitForIdle()
-
-        // Navigate back to Home
-        composeTestRule.onNode(
-            hasContentDescription("Home", substring = true, ignoreCase = true) or
-            hasContentDescription("Detections", substring = true, ignoreCase = true) or
-            hasText("Home", ignoreCase = true) or
-            hasText("Detections", ignoreCase = true)
-        ).performClick()
-
-        composeTestRule.waitForIdle()
+        composeTestRule.waitForNode(tab(UiTestTags.TAB_HOME))
+        composeTestRule.onNode(tab(UiTestTags.TAB_HOME)).assertIsSelected()
     }
 
     // ==================== Settings Navigation Tests ====================
 
     @Test
-    fun navigation_settingsShowsCategories() {
-        composeTestRule.waitForIdle()
+    fun navigation_settingsShowsGroups() {
+        composeTestRule.assumeMainShell()
 
-        // Navigate to Settings
-        composeTestRule.onNode(
-            hasContentDescription("Settings", substring = true, ignoreCase = true) or
-            hasText("Settings", ignoreCase = true)
-        ).performClick()
+        composeTestRule.openSettingsHub()
 
-        composeTestRule.waitForIdle()
-
-        // Should show settings categories
-        // Look for common settings like Security, Privacy, etc.
+        listOf("Protection", "Alerts", "Privacy and security", "Devices and AI", "System").forEach { group ->
+            composeTestRule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasText(group))
+            composeTestRule.onAllNodesWithText(group).onFirst().assertExists()
+        }
     }
 
     @Test
-    fun navigation_canNavigateToSecuritySettings() {
-        composeTestRule.waitForIdle()
+    fun navigation_canNavigateToAppLock() {
+        composeTestRule.assumeMainShell()
 
-        // Navigate to Settings
-        composeTestRule.onNode(
-            hasContentDescription("Settings", substring = true, ignoreCase = true) or
-            hasText("Settings", ignoreCase = true)
-        ).performClick()
+        composeTestRule.openSettingsHub()
+        composeTestRule.openSettingsRow("App lock")
 
-        composeTestRule.waitForIdle()
-
-        // Click on Security settings
-        composeTestRule.onNode(
-            hasText("Security", substring = true, ignoreCase = true)
-        ).performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Security settings screen should be displayed
+        composeTestRule.waitForNode(hasText("App lock") and !hasClickAction())
     }
 
     @Test
-    fun navigation_canNavigateToPrivacySettings() {
-        composeTestRule.waitForIdle()
+    fun navigation_canNavigateToDataAndRetention() {
+        composeTestRule.assumeMainShell()
 
-        // Navigate to Settings
-        composeTestRule.onNode(
-            hasContentDescription("Settings", substring = true, ignoreCase = true) or
-            hasText("Settings", ignoreCase = true)
-        ).performClick()
+        composeTestRule.openSettingsHub()
+        composeTestRule.openSettingsRow("Data and retention")
 
-        composeTestRule.waitForIdle()
-
-        // Click on Privacy settings
-        composeTestRule.onNode(
-            hasText("Privacy", substring = true, ignoreCase = true)
-        ).performClick()
-
-        composeTestRule.waitForIdle()
+        composeTestRule.waitForNode(hasText("Data and retention") and !hasClickAction())
     }
 
     @Test
-    fun navigation_canNavigateToNukeSettings() {
-        composeTestRule.waitForIdle()
+    fun navigation_canNavigateToEmergencyWipe() {
+        assumeTrue("Emergency wipe is compiled out of this build", OemFeatureFlags.NUKE_ENABLED)
+        composeTestRule.assumeMainShell()
 
-        // Navigate to Settings
-        composeTestRule.onNode(
-            hasContentDescription("Settings", substring = true, ignoreCase = true) or
-            hasText("Settings", ignoreCase = true)
-        ).performClick()
+        composeTestRule.openSettingsHub()
+        composeTestRule.openSettingsRow("Emergency wipe")
 
-        composeTestRule.waitForIdle()
+        composeTestRule.waitForNode(hasText("Emergency wipe") and !hasClickAction())
+    }
 
-        // Look for Nuke/Emergency settings (might be labeled differently)
-        composeTestRule.onNode(
-            hasText("Nuke", substring = true, ignoreCase = true) or
-            hasText("Emergency", substring = true, ignoreCase = true) or
-            hasText("Wipe", substring = true, ignoreCase = true)
-        ).performClick()
+    @Test
+    fun navigation_canNavigateToServiceHealthUnderSystem() {
+        composeTestRule.assumeMainShell()
 
-        composeTestRule.waitForIdle()
+        composeTestRule.openSettingsHub()
+        composeTestRule.openSettingsRow("Service health")
+
+        composeTestRule.waitForNode(hasText("Service health") and !hasClickAction())
     }
 
     // ==================== Back Navigation Tests ====================
 
     @Test
     fun navigation_backFromSettingsSubscreen() {
-        composeTestRule.waitForIdle()
+        composeTestRule.assumeMainShell()
 
-        // Navigate to Settings -> Security
-        composeTestRule.onNode(
-            hasContentDescription("Settings", substring = true, ignoreCase = true) or
-            hasText("Settings", ignoreCase = true)
-        ).performClick()
+        composeTestRule.openSettingsHub()
+        composeTestRule.openSettingsRow("App lock")
+        composeTestRule.waitForNode(hasText("App lock") and !hasClickAction())
 
-        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("Back").performClick()
 
-        composeTestRule.onNode(
-            hasText("Security", substring = true, ignoreCase = true)
-        ).performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Press back button
-        composeTestRule.onNode(
-            hasContentDescription("Back", substring = true, ignoreCase = true) or
-            hasContentDescription("Navigate up", substring = true, ignoreCase = true)
-        ).performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Should be back at main settings
-    }
-
-    // ==================== State Preservation Tests ====================
-
-    @Test
-    fun navigation_preservesStateOnTabSwitch() {
-        composeTestRule.waitForIdle()
-
-        // Navigate to Map
-        composeTestRule.onNode(
-            hasContentDescription("Map", substring = true, ignoreCase = true) or
-            hasText("Map", ignoreCase = true)
-        ).performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Navigate to Settings
-        composeTestRule.onNode(
-            hasContentDescription("Settings", substring = true, ignoreCase = true) or
-            hasText("Settings", ignoreCase = true)
-        ).performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Navigate back to Map
-        composeTestRule.onNode(
-            hasContentDescription("Map", substring = true, ignoreCase = true) or
-            hasText("Map", ignoreCase = true)
-        ).performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Map state should be preserved
+        // Back at the hub
+        composeTestRule.waitForNode(hasText("Protection"))
+        composeTestRule.onNodeWithText("Settings").assertIsDisplayed()
     }
 
     // ==================== Edge Cases ====================
 
     @Test
     fun navigation_rapidTabSwitchingDoesNotCrash() {
-        composeTestRule.waitForIdle()
+        composeTestRule.assumeMainShell()
 
-        // Rapidly switch between tabs
         repeat(10) {
-            composeTestRule.onNode(
-                hasContentDescription("Map", substring = true, ignoreCase = true) or
-                hasText("Map", ignoreCase = true)
-            ).performClick()
-
-            composeTestRule.onNode(
-                hasContentDescription("Home", substring = true, ignoreCase = true) or
-                hasContentDescription("Detections", substring = true, ignoreCase = true)
-            ).performClick()
-
-            composeTestRule.onNode(
-                hasContentDescription("Settings", substring = true, ignoreCase = true) or
-                hasText("Settings", ignoreCase = true)
-            ).performClick()
+            composeTestRule.openMainTab(UiTestTags.TAB_DETECTIONS)
+            composeTestRule.openMainTab(UiTestTags.TAB_NEARBY)
+            if (OemFeatureFlags.MAP_ENABLED) composeTestRule.openMainTab(UiTestTags.TAB_MAP)
+            composeTestRule.openMainTab(UiTestTags.TAB_HOME)
         }
 
-        composeTestRule.waitForIdle()
-        // Should not crash
+        composeTestRule.onNode(tab(UiTestTags.TAB_HOME)).assertIsSelected()
     }
 
     @Test
     fun navigation_doubleClickOnSameTabDoesNotCrash() {
-        composeTestRule.waitForIdle()
+        composeTestRule.assumeMainShell()
 
-        // Double click on same tab
-        repeat(5) {
-            composeTestRule.onNode(
-                hasContentDescription("Home", substring = true, ignoreCase = true) or
-                hasContentDescription("Detections", substring = true, ignoreCase = true)
-            ).performClick()
-        }
+        repeat(5) { composeTestRule.openMainTab(UiTestTags.TAB_DETECTIONS) }
 
-        composeTestRule.waitForIdle()
+        composeTestRule.onNode(tab(UiTestTags.TAB_DETECTIONS)).assertIsSelected()
     }
 }

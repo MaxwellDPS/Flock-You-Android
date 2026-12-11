@@ -1,22 +1,64 @@
 package com.flockyou.ui.screens
 
-import androidx.compose.animation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import com.flockyou.data.*
+import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Radio
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.tooling.preview.Preview
+import com.flockyou.data.DetectionSettings
+import com.flockyou.data.FeasibilityData
+import com.flockyou.data.GnssPattern
+import com.flockyou.data.GnssThresholds
+import com.flockyou.data.PatternFeasibility
+import com.flockyou.data.RfPattern
+import com.flockyou.data.RfThresholds
+import com.flockyou.data.UltrasonicPattern
+import com.flockyou.data.UltrasonicThresholds
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.privilege.PrivilegeMode
+import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.theme.FlockYouTheme
 
 // ==================== GNSS Settings ====================
 
+private val GNSS_PATTERNS: Array<GnssPattern> = GnssPattern.values()
+
+private val GNSS_GROUPS = patternGroups(
+    GNSS_PATTERNS,
+    "Spoofing and jamming" to listOf(
+        GnssPattern.SPOOFING,
+        GnssPattern.JAMMING
+    ),
+    "Signal checks" to listOf(
+        GnssPattern.SIGNAL_ANOMALY,
+        GnssPattern.GEOMETRY_ANOMALY,
+        GnssPattern.CLOCK_ANOMALY,
+        GnssPattern.MULTIPATH
+    )
+)
+
+private val GNSS_TEXT = PatternText<GnssPattern>(
+    displayName = { it.displayName },
+    description = { it.description },
+    defaultEnabled = { it.defaultEnabled }
+)
+
+private val GNSS_FEASIBILITY: (GnssPattern, PrivilegeMode) -> PatternFeasibility? =
+    { pattern, mode -> FeasibilityData.getPatternFeasibility(pattern, mode) }
+
+private val GNSS_DEFAULTS = GnssThresholds()
+
+/**
+ * GNSS sensor body: master switch (unless [showMasterSwitch] is false because the page header has it),
+ * privilege-mode note, thresholds, grouped device list and advanced-only technical details.
+ */
 @Composable
 internal fun GnssSettingsContent(
     settings: DetectionSettings,
@@ -25,71 +67,36 @@ internal fun GnssSettingsContent(
     onToggleGlobal: (Boolean) -> Unit,
     onUpdateCn0Deviation: (Double) -> Unit,
     onUpdateClockDrift: (Double) -> Unit,
-    onUpdateMinSatellites: (Int) -> Unit
+    onUpdateMinSatellites: (Int) -> Unit,
+    showMasterSwitch: Boolean = true
 ) {
-    var showThresholds by remember { mutableStateOf(false) }
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    val feasibility = remember(privilegeMode) {
+        FeasibilityData.getProtocolFeasibility(DetectionProtocol.GNSS, privilegeMode)
+    }
+    SensorSettingsList(
+        showMasterSwitch = showMasterSwitch,
+        masterTitle = "GNSS/GPS Detection",
+        masterDescription = "Monitor for GPS spoofing and jamming",
+        masterIcon = Icons.Default.GpsFixed,
+        sensorEnabled = settings.enableGnssDetection,
+        onToggleGlobal = onToggleGlobal,
+        protocolName = DetectionProtocol.GNSS.name,
+        privilegeMode = privilegeMode,
+        feasibility = feasibility,
+        groups = GNSS_GROUPS,
+        allPatterns = GNSS_PATTERNS,
+        enabledPatterns = settings.enabledGnssPatterns,
+        text = GNSS_TEXT,
+        patternFeasibility = GNSS_FEASIBILITY,
+        onTogglePattern = onTogglePattern,
+        thresholds = settings.gnssThresholds
     ) {
-        item {
-            GlobalToggleCard(
-                title = "GNSS/GPS Detection",
-                description = "Monitor for GPS spoofing and jamming",
-                icon = Icons.Default.GpsFixed,
-                enabled = settings.enableGnssDetection,
-                onToggle = onToggleGlobal,
-                enabledCount = settings.enabledGnssPatterns.size,
-                totalCount = GnssPattern.values().size
-            )
-        }
-
-        // Feasibility banner
-        item {
-            FeasibilityInfoBanner(
-                feasibility = FeasibilityData.getProtocolFeasibility(DetectionProtocol.GNSS, privilegeMode)
-            )
-        }
-
-        item {
-            ThresholdsSectionCard(
-                title = "GNSS Thresholds",
-                expanded = showThresholds,
-                onToggle = { showThresholds = !showThresholds }
-            ) {
-                GnssThresholdsContent(
-                    thresholds = settings.gnssThresholds,
-                    onUpdateCn0Deviation = onUpdateCn0Deviation,
-                    onUpdateClockDrift = onUpdateClockDrift,
-                    onUpdateMinSatellites = onUpdateMinSatellites
-                )
-            }
-        }
-
-        item {
-            Text(
-                text = "Detection Patterns",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(vertical = 8.dp)
-            )
-        }
-
-        items(GnssPattern.values().toList()) { pattern ->
-            val feasibility = FeasibilityData.getPatternFeasibility(pattern, privilegeMode)
-            PatternToggleCard(
-                name = pattern.displayName,
-                description = pattern.description,
-                enabled = pattern in settings.enabledGnssPatterns,
-                globalEnabled = settings.enableGnssDetection,
-                onToggle = { onTogglePattern(pattern, it) },
-                feasibilityNote = feasibility?.note,
-                feasibilityLevel = feasibility?.level
-            )
-        }
-
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        GnssThresholdsContent(
+            thresholds = settings.gnssThresholds,
+            onUpdateCn0Deviation = onUpdateCn0Deviation,
+            onUpdateClockDrift = onUpdateClockDrift,
+            onUpdateMinSatellites = onUpdateMinSatellites
+        )
     }
 }
 
@@ -104,51 +111,80 @@ private fun GnssThresholdsContent(
     var clockDrift by remember(thresholds.clockDriftThreshold) { mutableStateOf(thresholds.clockDriftThreshold.toFloat()) }
     var minSatellites by remember(thresholds.minSatellites) { mutableStateOf(thresholds.minSatellites.toFloat()) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        ThresholdSlider(
-            label = "C/N0 Deviation Threshold",
-            value = cn0Deviation,
-            valueRange = 5f..20f,
-            unit = "dB-Hz",
-            description = "Signal quality deviation to trigger spoofing alert",
-            onValueChange = { cn0Deviation = it },
-            onValueChangeFinished = {
-                onUpdateCn0Deviation(cn0Deviation.toDouble())
-            }
-        )
+    ThresholdSlider(
+        label = "C/N0 Deviation Threshold",
+        value = cn0Deviation,
+        valueRange = 5f..20f,
+        unit = "dB-Hz",
+        description = "Signal quality deviation to trigger spoofing alert",
+        onValueChange = { cn0Deviation = it },
+        onValueChangeFinished = { onUpdateCn0Deviation(cn0Deviation.toDouble()) },
+        defaultValue = GNSS_DEFAULTS.cn0DeviationThreshold.toFloat()
+    )
 
-        ThresholdSlider(
-            label = "Clock Drift Threshold",
-            value = clockDrift,
-            valueRange = 50f..500f,
-            unit = "ns",
-            description = "Clock drift threshold for anomaly detection",
-            onValueChange = { clockDrift = it },
-            onValueChangeFinished = {
-                onUpdateClockDrift(clockDrift.toDouble())
-            }
-        )
+    ThresholdSlider(
+        label = "Clock Drift Threshold",
+        value = clockDrift,
+        valueRange = 50f..500f,
+        unit = "ns",
+        description = "Clock drift threshold for anomaly detection",
+        onValueChange = { clockDrift = it },
+        onValueChangeFinished = { onUpdateClockDrift(clockDrift.toDouble()) },
+        defaultValue = GNSS_DEFAULTS.clockDriftThreshold.toFloat()
+    )
 
-        ThresholdSlider(
-            label = "Minimum Satellites",
-            value = minSatellites,
-            valueRange = 3f..8f,
-            unit = "sats",
-            steps = 4,
-            description = "Minimum satellites required for valid fix",
-            onValueChange = { minSatellites = it },
-            onValueChangeFinished = {
-                onUpdateMinSatellites(minSatellites.toInt())
-            }
-        )
+    ThresholdSlider(
+        label = "Minimum Satellites",
+        value = minSatellites,
+        valueRange = 3f..8f,
+        unit = "sats",
+        steps = 4,
+        description = "Minimum satellites required for valid fix",
+        onValueChange = { minSatellites = it },
+        onValueChangeFinished = { onUpdateMinSatellites(minSatellites.toInt()) },
+        defaultValue = GNSS_DEFAULTS.minSatellites.toFloat()
+    )
 
-        // No position-jump slider: GnssSatelliteMonitor has no position-jump check to
-        // apply it to, so the stored value reached nothing.
-    }
+    // No position-jump slider: GnssSatelliteMonitor has no position-jump check to
+    // apply it to, so the stored value reached nothing. The stored value is still listed
+    // in Technical details (raw thresholds) in advanced mode.
 }
 
 // ==================== RF Settings ====================
 
+private val RF_PATTERNS: Array<RfPattern> = RfPattern.values()
+
+private val RF_GROUPS = patternGroups(
+    RF_PATTERNS,
+    "Jammers and transmitters" to listOf(
+        RfPattern.JAMMER,
+        RfPattern.HIDDEN_TRANSMITTER,
+        RfPattern.INTERFERENCE,
+        RfPattern.SPECTRUM_ANOMALY
+    ),
+    "Surveillance activity" to listOf(
+        RfPattern.DRONE,
+        RfPattern.SURVEILLANCE_AREA,
+        RfPattern.TPMS_FOLLOWING,
+        RfPattern.HIDDEN_NETWORK
+    )
+)
+
+private val RF_TEXT = PatternText<RfPattern>(
+    displayName = { it.displayName },
+    description = { it.description },
+    defaultEnabled = { it.defaultEnabled }
+)
+
+private val RF_FEASIBILITY: (RfPattern, PrivilegeMode) -> PatternFeasibility? =
+    { pattern, mode -> FeasibilityData.getPatternFeasibility(pattern, mode) }
+
+private val RF_DEFAULTS = RfThresholds()
+
+/**
+ * RF sensor body: master switch (unless [showMasterSwitch] is false because the page header has it),
+ * privilege-mode note, thresholds, grouped device list and advanced-only technical details.
+ */
 @Composable
 internal fun RfSettingsContent(
     settings: DetectionSettings,
@@ -156,67 +192,35 @@ internal fun RfSettingsContent(
     onTogglePattern: (RfPattern, Boolean) -> Unit,
     onToggleGlobal: (Boolean) -> Unit,
     onUpdateHiddenNetworkThreshold: (Int) -> Unit,
-    onUpdateJammerDetectionThreshold: (Int) -> Unit
+    onUpdateJammerDetectionThreshold: (Int) -> Unit,
+    showMasterSwitch: Boolean = true
 ) {
-    var showThresholds by remember { mutableStateOf(false) }
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    val feasibility = remember(privilegeMode) {
+        FeasibilityData.getProtocolFeasibility(DetectionProtocol.RF, privilegeMode)
+    }
+    SensorSettingsList(
+        showMasterSwitch = showMasterSwitch,
+        masterTitle = "RF Analysis Detection",
+        masterDescription = "Monitor for RF jammers, drones, and surveillance",
+        masterIcon = Icons.Default.Radio,
+        sensorEnabled = settings.enableRfDetection,
+        onToggleGlobal = onToggleGlobal,
+        protocolName = DetectionProtocol.RF.name,
+        privilegeMode = privilegeMode,
+        feasibility = feasibility,
+        groups = RF_GROUPS,
+        allPatterns = RF_PATTERNS,
+        enabledPatterns = settings.enabledRfPatterns,
+        text = RF_TEXT,
+        patternFeasibility = RF_FEASIBILITY,
+        onTogglePattern = onTogglePattern,
+        thresholds = settings.rfThresholds
     ) {
-        item {
-            GlobalToggleCard(
-                title = "RF Analysis Detection",
-                description = "Monitor for RF jammers, drones, and surveillance",
-                icon = Icons.Default.Radio,
-                enabled = settings.enableRfDetection,
-                onToggle = onToggleGlobal,
-                enabledCount = settings.enabledRfPatterns.size,
-                totalCount = RfPattern.values().size
-            )
-        }
-
-        // Feasibility banner (replaces hardcoded RF info banner)
-        item {
-            FeasibilityInfoBanner(
-                feasibility = FeasibilityData.getProtocolFeasibility(DetectionProtocol.RF, privilegeMode)
-            )
-        }
-
-        item {
-            ThresholdsSectionCard(
-                title = "RF Thresholds",
-                expanded = showThresholds,
-                onToggle = { showThresholds = !showThresholds }
-            ) {
-                RfThresholdsContent(
-                    thresholds = settings.rfThresholds,
-                    onUpdateHiddenNetworkThreshold = onUpdateHiddenNetworkThreshold,
-                    onUpdateJammerDetectionThreshold = onUpdateJammerDetectionThreshold
-                )
-            }
-        }
-
-        item {
-            Text(
-                text = "Detection Patterns",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(vertical = 8.dp)
-            )
-        }
-
-        items(RfPattern.values().toList()) { pattern ->
-            PatternToggleCard(
-                name = pattern.displayName,
-                description = pattern.description,
-                enabled = pattern in settings.enabledRfPatterns,
-                globalEnabled = settings.enableRfDetection,
-                onToggle = { onTogglePattern(pattern, it) }
-            )
-        }
-
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        RfThresholdsContent(
+            thresholds = settings.rfThresholds,
+            onUpdateHiddenNetworkThreshold = onUpdateHiddenNetworkThreshold,
+            onUpdateJammerDetectionThreshold = onUpdateJammerDetectionThreshold
+        )
     }
 }
 
@@ -229,39 +233,70 @@ private fun RfThresholdsContent(
     var hiddenNetwork by remember(thresholds.hiddenNetworkThreshold) { mutableStateOf(thresholds.hiddenNetworkThreshold.toFloat()) }
     var jammerDetection by remember(thresholds.jammerDetectionThreshold) { mutableStateOf(thresholds.jammerDetectionThreshold.toFloat()) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        ThresholdSlider(
-            label = "Hidden Network Threshold",
-            value = hiddenNetwork,
-            valueRange = 2f..15f,
-            unit = "networks",
-            steps = 12,
-            description = "Number of hidden networks to trigger alert",
-            onValueChange = { hiddenNetwork = it },
-            onValueChangeFinished = {
-                onUpdateHiddenNetworkThreshold(hiddenNetwork.toInt())
-            }
-        )
+    ThresholdSlider(
+        label = "Hidden Network Threshold",
+        value = hiddenNetwork,
+        valueRange = 2f..15f,
+        unit = "networks",
+        steps = 12,
+        description = "Number of hidden networks to trigger alert",
+        onValueChange = { hiddenNetwork = it },
+        onValueChangeFinished = { onUpdateHiddenNetworkThreshold(hiddenNetwork.toInt()) },
+        defaultValue = RF_DEFAULTS.hiddenNetworkThreshold.toFloat()
+    )
 
-        ThresholdSlider(
-            label = "Jammer Detection Threshold",
-            value = jammerDetection,
-            valueRange = 10f..60f,
-            unit = "dB",
-            description = "Signal drop threshold for jammer detection",
-            onValueChange = { jammerDetection = it },
-            onValueChangeFinished = {
-                onUpdateJammerDetectionThreshold(jammerDetection.toInt())
-            }
-        )
+    ThresholdSlider(
+        label = "Jammer Detection Threshold",
+        value = jammerDetection,
+        valueRange = 10f..60f,
+        unit = "dB",
+        description = "Signal drop threshold for jammer detection",
+        onValueChange = { jammerDetection = it },
+        onValueChangeFinished = { onUpdateJammerDetectionThreshold(jammerDetection.toInt()) },
+        defaultValue = RF_DEFAULTS.jammerDetectionThreshold.toFloat()
+    )
 
-        // No sub-GHz frequency list: the RF analyser never read it (the Flipper decides
-        // which frequencies are scanned), so the stored value reached nothing.
-    }
+    // No sub-GHz frequency list: the RF analyser never read it (the Flipper decides
+    // which frequencies are scanned), so the stored value reached nothing. It is still
+    // listed in Technical details (raw thresholds) in advanced mode.
 }
 
 // ==================== Ultrasonic Settings ====================
 
+private val ULTRASONIC_PATTERNS: Array<UltrasonicPattern> = UltrasonicPattern.values()
+
+private val ULTRASONIC_GROUPS = patternGroups(
+    ULTRASONIC_PATTERNS,
+    "Advertising beacons" to listOf(
+        UltrasonicPattern.AD_TRACKING,
+        UltrasonicPattern.CROSS_DEVICE_LINKING
+    ),
+    "Location and monitoring" to listOf(
+        UltrasonicPattern.RETAIL_ANALYTICS,
+        UltrasonicPattern.CONTINUOUS_MONITORING
+    )
+)
+
+private val ULTRASONIC_TEXT = PatternText<UltrasonicPattern>(
+    displayName = { it.displayName },
+    description = { it.description },
+    defaultEnabled = { it.defaultEnabled }
+)
+
+private val ULTRASONIC_FEASIBILITY: (UltrasonicPattern, PrivilegeMode) -> PatternFeasibility? =
+    { pattern, mode -> FeasibilityData.getPatternFeasibility(pattern, mode) }
+
+private val ULTRASONIC_DEFAULTS = UltrasonicThresholds()
+
+/** Smallest allowed gap between the start and the end of the ultrasonic frequency range. */
+private const val ULTRASONIC_MIN_RANGE_HZ = 500f
+
+/**
+ * Ultrasonic sensor body: master switch (unless [showMasterSwitch] is false because the page header has it),
+ * privilege-mode note, thresholds, grouped device list and advanced-only technical details.
+ *
+ * [onToggleGlobal] is passed through unchanged: the caller runs the microphone consent flow before enabling.
+ */
 @Composable
 internal fun UltrasonicSettingsContent(
     settings: DetectionSettings,
@@ -270,68 +305,36 @@ internal fun UltrasonicSettingsContent(
     onToggleGlobal: (Boolean) -> Unit,
     onUpdateMinAmplitude: (Double) -> Unit,
     onUpdateFreqStart: (Int) -> Unit,
-    onUpdateFreqEnd: (Int) -> Unit
+    onUpdateFreqEnd: (Int) -> Unit,
+    showMasterSwitch: Boolean = true
 ) {
-    var showThresholds by remember { mutableStateOf(false) }
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    val feasibility = remember(privilegeMode) {
+        FeasibilityData.getProtocolFeasibility(DetectionProtocol.AUDIO, privilegeMode)
+    }
+    SensorSettingsList(
+        showMasterSwitch = showMasterSwitch,
+        masterTitle = "Ultrasonic Detection",
+        masterDescription = "Monitor for ultrasonic tracking beacons",
+        masterIcon = Icons.Default.Mic,
+        sensorEnabled = settings.enableUltrasonicDetection,
+        onToggleGlobal = onToggleGlobal,
+        protocolName = DetectionProtocol.AUDIO.name,
+        privilegeMode = privilegeMode,
+        feasibility = feasibility,
+        groups = ULTRASONIC_GROUPS,
+        allPatterns = ULTRASONIC_PATTERNS,
+        enabledPatterns = settings.enabledUltrasonicPatterns,
+        text = ULTRASONIC_TEXT,
+        patternFeasibility = ULTRASONIC_FEASIBILITY,
+        onTogglePattern = onTogglePattern,
+        thresholds = settings.ultrasonicThresholds
     ) {
-        item {
-            GlobalToggleCard(
-                title = "Ultrasonic Detection",
-                description = "Monitor for ultrasonic tracking beacons",
-                icon = Icons.Default.Mic,
-                enabled = settings.enableUltrasonicDetection,
-                onToggle = onToggleGlobal,
-                enabledCount = settings.enabledUltrasonicPatterns.size,
-                totalCount = UltrasonicPattern.values().size
-            )
-        }
-
-        // Feasibility banner (replaces hardcoded Ultrasonic info banner)
-        item {
-            FeasibilityInfoBanner(
-                feasibility = FeasibilityData.getProtocolFeasibility(DetectionProtocol.AUDIO, privilegeMode)
-            )
-        }
-
-        item {
-            ThresholdsSectionCard(
-                title = "Ultrasonic Thresholds",
-                expanded = showThresholds,
-                onToggle = { showThresholds = !showThresholds }
-            ) {
-                UltrasonicThresholdsContent(
-                    thresholds = settings.ultrasonicThresholds,
-                    onUpdateMinAmplitude = onUpdateMinAmplitude,
-                    onUpdateFreqStart = onUpdateFreqStart,
-                    onUpdateFreqEnd = onUpdateFreqEnd
-                )
-            }
-        }
-
-        item {
-            Text(
-                text = "Detection Patterns",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(vertical = 8.dp)
-            )
-        }
-
-        items(UltrasonicPattern.values().toList()) { pattern ->
-            PatternToggleCard(
-                name = pattern.displayName,
-                description = pattern.description,
-                enabled = pattern in settings.enabledUltrasonicPatterns,
-                globalEnabled = settings.enableUltrasonicDetection,
-                onToggle = { onTogglePattern(pattern, it) }
-            )
-        }
-
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        UltrasonicThresholdsContent(
+            thresholds = settings.ultrasonicThresholds,
+            onUpdateMinAmplitude = onUpdateMinAmplitude,
+            onUpdateFreqStart = onUpdateFreqStart,
+            onUpdateFreqEnd = onUpdateFreqEnd
+        )
     }
 }
 
@@ -346,19 +349,24 @@ private fun UltrasonicThresholdsContent(
     var freqStart by remember(thresholds.frequencyRangeStart) { mutableStateOf(thresholds.frequencyRangeStart.toFloat()) }
     var freqEnd by remember(thresholds.frequencyRangeEnd) { mutableStateOf(thresholds.frequencyRangeEnd.toFloat()) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        ThresholdSlider(
-            label = "Minimum Amplitude",
-            value = minAmplitude,
-            valueRange = -50f..-20f,
-            unit = "dB",
-            description = "Minimum signal amplitude for detection",
-            onValueChange = { minAmplitude = it },
-            onValueChangeFinished = {
-                onUpdateMinAmplitude(minAmplitude.toDouble())
-            }
-        )
+    ThresholdSlider(
+        label = "Minimum Amplitude",
+        value = minAmplitude,
+        valueRange = -50f..-20f,
+        unit = "dB",
+        description = "Minimum signal amplitude for detection",
+        onValueChange = { minAmplitude = it },
+        onValueChangeFinished = { onUpdateMinAmplitude(minAmplitude.toDouble()) },
+        defaultValue = ULTRASONIC_DEFAULTS.minAmplitude.toFloat()
+    )
 
+    // The slider keeps its own drag state and only resyncs when `value` changes. When the clamp below moves
+    // the dropped value back to the value it had before the drag, `value` does not change, so the slider is
+    // re-created (generation key) to show the clamped value. Only happens when a clamp applies.
+    var startGeneration by remember { mutableIntStateOf(0) }
+    var endGeneration by remember { mutableIntStateOf(0) }
+
+    key(startGeneration) {
         ThresholdSlider(
             label = "Frequency Range Start",
             value = freqStart,
@@ -368,11 +376,16 @@ private fun UltrasonicThresholdsContent(
             onValueChange = { freqStart = it },
             onValueChangeFinished = {
                 // Keep the range non-empty: start must stay below end
-                freqStart = freqStart.coerceAtMost(freqEnd - 500f).coerceAtLeast(16000f)
+                val dropped = freqStart
+                freqStart = freqStart.coerceAtMost(freqEnd - ULTRASONIC_MIN_RANGE_HZ).coerceAtLeast(16000f)
+                if (freqStart != dropped) startGeneration++
                 onUpdateFreqStart(freqStart.toInt())
-            }
+            },
+            defaultValue = ULTRASONIC_DEFAULTS.frequencyRangeStart.toFloat()
         )
+    }
 
+    key(endGeneration) {
         ThresholdSlider(
             label = "Frequency Range End",
             value = freqEnd,
@@ -383,9 +396,68 @@ private fun UltrasonicThresholdsContent(
             onValueChange = { freqEnd = it },
             onValueChangeFinished = {
                 // Keep the range non-empty: end must stay above start
-                freqEnd = freqEnd.coerceAtLeast(freqStart + 500f).coerceAtMost(22000f)
+                val dropped = freqEnd
+                freqEnd = freqEnd.coerceAtLeast(freqStart + ULTRASONIC_MIN_RANGE_HZ).coerceAtMost(22000f)
+                if (freqEnd != dropped) endGeneration++
                 onUpdateFreqEnd(freqEnd.toInt())
-            }
+            },
+            defaultValue = ULTRASONIC_DEFAULTS.frequencyRangeEnd.toFloat()
         )
+    }
+}
+
+// ==================== Previews ====================
+
+@Preview(name = "GNSS settings - simple")
+@Composable
+private fun GnssSettingsContentPreview() {
+    FlockYouTheme {
+        ProvideAdvancedMode(advancedMode = false) {
+            GnssSettingsContent(
+                settings = DetectionSettings(),
+                privilegeMode = PrivilegeMode.Sideload,
+                onTogglePattern = { _, _ -> },
+                onToggleGlobal = {},
+                onUpdateCn0Deviation = {},
+                onUpdateClockDrift = {},
+                onUpdateMinSatellites = {}
+            )
+        }
+    }
+}
+
+@Preview(name = "RF settings - advanced, no master switch")
+@Composable
+private fun RfSettingsContentPreview() {
+    FlockYouTheme {
+        ProvideAdvancedMode(advancedMode = true) {
+            RfSettingsContent(
+                settings = DetectionSettings(),
+                privilegeMode = PrivilegeMode.System(),
+                onTogglePattern = { _, _ -> },
+                onToggleGlobal = {},
+                onUpdateHiddenNetworkThreshold = {},
+                onUpdateJammerDetectionThreshold = {},
+                showMasterSwitch = false
+            )
+        }
+    }
+}
+
+@Preview(name = "Ultrasonic settings - advanced, light")
+@Composable
+private fun UltrasonicSettingsContentPreview() {
+    FlockYouTheme(darkTheme = false) {
+        ProvideAdvancedMode(advancedMode = true) {
+            UltrasonicSettingsContent(
+                settings = DetectionSettings(),
+                privilegeMode = PrivilegeMode.Sideload,
+                onTogglePattern = { _, _ -> },
+                onToggleGlobal = {},
+                onUpdateMinAmplitude = {},
+                onUpdateFreqStart = {},
+                onUpdateFreqEnd = {}
+            )
+        }
     }
 }

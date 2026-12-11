@@ -1,6 +1,5 @@
 package com.flockyou.ui.screens
 
-import android.Manifest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -28,102 +27,7 @@ class ScreenHelpersTest {
         assertEquals("19.3kHz", formatKhz(19_260))
     }
 
-    // ---- Permission wizard ----
-
-    private fun grants(vararg granted: String): (String) -> Boolean = { it in granted }
-
-    private val locationPermissions = listOf(
-        Manifest.permission.ACCESS_FINE_LOCATION,
-        Manifest.permission.ACCESS_COARSE_LOCATION
-    )
-
-    @Test
-    fun `location is granted with fine only`() {
-        assertTrue(
-            isPermissionCategoryGranted(
-                PermissionCategoryIds.LOCATION, locationPermissions,
-                grants(Manifest.permission.ACCESS_FINE_LOCATION)
-            )
-        )
-    }
-
-    @Test
-    fun `location is granted with coarse only`() {
-        assertTrue(
-            isPermissionCategoryGranted(
-                PermissionCategoryIds.LOCATION, locationPermissions,
-                grants(Manifest.permission.ACCESS_COARSE_LOCATION)
-            )
-        )
-    }
-
-    @Test
-    fun `location is granted without background location`() {
-        // Background location is a separate optional step and never gates the location page.
-        assertTrue(
-            isPermissionCategoryGranted(
-                PermissionCategoryIds.LOCATION,
-                locationPermissions + Manifest.permission.ACCESS_BACKGROUND_LOCATION,
-                grants(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
-            )
-        )
-    }
-
-    @Test
-    fun `location is not granted with nothing`() {
-        assertFalse(isPermissionCategoryGranted(PermissionCategoryIds.LOCATION, locationPermissions, grants()))
-    }
-
-    @Test
-    fun `other categories need every permission`() {
-        val bt = listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        assertFalse(isPermissionCategoryGranted("bluetooth", bt, grants(Manifest.permission.BLUETOOTH_SCAN)))
-        assertTrue(
-            isPermissionCategoryGranted(
-                "bluetooth", bt,
-                grants(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-            )
-        )
-    }
-
-    @Test
-    fun `background location page is hidden below API 29`() {
-        assertFalse(
-            shouldShowPermissionCategory(
-                PermissionCategoryIds.BACKGROUND_LOCATION, BACKGROUND_LOCATION_MIN_SDK,
-                sdkInt = 28, ultrasonicEnabled = true, granted = false
-            )
-        )
-        assertTrue(
-            shouldShowPermissionCategory(
-                PermissionCategoryIds.BACKGROUND_LOCATION, BACKGROUND_LOCATION_MIN_SDK,
-                sdkInt = 30, ultrasonicEnabled = true, granted = false
-            )
-        )
-    }
-
-    @Test
-    fun `microphone page is hidden when ultrasonic is compiled out`() {
-        assertFalse(
-            shouldShowPermissionCategory(
-                PermissionCategoryIds.MICROPHONE, 1, sdkInt = 34, ultrasonicEnabled = false, granted = false
-            )
-        )
-        assertTrue(
-            shouldShowPermissionCategory(
-                PermissionCategoryIds.MICROPHONE, 1, sdkInt = 34, ultrasonicEnabled = true, granted = false
-            )
-        )
-    }
-
-    @Test
-    fun `granted categories are not shown`() {
-        assertFalse(
-            shouldShowPermissionCategory(
-                PermissionCategoryIds.LOCATION, 1, sdkInt = 34, ultrasonicEnabled = true, granted = true
-            )
-        )
-    }
+    // The onboarding permission logic is covered by OnboardingStepsTest.
 
     // ---- Cooldown input (AllDetectionsScreen rule editor) ----
 

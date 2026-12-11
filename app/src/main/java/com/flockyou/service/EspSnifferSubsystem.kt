@@ -72,6 +72,8 @@ private object EspSnifferRuntime {
     var wants: EspSnifferWants? = null
     /** Set while a service owns the boards; lets the stop path update its notification. */
     var refreshNotification: (() -> Unit)? = null
+    /** The service that owns the boards; lets the stop path tell UI clients. */
+    var service: ScanningService? = null
 }
 
 /** Follow the sniffer settings, the protocol switches and the scanning state. */
@@ -129,12 +131,17 @@ private fun ScanningService.applyEspSnifferWants(
     })
     EspSnifferRuntime.manager = manager
     EspSnifferRuntime.refreshNotification = { refreshStatusNotification() }
+    EspSnifferRuntime.service = this
 
     EspSnifferRuntime.workerJob = serviceScope.launch {
         launch {
             var shown = 0
             manager.status.collect { status ->
-                ScanningServiceState.espSnifferStatus.value = status.copy(zigbeeThreadDevices = census.deviceCount)
+                ScanningServiceState.espSnifferStatus.value = status.copy(
+                    zigbeeThreadDevices = census.deviceCount,
+                    zigbeeThreadDeviceKeys = census.snapshot()
+                )
+                broadcastServiceFlagsThrottled()
                 // The notification says when a board starts or stops capturing
                 val capturing = status.boards.count { it.capturing }
                 if (capturing != shown) { shown = capturing; refreshStatusNotification() }
@@ -157,6 +164,7 @@ private fun ScanningService.applyEspSnifferWants(
 }
 
 private fun stopEspSniffer(): Unit = synchronized(EspSnifferRuntime) {
+    val service = EspSnifferRuntime.service
     EspSnifferRuntime.workerJob?.cancel()
     EspSnifferRuntime.workerJob = null
     EspSnifferRuntime.manager?.stop()
@@ -164,6 +172,9 @@ private fun stopEspSniffer(): Unit = synchronized(EspSnifferRuntime) {
     EspSnifferRuntime.wants = null
     val hadBoards = ScanningServiceState.espSnifferStatus.value.capturing
     ScanningServiceState.espSnifferStatus.value = com.flockyou.scanner.esp.EspSnifferStatus()
+    // UI clients learn the boards are gone (the service may be stopping: the call is cheap)
+    service?.broadcastServiceFlagsThrottled()
+    EspSnifferRuntime.service = null
     if (hadBoards) EspSnifferRuntime.refreshNotification?.invoke()
 }
 

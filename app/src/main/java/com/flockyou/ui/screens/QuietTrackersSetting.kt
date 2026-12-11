@@ -1,7 +1,7 @@
 package com.flockyou.ui.screens
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -42,6 +42,6 @@ class QuietTrackersViewModel @Inject constructor(
  */
 @Composable
 fun QuietTrackersSetting(viewModel: QuietTrackersViewModel = hiltViewModel()) {
-    val quieted by viewModel.quietedTypes.collectAsState()
+    val quieted by viewModel.quietedTypes.collectAsStateWithLifecycle()
     QuietTrackersSwitchRows(quietedTypes = quieted, onToggle = viewModel::setQuiet)
 }

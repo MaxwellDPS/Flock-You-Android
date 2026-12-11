@@ -1,0 +1,127 @@
+<!-- card
+group: Patterns
+title: Screen pattern: settings
+description: Settings hub (ui/screens/settings/SettingsHubScreen.kt, rows and subtitles built by SettingsHubSummary.kt, search in SettingsSearchIndex.kt / SettingsSearchResults.kt). Search field, five groups of SettingsNavRow with live subtitles, the ARMED flag on Emergency wipe, the footer; advanced mode adds one Technical details section; a non-blank query replaces the groups with results. Design docs/ui-rework/designs/Settings.dc.html.
+height: 2480
+-->
+<p class="ds-label">Simple mode - as drawn in Settings.dc.html (OEM build, every feature compiled in)</p>
+<div class="phone">
+  <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back">{{icon:arrow_back}}</span><span class="grow">Settings</span></div>
+  <div class="screen">
+    <div class="row" role="searchbox" aria-label="Search settings" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:0 var(--fy-space-lg);border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);color:var(--fy-on-surface-variant)">{{icon:search sm}}<span class="t-body-large grow">Search settings</span></div>
+    <div class="section-header">Protection</div>
+    <div class="settings-group">
+      <div class="settings-row"><div class="grow"><div class="title">Protection level</div><div class="subtitle">Balanced &middot; 6 of 7 sensors on</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Detection rules</div><div class="subtitle">312 built-in &middot; 2 of yours</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+    </div>
+    <div class="section-header">Alerts</div>
+    <div class="settings-group">
+      <div class="settings-row"><div class="grow"><div class="title">Notifications</div><div class="subtitle">CRITICAL and HIGH alert &middot; quiet hours 22:00&ndash;07:00</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Full-screen alerts</div><div class="subtitle">CRITICAL only</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Alerts by device type and my devices</div><div class="subtitle">Same alerts for every device type</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Automation</div><div class="subtitle">Broadcasts to Tasker off</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Widget, tiles and watch</div><div class="subtitle">Discreet mode, alerts on a paired watch</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Places</div><div class="subtitle">Quieter alerts for what is normal at home or work</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Known cameras</div><div class="subtitle">Import a DeFlock / OpenStreetMap camera file</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+    </div>
+    <div class="section-header">Privacy and security</div>
+    <div class="settings-group">
+      <div class="settings-row"><div class="grow"><div class="title">App lock</div><div class="subtitle">PIN and fingerprint</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row" aria-label="Emergency wipe, Duress PIN, dead-man switch, Status: ARMED"><div class="grow"><div class="title">Emergency wipe</div><div class="subtitle">Duress PIN, dead-man switch</div></div><span class="chip tone-error"><span class="chip-dot"></span>ARMED</span><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Data and retention</div><div class="subtitle">Keep 7 days &middot; Tor off</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Device integrity</div><div class="subtitle">Monitoring apps, microphone and camera use, USB and 2G exposure</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+    </div>
+    <div class="section-header">Devices and AI</div>
+    <div class="settings-group">
+      <div class="settings-row"><div class="grow"><div class="title">Flipper Zero</div><div class="subtitle">Not connected &middot; adds RF scanning</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">USB sniffer board</div><div class="subtitle">Off &middot; ESP32 board on the USB port</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Active probes</div><div class="subtitle">Flipper probes that wake and identify nearby devices</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">On-device AI</div><div class="subtitle">Automatic: Gemma (on-device, MediaPipe) &middot; explanations on</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Bug sweep</div><div class="subtitle">Magnet sweep and infrared camera spotter</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+    </div>
+    <div class="section-header">System</div>
+    <div class="settings-group">
+      <div class="settings-row"><div class="grow"><div class="title">Background scanning</div><div class="subtitle">Battery unrestricted &middot; starts on boot</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Service health</div><div class="subtitle">6 of 7 sensors running &middot; 1 paused</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">Developer</div><div class="subtitle">Advanced mode off &middot; test mode, export</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+      <div class="settings-divider"></div>
+      <div class="settings-row"><div class="grow"><div class="title">About</div><div class="subtitle">Version 0.1.0 &middot; open-source notices</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+    </div>
+    <p class="t-body-small muted" style="text-align:center;margin:var(--fy-space-sm) 0">Flock You <span class="t-data-small">0.1.0</span> &middot; OEM build &middot; all processing stays on this phone</p>
+  </div>
+</div>
+<p class="ds-label">Advanced mode - the same groups, then one Technical details section (expanded) before the footer</p>
+<div class="phone">
+  <div class="screen">
+    <div class="section-header">System</div>
+    <div class="settings-group">
+      <div class="settings-row"><div class="grow"><div class="title">Developer</div><div class="subtitle">Advanced mode on &middot; test mode, export</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+    </div>
+    <div class="card"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:tune}}</span><div class="grow t-title-small">Technical details</div><span class="t-label-small muted" style="background:var(--fy-surface-variant);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">ADVANCED</span><span class="muted row" style="transform:rotate(180deg)">{{icon:expand_more}}</span></div>
+      <div style="padding:0 var(--fy-space-lg) var(--fy-space-md)">
+        <div class="kv t-body-small"><span>Privilege mode</span><span class="t-data-medium">OEM</span></div>
+        <div class="kv t-body-small"><span>Real MAC addresses</span><span class="t-data-medium">yes</span></div>
+        <div class="kv t-body-small"><span>Version name / code</span><span class="t-data-medium">0.1.0 &middot; 10000</span></div>
+        <div class="kv t-body-small"><span>Build flavor / type</span><span class="t-data-medium">oem &middot; release</span></div>
+        <div class="kv t-body-small"><span>Features disabled</span><span class="t-data-medium">none</span></div>
+        <div class="kv t-body-small"><span>Built-in patterns (total)</span><span class="t-data-medium">312</span></div>
+        <div class="t-title-small" style="padding-top:var(--fy-space-sm)">Scan statistics</div>
+        <div class="kv t-body-small"><span>Throttled WiFi scans</span><span class="t-data-medium">0</span></div>
+        <div class="kv t-body-small"><span>Last BLE success</span><span class="t-data-medium">14:02:11</span></div>
+        <div class="kv t-body-small"><span>Settings hub inputs</span><span class="t-data-medium">RawFieldsSection &hellip; duressPinSet true</span></div>
+      </div>
+    </div>
+    <p class="t-body-small muted" style="text-align:center;margin:var(--fy-space-sm) 0">Flock You <span class="t-data-small">0.1.0</span> &middot; OEM build &middot; all processing stays on this phone</p>
+  </div>
+</div>
+<p class="ds-label">Search - a non-blank query replaces the groups; each result shows its breadcrumb and opens the page that holds it</p>
+<div class="phone">
+  <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back">{{icon:arrow_back}}</span><span class="grow">Settings</span></div>
+  <div class="screen">
+    <div class="row" role="searchbox" aria-label="Search settings" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:0 var(--fy-space-xs) 0 var(--fy-space-lg);border-radius:var(--fy-radius-full);background:var(--fy-surface-variant)">{{icon:search sm}}<span class="t-body-large grow">wipe</span><span class="icon-btn" role="img" aria-label="Clear search">{{icon:close}}</span></div>
+    <div class="settings-group"><div class="settings-row"><div class="grow"><div class="title">Wipe all data now</div><div class="subtitle">Privacy and security &rsaquo; Data and retention</div></div><span class="trail">{{icon:chevron_right}}</span></div></div>
+    <div class="settings-group"><div class="settings-row"><div class="grow"><div class="title">Emergency wipe</div><div class="subtitle">Privacy and security</div></div><span class="trail">{{icon:chevron_right}}</span></div></div>
+    <div class="settings-group"><div class="settings-row"><div class="grow"><div class="title">Other wipe triggers</div><div class="subtitle">Privacy and security &rsaquo; Emergency wipe</div></div><span class="trail">{{icon:chevron_right}}</span></div></div>
+    <div class="settings-group"><div class="settings-row"><div class="grow"><div class="title">Duress PIN</div><div class="subtitle">Privacy and security &rsaquo; Emergency wipe</div></div><span class="trail">{{icon:chevron_right}}</span></div></div>
+    <div class="settings-group"><div class="settings-row"><div class="grow"><div class="title">Dead man's switch</div><div class="subtitle">Privacy and security &rsaquo; Emergency wipe</div></div><span class="trail">{{icon:chevron_right}}</span></div></div>
+  </div>
+</div>
+<p class="ds-label">Search - no match (shown only once the debounced search has answered for this query)</p>
+<div class="phone">
+  <div class="screen">
+    <div class="state">{{icon:search xl}}<div class="title">No settings match 'zzz'</div><div class="message">Try another word, such as AirTag, Tor, battery or advanced.</div></div>
+  </div>
+</div>
+<h3 class="ds-sub">Hub rows and their pages</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Protection</td><td>Protection level &rarr; <code>Route.Protection</code> (legacy <code>detection_settings</code> opens the same page); Detection rules &rarr; <code>Route.AllDetections</code></td></tr>
+  <tr><td>Alerts</td><td>Notifications and Full-screen alerts &rarr; <code>Route.Notifications</code>; <code>Route.AlertCustomization</code>; <code>Route.Automation</code>; <code>Route.SurfaceSettings</code>; <code>Route.Places</code>; <code>Route.KnownCameras</code> (<code>MAP_ENABLED</code>)</td></tr>
+  <tr><td>Privacy and security</td><td>App lock &rarr; <code>Route.Security</code>; Emergency wipe &rarr; <code>Route.NukeSettings</code> (<code>NUKE_ENABLED</code>, ARMED flag while armed); Data and retention &rarr; <code>Route.Privacy</code>; <code>Route.DeviceIntegrity</code></td></tr>
+  <tr><td>Devices and AI</td><td><code>Route.FlipperSettings</code> (<code>FLIPPER_ZERO_ENABLED</code>); USB sniffer board &rarr; <code>Route.EspSniffer</code> (<code>ESP32_SNIFFER_ENABLED</code>); <code>Route.ActiveProbes</code>; On-device AI &rarr; <code>Route.AiSettings</code> (<code>AI_ENABLED</code>); <code>Route.BugSweep</code></td></tr>
+  <tr><td>System</td><td><code>Route.BackgroundScanning</code>; <code>Route.ServiceHealth</code>; <code>Route.Developer</code> (holds the one Advanced mode switch); About opens a dialog (version, flavor, privilege mode, licence, open-source notices)</td></tr>
+</tbody></table>
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Rows</td><td><code>SettingsNavRow(title, subtitle, flag)</code> inside <code>SettingsGroup(title)</code>; subtitles are built off composition (<code>buildSettingsHubState</code>), never secrets: "set / not set", counts, on / off</td></tr>
+  <tr><td>Flag</td><td>"ARMED" is a <code>StatusChip</code> in the error tone before the chevron, spoken "Status: ARMED"; never colour alone</td></tr>
+  <tr><td>OEM flags</td><td>a row whose route is compiled out is left out; a group with no rows is dropped (no holes)</td></tr>
+  <tr><td>Search</td><td><code>SettingsSearchField</code> keeps local text; the ViewModel debounces and ranks (<code>searchSettings</code>: title prefix, title word, title, keyword, breadcrumb, all words). Advanced-only entries need Advanced mode; Gemini Nano is not offered without AICore; compiled-out routes are dropped</td></tr>
+  <tr><td>Advanced</td><td>one Technical details section per page, expanded by default, ending in <code>RawFieldsSection</code> (secret-looking keys masked to set / not set)</td></tr>
+  <tr><td>Footer</td><td><code>SettingsFooter</code>: "Flock You &lt;version&gt; &middot; &lt;flavor&gt; build &middot; all processing stays on this phone", from BuildConfig only</td></tr>
+</tbody></table>

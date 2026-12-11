@@ -6,13 +6,29 @@ import androidx.datastore.preferences.core.*
 import com.flockyou.data.model.DeviceType
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
 private val Context.detectionDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "detection_settings")
+
+/**
+ * Resolves the single app-wide Advanced mode value.
+ *
+ * The unified key wins whenever it has been written (in either direction). Before it exists,
+ * users who had either of the two legacy switches ("Advanced Mode" or "Show Advanced") on are
+ * migrated to advanced mode; everyone else starts in simple mode.
+ */
+internal fun resolveAdvancedMode(
+    unified: Boolean?,
+    legacyAdvanced: Boolean?,
+    legacyShowAdvanced: Boolean?
+): Boolean = unified ?: ((legacyAdvanced ?: false) || (legacyShowAdvanced ?: false))
 
 // ==================== Detection Pattern Settings ====================
 
@@ -253,7 +269,12 @@ data class DetectionSettings(
     val enableHiddenNetworkRfAnomaly: Boolean = false,  // Disabled by default - high false positive rate
 
     // UI settings
+    /** The single app-wide Advanced mode switch (see [resolveAdvancedMode]). */
     val advancedMode: Boolean = false,
+    /**
+     * Mirrors [advancedMode]: both fields always carry the same resolved value. Kept only for
+     * compatibility with existing readers; new code should read [advancedMode].
+     */
     val showAdvancedSettings: Boolean = false,
 
     // Protection preset
@@ -339,6 +360,8 @@ class DetectionSettingsRepository @Inject constructor(
         // UI settings
         val ADVANCED_MODE = booleanPreferencesKey("ui_advanced_mode")
         val SHOW_ADVANCED_SETTINGS = booleanPreferencesKey("ui_show_advanced_settings")
+        /** Single app-wide Advanced mode switch; supersedes the two legacy keys above. */
+        val ADVANCED_MODE_UNIFIED = booleanPreferencesKey("advanced_mode_unified")
 
         // Protection preset
         val CURRENT_PRESET = stringPreferencesKey("current_protection_preset")
@@ -463,6 +486,15 @@ class DetectionSettingsRepository @Inject constructor(
         )
     }.distinctUntilChanged()
 
+    /**
+     * The single app-wide Advanced mode value, for UI that only needs this switch (exposed to
+     * Compose through `LocalAdvancedMode`).
+     */
+    val advancedMode: Flow<Boolean> = context.detectionDataStore.data
+        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+        .map { prefs -> advancedModeOf(prefs) }
+        .distinctUntilChanged()
+
     // Toggle individual patterns
     suspend fun toggleCellularPattern(pattern: CellularPattern, enabled: Boolean) =
         togglePattern(cellularSpec, pattern, enabled)
@@ -572,19 +604,21 @@ class DetectionSettingsRepository @Inject constructor(
         context.detectionDataStore.edit { it[Keys.ULTRASONIC_SOURCE_MIGRATED] = true }
     }
 
-    // Toggle advanced mode
+    /**
+     * Sets the single app-wide Advanced mode switch. The legacy keys are written to the same
+     * value so older code paths agree.
+     */
     suspend fun setAdvancedMode(enabled: Boolean) {
         context.detectionDataStore.edit { prefs ->
+            prefs[Keys.ADVANCED_MODE_UNIFIED] = enabled
             prefs[Keys.ADVANCED_MODE] = enabled
-        }
-    }
-
-    // Toggle show advanced settings section
-    suspend fun setShowAdvancedSettings(enabled: Boolean) {
-        context.detectionDataStore.edit { prefs ->
             prefs[Keys.SHOW_ADVANCED_SETTINGS] = enabled
         }
     }
+
+    /** Legacy "Show Advanced" switch; now the same value as Advanced mode. */
+    @Deprecated("Use setAdvancedMode", ReplaceWith("setAdvancedMode(enabled)"))
+    suspend fun setShowAdvancedSettings(enabled: Boolean) = setAdvancedMode(enabled)
     
     // Update cellular thresholds (all at once - use individual methods when possible)
     suspend fun updateCellularThresholds(thresholds: CellularThresholds) {
@@ -915,6 +949,12 @@ class DetectionSettingsRepository @Inject constructor(
             Keys.KNOWN_ULTRASONIC_PATTERNS, { it.defaultEnabled }, { it.getEnabledUltrasonicPatterns() })
         private val allSpecs = listOf(cellularSpec, satelliteSpec, bleSpec, wifiSpec, gnssSpec, rfSpec, ultrasonicSpec)
 
+        private fun advancedModeOf(prefs: Preferences): Boolean = resolveAdvancedMode(
+            unified = prefs[Keys.ADVANCED_MODE_UNIFIED],
+            legacyAdvanced = prefs[Keys.ADVANCED_MODE],
+            legacyShowAdvanced = prefs[Keys.SHOW_ADVANCED_SETTINGS]
+        )
+
         private fun parsePreset(prefs: Preferences): ProtectionPreset =
             prefs[Keys.CURRENT_PRESET]?.let {
                 try { ProtectionPreset.valueOf(it) } catch (e: Exception) { null }
@@ -964,8 +1004,8 @@ class DetectionSettingsRepository @Inject constructor(
                 quietAirTags = prefs[Keys.QUIET_AIRTAGS] ?: false,
                 quietTiles = prefs[Keys.QUIET_TILES] ?: false,
                 quietSmartTags = prefs[Keys.QUIET_SMARTTAGS] ?: false,
-                advancedMode = prefs[Keys.ADVANCED_MODE] ?: false,
-                showAdvancedSettings = prefs[Keys.SHOW_ADVANCED_SETTINGS] ?: false,
+                advancedMode = advancedModeOf(prefs),
+                showAdvancedSettings = advancedModeOf(prefs),
 
                 enabledCellularPatterns = cellularSpec.resolve(prefs, currentPreset),
                 enabledSatellitePatterns = satelliteSpec.resolve(prefs, currentPreset),

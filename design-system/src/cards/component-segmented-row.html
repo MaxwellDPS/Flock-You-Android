@@ -1,0 +1,28 @@
+<!-- card
+group: Components
+title: Count segmented row
+description: CountSegmentedRow(segments, selectedKey, onSelect) with CountSegment(key, label, count, icon) in ui/components/CountSegmentedRow.kt. Single-choice segments with counts, e.g. the Nearby sensor switch.
+height: 520
+-->
+<p class="ds-label">Simple mode - three segments share the width</p>
+<div class="row" role="radiogroup" aria-label="Sensor" style="gap:0">
+  <span class="grow row t-label-large" role="radio" aria-checked="true" style="justify-content:center;gap:var(--fy-space-xs);min-height:40px;border:1px solid var(--fy-outline);border-radius:var(--fy-radius-full) 0 0 var(--fy-radius-full);background:var(--fy-secondary-container);color:var(--fy-on-secondary-container)">{{icon:check_circle sm}}Bluetooth <span class="t-data-small">23</span></span>
+  <span class="grow row t-label-large" role="radio" aria-checked="false" style="justify-content:center;gap:var(--fy-space-xs);min-height:40px;border:1px solid var(--fy-outline);border-left:0;color:var(--fy-on-surface)">Wi-Fi <span class="t-data-small">41</span></span>
+  <span class="grow row t-label-large" role="radio" aria-checked="false" style="justify-content:center;gap:var(--fy-space-xs);min-height:40px;border:1px solid var(--fy-outline);border-left:0;border-radius:0 var(--fy-radius-full) var(--fy-radius-full) 0;color:var(--fy-on-surface)">Cell <span class="t-data-small">3</span></span>
+</div>
+<p class="ds-label">Advanced mode on Nearby - six segments (adds GNSS, Audio, Sat) scroll on one line, no label cut</p>
+<div class="row" style="gap:0;overflow:hidden;white-space:nowrap">
+  <span class="row t-label-large" style="flex:none;gap:var(--fy-space-xs);min-height:40px;padding:0 var(--fy-space-md);border:1px solid var(--fy-outline);border-radius:var(--fy-radius-full) 0 0 var(--fy-radius-full);color:var(--fy-on-surface)">Bluetooth <span class="t-data-small">23</span></span>
+  <span class="row t-label-large" style="flex:none;gap:var(--fy-space-xs);min-height:40px;padding:0 var(--fy-space-md);border:1px solid var(--fy-outline);border-left:0;color:var(--fy-on-surface)">Wi-Fi <span class="t-data-small">41</span></span>
+  <span class="row t-label-large" style="flex:none;gap:var(--fy-space-xs);min-height:40px;padding:0 var(--fy-space-md);border:1px solid var(--fy-outline);border-left:0;color:var(--fy-on-surface)">Cell <span class="t-data-small">3</span></span>
+  <span class="row t-label-large" style="flex:none;gap:var(--fy-space-xs);min-height:40px;padding:0 var(--fy-space-md);border:1px solid var(--fy-outline);border-left:0;background:var(--fy-secondary-container);color:var(--fy-on-secondary-container)">{{icon:check_circle sm}}GNSS <span class="t-data-small">27</span></span>
+  <span class="row t-label-large" style="flex:none;gap:var(--fy-space-xs);min-height:40px;padding:0 var(--fy-space-md);border:1px solid var(--fy-outline);border-left:0;color:var(--fy-on-surface)">Audio <span class="t-data-small">0</span></span>
+</div>
+<h3 class="ds-sub">Spec</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Base</td><td>M3 <code>SingleChoiceSegmentedButtonRow</code>; selectable surfaces padded to the 48dp touch target</td></tr>
+  <tr><td>Colours</td><td>selected <code>secondaryContainer</code> / <code>onSecondaryContainer</code>; unselected <code>onSurface</code> on background; border <code>outline</code></td></tr>
+  <tr><td>Count</td><td><code>FlockTheme.typography.dataSmall</code> after the label; <code>count = null</code> hides it (loading)</td></tr>
+  <tr><td>Width</td><td>up to 4 segments share the width (long labels wrap); more scroll horizontally on one line</td></tr>
+  <tr><td>Keys</td><td><code>CountSegment.key</code> is stable and passed back to <code>onSelect</code>; an advanced-only segment falls back to the first one when advanced mode goes off</td></tr>
+</tbody></table>

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Protection settings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0d1117}
+a{color:#00e676;text-decoration:none}a:hover{color:#6aff94}
+svg{flex-shrink:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+
+<header style="height: 64px; padding: 0 4px; display: flex; align-items: center; gap: 4px; flex-shrink: 0">
+<a href="Settings.dc.html" aria-label="Back" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #e1e3e1"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg></a>
+<h1 style="flex: 1; margin: 0; font-size: 22px; font-weight: 500">Protection level</h1>
+</header>
+
+<main style="flex: 1; overflow-y: auto; padding: 0 16px 24px; display: flex; flex-direction: column; gap: 24px">
+
+<fieldset style="border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px">
+<legend style="font-size: 14px; color: #c0c8c4; margin-bottom: 8px; line-height: 20px">How much should Flock You tell you about? You can still change any sensor below.</legend>
+<sc-for list="{{ presets }}" as="p" hint-placeholder-count="3">
+<label style="display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 12px; background: {{ p.bg }}; border: 1px solid {{ p.border }}; cursor: pointer">
+<input type="radio" name="preset" checked="{{ p.on }}" style="margin: 3px 0 0; width: 18px; height: 18px; accent-color: #00e676">
+<span style="display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 16px; font-weight: 500">{{ p.name }}</span>
+<span style="font-size: 14px; line-height: 20px; color: #c0c8c4">{{ p.desc }}</span>
+</span>
+</label>
+</sc-for>
+</fieldset>
+
+<section style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0 0 0 4px; font-size: 14px; font-weight: 500; color: #00e676">Sensors</h2>
+<div style="background: #161b22; border-radius: 12px; overflow: hidden">
+
+<div style="padding: 12px 16px; border-bottom: 1px solid #30363d; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; gap: 12px">
+<span style="width: 10px; height: 10px; border-radius: 3px; background: #82b1ff"></span>
+<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 16px">Bluetooth LE</span><span style="font-size: 14px; color: #c0c8c4">Trackers, body cams, hacking tools</span></span>
+<span role="switch" aria-checked="true" aria-label="Bluetooth LE" style="width: 52px; height: 32px; border-radius: 999px; background: #00e676; position: relative; flex-shrink: 0"><span style="position: absolute; right: 4px; top: 4px; width: 24px; height: 24px; border-radius: 999px; background: #003915"></span></span>
+</div>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 14px">Sensitivity
+<input type="range" min="0" max="100" value="55" style="width: 100%; accent-color: #00e676">
+<span style="display: flex; justify-content: space-between; font-size: 12px; color: #c0c8c4"><span>Fewer alerts</span><span>Default</span><span>More alerts</span></span>
+</label>
+<div style="display: flex; flex-direction: column; gap: 4px; padding-top: 4px; border-top: 1px solid #30363d">
+<span style="font-size: 15px; font-weight: 500; padding-top: 8px">Quiet trackers</span>
+<span style="font-size: 13px; line-height: 18px; color: #c0c8c4">Hide trackers that are just nearby and don't alert for them. A tracker that follows you still alerts.</span>
+<div style="display: flex; align-items: center; gap: 12px; min-height: 52px"><span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px">AirTags</span><span style="font-size: 12px; color: #c0c8c4">Includes other Apple Find My tags.</span></span><span role="switch" aria-checked="true" aria-label="Quiet AirTags" style="width: 52px; height: 32px; border-radius: 999px; background: #00e676; border: 2px solid #00e676; box-sizing: border-box; position: relative; flex-shrink: 0"><span style="position: absolute; top: 2px; left: 22px; width: 24px; height: 24px; border-radius: 999px; background: #003915"></span></span></div>
+<div style="display: flex; align-items: center; gap: 12px; min-height: 52px"><span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px">Tile trackers</span><span style="font-size: 12px; color: #c0c8c4">Tile has no built-in anti-stalking alert.</span></span><span role="switch" aria-checked="false" aria-label="Quiet Tile trackers" style="width: 52px; height: 32px; border-radius: 999px; background: #1f2937; border: 2px solid #8a938e; box-sizing: border-box; position: relative; flex-shrink: 0"><span style="position: absolute; top: 6px; left: 6px; width: 16px; height: 16px; border-radius: 999px; background: #8a938e"></span></span></div>
+<div style="display: flex; align-items: center; gap: 12px; min-height: 52px"><span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px">Samsung SmartTags</span></span><span role="switch" aria-checked="false" aria-label="Quiet Samsung SmartTags" style="width: 52px; height: 32px; border-radius: 999px; background: #1f2937; border: 2px solid #8a938e; box-sizing: border-box; position: relative; flex-shrink: 0"><span style="position: absolute; top: 6px; left: 6px; width: 16px; height: 16px; border-radius: 999px; background: #8a938e"></span></span></div>
+</div>
+<a href="Protection.dc.html" style="font-size: 14px; font-weight: 500; min-height: 40px; display: flex; align-items: center">Which devices to look for (24 of 31)</a>
+</div>
+
+<sc-for list="{{ sensors }}" as="s" hint-placeholder-count="5">
+<div style="display: flex; align-items: center; gap: 12px; padding: 10px 16px; min-height: 64px; box-sizing: border-box; border-bottom: 1px solid #30363d">
+<span style="width: 10px; height: 10px; border-radius: 3px; background: {{ s.hue }}"></span>
+<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 16px">{{ s.name }}</span><span style="font-size: 14px; color: #c0c8c4">{{ s.sub }}</span></span>
+<span role="switch" aria-checked="{{ s.on }}" aria-label="{{ s.name }}" style="width: 52px; height: 32px; border-radius: 999px; background: {{ s.track }}; border: 2px solid {{ s.edge }}; box-sizing: border-box; position: relative; flex-shrink: 0"><span style="position: absolute; top: {{ s.top }}; left: {{ s.left }}; width: {{ s.knob }}; height: {{ s.knob }}; border-radius: 999px; background: {{ s.knobC }}"></span></span>
+</div>
+</sc-for>
+</div>
+</section>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const pr = (name, desc, on) => ({ name, desc, on, bg: on ? '#161b22' : 'transparent', border: on ? '#00e676' : '#30363d' });
+    const sw = (on) => on
+      ? { on: 'true', track: '#00e676', edge: '#00e676', knob: '24px', top: '2px', left: '22px', knobC: '#003915' }
+      : { on: 'false', track: '#1f2937', edge: '#8a938e', knob: '16px', top: '6px', left: '6px', knobC: '#8a938e' };
+    const s = (name, sub, hue, on) => ({ name, sub, hue, ...sw(on) });
+    return {
+      presets: [
+        pr('Essential', 'Only fake cell towers, police gear and ALPR cameras. Fewest alerts.', false),
+        pr('Balanced', 'Everything with a low false-alarm rate. Recommended.', true),
+        pr('Paranoid', 'Every sensor, highest sensitivity. Expect alerts in cities.', false)
+      ],
+      sensors: [
+        s('Wi-Fi', 'Cameras, fake hotspots, forensic kits', '#4dd0e1', true),
+        s('Cellular', 'Fake cell towers, 2G downgrades', '#ffb74d', true),
+        s('Satellite', 'Unexpected satellite handoffs', '#b39ddb', true),
+        s('Ultrasonic', 'Inaudible ad beacons · uses microphone', '#f48fb1', true),
+        s('GNSS', 'GPS spoofing and jamming · noisy in cities', '#4db6ac', false)
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

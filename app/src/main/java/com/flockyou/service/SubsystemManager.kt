@@ -64,6 +64,14 @@ internal fun ScanningService.startCellularMonitoring() {
 
     // Collect cellular status updates
     cellularStatusJob = serviceScope.launch {
+        // Per-SIM cell info report for the Cell info page; a child of this job, so it is
+        // cancelled with it in stopCellularMonitoring()
+        launch {
+            cellularMonitor?.cellInfoReport?.collect { report ->
+                ScanningServiceState.cellInfoReport.value = report
+                broadcastCellularData()
+            }
+        }
         cellularMonitor?.cellStatus?.collect { status ->
             ScanningServiceState.cellStatus.value = status
             broadcastCellularData()
@@ -790,17 +798,20 @@ internal fun ScanningService.startGnssMonitoring() {
     if (currentDetectionSettings?.enableGnssDetection != true) {
         Log.d(TAG, "GNSS monitoring disabled by settings, skipping")
         ScanningServiceState.gnssMonitorStatus.value = SubsystemStatus.Disabled
+        broadcastSubsystemStatus()
         return
     }
 
     if (!hasLocationPermissions()) {
         ScanningServiceState.gnssMonitorStatus.value = SubsystemStatus.PermissionDenied("ACCESS_FINE_LOCATION")
+        broadcastSubsystemStatus()
         Log.w(TAG, "Missing location permissions for GNSS monitoring")
         return
     }
 
     Log.d(TAG, "Starting GNSS satellite monitoring for spoofing/jamming detection")
     ScanningServiceState.gnssMonitorStatus.value = SubsystemStatus.Active
+    broadcastSubsystemStatus()
 
     gnssSatelliteMonitor?.startMonitoring()
 
@@ -921,6 +932,7 @@ internal fun ScanningService.stopGnssMonitoring() {
     gnssMeasurementsJob = null
     gnssSatelliteMonitor?.stopMonitoring()
     ScanningServiceState.gnssMonitorStatus.value = SubsystemStatus.Idle
+    broadcastSubsystemStatus()
     Log.d(TAG, "GNSS monitoring stopped")
 }
 
@@ -1029,6 +1041,14 @@ internal fun ScanningService.startShannonDiagMonitoring() {
     // Collect Shannon status updates
     shannonStatusJob = serviceScope.launch {
         val monitor = shannonDiagMonitor ?: return@launch
+        // Decoder counters; a child of this job, so it is cancelled with it on stop. They
+        // change on every read, so the push to clients is throttled (periodic refresh catches up).
+        launch {
+            monitor.statistics.collect { stats ->
+                ScanningServiceState.shannonStatistics.value = stats
+                broadcastShannonStatisticsThrottled()
+            }
+        }
         monitor.status.combine(monitor.statusDetail) { status, detail -> status to detail }.collect { (status, detail) ->
             ScanningServiceState.shannonStatusReport.value =
                 com.flockyou.shannon.ShannonStatusReport.fromMonitor(status, detail)
@@ -1052,6 +1072,7 @@ internal fun ScanningService.startShannonDiagMonitoring() {
     shannonAnomalyJob = serviceScope.launch {
         shannonDiagMonitor?.anomalies?.collect { anomalies ->
             ScanningServiceState.shannonAnomalies.value = anomalies
+            broadcastShannonData()
 
             for (anomaly in anomalies) {
                 // Evaluate each anomaly once. The handler has no rate limit, so a null result
@@ -1107,11 +1128,13 @@ internal fun ScanningService.stopShannonDiagMonitoring() {
     shannonAnomalyJob = null
     shannonDiagMonitor?.stopMonitoring()
     ScanningServiceState.shannonDiagStatus.value = SubsystemStatus.Idle
+    ScanningServiceState.shannonStatistics.value = null
     ScanningServiceState.shannonStatusReport.value = com.flockyou.shannon.ShannonStatusReport.stopped(
         featureEnabled = com.flockyou.config.OemFeatureFlags.SHANNON_DIAG_ENABLED,
         cellularEnabled = ScanningServiceState.currentSettings.value.enableCellular
     )
     broadcastSubsystemStatus()
+    broadcastShannonData()
     Log.d(TAG, "Shannon SDM diagnostic monitoring stopped")
 }
 

@@ -157,6 +157,9 @@
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
     <uses-feature android:name="android.hardware.wifi" android:required="true" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <!-- Telephony is optional (MODIFY_PHONE_STATE etc. would otherwise imply it): without a
+         modem the cellular sensor reports itself unavailable. -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <!-- The CAMERA permission implies these features; the app must stay installable without them -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
