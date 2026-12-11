@@ -2,8 +2,8 @@
 # Fails unless the Flipper app in the APK assets is the one just built from this commit.
 #
 # app/src/main/assets/flipper/flock_bridge.fap is what the app copies to a Flipper on
-# request. A committed copy can be older than flipper_app/flock_bridge; a release must never
-# package that. Run after a Gradle build that had ufbt available (SKIP_FLIPPER_BUILD unset
+# request. It is not committed; a copy left over from an earlier build can be older than
+# flipper_app/flock_bridge, and a release must never package that. Run after a Gradle build that had ufbt available (SKIP_FLIPPER_BUILD unset
 # or false), which rebuilds the FAP and copies it into the assets.
 #
 # Usage: ci-check-bundled-fap.sh [dir-with-built-apks]

@@ -22,7 +22,8 @@ import kotlin.concurrent.thread
 
 /**
  * Monitors the Samsung Shannon modem diagnostic interface (/dev/umts_dm0)
- * for NAS/RRC signaling events that indicate IMSI catcher presence.
+ * for NAS signalling events that indicate IMSI catcher presence (the session asks for NAS
+ * items only; no RRC).
  *
  * This monitor follows the same lifecycle pattern as CellularMonitor:
  * - Constructor takes a Context and optional error callback
@@ -293,10 +294,15 @@ class ShannonDiagMonitor(
         var bytesTotal = 0L
         try {
             if (!isActive) return DiagSessionEnd.Ended(access, sessionStarted, 0L)
-            _status.value = if (access == DiagAccess.READ_WRITE) ShannonDiagStatus.ACTIVE else ShannonDiagStatus.READ_ONLY
-            if (access == DiagAccess.READ_WRITE) {
+            // "Active" means this session asked the modem to log. A node opened for writing
+            // whose start commands could not be written only listens, like a read-only open.
+            val logging = access == DiagAccess.READ_WRITE && sessionStarted
+            _status.value = if (logging) ShannonDiagStatus.ACTIVE else ShannonDiagStatus.READ_ONLY
+            if (logging) {
                 _statusDetail.value = null
                 Log.i(TAG, "Connected to Shannon diagnostic interface")
+            } else if (access == DiagAccess.READ_WRITE) {
+                _statusDetail.value = "The SDM start commands could not be written; listening only."
             }
 
             val buffer = ByteArray(READ_BUFFER_SIZE)
