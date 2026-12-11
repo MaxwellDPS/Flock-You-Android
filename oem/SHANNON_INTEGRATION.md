@@ -283,16 +283,27 @@ The Shannon diagnostic feature is designed to degrade gracefully:
   every process that has it open. Each frame goes to whichever reader takes it first.
   The app therefore waits with `poll()`, treats an empty read as "no data yet", and
   counts readable-but-empty reads (`emptyReads`).
-- **Vendor DM daemon.** Measured on a Pixel 9 Pro XL (Exynos 5400, userdebug OS build,
-  node world-readable/writable under its own SELinux type):
-  - `dmd` stopped, app v0.1.1-oem: the session starts and the modem streams, about
-    315 KB/s; in 15 minutes 431,215 frames, none rejected, 8 LTE NAS and 8 NR NAS
-    messages and 4 events decoded, no anomaly; the stream continued across an
-    airplane-mode cycle. The scanning process used about 19% CPU while reading.
-  - `dmd` running, app v0.0.16-oem: zero bytes in three minutes ("No data from modem").
-    Not measured again on v0.1.1.
-  An OEM image that wants Shannon data should therefore not run `dmd` alongside the
-  app, and should expect the read cost above until it is reduced.
+- **Vendor DM daemon.** Stop `dmd` while the app monitors, or the two readers split the
+  stream and the app misses frames. Measured on a Pixel 9 Pro XL (Exynos 5400, ChaOS
+  userdebug build, app v0.1.1-oem; node `crw-rw-rw- system:system`, SELinux type
+  `chaos_shannon_diag_device`):
+  - `dmd` stopped: 14.1 MB / 16,858 frames in the first 60 s, about 315 KB/s afterwards;
+    in 15 minutes 431,215 frames, none rejected, 8 LTE NAS and 8 NR NAS messages and
+    4 events decoded, no anomaly; the stream continued across an airplane-mode cycle.
+    The scanning process used about 19% CPU while reading; that cost is open.
+  - `dmd` running: 6.5 MB / 5,083 frames at 60 s, 15.1 MB / 13,512 frames at 181 s
+    (about 83 KB/s), no corrupt frame, `emptyReads=4`. The app sees roughly a third to
+    a half of the frames and can miss NAS messages. NAS decoding was not measured in
+    this state.
+  - The zero bytes seen with app v0.0.16 came from its start sequence, not from `dmd`.
+
+  How ChaOS stops it: `vendor/chaos/init/chaos_dmd.rc` (on `/product`) has init triggers
+  on the property `persist.chaos.dmd`: `0` stops the DM daemon now and after every boot,
+  `1` starts it. Images built with `DMD=0` (`remote/dmd.sh`) also mark the vendor service
+  `disabled`, so it never starts unless `persist.chaos.dmd=1`. ChaOS policy lets
+  `adb shell` and platform-signed apps set the property, on user builds too. The
+  triggers have to live on `/product`: vendor init rejects triggers on a system property
+  that is not exported to it. Stock Pixel firmware has no such switch.
 
 ## SDM Wire Format Reference
 
