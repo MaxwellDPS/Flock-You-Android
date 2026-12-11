@@ -35,7 +35,7 @@ Checked against main `f21d7eb`: `targetSdk 34`, one shared manifest
 | 9 | Native libraries (SQLCipher, MediaPipe, LiteRT) | 16 KB page-size compatibility required for updates from 1 Feb 2027 [9] | Must be verified per library |
 | 10 | No privacy policy, no data-safety answers | Required for any app requesting sensitive permissions [7] | Must be written |
 | 11 | Releases signed with a one-off key | Play needs a stable upload key and Play App Signing | Needs repository secrets only Max can create |
-| 12 | `SYSTEM_ALERT_WINDOW` and a full-screen alert styled like a government emergency alert | Full-screen intent and overlay use is reviewed [3]; imitation of official alerts is a deceptive-behaviour risk *(judgement)* | Restyle, or remove from this build |
+| 12 | `SYSTEM_ALERT_WINDOW`, `USE_FULL_SCREEN_INTENT` and a full-screen alert styled like a government emergency alert | Full-screen intent and overlay use is reviewed [3]; imitation of official alerts is a deceptive-behaviour risk *(judgement)* | Restyle, or remove from this build |
 
 Not confirmed from Google's own text and therefore open: how a `specialUse` foreground service
 must be justified, and how non-SDK (hidden API) reflection in code paths that never run in a
@@ -130,7 +130,9 @@ a rewrite, in case A is refused.
 ## 6. Technical work, in order
 
 1. **After the UI rework merges (v0.1.0).** The settings tree, onboarding and flag checks all
-   move in it; starting earlier means doing the work twice.
+   move in it; starting earlier means doing the work twice. v0.1.0 also renames routes and
+   moves settings screens, so any Play-specific screen list has to be written against the
+   tree after the rework, not against today's main.
 2. **Stable signing key.** Max creates `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`,
    `KEY_PASSWORD` as repository secrets; the release workflow already uses them when present.
    No agent generates or holds this key. Worth doing now, independent of Play: it makes GitHub
@@ -139,9 +141,11 @@ a rewrite, in case A is refused.
 4. **Toolchain and target level.** AGP 8.7.3 is a likely blocker for `compileSdk 36`; the
    upgrade pulls Gradle and possibly Kotlin (the repo records Gradle 8.10.2 as the newest that
    Kotlin plugin 2.1.0 supports). Scope this chain first; it is the largest unknown.
-5. **Target 35, then 36.** Edge-to-edge is enforced: the activities already opt in and the
-   rework uses Scaffold insets with Compose BOM 2024.12.01, but an inset audit is needed (bottom
-   sheets, map, keyboard on search). Foreground-service rules tighten: `dataSync` gets a daily
+5. **Target 35, then 36.** Edge-to-edge is enforced: the two UI activities (`MainActivity`,
+   `EmergencyAlertActivity`) already opt in and the rework uses Scaffold insets with Compose BOM
+   2024.12.01; the other two activities in the manifest were not checked. An inset audit is
+   needed: bottom sheets, map, keyboard on search, and the full-screen alert activity (shown
+   over the lock screen). Foreground-service rules tighten: `dataSync` gets a daily
    time budget and some types cannot be started from `BOOT_COMPLETED`; both the `dataSync`
    service and the boot start need review. Target-36 specifics were not researched.
 6. **16 KB page size.** Check each native library in the built APK (`zipalign -c -P 16 -v`, ELF
@@ -149,17 +153,29 @@ a rewrite, in case A is refused.
    MediaPipe / LiteRT builds are the likeliest to fail. Read the existing packaging rule for
    `libsqlcipher.so` before changing packaging.
 7. **`play` flavor and one feature-availability source.** Today features are hidden by
-   per-site flag checks in about 39 UI files. Add one source (flag plus flavor) read by the
-   settings tree, settings search, onboarding, Home and navigation, and a test that a hidden
-   feature has no reachable route and no search hit.
+   per-site flag checks, in about 40 files under `ui/` on the rework branch (main differs). Add
+   one source (flag plus flavor) read by the settings tree, settings search, onboarding, Home
+   and navigation, and also by the surfaces outside `ui/`: Android Auto screens, notification
+   actions, automation broadcasts and the full-screen alert path. Add a test that a hidden
+   feature has no reachable route and no search hit. This step only **hides** features.
+   **Removing** the code of the transmitting features (section 8: a separate source set or
+   stubs) is a different step and both are needed.
 8. **Disclosure and consent.** The reworked onboarding has one screen per permission before the
    system dialog. Still needed: wording that says what is collected, why, how long it is kept
-   and that nothing leaves the device; an explicit Agree / Not now step; the same screen when a
-   permission is requested later; a separate background-location disclosure using Google's
-   required wording [6]; a privacy-policy entry in Settings > About.
+   and that nothing leaves the device; an explicit Agree / Not now step; a disclosure when a
+   permission is requested later (some sensor screens go straight to the system dialog today;
+   this is new work, not a reuse of the onboarding screens); a separate background-location
+   disclosure using Google's required wording [6]; a privacy-policy entry in Settings > About.
+   Full-screen alerts: the app calls `setFullScreenIntent` and already falls back to a heads-up
+   notification when `USE_FULL_SCREEN_INTENT` is not granted. On Android 14+ Play grants that
+   permission by default only to calling and alarm apps [3], so the Play build should not
+   declare it and should rely on the fallback.
 9. **Store wording as a string / flavor overlay, not code forks.** "Nuke" to "Emergency wipe",
    "Paranoid" to "Maximum", "Hacking tools" to "Security testing tools"; "indicators of" language
-   for IMSI-catcher claims; screenshots from test-mode data.
+   for IMSI-catcher claims. Restyle the full-screen alert so it cannot be mistaken for a
+   government or wireless emergency alert: no siren, no "EMERGENCY ALERT" header, app branding
+   and the threat colour. Screenshots from test-mode data need a dedicated scenario or a way to
+   hide the `[TEST_MODE]` markers and test banners, or the store images show debug UI.
 10. **Privacy policy and data-safety form.** Location, device identifiers of nearby devices,
     audio and the installed-app list all count as collected and processed on device. The policy
     must say whose devices are logged and why. A reviewer can read a tracker log as a
