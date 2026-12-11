@@ -25,6 +25,11 @@ import kotlin.math.abs
 /**
  * Detection handler for GNSS (GPS/satellite) spoofing and jamming attacks.
  *
+ * NOT ON THE LIVE PATH: nothing in production calls this class's analysis. Its only reference
+ * is GnssRegistryHandler (RegistryHandlerAdapters.kt), whose analyze() returns null. Stored
+ * GNSS detections come from GnssSatelliteMonitor.anomalyToDetection (SubsystemManager), so
+ * the likelihood, threat level and threat score computed here never reach a stored row.
+ *
  * Handles all GNSS-related detection methods:
  * - GNSS_SPOOFING: Fake satellite signals attempting to manipulate position
  * - GNSS_JAMMING: Signal blocking/degradation attacks
