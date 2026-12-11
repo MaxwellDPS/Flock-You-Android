@@ -1,2 +1,7 @@
-# This directory holds the flock_bridge.fap file
-# Run: ./gradlew bundleFlipperFap to populate this directory
+# flock_bridge.fap in this directory is a prebuilt Flipper Zero application. It is tracked in
+# git and packaged into the assets of every APK (all flavors) for the in-app installer.
+# It is not produced by an ordinary build: only `./gradlew bundleFlipperFap` (needs ufbt)
+# rewrites it from flipper_app/flock_bridge. Release tasks depend on that task, but it is
+# skipped when ufbt is missing or SKIP_FLIPPER_BUILD=true (as in CI), and then the committed
+# copy ships unchanged. After changing flipper_app/flock_bridge, rebuild and commit this file.
+# esp32/ holds copies of the flipper_app/esp32_firmware sketches (source, copied by the same task).
