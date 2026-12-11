@@ -62,6 +62,7 @@ class ShannonDiagMonitor(
         private const val EMPTY_READ_PAUSE_MS = 100L
         private const val MAX_ANOMALIES_RETAINED = 200
         private const val STATS_LOG_INTERVAL_MS = 15 * 60 * 1000L
+        private const val STATS_PUBLISH_INTERVAL_MS = 1_000L
         private const val DETECTOR_NAME = "Shannon Diagnostics"
 
         // Protected system broadcasts; the two telephony ones are @SystemApi constants
@@ -109,6 +110,13 @@ class ShannonDiagMonitor(
 
     // Received frames by (group, command), for the statistics line; reader coroutine only
     private val frameTally = ShannonFrameTally()
+
+    // Per-frame hook for the parser: count the type, keep only frames this app decodes
+    private val countAndSelect: (Int, Int) -> Boolean = { group, command ->
+        frameTally.add(group, command)
+        SdmFrame.isSignaling(group, command)
+    }
+    private var lastStatsPublishAt = 0L
 
     // Last session-end cause written to the log (one line per distinct cause)
     @Volatile
@@ -335,6 +343,7 @@ class ShannonDiagMonitor(
                     ))
                     // Counters and frame types on the same cadence: the first stats line is
                     // written after a single read, so it says little about a running session
+                    updateStatistics()
                     logStatistics(_statistics.value, force = true)
                 }
                 // The node's read() does not block until data arrives: it returns 0 when no
@@ -413,23 +422,28 @@ class ShannonDiagMonitor(
                 }
                 bytesTotal += bytesRead
 
-                // Parse frames from raw bytes
-                val frames = frameParser.feed(buffer, 0, bytesRead)
+                // Frame the bytes. Every frame is counted by type, but only signalling frames
+                // are materialised: the rest (trace records, hundreds a second on some modems)
+                // are skipped by their length field without copying the body.
+                val frames = frameParser.feed(buffer, 0, bytesRead, countAndSelect)
 
-                // Process signalling frames for security events
+                var gotEvent = false
                 for (frame in frames) {
-                    frameTally.add(frame.group, frame.command)
-                    if (frame.isSignalingFrame) {
-                        val event = nasParser.parse(frame)
-                        if (event != null) {
-                            eventsParsed++
-                            _events.tryEmit(event)
-                            processEvent(event)
-                        }
+                    val event = nasParser.parse(frame)
+                    if (event != null) {
+                        eventsParsed++
+                        gotEvent = true
+                        _events.tryEmit(event)
+                        processEvent(event)
                     }
                 }
 
-                updateStatistics()
+                // Counters move on every read; publishing them once a second is enough
+                val statsNow = SystemClock.elapsedRealtime()
+                if (gotEvent || frames.isNotEmpty() || statsNow - lastStatsPublishAt >= STATS_PUBLISH_INTERVAL_MS) {
+                    lastStatsPublishAt = statsNow
+                    updateStatistics()
+                }
             }
             return DiagSessionEnd.Ended(access, sessionStarted, bytesTotal)
         } finally {
