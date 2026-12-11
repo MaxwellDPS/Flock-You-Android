@@ -127,7 +127,8 @@
 
     <!-- READ CELL BROADCASTS: read cell-broadcast (WEA/CMAS/ETWS) history to
          correlate fake-alert injection with cell anomalies.
-         Protection level: signature|privileged -->
+         Protection level: dangerous (runtime) in AOSP. System / OEM images pre-grant it in
+         system/default-permissions-flockyou.xml; the privapp allowlist does not grant it. -->
     <uses-permission android:name="android.permission.READ_CELL_BROADCASTS"
         tools:ignore="ProtectedPermissions" />
 
