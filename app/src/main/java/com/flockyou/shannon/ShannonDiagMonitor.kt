@@ -333,6 +333,9 @@ class ShannonDiagMonitor(
                         framesCorrupt = frameParser.framesCorrupt,
                         emptyReads = emptyReads
                     ))
+                    // Counters and frame types on the same cadence: the first stats line is
+                    // written after a single read, so it says little about a running session
+                    logStatistics(_statistics.value, force = true)
                 }
                 // The node's read() does not block until data arrives: it returns 0 when no
                 // frame is queued, which Java's stream read() reports as end of stream. Wait
@@ -603,10 +606,10 @@ class ShannonDiagMonitor(
      * Counters only, at warning level so they survive release log stripping: the one way to
      * tell from a device log whether the modem is delivering frames this parser understands.
      */
-    private fun logStatistics(stats: ShannonDiagStatistics) {
+    private fun logStatistics(stats: ShannonDiagStatistics, force: Boolean = false) {
         val now = System.currentTimeMillis()
         val first = !loggedFirstFrame && stats.framesDecoded > 0
-        if (!first && now - lastStatsLogMs < STATS_LOG_INTERVAL_MS) return
+        if (!force && !first && now - lastStatsLogMs < STATS_LOG_INTERVAL_MS) return
         if (stats.framesDecoded == 0L && stats.framesCorrupt == 0L) return
         loggedFirstFrame = loggedFirstFrame || first
         lastStatsLogMs = now
