@@ -512,7 +512,7 @@ class BleDetectionHandler @Inject constructor(
 
             listOf(result.detection)
         } catch (e: Exception) {
-            Log.e(TAG, "Error processing BLE detection for ${data.macAddress}: ${e.message}", e)
+            Log.e(TAG, "Error processing BLE detection: ${e.message}", e)
             emptyList()
         }
     }
@@ -711,7 +711,7 @@ class BleDetectionHandler @Inject constructor(
             return null
         }
 
-        Log.d(TAG, "BLE name pattern match: $deviceName -> ${pattern.deviceType}")
+        Log.d(TAG, "BLE name pattern match -> ${pattern.deviceType}")
 
         val detection = Detection(
             protocol = DetectionProtocol.BLUETOOTH_LE,

@@ -264,7 +264,7 @@ class FalsePositiveAnalyzer @Inject constructor(
 
         // If rule-based is highly confident, skip LLM
         if (ruleBasedResult.confidence >= HIGH_CONFIDENCE_FP_THRESHOLD) {
-            Log.d(TAG, "Rule-based FP detection confident (${ruleBasedResult.confidence}): ${ruleBasedResult.primaryReason}")
+            Log.d(TAG, "Rule-based FP detection confident (${ruleBasedResult.confidence}): ${ruleBasedResult.allReasons.maxByOrNull { it.weight }?.category}")
             return@withContext ruleBasedResult.copy(
                 processingTimeMs = System.currentTimeMillis() - startTime
             )

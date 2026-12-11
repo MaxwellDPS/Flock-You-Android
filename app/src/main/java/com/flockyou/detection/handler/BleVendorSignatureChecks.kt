@@ -25,7 +25,7 @@ internal fun BleDetectionHandler.checkVendorSignatures(context: BleDetectionCont
         return null
     }
 
-    Log.d(TAG_VENDOR, "Vendor signature ${signature.id}: ${context.macAddress} -> ${signature.deviceType}")
+    Log.d(TAG_VENDOR, "Vendor signature ${signature.id} -> ${signature.deviceType}")
 
     val byUuid = signature.matchedByUuid(context.serviceUuids)
     val displayName = context.deviceName?.takeIf { it.isNotBlank() }

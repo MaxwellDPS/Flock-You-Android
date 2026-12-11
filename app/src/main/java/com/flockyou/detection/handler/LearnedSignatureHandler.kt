@@ -308,7 +308,7 @@ class LearnedSignatureHandler internal constructor(
             _learnedSignatures.value = current
         }
         persist()
-        Log.i(TAG, "Learned signature for ${signature.name ?: signature.id}: ${signature.protocol.name}")
+        Log.i(TAG, "Learned signature added: ${signature.protocol.name}")
     }
 
     /**
@@ -419,7 +419,7 @@ class LearnedSignatureHandler internal constructor(
             }
 
             if (isMatch) {
-                Log.w(TAG, "LEARNED SIGNATURE MATCH: ${context.macAddress} matches ${signature.id}")
+                Log.w(TAG, "LEARNED SIGNATURE MATCH: ${signature.protocol.name}")
                 lastDetectionTime[context.macAddress] = now
 
                 val matchReasons = mutableListOf<String>()
@@ -487,7 +487,7 @@ class LearnedSignatureHandler internal constructor(
                 (matchesPrefix || isLocallyAdministeredMac(context.bssid) || isLocallyAdministeredMac(signature.id)))
 
             if (isMatch) {
-                Log.w(TAG, "LEARNED SIGNATURE MATCH: ${context.bssid} matches ${signature.id}")
+                Log.w(TAG, "LEARNED SIGNATURE MATCH: ${signature.protocol.name}")
                 lastDetectionTime[context.bssid] = now
 
                 val matchReasons = mutableListOf<String>()

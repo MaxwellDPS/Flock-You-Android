@@ -179,7 +179,7 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
                 Log.w(TAG, "Failed to register detection with correlation analyzer: ${e.message}")
             }
 
-            Log.d(TAG, "New detection: ${detectionWithFp.deviceType} - ${detectionWithFp.macAddress ?: detectionWithFp.ssid} (FP score: ${detectionWithFp.fpScore ?: "N/A"})")
+            Log.d(TAG, "New detection: ${stored.logLabel()} (FP score: ${detectionWithFp.fpScore ?: "N/A"})")
 
             // Queue for enhanced LLM analysis if not in ephemeral mode
             // This runs in background and will enhance the quick rule-based analysis
@@ -203,7 +203,7 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
             if (isTestData) {
                 Log.d(TAG, "Test/replay detection stored without alert: ${detectionWithFp.deviceType}")
             } else if (ownTracked) {
-                Log.i(TAG, "Own device, tracking alert not raised: ${stored.deviceType} ${stored.macAddress}")
+                Log.i(TAG, "Own device, tracking alert not raised: ${stored.logLabel()}")
             } else if (fpScore == null || fpScore < com.flockyou.ai.FalsePositiveAnalyzer.HIGH_CONFIDENCE_FP_THRESHOLD) {
                 // Widget / tiles: counted whether or not a notification is allowed
                 // (not a quieted tracker: QuietTrackerGate.kt)
@@ -220,19 +220,21 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
                     fpScore = fpScore
                 )
             } else {
-                Log.i(TAG, "Alert suppressed due to high FP confidence: ${detectionWithFp.deviceType} - " +
-                        "${detectionWithFp.macAddress ?: detectionWithFp.ssid} " +
-                        "(FP score: $fpScore, reason: ${detectionWithFp.fpReason})")
+                // The category, not fpReason: the reason is free text and can name a place or network
+                Log.i(TAG, "Alert suppressed due to high FP confidence: ${stored.logLabel()} " +
+                        "(FP score: $fpScore, category: ${detectionWithFp.fpCategory ?: "-"})")
             }
         } else {
             // Existing detection - update lastDetection to refresh UI
             ScanningServiceState.lastDetection.value = detectionWithFp
-            broadcastLastDetection()
-            Log.d(TAG, "Updated detection: ${detectionWithFp.deviceType} - ${detectionWithFp.macAddress ?: detectionWithFp.ssid}")
+            // A re-sighting: coalesced, several arrive per second in a crowd
+            broadcastLastDetection(force = false)
+            Log.d(TAG, "Updated detection: ${stored.logLabel()}")
         }
 
         // Emit refresh event to ensure UI updates even if Room Flow doesn't trigger
-        broadcastDetectionRefresh()
+        // (coalesced: this runs for every sighting)
+        broadcastDetectionRefresh(force = false)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: android.database.sqlite.SQLiteException) {
@@ -352,8 +354,8 @@ internal suspend fun ScanningService.recordSubsystemResighting(existing: Detecti
             repository.recordResighting(existing, privacyAware)
         }
         ScanningServiceState.lastDetection.value = updated
-        broadcastLastDetection()
-        broadcastDetectionRefresh()
+        broadcastLastDetection(force = false)
+        broadcastDetectionRefresh(force = false)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {

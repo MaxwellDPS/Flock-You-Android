@@ -90,7 +90,7 @@ internal fun BleDetectionHandler.checkAdvertisingRateSpike(context: BleDetection
 
     // Skip detection if this looks like a consumer IoT device
     if (isConsumerIoTPattern) {
-        Log.d(TAG, "Skipping advertising spike detection for consumer IoT device: ${context.deviceName}")
+        Log.d(TAG, "Skipping advertising spike detection for consumer IoT device")
         return null
     }
 
@@ -99,7 +99,7 @@ internal fun BleDetectionHandler.checkAdvertisingRateSpike(context: BleDetection
     // An unnamed device with only Apple manufacturer data is almost always an iPhone/AirPods
     // burst, so the Apple-wrapper path needs a positive (non-empty) Axon name match.
     if (isAppleWrapper && !isNordic && (deviceName.isEmpty() || !isAxonNamePattern)) {
-        Log.d(TAG, "Skipping advertising spike detection: Apple wrapper device '${context.deviceName}' doesn't match Axon patterns")
+        Log.d(TAG, "Skipping advertising spike detection: Apple wrapper device doesn't match Axon patterns")
         return null
     }
 
@@ -121,7 +121,7 @@ internal fun BleDetectionHandler.checkAdvertisingRateSpike(context: BleDetection
     // Analyze activation patterns
     val activationAnalysis = analyzeAxonActivations(context, activations)
 
-    Log.w(TAG, "AXON SIGNAL ACTIVATION: ${context.macAddress} " +
+    Log.w(TAG, "AXON SIGNAL ACTIVATION " +
             "(${context.advertisingRate} pps) - ${activationAnalysis.activationContext}")
 
     val manufacturer = if (isNordic) "Nordic Semiconductor (Axon)" else "Apple BLE Wrapper"
@@ -345,7 +345,7 @@ internal fun BleDetectionHandler.checkRavenDevice(context: BleDetectionContext):
     val displayName = context.deviceName?.takeIf { it.isNotBlank() }
         ?: "Raven Acoustic Sensor ($firmwareVersion)"
 
-    Log.w(TAG, "RAVEN DEVICE DETECTED: ${context.macAddress} - $firmwareVersion")
+    Log.w(TAG, "RAVEN DEVICE DETECTED: $firmwareVersion")
 
     // Build comprehensive matched patterns
     val patterns = matchedServices.map { "${it.name}: ${it.description}" }.toMutableList()
@@ -498,7 +498,7 @@ internal fun BleDetectionHandler.checkMacPrefix(context: BleDetectionContext): B
     val displayName = context.deviceName?.takeIf { it.isNotBlank() }
         ?: "${macPrefix.manufacturer} Device (${context.macAddress.takeLast(8)})"
 
-    Log.d(TAG, "MAC prefix match: ${context.macAddress} -> ${macPrefix.deviceType}")
+    Log.d(TAG, "MAC prefix match -> ${macPrefix.deviceType}")
 
     // Build comprehensive matched patterns
     val patterns = mutableListOf<String>()

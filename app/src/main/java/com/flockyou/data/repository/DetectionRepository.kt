@@ -130,7 +130,7 @@ class DetectionRepository @Inject constructor(
     suspend fun upsertDetectionWithResult(detection: Detection): UpsertResult {
         // 1. Check throttling first (rapid detection suppression)
         if (deduplicator.shouldThrottle(detection)) {
-            Log.d(TAG, "Throttled rapid detection: ${detection.macAddress ?: detection.ssid}")
+            Log.d(TAG, "Throttled rapid detection: ${detection.logLabel()}")
             return UpsertResult(UpsertResult.Outcome.THROTTLED, detection)
         }
 

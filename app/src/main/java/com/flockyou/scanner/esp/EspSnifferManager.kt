@@ -304,6 +304,7 @@ class EspSnifferManager(
         override fun onIeee154Frame(frame: EspIeee154Frame) = sink.onIeee154Frame(frame)
         override fun onSubGhzLevel(level: EspSubGhzLevel) = sink.onSubGhzLevel(level)
         override fun onNrf24Energy(energy: EspNrf24Energy) = sink.onNrf24Energy(energy)
-        override fun onLog(text: String) { Log.d(TAG, "board: $text") }
+        // Board firmware text is arbitrary (it may print addresses): debug builds only
+        override fun onLog(text: String) { if (com.flockyou.BuildConfig.DEBUG) Log.d(TAG, "board: $text") }
     }
 }

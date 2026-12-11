@@ -36,7 +36,8 @@ fun DetectionSettings.quietedTrackerTypes(): Set<DeviceType> = buildSet {
  *    [com.flockyou.service.AlertPrecisionPolicy] uses): TRACKER_FOLLOWING and every other
  *    behavioural method
  *  - its threat level is HIGH or CRITICAL
- *  - it is part of a cross-domain correlation that says something about it (see [correlatedIds])
+ *  - it is part of a cross-domain correlation that carries evidence about this tracker itself:
+ *    a following pattern (see [correlatedIds]). Being near other devices once is not that
  *  - the user confirmed it as a threat
  *
  * Only [quietableDeviceTypes] can be quieted. Generic and unknown trackers
@@ -55,15 +56,25 @@ object QuietTrackerPolicy {
     )
 
     /**
-     * Correlation types that only say "several devices were near each other / seen close in
-     * time". A group of nothing but ordinary trackers matches these by definition in a crowd
-     * (two trackers of one maker within ten minutes is already a TRACKER_NETWORK), so such a
-     * group does not make its members loud; see [correlatedIds].
+     * Correlation types whose only statement about a member is "it was near the other members
+     * / seen close in time to them". What CrossDomainAnalyzer needs for each:
+     *  - TRACKER_NETWORK: two tracker rows with the same manufacturer string within ten minutes;
+     *  - SPATIAL_CLUSTERING: three located rows of LOW or above within 200 m, of any kind;
+     *  - TIMING_CORRELATION: three rows within one minute, two protocols, two of MEDIUM or above
+     *    (two protocols, so it always contains something that is not a BLE tracker);
+     *  - COORDINATED_SURVEILLANCE: rows of MEDIUM or above of two protocols within 100 m and
+     *    ten minutes.
+     * None of them looks at where or how long the tracker itself was seen, and a tracker row is
+     * MEDIUM the moment it is first detected. Walking through a city, a passer-by's tracker is
+     * a member of several of these within a minute: next to a doorbell camera, a WiFi camera,
+     * a generic tracker, a cellular event. So they never make a quieted tracker loud; see
+     * [correlatedIds].
      */
     private val coPresenceTypes: Set<CorrelationType> = setOf(
         CorrelationType.TRACKER_NETWORK,
         CorrelationType.SPATIAL_CLUSTERING,
-        CorrelationType.TIMING_CORRELATION
+        CorrelationType.TIMING_CORRELATION,
+        CorrelationType.COORDINATED_SURVEILLANCE
     )
 
     /**
@@ -100,26 +111,41 @@ object QuietTrackerPolicy {
         if (quieted) AlertDecision.none(decision.alertLevel, "quieted tracker") else decision
 
     /**
-     * Ids of the detections that are "part of a cross-domain correlation" for [isQuietedTracker].
-     *
-     * Every correlation counts, with one exception: a co-presence correlation (tracker
-     * network, spatial cluster, timing) whose members are ALL ordinary trackers of the
-     * quietable brands. That is the crowd the switches exist for; counting it would switch
-     * them off exactly where they are needed. This does not depend on which switches are on:
-     * a member whose own switch is off is simply not quieted anyway. A following pattern
-     * always counts, and so does any correlation that contains another kind of device or a
-     * tracker that is already loud for its own reasons.
-     * The correlation itself is reported as before either way (card, and alert when CRITICAL).
+     * Ids of the detections that are "part of a cross-domain correlation" for [isQuietedTracker]:
+     * the keys of [releasingCorrelations].
      */
-    fun correlatedIds(threats: List<CorrelatedThreat>): Set<String> {
-        if (threats.isEmpty()) return emptySet()
-        val ids = HashSet<String>()
+    fun correlatedIds(threats: List<CorrelatedThreat>): Set<String> = releasingCorrelations(threats).keys
+
+    /**
+     * Member id -> type of the correlation that makes that member loud.
+     *
+     * A correlation makes a quieted tracker loud only when it carries evidence about that
+     * tracker beyond "it was near other things once". Today that is FOLLOWING_PATTERN: its one
+     * member is the device that was seen at three or more of the user's places, five minutes
+     * or more apart (CrossDomainAnalyzer.detectFollowingPattern). Any correlation type that is
+     * not listed in [coPresenceTypes] counts, so a type added later is loud until someone
+     * decides otherwise.
+     *
+     * The co-presence types never count, whatever else is in the group: a camera, a WiFi
+     * network, a generic tracker, a tracker of a brand that is not quieted, or a tracker that
+     * is loud for its own reasons. (Until the first walk test a group with one such member made
+     * every ordinary tracker in it loud: 18 held-back alerts were released in five minutes for
+     * trackers of passers-by.) Only the quieted tracker's own held-back alert stays held: the
+     * other members alert as they did, and the correlation is reported as before (card, and
+     * alert when CRITICAL).
+     *
+     * A tracker that follows the user is not affected: its row becomes TRACKER_FOLLOWING
+     * (behavioural, never quieted, alerts on the escalation) and it gets a following pattern,
+     * which counts here.
+     */
+    fun releasingCorrelations(threats: List<CorrelatedThreat>): Map<String, CorrelationType> {
+        if (threats.isEmpty()) return emptyMap()
+        val types = LinkedHashMap<String, CorrelationType>()
         for (threat in threats) {
-            val crowdOnly = threat.correlationType in coPresenceTypes &&
-                threat.detections.all { isOrdinaryTracker(it) }
-            if (!crowdOnly) threat.detections.forEach { ids.add(it.id) }
+            if (threat.correlationType in coPresenceTypes) continue
+            threat.detections.forEach { types.putIfAbsent(it.id, threat.correlationType) }
         }
-        return ids
+        return types
     }
 
     /**

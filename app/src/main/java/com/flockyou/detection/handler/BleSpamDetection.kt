@@ -314,7 +314,7 @@ internal fun BleDetectionHandler.checkBleSpamAttackLocked(context: BleDetectionC
                 }
 
                 lastSpamAlertTime = now
-                Log.w(TAG, "FLIPPER DEVICE IMPERSONATION CONFIRMED: MAC $mac changed names $uniqueNames times")
+                Log.w(TAG, "FLIPPER DEVICE IMPERSONATION CONFIRMED: one address changed names $uniqueNames times")
 
                 return createBleSpamDetection(
                     // The packet that tripped the check usually belongs to another device:

@@ -202,15 +202,29 @@ class QuietTrackerPolicyTest {
         }
     }
 
+    private val coPresence = listOf(
+        CorrelationType.TRACKER_NETWORK,
+        CorrelationType.SPATIAL_CLUSTERING,
+        CorrelationType.TIMING_CORRELATION,
+        CorrelationType.COORDINATED_SURVEILLANCE
+    )
+
+    private fun camera(id: String = "w", level: ThreatLevel = ThreatLevel.HIGH) = Detection(
+        id = id,
+        protocol = DetectionProtocol.WIFI,
+        detectionMethod = DetectionMethod.SSID_PATTERN,
+        deviceType = DeviceType.FLOCK_SAFETY_CAMERA,
+        ssid = "Example-0001",
+        rssi = -60,
+        signalStrength = SignalStrength.GOOD,
+        threatLevel = level
+    )
+
     @Test
     fun `a crowd of ordinary trackers is not a correlation that counts`() {
         val a = ble("a"); val b = ble("b"); val c = ble("c")
         val mixed = listOf(ble("a"), ble("t", tile), ble("s", tag))
-        for (type in listOf(
-            CorrelationType.TRACKER_NETWORK,
-            CorrelationType.SPATIAL_CLUSTERING,
-            CorrelationType.TIMING_CORRELATION
-        )) {
+        for (type in coPresence) {
             assertTrue(type.name, QuietTrackerPolicy.correlatedIds(listOf(correlation(type, a, b, c))).isEmpty())
             assertTrue(
                 "mixed brands ${type.name}",
@@ -230,38 +244,134 @@ class QuietTrackerPolicyTest {
         assertFalse(quieted(t, types = setOf(air), correlated = ids))
     }
 
+    // Walk test: trackers of passers-by were made loud by being near a camera, a doorbell, a
+    // generic tracker. Being near other things once says nothing about the tracker.
+
     @Test
-    fun `a group with any other device or a loud tracker counts for all its members`() {
+    fun `a crowd plus one camera stays quiet, in every co-presence correlation`() {
         val a = ble("a"); val t = ble("t", tile); val s = ble("s", tag)
+        for (type in coPresence) {
+            val threats = listOf(correlation(type, a, t, s, camera()))
+            val ids = QuietTrackerPolicy.correlatedIds(threats)
+            assertTrue(type.name, ids.isEmpty())
+            for (d in listOf(a, t, s)) assertTrue("${type.name} ${d.id}", quieted(d, correlated = ids))
+            assertTrue(type.name, QuietTrackerPolicy.releasingCorrelations(threats).isEmpty())
+        }
+    }
+
+    @Test
+    fun `a crowd plus a generic tracker or a doorbell stays quiet`() {
+        val a = ble("a"); val t = ble("t", tile)
         val generic = ble("g", DeviceType.GENERIC_BLE_TRACKER)
-        assertEquals(
-            setOf("a", "t", "g"),
-            QuietTrackerPolicy.correlatedIds(listOf(correlation(CorrelationType.SPATIAL_CLUSTERING, a, t, generic)))
-        )
+        val doorbell = camera("r").copy(deviceType = DeviceType.RING_DOORBELL, threatLevel = ThreatLevel.LOW)
+        for (type in coPresence) {
+            for (other in listOf(generic, doorbell)) {
+                val ids = QuietTrackerPolicy.correlatedIds(listOf(correlation(type, a, t, other)))
+                assertTrue("${type.name} ${other.id}", quieted(a, correlated = ids))
+                assertTrue("${type.name} ${other.id}", quieted(t, correlated = ids))
+                // the other member was never quieted and is not affected
+                assertFalse("${type.name} ${other.id}", quieted(other, correlated = ids))
+            }
+        }
+    }
+
+    @Test
+    fun `a crowd plus a tracker of a brand that is not quieted - the quieted ones stay quiet, the other alerts as before`() {
+        // AirTags and SmartTags quiet, Tile loud
+        val switches = setOf(air, tag)
+        val a = ble("a"); val s = ble("s", tag); val t = ble("t", tile)
+        for (type in coPresence) {
+            val ids = QuietTrackerPolicy.correlatedIds(listOf(correlation(type, a, s, t)))
+            assertTrue(type.name, quieted(a, types = switches, correlated = ids))
+            assertTrue(type.name, quieted(s, types = switches, correlated = ids))
+            // exactly as with no correlation at all: its switch is off, so it is not quieted
+            assertFalse(type.name, quieted(t, types = switches, correlated = ids))
+            assertEquals(quieted(t, types = switches), quieted(t, types = switches, correlated = ids))
+        }
+    }
+
+    @Test
+    fun `a loud tracker in the group does not make the ordinary ones loud, and stays loud itself`() {
+        val a = ble("a"); val s = ble("s", tag)
         val followingTile = ble("f", tile, method = DetectionMethod.TRACKER_FOLLOWING, level = ThreatLevel.HIGH)
-        assertEquals(
-            setOf("a", "s", "f"),
-            QuietTrackerPolicy.correlatedIds(listOf(correlation(CorrelationType.TRACKER_NETWORK, a, s, followingTile)))
-        )
         val confirmedTag = ble("c", tag, confirmed = true)
+        val highAir = ble("h", level = ThreatLevel.HIGH)
+        for (type in coPresence) {
+            val ids = QuietTrackerPolicy.correlatedIds(
+                listOf(correlation(type, a, s, followingTile, confirmedTag, highAir))
+            )
+            assertTrue(type.name, quieted(a, correlated = ids))
+            assertTrue(type.name, quieted(s, correlated = ids))
+            // loud for their own reasons, with or without the correlation
+            for (loud in listOf(followingTile, confirmedTag, highAir)) {
+                assertFalse("${type.name} ${loud.id}", quieted(loud, correlated = ids))
+                assertFalse("${type.name} ${loud.id}", quieted(loud))
+            }
+        }
+    }
+
+    @Test
+    fun `a following pattern that contains the tracker makes it loud, also next to a crowd correlation`() {
+        for (type in allThree) {
+            val follower = ble("x", type)
+            val passerBy = ble("p", type)
+            val threats = listOf(
+                correlation(CorrelationType.SPATIAL_CLUSTERING, follower, passerBy, camera()),
+                correlation(CorrelationType.TRACKER_NETWORK, follower, passerBy),
+                correlation(CorrelationType.FOLLOWING_PATTERN, follower)
+            )
+            val ids = QuietTrackerPolicy.correlatedIds(threats)
+            assertEquals(setOf("x"), ids)
+            assertFalse(quieted(follower, correlated = ids))
+            assertTrue(quieted(passerBy, correlated = ids))
+            assertEquals(
+                mapOf("x" to CorrelationType.FOLLOWING_PATTERN),
+                QuietTrackerPolicy.releasingCorrelations(threats)
+            )
+        }
+    }
+
+    @Test
+    fun `an escalated row is loud whatever the correlations say`() {
+        for (type in allThree) {
+            val following = ble("x", type, method = DetectionMethod.TRACKER_FOLLOWING)
+            val high = ble("x", type, level = ThreatLevel.HIGH)
+            val confirmed = ble("x", type, confirmed = true)
+            for (row in listOf(following, high, confirmed)) {
+                assertFalse(quieted(row))
+                for (corr in coPresence) {
+                    val ids = QuietTrackerPolicy.correlatedIds(listOf(correlation(corr, row, ble("p"), camera())))
+                    assertFalse(corr.name, quieted(row, correlated = ids))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `only the co-presence types are excluded - every other correlation type counts`() {
+        val a = ble("a")
+        for (type in CorrelationType.values()) {
+            val ids = QuietTrackerPolicy.correlatedIds(listOf(correlation(type, a, camera())))
+            assertEquals(type.name, type !in coPresence, "a" in ids)
+        }
+        // so exactly these two release a held-back alert today
         assertEquals(
-            setOf("t", "c"),
-            QuietTrackerPolicy.correlatedIds(listOf(correlation(CorrelationType.TIMING_CORRELATION, t, confirmedTag)))
+            setOf(CorrelationType.FOLLOWING_PATTERN, CorrelationType.IMSI_CATCHER_COMBO),
+            CorrelationType.values().toSet() - coPresence.toSet()
         )
-        val camera = Detection(
-            id = "w",
-            protocol = DetectionProtocol.WIFI,
-            detectionMethod = DetectionMethod.SSID_PATTERN,
-            deviceType = DeviceType.FLOCK_SAFETY_CAMERA,
-            ssid = "Example-0001",
-            rssi = -60,
-            signalStrength = SignalStrength.GOOD,
-            threatLevel = ThreatLevel.HIGH
-        )
-        assertEquals(
-            setOf("t", "w"),
-            QuietTrackerPolicy.correlatedIds(listOf(correlation(CorrelationType.COORDINATED_SURVEILLANCE, t, camera)))
-        )
+    }
+
+    @Test
+    fun `the card of a mixed group is unchanged - shown, same rating, same members`() {
+        val a = ble("a"); val t = ble("t", tile)
+        for (type in coPresence) {
+            val card = correlation(type, a, t, camera())
+            assertFalse(type.name, QuietTrackerPolicy.isQuietedCard(card, allThree))
+            val shown = QuietTrackerPolicy.visibleCards(listOf(card), allThree, showHidden = false)
+            assertEquals(type.name, listOf(card), shown)
+            assertEquals(ThreatLevel.HIGH, shown.single().combinedThreatLevel)
+            assertEquals(listOf("a", "t", "w"), shown.single().detections.map { it.id })
+        }
     }
 
     // ---- the shared list filter and hidden count ----

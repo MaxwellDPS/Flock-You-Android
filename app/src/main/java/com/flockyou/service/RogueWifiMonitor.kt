@@ -978,7 +978,8 @@ class RogueWifiMonitor(
             threatLevel = severity
         )
 
-        Log.w(TAG, "WIFI ANOMALY [${confidence.displayName}]: ${type.displayName} - $description")
+        // No description: it is built from the network name / address
+        Log.w(TAG, "WIFI ANOMALY [${confidence.displayName}]: ${type.displayName} (${severity.name})")
         return true
     }
 
