@@ -132,7 +132,11 @@ internal fun DetectionAnalysisSection(
 
             if (aiResult != null) AiResultContent(aiResult, literals)
 
-            TechnicalDetailsSection(title = "Analysis technical details", visibleInSimpleMode = false) {
+            TechnicalDetailsSection(
+                title = "Analysis technical details",
+                visibleInSimpleMode = false,
+                initiallyExpanded = false
+            ) {
                 AnalysisTechnicalRows(
                     detection = detection,
                     isAnalyzing = isAnalyzing,

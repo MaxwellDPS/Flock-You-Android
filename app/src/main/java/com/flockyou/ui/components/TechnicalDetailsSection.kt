@@ -36,6 +36,8 @@ import com.flockyou.ui.theme.FlockYouTheme
  * }
  * ```
  */
+// initiallyExpanded: null follows the mode (open in advanced mode); false keeps it closed until
+// tapped, as on every detection (detail screen and list rows).
 @Composable
 fun TechnicalDetailsSection(
     modifier: Modifier = Modifier,
@@ -43,12 +45,14 @@ fun TechnicalDetailsSection(
     visibleInSimpleMode: Boolean = true,
     subtitle: String? = null,
     badge: String? = null,
+    initiallyExpanded: Boolean? = null,
     content: @Composable ColumnScope.(advanced: Boolean) -> Unit
 ) {
     val advanced = LocalAdvancedMode.current
     if (!advanced && !visibleInSimpleMode) return
 
-    var expanded by rememberSaveable(advanced) { mutableStateOf(advanced) }
+    val startExpanded = initiallyExpanded ?: advanced
+    var expanded by rememberSaveable(advanced, startExpanded) { mutableStateOf(startExpanded) }
     ExpandableSection(
         title = title,
         expanded = expanded,
