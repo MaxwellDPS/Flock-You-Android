@@ -133,9 +133,13 @@ void flock_nfc_scanner_stop(FlockNfcScanner* scanner);
 bool flock_nfc_scanner_is_running(FlockNfcScanner* scanner);
 
 /**
- * Periodic housekeeping; call from the owner's thread (never from the scan
- * callback). After a detection the scanner reports nothing more until this
- * restarts it once the cooldown has elapsed.
+ * Periodic work; call regularly from the thread that calls start/stop (never
+ * from the scan callback). Detections are processed here: the card's UID /
+ * SAK / ATQA are read (ISO14443-A), the card is de-duplicated and the scan
+ * callback is invoked FROM THIS CALL, once per card (not once per protocol
+ * layer). A card that stays in the field is reported again only every 60 s;
+ * a card that returns after being away is reported again. The scanner is
+ * re-armed here once the cooldown has elapsed.
  */
 void flock_nfc_scanner_tick(FlockNfcScanner* scanner);
 

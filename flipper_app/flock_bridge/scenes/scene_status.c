@@ -3,9 +3,6 @@
 
 #define TAG "SceneStatus"
 
-// Status refresh interval (500ms for smooth updates)
-#define STATUS_REFRESH_INTERVAL_MS 500
-
 // ============================================================================
 // Status Scene - Real-time status display with periodic refresh
 // ============================================================================
@@ -48,7 +45,7 @@ static void flock_bridge_status_refresh(FlockBridgeApp* app) {
     uint32_t uptime_sec = (furi_get_tick() - app->uptime_start) / 1000;
     uint32_t uptime_min = uptime_sec / 60;
     uint32_t uptime_hr = uptime_min / 60;
-    const char* hw_status = app->external_radio_connected ? "Ext:OK" : "Ext:--";
+    const char* hw_status = flock_scene_ext_radio_connected(app) ? "Ext:OK" : "Ext:--";
     if (uptime_hr > 0) {
         snprintf(buf, sizeof(buf), "Up:%luh%lum  %s", (unsigned long)uptime_hr, (unsigned long)(uptime_min % 60), hw_status);
     } else if (uptime_min > 0) {
@@ -59,11 +56,31 @@ static void flock_bridge_status_refresh(FlockBridgeApp* app) {
     widget_add_string_element(app->widget_status, 64, 55, AlignCenter, AlignTop, FontSecondary, buf);
 }
 
-// Timer callback for status refresh
-static void flock_bridge_status_timer_callback(void* context) {
+// ============================================================================
+// Shared periodic refresh timer (used by every scene, see scenes.h)
+// ============================================================================
+
+static void flock_bridge_scene_refresh_timer_callback(void* context) {
     FlockBridgeApp* app = context;
     // Send custom event to trigger UI refresh on main thread
     view_dispatcher_send_custom_event(app->view_dispatcher, FlockBridgeEventRefreshStatus);
+}
+
+void flock_bridge_scene_refresh_timer_stop(FlockBridgeApp* app) {
+    if (app->status_timer) {
+        furi_timer_stop(app->status_timer);
+        furi_timer_free(app->status_timer);
+        app->status_timer = NULL;
+    }
+}
+
+void flock_bridge_scene_refresh_timer_start(FlockBridgeApp* app) {
+    // Never leak a timer if a scene is entered twice
+    flock_bridge_scene_refresh_timer_stop(app);
+
+    app->status_timer = furi_timer_alloc(
+        flock_bridge_scene_refresh_timer_callback, FuriTimerTypePeriodic, app);
+    furi_timer_start(app->status_timer, furi_ms_to_ticks(FLOCK_SCENE_REFRESH_INTERVAL_MS));
 }
 
 void flock_bridge_scene_status_on_enter(void* context) {
@@ -72,9 +89,8 @@ void flock_bridge_scene_status_on_enter(void* context) {
     // Initial status refresh
     flock_bridge_status_refresh(app);
 
-    // Create and start the status update timer
-    app->status_timer = furi_timer_alloc(flock_bridge_status_timer_callback, FuriTimerTypePeriodic, app);
-    furi_timer_start(app->status_timer, furi_ms_to_ticks(STATUS_REFRESH_INTERVAL_MS));
+    // Start the periodic refresh
+    flock_bridge_scene_refresh_timer_start(app);
 
     view_dispatcher_switch_to_view(app->view_dispatcher, FlockBridgeViewStatus);
 }
@@ -98,11 +114,7 @@ void flock_bridge_scene_status_on_exit(void* context) {
     FlockBridgeApp* app = context;
 
     // Stop and free the timer
-    if (app->status_timer) {
-        furi_timer_stop(app->status_timer);
-        furi_timer_free(app->status_timer);
-        app->status_timer = NULL;
-    }
+    flock_bridge_scene_refresh_timer_stop(app);
 
     widget_reset(app->widget_status);
 }

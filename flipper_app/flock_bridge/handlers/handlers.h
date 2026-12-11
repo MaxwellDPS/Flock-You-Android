@@ -34,9 +34,15 @@ void on_nfc_detection(const FlockNfcDetection* detection, void* context);
 // ============================================================================
 
 /**
- * Data received callback - handles incoming serial data
+ * Data received callbacks - handle incoming serial data (context is the
+ * FlockBridgeApp). The USB CDC RX thread and the BT serial RX worker each use
+ * their own entry point so that replies are routed to the transport the
+ * request arrived on; flock_bridge_data_received() is for callers that do not
+ * know the transport. They may block for as long as a probe handler runs.
  */
 void flock_bridge_data_received(void* context, uint8_t* data, size_t length);
+void flock_bridge_usb_data_received(void* context, uint8_t* data, size_t length);
+void flock_bridge_bt_data_received(void* context, uint8_t* data, size_t length);
 
 // ============================================================================
 // Settings - Persistence and configuration

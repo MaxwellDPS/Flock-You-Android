@@ -2,6 +2,8 @@ package com.flockyou.ui.screens
 
 import com.flockyou.scanner.flipper.FlipperConnectionPreference
 import com.flockyou.scanner.flipper.FlipperSettings
+import com.flockyou.scanner.flipper.allowsBluetoothAutoConnect
+import com.flockyou.scanner.flipper.allowsUsbAutoConnect
 import com.flockyou.scanner.probes.ActiveProbeSettings
 import com.flockyou.ui.components.mergeFirstSeenOrder
 import org.junit.Assert.assertEquals
@@ -14,22 +16,46 @@ class FlipperUiLogicTest {
     // ---- Startup auto-connect plan ----
 
     @Test
-    fun `default settings try USB only`() {
+    fun `integration switched on with default switches tries USB only`() {
         assertEquals(
             listOf(FlipperAutoConnectTransport.USB),
-            planFlipperAutoConnect(FlipperSettings(), hasBluetoothPermission = true)
+            planFlipperAutoConnect(FlipperSettings(flipperEnabled = true), hasBluetoothPermission = true)
         )
     }
 
     @Test
+    fun `nothing auto-connects while the integration switch is off`() {
+        // The default: the switch is off
+        assertTrue(planFlipperAutoConnect(FlipperSettings(), hasBluetoothPermission = true).isEmpty())
+        val everythingElseOn = FlipperSettings(
+            flipperEnabled = false,
+            autoConnectUsb = true,
+            autoConnectBluetooth = true,
+            savedBluetoothAddress = "AA:BB:CC:DD:EE:FF"
+        )
+        assertTrue(planFlipperAutoConnect(everythingElseOn, hasBluetoothPermission = true).isEmpty())
+        assertFalse(everythingElseOn.allowsUsbAutoConnect())
+        assertFalse(everythingElseOn.allowsBluetoothAutoConnect())
+    }
+
+    @Test
+    fun `usb attach follows the switch and the connection preference`() {
+        val on = FlipperSettings(flipperEnabled = true, autoConnectUsb = true)
+        assertTrue(on.allowsUsbAutoConnect())
+        assertFalse(on.copy(autoConnectUsb = false).allowsUsbAutoConnect())
+        assertFalse(on.copy(preferredConnection = FlipperConnectionPreference.BLUETOOTH_ONLY).allowsUsbAutoConnect())
+        assertTrue(on.copy(preferredConnection = FlipperConnectionPreference.BLUETOOTH_PREFERRED).allowsUsbAutoConnect())
+    }
+
+    @Test
     fun `both switches off tries nothing`() {
-        val s = FlipperSettings(autoConnectUsb = false, autoConnectBluetooth = false, savedBluetoothAddress = "AA")
+        val s = FlipperSettings(flipperEnabled = true, autoConnectUsb = false, autoConnectBluetooth = false, savedBluetoothAddress = "AA")
         assertTrue(planFlipperAutoConnect(s, hasBluetoothPermission = true).isEmpty())
     }
 
     @Test
     fun `bluetooth needs saved address and permission`() {
-        val base = FlipperSettings(autoConnectUsb = false, autoConnectBluetooth = true)
+        val base = FlipperSettings(flipperEnabled = true, autoConnectUsb = false, autoConnectBluetooth = true)
         assertTrue(planFlipperAutoConnect(base, hasBluetoothPermission = true).isEmpty())
         val withAddress = base.copy(savedBluetoothAddress = "AA:BB:CC:DD:EE:FF")
         assertTrue(planFlipperAutoConnect(withAddress, hasBluetoothPermission = false).isEmpty())
@@ -42,6 +68,7 @@ class FlipperUiLogicTest {
     @Test
     fun `preference orders and excludes transports`() {
         val both = FlipperSettings(
+            flipperEnabled = true,
             autoConnectUsb = true,
             autoConnectBluetooth = true,
             savedBluetoothAddress = "AA:BB:CC:DD:EE:FF"
