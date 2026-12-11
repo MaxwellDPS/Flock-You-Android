@@ -1,6 +1,10 @@
 package com.flockyou.ui.components
 
+import android.util.Log
 import com.flockyou.data.oui.OuiLookupService
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -20,10 +24,18 @@ import org.junit.Test
 class OuiLookupViewModelTest {
 
     @Before
-    fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
+    fun setUp() {
+        // android.util.Log is not available in local unit tests; the failure path logs.
+        mockkStatic(Log::class)
+        every { Log.w(any<String>(), any<String>()) } returns 0
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+    }
 
     @After
-    fun tearDown() = Dispatchers.resetMain()
+    fun tearDown() {
+        Dispatchers.resetMain()
+        unmockkStatic(Log::class)
+    }
 
     @Test
     fun `unknown manufacturer is remembered as a miss without crashing`() {
