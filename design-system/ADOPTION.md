@@ -52,6 +52,12 @@ Common literal to token map:
 |---|---|---|
 | Section title | `SectionHeader(title, icon, action)` | a local `Text(... uppercase ...)` |
 | Settings row | `SettingsGroup(title) { SettingsRow(...) / SwitchRow(...) ; SettingsDivider() }` | a local `*ToggleRow` / `Row { Text; Switch }` |
+| Settings row that opens a page | `SettingsNavRow(title, subtitle, flag)` (flag = `StatusChip` error tone, e.g. ARMED) | `SettingsRow(showChevron = true)` on new pages; a coloured `Text` as the flag |
+| Single choice of a level / preset | `PresetOptionGroup { PresetOptionCard(title, description, selected, onSelect) }` | a column of `RadioButton` rows; state shown by border colour only |
+| Sensor in a settings list | `SensorSettingsRow(name, hue, subtitle, checked, ...) { SensitivitySlider(...); SettingsLinkRow(...) }` | a local hue dot + `Switch` row |
+| Sensitivity of a threshold | `SensitivitySlider(value, defaultValue, valueRange, onValueChangeFinished, moreAlertsAtStart)` | raw numbers in simple mode; a slider that saves while dragging |
+| Settings search / page footer | `SettingsSearchField(query, onQueryChange)` + an entry in `SettingsSearchIndex.kt`; `SettingsFooter(text)` | filtering in composition; a setting with no search entry |
+| External hardware on a sensor screen | `sensorHardwareSection(...)` / `SensorHardwareCard(status, radio)` with `rememberSensorHardwareVisible` | collecting `hardwareState` at screen level; an empty card in builds without the sniffer |
 | Threshold slider | `SliderRow(title, value, onValueChangeFinished)`: local state while dragging, persist on release | a `Slider` that writes DataStore in `onValueChange` |
 | Detection in a list | `DetectionRow(model)` with `buildDetectionRowModel` off the main thread; key by `model.id`, `contentType = DETECTION_ROW_CONTENT_TYPE` | a per-screen card, a `hiltViewModel()` per item |
 | Detection in a list with swipe marks | `SwipeableDetectionRow(...)`; Undo through the app snackbar | `SwipeableDetectionCard` (retired), a row that dismisses itself |
@@ -88,6 +94,11 @@ Every list or data screen handles **empty, loading and error** explicitly.
 Sensor screens: one `SensorScreen` scaffold per sensor; Technical details expanded by default in advanced mode and
 ending in `RawFieldsSection` (the fallback for every field without a bespoke row); Material icons, never emojis;
 identifiers and measurements in the IBM Plex Mono data styles. See README "Sensor screens" and `pattern-sensor.html`.
+
+Settings pages: rows from the shared set; switches move at once and sliders save on release; every destructive action asks with
+`ConfirmDialog` (title the question, message the consequence, confirm label the verb, `destructive = true`); one Technical
+details section per page; every new setting gets a `SettingsSearchEntry`; secrets show only as set / not set. See README
+"Settings pages", `pattern-settings.html` and `pattern-protection.html`.
 
 Advanced mode: read `LocalAdvancedMode.current` (one app-wide switch, `AdvancedMode.kt`). Simple mode shows the
 design; advanced mode must show everything simple mode shows plus the technical fields. Technical details sections
@@ -140,7 +151,10 @@ Update its preview card in the same change, then run `python3 scripts/design_tok
 | `FlockTopBar` | `component-top-bar.html` |
 | `ProtocolChip`, filter chips | `component-chips.html` |
 | `SectionHeader` | `component-section-header.html` |
-| `SettingsRow`, `SwitchRow`, `SettingsGroup` | `component-settings-rows.html`, `pattern-settings-category.html` |
+| `SettingsRow`, `SwitchRow`, `SettingsGroup` | `component-settings-rows.html` |
+| `SettingsNavRow`, `PresetOptionCard`, `SensorSettingsRow`, `SettingsLinkRow`, `SensitivitySlider`, `SettingsSearchField`, `SettingsFooter`, `SensorHardwareCard` | `component-settings-rows-v2.html` |
+| `SettingsHubScreen`, `SettingsHubSummary`, `SettingsSearchResults` | `pattern-settings.html` |
+| `ProtectionScreen`, `ProtectionSections`, `ProtectionSensorScreen`, `DetectionCategoryCard` | `pattern-protection.html` |
 | `EmptyStateView`, `ErrorState`, `LoadingState` | `component-feedback-states.html` |
 | `ConfirmDialog` | `component-dialogs.html` |
 | `ThreatHeader` | `component-threat-header.html` |

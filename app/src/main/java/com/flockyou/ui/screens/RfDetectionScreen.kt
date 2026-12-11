@@ -32,11 +32,14 @@ import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.toColor
 import com.flockyou.ui.components.sensor.SensorEmptyState
+import com.flockyou.ui.components.sensor.SensorHardwareRadio
 import com.flockyou.ui.components.sensor.SensorHeaderStatus
 import com.flockyou.ui.components.sensor.SensorHistoryStrip
 import com.flockyou.ui.components.sensor.SensorHourBucket
 import com.flockyou.ui.components.sensor.SensorLinkRow
 import com.flockyou.ui.components.sensor.SensorScreen
+import com.flockyou.ui.components.sensor.rememberSensorHardwareVisible
+import com.flockyou.ui.components.sensor.sensorHardwareSection
 import com.flockyou.ui.components.sensor.sensorSection
 import com.flockyou.ui.components.sensor.sensorSectionHeader
 import com.flockyou.ui.navigation.Route
@@ -50,7 +53,8 @@ private const val TAB_FLIPPER = "flipper"
  *
  * Order: alert banners (not scanning, possible jammer); "Flipper Zero" connection card with its connecting / error /
  * disconnected and FAP cards; "Sub-GHz activity" bars; "Flagged signals" (RF anomalies, then drones, each a
- * severity row that opens in place); "Flipper scans" (device status and scheduler, while connected) and tyre
+ * severity row that opens in place); "Hardware" (ESP32 boards on sub-GHz / 2.4 GHz energy, ESP32 builds only);
+ * "Flipper scans" (device status and scheduler, while connected) and tyre
  * sensors; "Radio environment" (Wi-Fi based risk hero, last 24 hours, RF events); "What this sensor watches";
  * links; the screen-level "Technical details" (collapsed in simple mode, expanded in advanced mode); and in
  * advanced mode the raw Flipper state dumps and the RF sensor diagnostics.
@@ -85,6 +89,9 @@ fun RfDetectionScreen(
         null
     }
 
+    // Hardware card (ESP32 boards): the screen collects only whether it shows; the card collects the rest.
+    val hardwareVisible = rememberSensorHardwareVisible(viewModel.hardwareState)
+
     // Request fresh data when the screen opens
     LaunchedEffect(Unit) { viewModel.requestRefresh() }
 
@@ -117,6 +124,13 @@ fun RfDetectionScreen(
             flipperSubGhzItems(flipperState)
         }
         rfFlaggedItems(lists, rfState.isScanning)
+        sensorHardwareSection(
+            visible = hardwareVisible,
+            hardware = viewModel.hardwareState,
+            initial = viewModel.hardwareState.value,
+            radio = SensorHardwareRadio.SUB_GHZ_NRF24,
+            key = "rf-hardware"
+        )
         if (flipperState != null) flipperDeviceItems(flipperState, advanced)
         rfEnvironmentItems(rfState, lists, advanced)
 

@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.DetectionSettings
@@ -24,6 +25,7 @@ import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.RogueWifiMonitor
 import com.flockyou.service.SubsystemStatus
+import com.flockyou.ui.components.ActiveProbeBanner
 import com.flockyou.ui.components.DetectionRow
 import com.flockyou.ui.components.DetectionRowModel
 import com.flockyou.ui.components.LocalAdvancedMode
@@ -32,12 +34,16 @@ import com.flockyou.ui.components.buildDetectionRowModel
 import com.flockyou.ui.components.lastSeenAt
 import com.flockyou.ui.components.presentation
 import com.flockyou.ui.components.sensor.SensorEmptyState
+import com.flockyou.ui.components.sensor.SensorHardwareRadio
 import com.flockyou.ui.components.sensor.SensorHeaderStatus
 import com.flockyou.ui.components.sensor.SensorLinkRow
 import com.flockyou.ui.components.sensor.SensorScreen
+import com.flockyou.ui.components.sensor.rememberSensorHardwareVisible
+import com.flockyou.ui.components.sensor.sensorHardwareSection
 import com.flockyou.ui.components.sensor.sensorSection
 import com.flockyou.ui.components.sensor.sensorSectionHeader
 import com.flockyou.ui.components.toColor
+import com.flockyou.ui.navigation.ProtectionSensors
 import com.flockyou.ui.navigation.Route
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.Dispatchers
@@ -49,9 +55,10 @@ import kotlinx.coroutines.flow.map
 /*
  * Wi-Fi sensor screen on the shared SensorScreen scaffold, laid out as Wifi.dc.html: one list, no tabs.
  *
- * Order: not-scanning banner, open-threat banner (worst Wi-Fi threat, "Open detection" when it is stored), Scanning
- * card (deep-idle Paused state, monitor-mode row on OEM builds), Flagged networks (Wi-Fi detections of the last
- * 24 hours + networks the rogue-AP monitor flagged), Wi-Fi threats (every WifiAnomaly), the last 24 hours strip,
+ * Order: active-confirm banner (while active confirm is on), not-scanning banner, open-threat banner (worst Wi-Fi
+ * threat, "Open detection" when it is stored), Scanning card (deep-idle Paused state, monitor-mode row with the live
+ * monitor status on OEM builds), Hardware (ESP32 boards capturing Wi-Fi, ESP32 builds only), Flagged networks
+ * (Wi-Fi detections of the last 24 hours + networks the rogue-AP monitor flagged), Wi-Fi threats (every WifiAnomaly), the last 24 hours strip,
  * Wi-Fi events (24 h in simple mode, the whole timeline in advanced mode), "What this sensor watches", Technical
  * details (collapsed in simple mode, expanded in advanced mode) and, in advanced mode, the Wi-Fi sensor diagnostics.
  *
@@ -198,6 +205,22 @@ fun WifiSecurityScreen(
     val enabledMap by viewModel.sensorEnabledState.collectAsStateWithLifecycle()
     val advanced = LocalAdvancedMode.current
 
+    // active-confirm wiring: the banner is the first item while active confirm is on. Visibility is collected here
+    // (builds without monitor mode never create the view model) so no empty item leaves a gap in the list.
+    val activeConfirmOn by if (OemFeatureFlags.WIFI_MONITOR_ENABLED) {
+        val activeConfirm: ActiveConfirmViewModel = hiltViewModel()
+        activeConfirm.bannerVisible.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf(false) }
+    }
+
+    // Live Wi-Fi monitor status for the monitor-mode row: only that field of hardwareState, collected in its item.
+    val monitorStatusFlow = remember(viewModel) {
+        viewModel.hardwareState.map { it.wifiMonitorStatus }.distinctUntilChanged()
+    }
+    // Hardware card (ESP32 boards): the screen collects only whether it shows; the card collects the rest.
+    val hardwareVisible = rememberSensorHardwareVisible(viewModel.hardwareState)
+
     var showAllFlagged by rememberSaveable { mutableStateOf(false) }
     var showAllThreats by rememberSaveable { mutableStateOf(false) }
     var showAllEvents by rememberSaveable { mutableStateOf(false) }
@@ -215,6 +238,7 @@ fun WifiSecurityScreen(
         { on: Boolean -> viewModel.setSensorEnabled(DetectionProtocol.WIFI, on); Unit }
     }
     val onOpenDetection = remember(onNavigate) { { id: String -> onNavigate(Route.DetectionDetail(id)) } }
+    val onOpenMonitorSettings = remember(onNavigate) { { onNavigate(Route.ProtectionSensor(ProtectionSensors.WIFI)) } }
 
     SensorScreen(
         title = "Wi-Fi",
@@ -224,11 +248,23 @@ fun WifiSecurityScreen(
         onEnabledChange = onEnabledChange,
         hue = DetectionProtocol.WIFI.toColor()
     ) {
+        if (activeConfirmOn) {
+            sensorSection(key = "active-probe-banner", contentType = "wifi-active-probe") {
+                ActiveProbeBanner(visible = true)
+            }
+        }
         wifiBanners(model = model, storedIds = detections.ids, onOpenDetection = onOpenDetection)
         sensorSectionHeader(key = "scanning-header", title = "Scanning")
         sensorSection(key = "scanning", contentType = "wifi-scanning") {
             val env = state.rogueWifiStatus
             val environment = remember(env) { wifiEnvironmentSummary(env) }
+            val monitorStatus by if (OemFeatureFlags.WIFI_MONITOR_ENABLED) {
+                monitorStatusFlow.collectAsStateWithLifecycle(
+                    initialValue = viewModel.hardwareState.value.wifiMonitorStatus
+                )
+            } else {
+                remember { mutableStateOf<SubsystemStatus>(SubsystemStatus.Idle) }
+            }
             WifiScanningCard(
                 status = state.wifiStatus,
                 isScanning = state.isScanning,
@@ -236,9 +272,17 @@ fun WifiSecurityScreen(
                 networks = env?.totalNetworks,
                 environment = environment,
                 monitorModeAvailable = OemFeatureFlags.WIFI_MONITOR_ENABLED,
-                monitorModeOn = monitorModeOn
+                monitorModeOn = monitorModeOn,
+                monitorStatus = monitorStatus,
+                onOpenMonitorSettings = onOpenMonitorSettings
             )
         }
+        sensorHardwareSection(
+            visible = hardwareVisible,
+            hardware = viewModel.hardwareState,
+            initial = viewModel.hardwareState.value,
+            radio = SensorHardwareRadio.WIFI
+        )
         wifiFlagged(
             model = model,
             detections = detections,

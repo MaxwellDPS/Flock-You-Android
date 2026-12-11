@@ -51,7 +51,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,7 +62,10 @@ import com.flockyou.capture.CaptureRequest
 import com.flockyou.capture.CaptureStatus
 import com.flockyou.capture.CaptureStore
 import com.flockyou.ui.components.ConfirmDialog
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.SectionHeader
+import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.delay
 
@@ -95,11 +97,7 @@ fun ScanCaptureSection(viewModel: ScanCaptureViewModel = hiltViewModel()) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
-        Text(
-            text = "Scan Capture & Replay",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.semantics { heading() }
-        )
+        SectionHeader(title = "Scan capture & replay")
         Text(
             text = "Record what the scanners receive (Bluetooth, WiFi, cellular) and replay it through " +
                 "the real detection handlers, to reproduce a report or check a tuning change. " +
@@ -167,6 +165,15 @@ fun ScanCaptureSection(viewModel: ScanCaptureViewModel = hiltViewModel()) {
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
             )
+        }
+
+        // Advanced only: every field of the capture request and status, so nothing the service
+        // reports is hidden (manifest 13 rows plus fields that have no bespoke row above).
+        TechnicalDetailsSection(title = "Capture technical details", visibleInSimpleMode = false) {
+            RawFieldsSection(obj = request, title = "Capture request")
+            RawFieldsSection(obj = status, title = "Capture status")
+            KeyValueRow(label = "Replay speed", value = replaySpeed.toString())
+            KeyValueRow(label = "Captures", value = captures.size.toString())
         }
     }
 }

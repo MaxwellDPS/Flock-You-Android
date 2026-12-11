@@ -50,6 +50,8 @@ fun MapScreen(
     val remoteIdDetections by viewModel.remoteIdDetections.collectAsStateWithLifecycle()
     val activeFilterCount by viewModel.activeFilterCount.collectAsStateWithLifecycle()
     val timeRange by viewModel.timeRange.collectAsStateWithLifecycle()
+    // Quiet trackers (QuietTrackerPolicy): hidden markers and the "Show" row of the overlay
+    val quietState by viewModel.quietState.collectAsStateWithLifecycle()
     var mapView by remember { mutableStateOf<MapView?>(null) }
     // The one bottom sheet: opening a content replaces the current one (never stacked)
     var sheet by remember { mutableStateOf<MapSheetContent?>(null) }
@@ -257,12 +259,25 @@ fun MapScreen(
                         modifier = Modifier.padding(FlockTheme.spacing.lg),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        // Only quieted trackers left: say so instead of blaming the filters
+                        val onlyQuieted = activeFilterCount == 0 && quietState.hiddenCount > 0
                         Text(
-                            text = "No detections match the current filters",
+                            text = if (onlyQuieted) {
+                                "Only quieted trackers are here"
+                            } else {
+                                "No detections match the current filters"
+                            },
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        TextButton(onClick = { viewModel.clearFilters() }) {
-                            Text("Clear filters")
+                        QuietTrackersHiddenRow(
+                            count = quietState.hiddenCount,
+                            showing = quietState.showing,
+                            onToggle = viewModel::toggleShowQuietedTrackers
+                        )
+                        if (activeFilterCount > 0 || !onlyQuieted) {
+                            TextButton(onClick = { viewModel.clearFilters() }) {
+                                Text("Clear filters")
+                            }
                         }
                     }
                 }
@@ -320,6 +335,14 @@ fun MapScreen(
                     status = summary.gpsStatus,
                     accuracyMeters = summary.accuracyMeters,
                     modifier = Modifier.padding(top = FlockTheme.spacing.xs)
+                )
+            }
+            // Quieted trackers hidden from the map: count and "Show" (draws nothing when none)
+            if (mapLatch.activated && !showEmptyState && !filtersHideEverything) {
+                QuietTrackersHiddenRow(
+                    count = quietState.hiddenCount,
+                    showing = quietState.showing,
+                    onToggle = viewModel::toggleShowQuietedTrackers
                 )
             }
             // Live drone list under the bar (drone-map wiring)

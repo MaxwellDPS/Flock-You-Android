@@ -141,6 +141,11 @@ its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 te
 | `SensorTile(name, hue, stateText / status, onClick)` | `SensorTile.kt` | `component-sensor-tile.html` |
 | `FlockTopBar(title, onBack, hue, actions)` | `FlockTopBar.kt` | `component-top-bar.html` |
 | `SettingsGroup(title)`, `SettingsRow`, `SwitchRow`, `SettingsDivider` | `SettingsRows.kt` | `component-settings-rows.html` |
+| `SettingsNavRow(title, onClick, subtitle, icon, flag, enabled)` | `SettingsRows.kt` | `component-settings-rows-v2.html` |
+| `PresetOptionGroup { PresetOptionCard(title, description, selected, onSelect) }` | `settings/SettingsSelectionRows.kt` | `component-settings-rows-v2.html`, `pattern-protection.html` |
+| `SensorSettingsRow(name, hue, subtitle, checked, onCheckedChange, onClick) { ... }`, `SettingsLinkRow(text, onClick)`, `SensitivitySlider(value, defaultValue, valueRange, onValueChangeFinished, moreAlertsAtStart)` | `settings/SensorSettingsRows.kt` | `component-settings-rows-v2.html`, `pattern-protection.html` |
+| `SettingsSearchField(query, onQueryChange)`, `SettingsFooter(text)` | `settings/SettingsSearchField.kt` | `component-settings-rows-v2.html`, `pattern-settings.html` |
+| `SensorHardwareCard(status, radio)`, `LazyListScope.sensorHardwareSection(...)`, `rememberSensorHardwareVisible(hardware)` | `sensor/SensorHardwareCard.kt` | `component-settings-rows-v2.html` |
 | `SliderRow(title, value, onValueChangeFinished)` | `SliderRow.kt` | `component-sliders-toggles.html` |
 | `SectionHeader(title, icon, action)` | `CommonComponents.kt` | `component-section-header.html` |
 | `ConfirmDialog(...)` | `ConfirmDialog.kt` | `component-dialogs.html` |
@@ -171,6 +176,25 @@ its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 te
   more scroll on one line so no label is cut.
 - `LocalAppSnackbarHostState`: the one snackbar host, provided by the tab scaffold and drawn above the bottom bar. Screens post
   to it instead of owning a `SnackbarHost`; a message survives a tab switch.
+- `SettingsNavRow`: a navigating settings row, the whole row one button (`Role.Button`) with a trailing chevron. `flag` draws a
+  `StatusChip` in the error tone before the chevron (the hub's "ARMED" on Emergency wipe), read as "Status: ARMED" after the
+  title and subtitle, so the flag is never colour alone. Disabled rows fade to `opacity.disabled` and say why in the subtitle.
+- `PresetOptionCard`: a radio card in a `PresetOptionGroup` (`selectableGroup`, spoken "Balanced, radio button, selected, 2 of
+  4"). Selected: `surface` with a `primary` border; unselected: transparent with an `outlineVariant` hairline; the radio ring
+  (3:1) carries the state.
+- `SensorSettingsRow`: protocol hue square, name, subtitle, optimistic switch, optional expanded content. Without `onClick` the
+  header toggles (role Switch); with it the header opens the sensor and the switch is its own focus target.
+- `SettingsLinkRow`: a primary text link inside a settings card, at least a touch target tall, announced as a button.
+- `SensitivitySlider`: "Fewer alerts / Default / More alerts" under-labels (`moreAlertsAtStart` flips the ends for a minimum
+  threshold), local state while dragging, one `onValueChangeFinished` on release, spoken "Default" / "More alerts than
+  default" / "Fewer alerts than default"; advanced mode shows "value (default n)" in `dataSmall`.
+- `SettingsSearchField` / `SettingsFooter`: single-line search with clear button and IME action Search (the caller filters
+  outside composition); centred `bodySmall` footer from BuildConfig.
+- `SensorHardwareCard`: "Hardware" on the Wi-Fi, Bluetooth LE and RF sensor screens: the phone's radio, "Waiting for USB
+  permission", every ESP32 board whose doing text names the radio (and boards that failed to open) with Capturing / Not
+  capturing / Not working. Draws nothing without `ESP32_SNIFFER_ENABLED` or with no board; the screen collects only
+  `rememberSensorHardwareVisible`, the card collects `MainViewModel.hardwareState` inside its item. Advanced adds port,
+  firmware, record counts, the other boards and `RawFieldsSection` of the sniffer status.
 
 ### Screen patterns
 
@@ -183,9 +207,12 @@ its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 te
 | Sensor screens (Cellular, Wi-Fi, Bluetooth LE, Satellite + GNSS, Ultrasonic, RF + Flipper) | `ui/components/sensor/SensorScreen.kt` + each sensor's `*Sensor*.kt` / `*DetectionScreen.kt` files | `pattern-sensor.html`, `component-sensor-anomaly-card.html` | `Sensor.dc.html`, `Wifi.dc.html`, `Bluetooth.dc.html`, `Satellite.dc.html`, `Ultrasonic.dc.html`, `Rf.dc.html` |
 | Cell info | `CellInfoScreen.kt`, `CellInfoSections.kt`, `CellInfoFormat.kt` | `pattern-sensor.html` (same scaffold) | `Sensor.dc.html` |
 | Cell tower timeline, Tower detail | `ui/screens/cellhistory/` | `pattern-cell-timeline.html` | `CellTimeline.dc.html` |
+| Settings hub and search | `ui/screens/settings/SettingsHubScreen.kt`, `SettingsHubSummary.kt`, `SettingsSearchIndex.kt`, `SettingsSearchResults.kt` | `pattern-settings.html` | `Settings.dc.html` |
+| Protection and the per-sensor pages | `ui/screens/settings/ProtectionScreen.kt`, `ProtectionSections.kt`, `ProtectionSensorScreen.kt` | `pattern-protection.html` | `Protection.dc.html` |
 
-`pattern-detail-sheet.html` and `pattern-history-list.html` describe the retired bottom sheet and History tab and are kept
-only for reference (marked superseded).
+`pattern-detail-sheet.html` and `pattern-history-list.html` describe the retired bottom sheet and History tab, and
+`pattern-settings-category.html` the retired tabbed Detection settings screen; they are kept only for reference (marked
+superseded).
 
 **The detail opens on the first tap**, in simple and advanced mode, from every list (Detections, Home "Needs attention",
 related detections, map sheet) and from notifications. No row expands in place first, and swipes are shortcuts, never the
@@ -213,6 +240,27 @@ Every sensor screen is one `SensorScreen` (`ui/components/sensor/SensorScreen.kt
 - **Maps** are `ObservationMap`: the user's own positions at observation time, never an online tower lookup; absent
   without `MAP_ENABLED`.
 - **OEM flags** drop whole screens or tabs (Ultrasonic, the RF screen's Flipper tab), never leave an empty section.
+
+### Settings pages
+
+The Settings hub (`Route.Settings`) leads to one page per row (`ui/screens/settings/` and the restyled older pages). Rules:
+
+- **Rows from the shared set.** `SettingsGroup(title)` with `SettingsNavRow` (navigation, optional flag), `SwitchRow`,
+  `SliderRow` / `SensitivitySlider`, `SensorSettingsRow`, `PresetOptionCard`, `SettingsLinkRow`; no local row composables.
+  Hub subtitles are built off composition (`buildSettingsHubState`) and never contain secrets: PINs, hashes, salts and
+  tokens show as "set" / "not set".
+- **Switches move at once, sliders save on release.** Switches are optimistic and resync from the stored value; sliders keep
+  local state while dragged and persist in `onValueChangeFinished`.
+- **Destructive means `ConfirmDialog`.** Anything that deletes, wipes, replaces settings or stops the service asks first: the
+  title is the question, the message the consequence, the confirm label the verb, `destructive = true`. Turning protection
+  on does not ask.
+- **One Technical details section per page**, advanced only, expanded by default, built from `KeyValueRow`s and ending in
+  `RawFieldsSection`. The only Advanced mode switch is on Settings > System > Developer.
+- **Every setting is searchable.** A new setting or page needs a `SettingsSearchEntry` in `SettingsSearchIndex.kt` (title,
+  breadcrumb, keywords, route, `advancedOnly`); compiled-out routes drop out of the results automatically.
+- **OEM flags hide whole rows and pages.** A hub row whose route is compiled out is left out, an empty group is dropped.
+- **Thresholds live on the sensor pages.** Protection carries the preset, the per-sensor switch and one sensitivity slider;
+  every other threshold slider is on `Route.ProtectionSensor(sensor)`.
 
 ### Advanced mode
 
@@ -245,6 +293,9 @@ flags remove whole destinations.
 - Sensor screens (all `SensorScreen`): `Route.Cellular`, `Route.WifiSecurity`, `Route.Bluetooth`, `Route.SatelliteDetection`
   (`Route.Gnss` opens it on the GNSS tab), `Route.UltrasonicDetection`, `Route.RfDetection`; `Route.Flipper` opens the RF
   screen on its Flipper tab. Cellular pushes `Route.CellInfo`, `Route.CellTimeline` and `Route.CellTower(cellId)`.
+- Settings: hub `Route.Settings`; pages `Route.Protection` (the legacy `Route.DetectionSettings` opens the same page) ->
+  `Route.ProtectionSensor(sensor)`, `Route.Automation`, `Route.AlertCustomization`, `Route.BackgroundScanning`,
+  `Route.Developer`, `Route.EspSniffer` (`ESP32_SNIFFER_ENABLED`), plus the existing settings routes.
 - `MainViewModel` is scoped to the `Route.Main` entry and shared; never build one per destination or per list item.
 
 Dark and light:

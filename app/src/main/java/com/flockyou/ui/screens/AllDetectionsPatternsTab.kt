@@ -2,48 +2,73 @@
 
 package com.flockyou.ui.screens
 
-import androidx.compose.animation.*
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import com.flockyou.ui.theme.FlockFonts
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.flockyou.data.*
+import com.flockyou.data.CustomRule
+import com.flockyou.data.ScannerType
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.DeviceType
-import com.flockyou.data.model.ThreatLevel
-import com.flockyou.data.model.PatternType
+import com.flockyou.ui.components.EmptyStateView
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.OuiLookupViewModel
-import com.flockyou.ui.components.toColor
-import com.flockyou.ui.components.toTextColor
-import com.flockyou.ui.theme.*
+import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.RawFieldsSection
+import com.flockyou.ui.components.ThreatBadge
+import com.flockyou.ui.components.ThreatScoreText
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.FlockYouTheme
 
 /**
- * Data class representing a unified pattern for display in AllPatternsTab.
+ * One row of the pattern browser: a built-in SSID / BLE name / MAC prefix pattern or a custom rule.
+ *
+ * @param source the original record ([com.flockyou.data.model.DetectionPattern],
+ *   [DetectionPatterns.MacPrefix] or [CustomRule]); advanced mode renders all of its fields.
  */
-private data class AllPatternsTabPattern(
+internal data class AllPatternsTabPattern(
     val id: String,
     val name: String,
     val pattern: String,
@@ -56,89 +81,112 @@ private data class AllPatternsTabPattern(
     val manufacturer: String?,
     val isCustom: Boolean,
     val isEnabled: Boolean = true,
-    val sourceUrl: String? = null
+    val sourceUrl: String? = null,
+    val source: Any? = null
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun AllPatternsTab(
-    searchQuery: String,
-    customRules: List<CustomRule>,
-    selectedCategory: String?,
-    selectedScannerType: ScannerType?,
-    onCategorySelected: (String) -> Unit,
-    ouiLookupViewModel: OuiLookupViewModel = hiltViewModel()
-) {
+/** Category chip order. */
+private val PATTERN_CATEGORIES = listOf("Flock Safety", "Police Tech", "Acoustic Sensors", "MAC Prefixes", "Generic", "Custom")
 
-    val unfilteredPatterns = remember(customRules) {
-        val patterns = mutableListOf<AllPatternsTabPattern>()
+private fun displayNameOf(regex: String): String =
+    regex.removePrefix("(?i)^").removeSuffix(".*").removeSuffix("[_-]?")
 
-        // Add SSID patterns
+/** The built-in rows; static data, built once off the main thread on first use. */
+private val builtInPatternRows: List<AllPatternsTabPattern> by lazy {
+    buildList {
         DetectionPatterns.ssidPatterns.forEach { p ->
-            patterns.add(AllPatternsTabPattern(
-                id = "ssid_${p.pattern}",
-                name = p.pattern.removePrefix("(?i)^").removeSuffix(".*").removeSuffix("[_-]?"),
-                pattern = p.pattern,
-                type = "SSID",
-                category = when (p.deviceType) {
-                    DeviceType.FLOCK_SAFETY_CAMERA -> "Flock Safety"
-                    DeviceType.RAVEN_GUNSHOT_DETECTOR -> "Acoustic Sensors"
-                    DeviceType.MOTOROLA_POLICE_TECH, DeviceType.AXON_POLICE_TECH,
-                    DeviceType.L3HARRIS_SURVEILLANCE, DeviceType.CELLEBRITE_FORENSICS,
-                    DeviceType.BODY_CAMERA, DeviceType.POLICE_RADIO, DeviceType.STINGRAY_IMSI -> "Police Tech"
-                    else -> "Generic"
-                },
-                scannerType = ScannerType.WIFI,
-                deviceType = p.deviceType,
-                threatScore = p.threatScore,
-                description = p.description,
-                manufacturer = p.manufacturer,
-                isCustom = false,
-                sourceUrl = p.sourceUrl
-            ))
+            add(
+                AllPatternsTabPattern(
+                    id = "ssid_${p.pattern}",
+                    name = displayNameOf(p.pattern),
+                    pattern = p.pattern,
+                    type = "SSID",
+                    category = when (p.deviceType) {
+                        DeviceType.FLOCK_SAFETY_CAMERA -> "Flock Safety"
+                        DeviceType.RAVEN_GUNSHOT_DETECTOR -> "Acoustic Sensors"
+                        DeviceType.MOTOROLA_POLICE_TECH, DeviceType.AXON_POLICE_TECH,
+                        DeviceType.L3HARRIS_SURVEILLANCE, DeviceType.CELLEBRITE_FORENSICS,
+                        DeviceType.BODY_CAMERA, DeviceType.POLICE_RADIO, DeviceType.STINGRAY_IMSI -> "Police Tech"
+                        else -> "Generic"
+                    },
+                    scannerType = ScannerType.WIFI,
+                    deviceType = p.deviceType,
+                    threatScore = p.threatScore,
+                    description = p.description,
+                    manufacturer = p.manufacturer,
+                    isCustom = false,
+                    sourceUrl = p.sourceUrl,
+                    source = p
+                )
+            )
         }
-
-        // Add BLE patterns
         DetectionPatterns.bleNamePatterns.forEach { p ->
-            patterns.add(AllPatternsTabPattern(
-                id = "ble_${p.pattern}",
-                name = p.pattern.removePrefix("(?i)^").removeSuffix(".*").removeSuffix("[_-]?"),
-                pattern = p.pattern,
-                type = "BLE",
-                category = if (p.deviceType == DeviceType.RAVEN_GUNSHOT_DETECTOR) "Acoustic Sensors"
-                    else if (p.deviceType == DeviceType.FLOCK_SAFETY_CAMERA) "Flock Safety"
-                    else "Generic",
-                scannerType = ScannerType.BLUETOOTH,
-                deviceType = p.deviceType,
-                threatScore = p.threatScore,
-                description = p.description,
-                manufacturer = p.manufacturer,
-                isCustom = false,
-                sourceUrl = p.sourceUrl
-            ))
+            add(
+                AllPatternsTabPattern(
+                    id = "ble_${p.pattern}",
+                    name = displayNameOf(p.pattern),
+                    pattern = p.pattern,
+                    type = "BLE",
+                    category = when (p.deviceType) {
+                        DeviceType.RAVEN_GUNSHOT_DETECTOR -> "Acoustic Sensors"
+                        DeviceType.FLOCK_SAFETY_CAMERA -> "Flock Safety"
+                        else -> "Generic"
+                    },
+                    scannerType = ScannerType.BLUETOOTH,
+                    deviceType = p.deviceType,
+                    threatScore = p.threatScore,
+                    description = p.description,
+                    manufacturer = p.manufacturer,
+                    isCustom = false,
+                    sourceUrl = p.sourceUrl,
+                    source = p
+                )
+            )
         }
-
-        // Add MAC prefixes
         DetectionPatterns.macPrefixes.forEach { p ->
-            patterns.add(AllPatternsTabPattern(
-                id = "mac_${p.prefix}",
-                name = p.prefix,
-                pattern = p.prefix,
-                type = "MAC",
-                category = "MAC Prefixes",
-                scannerType = ScannerType.WIFI,
-                deviceType = p.deviceType,
-                threatScore = p.threatScore,
-                description = p.description,
-                manufacturer = p.manufacturer,
-                isCustom = false,
-                sourceUrl = p.sourceUrl
-            ))
+            add(
+                AllPatternsTabPattern(
+                    id = "mac_${p.prefix}",
+                    name = p.prefix,
+                    pattern = p.prefix,
+                    type = "MAC",
+                    category = "MAC Prefixes",
+                    scannerType = ScannerType.WIFI,
+                    deviceType = p.deviceType,
+                    threatScore = p.threatScore,
+                    description = p.description,
+                    manufacturer = p.manufacturer,
+                    isCustom = false,
+                    sourceUrl = p.sourceUrl,
+                    source = p
+                )
+            )
         }
+    }
+}
 
-        // Add custom rules
-        customRules.forEach { rule ->
-            patterns.add(AllPatternsTabPattern(
+/** Result of [computePatternsTab]: the chips (category, count) and the filtered, sorted rows. */
+internal data class PatternsTabContent(
+    val chips: List<Pair<String, Int>>,
+    val patterns: List<AllPatternsTabPattern>
+)
+
+/**
+ * Builds the pattern list (built-in + custom), filters it by search and scanner type, builds the
+ * category chips from that list (before the category filter, so the other categories stay
+ * selectable), then applies the category filter and sorts. Pure; runs off the main thread.
+ */
+internal fun computePatternsTab(
+    customRules: List<CustomRule>,
+    searchQuery: String,
+    selectedScannerType: ScannerType?,
+    selectedCategory: String?
+): PatternsTabContent {
+    val all = ArrayList<AllPatternsTabPattern>(builtInPatternRows.size + customRules.size)
+    all.addAll(builtInPatternRows)
+    customRules.forEach { rule ->
+        all.add(
+            AllPatternsTabPattern(
                 id = "custom_${rule.id}",
                 name = rule.name,
                 pattern = rule.pattern,
@@ -150,366 +198,337 @@ internal fun AllPatternsTab(
                 description = rule.description,
                 manufacturer = null,
                 isCustom = true,
-                isEnabled = rule.enabled
-            ))
-        }
-
-        // Built-in tables may repeat a pattern string within a section; suffix repeats so
-        // every row is kept and the lazy list keys (id) stay unique.
-        val seen = HashMap<String, Int>(patterns.size)
-        patterns.map { p ->
-            val n = seen[p.id] ?: 0
-            seen[p.id] = n + 1
-            if (n == 0) p else p.copy(id = "${p.id}#$n")
-        }
+                isEnabled = rule.enabled,
+                source = rule
+            )
+        )
+    }
+    // Built-in tables may repeat a pattern string within a section; suffix repeats so every row
+    // is kept and the lazy list keys (id) stay unique.
+    val seen = HashMap<String, Int>(all.size)
+    val unique = all.map { p ->
+        val n = seen[p.id] ?: 0
+        seen[p.id] = n + 1
+        if (n == 0) p else p.copy(id = "${p.id}#$n")
     }
 
-    // Filter by search query and scanner type. The category chips are built from this list,
-    // before the category filter, so the other categories stay selectable after picking one.
-    val chipSourcePatterns = remember(unfilteredPatterns, searchQuery, selectedScannerType) {
-        unfilteredPatterns.filter { p ->
-            val matchesSearch = searchQuery.isEmpty() ||
-                p.name.contains(searchQuery, ignoreCase = true) ||
-                p.pattern.contains(searchQuery, ignoreCase = true) ||
-                p.description.contains(searchQuery, ignoreCase = true) ||
-                p.deviceType.name.contains(searchQuery, ignoreCase = true)
-            val matchesScannerType = selectedScannerType == null || p.scannerType == selectedScannerType
-            matchesSearch && matchesScannerType
-        }
+    val chipSource = unique.filter { p ->
+        val matchesSearch = searchQuery.isEmpty() ||
+            p.name.contains(searchQuery, ignoreCase = true) ||
+            p.pattern.contains(searchQuery, ignoreCase = true) ||
+            p.description.contains(searchQuery, ignoreCase = true) ||
+            p.deviceType.name.contains(searchQuery, ignoreCase = true) ||
+            p.deviceType.displayName.contains(searchQuery, ignoreCase = true)
+        val matchesScanner = selectedScannerType == null || p.scannerType == selectedScannerType
+        matchesSearch && matchesScanner
     }
+    val counts = chipSource.groupingBy { it.category }.eachCount()
+    val chips = PATTERN_CATEGORIES
+        .filter { (counts[it] ?: 0) > 0 || it == selectedCategory }
+        .map { it to (counts[it] ?: 0) }
+    val patterns = chipSource
+        .filter { selectedCategory == null || it.category == selectedCategory }
+        .sortedWith(compareBy({ !it.isCustom }, { it.category }, { -it.threatScore }))
+    return PatternsTabContent(chips, patterns)
+}
 
-    val allPatterns = remember(chipSourcePatterns, selectedCategory) {
-        chipSourcePatterns.filter { p ->
-            selectedCategory == null || p.category == selectedCategory
-        }.sortedWith(compareBy({ !it.isCustom }, { it.category }, { it.threatScore * -1 }))
+@Composable
+internal fun AllPatternsTab(
+    searchQuery: String,
+    customRules: List<CustomRule>,
+    selectedCategory: String?,
+    selectedScannerType: ScannerType?,
+    onCategorySelected: (String) -> Unit,
+    ouiLookupViewModel: OuiLookupViewModel
+) {
+    val content = rememberOffMain(customRules, searchQuery, selectedScannerType, selectedCategory) {
+        computePatternsTab(customRules, searchQuery, selectedScannerType, selectedCategory)
     }
+    // Collected once for the whole list; rows read their vendor from this map.
+    val ouiResults by ouiLookupViewModel.lookupResults.collectAsStateWithLifecycle()
 
-    // Category filter chips
-    val categories = listOf("Flock Safety", "Police Tech", "Acoustic Sensors", "MAC Prefixes", "Generic", "Custom")
-    val categoryChips = remember(chipSourcePatterns, selectedCategory) {
-        categories.filter { cat ->
-            chipSourcePatterns.any { it.category == cat } || cat == selectedCategory
-        }.map { category -> category to chipSourcePatterns.count { it.category == category } }
+    if (content == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        return
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(FlockTheme.spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
     ) {
-        // Category filter row
         item(key = "category_chips", contentType = "category_chips") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(bottom = FlockTheme.spacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
             ) {
-                categoryChips.forEach { (category, count) ->
+                content.chips.forEach { (category, count) ->
                     FilterChip(
                         selected = selectedCategory == category,
                         onClick = { onCategorySelected(category) },
-                        label = {
-                            Text("$category ($count)", style = MaterialTheme.typography.labelSmall)
-                        }
+                        label = { Text("$category ($count)", style = MaterialTheme.typography.labelSmall) }
                     )
                 }
             }
         }
 
-        if (allPatterns.isEmpty()) {
+        if (content.patterns.isEmpty()) {
             item(key = "empty_patterns", contentType = "empty_state") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            Icons.Default.SearchOff,
-                            contentDescription = null,
-                            modifier = Modifier.size(48.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            "No patterns found",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        } else {
-            items(allPatterns, key = { it.id }, contentType = { "pattern" }) { pattern ->
-                // Wrap in a composable to properly handle OUI lookups
-                UnifiedPatternCardWithOuiLookup(
-                    pattern = pattern,
-                    ouiLookupViewModel = ouiLookupViewModel
+                EmptyStateView(
+                    icon = Icons.Default.SearchOff,
+                    title = "No patterns found",
+                    message = "Try a different search or filter"
                 )
             }
+        } else {
+            items(content.patterns, key = { it.id }, contentType = { "pattern" }) { pattern ->
+                val needsLookup = pattern.type == "MAC" && pattern.manufacturer == null
+                if (needsLookup) {
+                    LaunchedEffect(pattern.pattern) { ouiLookupViewModel.lookupManufacturer(pattern.pattern) }
+                }
+                val vendor = if (needsLookup) ouiResults[ouiCacheKey(pattern.pattern)] else pattern.manufacturer
+                UnifiedPatternCard(pattern = pattern, manufacturer = vendor)
+            }
         }
     }
 }
 
-@Composable
-private fun UnifiedPatternCardWithOuiLookup(
-    pattern: AllPatternsTabPattern,
-    ouiLookupViewModel: OuiLookupViewModel
-) {
-    // Observe OUI lookup results for reactivity
-    val lookupResults by ouiLookupViewModel.lookupResults.collectAsStateWithLifecycle()
-
-    // For MAC type patterns, lookup manufacturer from OUI database if not already set
-    val resolvedManufacturer = if (pattern.type == "MAC" && pattern.manufacturer == null) {
-        // Trigger lookup on first composition
-        LaunchedEffect(pattern.pattern) {
-            ouiLookupViewModel.lookupManufacturer(pattern.pattern)
-        }
-        ouiLookupViewModel.getCachedManufacturer(pattern.pattern)
-    } else {
-        pattern.manufacturer
-    }
-
-    UnifiedPatternCard(
-        pattern = pattern.name,
-        fullPattern = pattern.pattern,
-        type = pattern.type,
-        category = pattern.category,
-        scannerType = pattern.scannerType,
-        deviceType = pattern.deviceType,
-        threatScore = pattern.threatScore,
-        description = pattern.description,
-        manufacturer = resolvedManufacturer,
-        isCustom = pattern.isCustom,
-        isEnabled = pattern.isEnabled,
-        sourceUrl = pattern.sourceUrl
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun UnifiedPatternCard(
-    pattern: String,
-    fullPattern: String,
-    type: String,
-    category: String,
-    scannerType: ScannerType,
-    deviceType: DeviceType,
-    threatScore: Int,
-    description: String,
-    manufacturer: String?,
-    isCustom: Boolean,
-    isEnabled: Boolean,
-    sourceUrl: String?
+    pattern: AllPatternsTabPattern,
+    manufacturer: String?
 ) {
-    var expanded by remember { mutableStateOf(false) }
-
-    // Rule-score bands (75 / 25) differ from scoreToThreatLevel (70 / 30); kept as they were.
-    val threatLevel = when {
-        threatScore >= 90 -> ThreatLevel.CRITICAL
-        threatScore >= 75 -> ThreatLevel.HIGH
-        threatScore >= 50 -> ThreatLevel.MEDIUM
-        threatScore >= 25 -> ThreatLevel.LOW
-        else -> ThreatLevel.INFO
-    }
-    val threatColor = threatLevel.toColor()
-    val threatTextColor = threatLevel.toTextColor()
+    val advanced = LocalAdvancedMode.current
+    var expanded by rememberSaveable(pattern.id) { mutableStateOf(false) }
+    val threatLevel = ruleScoreThreatLevel(pattern.threatScore)
+    val muted = pattern.isCustom && !pattern.isEnabled
 
     Card(
         modifier = Modifier.fillMaxWidth(),
         onClick = { expanded = !expanded },
+        shape = FlockTheme.shapes.md,
         colors = CardDefaults.cardColors(
-            containerColor = if (isCustom && !isEnabled)
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-            else MaterialTheme.colorScheme.surface
+            containerColor = if (muted) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface
         )
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically
+        Column(modifier = Modifier.padding(FlockTheme.spacing.md)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = pattern.scannerType.ruleIcon(),
+                    contentDescription = pattern.scannerType.displayName,
+                    modifier = Modifier.size(FlockTheme.sizes.iconMd),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = FlockTheme.spacing.sm)
                 ) {
-                    // Scanner type icon
-                    Icon(
-                        imageVector = when (scannerType) {
-                            ScannerType.WIFI -> Icons.Default.Wifi
-                            ScannerType.BLUETOOTH -> Icons.Default.Bluetooth
-                            ScannerType.CELLULAR -> Icons.Default.CellTower
-                            ScannerType.SATELLITE -> Icons.Default.SatelliteAlt
-                            ScannerType.GNSS -> Icons.Default.GpsFixed
-                            ScannerType.RF -> Icons.Default.Radio
-                            ScannerType.ULTRASONIC -> Icons.Default.GraphicEq
-                        },
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    // Custom badge
-                    if (isCustom) {
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f)
-                        ) {
-                            Text(
-                                text = "CUSTOM",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (pattern.isCustom) {
+                            PatternTag("CUSTOM", tertiary = true)
+                            Box(Modifier.size(FlockTheme.spacing.xs))
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = pattern,
+                            text = pattern.name,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = FlockFonts.Mono,
+                            fontFamily = FlockTheme.typography.dataMedium.fontFamily,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        manufacturer?.let {
-                            Text(
-                                text = it,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.tertiary
-                            )
-                        }
+                    }
+                    manufacturer?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
                     }
                 }
-
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Threat score badge
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = threatColor.copy(alpha = 0.2f)
-                    ) {
-                        Text(
-                            text = "$threatScore%",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = threatTextColor,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                    if (advanced) {
+                        ThreatScoreText(score = pattern.threatScore, threatLevel = threatLevel)
+                    } else {
+                        ThreatBadge(threatLevel = threatLevel, compact = true)
                     }
-
-                    // Type badge
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer
-                    ) {
-                        Text(
-                            text = type,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-
+                    PatternTag(pattern.type)
                     Icon(
                         imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
+                        contentDescription = if (expanded) "Collapse" else "Expand",
+                        modifier = Modifier.size(FlockTheme.sizes.iconMd)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            if (advanced) {
+                // Advanced rows always show the raw pattern and the device-type enum name.
+                Text(
+                    text = pattern.pattern,
+                    style = FlockTheme.typography.dataSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = if (expanded) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = FlockTheme.spacing.xs)
+                )
+            }
 
             Text(
-                text = description,
+                text = pattern.description,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = if (expanded) Int.MAX_VALUE else 2,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = FlockTheme.spacing.sm)
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = buildString {
+                    append("Detects: ")
+                    append(if (advanced) pattern.deviceType.name else pattern.deviceType.name.replace("_", " "))
+                    append(" · ")
+                    append(pattern.category)
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = FlockTheme.spacing.xs)
+            )
 
+            AnimatedVisibility(visible = expanded) {
+                PatternExpandedContent(pattern = pattern, manufacturer = manufacturer, advanced = advanced)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PatternExpandedContent(
+    pattern: AllPatternsTabPattern,
+    manufacturer: String?,
+    advanced: Boolean
+) {
+    val uriHandler = LocalUriHandler.current
+    Column(modifier = Modifier.padding(top = FlockTheme.spacing.sm)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Text(
+            text = "Full Pattern:",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = FlockTheme.spacing.sm)
+        )
+        Surface(shape = FlockTheme.shapes.xs, color = MaterialTheme.colorScheme.surfaceVariant) {
+            Text(
+                text = pattern.pattern,
+                style = FlockTheme.typography.dataSmall,
+                modifier = Modifier.padding(FlockTheme.spacing.sm)
+            )
+        }
+
+        pattern.sourceUrl?.let { url ->
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .padding(top = FlockTheme.spacing.sm)
+                    .clickable { uriHandler.openUri(url) }
+                    .padding(vertical = FlockTheme.spacing.xs)
             ) {
-                Text(
-                    text = "Detects: ${deviceType.name.replace("_", " ")}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
+                Icon(
+                    imageVector = Icons.Default.Link,
+                    contentDescription = null,
+                    modifier = Modifier.size(FlockTheme.sizes.iconXs),
+                    tint = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = "•",
+                    text = "Source",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = category,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.primary,
+                    textDecoration = TextDecoration.Underline,
+                    modifier = Modifier.padding(start = FlockTheme.spacing.xs)
                 )
             }
+        }
 
-            // Expanded content
-            AnimatedVisibility(visible = expanded) {
-                val uriHandler = LocalUriHandler.current
-                Column {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Divider()
-                    Spacer(modifier = Modifier.height(8.dp))
+        if (advanced) {
+            Text(
+                text = "Technical details",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = FlockTheme.spacing.sm)
+            )
+            KeyValueRow(label = "Row id", value = pattern.id)
+            KeyValueRow(label = "Type", value = pattern.type)
+            KeyValueRow(label = "Scanner", value = pattern.scannerType.name)
+            KeyValueRow(label = "Device type", value = pattern.deviceType.name)
+            KeyValueRow(label = "Device name", value = pattern.deviceType.displayName, mono = false)
+            KeyValueRow(label = "Threat score", value = "${pattern.threatScore}/100")
+            KeyValueRow(label = "Threat level", value = ruleScoreThreatLevel(pattern.threatScore).name)
+            KeyValueRow(label = "Category", value = pattern.category, mono = false)
+            KeyValueRow(label = "Manufacturer", value = manufacturer, mono = false)
+            KeyValueRow(label = "Source URL", value = pattern.sourceUrl)
+            KeyValueRow(label = "Custom", value = pattern.isCustom.toString())
+            KeyValueRow(label = "Enabled", value = pattern.isEnabled.toString())
+            RawFieldsSection(obj = pattern.source, title = "Source record")
+        }
+    }
+}
 
-                    Text(
-                        text = "Full Pattern:",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Text(
-                            text = fullPattern,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FlockFonts.Mono,
-                            modifier = Modifier.padding(8.dp)
-                        )
-                    }
+@Composable
+private fun PatternTag(text: String, tertiary: Boolean = false) {
+    Surface(
+        shape = FlockTheme.shapes.xs,
+        color = if (tertiary) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = if (tertiary) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = FlockTheme.spacing.sm, vertical = FlockTheme.spacing.xxs)
+        )
+    }
+}
 
-                    // Source link
-                    sourceUrl?.let { url ->
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clickable { uriHandler.openUri(url) }
-                                .padding(vertical = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Link,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Source",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                textDecoration = TextDecoration.Underline
-                            )
-                        }
-                    }
-                }
+// ==================== Previews ====================
+
+private val previewPattern = AllPatternsTabPattern(
+    id = "ssid_(?i)^flock[_-]?.*",
+    name = "flock",
+    pattern = "(?i)^flock[_-]?.*",
+    type = "SSID",
+    category = "Flock Safety",
+    scannerType = ScannerType.WIFI,
+    deviceType = DeviceType.FLOCK_SAFETY_CAMERA,
+    threatScore = 95,
+    description = "Flock Safety ALPR camera WiFi hotspot.",
+    manufacturer = "Flock Safety",
+    isCustom = false,
+    sourceUrl = "https://deflock.me"
+)
+
+@Preview(name = "Pattern row - simple")
+@Composable
+private fun PatternRowSimplePreview() {
+    FlockYouTheme {
+        ProvideAdvancedMode(advancedMode = false) {
+            Box(Modifier.background(MaterialTheme.colorScheme.background).padding(FlockTheme.spacing.lg)) {
+                UnifiedPatternCard(pattern = previewPattern, manufacturer = previewPattern.manufacturer)
+            }
+        }
+    }
+}
+
+@Preview(name = "Pattern row - advanced, light")
+@Composable
+private fun PatternRowAdvancedPreview() {
+    FlockYouTheme(darkTheme = false) {
+        ProvideAdvancedMode(advancedMode = true) {
+            Box(Modifier.background(MaterialTheme.colorScheme.background).padding(FlockTheme.spacing.lg)) {
+                UnifiedPatternCard(pattern = previewPattern, manufacturer = previewPattern.manufacturer)
             }
         }
     }

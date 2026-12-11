@@ -1,7 +1,8 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.flockyou.ui.screens
 
 import androidx.biometric.BiometricManager
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
@@ -9,10 +10,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -20,9 +19,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.LockMethod
 import com.flockyou.data.SecuritySettings
 import com.flockyou.security.AppLockManager
+import com.flockyou.ui.components.ConfirmDialog
+import com.flockyou.ui.components.FlockTopBar
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.theme.FlockTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Settings > Privacy and security > App lock (Route.Security).
+ *
+ * This file owns state, the AppLockManager calls and the dialogs; the groups live in
+ * SecuritySettingsSections.kt. Destructive actions (turning the lock off, removing the PIN) go through
+ * [ConfirmDialog]; turning protection on does not ask.
+ */
 @Composable
 fun SecuritySettingsScreen(
     appLockManager: AppLockManager,
@@ -31,484 +42,155 @@ fun SecuritySettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by appLockManager.settings.collectAsStateWithLifecycle(initialValue = SecuritySettings())
+    val advanced = LocalAdvancedMode.current
 
     var showSetPinDialog by remember { mutableStateOf(false) }
     var showChangePinDialog by remember { mutableStateOf(false) }
+    var showRemovePinConfirm by remember { mutableStateOf(false) }
     var showRemovePinDialog by remember { mutableStateOf(false) }
+    var showDisableLockConfirm by remember { mutableStateOf(false) }
+    // Bumped to reset the optimistic app lock switch when its change is cancelled.
+    var appLockSwitchEpoch by remember { mutableIntStateOf(0) }
+    // Bumped after the PIN is set or removed so isPinSet is re-read (it lives in encrypted prefs, not a flow).
+    var pinRevision by remember { mutableIntStateOf(0) }
 
     val biometricManager = remember { BiometricManager.from(context) }
     // Re-check on every resume: the user may enroll (or remove) a fingerprint in system
     // settings and come back to this screen without it being recreated.
     val resumeTick by rememberResumeTick()
-    val canUseBiometric = remember(resumeTick) {
+    val biometricStatusCode = remember(resumeTick) {
         biometricManager.canAuthenticate(
             BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK
-        ) == BiometricManager.BIOMETRIC_SUCCESS
+        )
     }
-    val biometricStatus = remember(resumeTick) {
-        when (biometricManager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK)) {
-            BiometricManager.BIOMETRIC_SUCCESS -> "Available"
-            BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> "No hardware"
-            BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE -> "Unavailable"
-            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> "Not enrolled"
-            else -> "Unknown"
-        }
+    val canUseBiometric = biometricStatusCode == BiometricManager.BIOMETRIC_SUCCESS
+    val biometricStatus = when (biometricStatusCode) {
+        BiometricManager.BIOMETRIC_SUCCESS -> "Available"
+        BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> "No hardware"
+        BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE -> "Unavailable"
+        BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> "Not enrolled"
+        else -> "Unknown"
     }
 
-    val isPinSet = appLockManager.isPinSet()
+    val isPinSet = remember(pinRevision, resumeTick, showSetPinDialog, showChangePinDialog, showRemovePinDialog) {
+        appLockManager.isPinSet()
+    }
+
+    fun enableAppLock() {
+        scope.launch {
+            appLockManager.setAppLockEnabled(true)
+            // Auto-select appropriate lock method when enabling
+            if (settings.lockMethod == LockMethod.NONE) {
+                when {
+                    isPinSet && canUseBiometric -> appLockManager.setLockMethod(LockMethod.PIN_OR_BIOMETRIC)
+                    canUseBiometric -> appLockManager.setLockMethod(LockMethod.BIOMETRIC)
+                    isPinSet -> appLockManager.setLockMethod(LockMethod.PIN)
+                }
+            }
+        }
+    }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Security") },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                }
-            )
-        }
+        topBar = { FlockTopBar(title = "App lock", onBack = onNavigateBack) }
     ) { paddingValues ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.lg)
         ) {
-            // App Lock Section
-            item {
-                Text(
-                    text = "APP LOCK",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(vertical = 8.dp)
+            item(key = "lock", contentType = "group") {
+                AppLockGroup(
+                    appLockEnabled = settings.appLockEnabled,
+                    toggleEnabled = isPinSet || canUseBiometric || settings.appLockEnabled,
+                    switchEpoch = appLockSwitchEpoch,
+                    onAppLockChange = { enabled ->
+                        when {
+                            !enabled -> showDisableLockConfirm = true
+                            !isPinSet && !canUseBiometric -> {
+                                // Nothing to unlock with yet: set a PIN first, then the lock can be turned on.
+                                appLockSwitchEpoch++
+                                showSetPinDialog = true
+                            }
+                            else -> enableAppLock()
+                        }
+                    }
                 )
             }
 
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = null,
-                            tint = if (settings.appLockEnabled)
-                                MaterialTheme.colorScheme.primary
-                            else
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Enable App Lock",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = if (settings.appLockEnabled)
-                                    "App is protected"
-                                else
-                                    "Require authentication to access app",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = settings.appLockEnabled,
-                            onCheckedChange = { enabled ->
-                                scope.launch {
-                                    if (enabled && !isPinSet && !canUseBiometric) {
-                                        showSetPinDialog = true
-                                    } else {
-                                        appLockManager.setAppLockEnabled(enabled)
-                                        // Auto-select appropriate lock method when enabling
-                                        if (enabled && settings.lockMethod == LockMethod.NONE) {
-                                            when {
-                                                isPinSet && canUseBiometric -> appLockManager.setLockMethod(LockMethod.PIN_OR_BIOMETRIC)
-                                                canUseBiometric -> appLockManager.setLockMethod(LockMethod.BIOMETRIC)
-                                                isPinSet -> appLockManager.setLockMethod(LockMethod.PIN)
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                            enabled = isPinSet || canUseBiometric || settings.appLockEnabled
-                        )
-                    }
-                }
-            }
-
-            // Lock Method
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "Lock Method",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        // PIN option
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = isPinSet) {
-                                    scope.launch {
-                                        appLockManager.setLockMethod(LockMethod.PIN)
-                                    }
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = settings.lockMethod == LockMethod.PIN,
-                                onClick = {
-                                    if (isPinSet) {
-                                        scope.launch { appLockManager.setLockMethod(LockMethod.PIN) }
-                                    }
-                                },
-                                enabled = isPinSet
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "PIN",
-                                    color = if (isPinSet) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = if (isPinSet) "PIN is set" else "Set up PIN first",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        // Biometric option
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = canUseBiometric) {
-                                    scope.launch {
-                                        appLockManager.setLockMethod(LockMethod.BIOMETRIC)
-                                    }
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = settings.lockMethod == LockMethod.BIOMETRIC,
-                                onClick = {
-                                    if (canUseBiometric) {
-                                        scope.launch { appLockManager.setLockMethod(LockMethod.BIOMETRIC) }
-                                    }
-                                },
-                                enabled = canUseBiometric
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Biometric",
-                                    color = if (canUseBiometric) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "Status: $biometricStatus",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        // PIN or Biometric option
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = isPinSet && canUseBiometric) {
-                                    scope.launch {
-                                        appLockManager.setLockMethod(LockMethod.PIN_OR_BIOMETRIC)
-                                    }
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = settings.lockMethod == LockMethod.PIN_OR_BIOMETRIC,
-                                onClick = {
-                                    if (isPinSet && canUseBiometric) {
-                                        scope.launch { appLockManager.setLockMethod(LockMethod.PIN_OR_BIOMETRIC) }
-                                    }
-                                },
-                                enabled = isPinSet && canUseBiometric
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "PIN or Biometric",
-                                    color = if (isPinSet && canUseBiometric) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "Use either method to unlock",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // PIN Management
-            item {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "PIN MANAGEMENT",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(vertical = 8.dp)
+            item(key = "method", contentType = "group") {
+                UnlockMethodGroup(
+                    selected = settings.lockMethod,
+                    isPinSet = isPinSet,
+                    canUseBiometric = canUseBiometric,
+                    biometricStatus = biometricStatus,
+                    onSelect = { method -> scope.launch { appLockManager.setLockMethod(method) } }
                 )
             }
 
-            item {
-                if (isPinSet) {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showChangePinDialog = true }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Change PIN",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    text = "Update your security PIN",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                } else {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showSetPinDialog = true }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Set Up PIN",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    text = "Create a 4-8 digit PIN",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
+            item(key = "biometrics", contentType = "group") {
+                BiometricsGroup(biometricStatus = biometricStatus, canUseBiometric = canUseBiometric)
             }
 
-            if (isPinSet) {
-                item {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showRemovePinDialog = true },
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Remove PIN",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                                Text(
-                                    text = "Delete your PIN (disables PIN-based lock)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Lock Behavior
-            item {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "LOCK BEHAVIOR",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(vertical = 8.dp)
+            item(key = "pin", contentType = "group") {
+                PinGroup(
+                    isPinSet = isPinSet,
+                    onSetPin = { showSetPinDialog = true },
+                    onChangePin = { showChangePinDialog = true },
+                    onRemovePin = { showRemovePinConfirm = true }
                 )
             }
 
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.ExitToApp,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Lock on Background",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "Lock when app goes to background",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = settings.lockOnBackground,
-                            onCheckedChange = { enabled ->
-                                scope.launch {
-                                    appLockManager.setLockOnBackground(enabled)
-                                }
-                            }
-                        )
+            item(key = "behavior", contentType = "group") {
+                LockBehaviorGroup(
+                    lockOnBackground = settings.lockOnBackground,
+                    lockTimeoutSeconds = settings.lockTimeoutSeconds,
+                    onLockOnBackgroundChange = { enabled ->
+                        scope.launch { appLockManager.setLockOnBackground(enabled) }
+                    },
+                    onLockTimeoutChange = { seconds ->
+                        scope.launch { appLockManager.setLockTimeoutSeconds(seconds) }
                     }
+                )
+            }
+
+            if (advanced) {
+                item(key = "technical", contentType = "technical") {
+                    AppLockTechnicalDetailsLoader(
+                        appLockManager = appLockManager,
+                        settings = settings,
+                        pinSet = isPinSet,
+                        biometricStatus = biometricStatus,
+                        biometricStatusCode = biometricStatusCode,
+                        refreshKey = resumeTick
+                    )
                 }
             }
 
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    // Local thumb state; the store is written once when the drag ends.
-                    // Keyed by the persisted value so a change made elsewhere resyncs it.
-                    var localLockTimeout by remember(settings.lockTimeoutSeconds) {
-                        mutableFloatStateOf(settings.lockTimeoutSeconds.toFloat())
-                    }
-                    val localLockTimeoutSeconds = localLockTimeout.toInt()
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Timer,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Lock Timeout",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    text = when (localLockTimeoutSeconds) {
-                                        0 -> "Lock immediately"
-                                        -1 -> "Only on app restart"
-                                        else -> "Lock after $localLockTimeoutSeconds seconds"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Slider(
-                            value = localLockTimeout,
-                            onValueChange = { localLockTimeout = it },
-                            onValueChangeFinished = {
-                                val seconds = localLockTimeout.toInt()
-                                scope.launch {
-                                    appLockManager.setLockTimeoutSeconds(seconds)
-                                }
-                            },
-                            valueRange = 0f..120f,
-                            steps = 7 // 0, 15, 30, 45, 60, 75, 90, 105, 120
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Immediate",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "2 min",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-
-            item {
-                Spacer(modifier = Modifier.height(32.dp))
+            item(key = "bottom_spacer", contentType = "spacer") {
+                Spacer(modifier = Modifier.height(FlockTheme.spacing.xl))
             }
         }
+    }
+
+    if (showDisableLockConfirm) {
+        ConfirmDialog(
+            title = "Turn off app lock?",
+            message = "Anyone holding this phone will be able to open Flock You and see your detections, " +
+                "locations and settings without a PIN or biometric. Your PIN is kept.",
+            confirmLabel = "Turn off",
+            destructive = true,
+            icon = Icons.Default.LockOpen,
+            onConfirm = {
+                showDisableLockConfirm = false
+                scope.launch { appLockManager.setAppLockEnabled(false) }
+            },
+            onDismiss = {
+                showDisableLockConfirm = false
+                appLockSwitchEpoch++
+            }
+        )
     }
 
     // Set PIN Dialog
@@ -516,7 +198,10 @@ fun SecuritySettingsScreen(
         SetPinDialog(
             appLockManager = appLockManager,
             onDismiss = { showSetPinDialog = false },
-            onPinSet = { showSetPinDialog = false }
+            onPinSet = {
+                showSetPinDialog = false
+                pinRevision++
+            }
         )
     }
 
@@ -527,11 +212,33 @@ fun SecuritySettingsScreen(
             onDismiss = { showChangePinDialog = false },
             onPinChanged = {
                 showChangePinDialog = false
+                pinRevision++
             }
         )
     }
 
-    // Remove PIN Dialog
+    // Remove PIN: confirm the consequence first, then verify the current PIN.
+    if (showRemovePinConfirm) {
+        ConfirmDialog(
+            title = "Remove your PIN?",
+            message = if (canUseBiometric) {
+                "PIN unlock stops working. If the lock uses the PIN it switches to biometric only. " +
+                    "You will be asked for your current PIN next."
+            } else {
+                "PIN unlock stops working and, with no biometric enrolled, app lock is turned off. " +
+                    "You will be asked for your current PIN next."
+            },
+            confirmLabel = "Remove",
+            destructive = true,
+            icon = Icons.Default.Delete,
+            onConfirm = {
+                showRemovePinConfirm = false
+                showRemovePinDialog = true
+            },
+            onDismiss = { showRemovePinConfirm = false }
+        )
+    }
+
     if (showRemovePinDialog) {
         RemovePinDialog(
             appLockManager = appLockManager,
@@ -539,10 +246,68 @@ fun SecuritySettingsScreen(
             onDismiss = { showRemovePinDialog = false },
             onPinRemoved = {
                 showRemovePinDialog = false
+                pinRevision++
             }
         )
     }
 }
+
+/**
+ * Collects the lock state and reads the lockout counters off the main thread, only while the advanced
+ * section is on screen. Secrets are never read: only whether a PIN is set.
+ */
+@Composable
+private fun AppLockTechnicalDetailsLoader(
+    appLockManager: AppLockManager,
+    settings: SecuritySettings,
+    pinSet: Boolean,
+    biometricStatus: String,
+    biometricStatusCode: Int,
+    refreshKey: Int
+) {
+    val isLocked by appLockManager.isLocked.collectAsStateWithLifecycle()
+    val lastUnlockTime by appLockManager.lastUnlockTime.collectAsStateWithLifecycle()
+    val counters by produceState<LockCounters?>(initialValue = null, refreshKey, settings, pinSet, isLocked) {
+        value = withContext(Dispatchers.IO) {
+            LockCounters(
+                failedAttempts = appLockManager.getFailedAttempts(),
+                remainingAttempts = appLockManager.getRemainingAttempts(),
+                lockedOut = appLockManager.isLockedOut(),
+                remainingLockoutMs = appLockManager.getRemainingLockoutTime(),
+                biometricKeySetUp = runCatching { appLockManager.isBiometricKeySetup() }.getOrNull(),
+                securityInfo = runCatching { appLockManager.getSecurityInfo() }.getOrNull()
+            )
+        }
+    }
+    val c = counters
+    AppLockTechnicalDetails(
+        snapshot = AppLockTechnicalSnapshot(
+            settings = settings,
+            pinSet = pinSet,
+            biometricStatus = biometricStatus,
+            biometricStatusCode = biometricStatusCode,
+            biometricAvailable = biometricStatusCode == BiometricManager.BIOMETRIC_SUCCESS,
+            biometricKeySetUp = c?.biometricKeySetUp,
+            isLocked = isLocked,
+            lastUnlockTime = lastUnlockTime,
+            failedAttempts = c?.failedAttempts ?: 0,
+            remainingAttempts = c?.remainingAttempts ?: appLockManager.lockoutConfig.maxFailedAttempts,
+            lockedOut = c?.lockedOut ?: false,
+            remainingLockoutMs = c?.remainingLockoutMs ?: 0L,
+            lockoutConfig = appLockManager.lockoutConfig,
+            securityInfo = c?.securityInfo
+        )
+    )
+}
+
+private data class LockCounters(
+    val failedAttempts: Int,
+    val remainingAttempts: Int,
+    val lockedOut: Boolean,
+    val remainingLockoutMs: Long,
+    val biometricKeySetUp: Boolean?,
+    val securityInfo: AppLockManager.SecurityInfo?
+)
 
 @Composable
 private fun SetPinDialog(

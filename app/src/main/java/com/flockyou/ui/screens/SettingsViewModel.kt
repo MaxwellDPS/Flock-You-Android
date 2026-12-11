@@ -228,6 +228,30 @@ class SettingsViewModel @Inject constructor(
         )
     }
 
+    /**
+     * Push the scan timing to the running service, taking the BLE / WiFi / cellular enables from
+     * the persisted detection settings (so a screen that only shows timing does not have to
+     * collect them). Used by the Background scanning page after a slider is released or the
+     * seen-device switch is flipped.
+     */
+    fun pushScanTiming(
+        wifiIntervalSeconds: Int,
+        bleDurationSeconds: Int,
+        trackSeenDevices: Boolean
+    ) {
+        viewModelScope.launch {
+            val detection = settingsRepository.settings.first()
+            serviceConnection.updateScanSettings(
+                wifiIntervalSeconds = wifiIntervalSeconds,
+                bleDurationSeconds = bleDurationSeconds,
+                enableBle = detection.enableBleDetection,
+                enableWifi = detection.enableWifiDetection,
+                enableCellular = detection.enableCellularDetection,
+                trackSeenDevices = trackSeenDevices
+            )
+        }
+    }
+
     /** Tell the :scanning process to stop itself and cancel its watchdog. */
     fun stopServiceCompletely() = serviceConnection.stopServiceCompletely()
 

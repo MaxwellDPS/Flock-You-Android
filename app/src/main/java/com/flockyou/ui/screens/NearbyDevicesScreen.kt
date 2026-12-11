@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SatelliteAlt
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
@@ -49,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -64,6 +66,9 @@ import com.flockyou.ui.components.CountSegmentedRow
 import com.flockyou.ui.components.FlockTopBar
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.OuiLookupViewModel
+import com.flockyou.ui.components.QuietTrackersHiddenRow
+import com.flockyou.ui.components.StatusChip
+import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.navigation.Route
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.Dispatchers
@@ -73,12 +78,21 @@ import kotlinx.coroutines.withContext
 private const val SEG_BLE = "ble"
 private const val SEG_WIFI = "wifi"
 private const val SEG_CELL = "cell"
+private const val SEG_ZIGBEE = "zigbee"
+
+/** Alpha of a quieted tracker row drawn while "Show" is on (advanced mode). */
+private const val QUIETED_ROW_ALPHA = 0.6f
 
 /**
  * Nearby (bottom-bar tab; design docs/ui-rework/designs/Nearby.dc.html): live Bluetooth / Wi-Fi /
  * Cell lists in first-seen order with a "Hold list" freeze. The GNSS, Audio and Sat segments moved
  * to the Satellite and Ultrasonic sensor screens; in advanced mode a link row above the list points
  * there.
+ *
+ * Quiet trackers: rows of a brand switched to quiet are hidden unless a detection of the same address
+ * keeps them loud (see [nearbyQuietResult]); the affected list starts with a [QuietTrackersHiddenRow]
+ * (count + Show). With ESP32 sniffer support a "Zigbee / Thread" segment lists the 802.15.4 devices
+ * heard ([ZigbeeDeviceList]).
  *
  * @param onNavigateBack shows a back arrow when not null (null as a tab)
  * @param onNavigate opens another destination (the sensor screens the old segments moved to)
@@ -126,18 +140,43 @@ fun NearbyDevicesScreen(
     val rows = heldOrLive(held, heldRows, liveRows)
     val frozen = heldRows
     val live = liveRows
-    val newCount by produceState(0, frozen, live) {
-        value = if (frozen == null) 0 else withContext(Dispatchers.Default) { countNewRows(frozen, live) }
+
+    // Quiet trackers (QuietTrackerPolicy via MainViewModelQuietTrackers.kt): quieted tracker rows
+    // are removed (or marked, while shown) off the main thread; the hidden row offers "Show".
+    val quietInputsFlow = remember(viewModel) { viewModel.nearbyQuietInputsFlow() }
+    val initialQuietInputs = remember(viewModel) { viewModel.uiState.value.nearbyQuietInputs() }
+    val quietInputs by quietInputsFlow.collectAsStateWithLifecycle(initialValue = initialQuietInputs)
+
+    // "N new" counts only rows the list would show (hidden quiet trackers are not new rows)
+    val newCount by produceState(0, frozen, live, quietInputs) {
+        value = if (frozen == null) {
+            0
+        } else {
+            withContext(Dispatchers.Default) {
+                countNewRows(frozen.withoutQuietedTrackers(quietInputs), live.withoutQuietedTrackers(quietInputs))
+            }
+        }
     }
+    val initialQuietView = remember { nearbyQuietView(rows, initialQuietInputs) }
+    val quietView by produceState(initialValue = initialQuietView, rows, quietInputs) {
+        value = withContext(Dispatchers.Default) { nearbyQuietView(rows, quietInputs) }
+    }
+    val toggleQuiet: () -> Unit = remember(viewModel) { { viewModel.toggleShowQuietedTrackers() } }
+
+    // Zigbee / Thread devices from the ESP32 sniffer (only collected in builds that have it)
+    val zigbee = rememberZigbeeSnapshot(viewModel)
 
     // Expanded state of each device row, by stable row key; survives scrolling and segment switches.
     val expandedDevices = remember { mutableStateMapOf<String, Boolean>() }
     var showClearConfirm by remember { mutableStateOf(false) }
 
     val segments = buildList {
-        add(CountSegment(SEG_BLE, "Bluetooth", rows.bleRows.size))
-        add(CountSegment(SEG_WIFI, "Wi-Fi", rows.wifiRows.size))
+        add(CountSegment(SEG_BLE, "Bluetooth", quietView.ble.rows.size))
+        add(CountSegment(SEG_WIFI, "Wi-Fi", quietView.wifi.rows.size))
         add(CountSegment(SEG_CELL, "Cell", state.seenCellTowers.size))
+        if (OemFeatureFlags.ESP32_SNIFFER_ENABLED && zigbee.offered) {
+            add(CountSegment(SEG_ZIGBEE, "Zigbee / Thread", maxOf(zigbee.totalCount, zigbee.keys.size)))
+        }
     }
     var selectedSegment by rememberSaveable { mutableStateOf(SEG_BLE) }
     // A key saved before the GNSS / Audio / Sat segments moved to the sensor screens (or any key that
@@ -154,7 +193,8 @@ fun NearbyDevicesScreen(
                     NearbyLiveSubtitle(
                         isScanning = state.isScanning,
                         held = held,
-                        deviceCount = rows.deviceCount,
+                        // Quieted trackers that are hidden are not counted (their row says how many)
+                        deviceCount = quietView.ble.rows.size + quietView.wifi.rows.size + rows.cellTowerCount,
                         lastUpdate = lastUpdate
                     )
                 },
@@ -224,7 +264,9 @@ fun NearbyDevicesScreen(
                     val isBle = segment == SEG_BLE
                     DeviceList(
                         isBle = isBle,
-                        deviceRows = if (isBle) rows.bleRows else rows.wifiRows,
+                        quiet = if (isBle) quietView.ble else quietView.wifi,
+                        quietShowing = quietView.showing,
+                        onToggleQuiet = toggleQuiet,
                         namedCount = if (isBle) rows.bleNamedCount else rows.wifiNamedCount,
                         knownMfrCount = if (isBle) rows.bleKnownMfrCount else rows.wifiKnownMfrCount,
                         isScanning = state.isScanning,
@@ -242,6 +284,7 @@ fun NearbyDevicesScreen(
                     isScanning = state.isScanning,
                     onClearCellularHistory = { viewModel.clearCellularHistory() }
                 )
+                SEG_ZIGBEE -> ZigbeeDeviceList(snapshot = zigbee)
             }
         }
     }
@@ -380,7 +423,9 @@ private fun NotScanningBanner() {
 @Composable
 private fun DeviceList(
     isBle: Boolean,
-    deviceRows: List<NearbyDeviceRowModel>,
+    quiet: NearbyQuietResult,
+    quietShowing: Boolean,
+    onToggleQuiet: () -> Unit,
     namedCount: Int,
     knownMfrCount: Int,
     isScanning: Boolean,
@@ -389,7 +434,10 @@ private fun DeviceList(
     ouiResults: State<Map<String, String?>>,
     onRequestOui: (String) -> Unit
 ) {
-    if (deviceRows.isEmpty()) {
+    val deviceRows = quiet.rows
+    val advanced = LocalAdvancedMode.current
+    // Rows hidden by the quiet-tracker switches keep the list (and its "Show" row) on screen
+    if (deviceRows.isEmpty() && quiet.hiddenCount == 0) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -424,10 +472,17 @@ private fun DeviceList(
         contentPadding = PaddingValues(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm),
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
     ) {
+        if (quiet.hiddenCount > 0) {
+            item(key = "quiet_trackers", contentType = "quiet_trackers") {
+                QuietTrackersHiddenRow(count = quiet.hiddenCount, showing = quietShowing, onToggle = onToggleQuiet)
+            }
+        }
+
         item(key = "summary", contentType = "summary") {
             Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)) {
+                val quietedPart = if (advanced && quiet.hiddenCount > 0) " · Quieted ${quiet.hiddenCount}" else ""
                 Text(
-                    text = "Total seen ${deviceRows.size} · With names $namedCount · Known mfr $knownMfrCount",
+                    text = "Total seen ${deviceRows.size} · With names $namedCount · Known mfr $knownMfrCount$quietedPart",
                     style = FlockTheme.typography.dataSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -445,14 +500,24 @@ private fun DeviceList(
             contentType = { "nearby_device" }
         ) { row ->
             val rowKey = keyPrefix + row.key
-            NearbyDeviceRow(
-                row = row,
-                expanded = expandedDevices[rowKey] == true,
-                onToggleExpanded = { expandedDevices[rowKey] = expandedDevices[rowKey] != true },
-                onLocate = onLocateTracker,
-                ouiResults = ouiResults,
-                onRequestOui = onRequestOui
-            )
+            // Advanced mode: a quieted tracker that is shown (Show on) is dimmed and tagged
+            val quietedShown = advanced && row.key in quiet.quietedKeys
+            Column(
+                modifier = if (quietedShown) Modifier.graphicsLayer { alpha = QUIETED_ROW_ALPHA } else Modifier,
+                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
+            ) {
+                if (quietedShown) {
+                    StatusChip(label = "Quieted", tone = StatusTone.INACTIVE, icon = Icons.Default.VisibilityOff)
+                }
+                NearbyDeviceRow(
+                    row = row,
+                    expanded = expandedDevices[rowKey] == true,
+                    onToggleExpanded = { expandedDevices[rowKey] = expandedDevices[rowKey] != true },
+                    onLocate = onLocateTracker,
+                    ouiResults = ouiResults,
+                    onRequestOui = onRequestOui
+                )
+            }
         }
 
         item(key = "bottom_spacer", contentType = "spacer") {

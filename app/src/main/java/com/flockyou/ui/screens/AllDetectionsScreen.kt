@@ -2,46 +2,119 @@
 
 package com.flockyou.ui.screens
 
-import androidx.compose.animation.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CellTower
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.LocalPolice
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.SatelliteAlt
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.Badge
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.flockyou.data.*
+import com.flockyou.data.BuiltInRuleCategory
+import com.flockyou.data.CustomRule
+import com.flockyou.data.RuleSettingsRepository
+import com.flockyou.data.ScannerType
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.DeviceType
-import com.flockyou.data.model.PatternType
+import com.flockyou.data.model.ThreatLevel
+import com.flockyou.ui.components.ConfirmDialog
+import com.flockyou.ui.components.FlockTopBar
+import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.OuiLookupViewModel
-import com.flockyou.ui.theme.*
+import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.SettingsDivider
+import com.flockyou.ui.components.SettingsGroup
+import com.flockyou.ui.components.SwitchRow
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.FlockYouTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.withContext
+
+/*
+ * Settings > Protection > Detection rules (route `all_detections`).
+ *
+ * The rules database, not history: built-in patterns, built-in category toggles and the user's
+ * own rules. Advanced mode adds a "Technical details" tab (AllDetectionsTechnical.kt) with the
+ * per-type pattern counts, the Raven service UUIDs and the stored heuristic rules.
+ *
+ * Split by responsibility:
+ * - this file: scaffold, top bar, search, scanner filter, tabs, Categories tab, shared helpers
+ * - AllDetectionsPatternsTab.kt: built-in + custom pattern browser
+ * - AllDetectionsRulesTabs.kt: Custom rules tab
+ * - AllDetectionsRuleSheets.kt: add / edit custom rule sheet
+ * - AllDetectionsTechnical.kt: advanced-only Technical details tab
+ */
+
+private const val TAB_PATTERNS = 0
+private const val TAB_CATEGORIES = 1
+private const val TAB_CUSTOM = 2
+private const val TAB_TECHNICAL = 3
+
+/** Total built-in patterns: SSID + BLE name + MAC prefix + Raven service UUID. Static data. */
+internal val builtInPatternCount: Int by lazy {
+    DetectionPatterns.ssidPatterns.size +
+        DetectionPatterns.bleNamePatterns.size +
+        DetectionPatterns.macPrefixes.size +
+        DetectionPatterns.ravenServiceUuids.size
+}
+
+/** Summary line under the title, e.g. "312 built-in · 2 of yours". */
+internal fun detectionRulesSummary(builtIn: Int, custom: Int): String = "$builtIn built-in · $custom of yours"
 
 /**
- * All Detections Screen - Shows all detection patterns (built-in + custom + heuristic)
- * in a unified, browsable view with the ability to manage custom rules
+ * Detection rules screen. The public signature is kept for the nav graph.
  */
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
@@ -51,123 +124,80 @@ fun AllDetectionsScreen(
     onNavigateToSignaturePacks: () -> Unit = {}
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    var selectedTab by remember { mutableStateOf(0) }
+    // One OUI lookup ViewModel for the whole screen; rows never create their own.
+    val ouiLookupViewModel: OuiLookupViewModel = hiltViewModel()
+    val advanced = LocalAdvancedMode.current
+
+    var selectedTab by rememberSaveable { mutableStateOf(TAB_PATTERNS) }
+    // Leaving advanced mode while on the Technical tab falls back to Patterns.
+    val tab = if (!advanced && selectedTab == TAB_TECHNICAL) TAB_PATTERNS else selectedTab
     var showAddRuleSheet by remember { mutableStateOf(false) }
-    var showAddHeuristicSheet by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<CustomRule?>(null) }
-    var editingHeuristicRule by remember { mutableStateOf<HeuristicRule?>(null) }
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     // The tabs filter on a debounced copy of the query so typing does not re-filter the
     // whole pattern database on every keystroke. Clearing applies immediately.
-    var debouncedQuery by remember { mutableStateOf("") }
+    var debouncedQuery by remember { mutableStateOf(searchQuery) }
     LaunchedEffect(Unit) {
         snapshotFlow { searchQuery }
             .debounce { if (it.isEmpty()) 0L else 150L }
             .collectLatest { debouncedQuery = it }
     }
-    var selectedCategory by remember { mutableStateOf<String?>(null) }
-    var selectedScannerType by remember { mutableStateOf<ScannerType?>(null) }
+    var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedScannerType by rememberSaveable { mutableStateOf<ScannerType?>(null) }
 
-    val tabs = listOf("All Patterns", "Custom Rules", "Heuristic Rules", "Categories")
+    val tabs = buildList {
+        add("Patterns")
+        add("Categories")
+        add("Custom rules")
+        if (advanced) add("Technical details")
+    }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("All Detections")
-                        Text(
-                            text = "Pattern matching and behavioral rules",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
+            FlockTopBar(
+                title = "Detection rules",
+                onBack = onNavigateBack,
+                subtitle = { Text(detectionRulesSummary(builtInPatternCount, settings.customRules.size)) },
                 actions = {
                     // Signature packs: imported pattern bundles (SignaturePacksScreen)
                     TextButton(onClick = onNavigateToSignaturePacks) {
-                        Icon(Icons.Default.Inventory2, contentDescription = null)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Packs")
+                        Icon(
+                            Icons.Default.Inventory2,
+                            contentDescription = null,
+                            modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                        )
+                        Text("Packs", modifier = Modifier.padding(start = FlockTheme.spacing.xs))
                     }
-                    // Show appropriate add button based on tab
-                    when (selectedTab) {
-                        1 -> IconButton(onClick = { showAddRuleSheet = true }) {
+                    if (tab == TAB_CUSTOM) {
+                        IconButton(onClick = { showAddRuleSheet = true }) {
                             Icon(Icons.Default.Add, contentDescription = "Add Custom Rule")
                         }
                     }
                 }
             )
-        }
+        },
+        containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            // Summary stats card
-            DetectionSummaryCard(
-                builtInCount = DetectionPatterns.ssidPatterns.size +
-                    DetectionPatterns.bleNamePatterns.size +
-                    DetectionPatterns.macPrefixes.size +
-                    DetectionPatterns.ravenServiceUuids.size,
-                customCount = settings.customRules.size,
-                heuristicCount = settings.heuristicRules.size,
-                enabledCustomCount = settings.customRules.count { it.enabled },
-                enabledHeuristicCount = settings.heuristicRules.count { it.enabled }
-            )
-
-            // Search bar
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                placeholder = { Text("Search patterns and rules...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Clear, contentDescription = "Clear")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp)
-            )
-
-            // Scanner Type Filter (horizontal scroll)
-            ScannerTypeFilterRow(
-                selectedType = selectedScannerType,
-                onTypeSelected = { selectedScannerType = if (selectedScannerType == it) null else it }
-            )
-
-            // Tabs
             ScrollableTabRow(
-                selectedTabIndex = selectedTab,
-                edgePadding = 8.dp
+                selectedTabIndex = tab,
+                edgePadding = FlockTheme.spacing.sm,
+                containerColor = MaterialTheme.colorScheme.background
             ) {
                 tabs.forEachIndexed { index, title ->
                     Tab(
-                        selected = selectedTab == index,
+                        selected = tab == index,
                         onClick = { selectedTab = index },
                         text = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(title)
-                                when (index) {
-                                    1 -> if (settings.customRules.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Badge { Text("${settings.customRules.size}") }
-                                    }
-                                    2 -> if (settings.heuristicRules.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Badge { Text("${settings.heuristicRules.size}") }
+                                if (index == TAB_CUSTOM && settings.customRules.isNotEmpty()) {
+                                    Badge(modifier = Modifier.padding(start = FlockTheme.spacing.xs)) {
+                                        Text("${settings.customRules.size}")
                                     }
                                 }
                             }
@@ -176,17 +206,48 @@ fun AllDetectionsScreen(
                 }
             }
 
-            // Content
-            when (selectedTab) {
-                0 -> AllPatternsTab(
+            // Search and the scanner filter apply to the two pattern lists only.
+            if (tab == TAB_PATTERNS || tab == TAB_CUSTOM) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm),
+                    placeholder = { Text("Search patterns and rules...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Clear, contentDescription = "Clear")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = FlockTheme.shapes.md
+                )
+                ScannerTypeFilterRow(
+                    selectedType = selectedScannerType,
+                    onTypeSelected = { selectedScannerType = if (selectedScannerType == it) null else it }
+                )
+            }
+
+            when (tab) {
+                TAB_PATTERNS -> AllPatternsTab(
                     searchQuery = debouncedQuery,
                     customRules = settings.customRules,
                     selectedCategory = selectedCategory,
                     selectedScannerType = selectedScannerType,
-                    onCategorySelected = { selectedCategory = if (selectedCategory == it) null else it }
+                    onCategorySelected = { selectedCategory = if (selectedCategory == it) null else it },
+                    ouiLookupViewModel = ouiLookupViewModel
                 )
-                1 -> CustomRulesTabEnhanced(
+                TAB_CATEGORIES -> CategoriesTab(
+                    settings = settings,
+                    onToggleCategory = viewModel::toggleCategory
+                )
+                TAB_CUSTOM -> CustomRulesTabEnhanced(
                     customRules = settings.customRules,
+                    heuristicRuleCount = settings.heuristicRules.size,
                     searchQuery = debouncedQuery,
                     selectedScannerType = selectedScannerType,
                     onToggleRule = viewModel::toggleCustomRule,
@@ -194,17 +255,14 @@ fun AllDetectionsScreen(
                     onDeleteRule = viewModel::deleteCustomRule,
                     onAddRule = { showAddRuleSheet = true }
                 )
-                // Heuristic rules are not evaluated by the scanner (settings fix, finding 17)
-                2 -> com.flockyou.ui.components.settings.HeuristicRulesUnavailableNotice(settings.heuristicRules.size)
-                3 -> CategoriesTab(
+                TAB_TECHNICAL -> DetectionRulesTechnicalTab(
                     settings = settings,
-                    onToggleCategory = viewModel::toggleCategory
+                    onDeleteHeuristicRule = viewModel::deleteHeuristicRule
                 )
             }
         }
     }
 
-    // Add/Edit custom rule bottom sheet
     if (showAddRuleSheet || editingRule != null) {
         AddEditRuleBottomSheet(
             existingRule = editingRule,
@@ -213,33 +271,9 @@ fun AllDetectionsScreen(
                 editingRule = null
             },
             onSave = { rule ->
-                if (editingRule != null) {
-                    viewModel.updateCustomRule(rule)
-                } else {
-                    viewModel.addCustomRule(rule)
-                }
+                if (editingRule != null) viewModel.updateCustomRule(rule) else viewModel.addCustomRule(rule)
                 showAddRuleSheet = false
                 editingRule = null
-            }
-        )
-    }
-
-    // Add/Edit heuristic rule bottom sheet
-    if (showAddHeuristicSheet || editingHeuristicRule != null) {
-        AddEditHeuristicRuleBottomSheet(
-            existingRule = editingHeuristicRule,
-            onDismiss = {
-                showAddHeuristicSheet = false
-                editingHeuristicRule = null
-            },
-            onSave = { rule ->
-                if (editingHeuristicRule != null) {
-                    viewModel.updateHeuristicRule(rule)
-                } else {
-                    viewModel.addHeuristicRule(rule)
-                }
-                showAddHeuristicSheet = false
-                editingHeuristicRule = null
             }
         )
     }
@@ -254,8 +288,8 @@ private fun ScannerTypeFilterRow(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
     ) {
         ScannerType.entries.forEach { scannerType ->
             FilterChip(
@@ -263,97 +297,63 @@ private fun ScannerTypeFilterRow(
                 onClick = { onTypeSelected(scannerType) },
                 label = { Text(scannerType.displayName, style = MaterialTheme.typography.labelSmall) },
                 leadingIcon = if (selectedType == scannerType) {
-                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                } else null
+                    {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(FlockTheme.sizes.iconXs)
+                        )
+                    }
+                } else {
+                    null
+                }
             )
         }
     }
 }
 
-@Composable
-private fun DetectionSummaryCard(
-    builtInCount: Int,
-    customCount: Int,
-    heuristicCount: Int,
-    enabledCustomCount: Int,
-    enabledHeuristicCount: Int
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            SummaryStatBox(
-                count = builtInCount,
-                label = "Built-in",
-                icon = Icons.Default.Security
-            )
-            SummaryStatBox(
-                count = customCount,
-                label = "Pattern",
-                icon = Icons.Default.Edit,
-                subtitle = if (customCount > 0) "$enabledCustomCount enabled" else null
-            )
-            SummaryStatBox(
-                count = heuristicCount,
-                label = "Heuristic",
-                icon = Icons.Default.Psychology,
-                subtitle = if (heuristicCount > 0) "$enabledHeuristicCount enabled" else null
-            )
-            SummaryStatBox(
-                count = builtInCount + customCount + heuristicCount,
-                label = "Total",
-                icon = Icons.Default.Visibility,
-                isPrimary = true
-            )
-        }
-    }
+// ==================== Categories tab ====================
+
+private val POLICE_TECH_TYPES = setOf(
+    DeviceType.MOTOROLA_POLICE_TECH,
+    DeviceType.AXON_POLICE_TECH,
+    DeviceType.L3HARRIS_SURVEILLANCE,
+    DeviceType.CELLEBRITE_FORENSICS,
+    DeviceType.BODY_CAMERA,
+    DeviceType.POLICE_RADIO,
+    DeviceType.STINGRAY_IMSI
+)
+
+/** Built-in patterns per category (static data, computed once, never in composition). */
+internal val builtInCategoryPatternCounts: Map<BuiltInRuleCategory, Int> by lazy {
+    mapOf(
+        BuiltInRuleCategory.FLOCK_SAFETY to
+            DetectionPatterns.ssidPatterns.count { it.deviceType == DeviceType.FLOCK_SAFETY_CAMERA } +
+            DetectionPatterns.bleNamePatterns.count { it.deviceType == DeviceType.FLOCK_SAFETY_CAMERA },
+        BuiltInRuleCategory.POLICE_TECH to
+            DetectionPatterns.ssidPatterns.count { it.deviceType in POLICE_TECH_TYPES },
+        BuiltInRuleCategory.ACOUSTIC_SENSORS to
+            DetectionPatterns.bleNamePatterns.count { it.deviceType == DeviceType.RAVEN_GUNSHOT_DETECTOR } +
+            DetectionPatterns.ravenServiceUuids.size,
+        BuiltInRuleCategory.GENERIC_SURVEILLANCE to
+            DetectionPatterns.ssidPatterns.count { it.deviceType == DeviceType.UNKNOWN_SURVEILLANCE } +
+            DetectionPatterns.macPrefixes.size
+    )
 }
 
-@Composable
-private fun SummaryStatBox(
-    count: Int,
-    label: String,
-    icon: ImageVector,
-    subtitle: String? = null,
-    isPrimary: Boolean = false
-) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (isPrimary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = count.toString(),
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = if (isPrimary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        subtitle?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.tertiary
-            )
-        }
+internal fun RuleSettingsRepository.RuleSettings.isCategoryEnabled(category: BuiltInRuleCategory): Boolean =
+    when (category) {
+        BuiltInRuleCategory.FLOCK_SAFETY -> flockSafetyEnabled
+        BuiltInRuleCategory.POLICE_TECH -> policeTechEnabled
+        BuiltInRuleCategory.ACOUSTIC_SENSORS -> acousticSensorsEnabled
+        BuiltInRuleCategory.GENERIC_SURVEILLANCE -> genericSurveillanceEnabled
     }
+
+private fun BuiltInRuleCategory.icon(): ImageVector = when (this) {
+    BuiltInRuleCategory.FLOCK_SAFETY -> Icons.Default.CameraAlt
+    BuiltInRuleCategory.POLICE_TECH -> Icons.Default.LocalPolice
+    BuiltInRuleCategory.ACOUSTIC_SENSORS -> Icons.Default.Mic
+    BuiltInRuleCategory.GENERIC_SURVEILLANCE -> Icons.Default.Visibility
 }
 
 @Composable
@@ -361,148 +361,134 @@ private fun CategoriesTab(
     settings: RuleSettingsRepository.RuleSettings,
     onToggleCategory: (BuiltInRuleCategory, Boolean) -> Unit
 ) {
+    val advanced = LocalAdvancedMode.current
+    var showResetDialog by remember { mutableStateOf(false) }
+    val anyDisabled = BuiltInRuleCategory.entries.any { !settings.isCategoryEnabled(it) }
+
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(FlockTheme.spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
     ) {
         item(key = "categories_intro", contentType = "intro") {
             Text(
-                text = "Enable or disable entire categories of detection patterns.",
+                text = "Turn whole groups of built-in patterns on or off.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-
-        item(key = "category_flock_safety", contentType = "category_toggle") {
-            CategoryToggleCard(
-                category = BuiltInRuleCategory.FLOCK_SAFETY,
-                enabled = settings.flockSafetyEnabled,
-                onToggle = { onToggleCategory(BuiltInRuleCategory.FLOCK_SAFETY, it) },
-                patternCount = DetectionPatterns.ssidPatterns.count {
-                    it.deviceType == DeviceType.FLOCK_SAFETY_CAMERA
-                } + DetectionPatterns.bleNamePatterns.count {
-                    it.deviceType == DeviceType.FLOCK_SAFETY_CAMERA
-                },
-                icon = Icons.Default.CameraAlt
-            )
-        }
-
-        item(key = "category_police_tech", contentType = "category_toggle") {
-            CategoryToggleCard(
-                category = BuiltInRuleCategory.POLICE_TECH,
-                enabled = settings.policeTechEnabled,
-                onToggle = { onToggleCategory(BuiltInRuleCategory.POLICE_TECH, it) },
-                patternCount = DetectionPatterns.ssidPatterns.count {
-                    it.deviceType in listOf(
-                        DeviceType.MOTOROLA_POLICE_TECH,
-                        DeviceType.AXON_POLICE_TECH,
-                        DeviceType.L3HARRIS_SURVEILLANCE,
-                        DeviceType.CELLEBRITE_FORENSICS,
-                        DeviceType.BODY_CAMERA,
-                        DeviceType.POLICE_RADIO,
-                        DeviceType.STINGRAY_IMSI
+        item(key = "categories_group", contentType = "category_group") {
+            SettingsGroup(title = "Built-in categories") {
+                BuiltInRuleCategory.entries.forEachIndexed { index, category ->
+                    if (index > 0) SettingsDivider()
+                    val count = builtInCategoryPatternCounts[category] ?: 0
+                    SwitchRow(
+                        title = category.displayName,
+                        subtitle = buildString {
+                            append(category.description)
+                            append(" · ")
+                            append("$count patterns")
+                            if (advanced) append(" · ${category.name}")
+                        },
+                        icon = category.icon(),
+                        checked = settings.isCategoryEnabled(category),
+                        onCheckedChange = { onToggleCategory(category, it) }
                     )
-                },
-                icon = Icons.Default.LocalPolice
-            )
+                }
+            }
         }
-
-        item(key = "category_acoustic_sensors", contentType = "category_toggle") {
-            CategoryToggleCard(
-                category = BuiltInRuleCategory.ACOUSTIC_SENSORS,
-                enabled = settings.acousticSensorsEnabled,
-                onToggle = { onToggleCategory(BuiltInRuleCategory.ACOUSTIC_SENSORS, it) },
-                patternCount = DetectionPatterns.bleNamePatterns.count {
-                    it.deviceType == DeviceType.RAVEN_GUNSHOT_DETECTOR
-                } + DetectionPatterns.ravenServiceUuids.size,
-                icon = Icons.Default.Mic
-            )
+        item(key = "categories_reset", contentType = "action") {
+            TextButton(onClick = { showResetDialog = true }, enabled = anyDisabled) {
+                Icon(
+                    Icons.Default.RestartAlt,
+                    contentDescription = null,
+                    modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                )
+                Text("Reset categories", modifier = Modifier.padding(start = FlockTheme.spacing.xs))
+            }
         }
+    }
 
-        item(key = "category_generic_surveillance", contentType = "category_toggle") {
-            CategoryToggleCard(
-                category = BuiltInRuleCategory.GENERIC_SURVEILLANCE,
-                enabled = settings.genericSurveillanceEnabled,
-                onToggle = { onToggleCategory(BuiltInRuleCategory.GENERIC_SURVEILLANCE, it) },
-                patternCount = DetectionPatterns.ssidPatterns.count {
-                    it.deviceType == DeviceType.UNKNOWN_SURVEILLANCE
-                } + DetectionPatterns.macPrefixes.size,
-                icon = Icons.Default.Visibility
-            )
+    if (showResetDialog) {
+        ConfirmDialog(
+            title = "Reset categories?",
+            message = "All built-in categories will be turned back on. Your own rules are not changed.",
+            confirmLabel = "Reset",
+            destructive = true,
+            icon = Icons.Default.RestartAlt,
+            onConfirm = {
+                BuiltInRuleCategory.entries
+                    .filterNot { settings.isCategoryEnabled(it) }
+                    .forEach { onToggleCategory(it, true) }
+                showResetDialog = false
+            },
+            onDismiss = { showResetDialog = false }
+        )
+    }
+}
+
+// ==================== Shared helpers for the Detection rules files ====================
+
+/** Icon of a scanner type, used by rule rows and the rule sheet. */
+internal fun ScannerType.ruleIcon(): ImageVector = when (this) {
+    ScannerType.WIFI -> Icons.Default.Wifi
+    ScannerType.BLUETOOTH -> Icons.Default.Bluetooth
+    ScannerType.CELLULAR -> Icons.Default.CellTower
+    ScannerType.SATELLITE -> Icons.Default.SatelliteAlt
+    ScannerType.GNSS -> Icons.Default.GpsFixed
+    ScannerType.RF -> Icons.Default.Radio
+    ScannerType.ULTRASONIC -> Icons.Default.GraphicEq
+}
+
+/** Rule-score bands (75 / 25) differ from scoreToThreatLevel (70 / 30); kept as they were. */
+internal fun ruleScoreThreatLevel(score: Int): ThreatLevel = when {
+    score >= 90 -> ThreatLevel.CRITICAL
+    score >= 75 -> ThreatLevel.HIGH
+    score >= 50 -> ThreatLevel.MEDIUM
+    score >= 25 -> ThreatLevel.LOW
+    else -> ThreatLevel.INFO
+}
+
+/**
+ * Runs [compute] on [Dispatchers.Default] whenever [keys] change, so filtering and sorting never
+ * run in composition. Returns null until the first result; afterwards the previous result stays
+ * visible while the next one is computed.
+ */
+@Composable
+internal fun <T : Any> rememberOffMain(vararg keys: Any?, compute: () -> T): T? {
+    val state = produceState<T?>(null, *keys) {
+        value = withContext(Dispatchers.Default) { compute() }
+    }
+    return state.value
+}
+
+// ==================== Previews ====================
+
+@Preview(name = "Detection rules - categories, simple")
+@Composable
+private fun CategoriesTabSimplePreview() {
+    FlockYouTheme {
+        ProvideAdvancedMode(advancedMode = false) {
+            Column(Modifier.background(MaterialTheme.colorScheme.background)) {
+                CategoriesTab(
+                    settings = RuleSettingsRepository.RuleSettings(policeTechEnabled = false),
+                    onToggleCategory = { _, _ -> }
+                )
+            }
         }
     }
 }
 
+@Preview(name = "Detection rules - categories, advanced, light")
 @Composable
-private fun CategoryToggleCard(
-    category: BuiltInRuleCategory,
-    enabled: Boolean,
-    onToggle: (Boolean) -> Unit,
-    patternCount: Int,
-    icon: ImageVector
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = if (enabled)
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-            else
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.1f)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = if (enabled) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(16.dp))
-                Column {
-                    Text(
-                        text = category.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = category.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "$patternCount patterns",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+private fun CategoriesTabAdvancedPreview() {
+    FlockYouTheme(darkTheme = false) {
+        ProvideAdvancedMode(advancedMode = true) {
+            Column(Modifier.background(MaterialTheme.colorScheme.background)) {
+                CategoriesTab(
+                    settings = RuleSettingsRepository.RuleSettings(),
+                    onToggleCategory = { _, _ -> }
+                )
             }
-            Switch(
-                checked = enabled,
-                onCheckedChange = onToggle
-            )
         }
     }
 }

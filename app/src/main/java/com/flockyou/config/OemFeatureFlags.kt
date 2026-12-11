@@ -158,7 +158,8 @@ object OemFeatureFlags {
         "ai_settings" to { AI_ENABLED },
         "ultrasonic_detection" to { ULTRASONIC_DETECTION_ENABLED },
         "flipper_settings" to { FLIPPER_ZERO_ENABLED },
-        "flipper" to { FLIPPER_ZERO_ENABLED }
+        "flipper" to { FLIPPER_ZERO_ENABLED },
+        "esp_sniffer" to { ESP32_SNIFFER_ENABLED }
     )
 
     /** True unless [route] belongs to a feature this build disables. */

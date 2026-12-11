@@ -652,7 +652,8 @@ internal fun ScanningService.broadcastBatteryState() {
 
 /**
  * Broadcast the Home flags (mic FGS refused, database available, high-activity devices,
- * Shannon diag status) to IPC clients. Encoding lives in [ServiceFlagsCodec].
+ * Shannon diag status, WiFi monitor status, USB sniffer status) to IPC clients. Encoding
+ * lives in [ServiceFlagsCodec].
  */
 internal fun ScanningService.broadcastServiceFlags() {
     if (ipcClients.isEmpty()) return
@@ -660,11 +661,61 @@ internal fun ScanningService.broadcastServiceFlags() {
         microphoneForegroundRefused = ScanningServiceState.microphoneForegroundRefused.value,
         databaseAvailable = ScanningServiceState.isDatabaseAvailable.value,
         highActivityDevices = ScanningServiceState.highActivityDevices.value,
-        shannonDiagStatus = ScanningServiceState.shannonDiagStatus.value
+        shannonDiagStatus = ScanningServiceState.shannonDiagStatus.value,
+        wifiMonitorStatus = ScanningServiceState.wifiMonitorStatus.value,
+        espSnifferStatus = ScanningServiceState.espSnifferStatus.value
     )
     broadcastToClients {
         Message.obtain(null, ScanningServiceIpc.MSG_SERVICE_FLAGS).apply {
             data = ServiceFlagsCodec.toBundle(flags)
+        }
+    }
+}
+
+/** Throttle state of [broadcastServiceFlagsThrottled]; one service per process. */
+private object ServiceFlagsThrottle {
+    const val MIN_INTERVAL_MS = 1_000L
+    var lastSentMs = 0L
+    var trailingJob: kotlinx.coroutines.Job? = null
+}
+
+/**
+ * [broadcastServiceFlags] at most once per second, for state that can change in bursts
+ * (sniffer board status, WiFi monitor status). A call inside the interval schedules one
+ * trailing send at the end of it; that send reads the state then, so the last update is
+ * never dropped and a change is delivered within a second.
+ */
+internal fun ScanningService.broadcastServiceFlagsThrottled() {
+    val sendNow = synchronized(ServiceFlagsThrottle) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val wait = ServiceFlagsThrottle.lastSentMs + ServiceFlagsThrottle.MIN_INTERVAL_MS - now
+        when {
+            wait <= 0 && ServiceFlagsThrottle.trailingJob?.isActive != true -> {
+                ServiceFlagsThrottle.lastSentMs = now
+                true
+            }
+            ServiceFlagsThrottle.trailingJob?.isActive == true -> false
+            else -> {
+                ServiceFlagsThrottle.trailingJob = serviceScope.launch {
+                    kotlinx.coroutines.delay(wait.coerceAtLeast(0L))
+                    synchronized(ServiceFlagsThrottle) {
+                        ServiceFlagsThrottle.lastSentMs = android.os.SystemClock.elapsedRealtime()
+                    }
+                    try {
+                        broadcastServiceFlags()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Throttled service flags broadcast failed", e)
+                    }
+                }
+                false
+            }
+        }
+    }
+    if (sendNow) {
+        try {
+            broadcastServiceFlags()
+        } catch (e: Exception) {
+            Log.w(TAG, "Service flags broadcast failed", e)
         }
     }
 }

@@ -55,10 +55,11 @@ FONT_FALLBACKS = {"system-ui", "-apple-system", "Segoe UI", "sans-serif", "ui-mo
                   "Consolas", "monospace"}
 
 # Cards built from design-system/src/cards (enumerated by glob) that the page must always carry: the screen
-# patterns of the reworked app and the shared sensor components. A missing one fails the build instead of
-# silently dropping a screen from the page.
+# patterns of the reworked app and the shared sensor and settings components. A missing one fails the build
+# instead of silently dropping a screen from the page. Settings / Protection: Phase 4 (pattern-settings.html,
+# pattern-protection.html, component-settings-rows-v2.html).
 REQUIRED_COMPONENTS = ("Home", "Nearby", "DetectionDetail", "Sensor", "SensorAnomalyCard", "CellTimeline",
-                       "SensorTile", "ExpandableSection", "RawFields")
+                       "SensorTile", "ExpandableSection", "RawFields", "Settings", "Protection", "SettingsRowsV2")
 
 SURFACES = "`fy-surface`, `fy-surface-variant` and `fy-background`"
 

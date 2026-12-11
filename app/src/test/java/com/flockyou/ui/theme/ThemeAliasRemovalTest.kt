@@ -76,8 +76,7 @@ class ThemeAliasRemovalTest {
         "screens/SatelliteDetectionAnomaliesTab.kt",
         "screens/MainScreenFlipperConnection.kt",
         "components/ThreatScoreBreakdown.kt",
-        "components/EnrichedDataWidgets.kt",
-        "components/settings/QuickSettingsHero.kt"
+        "components/EnrichedDataWidgets.kt"
     )
 
     @Test

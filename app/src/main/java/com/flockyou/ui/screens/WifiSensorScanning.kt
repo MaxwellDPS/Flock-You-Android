@@ -15,6 +15,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,7 +44,8 @@ import kotlinx.coroutines.delay
 /*
  * The "Scanning" card of the Wi-Fi sensor screen (Wifi.dc.html): one status line with a coloured dot, a
  * plain-language sentence (deep-idle pause, privileged idle scanning, resumed, scanning, not scanning, errors) and,
- * when the OEM flag WIFI_MONITOR_ENABLED is on, the "Raw frame capture" (monitor mode) row with its On / Off badge.
+ * when the OEM flag WIFI_MONITOR_ENABLED is on, the "Raw frame capture" (monitor mode) row with its On / Off badge,
+ * the live monitor status (Off / Capturing / Error) and a link to the switch in Settings > Protection > Wi-Fi.
  * Every throttle counter stays in the screen's Technical details (WifiThrottleStatusSection).
  */
 
@@ -116,7 +118,9 @@ internal fun wifiScanningText(
 /**
  * Scanning card: status dot + title, sentence, the [environment] summary (environment text, open / hidden networks,
  * possible evil twins; see wifiEnvironmentSummary), the "scanning was paused for N" note after a deep-idle pause, and
- * the monitor-mode row ([monitorModeAvailable] = OEM flag; [monitorModeOn] = the user's switch, null while unknown).
+ * the monitor-mode row ([monitorModeAvailable] = OEM flag; [monitorModeOn] = the user's switch, null while unknown;
+ * [monitorStatus] = the live Wi-Fi monitor subsystem status, MainViewModel.hardwareState.wifiMonitorStatus;
+ * [onOpenMonitorSettings] opens Settings > Protection > Wi-Fi, where the switch lives).
  */
 @Composable
 internal fun WifiScanningCard(
@@ -126,7 +130,9 @@ internal fun WifiScanningCard(
     networks: Int?,
     environment: String?,
     monitorModeAvailable: Boolean,
-    monitorModeOn: Boolean?
+    monitorModeOn: Boolean?,
+    monitorStatus: SubsystemStatus = SubsystemStatus.Idle,
+    onOpenMonitorSettings: () -> Unit = {}
 ) {
     val advanced = LocalAdvancedMode.current
     // "Last scan N ago" is relative: keep the clock moving while the card is on screen (text only, no animation)
@@ -199,46 +205,109 @@ internal fun WifiScanningCard(
             }
             if (monitorModeAvailable) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                WifiMonitorModeRow(on = monitorModeOn)
+                WifiMonitorModeRow(
+                    on = monitorModeOn,
+                    status = monitorStatus,
+                    advanced = advanced,
+                    onOpenSettings = onOpenMonitorSettings
+                )
             }
         }
     }
 }
 
-/** "Raw frame capture" (monitor mode, OEM build only) with an On / Off badge. */
+/** Live state of the Wi-Fi monitor for the monitor-mode row. Pure. */
+@Immutable
+internal data class WifiMonitorLiveText(val label: String, val tone: StatusTone, val spoken: String)
+
+/**
+ * Pure: the live monitor status next to the switch. Idle "Off", Active "Capturing", Error "Error: <message>" (with
+ * the code in advanced mode); any other status (Paused in device idle, Disabled, permission) uses its presentation.
+ */
+internal fun wifiMonitorLiveText(status: SubsystemStatus, advanced: Boolean): WifiMonitorLiveText = when (status) {
+    is SubsystemStatus.Idle -> WifiMonitorLiveText("Off", StatusTone.INACTIVE, "off")
+    is SubsystemStatus.Active -> WifiMonitorLiveText("Capturing", StatusTone.ACTIVE, "capturing")
+    is SubsystemStatus.Error -> {
+        val message = status.message.ifBlank { "Unknown problem" }
+        val text = if (advanced) "Error: $message (code ${status.code})" else "Error: $message"
+        WifiMonitorLiveText(text, StatusTone.ERROR, text)
+    }
+    else -> status.presentation().let { p ->
+        val text = if (p.detail.isNullOrBlank()) p.label else "${p.label}: ${p.detail}"
+        WifiMonitorLiveText(text, p.tone, text)
+    }
+}
+
+/**
+ * "Raw frame capture" (monitor mode, OEM build only): the user's switch (On / Off badge), the live monitor status
+ * and a link to the switch in Settings > Protection > Wi-Fi.
+ */
 @Composable
-private fun WifiMonitorModeRow(on: Boolean?) {
+private fun WifiMonitorModeRow(
+    on: Boolean?,
+    status: SubsystemStatus,
+    advanced: Boolean,
+    onOpenSettings: () -> Unit
+) {
     val label = when (on) {
         true -> "ON"
         false -> "OFF"
         null -> "–"
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = FlockTheme.sizes.touchTarget)
-            .semantics(mergeDescendants = true) {
-                contentDescription = "Raw frame capture, monitor mode: " + when (on) {
-                    true -> "on"
-                    false -> "off"
-                    null -> "unknown"
-                }
-            },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Raw frame capture",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "Monitor mode · OEM build · Wi-Fi connectivity stops while on",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    val live = remember(status, advanced) { wifiMonitorLiveText(status, advanced) }
+    Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = FlockTheme.sizes.touchTarget)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Raw frame capture, monitor mode: switch " + when (on) {
+                        true -> "on"
+                        false -> "off"
+                        null -> "unknown"
+                    } + ", now ${live.spoken}"
+                    liveRegion = LiveRegionMode.Polite
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Raw frame capture",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Monitor mode · OEM build · Wi-Fi connectivity stops while it is on",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            StatusChip(label = label, tone = if (on == true) StatusTone.ACTIVE else StatusTone.INACTIVE)
         }
-        StatusChip(label = label, tone = if (on == true) StatusTone.ACTIVE else StatusTone.INACTIVE)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+            ) {
+                Text(
+                    text = "Now",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                StatusChip(label = live.label, tone = live.tone)
+            }
+            TextButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
+            ) {
+                Text("Change in Settings")
+            }
+        }
     }
 }

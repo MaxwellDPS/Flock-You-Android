@@ -229,3 +229,169 @@ Retired interim choices from Phase 2:
   are deleted; their content is on the Satellite + GNSS and Ultrasonic screens. A saved old segment key falls back to Bluetooth.
 - `SensorPushScreens.kt` (pushed wrappers over the old pager pages) is deleted, together with `MainScreenCellularTab.kt`,
   `CellStatusExtras.kt` and `CellularTimelineScreen.kt`; `MainScreenTabRoutes.kt` keeps `FlipperTabRoute` (used by the RF screen) and the filter-sheet / AI-result hosts; `CellularTabRoute` is gone.
+
+## Phase 4 (ui-rework branch)
+
+- Settings hierarchy (`ui/screens/settings/`; all pushed full screen, wired in `AppNavHost.kt`, every page has its own small
+  Hilt ViewModel or shares the `Route.Main` `MainViewModel` where it shows service state):
+  - Hub `Route.Settings` (legacy `settings`): `SettingsHubScreen.kt` + `SettingsHubSummary.kt` (pure `buildSettingsHubState`:
+    every subtitle, the `ARMED` flag, the footer, masked raw inputs; `SettingsHubSummaryTest`) + `SettingsHubViewModel.kt`.
+    Groups and rows (row -> route, legacy name):
+    - Protection: Protection level -> `Route.Protection` (`protection`); Detection rules -> `Route.AllDetections`
+      (`all_detections`).
+    - Alerts: Notifications and Full-screen alerts -> `Route.Notifications` (`notifications`); Alerts by device type and my
+      devices -> `Route.AlertCustomization` (`alert_customization`, new; was a dialog only); Automation -> `Route.Automation`
+      (`automation`, new); Widget, tiles and watch -> `Route.SurfaceSettings`; Places -> `Route.Places`; Known cameras ->
+      `Route.KnownCameras` (`MAP_ENABLED`).
+    - Privacy and security: App lock -> `Route.Security` (`security`); Emergency wipe -> `Route.NukeSettings`
+      (`nuke_settings`, `NUKE_ENABLED`, `ARMED` flag while armed); Data and retention -> `Route.Privacy` (`privacy`); Device
+      integrity -> `Route.DeviceIntegrity`.
+    - Devices and AI: Flipper Zero -> `Route.FlipperSettings` (`FLIPPER_ZERO_ENABLED`); USB sniffer board -> `Route.EspSniffer`
+      (`esp_sniffer`, new, `ESP32_SNIFFER_ENABLED`); Active probes -> `Route.ActiveProbes`; On-device AI -> `Route.AiSettings`
+      (`AI_ENABLED`); Bug sweep -> `Route.BugSweep`.
+    - System: Background scanning -> `Route.BackgroundScanning` (`background_scanning`, new); Service health ->
+      `Route.ServiceHealth`; Developer -> `Route.Developer` (`developer`, new); About opens a dialog (version name / code,
+      flavor, build type, privilege mode, "GNU GPL version 3 or later", open-source notices, source link).
+    - Rows whose route is compiled out are left out and empty groups dropped (`Route.isEnabled()`). Footer "Flock You
+      <version> · <flavor> build · all processing stays on this phone" from BuildConfig.
+  - `Route.Protection` (`ProtectionScreen.kt`, `ProtectionSections.kt`, `ProtectionSummary.kt`, `ProtectionViewModel.kt`) and
+    `Route.ProtectionSensor(sensor)` (legacy `protection_sensor?sensor=`, `ProtectionSensorScreen.kt`; ids in
+    `ProtectionSensors`, checked by `Route.isValidProtectionSensor`, ultrasonic only with `ULTRASONIC_DETECTION_ENABLED`;
+    `RouteSettingsTest`). The legacy `Route.DetectionSettings` (`detection_settings`) is registered and opens `ProtectionScreen`.
+  - Page bodies kept from the old screens and restyled: `AutomationSettingsScreen.kt` (wraps `AutomationBroadcastSection`),
+    `BackgroundScanningScreen.kt` (battery optimisation, start on boot, Wi-Fi interval / BLE window sliders, seen-device
+    tracking, privilege-mode line), `DeveloperSettingsScreen.kt` + `DeveloperSettingsSections.kt`,
+    `EspSnifferSettingsScreen.kt` + `EspSnifferSettingsViewModel.kt`. `SettingsScreenSections.kt` now holds only the shared
+    `NetworkPrivacySection` (Tor), `AutomationBroadcastSection` and `DangerZoneSection` (clear-data actions).
+- Search (`SettingsSearchIndex.kt`, `SettingsSearchResults.kt`, `ui/components/settings/SettingsSearchField.kt`;
+  `SettingsSearchIndexTest`): the index lists every hub row plus the notable settings inside pages (presets, quiet trackers,
+  drones / Remote ID, Wi-Fi monitor mode with `WIFI_MONITOR_ENABLED`, "<sensor> sensitivity and thresholds" for each sensor,
+  signature packs, each wipe trigger, Tor with `TOR_ENABLED`, retention, ephemeral, clear data, microphone consent, location,
+  app PIN, biometrics, auto-purge, battery, boot, scan interval, test mode, export, OUI, stop service, scan statistics
+  (advanced only), Gemini Nano, Gemma), each with a breadcrumb ("System › Developer"), keywords and its route. Ranking: title
+  prefix, title word prefix, title contains, keyword, breadcrumb, all words; case- and diacritic-insensitive. Compiled-out
+  routes are dropped, advanced-only entries need Advanced mode, Gemini Nano is hidden without AICore. The field keeps local
+  text; the ViewModel keeps the query in its `SavedStateHandle` and debounces. The "No settings match" state appears only once
+  the outcome belongs to the current query.
+- Protection: legend, `PresetOptionCard`s (Essential / Balanced / Paranoid; Custom listed only while current; switching over
+  changed settings asks first), then one "Sensors" card with a `SensorSettingsRow` per sensor (protocol hue, blurb, optimistic
+  switch; BLE / Wi-Fi / cellular switches also push the scan config to the service). Tapping a row expands it:
+  `SensitivitySlider` on the sensor's primary threshold (BLE `minRssiForAlert`, Wi-Fi `minSignalForAlert`, cellular
+  `signalSpikeThreshold`, ultrasonic `minAmplitude`, GNSS `cn0DeviationThreshold`; none for Satellite and RF; saved on release),
+  quiet trackers on Bluetooth LE, and "Which devices to look for (n of m)" -> the sensor page. Turning Ultrasonic on without
+  microphone consent offers the Data and retention page. The sensor page has the header switch, Help, overflow "Alerts by
+  device type" and "Reset to defaults", then the sensor's `*SettingsContent` (pattern toggles in `DetectionCategoryCard` and
+  every threshold slider, `DetectionSettingsComponents.kt`, `DetectionSettingsBleWifi.kt` / `DetectionSettingsWifi.kt` /
+  `DetectionSettingsCellularSatellite.kt` / `DetectionSettingsGnssRfUltrasonic.kt`). Every threshold slider is reachable
+  through Settings > Protection > sensor (plan item "its threshold sliders finally become reachable").
+- One Advanced mode switch: Settings > System > Developer, first row ("Advanced mode", `SwitchRow` over
+  `SettingsViewModel.advancedMode` = `DetectionSettingsRepository.advancedMode`). The Developer page is visible in simple mode
+  because it holds the switch; the hub row subtitle says "Advanced mode on / off". No other page has an advanced switch.
+- `ConfirmDialog` coverage added in Phase 4 (title is the question, destructive where it deletes or replaces):
+  - Protection: "Replace your settings?" (preset over changed settings), "Allow microphone use first?" (ultrasonic without
+    consent); sensor page "Reset <sensor> to defaults?"; `DetectionCategoryCard` reset of a category.
+  - Detection rules: "Reset categories?", "Delete rule?", "Delete heuristic rule?".
+  - Wi-Fi sensor page: "Turn on raw frame capture?".
+  - Alerts by device type: "Remove from my devices?", "Reset all alert modes?".
+  - App lock: "Turn off app lock?", "Remove your PIN?".
+  - Emergency wipe: "Arm emergency wipe?" (lists the live triggers and the wipe scope), "Remove the duress PIN?", "Delete this
+    danger zone?".
+  - Data and retention: "Enable ephemeral mode?", "Turn off ephemeral mode?", "Delete history on every screen lock?", "Delete
+    history older than <period>?", "Revoke ultrasonic consent?", "Wipe all data now?", "Clear memory-only detections?".
+  - On-device AI: "Delete the downloaded model?".
+  - Developer: "Stop scanning?", "Force stop the scanning service?".
+- Emergency wipe (`NukeSettingsScreen.kt`, `NukeTriggerSections.kt`, `NukeArmingPolicy.kt`, `DangerZonePicker.kt`;
+  `NukeArmingPolicyTest`): every trigger group is visible and editable while disarmed, with "when on / when off" lines and its
+  options always shown. Arming is offered only once a trigger would actually fire (`NukeArmingPolicy.canArm`; triggers that are
+  on but incomplete are listed with what is missing) and asks for confirmation; disarming is immediate. Nothing fires while
+  disarmed (each trigger path checks `nukeEnabled`); `service/nuke/BootWatcher.kt` now drops the boot history while the rapid
+  reboot trigger is not armed, so reboots during setup never count towards a later wipe. Danger zones are picked on a
+  full-screen OSMDroid map (`DangerZonePicker`, `MAP_ENABLED`; tiles only through `PrivateMapGate` with the detail-sheet tile
+  source; tap / long-press places the centre, radius slider 50 m - 5 km saved on release, existing zones drawn and editable);
+  without the map feature, and from "Enter coordinates", `DangerZoneCoordinatesDialog` with validation (10 m - 50 km). The
+  duress PIN shows only "Set" / "Not set".
+- AI on phones without AICore / Play services (`ai/AiBackendPresentation.kt`, `AiBackendPresentationTest`;
+  `GeminiNanoClient.kt`, `AiSettingsEngineCards.kt`, `AiSettingsScreen.kt`): Gemini Nano is not offered or listed without
+  AICore, and a saved Gemini Nano preference names the engine actually used. Labels: "Automatic: Gemma (on-device,
+  MediaPipe)" / "Automatic: Gemini Nano" / "Automatic: rule-based". `geminiNanoUnavailableMessage` says nothing when neither
+  AICore nor Play services is installed, suggests a Play services update only when Play services is installed, and otherwise
+  says the on-device Gemma model is used; the old "update Google Play Services" error text is gone.
+- IPC additions:
+  - `ServiceFlags.wifiMonitorStatus` (`KEY_WIFI_MONITOR_STATUS`, `SubsystemStatus` incl. `Paused`) and
+    `ServiceFlags.espSnifferStatus` (`KEY_ESP_SNIFFER_STATUS_JSON`, read field by field, never throws; at most
+    `MAX_ESP_BOARDS` = 16 boards and `MAX_ZIGBEE_KEYS` = 256 keys, plus `zigbeeThreadDevices` count and
+    `zigbeeThreadDeviceKeys`). Sent through `broadcastServiceFlagsThrottled()` (at most once a second, trailing send keeps the
+    last update). `ServiceFlagsHardwareTest`.
+  - `MainViewModel.hardwareState` (`HardwareState`: `espSnifferStatus`, `wifiMonitorStatus`; `hardwareStateFlow` emits only
+    when those fields change), kept out of `MainUiState` and every other slice (`HardwareStateSliceTest`). Collected by
+    Service health, the ESP32 page, the Wi-Fi / BLE / RF Hardware cards and Nearby's Zigbee segment.
+- Quiet trackers: the three switches moved to Settings > Protection, Bluetooth LE row (`QuietTrackersSetting`, one block with
+  its own ViewModel, plus the fixed exceptions text). Nearby and Map now hide quieted trackers too, each with a
+  `QuietTrackersHiddenRow` ("n trackers hidden · Show"): Nearby (`MainViewModelQuietTrackers.kt`: a row is hidden only when no
+  detection of its address is loud; computed off the main thread; hidden rows are not counted as new;
+  `NearbyQuietTrackersTest`), Map (`MapViewModel.quietState`, `mapQuietSplit`; "Only quieted trackers are here" empty state).
+  Shown quieted rows / markers are marked "Quieted" in advanced mode.
+- ESP32 and Wi-Fi hardware:
+  - ESP32 page (`Route.EspSniffer`): master switch, what the boards capture, which USB-serial adapters are sniffer boards
+    (listed while resumed), boards connected now from `hardwareState`; Technical details per board and for the manager.
+  - `SensorHardwareCard` ("Hardware", `ui/components/sensor/SensorHardwareCard.kt`) on the Wi-Fi, Bluetooth LE and RF sensor
+    screens: this phone's radio, "Waiting for USB permission", each board whose doing text names the radio (and boards that
+    failed to open) with Capturing / Not capturing / Not working. Absent without `ESP32_SNIFFER_ENABLED` or with no board; the
+    screen collects only `rememberSensorHardwareVisible`.
+  - Service health (`ServiceHealthHardware.kt`, `ServiceHealthHardwareTest`): "Raw Wi-Fi capture" (`WIFI_MONITOR_ENABLED`) and
+    "USB sniffer boards" (`ESP32_SNIFFER_ENABLED`) rows and a per-board section. The Phase 5 item "ESP32 board status in Service
+    health" is done.
+  - Wi-Fi sensor screen: the active-confirm `ActiveProbeBanner` is the first item while active confirm is on; the Scanning card's
+    "Raw frame capture" row shows the switch state, the live monitor status (Off / Capturing / Error, Paused kept) and links to
+    Settings > Protection > Wi-Fi.
+  - Nearby: a "Zigbee / Thread" segment (`NearbyZigbeeSection.kt`, ESP32 builds with a board) lists the heard device keys
+    "PAN/ADDRESS", parsed off the main thread, never dropping a malformed key; "Heard n · listed m" when the list is capped.
+- New shared components (previews in each file): `SettingsNavRow` (in `SettingsRows.kt`, optional error-tone flag chip, spoken
+  "Status: <flag>"), `PresetOptionGroup` / `PresetOptionCard` (`settings/SettingsSelectionRows.kt`), `SensorSettingsRow`,
+  `SettingsLinkRow`, `SensitivitySlider` (`settings/SensorSettingsRows.kt`), `SettingsSearchField`, `SettingsFooter`
+  (`settings/SettingsSearchField.kt`), `SensorHardwareCard`. `ComponentContrastTest` pairs extended.
+- Deleted: `ui/screens/SettingsScreen.kt`, `SettingsComponents.kt`, `DetectionSettingsScreen.kt` (the tabbed Detection settings
+  screen; its category contents live on the sensor pages), `EspSnifferSettingsEntry.kt` (replaced by the ESP32 page),
+  `ui/components/settings/QuickSettingsHero.kt` and `ProtectionPresetSelector.kt` (replaced by `PresetOptionCard`).
+- Design system: cards `pattern-settings` (Settings.dc.html: simple, advanced with Technical details, the ARMED flag, search
+  results and no-match states), `pattern-protection` (Protection.dc.html incl. quiet trackers, the sensitivity slider, the preset
+  confirmation, advanced mode and the per-sensor page) and `component-settings-rows-v2` (the new rows and the Hardware card);
+  `pattern-settings-category` marked superseded, the navigation-row line of `component-settings-rows` points to
+  `SettingsNavRow`. All three are required cards in `design_system_artifact.py`. README / ADOPTION document the settings page
+  rules; CLAUDE.md navigation, settings flow, file map, decision tree, quiet-trackers and AI paragraphs updated.
+- Deviations from the drawings: the ARMED flag uses the error tone of `StatusChip` (the drawing uses the warning container);
+  `SensitivitySlider` puts "More alerts" at the start for minimum thresholds (the drawing always starts with "Fewer alerts");
+  the hub has more rows than drawn (Alerts by device type, widget, Places, Known cameras, Device integrity, USB sniffer board,
+  Active probes, Bug sweep) so nothing the old Settings reached becomes unreachable.
+
+Advanced-mode coverage added in Phase 4 (all behind `LocalAdvancedMode`, in one Technical details section per page, expanded by
+default in advanced mode and ending in `RawFieldsSection`; secrets shown only as set / not set):
+
+| Screen | Manifest sections | Advanced adds |
+|---|---|---|
+| Settings hub | 12 (last-success rows), 13 | Privilege mode, detail and capabilities; version name / code, flavor, build type, application id; enabled / disabled OEM features; built-in pattern counts per type and total; scan statistics (all fields); raw hub inputs (secret-like keys masked); "Scan statistics" search entry |
+| Protection | - | Pattern counts in row subtitles, slider value with default, raw threshold key and value, patterns enabled; current preset, threshold multiplier, changed-from-preset, privilege mode and description; every `DetectionSettings` field |
+| Protection sensor | - | Pattern ids in mono, thresholds expanded; protocol, sensor enabled, privilege mode, feasibility level / summary / upgrade note, patterns on, raw thresholds object |
+| Detection rules | 15k | Technical details tab: built-in counts per type (SSID, BLE name, MAC prefix, Raven UUID, total), Raven service UUIDs (name, UUID, description, data exposed, firmware versions), stored heuristic rules (scanner, logic, every condition, device type, score, cooldown, id, created), all rule-settings fields |
+| Developer | 13, 15k | The switch itself (simple too); build, privilege mode fields, every OEM flag, saved scan configuration, scan statistics, detection breakdown by type / protocol / method / level and time span, learned signatures with every field; debug export / copy; OUI database; test mode |
+| Service health | 12, 15j | Detector last restart, error codes beside plain messages, per-scanner id, threads / jobs, jobs started, queue depth, execution min / avg / max, successes / failures / items, last execution / error, stalled duration, thread names, recent errors; Wi-Fi monitor IPC payload and error code; sniffer manager, boards, Zigbee / Thread counts; per-board port, firmware, records |
+| Emergency wipe | - | Armed, can arm, any trigger enabled, zone count, duress PIN set / not set, zone coordinates in zone rows, every `NukeSettings` field (secrets masked) |
+| App lock | - | Every lock setting, PIN / hash / salt set / not set, biometric status and code, biometric key, locked now, last unlock, failed / remaining attempts, lockout state and config, PIN protection, key derivation, TEE / StrongBox, raw snapshot |
+| Data and retention | - | Ephemeral, store location, auto-purge, quick-wipe confirm, ultrasonic enabled / consent, stored and memory-only detection counts, Tor proxy, Orbot installed / running, last Tor test (connected, through Tor, exit IP, country, error), every privacy field |
+| AI | - | Device capabilities, Play services installed, backend label, active engine, engine note, selected model, model status, download state / progress / error, Gemini Nano status object and diagnostics, every AI settings field |
+| Alerts | - | Notifications: customised device-type count and every `NotificationSettings` field; Alerts by device type: enum names of modes, own-device record details, `deviceTypeAlertModes` map and own-device records; Automation: target package, intent actions and extras, every broadcast field |
+| Background scanning | 12 (throttle / idle rows) | Power state (battery optimisation, power save, device idle, start on boot, SDK), privilege mode and capabilities, persisted scan settings, Wi-Fi throttle / device-idle state |
+| ESP32 | - | Per board port, firmware, records received / dropped; manager running, any board capturing, waiting for permission, board count, Zigbee / Thread count and keys; every settings and status field |
+| Sensor hardware | 7, 8, 11a | Per board port, firmware, record counts; the boards not covering this radio; sniffer running, boards, waiting for permission; every sniffer field |
+| Nearby Zigbee | 4 | Per device PAN id, address, address length, raw key and raw fields |
+
+## Integration notes for later phases (added by the coordinating session)
+- LICENSE: since main 5778f02 (PR #53) the repo is GNU GPL version 3 or later, with LICENSE and NOTICE.md. Any About / Settings licence line must say "GNU GPL version 3 or later" and link to the open-source notices (NOTICE.md content: upstream MIT notice + library licences). Replace any remaining "MIT" wording in UI strings or docs/ after merging main.
+- Fonts: IBM Plex Sans / Plex Mono are under the SIL Open Font License 1.1. Ship the OFL text with them and add an entry for IBM Plex (copyright IBM Corp., OFL-1.1, files in app/src/main/res/font) to NOTICE.md and to any in-app open-source notices screen. Any other asset added must be GPL-3.0-compatible and listed in NOTICE.md.
+- App version in Settings (user request): Settings shows the app version, from BuildConfig only (no hard-coded strings): a footer line at the bottom of Settings "Flock You <VERSION_NAME> · <flavor> build" plus an "About" row (System group) opening an About page with: version name, version code, flavor (sideload/system/oem), build type, privilege mode detected at runtime, and the licence line ("GNU GPL version 3 or later" + open-source notices). In Advanced mode the About page also shows build commit and build time if exposed via BuildConfig (add BuildConfig fields from git/CI env with safe fallbacks; must not break local or CI builds). Long-press / tap on the version copies it. Release builds get VERSION_NAME from FLOCKYOU_VERSION_NAME (app/build.gradle.kts); debug shows the 1.0.0 default plus suffix, that is fine.
+- From main v0.0.13 (774369f): PRs #46, #48, #49, #50, #51 are merged. DetectionAddress also covers the sniffer board's RF keys (BOARD_RF_ROW_PREFIX = "esp-rf-"). WifiRawFrameReports.shownName already cleans network names before they are stored, so the UI must not clean them again. Still to show: ScanningServiceState.espSnifferStatus (including zigbeeThreadDevices), and "Source key" rows for synthetic keys.
+- IMPORTANT for the Phase 5 planner: Phase 4 merged main before PR #50 (raw-frame detectors and DetectionAddress), #53 (GPL licence) and #54 (NOTICE for firmware) landed, so Phase 4 skipped those items. After the Phase 5 merge of main, Phase 5 must do them:
+  - DetectionAddress at every place that shows, looks up (OUI) or exports macAddress; synthetic keys show as "Source key".
+  - New Wi-Fi methods and patterns (WIFI_CHANNEL_RESERVATION_FLOOD, WIFI_PROBE_REQUEST_MATCH) in Protection.
+  - Licence line "GNU GPL version 3 or later" in About, plus an IBM Plex entry in NOTICE.md.
+  - ESP32 board status in Service health, unless Phase 4 already added it.

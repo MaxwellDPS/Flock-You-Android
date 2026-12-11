@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Update
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -64,6 +65,8 @@ import com.flockyou.ui.components.ProtocolFilterSection
 import com.flockyou.ui.components.QuickFiltersRow
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.SignalStrengthFilterSection
+import com.flockyou.ui.components.StatusChip
+import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.ThreatBadge
 import com.flockyou.ui.components.TimeRangeFilterSection
@@ -197,11 +200,15 @@ internal fun MapSheetHost(
     // M3 1.3 pads sheet content with safeDrawing bottom (nav bar + IME): no manual inset here.
     ModalBottomSheet(onDismissRequest = onDismiss) {
         when (current) {
-            is MapSheetContent.Detection -> MapDetectionSheetContent(
-                detection = current.detection,
-                onDismiss = onDismiss,
-                onOpenDetection = onOpenDetection
-            )
+            is MapSheetContent.Detection -> {
+                val quietState by viewModel.quietState.collectAsStateWithLifecycle()
+                MapDetectionSheetContent(
+                    detection = current.detection,
+                    quietedShown = current.detection.id in quietState.quietedShownIds,
+                    onDismiss = onDismiss,
+                    onOpenDetection = onOpenDetection
+                )
+            }
             is MapSheetContent.Cluster -> MapClusterSheetContent(
                 content = current,
                 onOpenDetectionSheet = onOpenDetectionSheet,
@@ -226,6 +233,7 @@ internal fun MapSheetHost(
 @Composable
 private fun MapDetectionSheetContent(
     detection: com.flockyou.data.model.Detection,
+    quietedShown: Boolean = false,
     onDismiss: () -> Unit,
     onOpenDetection: (String) -> Unit
 ) {
@@ -271,6 +279,12 @@ private fun MapDetectionSheetContent(
                 }
             }
             ThreatBadge(threatLevel = detection.threatLevel)
+        }
+
+        // Quieted tracker drawn only because "Show" is on (advanced mode)
+        if (advanced && quietedShown) {
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+            StatusChip(label = "Quieted", tone = StatusTone.INACTIVE, icon = Icons.Default.VisibilityOff)
         }
 
         Spacer(modifier = Modifier.height(FlockTheme.spacing.lg))

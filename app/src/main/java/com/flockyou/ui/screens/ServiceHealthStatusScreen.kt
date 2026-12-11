@@ -74,8 +74,10 @@ internal data class HealthExtraStatus(
  * 1. Summary card: "N of M sensors running", background scanning, detector health phrase, and (when something is
  *    wrong) a tappable "N unhealthy detectors · M errors" line.
  * 2. Sensors: one row per sensor with its status word (Running, Paused, Off, Error, ...) and detail (pause reason,
- *    error, missing permission), including Modem diagnostics (Shannon). Tap a row for its detector figures.
+ *    error, missing permission), including Modem diagnostics (Shannon), raw Wi-Fi capture and USB sniffer
+ *    boards (when their feature flags are on). Tap a row for its detector figures.
  * 3. Recent errors (only when there are any).
+ * 3b. USB sniffer boards (ESP32 sniffer builds only): one row per board.
  * 4. Scan activity: scan counts and the Wi-Fi scan throttle / device-idle state.
  * 5. Technical details: collapsed in simple mode, expanded in advanced mode (process, watchdog, threads, heap, IPC,
  *    seen devices, threading alerts, scanners, and every raw field).
@@ -94,12 +96,14 @@ fun ServiceHealthStatusScreen(
             .distinctUntilChanged()
     }
     val extra by extraFlow.collectAsStateWithLifecycle(initialValue = HealthExtraStatus())
+    // ESP32 sniffer boards and Wi-Fi monitor status; collected only here (not part of the health slice).
+    val hardware by viewModel.hardwareState.collectAsStateWithLifecycle()
     val isBound by viewModel.serviceConnectionBound.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val advanced = LocalAdvancedMode.current
 
     val features = remember { HealthSensorFeatures.fromBuild() }
-    val rows = remember(health, extra, features) {
+    val rows = remember(health, extra, hardware, features) {
         healthSensorRows(
             HealthSensorInputs(
                 detectorHealth = health.detectorHealth,
@@ -109,7 +113,8 @@ fun ServiceHealthStatusScreen(
                 cellularStatus = health.cellularStatus,
                 satelliteStatus = health.satelliteStatus,
                 gnssMonitorStatus = extra.gnssMonitorStatus,
-                shannonDiagStatus = extra.shannonDiagStatus
+                shannonDiagStatus = extra.shannonDiagStatus,
+                hardware = hardware
             ),
             features
         )
@@ -117,6 +122,7 @@ fun ServiceHealthStatusScreen(
     val errorItems = remember(health.detectorHealth, health.recentErrors) {
         healthErrorItems(health.detectorHealth, health.recentErrors)
     }
+    val boardRows = remember(hardware.espSnifferStatus) { espBoardRows(hardware.espSnifferStatus) }
     val unhealthyCount = remember(health.detectorHealth) { unhealthyRunningCount(health.detectorHealth) }
     val phrase = remember(health.detectorHealth, health.isScanning) {
         healthPhrase(health.detectorHealth, health.isScanning)
@@ -245,6 +251,10 @@ fun ServiceHealthStatusScreen(
                         )
                     }
                 }
+                // After the errors so INDEX_SENSORS_HEADER / INDEX_ERRORS_HEADER stay valid.
+                if (features.espSniffer) {
+                    usbSnifferBoardsSection(status = hardware.espSnifferStatus, boards = boardRows)
+                }
                 item(key = "activity_header", contentType = "section_header") {
                     HealthSectionTitle("Scan activity")
                 }
@@ -255,6 +265,11 @@ fun ServiceHealthStatusScreen(
                     ServiceHealthTechnicalDetails(
                         health = health,
                         extra = extra,
+                        hardware = hardware,
+                        hardwareFeatures = HardwareHealthFeatures(
+                            wifiMonitor = features.wifiMonitor,
+                            espSniffer = features.espSniffer
+                        ),
                         isBound = isBound,
                         errorItems = errorItems,
                         oemBuild = features.oemBuild,

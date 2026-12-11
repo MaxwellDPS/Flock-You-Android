@@ -2,6 +2,13 @@ package com.flockyou.ui.screens
 
 import com.flockyou.data.QuietTrackerPolicy
 import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DeviceType
+import com.flockyou.data.repository.OwnDeviceMatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
 // ========== Quiet trackers (extension functions on MainViewModel / MainUiState) ==========
@@ -26,3 +33,121 @@ internal fun MainUiState.quietedTrackerCount(): Int =
 fun MainViewModel.toggleShowQuietedTrackers() {
     _uiState.update { it.copy(showQuietedTrackers = !it.showQuietedTrackers) }
 }
+
+// ========== Nearby: quiet trackers on the live device lists ==========
+//
+// Nearby rows are seen devices, not detections, so the exceptions of QuietTrackerPolicy are
+// read from the detections of the same address: a row of a quieted brand is hidden only when no
+// detection of its address is loud (following / behavioural, HIGH+ by severity, confirmed,
+// correlated). A tracker with no detection at all is an ordinary passer-by.
+
+/**
+ * What the Nearby list needs to apply the quiet-tracker switches.
+ *
+ * @property quietedTypes brands switched to quiet; empty = nothing is hidden
+ * @property loudAddresses normalised addresses ([OwnDeviceMatcher.normalizeMac]) of detections
+ *   that are not quieted trackers; a row with one of these addresses is never hidden
+ * @property showHidden the user tapped "Show" (shared with the Detections list)
+ */
+@androidx.compose.runtime.Immutable
+internal data class NearbyQuietInputs(
+    val quietedTypes: Set<DeviceType> = emptySet(),
+    val loudAddresses: Set<String> = emptySet(),
+    val showHidden: Boolean = false
+)
+
+/** [NearbyQuietInputs] from one state snapshot; empty sets when no switch is on. */
+internal fun MainUiState.nearbyQuietInputs(): NearbyQuietInputs =
+    nearbyQuietInputs(detections, quietedTrackerTypes, quietTrackerCorrelatedIds(), showQuietedTrackers)
+
+/** Pure form of [MainUiState.nearbyQuietInputs]. */
+internal fun nearbyQuietInputs(
+    detections: List<Detection>,
+    quietedTypes: Set<DeviceType>,
+    correlatedIds: Set<String>,
+    showHidden: Boolean
+): NearbyQuietInputs {
+    if (quietedTypes.isEmpty()) return NearbyQuietInputs(showHidden = showHidden)
+    val loud = HashSet<String>()
+    for (d in detections) {
+        val mac = OwnDeviceMatcher.normalizeMac(d.macAddress) ?: continue
+        if (!QuietTrackerPolicy.isQuietedTracker(d, quietedTypes, correlatedIds)) loud.add(mac)
+    }
+    return NearbyQuietInputs(quietedTypes, loud, showHidden)
+}
+
+/**
+ * The quiet-tracker inputs of Nearby, derived from [MainViewModel.uiState] on Dispatchers.Default
+ * and only when the detections, switches, correlations or the Show toggle change. Call once per
+ * screen (inside `remember(viewModel)`).
+ */
+internal fun MainViewModel.nearbyQuietInputsFlow(): Flow<NearbyQuietInputs> = (uiState as Flow<MainUiState>)
+    .distinctUntilChanged { a, b ->
+        a.detections === b.detections &&
+            a.quietedTrackerTypes == b.quietedTrackerTypes &&
+            a.correlatedThreats === b.correlatedThreats &&
+            a.showQuietedTrackers == b.showQuietedTrackers
+    }
+    .map { it.nearbyQuietInputs() }
+    .distinctUntilChanged()
+    .flowOn(Dispatchers.Default)
+
+/** True when a Nearby row is an ordinary tracker of a quieted brand (see [NearbyQuietInputs]). */
+internal fun isQuietedNearbyRow(row: NearbyDeviceRowModel, inputs: NearbyQuietInputs): Boolean {
+    val type = row.trackerType ?: return false
+    if (row.tag != NearbyTag.TRACKER) return false
+    if (type !in inputs.quietedTypes || type !in QuietTrackerPolicy.quietableDeviceTypes) return false
+    val mac = OwnDeviceMatcher.normalizeMac(row.device.id)
+    return mac == null || mac !in inputs.loudAddresses
+}
+
+/**
+ * One Nearby list after the switches.
+ *
+ * @property rows the rows to draw, in their original order
+ * @property hiddenCount quieted rows (the same number whether shown or not)
+ * @property quietedKeys row keys of quieted rows that are drawn (Show on); drawn dimmed with a
+ *   "Quieted" tag in advanced mode
+ */
+@androidx.compose.runtime.Immutable
+internal data class NearbyQuietResult(
+    val rows: List<NearbyDeviceRowModel>,
+    val hiddenCount: Int = 0,
+    val quietedKeys: Set<String> = emptySet()
+)
+
+/** Applies [inputs] to [rows]: quieted rows removed, or kept and marked when [NearbyQuietInputs.showHidden]. */
+internal fun nearbyQuietResult(rows: List<NearbyDeviceRowModel>, inputs: NearbyQuietInputs): NearbyQuietResult {
+    if (inputs.quietedTypes.isEmpty()) return NearbyQuietResult(rows)
+    val quieted = HashSet<String>()
+    for (row in rows) if (isQuietedNearbyRow(row, inputs)) quieted.add(row.key)
+    if (quieted.isEmpty()) return NearbyQuietResult(rows)
+    return if (inputs.showHidden) {
+        NearbyQuietResult(rows, quieted.size, quieted)
+    } else {
+        NearbyQuietResult(rows.filterNot { it.key in quieted }, quieted.size)
+    }
+}
+
+/** Both Nearby device lists after the switches; built on Dispatchers.Default. */
+@androidx.compose.runtime.Immutable
+internal data class NearbyQuietView(
+    val ble: NearbyQuietResult,
+    val wifi: NearbyQuietResult,
+    val showing: Boolean
+)
+
+internal fun nearbyQuietView(rows: NearbyRows, inputs: NearbyQuietInputs): NearbyQuietView =
+    NearbyQuietView(
+        ble = nearbyQuietResult(rows.bleRows, inputs),
+        wifi = nearbyQuietResult(rows.wifiRows, inputs),
+        showing = inputs.showHidden
+    )
+
+/** [rows] with the Bluetooth / Wi-Fi lists after the switches (for the hold-list "N new" count). */
+internal fun NearbyRows.withoutQuietedTrackers(inputs: NearbyQuietInputs): NearbyRows =
+    if (inputs.quietedTypes.isEmpty()) {
+        this
+    } else {
+        copy(bleRows = nearbyQuietResult(bleRows, inputs).rows, wifiRows = nearbyQuietResult(wifiRows, inputs).rows)
+    }

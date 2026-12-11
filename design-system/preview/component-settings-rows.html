@@ -612,7 +612,7 @@ h1, h2, h3, p { margin: 0; }
 <header class="ds-head">
 <p class="ds-group">Components</p>
 <h1>Settings rows</h1>
-<p class="ds-desc">SettingsGroup(title), SettingsRow, SwitchRow and SettingsDivider in ui/components/SettingsRows.kt. SettingsSwitchRow is kept as a delegate to SwitchRow for existing callers.</p>
+<p class="ds-desc">SettingsGroup(title), SettingsRow, SwitchRow and SettingsDivider in ui/components/SettingsRows.kt. SettingsSwitchRow is kept as a delegate to SwitchRow for existing callers. Navigation rows on the Phase 4 pages use SettingsNavRow; it and the other new settings rows are on the Settings rows (Phase 4) card.</p>
 </header>
 <main class="ds-pair">
 <section class="ds-panel theme-dark" aria-label="Dark theme">
@@ -637,7 +637,7 @@ h1, h2, h3, p { margin: 0; }
   <tr><td>Title / subtitle</td><td><code>titleSmall</code> onSurface / <code>bodySmall</code> onSurfaceVariant; both wrap, never truncate</td></tr>
   <tr><td>SwitchRow</td><td><code>Modifier.toggleable(role = Role.Switch)</code> on the row; the Switch has <code>onCheckedChange = null</code>. Optimistic: the shown state flips on tap and resyncs when the persisted <code>checked</code> arrives</td></tr>
   <tr><td>SettingsGroup</td><td>optional <code>title</code> renders a <code>SectionHeader</code>; card on <code>surface</code>, <code>shapes.md</code>; dividers via <code>SettingsDivider()</code> (outlineVariant)</td></tr>
-  <tr><td>Navigation row</td><td><code>SettingsRow(onClick = ..., showChevron = true)</code>; chevron onSurfaceVariant</td></tr>
+  <tr><td>Navigation row</td><td>superseded: use <code>SettingsNavRow(title, subtitle, flag)</code> (Settings rows (Phase 4) card). <code>SettingsRow(onClick = ..., showChevron = true)</code> remains for older screens</td></tr>
   <tr><td>Disabled</td><td>content at <code>opacity.disabled</code>; say why in the subtitle</td></tr>
 </tbody></table>
 
@@ -664,7 +664,7 @@ h1, h2, h3, p { margin: 0; }
   <tr><td>Title / subtitle</td><td><code>titleSmall</code> onSurface / <code>bodySmall</code> onSurfaceVariant; both wrap, never truncate</td></tr>
   <tr><td>SwitchRow</td><td><code>Modifier.toggleable(role = Role.Switch)</code> on the row; the Switch has <code>onCheckedChange = null</code>. Optimistic: the shown state flips on tap and resyncs when the persisted <code>checked</code> arrives</td></tr>
   <tr><td>SettingsGroup</td><td>optional <code>title</code> renders a <code>SectionHeader</code>; card on <code>surface</code>, <code>shapes.md</code>; dividers via <code>SettingsDivider()</code> (outlineVariant)</td></tr>
-  <tr><td>Navigation row</td><td><code>SettingsRow(onClick = ..., showChevron = true)</code>; chevron onSurfaceVariant</td></tr>
+  <tr><td>Navigation row</td><td>superseded: use <code>SettingsNavRow(title, subtitle, flag)</code> (Settings rows (Phase 4) card). <code>SettingsRow(onClick = ..., showChevron = true)</code> remains for older screens</td></tr>
   <tr><td>Disabled</td><td>content at <code>opacity.disabled</code>; say why in the subtitle</td></tr>
 </tbody></table>
 

@@ -3,6 +3,7 @@ package com.flockyou.ui.screens
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.ThreatLevel
+import com.flockyou.service.ServiceFlags
 import com.flockyou.ui.components.DetectionRowModel
 import com.flockyou.ui.components.lastSeenAt
 import com.flockyou.ui.components.buildDetectionRowModel
@@ -702,3 +703,17 @@ internal fun MainUiState.toFlipperUiState() = FlipperUiState(
     connectionRssi = flipperConnectionRssi,
     showDevicePicker = flipperShowDevicePicker
 )
+
+/** The [HardwareState] slice of one [ServiceFlags] value. Pure. */
+internal fun hardwareStateOf(flags: ServiceFlags): HardwareState = HardwareState(
+    espSnifferStatus = flags.espSnifferStatus,
+    wifiMonitorStatus = flags.wifiMonitorStatus
+)
+
+/**
+ * [HardwareState] of each [ServiceFlags] value, emitted only when the hardware fields change
+ * (a change to another flag, such as the Shannon status, does not emit). Pure: the caller
+ * chooses the scope and sharing (MainViewModel.hardwareState).
+ */
+internal fun hardwareStateFlow(serviceFlags: Flow<ServiceFlags>): Flow<HardwareState> =
+    serviceFlags.map(::hardwareStateOf).distinctUntilChanged()

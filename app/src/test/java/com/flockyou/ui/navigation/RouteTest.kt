@@ -24,7 +24,10 @@ class RouteTest {
         // Phase 2 destinations
         "home", "detections", "cellular", "flipper",
         // Phase 3 sensor destinations
-        "bluetooth", "gnss", "cell_info", "cell_timeline"
+        "bluetooth", "gnss", "cell_info", "cell_timeline",
+        // Settings hierarchy destinations
+        "protection", "automation", "background_scanning", "developer", "esp_sniffer",
+        "alert_customization"
     )
 
     /** Routes in scripts/capture_screenshots.sh (SCREENS map), kept in sync below. */
@@ -121,13 +124,20 @@ class RouteTest {
 
     @Test
     fun `objects lists every argument-less destination with Phase 2 and 3 routes appended`() {
-        assertEquals(35, Route.objects.size)
+        assertEquals(41, Route.objects.size)
         assertEquals(
             listOf(
                 Route.Home, Route.Detections, Route.Cellular, Route.Flipper,
                 Route.Bluetooth, Route.Gnss, Route.CellInfo, Route.CellTimeline
             ),
-            Route.objects.takeLast(8)
+            Route.objects.subList(27, 35)
+        )
+        assertEquals(
+            listOf(
+                Route.Protection, Route.Automation, Route.BackgroundScanning, Route.Developer,
+                Route.EspSniffer, Route.AlertCustomization
+            ),
+            Route.objects.takeLast(6)
         )
         assertEquals(Route.Main, Route.objects.first())
         assertEquals(Route.TestMode, Route.objects[26])

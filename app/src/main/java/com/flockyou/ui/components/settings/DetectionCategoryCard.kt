@@ -3,22 +3,57 @@ package com.flockyou.ui.components.settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.CellTower
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SatelliteAlt
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.tooling.preview.Preview
+import com.flockyou.ui.components.ConfirmDialog
+import com.flockyou.ui.components.ExpandableSection
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.SettingsDivider
+import com.flockyou.ui.components.SwitchRow
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.FlockYouTheme
+import com.flockyou.ui.theme.tintedContainer
 
 /**
- * Detection category enum representing the four main detection types
+ * Detection category enum representing the seven detection protocols
  */
 enum class DetectionCategory {
     CELLULAR,
@@ -66,22 +101,31 @@ data class PatternItem(
     val enabled: Boolean
 )
 
+/** Title of the reset confirmation for [category]. */
+internal fun resetCategoryTitle(category: DetectionCategory): String =
+    "Reset ${category.toDisplayName()} to defaults?"
+
+/** Consequence line of the reset confirmation. */
+internal fun resetCategoryMessage(category: DetectionCategory): String =
+    "The ${category.toDisplayName()} device list and thresholds return to their default values. " +
+        "Your changes to this sensor are lost."
+
 /**
  * An expandable card component that displays a detection category with its patterns and thresholds.
  *
  * Collapsed state shows:
  * - Category icon
  * - Category name
- * - Badge showing "X of Y patterns enabled"
+ * - Badge showing "X of Y patterns on"
  * - Master toggle for the entire category
  * - Expand/collapse chevron
  *
  * Expanded state additionally shows:
- * - List of pattern toggles with names and descriptions
- * - Collapsible thresholds section
- * - Reset to defaults button
+ * - List of pattern toggles with names and descriptions (in advanced mode also the pattern id)
+ * - Collapsible thresholds section (expanded by default in advanced mode)
+ * - Reset to defaults button, which asks for confirmation before calling [onResetDefaults]
  *
- * @param category The detection category (CELLULAR, SATELLITE, BLE, WIFI)
+ * @param category The detection category
  * @param categoryEnabled Whether the entire category is enabled
  * @param enabledPatternCount Number of patterns currently enabled
  * @param totalPatternCount Total number of patterns in this category
@@ -91,7 +135,7 @@ data class PatternItem(
  * @param patterns List of pattern items to display
  * @param onPatternToggle Callback when a pattern toggle changes (pattern id, new enabled state)
  * @param thresholdsContent Slot for threshold controls content
- * @param onResetDefaults Callback when reset to defaults is clicked
+ * @param onResetDefaults Called after the user confirms the reset
  */
 @Composable
 fun DetectionCategoryCard(
@@ -111,79 +155,79 @@ fun DetectionCategoryCard(
         targetValue = if (expanded) 180f else 0f,
         label = "chevronRotation"
     )
+    var confirmReset by rememberSaveable { mutableStateOf(false) }
+    val contentColor = if (categoryEnabled) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(),
+        shape = FlockTheme.shapes.md,
         colors = CardDefaults.cardColors(
-            containerColor = if (categoryEnabled)
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-            else
+            containerColor = if (categoryEnabled) {
+                MaterialTheme.colorScheme.primary.tintedContainer()
+            } else {
                 MaterialTheme.colorScheme.surface
+            }
         )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .padding(FlockTheme.spacing.lg)
         ) {
             // Header Row - Always visible
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
             ) {
-                // Category Icon
                 Icon(
                     imageVector = category.toIcon(),
                     contentDescription = null,
-                    tint = if (categoryEnabled)
+                    tint = if (categoryEnabled) {
                         MaterialTheme.colorScheme.primary
-                    else
-                        MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(28.dp)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(FlockTheme.sizes.iconLg)
                 )
 
-                Spacer(modifier = Modifier.width(12.dp))
-
-                // Category Name and Badge
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = category.toDisplayName(),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = if (categoryEnabled)
-                            MaterialTheme.colorScheme.onSurface
-                        else
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                        color = contentColor
                     )
                     Text(
-                        text = "$enabledPatternCount of $totalPatternCount patterns enabled",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (categoryEnabled)
+                        text = "$enabledPatternCount of $totalPatternCount patterns on",
+                        style = FlockTheme.typography.dataSmall,
+                        color = if (categoryEnabled) {
                             MaterialTheme.colorScheme.primary
-                        else
+                        } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                 }
 
-                // Master Toggle
                 Switch(
                     checked = categoryEnabled,
                     onCheckedChange = onCategoryToggle
                 )
 
-                Spacer(modifier = Modifier.width(8.dp))
-
-                // Expand/Collapse Chevron
                 IconButton(
                     onClick = onExpandClick,
-                    modifier = Modifier.size(com.flockyou.ui.theme.FlockTheme.sizes.touchTarget)
+                    modifier = Modifier.size(FlockTheme.sizes.touchTarget)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ExpandMore,
                         contentDescription = if (expanded) "Collapse" else "Expand",
-                        modifier = Modifier.rotate(chevronRotation),
+                        modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -194,13 +238,11 @@ fun DetectionCategoryCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 16.dp)
+                        .padding(top = FlockTheme.spacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
                 ) {
-                    Divider()
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // Detection Patterns Section
                     Text(
                         text = "Detection Patterns",
                         style = MaterialTheme.typography.titleSmall,
@@ -208,32 +250,25 @@ fun DetectionCategoryCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Pattern Toggle Rows
-                    patterns.forEach { pattern ->
-                        PatternToggleRow(
-                            pattern = pattern,
-                            enabled = categoryEnabled,
-                            onToggle = { enabled ->
-                                onPatternToggle(pattern.id, enabled)
-                            }
-                        )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = FlockTheme.shapes.md,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        patterns.forEachIndexed { index, pattern ->
+                            if (index > 0) SettingsDivider()
+                            PatternToggleRow(
+                                pattern = pattern,
+                                enabled = categoryEnabled,
+                                onToggle = { enabled -> onPatternToggle(pattern.id, enabled) }
+                            )
+                        }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    ThresholdsSubSection(content = thresholdsContent)
 
-                    // Thresholds Sub-Section
-                    ThresholdsSubSection(
-                        enabled = categoryEnabled,
-                        content = thresholdsContent
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // Reset to Defaults Button
                     OutlinedButton(
-                        onClick = onResetDefaults,
+                        onClick = { confirmReset = true },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.error
@@ -242,19 +277,36 @@ fun DetectionCategoryCard(
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(FlockTheme.sizes.iconSm)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Reset to Defaults")
+                        Text(
+                            text = "Reset to Defaults",
+                            modifier = Modifier.padding(start = FlockTheme.spacing.sm)
+                        )
                     }
                 }
             }
         }
     }
+
+    if (confirmReset) {
+        ConfirmDialog(
+            title = resetCategoryTitle(category),
+            message = resetCategoryMessage(category),
+            confirmLabel = "Reset",
+            onConfirm = {
+                confirmReset = false
+                onResetDefaults()
+            },
+            onDismiss = { confirmReset = false },
+            destructive = true,
+            icon = Icons.Default.Refresh
+        )
+    }
 }
 
 /**
- * A row component for toggling an individual detection pattern
+ * A row for toggling an individual detection pattern; in advanced mode the pattern id is shown in mono.
  */
 @Composable
 private fun PatternToggleRow(
@@ -262,124 +314,105 @@ private fun PatternToggleRow(
     enabled: Boolean,
     onToggle: (Boolean) -> Unit
 ) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        shape = RoundedCornerShape(8.dp),
-        color = if (pattern.enabled && enabled)
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
-        else
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = pattern.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = if (enabled)
-                        MaterialTheme.colorScheme.onSurface
-                    else
-                        MaterialTheme.colorScheme.onSurfaceVariant
+    val advanced = LocalAdvancedMode.current
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SwitchRow(
+            title = pattern.name,
+            subtitle = pattern.description,
+            checked = pattern.enabled,
+            onCheckedChange = onToggle,
+            enabled = enabled
+        )
+        if (advanced) {
+            Text(
+                text = pattern.id,
+                style = FlockTheme.typography.dataSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(
+                    start = FlockTheme.spacing.lg,
+                    end = FlockTheme.spacing.lg,
+                    bottom = FlockTheme.spacing.md
                 )
-                Text(
-                    text = pattern.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Switch(
-                checked = pattern.enabled,
-                onCheckedChange = onToggle,
-                enabled = enabled
             )
         }
     }
 }
 
 /**
- * A collapsible sub-section for threshold controls
+ * The collapsible threshold controls: collapsed in simple mode, expanded in advanced mode.
  */
 @Composable
 private fun ThresholdsSubSection(
-    enabled: Boolean,
     content: @Composable () -> Unit
 ) {
-    var thresholdsExpanded by remember { mutableStateOf(false) }
-
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (thresholdsExpanded) 180f else 0f,
-        label = "thresholdsChevronRotation"
-    )
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        )
+    ExpandableSection(
+        title = "Thresholds",
+        initiallyExpanded = LocalAdvancedMode.current,
+        icon = Icons.Default.Tune
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize()
-        ) {
-            // Thresholds Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { thresholdsExpanded = !thresholdsExpanded }
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Tune,
-                    contentDescription = null,
-                    tint = if (enabled)
-                        MaterialTheme.colorScheme.primary
-                    else
-                        MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
+        content()
+    }
+}
 
-                Spacer(modifier = Modifier.width(8.dp))
+// ==================== Previews ====================
 
+@Composable
+private fun DetectionCategoryCardPreviewBody() {
+    Column(
+        modifier = Modifier
+            .background(MaterialTheme.colorScheme.background)
+            .padding(FlockTheme.spacing.lg)
+    ) {
+        DetectionCategoryCard(
+            category = DetectionCategory.CELLULAR,
+            categoryEnabled = true,
+            enabledPatternCount = 2,
+            totalPatternCount = 3,
+            expanded = true,
+            onCategoryToggle = {},
+            onExpandClick = {},
+            patterns = listOf(
+                PatternItem("ENCRYPTION_DOWNGRADE", "Encryption Downgrade", "Detects forced downgrade from 4G/5G to 2G", true),
+                PatternItem("SIGNAL_SPIKE", "Signal Spike", "Detects sudden signal strength changes", true),
+                PatternItem("CELL_ID_CHANGE", "Cell ID Change", "Logs all cell tower changes", false)
+            ),
+            onPatternToggle = { _, _ -> },
+            thresholdsContent = {
                 Text(
-                    text = "Threshold Controls",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = if (enabled)
-                        MaterialTheme.colorScheme.onSurface
-                    else
-                        MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
+                    text = "Threshold sliders",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            },
+            onResetDefaults = {}
+        )
+    }
+}
 
-                Icon(
-                    imageVector = Icons.Default.ExpandMore,
-                    contentDescription = if (thresholdsExpanded) "Collapse thresholds" else "Expand thresholds",
-                    modifier = Modifier.rotate(chevronRotation),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+@Preview(name = "Detection category card - simple, dark")
+@Composable
+private fun DetectionCategoryCardSimplePreview() {
+    FlockYouTheme { ProvideAdvancedMode(advancedMode = false) { DetectionCategoryCardPreviewBody() } }
+}
 
-            // Thresholds Content
-            AnimatedVisibility(visible = thresholdsExpanded) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
-                ) {
-                    Divider(modifier = Modifier.padding(bottom = 12.dp))
-                    content()
-                }
-            }
-        }
+@Preview(name = "Detection category card - advanced, light")
+@Composable
+private fun DetectionCategoryCardAdvancedPreview() {
+    FlockYouTheme(darkTheme = false) { ProvideAdvancedMode(advancedMode = true) { DetectionCategoryCardPreviewBody() } }
+}
+
+@Preview(name = "Detection category card - reset confirmation")
+@Composable
+private fun DetectionCategoryResetDialogPreview() {
+    FlockYouTheme {
+        ConfirmDialog(
+            title = resetCategoryTitle(DetectionCategory.AUDIO),
+            message = resetCategoryMessage(DetectionCategory.AUDIO),
+            confirmLabel = "Reset",
+            onConfirm = {},
+            onDismiss = {},
+            destructive = true,
+            icon = Icons.Default.Refresh
+        )
     }
 }

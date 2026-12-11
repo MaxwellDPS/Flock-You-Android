@@ -3,6 +3,7 @@ package com.flockyou.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Tune
@@ -35,6 +37,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
@@ -49,6 +53,8 @@ import kotlin.math.roundToInt
  *       SliderRow(...)            // local state while dragging, saved on release
  *       SettingsDivider()
  *       SettingsRow(...)          // navigates or opens a dialog
+ *       SettingsDivider()
+ *       SettingsNavRow(...)       // navigates; optional flag chip such as "ARMED"
  *   }
  *
  * Rows are at least `sizes.rowMinHeight` tall, the whole row is the touch target, and a switch row exposes
@@ -138,6 +144,55 @@ fun SettingsRow(
         }
     }
 }
+
+/**
+ * Settings row that navigates to another page: optional leading icon, title, optional subtitle and a trailing
+ * chevron. When [flag] is set, a [StatusChip] in the error tone shows it before the chevron, e.g. "ARMED" on
+ * the Emergency wipe row of the Settings hub.
+ *
+ * The whole row is one button (Role.Button). Accessibility services read title, subtitle and "Status: <flag>",
+ * so the flag is never conveyed by colour alone.
+ */
+@Composable
+fun SettingsNavRow(
+    title: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    icon: ImageVector? = null,
+    flag: String? = null,
+    enabled: Boolean = true
+) {
+    val contentAlpha = if (enabled) 1f else FlockTheme.opacity.disabled
+    SettingsRowLayout(
+        title = title,
+        subtitle = subtitle,
+        icon = icon,
+        enabled = enabled,
+        modifier = modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    ) {
+        if (flag != null) {
+            // The chip is a child node: its own text is replaced by an explicit description, which the row's
+            // merged semantics then reads after the title and subtitle.
+            Box(
+                modifier = Modifier
+                    .alpha(contentAlpha)
+                    .clearAndSetSemantics { contentDescription = settingsFlagDescription(flag) }
+            ) {
+                StatusChip(label = flag, tone = StatusTone.ERROR)
+            }
+        }
+        Icon(
+            imageVector = Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.alpha(contentAlpha)
+        )
+    }
+}
+
+/** Spoken form of a [SettingsNavRow] flag. */
+internal fun settingsFlagDescription(flag: String): String = "Status: $flag"
 
 /**
  * The canonical settings switch. The whole row toggles (role Switch) and is announced as a single switch
@@ -306,6 +361,28 @@ private fun SettingsGallery() {
                 subtitle = "Sideload",
                 icon = Icons.Default.Security,
                 trailing = { StatusChip("Limited", StatusTone.WARNING) }
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                title = "Protection level",
+                subtitle = "Balanced",
+                icon = Icons.Default.Security,
+                onClick = {}
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                title = "Emergency wipe",
+                subtitle = "Duress PIN, dead-man switch",
+                icon = Icons.Default.DeleteForever,
+                flag = "ARMED",
+                onClick = {}
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                title = "Flipper Zero",
+                subtitle = "Not available in this build",
+                onClick = {},
+                enabled = false
             )
             SettingsDivider()
             SettingsSwitchRow(

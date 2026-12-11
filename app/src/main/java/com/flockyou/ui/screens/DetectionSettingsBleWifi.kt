@@ -1,25 +1,103 @@
 package com.flockyou.ui.screens
 
-import androidx.compose.animation.*
-import androidx.compose.foundation.layout.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import com.flockyou.ui.theme.FlockFonts
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.flockyou.data.*
+import com.flockyou.data.BlePattern
+import com.flockyou.data.BleThresholds
+import com.flockyou.data.DetectionSettings
+import com.flockyou.data.FeasibilityData
+import com.flockyou.data.ProtocolFeasibility
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.privilege.PrivilegeMode
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.RawFieldsSection
+import com.flockyou.ui.components.SliderRow
+import com.flockyou.ui.components.TechnicalDetailsSection
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.FlockYouTheme
+import kotlin.math.roundToInt
+
+// ==================== Shared BLE / Wi-Fi helpers ====================
+
+/** Rows describing what this privilege mode lets the sensor do; shared by the BLE and Wi-Fi technical details. */
+@Composable
+internal fun PrivilegeScanLimitRows(privilegeMode: PrivilegeMode, feasibility: ProtocolFeasibility) {
+    KeyValueRow(label = "Privilege mode", value = privilegeMode.toString())
+    KeyValueRow(label = "Privileged", value = privilegeMode.isPrivileged.toString())
+    KeyValueRow(label = "Continuous BLE scan", value = privilegeMode.hasContinuousBleScan.toString())
+    KeyValueRow(label = "Wi-Fi throttle bypass", value = privilegeMode.canDisableWifiThrottling.toString())
+    KeyValueRow(label = "Real MAC addresses", value = privilegeMode.hasRealMacAccess.toString())
+    KeyValueRow(label = "Feasibility", value = feasibility.level.name)
+    KeyValueRow(label = "Summary", value = feasibility.summary, mono = false)
+    KeyValueRow(label = "What works", value = feasibility.whatWorks.joinToString("\n"), mono = false)
+    KeyValueRow(label = "What does not", value = feasibility.whatDoesnt.joinToString("\n"), mono = false)
+    KeyValueRow(label = "Upgrade note", value = feasibility.upgradeNote, mono = false)
+}
+
+internal fun minutesLabel(minutes: Int): String = if (minutes == 1) "1 minute" else "$minutes minutes"
+
+internal fun msToMinutes(ms: Long): Int = (ms / 60_000.0).roundToInt()
 
 // ==================== BLE Settings ====================
+
+/** Device list of the BLE sensor; every [BlePattern] value is listed (leftovers go to "Other"). */
+private val BLE_PATTERN_GROUPS: List<PatternGroup<BlePattern>> = patternGroups(
+    BlePattern.values(),
+    "Cameras and plate readers" to listOf(BlePattern.FLOCK_SAFETY_ALPR, BlePattern.OTHER_ALPR, BlePattern.SMART_GLASSES),
+    "Gunshot and audio sensors" to listOf(BlePattern.FLOCK_RAVEN, BlePattern.SHOTSPOTTER),
+    "Police and body cams" to listOf(BlePattern.AXON_DEVICES, BlePattern.MOTOROLA_POLICE, BlePattern.L3HARRIS),
+    "Phone interception and forensics" to listOf(BlePattern.HARRIS_STINGRAY, BlePattern.CELLEBRITE, BlePattern.GRAYKEY),
+    "Drones" to listOf(
+        BlePattern.DRONE_REMOTE_ID,
+        BlePattern.DRONE_APPROACH,
+        BlePattern.DRONE_CIRCLING,
+        BlePattern.DRONE_FOLLOWING
+    ),
+    "Other" to listOf(BlePattern.GENERIC_SURVEILLANCE)
+)
+
+private val BLE_PATTERN_TEXT = PatternText<BlePattern>(
+    displayName = { it.displayName },
+    description = { it.description },
+    defaultEnabled = { it.defaultEnabled }
+)
 
 @Composable
 internal fun BleSettingsContent(
@@ -30,41 +108,59 @@ internal fun BleSettingsContent(
     onUpdateMinRssi: (Int) -> Unit,
     onUpdateProximityRssi: (Int) -> Unit,
     onUpdateTrackingDuration: (Long) -> Unit,
-    onUpdateTrackingCount: (Int) -> Unit
+    onUpdateTrackingCount: (Int) -> Unit,
+    showMasterSwitch: Boolean = true
 ) {
-    var showThresholds by remember { mutableStateOf(false) }
+    val feasibility = remember(privilegeMode) {
+        FeasibilityData.getProtocolFeasibility(DetectionProtocol.BLUETOOTH_LE, privilegeMode)
+    }
+    // FeasibilityData has no per-pattern notes for BLE today; asked anyway so a future note shows up.
+    val patternFeasibility = remember(privilegeMode) {
+        BlePattern.values().associateWith { FeasibilityData.getPatternFeasibility(it, privilegeMode) }
+    }
+    val enabledNames = remember(settings.enabledBlePatterns) {
+        BlePattern.values().filter { it in settings.enabledBlePatterns }.joinToString("\n") { it.name }
+    }
 
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(FlockTheme.spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
     ) {
-        // Global toggle
-        item {
-            GlobalToggleCard(
-                title = "BLE Detection",
-                description = "Scan for surveillance Bluetooth devices",
-                icon = Icons.Default.Bluetooth,
-                enabled = settings.enableBleDetection,
-                onToggle = onToggleGlobal,
-                enabledCount = settings.enabledBlePatterns.size,
-                totalCount = BlePattern.values().size
+        if (showMasterSwitch) {
+            item(key = "ble_master", contentType = "master") {
+                GlobalToggleCard(
+                    title = "Bluetooth LE detection",
+                    description = "Scan for surveillance Bluetooth devices",
+                    icon = Icons.Filled.Bluetooth,
+                    enabled = settings.enableBleDetection,
+                    onToggle = onToggleGlobal,
+                    enabledCount = settings.enabledBlePatterns.size,
+                    totalCount = BlePattern.values().size
+                )
+            }
+        }
+
+        item(key = "ble_feasibility", contentType = "feasibility") {
+            FeasibilityInfoBanner(feasibility = feasibility)
+        }
+
+        items(
+            items = BLE_PATTERN_GROUPS,
+            key = { "ble_group:${it.title}" },
+            contentType = { "patternGroup" }
+        ) { group ->
+            PatternGroupCard(
+                group = group,
+                enabledPatterns = settings.enabledBlePatterns,
+                globalEnabled = settings.enableBleDetection,
+                text = BLE_PATTERN_TEXT,
+                feasibility = patternFeasibility,
+                onTogglePattern = onTogglePattern
             )
         }
 
-        // Feasibility banner
-        item {
-            FeasibilityInfoBanner(
-                feasibility = FeasibilityData.getProtocolFeasibility(DetectionProtocol.BLUETOOTH_LE, privilegeMode)
-            )
-        }
-
-        // Thresholds section
-        item {
-            ThresholdsSectionCard(
-                title = "BLE Thresholds",
-                expanded = showThresholds,
-                onToggle = { showThresholds = !showThresholds }
-            ) {
+        item(key = "ble_thresholds", contentType = "thresholds") {
+            ThresholdsSection {
                 BleThresholdsContent(
                     thresholds = settings.bleThresholds,
                     onUpdateMinRssi = onUpdateMinRssi,
@@ -75,29 +171,25 @@ internal fun BleSettingsContent(
             }
         }
 
-        // Pattern toggles
-        item {
-            Text(
-                text = "Detection Patterns",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(vertical = 8.dp)
-            )
+        item(key = "ble_technical", contentType = "technical") {
+            TechnicalDetailsSection(visibleInSimpleMode = false) {
+                KeyValueRow(label = "Protocol", value = DetectionProtocol.BLUETOOTH_LE.name)
+                KeyValueRow(label = "Sensor enabled", value = settings.enableBleDetection.toString())
+                KeyValueRow(
+                    label = "Patterns on",
+                    value = "${settings.enabledBlePatterns.size} of ${BlePattern.values().size}"
+                )
+                KeyValueRow(label = "Enabled patterns", value = enabledNames)
+                PrivilegeScanLimitRows(privilegeMode = privilegeMode, feasibility = feasibility)
+                RawFieldsSection(obj = settings.bleThresholds, title = "BleThresholds (raw)")
+            }
         }
 
-        items(BlePattern.values().toList()) { pattern ->
-            PatternToggleCard(
-                name = pattern.displayName,
-                description = pattern.description,
-                enabled = pattern in settings.enabledBlePatterns,
-                globalEnabled = settings.enableBleDetection,
-                onToggle = { onTogglePattern(pattern, it) }
-            )
-        }
-
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        item(key = "ble_bottom", contentType = "spacer") { Spacer(modifier = Modifier.height(FlockTheme.spacing.lg)) }
     }
 }
+
+private val BLE_DEFAULTS = BleThresholds()
 
 @Composable
 private fun BleThresholdsContent(
@@ -107,171 +199,122 @@ private fun BleThresholdsContent(
     onUpdateTrackingDuration: (Long) -> Unit,
     onUpdateTrackingCount: (Int) -> Unit
 ) {
-    var minRssi by remember(thresholds.minRssiForAlert) { mutableStateOf(thresholds.minRssiForAlert.toFloat()) }
-    var proximityRssi by remember(thresholds.proximityAlertRssi) { mutableStateOf(thresholds.proximityAlertRssi.toFloat()) }
-    var trackingDuration by remember(thresholds.trackingDurationMs) { mutableStateOf(thresholds.trackingDurationMs.toFloat() / 60000f) }
-    var trackingCount by remember(thresholds.minSeenCountForTracking) { mutableStateOf(thresholds.minSeenCountForTracking.toFloat()) }
-    var showRssiHelp by remember { mutableStateOf(false) }
+    var showRssiHelp by rememberSaveable { mutableStateOf(false) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        // RSSI Help Card (expandable)
-        RssiHelpCard(
-            expanded = showRssiHelp,
-            onToggle = { showRssiHelp = !showRssiHelp }
-        )
+    Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+        RssiHelpCard(expanded = showRssiHelp, onToggle = { showRssiHelp = !showRssiHelp })
 
-        // Preset buttons
         RssiPresetButtons(
-            currentMinRssi = minRssi.toInt(),
-            currentProximityRssi = proximityRssi.toInt(),
+            currentMinRssi = thresholds.minRssiForAlert,
+            currentProximityRssi = thresholds.proximityAlertRssi,
             onPresetSelected = { preset ->
-                when (preset) {
-                    RssiPreset.SENSITIVE -> {
-                        minRssi = -90f
-                        proximityRssi = -60f
-                        onUpdateMinRssi(-90)
-                        onUpdateProximityRssi(-60)
-                    }
-                    RssiPreset.BALANCED -> {
-                        minRssi = -75f
-                        proximityRssi = -50f
-                        onUpdateMinRssi(-75)
-                        onUpdateProximityRssi(-50)
-                    }
-                    RssiPreset.CONSERVATIVE -> {
-                        minRssi = -60f
-                        proximityRssi = -40f
-                        onUpdateMinRssi(-60)
-                        onUpdateProximityRssi(-40)
-                    }
-                }
+                onUpdateMinRssi(preset.minRssi)
+                onUpdateProximityRssi(preset.proximityRssi)
             }
         )
 
-        Divider()
-
-        ThresholdSliderWithRssiContext(
-            label = "Minimum RSSI for Alert",
-            value = minRssi,
-            valueRange = -100f..-50f,
-            unit = "dBm",
-            description = "Minimum signal strength to trigger alert",
-            onValueChange = { minRssi = it },
-            onValueChangeFinished = {
-                onUpdateMinRssi(minRssi.toInt())
-            }
+        SliderRow(
+            title = "Minimum signal for an alert",
+            subtitle = "Weaker devices are ignored. Default ${BLE_DEFAULTS.minRssiForAlert} dBm",
+            value = thresholds.minRssiForAlert.coerceIn(-100, -50),
+            valueRange = -100..-50,
+            onValueChangeFinished = onUpdateMinRssi,
+            valueLabel = { "$it dBm · ${getRssiMeaning(it)}" }
         )
 
-        ThresholdSliderWithRssiContext(
-            label = "Proximity Alert RSSI",
-            value = proximityRssi,
-            valueRange = -70f..-30f,
-            unit = "dBm",
-            description = "Signal strength for close proximity warning",
-            onValueChange = { proximityRssi = it },
-            onValueChangeFinished = {
-                onUpdateProximityRssi(proximityRssi.toInt())
-            }
+        SliderRow(
+            title = "Close-proximity warning",
+            subtitle = "Signal strength for a close proximity warning. Default ${BLE_DEFAULTS.proximityAlertRssi} dBm",
+            value = thresholds.proximityAlertRssi.coerceIn(-70, -30),
+            valueRange = -70..-30,
+            onValueChangeFinished = onUpdateProximityRssi,
+            valueLabel = { "$it dBm · ${getRssiMeaning(it)}" }
         )
 
-        ThresholdSlider(
-            label = "Tracking Duration",
-            value = trackingDuration,
-            valueRange = 1f..30f,
-            unit = "min",
-            description = "Time before tracking alert is triggered",
-            onValueChange = { trackingDuration = it },
-            onValueChangeFinished = {
-                onUpdateTrackingDuration((trackingDuration * 60000).toLong())
-            }
+        SliderRow(
+            title = "Tracking duration",
+            subtitle = "Time with you before a tracking alert. Default ${minutesLabel(msToMinutes(BLE_DEFAULTS.trackingDurationMs))}",
+            value = msToMinutes(thresholds.trackingDurationMs).coerceIn(1, 30),
+            valueRange = 1..30,
+            onValueChangeFinished = { onUpdateTrackingDuration(it * 60_000L) },
+            valueLabel = { minutesLabel(it) }
         )
 
-        ThresholdSlider(
-            label = "Tracking Sighting Count",
-            value = trackingCount,
-            valueRange = 2f..10f,
-            unit = "times",
-            steps = 7,
-            description = "Minimum sightings for tracking alert",
-            onValueChange = { trackingCount = it },
-            onValueChangeFinished = {
-                onUpdateTrackingCount(trackingCount.toInt())
-            }
+        SliderRow(
+            title = "Tracking sightings",
+            subtitle = "Minimum sightings for a tracking alert. Default ${BLE_DEFAULTS.minSeenCountForTracking}",
+            value = thresholds.minSeenCountForTracking.coerceIn(2, 10),
+            valueRange = 2..10,
+            onValueChangeFinished = onUpdateTrackingCount,
+            valueLabel = { "$it times" }
         )
     }
 }
 
-// RSSI Preset enum
-private enum class RssiPreset {
-    SENSITIVE, BALANCED, CONSERVATIVE
+private enum class RssiPreset(
+    val label: String,
+    val hint: String,
+    val minRssi: Int,
+    val proximityRssi: Int
+) {
+    SENSITIVE("Sensitive", "More alerts", -90, -60),
+    BALANCED("Balanced", "Recommended", -75, -50),
+    CONSERVATIVE("Conservative", "Fewer alerts", -60, -40)
 }
 
-// RSSI Help Card component
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RssiHelpCard(
-    expanded: Boolean,
-    onToggle: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-        ),
-        onClick = onToggle
+private fun RssiHelpCard(expanded: Boolean, onToggle: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = FlockTheme.spacing.lg),
+        shape = FlockTheme.shapes.md,
+        color = MaterialTheme.colorScheme.surfaceVariant
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "What is RSSI?",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+        Column(
+            modifier = Modifier
+                .clickable(onClick = onToggle)
+                .padding(FlockTheme.spacing.md)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    imageVector = Icons.Filled.Info,
                     contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                )
+                Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
+                Text(
+                    text = "What is RSSI?",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
                     tint = MaterialTheme.colorScheme.primary
                 )
             }
 
             AnimatedVisibility(visible = expanded) {
-                Column(modifier = Modifier.padding(top = 12.dp)) {
+                Column(modifier = Modifier.padding(top = FlockTheme.spacing.md)) {
                     Text(
                         text = "RSSI (Received Signal Strength Indicator) measures signal power in dBm (decibels-milliwatts).",
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Real-world meaning:",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+                    Text(text = "Real-world meaning:", style = MaterialTheme.typography.labelMedium)
+                    Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
                     RssiExampleRow("-30 dBm", "Very close (< 1 meter)", MaterialTheme.colorScheme.error)
                     RssiExampleRow("-50 dBm", "Same room (1-5 meters)", MaterialTheme.colorScheme.tertiary)
                     RssiExampleRow("-70 dBm", "Nearby (5-15 meters)", MaterialTheme.colorScheme.primary)
                     RssiExampleRow("-80 dBm", "Far away (15-30 meters)", MaterialTheme.colorScheme.onSurfaceVariant)
                     RssiExampleRow("-90 dBm", "Barely detectable", MaterialTheme.colorScheme.outline)
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
                     Text(
                         text = "Lower values (more negative) = weaker signal = farther away",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Bold
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -280,39 +323,28 @@ private fun RssiHelpCard(
 }
 
 @Composable
-private fun RssiExampleRow(
-    rssi: String,
-    meaning: String,
-    color: Color
-) {
+private fun RssiExampleRow(rssi: String, meaning: String, color: Color) {
     Row(
-        modifier = Modifier.padding(vertical = 2.dp),
+        modifier = Modifier.padding(vertical = FlockTheme.spacing.xxs),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
-            shape = RoundedCornerShape(4.dp),
+            shape = FlockTheme.shapes.xs,
             color = color.copy(alpha = 0.2f),
-            modifier = Modifier.width(70.dp)
+            modifier = Modifier.widthIn(min = 72.dp)
         ) {
             Text(
                 text = rssi,
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = FlockFonts.Mono,
-                fontWeight = FontWeight.Bold,
+                style = FlockTheme.typography.dataSmall,
                 color = color,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                modifier = Modifier.padding(horizontal = FlockTheme.spacing.sm, vertical = FlockTheme.spacing.xxs)
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = meaning,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
+        Text(text = meaning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
-// Preset buttons component
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RssiPresetButtons(
@@ -327,306 +359,78 @@ private fun RssiPresetButtons(
         else -> null
     }
 
-    Column {
-        Text(
-            text = "Quick Presets",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(
-                selected = selectedPreset == RssiPreset.SENSITIVE,
-                onClick = { onPresetSelected(RssiPreset.SENSITIVE) },
-                label = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Sensitive", style = MaterialTheme.typography.labelMedium)
-                        Text("More alerts", style = MaterialTheme.typography.labelSmall)
-                    }
-                },
-                leadingIcon = if (selectedPreset == RssiPreset.SENSITIVE) {
-                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                } else null,
-                modifier = Modifier.weight(1f)
-            )
-            FilterChip(
-                selected = selectedPreset == RssiPreset.BALANCED,
-                onClick = { onPresetSelected(RssiPreset.BALANCED) },
-                label = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Balanced", style = MaterialTheme.typography.labelMedium)
-                        Text("Recommended", style = MaterialTheme.typography.labelSmall)
-                    }
-                },
-                leadingIcon = if (selectedPreset == RssiPreset.BALANCED) {
-                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                } else null,
-                modifier = Modifier.weight(1f)
-            )
-            FilterChip(
-                selected = selectedPreset == RssiPreset.CONSERVATIVE,
-                onClick = { onPresetSelected(RssiPreset.CONSERVATIVE) },
-                label = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Conservative", style = MaterialTheme.typography.labelMedium)
-                        Text("Fewer alerts", style = MaterialTheme.typography.labelSmall)
-                    }
-                },
-                leadingIcon = if (selectedPreset == RssiPreset.CONSERVATIVE) {
-                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                } else null,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-// Threshold slider with RSSI context visualization
-@Composable
-private fun ThresholdSliderWithRssiContext(
-    label: String,
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    unit: String,
-    description: String,
-    onValueChange: (Float) -> Unit,
-    onValueChangeFinished: () -> Unit,
-    steps: Int = 0
-) {
-    val rssiMeaning = getRssiMeaning(value.toInt())
-
-    Column {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium
-            )
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "${if (value == value.toInt().toFloat()) value.toInt() else "%.1f".format(value)} $unit",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontFamily = FlockFonts.Mono,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = rssiMeaning,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.tertiary
+    Column(modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg)) {
+        Text(text = "Quick presets", style = MaterialTheme.typography.labelMedium)
+        Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+            RssiPreset.values().forEach { preset ->
+                val selected = selectedPreset == preset
+                FilterChip(
+                    selected = selected,
+                    onClick = { onPresetSelected(preset) },
+                    label = {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(preset.label, style = MaterialTheme.typography.labelMedium)
+                            Text(preset.hint, style = MaterialTheme.typography.labelSmall)
+                        }
+                    },
+                    leadingIcon = if (selected) {
+                        { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconXs)) }
+                    } else null,
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
-        Text(
-            text = description,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            onValueChangeFinished = onValueChangeFinished,
-            valueRange = valueRange,
-            steps = steps,
-            modifier = Modifier.fillMaxWidth()
-        )
-        // Visual distance indicator
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "Far away",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = "Very close",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
     }
 }
 
-private fun getRssiMeaning(rssi: Int): String {
-    return when {
-        rssi >= -35 -> "touching"
-        rssi >= -50 -> "very close"
-        rssi >= -60 -> "same room"
-        rssi >= -70 -> "nearby"
-        rssi >= -80 -> "moderate distance"
-        rssi >= -90 -> "far away"
-        else -> "barely detectable"
-    }
+private fun getRssiMeaning(rssi: Int): String = when {
+    rssi >= -35 -> "touching"
+    rssi >= -50 -> "very close"
+    rssi >= -60 -> "same room"
+    rssi >= -70 -> "nearby"
+    rssi >= -80 -> "moderate distance"
+    rssi >= -90 -> "far away"
+    else -> "barely detectable"
 }
 
-// ==================== WiFi Settings ====================
+// ==================== Previews ====================
 
+@Preview(name = "BLE settings - simple")
 @Composable
-internal fun WifiSettingsContent(
-    settings: DetectionSettings,
-    privilegeMode: PrivilegeMode,
-    onTogglePattern: (WifiPattern, Boolean) -> Unit,
-    onToggleGlobal: (Boolean) -> Unit,
-    onUpdateMinSignal: (Int) -> Unit,
-    onUpdateStrongSignal: (Int) -> Unit,
-    onUpdateTrackingDuration: (Long) -> Unit,
-    onUpdateTrackingCount: (Int) -> Unit,
-    onUpdateMinTrackingDistance: (Double) -> Unit
-) {
-    var showThresholds by remember { mutableStateOf(false) }
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Global toggle
-        item {
-            GlobalToggleCard(
-                title = "WiFi Detection",
-                description = "Scan for surveillance WiFi networks",
-                icon = Icons.Default.Wifi,
-                enabled = settings.enableWifiDetection,
-                onToggle = onToggleGlobal,
-                enabledCount = settings.enabledWifiPatterns.size,
-                totalCount = WifiPattern.values().size
+private fun BleSettingsSimplePreview() {
+    FlockYouTheme {
+        ProvideAdvancedMode(advancedMode = false) {
+            BleSettingsContent(
+                settings = DetectionSettings(),
+                privilegeMode = PrivilegeMode.Sideload,
+                onTogglePattern = { _, _ -> },
+                onToggleGlobal = {},
+                onUpdateMinRssi = {},
+                onUpdateProximityRssi = {},
+                onUpdateTrackingDuration = {},
+                onUpdateTrackingCount = {},
+                showMasterSwitch = false
             )
         }
-
-        // Feasibility banner
-        item {
-            FeasibilityInfoBanner(
-                feasibility = FeasibilityData.getProtocolFeasibility(DetectionProtocol.WIFI, privilegeMode)
-            )
-        }
-
-        // Thresholds section
-        item {
-            ThresholdsSectionCard(
-                title = "WiFi Thresholds",
-                expanded = showThresholds,
-                onToggle = { showThresholds = !showThresholds }
-            ) {
-                WifiThresholdsContent(
-                    thresholds = settings.wifiThresholds,
-                    onUpdateMinSignal = onUpdateMinSignal,
-                    onUpdateStrongSignal = onUpdateStrongSignal,
-                    onUpdateTrackingDuration = onUpdateTrackingDuration,
-                    onUpdateTrackingCount = onUpdateTrackingCount,
-                    onUpdateMinTrackingDistance = onUpdateMinTrackingDistance
-                )
-            }
-        }
-
-        // Pattern toggles
-        item {
-            Text(
-                text = "Detection Patterns",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(vertical = 8.dp)
-            )
-        }
-
-        items(WifiPattern.values().toList()) { pattern ->
-            val feasibility = FeasibilityData.getPatternFeasibility(pattern, privilegeMode)
-            PatternToggleCard(
-                name = pattern.displayName,
-                description = pattern.description,
-                enabled = pattern in settings.enabledWifiPatterns,
-                globalEnabled = settings.enableWifiDetection,
-                onToggle = { onTogglePattern(pattern, it) },
-                feasibilityNote = feasibility?.note,
-                feasibilityLevel = feasibility?.level
-            )
-        }
-
-        item { Spacer(modifier = Modifier.height(16.dp)) }
     }
 }
 
+@Preview(name = "BLE settings - advanced")
 @Composable
-private fun WifiThresholdsContent(
-    thresholds: WifiThresholds,
-    onUpdateMinSignal: (Int) -> Unit,
-    onUpdateStrongSignal: (Int) -> Unit,
-    onUpdateTrackingDuration: (Long) -> Unit,
-    onUpdateTrackingCount: (Int) -> Unit,
-    onUpdateMinTrackingDistance: (Double) -> Unit
-) {
-    var minSignal by remember(thresholds.minSignalForAlert) { mutableStateOf(thresholds.minSignalForAlert.toFloat()) }
-    var strongSignal by remember(thresholds.strongSignalThreshold) { mutableStateOf(thresholds.strongSignalThreshold.toFloat()) }
-    var trackingDuration by remember(thresholds.trackingDurationMs) { mutableStateOf(thresholds.trackingDurationMs.toFloat() / 60000f) }
-    var trackingCount by remember(thresholds.minSeenCountForTracking) { mutableStateOf(thresholds.minSeenCountForTracking.toFloat()) }
-    var minTrackingDistance by remember(thresholds.minTrackingDistanceMeters) { mutableStateOf((thresholds.minTrackingDistanceMeters / 1609.0).toFloat()) }
-
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        ThresholdSlider(
-            label = "Minimum Signal for Alert",
-            value = minSignal,
-            valueRange = -90f..-50f,
-            unit = "dBm",
-            description = "Minimum signal level to trigger alert",
-            onValueChange = { minSignal = it },
-            onValueChangeFinished = {
-                onUpdateMinSignal(minSignal.toInt())
-            }
-        )
-
-        ThresholdSlider(
-            label = "Strong Signal Threshold",
-            value = strongSignal,
-            valueRange = -70f..-30f,
-            unit = "dBm",
-            description = "Signal level for strong signal alert",
-            onValueChange = { strongSignal = it },
-            onValueChangeFinished = {
-                onUpdateStrongSignal(strongSignal.toInt())
-            }
-        )
-
-        ThresholdSlider(
-            label = "Tracking Duration",
-            value = trackingDuration,
-            valueRange = 1f..30f,
-            unit = "min",
-            description = "Time before tracking alert is triggered",
-            onValueChange = { trackingDuration = it },
-            onValueChangeFinished = {
-                onUpdateTrackingDuration((trackingDuration * 60000).toLong())
-            }
-        )
-
-        ThresholdSlider(
-            label = "Tracking Sighting Count",
-            value = trackingCount,
-            valueRange = 2f..10f,
-            unit = "times",
-            steps = 7,
-            description = "Minimum sightings for tracking alert",
-            onValueChange = { trackingCount = it },
-            onValueChangeFinished = {
-                onUpdateTrackingCount(trackingCount.toInt())
-            }
-        )
-
-        ThresholdSlider(
-            label = "Min Tracking Distance",
-            value = minTrackingDistance,
-            valueRange = 0.1f..5f,
-            unit = "mi",
-            description = "Minimum distance traveled for tracking alert",
-            onValueChange = { minTrackingDistance = it },
-            onValueChangeFinished = {
-                onUpdateMinTrackingDistance(minTrackingDistance.toDouble() * 1609.0)
-            }
-        )
+private fun BleSettingsAdvancedPreview() {
+    FlockYouTheme {
+        ProvideAdvancedMode(advancedMode = true) {
+            BleSettingsContent(
+                settings = DetectionSettings(),
+                privilegeMode = PrivilegeMode.OEM(),
+                onTogglePattern = { _, _ -> },
+                onToggleGlobal = {},
+                onUpdateMinRssi = {},
+                onUpdateProximityRssi = {},
+                onUpdateTrackingDuration = {},
+                onUpdateTrackingCount = {}
+            )
+        }
     }
 }

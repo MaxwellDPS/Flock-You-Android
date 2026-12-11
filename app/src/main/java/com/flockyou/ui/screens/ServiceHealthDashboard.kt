@@ -191,7 +191,7 @@ private fun SensorRow(
             Text(text = row.statusWord, style = MaterialTheme.typography.bodySmall, color = wordColor)
         }
         if (expanded && expandable) {
-            SensorRowDetails(row)
+            SensorRowDetails(row, advanced)
         }
     }
 }
@@ -212,7 +212,7 @@ private fun advancedRowLine(row: HealthSensorRow): String? {
 }
 
 @Composable
-private fun SensorRowDetails(row: HealthSensorRow) {
+private fun SensorRowDetails(row: HealthSensorRow, advanced: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -232,6 +232,9 @@ private fun SensorRowDetails(row: HealthSensorRow) {
                 value = h.restartCount.toString(),
                 emphasis = if (h.restartCount > 0) StatusTone.WARNING.color() else null
             )
+            if (advanced) {
+                KeyValueRow(label = "Last restart", value = h.lastRestartTime?.let { UiTimeFormat.format(it, TIME_PATTERN) })
+            }
             if (h.restartBudgetExhaustedReported) {
                 KeyValueRow(label = "Restart limit", value = "Stopped restarting after repeated failures", mono = false, emphasis = StatusTone.ERROR.color())
             }
@@ -249,7 +252,11 @@ private fun SensorRowDetails(row: HealthSensorRow) {
         row.subsystemStatus?.let { status ->
             val p = status.presentation()
             KeyValueRow(label = "Subsystem", value = p.label, mono = false)
-            if (!p.detail.isNullOrBlank()) {
+            if (status is SubsystemStatus.Error) {
+                // Plain message in simple mode; the code is technical and shown in advanced mode.
+                KeyValueRow(label = "Detail", value = status.message, mono = false)
+                if (advanced) KeyValueRow(label = "Error code", value = status.code.toString())
+            } else if (!p.detail.isNullOrBlank()) {
                 val label = when (status) {
                     is SubsystemStatus.Paused -> "Paused because"
                     is SubsystemStatus.PermissionDenied -> "Missing permission"

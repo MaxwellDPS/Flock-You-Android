@@ -75,6 +75,9 @@ internal enum class NearbyTag(val label: String) {
  * @property idLineFull the same with the full address (advanced mode)
  * @property signalBars 1..4, see [signalBarsFor]
  * @property locateTarget "Locate tracker" target (BLE trackers only), else null
+ * @property trackerType the tracker brand behind a [NearbyTag.TRACKER] row when it can be told
+ *   (AirTag / Find My, Tile, SmartTag, or the pattern type), else null; used by the quiet-tracker
+ *   switches (see [nearbyQuietResult])
  */
 @Immutable
 internal data class NearbyDeviceRowModel(
@@ -86,7 +89,8 @@ internal data class NearbyDeviceRowModel(
     val idLine: String,
     val idLineFull: String,
     val signalBars: Int,
-    val locateTarget: LocateTarget?
+    val locateTarget: LocateTarget?,
+    val trackerType: DeviceType? = null
 )
 
 /** Pattern lookups behind the tag and id line; swappable in tests. */
@@ -214,10 +218,11 @@ internal fun nearbyDeviceRows(
 ): List<NearbyDeviceRowModel> = stableDeviceRows(devices).map { (key, device) ->
     val random = isRandomAddress(device)
     val target = if (isBle) lookup.locateTarget(device) else null
+    val patternType = lookup.patternDeviceType(device, isBle, random)
     val tag = classifyNearbyTag(
         isOwn = isOwnSeenDevice(device, isBle, ownKeys),
         isTracker = target != null,
-        patternType = lookup.patternDeviceType(device, isBle, random)
+        patternType = patternType
     )
     val manufacturer = device.manufacturer ?: if (random) null else lookup.prefixManufacturer(device.id)
     NearbyDeviceRowModel(
@@ -229,8 +234,60 @@ internal fun nearbyDeviceRows(
         idLine = nearbyIdLine(shortenAddress(device.id, random), random, manufacturer),
         idLineFull = nearbyIdLine(device.id, random, manufacturer),
         signalBars = signalBarsFor(device.rssi),
-        locateTarget = target
+        locateTarget = target,
+        trackerType = if (tag == NearbyTag.TRACKER) nearbyTrackerType(device, patternType) else null
     )
+}
+
+/** SIG company identifier of Apple (Bluetooth SIG assigned numbers, company identifiers: 0x004C). */
+private const val COMPANY_APPLE = 0x004C
+
+/** SIG company identifier of Tile, Inc. (Bluetooth SIG assigned numbers, company identifiers: 0x067C). */
+private const val COMPANY_TILE = 0x067C
+
+/** Tile service UUIDs, as in TrackerDatabase's "tile_tracker" signature. */
+private val TILE_SERVICE_UUIDS = setOf("FEED", "FE5A")
+
+private val TILE_NAME = Regex("^Tile.*", RegexOption.IGNORE_CASE)
+
+/** Short 16-bit form of a SIG base UUID ("0000FEED-0000-1000-8000-00805F9B34FB" -> "FEED"), else the input uppercased. */
+private fun shortUuid(uuid: String): String {
+    val u = uuid.trim().uppercase()
+    return if (u.length == 36 && u.startsWith("0000") && u.endsWith("-0000-1000-8000-00805F9B34FB")) u.substring(4, 8) else u
+}
+
+/** Lenient hex decoding of advert bytes ("1219..." or "12:19:..."); null when not hex. */
+private fun hexBytes(hex: String): ByteArray? {
+    val clean = hex.filter { it.isLetterOrDigit() }
+    if (clean.isEmpty() || clean.length % 2 != 0) return null
+    return try {
+        ByteArray(clean.length / 2) { i -> clean.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+    } catch (e: NumberFormatException) {
+        null
+    }
+}
+
+/**
+ * The quietable tracker brand of a nearby device tagged "Tracker", from its advert: an Apple Find
+ * My payload is AIRTAG (every Find My advert is classified AIRTAG, third-party tags included), the
+ * SmartTag service SAMSUNG_SMARTTAG, the Tile company id / service / name TILE_TRACKER; otherwise
+ * [patternType] when it is a tracker type, else null (generic trackers are never quieted).
+ */
+internal fun nearbyTrackerType(device: SeenDevice, patternType: DeviceType?): DeviceType? {
+    val apple = device.manufacturerData[COMPANY_APPLE]
+    if (apple != null && com.flockyou.detection.framework.TrackerDatabase.isFindMyPayload(COMPANY_APPLE, hexBytes(apple))) {
+        return DeviceType.AIRTAG
+    }
+    if (com.flockyou.detection.framework.TrackerDatabase.hasSmartTagService(device.serviceUuids)) {
+        return DeviceType.SAMSUNG_SMARTTAG
+    }
+    if (COMPANY_TILE in device.manufacturerData ||
+        device.serviceUuids.any { shortUuid(it) in TILE_SERVICE_UUIDS } ||
+        device.name?.let { TILE_NAME.matches(it) } == true
+    ) {
+        return DeviceType.TILE_TRACKER
+    }
+    return patternType?.takeIf { it in OwnDeviceMatcher.trackerDeviceTypes }
 }
 
 /** Normalised OUI key, as `OuiLookupViewModel.lookupResults` keys its map. */

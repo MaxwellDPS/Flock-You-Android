@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.flockyou.ui.screens
 
 import android.app.Application
@@ -9,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -21,12 +24,19 @@ import com.flockyou.data.SurfaceSettings
 import com.flockyou.data.SurfaceSettingsRepository
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.surface.SurfaceSignals
-import com.flockyou.ui.components.SectionHeader
+import androidx.compose.ui.tooling.preview.Preview
+import com.flockyou.ui.components.FlockTopBar
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.SettingsDivider
 import com.flockyou.ui.components.SettingsGroup
 import com.flockyou.ui.components.SettingsRow
-import com.flockyou.ui.components.SettingsSwitchRow
+import com.flockyou.ui.components.SwitchRow
+import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.FlockYouTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
@@ -63,9 +73,8 @@ class SurfaceSettingsViewModel @Inject constructor(
 
 /**
  * Settings for the home-screen widget, the Quick Settings tiles and how detection alerts
- * appear on a paired watch.
+ * appear on a paired watch. There are no destructive actions on this page.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SurfaceSettingsScreen(
     viewModel: SurfaceSettingsViewModel = hiltViewModel(),
@@ -73,13 +82,29 @@ fun SurfaceSettingsScreen(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val appLockEnabled by viewModel.appLockEnabled.collectAsStateWithLifecycle()
-    var showLevelDialog by remember { mutableStateOf(false) }
+    SurfaceSettingsContent(
+        settings = settings,
+        appLockEnabled = appLockEnabled,
+        onUpdate = viewModel::update,
+        onNavigateBack = onNavigateBack
+    )
+}
+
+@Composable
+private fun SurfaceSettingsContent(
+    settings: SurfaceSettings,
+    appLockEnabled: Boolean,
+    onUpdate: ((SurfaceSettings) -> SurfaceSettings) -> Unit,
+    onNavigateBack: () -> Unit
+) {
+    val advanced = LocalAdvancedMode.current
+    var showLevelDialog by rememberSaveable { mutableStateOf(false) }
 
     if (showLevelDialog) {
         WearMinLevelDialog(
             current = settings.wearMinLevel,
             onSelect = { level ->
-                viewModel.update { it.copy(wearMinLevel = level) }
+                onUpdate { it.copy(wearMinLevel = level) }
                 showLevelDialog = false
             },
             onDismiss = { showLevelDialog = false }
@@ -87,16 +112,7 @@ fun SurfaceSettingsScreen(
     }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Widget, Tiles & Watch") },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                }
-            )
-        }
+        topBar = { FlockTopBar(title = "Widget, tiles and watch", onBack = onNavigateBack) }
     ) { paddingValues ->
         LazyColumn(
             modifier = Modifier
@@ -105,26 +121,18 @@ fun SurfaceSettingsScreen(
             contentPadding = PaddingValues(FlockTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
-            item { SectionHeader(title = "Widget and Quick Settings tiles") }
-            item {
-                SurfaceSectionNote(
-                    "Add the widget from your launcher's widget list and the \"Scan\" and " +
-                        "\"Status\" tiles from the Quick Settings editor. They show whether " +
-                        "scanning is on and the highest threat level of the last hour."
-                )
-            }
-            item {
-                SettingsGroup {
-                    SettingsSwitchRow(
+            item(key = "widget_group", contentType = "group") {
+                SettingsGroup(title = "Widget and Quick Settings tiles") {
+                    SwitchRow(
                         icon = Icons.Default.VisibilityOff,
                         title = "Discreet mode",
                         subtitle = "Neutral label and icon, a plain level number, no device names " +
                             "and no threat wording on the widget and tiles",
                         checked = settings.discreetSurfaces,
-                        onCheckedChange = { on -> viewModel.update { it.copy(discreetSurfaces = on) } }
+                        onCheckedChange = { on -> onUpdate { it.copy(discreetSurfaces = on) } }
                     )
                     SettingsDivider()
-                    SettingsSwitchRow(
+                    SwitchRow(
                         icon = Icons.Default.Lock,
                         title = "Show details while app lock is on",
                         subtitle = if (appLockEnabled) {
@@ -134,32 +142,26 @@ fun SurfaceSettingsScreen(
                             "Only matters with app lock enabled (Security settings)"
                         },
                         checked = settings.showDetailWhenAppLocked,
-                        onCheckedChange = { on -> viewModel.update { it.copy(showDetailWhenAppLocked = on) } }
+                        onCheckedChange = { on -> onUpdate { it.copy(showDetailWhenAppLocked = on) } }
                     )
                 }
             }
-
-            item {
-                SectionHeader(
-                    title = "Alerts on a watch",
-                    modifier = Modifier.padding(top = FlockTheme.spacing.lg)
-                )
-            }
-            item {
+            item(key = "widget_note", contentType = "note") {
                 SurfaceSectionNote(
-                    "A paired watch mirrors the phone's alert notifications. No watch app " +
-                        "and no Google Play services are involved. Which alerts are raised at " +
-                        "all is set under Notifications."
+                    "Add the widget from your launcher's widget list and the \"Scan\" and " +
+                        "\"Status\" tiles from the Quick Settings editor. They show whether " +
+                        "scanning is on and the highest threat level of the last hour."
                 )
             }
-            item {
-                SettingsGroup {
-                    SettingsSwitchRow(
+
+            item(key = "watch_group", contentType = "group") {
+                SettingsGroup(title = "Alerts on a watch") {
+                    SwitchRow(
                         icon = Icons.Default.Watch,
                         title = "Send alerts to a paired watch",
                         subtitle = "Off: alerts stay on the phone",
                         checked = settings.bridgeToWearables,
-                        onCheckedChange = { on -> viewModel.update { it.copy(bridgeToWearables = on) } }
+                        onCheckedChange = { on -> onUpdate { it.copy(bridgeToWearables = on) } }
                     )
                     SettingsDivider()
                     SettingsRow(
@@ -174,42 +176,56 @@ fun SurfaceSettingsScreen(
                         showChevron = true
                     )
                     SettingsDivider()
-                    SettingsSwitchRow(
+                    SwitchRow(
                         icon = Icons.Default.Vibration,
                         title = "Vibration pattern per threat level",
                         subtitle = "Alerts use notification channels that carry the pattern, so a " +
                             "watch can tell the levels apart. The phone then vibrates through the " +
                             "channel instead of the app. Needs Vibrate on under Notifications",
                         checked = settings.levelVibrationChannels,
-                        onCheckedChange = { on -> viewModel.update { it.copy(levelVibrationChannels = on) } }
+                        onCheckedChange = { on -> onUpdate { it.copy(levelVibrationChannels = on) } }
                     )
                 }
             }
-
-            item {
-                SectionHeader(
-                    title = "Alert notifications (phone and watch)",
-                    modifier = Modifier.padding(top = FlockTheme.spacing.lg)
+            item(key = "watch_note", contentType = "note") {
+                SurfaceSectionNote(
+                    "A paired watch mirrors the phone's alert notifications. No watch app " +
+                        "and no Google Play services are involved. Which alerts are raised at " +
+                        "all is set under Notifications."
                 )
             }
-            item {
-                SettingsGroup {
-                    SettingsSwitchRow(
+
+            item(key = "alert_group", contentType = "group") {
+                SettingsGroup(title = "Alert notifications (phone and watch)") {
+                    SwitchRow(
                         icon = Icons.Default.VisibilityOff,
                         title = "Discreet alert text",
                         subtitle = "Alerts read \"New alert\" with a neutral icon; open the app to " +
                             "see what was detected",
                         checked = settings.discreetAlerts,
-                        onCheckedChange = { on -> viewModel.update { it.copy(discreetAlerts = on) } }
+                        onCheckedChange = { on -> onUpdate { it.copy(discreetAlerts = on) } }
                     )
                     SettingsDivider()
-                    SettingsSwitchRow(
+                    SwitchRow(
                         icon = Icons.Default.TouchApp,
                         title = "Action buttons",
                         subtitle = "\"Mark reviewed\" and \"Mark false positive\" on each alert",
                         checked = settings.alertActionsEnabled,
-                        onCheckedChange = { on -> viewModel.update { it.copy(alertActionsEnabled = on) } }
+                        onCheckedChange = { on -> onUpdate { it.copy(alertActionsEnabled = on) } }
                     )
+                }
+            }
+
+            if (advanced) {
+                item(key = "technical", contentType = "technical") {
+                    TechnicalDetailsSection(
+                        visibleInSimpleMode = false,
+                        modifier = Modifier.padding(top = FlockTheme.spacing.lg)
+                    ) {
+                        KeyValueRow(label = "appLockEnabled", value = appLockEnabled.toString())
+                        KeyValueRow(label = "wearMinLevel", value = settings.wearMinLevel.name)
+                        RawFieldsSection(obj = settings, title = "SurfaceSettings")
+                    }
                 }
             }
         }
@@ -270,3 +286,27 @@ private fun WearMinLevelDialog(
         }
     )
 }
+
+// region Previews
+
+@Preview(name = "Widget, tiles and watch - simple")
+@Composable
+private fun SurfaceSettingsSimplePreview() {
+    FlockYouTheme {
+        ProvideAdvancedMode(advancedMode = false) {
+            SurfaceSettingsContent(settings = SurfaceSettings(), appLockEnabled = true, onUpdate = {}, onNavigateBack = {})
+        }
+    }
+}
+
+@Preview(name = "Widget, tiles and watch - advanced", heightDp = 1400)
+@Composable
+private fun SurfaceSettingsAdvancedPreview() {
+    FlockYouTheme {
+        ProvideAdvancedMode(advancedMode = true) {
+            SurfaceSettingsContent(settings = SurfaceSettings(), appLockEnabled = false, onUpdate = {}, onNavigateBack = {})
+        }
+    }
+}
+
+// endregion

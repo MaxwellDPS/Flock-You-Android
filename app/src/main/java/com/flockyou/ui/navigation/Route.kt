@@ -67,6 +67,10 @@ sealed interface Route {
     @Serializable data object Places : Route
     @Serializable data object AllDetections : Route
     @Serializable data object SignaturePacks : Route
+    /**
+     * Legacy destination of the old Detection settings page ("detection_settings"). Kept so old
+     * links and `pending_route` keep working; it shows the same page as [Protection].
+     */
     @Serializable data object DetectionSettings : Route
     @Serializable data object Security : Route
     @Serializable data object DeviceIntegrity : Route
@@ -82,6 +86,31 @@ sealed interface Route {
     @Serializable data object ActiveProbes : Route
     @Serializable data object BugSweep : Route
     @Serializable data object TestMode : Route
+
+    /** Protection level page (Settings): preset and the per-sensor summary list. */
+    @Serializable data object Protection : Route
+
+    /** Notification and automation (broadcast intents, rules) settings page. */
+    @Serializable data object Automation : Route
+
+    /** Background scanning settings page (scan intervals, battery, restart behaviour). */
+    @Serializable data object BackgroundScanning : Route
+
+    /** Developer settings page (test mode, debug export, diagnostics). */
+    @Serializable data object Developer : Route
+
+    /** ESP32 USB sniffer settings page; gated by [OemFeatureFlags.ESP32_SNIFFER_ENABLED]. */
+    @Serializable data object EspSniffer : Route
+
+    /** Alert customization settings page (sounds, vibration, per-threat-level alerts). */
+    @Serializable data object AlertCustomization : Route
+
+    /**
+     * One sensor's device list and thresholds, pushed from [Protection]. [sensor] is one of
+     * [ProtectionSensors.all]; it must pass [isValidProtectionSensor].
+     */
+    @Serializable
+    data class ProtectionSensor(val sensor: String) : Route
 
     /**
      * Locate a BLE tracker. The property names are the navigation argument keys and must equal
@@ -125,6 +154,16 @@ sealed interface Route {
         /** Query key of the cell id in the [CELL_TOWER_NAME] string route. */
         internal const val CELL_TOWER_ARG_ID = "id"
 
+        /** Prefix of the old-style string route of [ProtectionSensor] (followed by `?sensor=`). */
+        const val PROTECTION_SENSOR_NAME = "protection_sensor"
+
+        /** Query key of the sensor id in the [PROTECTION_SENSOR_NAME] string route. */
+        internal const val PROTECTION_SENSOR_ARG = "sensor"
+
+        /** True when [id] names a sensor of [ProtectionSensors.all]. */
+        fun isValidProtectionSensor(id: String?): Boolean =
+            id != null && id in ProtectionSensors.all
+
         /** Longest cell id [CellTower] accepts. */
         const val MAX_CELL_ID_LENGTH = 64
 
@@ -140,7 +179,9 @@ sealed interface Route {
             UltrasonicDetection, SatelliteDetection, WifiSecurity, AiSettings, ServiceHealth,
             FlipperSettings, ActiveProbes, BugSweep, TestMode,
             Home, Detections, Cellular, Flipper,
-            Bluetooth, Gnss, CellInfo, CellTimeline
+            Bluetooth, Gnss, CellInfo, CellTimeline,
+            Protection, Automation, BackgroundScanning, Developer, EspSniffer,
+            AlertCustomization
         )
 
         private val byLegacyName: kotlin.collections.Map<String, Route> by lazy {
@@ -156,7 +197,7 @@ sealed interface Route {
             byLegacyName[trimmed]?.let { return it }
             val path = trimmed.substringBefore('?')
             if (path != TRACKER_LOCATE_NAME && path != DETECTION_DETAIL_NAME &&
-                path != CELL_TOWER_NAME
+                path != CELL_TOWER_NAME && path != PROTECTION_SENSOR_NAME
             ) return null
             val query = trimmed.substringAfter('?', missingDelimiterValue = "")
             val params = query.split('&')
@@ -169,6 +210,10 @@ sealed interface Route {
             if (path == DETECTION_DETAIL_NAME) {
                 val id = params[DETECTION_DETAIL_ARG_ID]
                 return if (DeepLink.isValidId(id)) DetectionDetail(id!!) else null
+            }
+            if (path == PROTECTION_SENSOR_NAME) {
+                val id = params[PROTECTION_SENSOR_ARG]
+                return if (isValidProtectionSensor(id)) ProtectionSensor(id!!) else null
             }
             if (path == CELL_TOWER_NAME) {
                 val id = params[CELL_TOWER_ARG_ID]
@@ -195,7 +240,7 @@ sealed interface Route {
 
 /**
  * The old string route of this destination (with its query for [Route.TrackerLocate],
- * [Route.DetectionDetail] and [Route.CellTower]).
+ * [Route.DetectionDetail], [Route.CellTower] and [Route.ProtectionSensor]).
  */
 val Route.legacyName: String
     get() = when (this) {
@@ -234,6 +279,14 @@ val Route.legacyName: String
         Route.Gnss -> "gnss"
         Route.CellInfo -> "cell_info"
         Route.CellTimeline -> "cell_timeline"
+        Route.Protection -> "protection"
+        Route.Automation -> "automation"
+        Route.BackgroundScanning -> "background_scanning"
+        Route.Developer -> "developer"
+        Route.EspSniffer -> "esp_sniffer"
+        Route.AlertCustomization -> "alert_customization"
+        is Route.ProtectionSensor ->
+            "${Route.PROTECTION_SENSOR_NAME}?${Route.PROTECTION_SENSOR_ARG}=${Route.encode(sensor)}"
         is Route.CellTower ->
             "${Route.CELL_TOWER_NAME}?${Route.CELL_TOWER_ARG_ID}=${Route.encode(cellId)}"
         is Route.DetectionDetail ->
@@ -254,6 +307,12 @@ fun Route.isEnabled(): Boolean = when (this) {
     Route.AiSettings -> OemFeatureFlags.AI_ENABLED
     Route.UltrasonicDetection -> OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED
     Route.FlipperSettings, Route.Flipper -> OemFeatureFlags.FLIPPER_ZERO_ENABLED
+    Route.EspSniffer -> OemFeatureFlags.ESP32_SNIFFER_ENABLED
+    is Route.ProtectionSensor -> when {
+        !Route.isValidProtectionSensor(sensor) -> false
+        sensor == ProtectionSensors.ULTRASONIC -> OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED
+        else -> true
+    }
     else -> true
 }
 
@@ -274,6 +333,10 @@ fun Route.Companion.detectionDetail(id: String): Route.DetectionDetail =
 /** The detail screen of the cell tower with this [cellId]. */
 fun Route.Companion.cellTower(cellId: String): Route.CellTower = Route.CellTower(cellId)
 
+/** The settings page of one protection sensor ([id] is one of [ProtectionSensors.all]). */
+fun Route.Companion.protectionSensor(id: String): Route.ProtectionSensor =
+    Route.ProtectionSensor(id)
+
 /** The locate screen for [target]; same arguments as [TrackerLocateArgs.route]. */
 fun Route.Companion.trackerLocate(target: LocateTarget): Route.TrackerLocate =
     Route.TrackerLocate(
@@ -281,3 +344,17 @@ fun Route.Companion.trackerLocate(target: LocateTarget): Route.TrackerLocate =
         name = target.name.orEmpty(),
         type = target.deviceType?.name.orEmpty()
     )
+
+/** Sensor ids of [Route.ProtectionSensor], one per detection protocol. */
+object ProtectionSensors {
+    const val CELLULAR = "cellular"
+    const val SATELLITE = "satellite"
+    const val BLE = "ble"
+    const val WIFI = "wifi"
+    const val GNSS = "gnss"
+    const val RF = "rf"
+    const val ULTRASONIC = "ultrasonic"
+
+    /** Every sensor id, in the order the Protection page lists them. */
+    val all: List<String> = listOf(BLE, WIFI, CELLULAR, SATELLITE, ULTRASONIC, GNSS, RF)
+}

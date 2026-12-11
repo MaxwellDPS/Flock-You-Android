@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import com.flockyou.monitoring.ScannerThreadingMonitor
 import com.flockyou.service.ScanStatus
+import com.flockyou.service.SubsystemStatus
 import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.RawField
@@ -44,6 +45,8 @@ private const val FAIR_SCORE = 60f
 internal fun ServiceHealthTechnicalDetails(
     health: ServiceHealthUiState,
     extra: HealthExtraStatus,
+    hardware: HardwareState,
+    hardwareFeatures: HardwareHealthFeatures,
     isBound: Boolean,
     errorItems: List<HealthErrorItem>,
     oemBuild: Boolean,
@@ -58,8 +61,9 @@ internal fun ServiceHealthTechnicalDetails(
         visibleInSimpleMode = true
     ) { adv ->
         // Reflective flattening runs on Dispatchers.Default and only while the advanced content is composed.
-        val raw = if (adv) rememberRawGroups(health, extra) else RawGroups.EMPTY
+        val raw = if (adv) rememberRawGroups(health, extra, hardware, hardwareFeatures) else RawGroups.EMPTY
         ServiceBlock(health, extra, isBound, errorItems, oemBuild, adv)
+        HardwareBlock(hardware, hardwareFeatures, adv)
         SeenDevicesBlock(health)
         ThreadingBlock(health.threadingSystemState, adv)
         ThreadingAlertsBlock(health.threadingAlerts, adv)
@@ -242,7 +246,84 @@ private fun ScannersBlock(
         )
     }
     if (advanced) {
+        sorted.forEach { (id, state) -> ScannerAdvancedRows(id, state) }
         rawScanners.forEach { group -> RawFieldsSection(fields = group.fields, title = group.title) }
+    }
+}
+
+/** Every per-scanner figure of manifest 15j as labelled rows (the raw section below repeats them, unlabelled). */
+@Composable
+private fun ScannerAdvancedRows(id: String, state: ScannerThreadingMonitor.ScannerThreadState) {
+    TechHeading("Scanner · ${scannerDisplayName(id)}")
+    KeyValueRow(label = "Scanner id", value = state.scannerId.ifBlank { id })
+    KeyValueRow(label = "Active threads / jobs", value = "${state.activeThreadCount} / ${state.activeJobCount}")
+    KeyValueRow(label = "Jobs started", value = state.totalJobsStarted.toString())
+    KeyValueRow(label = "Queue depth (now / max)", value = "${state.currentQueueDepth} / ${state.maxQueueDepth}")
+    KeyValueRow(
+        label = "Execution ms (min / avg / max)",
+        value = "${state.minExecutionTimeMs} / ${state.avgExecutionTimeMs.toLong()} / ${state.maxExecutionTimeMs}"
+    )
+    KeyValueRow(
+        label = "Successes / failures / items",
+        value = "${state.totalSuccesses} / ${state.totalFailures} / ${state.totalItemsProcessed}",
+        emphasis = if (state.totalFailures > 0) StatusTone.WARNING.color() else null
+    )
+    KeyValueRow(label = "Last execution", value = state.lastExecutionTime.takeIf { it > 0 }?.let { UiTimeFormat.format(it, TIME_PATTERN) })
+    KeyValueRow(label = "Last error at", value = state.lastErrorTime.takeIf { it > 0 }?.let { UiTimeFormat.format(it, TIME_PATTERN) })
+    KeyValueRow(label = "Last error", value = state.lastErrorMessage, mono = false)
+    if (state.isStalled || state.stalledDurationMs > 0) {
+        KeyValueRow(
+            label = "Stalled for",
+            value = healthDuration(state.stalledDurationMs),
+            emphasis = if (state.isStalled) StatusTone.ERROR.color() else null
+        )
+    }
+    KeyValueRow(label = "Thread names", value = state.threadNames.takeIf { it.isNotEmpty() }?.joinToString(", "))
+    state.recentErrors.forEachIndexed { index, error ->
+        KeyValueRow(
+            label = "Recent error ${index + 1}",
+            value = "${UiTimeFormat.format(error.timestamp, TIME_PATTERN)} · ${error.errorType} · ${error.message}",
+            mono = false
+        )
+    }
+}
+
+/**
+ * Raw Wi-Fi capture (monitor mode) and USB sniffer rows, each only when its feature flag is on. Advanced mode adds
+ * the IPC payload of the monitor status (error code included) and the sniffer counts.
+ */
+@Composable
+private fun HardwareBlock(hardware: HardwareState, features: HardwareHealthFeatures, advanced: Boolean) {
+    if (!features.wifiMonitor && !features.espSniffer) return
+    TechHeading("Hardware")
+    if (features.wifiMonitor) {
+        val status = hardware.wifiMonitorStatus
+        KeyValueRow(
+            label = "Raw Wi-Fi capture",
+            value = listOfNotNull(monitorStatusWord(status), monitorStatusDetail(status)).joinToString(" · "),
+            mono = false,
+            emphasis = when (status) {
+                is SubsystemStatus.Error -> StatusTone.ERROR.color()
+                is SubsystemStatus.PermissionDenied -> StatusTone.WARNING.color()
+                is SubsystemStatus.Paused -> StatusTone.PAUSED.color()
+                else -> null
+            }
+        )
+        if (advanced) {
+            KeyValueRow(label = "Wi-Fi monitor status", value = status.toIpcString())
+            if (status is SubsystemStatus.Error) {
+                KeyValueRow(label = "Wi-Fi monitor error code", value = status.code.toString())
+            }
+        }
+    }
+    if (features.espSniffer) {
+        val esp = hardware.espSnifferStatus
+        KeyValueRow(label = "USB sniffer boards", value = snifferStatusWord(esp), mono = false)
+        if (advanced) {
+            KeyValueRow(label = "Sniffer manager", value = if (esp.running) "Running" else "Stopped")
+            KeyValueRow(label = "Boards", value = "${esp.boards.size} · ${esp.boards.count { it.capturing }} capturing")
+            KeyValueRow(label = "Zigbee / Thread devices", value = "${esp.zigbeeThreadDevices} · ${esp.zigbeeThreadDeviceKeys.size} keys")
+        }
     }
 }
 
@@ -266,19 +347,30 @@ private data class RawGroups(val scanners: List<RawGroup>, val all: List<RawGrou
  * shown while a new one is computed.
  */
 @Composable
-private fun rememberRawGroups(health: ServiceHealthUiState, extra: HealthExtraStatus): RawGroups {
+private fun rememberRawGroups(
+    health: ServiceHealthUiState,
+    extra: HealthExtraStatus,
+    hardware: HardwareState,
+    hardwareFeatures: HardwareHealthFeatures
+): RawGroups {
     val groups by produceState(
         initialValue = RawGroups.EMPTY,
         health.detectorHealth, health.scanStats, health.threadingSystemState, health.threadingAlerts,
         health.recentErrors, health.threadingScannerStates, health.scanStatus, health.bleStatus,
-        health.wifiStatus, health.locationStatus, health.cellularStatus, health.satelliteStatus, extra
+        health.wifiStatus, health.locationStatus, health.cellularStatus, health.satelliteStatus, extra,
+        hardware, hardwareFeatures
     ) {
-        value = withContext(Dispatchers.Default) { buildRawGroups(health, extra) }
+        value = withContext(Dispatchers.Default) { buildRawGroups(health, extra, hardware, hardwareFeatures) }
     }
     return groups
 }
 
-private fun buildRawGroups(health: ServiceHealthUiState, extra: HealthExtraStatus): RawGroups {
+private fun buildRawGroups(
+    health: ServiceHealthUiState,
+    extra: HealthExtraStatus,
+    hardware: HardwareState,
+    hardwareFeatures: HardwareHealthFeatures
+): RawGroups {
     val scanners = health.threadingScannerStates.entries.sortedBy { it.key }.map { (id, state) ->
         RawGroup("Scanner · $id · all fields", flattenRawFields(state))
     }
@@ -290,7 +382,9 @@ private fun buildRawGroups(health: ServiceHealthUiState, extra: HealthExtraStatu
         "satellite" to health.satelliteStatus,
         "gnssMonitor" to extra.gnssMonitorStatus,
         "shannonDiag" to extra.shannonDiagStatus
-    ).flatMap { (name, status) ->
+    ).let { base ->
+        if (hardwareFeatures.wifiMonitor) base + ("wifiMonitor" to hardware.wifiMonitorStatus) else base
+    }.flatMap { (name, status) ->
         val p = status.presentation()
         listOf(
             RawField("$name.type", status.javaClass.simpleName),
@@ -311,6 +405,9 @@ private fun buildRawGroups(health: ServiceHealthUiState, extra: HealthExtraStatu
         }
         if (health.recentErrors.isNotEmpty()) {
             add(RawGroup("Service errors · all fields", flattenRawFields(health.recentErrors)))
+        }
+        if (hardwareFeatures.wifiMonitor || hardwareFeatures.espSniffer) {
+            add(RawGroup("Hardware · all fields", flattenRawFields(hardware)))
         }
     }
     return RawGroups(scanners, all)

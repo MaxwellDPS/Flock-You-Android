@@ -2,411 +2,298 @@ package com.flockyou.ui.screens
 
 import android.content.Intent
 import android.net.Uri
-import android.provider.Settings
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.QuestionMark
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VpnLock
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import com.flockyou.ui.theme.FlockFonts
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.PrivacySettings
 import com.flockyou.network.OrbotHelper
 import com.flockyou.network.TorConnectionStatus
-import kotlinx.coroutines.launch
-import java.util.*
+import com.flockyou.ui.components.ConfirmDialog
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.RawFieldsSection
+import com.flockyou.ui.components.SettingsDivider
+import com.flockyou.ui.components.SettingsGroup
+import com.flockyou.ui.components.SettingsRow
+import com.flockyou.ui.components.StatusChip
+import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.SwitchRow
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.FlockYouTheme
+
+/*
+ * Settings sections shared by the old Settings screen (until it is replaced) and the new pages:
+ * - NetworkPrivacySection: Tor / Orbot (Data and retention page)
+ * - AutomationBroadcastSection: Tasker / Automate intents (Alerts > Automation page)
+ * - DangerZoneSection: data-deleting settings and clear-data actions (Data and retention page)
+ * All are built on SettingsGroup / SwitchRow / SettingsRow.
+ */
 
 @Composable
 fun NetworkPrivacySection(viewModel: SettingsViewModel) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val networkSettings by viewModel.networkSettings.collectAsStateWithLifecycle()
     val isOrbotInstalled by viewModel.isOrbotInstalled.collectAsStateWithLifecycle()
     val isOrbotRunning by viewModel.isOrbotRunning.collectAsStateWithLifecycle()
     val torConnectionStatus by viewModel.torConnectionStatus.collectAsStateWithLifecycle()
     val isTorTesting by viewModel.isTorTesting.collectAsStateWithLifecycle()
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.VpnLock,
-                    contentDescription = null,
-                    tint = if (networkSettings.useTorProxy && isOrbotRunning)
-                        MaterialTheme.colorScheme.primary
-                    else
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Route Traffic via Tor",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = when {
-                            !isOrbotInstalled -> "Orbot not installed"
-                            !isOrbotRunning -> "Orbot not running"
-                            networkSettings.useTorProxy -> "All network requests use Tor"
-                            else -> "Direct connection"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = networkSettings.useTorProxy,
-                    onCheckedChange = { enabled ->
-                        scope.launch {
-                            viewModel.setUseTorProxy(enabled)
-                            viewModel.clearTorStatus()
-                        }
-                    },
-                    enabled = isOrbotInstalled
-                )
+    SettingsGroup(title = "Network") {
+        SwitchRow(
+            title = "Route traffic through Tor",
+            subtitle = when {
+                !isOrbotInstalled -> "Orbot not installed"
+                !isOrbotRunning -> "Orbot not running"
+                networkSettings.useTorProxy -> "All network requests use Tor"
+                else -> "Direct connection"
+            },
+            icon = Icons.Default.VpnLock,
+            checked = networkSettings.useTorProxy,
+            enabled = isOrbotInstalled,
+            onCheckedChange = { enabled ->
+                viewModel.setUseTorProxy(enabled)
+                viewModel.clearTorStatus()
             }
+        )
 
-            if (!isOrbotInstalled) {
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedButton(
+        when {
+            !isOrbotInstalled -> {
+                SettingsDivider()
+                SettingsRow(
+                    title = "Install Orbot",
+                    subtitle = "Opens the Orbot page on F-Droid",
+                    icon = Icons.Default.Download,
                     onClick = {
                         val intent = Intent(
                             Intent.ACTION_VIEW,
                             Uri.parse(OrbotHelper.ORBOT_FDROID_URL)
-                        ).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
+                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                         context.startActivity(intent)
                     },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Download, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Install Orbot")
-                }
-            } else if (networkSettings.useTorProxy && !isOrbotRunning) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Orbot is not running. Network requests will use direct connection.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = {
-                        viewModel.launchOrbot()
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Launch Orbot")
-                }
-            } else if (networkSettings.useTorProxy && isOrbotRunning) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Connected via Tor (${networkSettings.torProxyHost}:${networkSettings.torProxyPort})",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-
-                // Tor Exit IP Badge
+                    showChevron = true
+                )
+            }
+            networkSettings.useTorProxy && !isOrbotRunning -> {
+                SettingsDivider()
+                SettingsInlineNote(
+                    text = "Orbot is not running. Network requests will use direct connection.",
+                    tone = SettingsNoteTone.ERROR
+                )
+                SettingsRow(
+                    title = "Launch Orbot",
+                    icon = Icons.Default.PlayArrow,
+                    onClick = { viewModel.launchOrbot() },
+                    showChevron = true
+                )
+            }
+            networkSettings.useTorProxy && isOrbotRunning -> {
+                SettingsDivider()
+                SettingsRow(
+                    title = "Connected via Tor",
+                    subtitle = "${networkSettings.torProxyHost}:${networkSettings.torProxyPort}",
+                    icon = Icons.Default.CheckCircle,
+                    trailing = { StatusChip("Tor", StatusTone.ACTIVE) }
+                )
                 torConnectionStatus?.let { status ->
-                    Spacer(modifier = Modifier.height(12.dp))
-                    TorExitBadge(status = status)
+                    SettingsDivider()
+                    TorExitStatus(status = status)
                 }
-
-                // Test Connection Button
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedButton(
+                SettingsDivider()
+                SettingsRow(
+                    title = if (isTorTesting) "Testing..." else "Test connection",
+                    icon = Icons.Default.Refresh,
+                    enabled = !isTorTesting,
                     onClick = { viewModel.testTorConnection() },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !isTorTesting
-                ) {
-                    if (isTorTesting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Testing...")
-                    } else {
-                        Icon(Icons.Default.Refresh, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Test Connection")
+                    trailing = {
+                        if (isTorTesting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(FlockTheme.sizes.iconSm),
+                                strokeWidth = FlockTheme.spacing.xxs
+                            )
+                        }
                     }
-                }
+                )
             }
         }
     }
 }
 
+/** Result of the last "Test connection": Tor / not Tor / failed, exit IP, country and error. */
 @Composable
-private fun TorExitBadge(status: TorConnectionStatus) {
-    val backgroundColor = when {
-        status.isTor -> MaterialTheme.colorScheme.primaryContainer
-        status.isConnected -> MaterialTheme.colorScheme.tertiaryContainer
-        else -> MaterialTheme.colorScheme.errorContainer
+private fun TorExitStatus(status: TorConnectionStatus) {
+    val (label, tone) = when {
+        status.isTor -> "Tor connected" to StatusTone.ACTIVE
+        status.isConnected -> "Connected (not Tor)" to StatusTone.WARNING
+        else -> "Connection failed" to StatusTone.ERROR
     }
-    val contentColor = when {
-        status.isTor -> MaterialTheme.colorScheme.onPrimaryContainer
-        status.isConnected -> MaterialTheme.colorScheme.onTertiaryContainer
-        else -> MaterialTheme.colorScheme.onErrorContainer
-    }
-    val icon = when {
-        status.isTor -> Icons.Default.Shield
-        status.isConnected -> Icons.Default.Warning
-        else -> Icons.Default.Error
-    }
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = backgroundColor),
-        shape = RoundedCornerShape(8.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.md),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = when {
-                        status.isTor -> "Tor Connected"
-                        status.isConnected -> "Connected (Not Tor)"
-                        else -> "Connection Failed"
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = contentColor
-                )
+        StatusChip(label = label, tone = tone)
+        if (status.exitIp != null) {
+            KeyValueRow(label = "Exit IP", value = status.exitIp)
+            if (status.country != null) {
+                KeyValueRow(label = "Country", value = "${status.country} (${status.countryCode})", mono = false)
             }
-
-            if (status.exitIp != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Language,
-                        contentDescription = null,
-                        tint = contentColor.copy(alpha = 0.7f),
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Exit IP: ${status.exitIp}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FlockFonts.Mono,
-                        color = contentColor
-                    )
-                }
-
-                if (status.country != null) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Public,
-                            contentDescription = null,
-                            tint = contentColor.copy(alpha = 0.7f),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "${status.country} (${status.countryCode})",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = contentColor
-                        )
-                    }
-                }
-            }
-
-            if (status.error != null && !status.isTor) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = status.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = contentColor.copy(alpha = 0.7f)
-                )
-            }
+        }
+        if (status.error != null && !status.isTor) {
+            Text(
+                text = status.error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AutomationBroadcastSection(viewModel: SettingsViewModel) {
     val broadcastSettings by viewModel.broadcastSettings.collectAsStateWithLifecycle()
-    var showDetails by remember { mutableStateOf(false) }
+    var showDetails by rememberSaveable { mutableStateOf(false) }
+    val advanced = LocalAdvancedMode.current
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Share,
-                    contentDescription = null,
-                    tint = if (broadcastSettings.enabled)
-                        MaterialTheme.colorScheme.primary
-                    else
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Automation Broadcasts",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = if (broadcastSettings.enabled)
-                            "Broadcasting to Tasker, Automate, etc."
-                        else
-                            "Send intents to automation apps",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = broadcastSettings.enabled,
-                    onCheckedChange = { enabled ->
-                        viewModel.setBroadcastEnabled(enabled)
-                    }
-                )
-            }
+    SettingsGroup(title = "Automation broadcasts") {
+        SwitchRow(
+            title = "Automation broadcasts",
+            subtitle = if (broadcastSettings.enabled) {
+                "Broadcasting to Tasker, Automate, etc."
+            } else {
+                "Send intents to automation apps"
+            },
+            icon = Icons.Default.Share,
+            checked = broadcastSettings.enabled,
+            onCheckedChange = { viewModel.setBroadcastEnabled(it) }
+        )
 
-            if (broadcastSettings.enabled) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Divider()
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Expand/collapse details
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showDetails = !showDetails },
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Configure broadcast events",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+        if (broadcastSettings.enabled) {
+            SettingsDivider()
+            SettingsRow(
+                title = "Configure broadcast events",
+                onClick = { showDetails = !showDetails },
+                trailing = {
                     Icon(
                         imageVector = if (showDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
+                        contentDescription = if (showDetails) "Collapse" else "Expand",
                         tint = MaterialTheme.colorScheme.primary
                     )
                 }
+            )
 
-                if (showDetails) {
-                    Spacer(modifier = Modifier.height(12.dp))
+            if (showDetails) {
+                SettingsDivider()
+                SwitchRow(
+                    title = "Device detections",
+                    subtitle = "BLE/WiFi surveillance devices",
+                    checked = broadcastSettings.broadcastOnDetection,
+                    onCheckedChange = { viewModel.setBroadcastOnDetection(it) }
+                )
+                SwitchRow(
+                    title = "Cellular anomalies",
+                    subtitle = "IMSI catcher detection",
+                    checked = broadcastSettings.broadcastOnCellularAnomaly,
+                    onCheckedChange = { viewModel.setBroadcastOnCellular(it) }
+                )
+                SwitchRow(
+                    title = "Satellite anomalies",
+                    subtitle = "NTN/satellite threats",
+                    checked = broadcastSettings.broadcastOnSatelliteAnomaly,
+                    onCheckedChange = { viewModel.setBroadcastOnSatellite(it) }
+                )
+                SwitchRow(
+                    title = "WiFi anomalies",
+                    subtitle = "Evil twins, deauth attacks",
+                    checked = broadcastSettings.broadcastOnWifiAnomaly,
+                    onCheckedChange = { viewModel.setBroadcastOnWifi(it) }
+                )
+                SwitchRow(
+                    title = "RF anomalies",
+                    subtitle = "Jammers, drones, surveillance",
+                    checked = broadcastSettings.broadcastOnRfAnomaly,
+                    onCheckedChange = { viewModel.setBroadcastOnRf(it) }
+                )
+                SwitchRow(
+                    title = "Ultrasonic beacons",
+                    subtitle = "Audio tracking beacons",
+                    checked = broadcastSettings.broadcastOnUltrasonic,
+                    onCheckedChange = { viewModel.setBroadcastOnUltrasonic(it) }
+                )
+                SettingsDivider()
+                SwitchRow(
+                    title = "Include location",
+                    subtitle = "Add GPS coordinates to broadcasts",
+                    icon = Icons.Default.LocationOn,
+                    checked = broadcastSettings.includeLocation,
+                    onCheckedChange = { viewModel.setBroadcastIncludeLocation(it) }
+                )
+                SettingsDivider()
 
-                    // Event toggles
-                    BroadcastToggle(
-                        label = "Device Detections",
-                        description = "BLE/WiFi surveillance devices",
-                        checked = broadcastSettings.broadcastOnDetection,
-                        onCheckedChange = { viewModel.setBroadcastOnDetection(it) }
-                    )
-                    BroadcastToggle(
-                        label = "Cellular Anomalies",
-                        description = "IMSI catcher detection",
-                        checked = broadcastSettings.broadcastOnCellularAnomaly,
-                        onCheckedChange = { viewModel.setBroadcastOnCellular(it) }
-                    )
-                    BroadcastToggle(
-                        label = "Satellite Anomalies",
-                        description = "NTN/satellite threats",
-                        checked = broadcastSettings.broadcastOnSatelliteAnomaly,
-                        onCheckedChange = { viewModel.setBroadcastOnSatellite(it) }
-                    )
-                    BroadcastToggle(
-                        label = "WiFi Anomalies",
-                        description = "Evil twins, deauth attacks",
-                        checked = broadcastSettings.broadcastOnWifiAnomaly,
-                        onCheckedChange = { viewModel.setBroadcastOnWifi(it) }
-                    )
-                    BroadcastToggle(
-                        label = "RF Anomalies",
-                        description = "Jammers, drones, surveillance",
-                        checked = broadcastSettings.broadcastOnRfAnomaly,
-                        onCheckedChange = { viewModel.setBroadcastOnRf(it) }
-                    )
-                    BroadcastToggle(
-                        label = "Ultrasonic Beacons",
-                        description = "Audio tracking beacons",
-                        checked = broadcastSettings.broadcastOnUltrasonic,
-                        onCheckedChange = { viewModel.setBroadcastOnUltrasonic(it) }
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Divider()
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Include location toggle
-                    BroadcastToggle(
-                        label = "Include Location",
-                        description = "Add GPS coordinates to broadcasts",
-                        checked = broadcastSettings.includeLocation,
-                        onCheckedChange = { viewModel.setBroadcastIncludeLocation(it) }
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Minimum threat level dropdown
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.md),
+                    verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+                ) {
                     Text(
-                        text = "Minimum Threat Level",
-                        style = MaterialTheme.typography.bodyMedium
+                        text = "Minimum threat level",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    val levels = listOf("INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL")
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
                     ) {
-                        levels.forEach { level ->
+                        BROADCAST_LEVELS.forEach { level ->
                             FilterChip(
                                 selected = broadcastSettings.minThreatLevel == level,
                                 onClick = { viewModel.setBroadcastMinThreatLevel(level) },
@@ -415,8 +302,6 @@ fun AutomationBroadcastSection(viewModel: SettingsViewModel) {
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-
                     // Optional single receiving app (otherwise any installed app can listen)
                     com.flockyou.ui.components.settings.BroadcastTargetPackageField(
                         currentTarget = broadcastSettings.targetPackage,
@@ -424,274 +309,339 @@ fun AutomationBroadcastSection(viewModel: SettingsViewModel) {
                         onSave = { viewModel.setBroadcastTargetPackage(it) }
                     )
 
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Intent action info
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                        )
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(
-                                text = "Intent Actions:",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "com.flockyou.DETECTION\ncom.flockyou.CELLULAR_ANOMALY\ncom.flockyou.SATELLITE_ANOMALY\ncom.flockyou.WIFI_ANOMALY\ncom.flockyou.RF_ANOMALY\ncom.flockyou.ULTRASONIC",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FlockFonts.Mono,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                    Text(
+                        text = "Intent actions",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = BROADCAST_ACTIONS.joinToString("\n"),
+                        style = FlockTheme.typography.dataSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
+            }
+        }
+
+        if (advanced) {
+            // Every stored broadcast field, including ones without a row above (e.g. GNSS)
+            SettingsDivider()
+            Column(modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm)) {
+                RawFieldsSection(obj = broadcastSettings, title = "Broadcast settings (all fields)")
             }
         }
     }
 }
 
-@Composable
-private fun BroadcastToggle(
-    label: String,
-    description: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange
-        )
-    }
-}
+private val BROADCAST_LEVELS = listOf("INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL")
+
+private val BROADCAST_ACTIONS = listOf(
+    "com.flockyou.DETECTION",
+    "com.flockyou.CELLULAR_ANOMALY",
+    "com.flockyou.SATELLITE_ANOMALY",
+    "com.flockyou.WIFI_ANOMALY",
+    "com.flockyou.RF_ANOMALY",
+    "com.flockyou.ULTRASONIC"
+)
 
 /**
- * Danger Zone Section - Groups all destructive settings visually
- * with warning styling and summary of active dangerous settings
+ * Data-deleting settings and clear-data actions.
+ *
+ * The first three parameters are the original signature (old Settings screen): a summary of the
+ * active data-deleting settings plus links to the Privacy and Emergency wipe pages. The Data and
+ * retention page passes the action callbacks instead and hides the links. Every clear action asks
+ * first with [ConfirmDialog].
+ *
+ * @param onWipeAllData shows "Wipe all data now" when set (deletes every detection and service history)
+ * @param onClearMemoryOnly shows "Clear memory-only detections" when set and ephemeral mode is on
+ * @param onQuickWipeConfirmationChange shows the Quick Wipe tile confirmation switch when set
  */
 @Composable
 fun DangerZoneSection(
     privacySettings: PrivacySettings,
     onNavigateToPrivacy: () -> Unit,
-    onNavigateToNuke: () -> Unit
+    onNavigateToNuke: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: String = "Danger zone",
+    showPrivacyLink: Boolean = true,
+    showNukeLink: Boolean = true,
+    onWipeAllData: (() -> Unit)? = null,
+    onClearMemoryOnly: (() -> Unit)? = null,
+    onQuickWipeConfirmationChange: ((Boolean) -> Unit)? = null
 ) {
-    // Count active dangerous settings for the summary
-    val activeDangerousSettings = mutableListOf<String>()
-    if (privacySettings.ephemeralModeEnabled) activeDangerousSettings.add("Ephemeral Mode")
-    if (privacySettings.autoPurgeOnScreenLock) activeDangerousSettings.add("Auto-Purge on Lock")
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        // Danger Zone Header with warning styling
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
-            ),
-            shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 0.dp, bottomEnd = 0.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(28.dp)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = "DANGER ZONE",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                    Text(
-                        text = "Settings that can permanently delete your data",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer
-                    )
-                }
-            }
+    val activeDangerousSettings = remember(privacySettings) {
+        buildList {
+            if (privacySettings.ephemeralModeEnabled) add("Ephemeral mode")
+            if (privacySettings.autoPurgeOnScreenLock) add("Auto-purge on screen lock")
         }
+    }
+    var confirmWipe by rememberSaveable { mutableStateOf(false) }
+    var confirmClearMemory by rememberSaveable { mutableStateOf(false) }
+    val nukeLink = showNukeLink && OemFeatureFlags.NUKE_ENABLED
 
-        // Active Dangerous Settings Summary Card (if any active)
-        if (activeDangerousSettings.isNotEmpty()) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.1f)
-                ),
-                shape = RoundedCornerShape(0.dp)
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.NotificationsActive,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Active Dangerous Settings:",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    activeDangerousSettings.forEach { setting ->
-                        Row(
-                            modifier = Modifier.padding(start = 26.dp, top = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.FiberManualRecord,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(8.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = setting,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Privacy & Data Settings Card
-        DangerousSettingCard(
-            icon = Icons.Default.PrivacyTip,
-            title = "Privacy & Data",
-            subtitle = "Ephemeral mode, data retention, quick wipe",
-            consequenceText = "Can immediately delete all detection history",
-            onClick = onNavigateToPrivacy,
-            isLast = !OemFeatureFlags.NUKE_ENABLED
+    SettingsGroup(modifier = modifier, title = title) {
+        SettingsInlineNote(
+            text = "Settings and actions here can permanently delete your data.",
+            tone = SettingsNoteTone.ERROR,
+            icon = Icons.Default.Warning
         )
 
-        // Emergency Wipe Settings Card (absent when the build compiles the nuke feature out)
-        if (OemFeatureFlags.NUKE_ENABLED) {
-            Spacer(modifier = Modifier.height(1.dp))
+        if (activeDangerousSettings.isNotEmpty()) {
+            SettingsDivider()
+            SettingsRow(
+                title = "Active data-deleting settings",
+                subtitle = activeDangerousSettings.joinToString(", "),
+                icon = Icons.Default.NotificationsActive,
+                trailing = { StatusChip("${activeDangerousSettings.size} on", StatusTone.WARNING) }
+            )
+        }
 
-            DangerousSettingCard(
+        if (onWipeAllData != null) {
+            SettingsDivider()
+            DestructiveRow(
+                title = "Wipe all data now",
+                subtitle = "Immediately delete all detection history",
                 icon = Icons.Default.DeleteForever,
+                onClick = { confirmWipe = true }
+            )
+        }
+
+        if (onClearMemoryOnly != null && privacySettings.ephemeralModeEnabled) {
+            SettingsDivider()
+            DestructiveRow(
+                title = "Clear memory-only detections",
+                subtitle = "Delete the detections held in RAM by ephemeral mode",
+                icon = Icons.Default.DeleteSweep,
+                onClick = { confirmClearMemory = true }
+            )
+        }
+
+        if (onQuickWipeConfirmationChange != null) {
+            SettingsDivider()
+            SwitchRow(
+                title = "Require confirmation",
+                subtitle = "Ask before wiping via Quick Settings tile",
+                icon = Icons.Default.QuestionMark,
+                checked = privacySettings.quickWipeRequiresConfirmation,
+                onCheckedChange = onQuickWipeConfirmationChange
+            )
+            SettingsInlineNote(
+                text = "Add \"Quick Wipe\" to your Quick Settings panel for one-tap data deletion."
+            )
+        }
+
+        if (showPrivacyLink) {
+            SettingsDivider()
+            DestructiveRow(
+                title = "Privacy & Data",
+                subtitle = "Ephemeral mode, data retention, quick wipe. Can immediately delete all detection history.",
+                icon = Icons.Default.PrivacyTip,
+                onClick = onNavigateToPrivacy,
+                showChevron = true
+            )
+        }
+
+        if (nukeLink) {
+            SettingsDivider()
+            DestructiveRow(
                 title = "Emergency Wipe",
-                subtitle = "Auto-nuke triggers, duress PIN, dead man's switch",
-                consequenceText = "Can automatically wipe data based on triggers",
+                subtitle = "Auto-nuke triggers, duress PIN, dead man's switch. Can automatically wipe data based on triggers.",
+                icon = Icons.Default.DeleteForever,
                 onClick = onNavigateToNuke,
-                isLast = true
+                showChevron = true
+            )
+        }
+    }
+
+    if (confirmWipe && onWipeAllData != null) {
+        ConfirmDialog(
+            title = "Wipe all data now?",
+            message = WIPE_ALL_MESSAGE,
+            confirmLabel = "Delete all data",
+            onConfirm = {
+                confirmWipe = false
+                onWipeAllData()
+            },
+            onDismiss = { confirmWipe = false },
+            destructive = true,
+            icon = Icons.Default.DeleteForever
+        )
+    }
+
+    if (confirmClearMemory && onClearMemoryOnly != null) {
+        ConfirmDialog(
+            title = "Clear memory-only detections?",
+            message = "This deletes every detection ephemeral mode is holding in memory, in the app and in the " +
+                "scanning service. It cannot be undone.",
+            confirmLabel = "Clear",
+            onConfirm = {
+                confirmClearMemory = false
+                onClearMemoryOnly()
+            },
+            onDismiss = { confirmClearMemory = false },
+            destructive = true,
+            icon = Icons.Default.DeleteSweep
+        )
+    }
+}
+
+private const val WIPE_ALL_MESSAGE =
+    "This is irreversible. The following will be permanently deleted:\n" +
+        "- All BLE device detections\n" +
+        "- All WiFi network detections\n" +
+        "- All cellular anomaly records\n" +
+        "- All satellite connection logs\n" +
+        "- All stored location data\n" +
+        "- Complete detection history"
+
+/** A settings row whose title and icon use the error role, for data-deleting actions and links. */
+@Composable
+private fun DestructiveRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    showChevron: Boolean = false
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = FlockTheme.sizes.rowMinHeight)
+            .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.lg)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.size(FlockTheme.sizes.iconMd)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.error
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (showChevron) {
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
             )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Tone of a [SettingsInlineNote]. */
+internal enum class SettingsNoteTone { INFO, WARNING, ERROR }
+
+/**
+ * One-line or short explanatory note inside a settings group (icon + bodySmall text), indented like a row.
+ */
 @Composable
-private fun DangerousSettingCard(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    consequenceText: String,
-    onClick: () -> Unit,
-    isLast: Boolean = false
+internal fun SettingsInlineNote(
+    text: String,
+    modifier: Modifier = Modifier,
+    tone: SettingsNoteTone = SettingsNoteTone.INFO,
+    icon: ImageVector = when (tone) {
+        SettingsNoteTone.INFO -> Icons.Default.Info
+        SettingsNoteTone.WARNING, SettingsNoteTone.ERROR -> Icons.Default.Warning
+    }
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onClick,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.15f)
-        ),
-        shape = if (isLast) {
-            RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 12.dp, bottomEnd = 12.dp)
-        } else {
-            RoundedCornerShape(0.dp)
-        }
+    val color: Color = when (tone) {
+        SettingsNoteTone.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
+        SettingsNoteTone.WARNING -> FlockTheme.colors.statusWarning
+        SettingsNoteTone.ERROR -> MaterialTheme.colorScheme.error
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.size(FlockTheme.sizes.iconSm)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (tone == SettingsNoteTone.INFO) MaterialTheme.colorScheme.onSurfaceVariant else color,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+// ==================== PREVIEWS ====================
+
+@Composable
+private fun DangerZonePreviewContent() {
+    Column(
+        modifier = Modifier
+            .background(MaterialTheme.colorScheme.background)
+            .padding(FlockTheme.spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.lg)
+    ) {
+        DangerZoneSection(
+            privacySettings = PrivacySettings(ephemeralModeEnabled = true, autoPurgeOnScreenLock = true),
+            onNavigateToPrivacy = {},
+            onNavigateToNuke = {},
+            title = "Clear data",
+            showPrivacyLink = false,
+            showNukeLink = false,
+            onWipeAllData = {},
+            onClearMemoryOnly = {},
+            onQuickWipeConfirmationChange = {}
+        )
+        DangerZoneSection(
+            privacySettings = PrivacySettings(),
+            onNavigateToPrivacy = {},
+            onNavigateToNuke = {}
+        )
+        SettingsGroup(title = "Tor status") {
+            TorExitStatus(
+                TorConnectionStatus(
+                    isConnected = true,
+                    isTor = true,
+                    exitIp = "185.220.101.1",
+                    country = "Germany",
+                    countryCode = "DE"
                 )
-                Spacer(modifier = Modifier.width(16.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Default.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+            )
+            SettingsDivider()
+            TorExitStatus(
+                TorConnectionStatus(
+                    isConnected = false,
+                    isTor = false,
+                    exitIp = null,
+                    country = null,
+                    countryCode = null,
+                    error = "Proxy refused the connection"
                 )
-            }
-            // Consequence statement
-            Spacer(modifier = Modifier.height(8.dp))
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.1f)
-                )
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = consequenceText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
+            )
         }
     }
+}
+
+@Preview(name = "Danger zone + Tor status - dark")
+@Composable
+private fun DangerZoneDarkPreview() {
+    FlockYouTheme { ProvideAdvancedMode(advancedMode = false) { DangerZonePreviewContent() } }
+}
+
+@Preview(name = "Danger zone + Tor status - light")
+@Composable
+private fun DangerZoneLightPreview() {
+    FlockYouTheme(darkTheme = false) { ProvideAdvancedMode(advancedMode = false) { DangerZonePreviewContent() } }
 }

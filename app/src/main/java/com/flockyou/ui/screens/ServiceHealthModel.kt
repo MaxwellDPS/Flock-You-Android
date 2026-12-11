@@ -46,7 +46,11 @@ internal data class HealthSensorFeatures(
     val ultrasonic: Boolean,
     val rf: Boolean,
     val shannon: Boolean,
-    val oemBuild: Boolean
+    val oemBuild: Boolean,
+    /** OemFeatureFlags.WIFI_MONITOR_ENABLED: adds the "Raw Wi-Fi capture (monitor mode)" row. */
+    val wifiMonitor: Boolean = false,
+    /** OemFeatureFlags.ESP32_SNIFFER_ENABLED: adds the "USB sniffer boards" row. */
+    val espSniffer: Boolean = false
 ) {
     companion object {
         fun fromBuild(): HealthSensorFeatures = try {
@@ -54,11 +58,15 @@ internal data class HealthSensorFeatures(
                 ultrasonic = com.flockyou.config.OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED,
                 rf = com.flockyou.config.OemFeatureFlags.FLIPPER_ZERO_ENABLED,
                 shannon = com.flockyou.config.OemFeatureFlags.SHANNON_DIAG_ENABLED,
-                oemBuild = com.flockyou.BuildConfig.IS_OEM_BUILD
+                oemBuild = com.flockyou.BuildConfig.IS_OEM_BUILD,
+                wifiMonitor = com.flockyou.config.OemFeatureFlags.WIFI_MONITOR_ENABLED,
+                espSniffer = com.flockyou.config.OemFeatureFlags.ESP32_SNIFFER_ENABLED
             )
         } catch (e: Throwable) {
             // BuildConfig missing (plain JVM tests): every optional sensor is part of the build.
-            HealthSensorFeatures(ultrasonic = true, rf = true, shannon = true, oemBuild = true)
+            HealthSensorFeatures(
+                ultrasonic = true, rf = true, shannon = true, oemBuild = true, wifiMonitor = true, espSniffer = true
+            )
         }
     }
 }
@@ -72,10 +80,15 @@ internal data class HealthSensorInputs(
     val cellularStatus: SubsystemStatus,
     val satelliteStatus: SubsystemStatus,
     val gnssMonitorStatus: SubsystemStatus,
-    val shannonDiagStatus: SubsystemStatus
+    val shannonDiagStatus: SubsystemStatus,
+    /** ESP32 sniffer and Wi-Fi monitor status (MainViewModel.hardwareState). */
+    val hardware: HardwareState = HardwareState()
 )
 
-/** Sensor rows in the order of the design: Cellular, Bluetooth LE, Wi-Fi, Satellite, GNSS, Ultrasonic, modem. */
+/**
+ * Sensor rows in the order of the design: Cellular, Bluetooth LE, Wi-Fi, Satellite, GNSS, Ultrasonic, RF, then the
+ * hardware rows (raw Wi-Fi capture, USB sniffer boards; only when their feature flag is on) and the modem.
+ */
 internal fun healthSensorRows(
     inputs: HealthSensorInputs,
     features: HealthSensorFeatures = HealthSensorFeatures.fromBuild()
@@ -95,6 +108,11 @@ internal fun healthSensorRows(
     if (features.rf) {
         rows += resolveSensorRow("rf", "RF (Flipper)", null, DetectorHealthStatus.DETECTOR_RF_SIGNAL, h)
     }
+    rows += hardwareHealthRows(
+        state = inputs.hardware,
+        wifiMonitorEnabled = features.wifiMonitor,
+        espSnifferEnabled = features.espSniffer
+    )
     // Modem diagnostics: OEM builds, or whenever the session reports something other than Idle.
     if (features.shannon && (features.oemBuild || inputs.shannonDiagStatus !is SubsystemStatus.Idle)) {
         rows += resolveSensorRow("shannon", "Modem diagnostics", inputs.shannonDiagStatus, null, h)

@@ -265,6 +265,14 @@ class MainViewModel @Inject constructor(
         viewModelScope, _uiState, serviceConnection.serviceFlags, serviceConnection.batteryState
     )
 
+    /**
+     * ESP32 sniffer and Wi-Fi monitor status (MainFeatureFlows.kt). Not part of MainUiState or
+     * any other slice: only the screens that show it collect it (service health, ESP32 settings,
+     * the Wi-Fi / BLE / RF sensor screens, Nearby), so sniffer ticks recompose nothing else.
+     */
+    val hardwareState: StateFlow<HardwareState> = hardwareStateFlow(serviceConnection.serviceFlags)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HardwareState())
+
     /** Badge of the Detections destination: detections that need the user's attention. */
     val detectionsBadgeCount: StateFlow<Int> = detectionsBadgeCountFlow(viewModelScope, homeState)
 

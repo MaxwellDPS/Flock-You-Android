@@ -9,6 +9,9 @@ import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.data.PrivacySettingsRepository
+import com.flockyou.data.DetectionSettingsRepository
+import com.flockyou.data.QuietTrackerPolicy
+import com.flockyou.data.quietedTrackerTypes
 import com.flockyou.service.ScanningServiceConnection
 import dagger.hilt.android.lifecycle.HiltViewModel
 import com.flockyou.detection.remoteid.RemoteIdSnapshot
@@ -68,6 +71,48 @@ data class MapLocationSummary(
 internal val mapSheetOrder: Comparator<Detection> =
     compareByDescending<Detection> { it.threatLevel.severity }.thenByDescending { it.timestamp }
 
+/**
+ * Quiet trackers on the map (rule: [QuietTrackerPolicy]).
+ *
+ * @property hiddenCount detections the switches quiet among the filtered ones (the same whether
+ *   they are shown or not); the map overlay shows a "Show" row while it is above 0
+ * @property showing the user tapped "Show": quieted trackers are on the map
+ * @property quietedShownIds ids of quieted detections drawn while [showing]; their sheet is
+ *   marked "Quieted" in advanced mode
+ */
+data class MapQuietState(
+    val hiddenCount: Int = 0,
+    val showing: Boolean = false,
+    val quietedShownIds: Set<String> = emptySet()
+)
+
+/** The filtered detections split by the quiet-tracker switches. */
+internal data class MapQuietSplit(
+    val visible: List<Detection>,
+    val state: MapQuietState
+)
+
+/**
+ * Applies the quiet-tracker switches to the map's filtered detections: quieted trackers are
+ * removed unless [showHidden]; order is kept. Pure, runs on Dispatchers.Default.
+ */
+internal fun mapQuietSplit(
+    detections: List<Detection>,
+    quietedTypes: Set<DeviceType>,
+    correlatedIds: Set<String>,
+    showHidden: Boolean
+): MapQuietSplit {
+    if (quietedTypes.isEmpty()) return MapQuietSplit(detections, MapQuietState(showing = showHidden))
+    val quieted = HashSet<String>()
+    for (d in detections) if (QuietTrackerPolicy.isQuietedTracker(d, quietedTypes, correlatedIds)) quieted.add(d.id)
+    if (quieted.isEmpty()) return MapQuietSplit(detections, MapQuietState(showing = showHidden))
+    return if (showHidden) {
+        MapQuietSplit(detections, MapQuietState(quieted.size, true, quieted))
+    } else {
+        MapQuietSplit(detections.filterNot { it.id in quieted }, MapQuietState(quieted.size, false))
+    }
+}
+
 /** Initial map zoom (the whole USA); also the "not yet fitted" marker for the first auto-fit. */
 internal const val MAP_INITIAL_ZOOM = 4.0
 
@@ -76,24 +121,75 @@ internal const val MAP_INITIAL_ZOOM = 4.0
 class MapViewModel @Inject constructor(
     private val repository: DetectionRepository,
     private val privacySettingsRepository: PrivacySettingsRepository,
-    private val serviceConnection: ScanningServiceConnection
+    private val serviceConnection: ScanningServiceConnection,
+    // Quiet-tracker switches; nullable with a default so callers that build the view model by hand
+    // (instrumented tests) keep compiling: null = no tracker is quieted
+    private val detectionSettingsRepository: DetectionSettingsRepository? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MapUiState())
     val uiState: StateFlow<MapUiState> = _uiState.asStateFlow()
 
-    /**
-     * Flow of filtered detections with location
-     */
-    val detectionsWithLocation: StateFlow<List<Detection>> = _uiState
+    /** Detections that pass the user's filters, before the quiet-tracker switches. */
+    private val userFilteredDetections: Flow<List<Detection>> = _uiState
         .map { state -> getFilteredDetections(state) }
         .distinctUntilChanged()
         .flowOn(Dispatchers.Default)
+
+    /** "Show" on the quiet-tracker row. UI state only: hidden again when the map is reopened. */
+    private val showQuietedTrackers = MutableStateFlow(false)
+
+    /** The brands switched to quiet and the ids a correlation keeps loud. */
+    private val quietRules: Flow<Pair<Set<DeviceType>, Set<String>>> = combine(
+        detectionSettingsRepository?.settings
+            ?.map { it.quietedTrackerTypes() }
+            ?.distinctUntilChanged()
+            ?: flowOf(emptySet()),
+        serviceConnection.correlatedThreats
+            .map { QuietTrackerPolicy.correlatedIds(it) }
+            .distinctUntilChanged()
+    ) { types, correlated -> types to correlated }
+
+    private val quietSplit: StateFlow<MapQuietSplit> = combine(
+        userFilteredDetections,
+        quietRules,
+        showQuietedTrackers
+    ) { detections, (types, correlated), show ->
+        mapQuietSplit(detections, types, correlated, show)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = MapQuietSplit(emptyList(), MapQuietState())
+        )
+
+    /**
+     * Flow of filtered detections with location: the user's filters, then the quiet-tracker
+     * switches (quieted trackers are left out unless shown).
+     */
+    val detectionsWithLocation: StateFlow<List<Detection>> = quietSplit
+        .map { it.visible }
+        .distinctUntilChanged()
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = emptyList()
         )
+
+    /** Quiet-tracker row of the map overlay and the "Quieted" mark of the sheet. */
+    val quietState: StateFlow<MapQuietState> = quietSplit
+        .map { it.state }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MapQuietState())
+
+    /** Show / hide the quieted trackers on the map. */
+    fun toggleShowQuietedTrackers() {
+        showQuietedTrackers.update { !it }
+    }
+
+    /** True when [id] is a quieted tracker drawn because "Show" is on (sheet "Quieted" mark). */
+    fun isQuietedShown(id: String): Boolean = id in quietState.value.quietedShownIds
 
     /** Map zoom quantised to whole levels; written by the map listener, never Compose state. */
     private val zoomLevel = MutableStateFlow(MAP_INITIAL_ZOOM.toInt())

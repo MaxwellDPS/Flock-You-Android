@@ -25,8 +25,11 @@ import com.flockyou.ui.components.DetectionRow
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.OuiLookupViewModel
 import com.flockyou.ui.components.sensor.SensorEmptyState
+import com.flockyou.ui.components.sensor.SensorHardwareRadio
 import com.flockyou.ui.components.sensor.SensorLinkRow
 import com.flockyou.ui.components.sensor.SensorScreen
+import com.flockyou.ui.components.sensor.rememberSensorHardwareVisible
+import com.flockyou.ui.components.sensor.sensorHardwareSection
 import com.flockyou.ui.components.sensor.sensorSection
 import com.flockyou.ui.components.sensor.sensorSectionHeader
 import com.flockyou.ui.components.toColor
@@ -39,7 +42,8 @@ import kotlinx.coroutines.flow.flowOn
  * Bluetooth LE sensor screen on the shared SensorScreen scaffold, laid out as Bluetooth.dc.html. It gathers the BLE
  * data that used to be spread over Nearby, Service Health and Settings (manifest section 8).
  *
- * One list, in the design's order: banners (not scanning, tracker), "Trackers near you" (tracker detections of the
+ * One list, in the design's order: banners (not scanning, tracker), Hardware (ESP32 boards capturing BLE, ESP32
+ * builds only), "Trackers near you" (tracker detections of the
  * last 24 hours, then seen tracker devices with locate), "Bugs and tools" (every other BLE detection: BLE spam,
  * Flipper, body cameras...), the stats grid, a link to Nearby, "What this sensor watches" and "Technical details"
  * (collapsed in simple mode, expanded in advanced mode). Advanced mode adds the 24 h strip, the nearby device
@@ -98,6 +102,8 @@ fun BluetoothSensorScreen(
         { on: Boolean -> viewModel.setSensorEnabled(DetectionProtocol.BLUETOOTH_LE, on); Unit }
     }
     val state = model.state
+    // Hardware card (ESP32 boards): the screen collects only whether it shows; the card collects the rest.
+    val hardwareVisible = rememberSensorHardwareVisible(viewModel.hardwareState)
 
     SensorScreen(
         title = "Bluetooth LE",
@@ -108,6 +114,12 @@ fun BluetoothSensorScreen(
         hue = DetectionProtocol.BLUETOOTH_LE.toColor()
     ) {
         bleBanners(model = model, onOpenDetection = onOpenDetection)
+        sensorHardwareSection(
+            visible = hardwareVisible,
+            hardware = viewModel.hardwareState,
+            initial = viewModel.hardwareState.value,
+            radio = SensorHardwareRadio.BLE
+        )
         bleTrackers(model = model, advanced = advanced, onOpenDetection = onOpenDetection, actions = nearbyRows)
         bleBugsAndTools(model = model, advanced = advanced, onOpenDetection = onOpenDetection)
         sensorSection(key = "stats", contentType = "ble-stats") { BleStatsCard(model = model, settings = settings) }

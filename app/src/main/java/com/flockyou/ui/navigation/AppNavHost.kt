@@ -30,9 +30,9 @@ import com.flockyou.security.DuressAuthenticator
 import com.flockyou.ui.components.rememberReducedMotion
 import com.flockyou.ui.screens.ActiveProbesScreen
 import com.flockyou.ui.screens.AiSettingsScreen
+import com.flockyou.ui.screens.AlertCustomizationScreen
 import com.flockyou.ui.screens.AllDetectionsScreen
 import com.flockyou.ui.screens.BugSweepScreen
-import com.flockyou.ui.screens.DetectionSettingsScreen
 import com.flockyou.ui.screens.DeviceIntegrityScreen
 import com.flockyou.ui.screens.EvidenceBundleScreen
 import com.flockyou.ui.screens.FlipperSettingsScreen
@@ -56,7 +56,6 @@ import com.flockyou.ui.screens.RouteSweepScreen
 import com.flockyou.ui.screens.SatelliteDetectionScreen
 import com.flockyou.ui.screens.SecuritySettingsScreen
 import com.flockyou.ui.screens.ServiceHealthStatusScreen
-import com.flockyou.ui.screens.SettingsScreen
 import com.flockyou.ui.screens.SignaturePacksScreen
 import com.flockyou.ui.screens.SurfaceSettingsScreen
 import com.flockyou.ui.screens.TestModeSettingsScreen
@@ -67,6 +66,13 @@ import com.flockyou.ui.screens.SATELLITE_TAB_CONNECTION
 import com.flockyou.ui.screens.SATELLITE_TAB_GNSS
 import com.flockyou.ui.screens.cellhistory.CellTimelineScreen
 import com.flockyou.ui.screens.cellhistory.CellTowerDetailScreen
+import com.flockyou.ui.screens.settings.AutomationSettingsScreen
+import com.flockyou.ui.screens.settings.BackgroundScanningScreen
+import com.flockyou.ui.screens.settings.DeveloperSettingsScreen
+import com.flockyou.ui.screens.settings.EspSnifferSettingsScreen
+import com.flockyou.ui.screens.settings.ProtectionScreen
+import com.flockyou.ui.screens.settings.ProtectionSensorScreen
+import com.flockyou.ui.screens.settings.SettingsHubScreen
 import com.flockyou.ui.screens.showCorrelation
 import kotlinx.coroutines.delay
 
@@ -427,24 +433,60 @@ private fun AppNavGraph(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
+        // ---- Settings hierarchy: hub -> pages ----
         composable<Route.Settings> {
-            SettingsScreen(
+            SettingsHubScreen(
                 onNavigateBack = { navController.popBackGuarded() },
-                onNavigateToNotifications = { navController.navigateSingleTop(Route.Notifications) },
-                onNavigateToSurfaces = { navController.navigateSingleTop(Route.SurfaceSettings) },
-                onNavigateToPlaces = { navController.navigateSingleTop(Route.Places) },
-                onNavigateToDetectionSettings = { navController.navigateSingleTop(Route.DetectionSettings) },
-                onNavigateToSecurity = { navController.navigateSingleTop(Route.Security) },
-                onNavigateToPrivacy = { navController.navigateSingleTop(Route.Privacy) },
-                onNavigateToNuke = { navController.navigateSingleTop(Route.NukeSettings) },
-                onNavigateToAllDetections = { navController.navigateSingleTop(Route.AllDetections) },
-                onNavigateToAiSettings = { navController.navigateSingleTop(Route.AiSettings) },
-                onNavigateToServiceHealth = { navController.navigateSingleTop(Route.ServiceHealth) },
-                onNavigateToTestMode = { navController.navigateSingleTop(Route.TestMode) },
-                onNavigateToFlipperSettings = { navController.navigateSingleTop(Route.FlipperSettings) },
-                onNavigateToBugSweep = { navController.navigateSingleTop(Route.BugSweep) },
-                onNavigateToDeviceIntegrity = { navController.navigateSingleTop(Route.DeviceIntegrity) },
-                onNavigateToKnownCameras = { navController.navigateSingleTop(Route.KnownCameras) }
+                onNavigate = onNavigate
+            )
+        }
+        composable<Route.Protection> {
+            ProtectionScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigate = onNavigate
+            )
+        }
+        // Legacy destination (old Detection settings page, "detection_settings"): same page as Protection.
+        composable<Route.DetectionSettings> {
+            ProtectionScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigate = onNavigate
+            )
+        }
+        // The sensor id is validated by the screen itself (Route.ProtectionSensor.isEnabled()).
+        composable<Route.ProtectionSensor> {
+            ProtectionSensorScreen(
+                sensor = it.toRoute<Route.ProtectionSensor>().sensor,
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigate = onNavigate
+            )
+        }
+        composable<Route.Automation> {
+            AutomationSettingsScreen(
+                onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
+        composable<Route.BackgroundScanning> {
+            BackgroundScanningScreen(
+                onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
+        composable<Route.Developer> {
+            DeveloperSettingsScreen(
+                mainViewModel = navController.mainViewModel(it),
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigate = onNavigate
+            )
+        }
+        if (OemFeatureFlags.ESP32_SNIFFER_ENABLED) composable<Route.EspSniffer> {
+            EspSnifferSettingsScreen(
+                mainViewModel = navController.mainViewModel(it),
+                onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
+        composable<Route.AlertCustomization> {
+            AlertCustomizationScreen(
+                onNavigateBack = { navController.popBackGuarded() }
             )
         }
         if (OemFeatureFlags.MAP_ENABLED) composable<Route.KnownCameras> {
@@ -461,7 +503,8 @@ private fun AppNavGraph(
         }
         composable<Route.Notifications> {
             NotificationSettingsScreen(
-                onNavigateBack = { navController.popBackGuarded() }
+                onNavigateBack = { navController.popBackGuarded() },
+                onNavigateToAlertCustomization = { navController.navigateSingleTop(Route.AlertCustomization) }
             )
         }
         composable<Route.SurfaceSettings> {
@@ -482,11 +525,6 @@ private fun AppNavGraph(
         }
         composable<Route.SignaturePacks> {
             SignaturePacksScreen(
-                onNavigateBack = { navController.popBackGuarded() }
-            )
-        }
-        composable<Route.DetectionSettings> {
-            DetectionSettingsScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }

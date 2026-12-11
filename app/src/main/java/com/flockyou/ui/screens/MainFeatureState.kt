@@ -12,6 +12,7 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.monitoring.GnssSatelliteMonitor
 import com.flockyou.monitoring.SatelliteMonitor
 import com.flockyou.monitoring.ScannerThreadingMonitor
+import com.flockyou.scanner.esp.EspSnifferStatus
 import com.flockyou.scanner.flipper.AutoReconnectState
 import com.flockyou.scanner.flipper.DiscoveredFlipperDevice
 import com.flockyou.scanner.flipper.FlipperClient
@@ -372,4 +373,24 @@ data class FlipperUiState(
     val isScanningForDevices: Boolean = false,
     val connectionRssi: Int? = null,
     val showDevicePicker: Boolean = false
+)
+
+/**
+ * External sniffer hardware and the Wi-Fi monitor, for the screens that show them (service
+ * health, the ESP32 settings page, the Wi-Fi / BLE / RF sensor screens and Nearby).
+ *
+ * Kept out of [MainUiState] and every other slice so a sniffer tick recomposes only the screens
+ * that collect it. Both fields come from [com.flockyou.service.ServiceFlags], delivered over IPC
+ * as `ScanningServiceConnection.serviceFlags` (see [hardwareStateFlow]).
+ *
+ * @property espSnifferStatus `ServiceFlags.espSnifferStatus`: the ESP32 sniffer manager's
+ *   status in the `:scanning` process (running, boards, USB permission wait, Zigbee/Thread
+ *   devices heard).
+ * @property wifiMonitorStatus `ServiceFlags.wifiMonitorStatus`: the Wi-Fi monitor subsystem
+ *   status, passed through unchanged (including [SubsystemStatus.Paused]).
+ */
+@Immutable
+data class HardwareState(
+    val espSnifferStatus: EspSnifferStatus = EspSnifferStatus(),
+    val wifiMonitorStatus: SubsystemStatus = SubsystemStatus.Idle
 )

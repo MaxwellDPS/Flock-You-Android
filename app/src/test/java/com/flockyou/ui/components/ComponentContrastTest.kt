@@ -262,6 +262,42 @@ class ComponentContrastTest(
             add("SettingsRow: leading icon primary on surface", p.primary, p.surface, NON_TEXT)
             add("SectionHeader: title primary on background", p.primary, p.background, TEXT)
 
+            // SettingsRows.kt SettingsNavRow: chevron onSurfaceVariant; the flag is a StatusChip in the ERROR tone.
+            add("SettingsNavRow: title onSurface on surface", p.onSurface, p.surface, TEXT)
+            add("SettingsNavRow: subtitle onSurfaceVariant on surface", p.onSurfaceVariant, p.surface, TEXT)
+            add("SettingsNavRow: chevron onSurfaceVariant on surface", p.onSurfaceVariant, p.surface, NON_TEXT)
+            add("SettingsNavRow: flag chip label statusError on its tint", p.status.getValue("ERROR"), tint(p.status.getValue("ERROR"), p), TEXT)
+
+            // settings/SettingsSelectionRows.kt PresetOptionCard: selected = surface with primary border, unselected =
+            // transparent (screen background) with an outlineVariant hairline; the radio ring marks the boundary.
+            for ((bgName, bg) in listOf("surface" to p.surface, "background" to p.background)) {
+                add("PresetOptionCard: title onSurface on $bgName", p.onSurface, bg, TEXT)
+                add("PresetOptionCard: description onSurfaceVariant on $bgName", p.onSurfaceVariant, bg, TEXT)
+            }
+            add("PresetOptionCard: selected border primary on background", p.primary, p.background, NON_TEXT)
+            add("PresetOptionCard: selected border primary on surface", p.primary, p.surface, NON_TEXT)
+            add("PresetOptionCard: selected radio primary on surface", p.primary, p.surface, NON_TEXT)
+            add("PresetOptionCard: unselected radio ring onSurfaceVariant on background", p.onSurfaceVariant, p.background, NON_TEXT)
+
+            // settings/SensorSettingsRows.kt: hue square, name, subtitle on the Sensors card surface.
+            p.protocol.forEach { (protocol, hue) ->
+                add("SensorSettingsRow: $protocol hue square on surface", hue, p.surface, NON_TEXT)
+            }
+            add("SensorSettingsRow: name onSurface on surface", p.onSurface, p.surface, TEXT)
+            add("SensorSettingsRow: subtitle onSurfaceVariant on surface", p.onSurfaceVariant, p.surface, TEXT)
+            add("SettingsLinkRow: link primary on surface", p.primary, p.surface, TEXT)
+            add("SensitivitySlider: title onSurface on surface", p.onSurface, p.surface, TEXT)
+            add("SensitivitySlider: under-labels onSurfaceVariant on surface", p.onSurfaceVariant, p.surface, TEXT)
+            add("SensitivitySlider: advanced value primary on surface", p.primary, p.surface, TEXT)
+
+            // settings/SettingsSearchField.kt: OutlinedTextField on the screen background; footer on background.
+            add("SettingsSearchField: input onSurface on background", p.onSurface, p.background, TEXT)
+            add("SettingsSearchField: placeholder onSurfaceVariant on background", p.onSurfaceVariant, p.background, TEXT)
+            add("SettingsSearchField: search/clear icons onSurfaceVariant on background", p.onSurfaceVariant, p.background, NON_TEXT)
+            add("SettingsSearchField: border outline on background", p.outline, p.background, NON_TEXT)
+            add("SettingsSearchField: focused border primary on background", p.primary, p.background, NON_TEXT)
+            add("SettingsFooter: text onSurfaceVariant on background", p.onSurfaceVariant, p.background, TEXT)
+
             // FlockBottomBar.kt (ui/navigation): container surface; selected icon onPrimaryContainer on the
             // primaryContainer indicator; selected label onSurface; unselected icon and label onSurfaceVariant.
             // The review badge is threat-high accent with background-coloured bold text, drawn over the bar.
@@ -345,6 +381,16 @@ class ComponentContrastTest(
             add("SensorDiagnostics: error emphasis on surface", p.status.getValue("ERROR"), p.surface, TEXT)
             add("SensorDiagnostics: paused emphasis on surface", p.status.getValue("PAUSED"), p.surface, TEXT)
 
+            // sensor/SensorHardwareCard.kt: title/row titles onSurface, doing text and "Other boards" onSurfaceVariant,
+            // row icons onSurfaceVariant, board / permission chips are StatusChips (tone on its tint), all on surface.
+            add("SensorHardwareCard: title onSurface on surface", p.onSurface, p.surface, TEXT)
+            add("SensorHardwareCard: row subtitle onSurfaceVariant on surface", p.onSurfaceVariant, p.surface, TEXT)
+            add("SensorHardwareCard: row icon onSurfaceVariant on surface", p.onSurfaceVariant, p.surface, NON_TEXT)
+            for (tone in listOf("ACTIVE", "WARNING", "INACTIVE")) {
+                val color = p.status.getValue(tone)
+                add("SensorHardwareCard: $tone chip on tinted container", color, tint(color, p), TEXT)
+            }
+
             // sensor/ObservationMap.kt: placeholder notice on surfaceVariant.
             add("ObservationMap: notice onSurfaceVariant on surfaceVariant", p.onSurfaceVariant, p.surfaceVariant, TEXT)
         }
@@ -372,7 +418,9 @@ class ComponentContrastMathTest {
             "ThreatBadge", "DetectionRow", "KeyValueRow", "ExpandableSection", "StatusChip",
             "SensorTile", "FlockTopBar", "SliderRow", "FlockBottomBar", "SwipeableDetectionRow",
             "FilterChipMenu", "CountSegmentedRow", "SensorScreen", "SensorAlertBanner", "SensorHeroCard",
-            "SensorHistoryStrip", "SensorStatGrid", "ObservationMap"
+            "SensorHistoryStrip", "SensorStatGrid", "ObservationMap", "SettingsNavRow", "PresetOptionCard",
+            "SensorSettingsRow", "SettingsLinkRow", "SensitivitySlider", "SettingsSearchField", "SettingsFooter",
+            "SensorHardwareCard"
         )) {
             for (mode in listOf("dark", "light")) {
                 assertTrue("no $component case in $mode", names.any { it.startsWith("$component:") && it.endsWith("($mode)") })
