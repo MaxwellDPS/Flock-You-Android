@@ -23,7 +23,7 @@ internal fun CellularMonitor.persistSeenCellTower(tower: SeenCellTower) {
 
     persistenceScope.launch {
         try {
-            cellularDao.insertSeenCellTower(seenCellTowerToEntity(tower))
+            cellularDao.insertSeenCellTower(seenCellTowerToEntity(tower, storeLocation))
         } catch (e: Exception) {
             Log.e(TAG, "Failed to persist seen cell tower", e)
         }
@@ -55,7 +55,7 @@ internal fun CellularMonitor.persistCellularEvent(event: CellularEvent) {
 
     persistenceScope.launch {
         try {
-            cellularDao.insertCellularEvent(cellularEventToEntity(event))
+            cellularDao.insertCellularEvent(cellularEventToEntity(event, storeLocation))
             // Keep the newest maxPersistedEvents rows (the in-memory list stays at
             // maxEventHistory); DataRetentionWorker also prunes them by age
             val count = cellularDao.getCellularEventCount()
@@ -68,7 +68,12 @@ internal fun CellularMonitor.persistCellularEvent(event: CellularEvent) {
     }
 }
 
-private fun CellularMonitor.seenCellTowerToEntity(tower: SeenCellTower): SeenCellTowerEntity {
+/**
+ * Row of a seen tower. The position is the user's when the tower last served the phone; it is
+ * written only when [storeLocation] (the "store location with detections" setting) allows it.
+ * Nothing in the analysis reads the stored tower position, it is only shown.
+ */
+internal fun seenCellTowerToEntity(tower: SeenCellTower, storeLocation: Boolean): SeenCellTowerEntity {
     return SeenCellTowerEntity(
         cellId = tower.cellId,
         lac = tower.lac,
@@ -84,13 +89,15 @@ private fun CellularMonitor.seenCellTowerToEntity(tower: SeenCellTower): SeenCel
         minSignal = tower.minSignal,
         maxSignal = tower.maxSignal,
         lastSignal = tower.lastSignal,
-        latitude = tower.latitude,
-        longitude = tower.longitude,
+        latitude = tower.latitude.takeIf { storeLocation },
+        longitude = tower.longitude.takeIf { storeLocation },
         isTrusted = tower.isTrusted
     )
 }
 
-internal fun CellularMonitor.entityToSeenCellTower(entity: SeenCellTowerEntity): SeenCellTower {
+internal fun CellularMonitor.entityToSeenCellTower(entity: SeenCellTowerEntity): SeenCellTower = seenCellTowerFromEntity(entity)
+
+internal fun seenCellTowerFromEntity(entity: SeenCellTowerEntity): SeenCellTower {
     return SeenCellTower(
         cellId = entity.cellId,
         lac = entity.lac,
@@ -112,6 +119,13 @@ internal fun CellularMonitor.entityToSeenCellTower(entity: SeenCellTowerEntity):
     )
 }
 
+/**
+ * The locations of a trusted cell are stored whatever the "store location with detections"
+ * setting says: they are the learned baseline behind isInFamiliarArea() and
+ * countNearbyTrustedCells(). Without them an unknown cell at a familiar place would not be
+ * scored as such after a restart (UNKNOWN_CELL_FAMILIAR_AREA) until the phone has again been
+ * served, with a fix, by two trusted cells there. Do not drop them without a documented decision.
+ */
 private fun CellularMonitor.trustedCellInfoToEntity(cellId: String, info: TrustedCellInfo): TrustedCellEntity {
     val locationsJson = JSONArray().apply {
         info.locations.forEach { (lat, lon) ->
@@ -156,7 +170,11 @@ internal fun CellularMonitor.entityToTrustedCellInfo(entity: TrustedCellEntity):
     )
 }
 
-private fun CellularMonitor.cellularEventToEntity(event: CellularEvent): CellularEventEntity {
+/**
+ * Row of a timeline event. The user's position is written only when [storeLocation] (the
+ * "store location with detections" setting) allows it; the restored timeline is display only.
+ */
+internal fun cellularEventToEntity(event: CellularEvent, storeLocation: Boolean): CellularEventEntity {
     return CellularEventEntity(
         id = event.id,
         timestamp = event.timestamp,
@@ -168,12 +186,14 @@ private fun CellularMonitor.cellularEventToEntity(event: CellularEvent): Cellula
         signalStrength = event.signalStrength,
         isAnomaly = event.isAnomaly,
         threatLevel = event.threatLevel.name,
-        latitude = event.latitude,
-        longitude = event.longitude
+        latitude = event.latitude.takeIf { storeLocation },
+        longitude = event.longitude.takeIf { storeLocation }
     )
 }
 
-internal fun CellularMonitor.entityToCellularEvent(entity: CellularEventEntity): CellularEvent {
+internal fun CellularMonitor.entityToCellularEvent(entity: CellularEventEntity): CellularEvent = cellularEventFromEntity(entity)
+
+internal fun cellularEventFromEntity(entity: CellularEventEntity): CellularEvent {
     // A type name this build does not know (newer build, renamed value) falls back to a
     // neutral handoff instead of failing the whole load
     val eventType = CellularEventType.entries.firstOrNull { it.name == entity.eventType }
