@@ -283,9 +283,16 @@ The Shannon diagnostic feature is designed to degrade gracefully:
   every process that has it open. Each frame goes to whichever reader takes it first.
   The app therefore waits with `poll()`, treats an empty read as "no data yet", and
   counts readable-but-empty reads (`emptyReads`).
-- **Vendor DM daemon.** On a Pixel 9 Pro XL, with the node world-readable/writable under
-  its own SELinux type, the app has so far received zero bytes while the vendor DM
-  daemon (`dmd`) is running. Unresolved; no frame has been decoded on that device.
+- **Vendor DM daemon.** Measured on a Pixel 9 Pro XL (Exynos 5400, userdebug OS build,
+  node world-readable/writable under its own SELinux type):
+  - `dmd` stopped, app v0.1.1-oem: the session starts and the modem streams, about
+    315 KB/s; in 15 minutes 431,215 frames, none rejected, 8 LTE NAS and 8 NR NAS
+    messages and 4 events decoded, no anomaly; the stream continued across an
+    airplane-mode cycle. The scanning process used about 19% CPU while reading.
+  - `dmd` running, app v0.0.16-oem: zero bytes in three minutes ("No data from modem").
+    Not measured again on v0.1.1.
+  An OEM image that wants Shannon data should therefore not run `dmd` alongside the
+  app, and should expect the read cost above until it is reduced.
 
 ## SDM Wire Format Reference
 

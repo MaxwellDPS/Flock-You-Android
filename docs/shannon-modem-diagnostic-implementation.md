@@ -21,7 +21,7 @@ What exists in the app (`app/src/main/java/com/flockyou/shannon/`, OEM flavor on
 
 How the reader works: it opens the node read-write, writes an SDM start sequence that selects only NAS signalling items, waits with `poll()`, treats an empty read as "no data yet", restarts a session that stayed silent for 10 minutes, and retries faults with backoff for as long as it runs. It is started only when the capability check finds read and write access to the node; a node that is readable but not writable is reported as "Access denied". If that check passes and the read-write open is still refused, it listens read-only and reports "no write access".
 
-Device status: on a Pixel 9 Pro XL the node has to be world-readable/writable with its own SELinux type, and while the vendor DM daemon (`dmd`) runs the app has so far received zero bytes. That is unresolved.
+Device status (Pixel 9 Pro XL, Exynos 5400, userdebug OS build, app v0.1.1-oem, December 2026): the node has to be world-readable/writable with its own SELinux type. With the vendor DM daemon (`dmd`) stopped, the session starts and the modem streams: about 315 KB/s, 431,215 frames in 15 minutes with none rejected, of which 8 LTE NAS and 8 NR NAS messages and 4 events were decoded, no anomaly, and the stream continued across an airplane-mode cycle. The scanning process used about 19% CPU while reading; that cost is open. With `dmd` running, v0.0.16 received zero bytes in three minutes; that case has not been measured again on v0.1.1. Stopping `dmd` is an OS-side change and is not possible on a user build.
 
 ---
 
