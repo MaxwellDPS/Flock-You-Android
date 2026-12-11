@@ -5,6 +5,9 @@
 # request. A committed copy can be older than flipper_app/flock_bridge; a release must never
 # package that. Run after a Gradle build that had ufbt available (SKIP_FLIPPER_BUILD unset
 # or false), which rebuilds the FAP and copies it into the assets.
+#
+# Usage: ci-check-bundled-fap.sh [dir-with-built-apks]
+# With a directory, every *.apk under it must contain that same file.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,4 +31,13 @@ for f in "$root"/flipper_app/esp32_firmware/*.ino; do
         exit 1
     }
 done
+if [ $# -ge 1 ] && [ -d "$1" ]; then
+    while IFS= read -r apk; do
+        unzip -p "$apk" assets/flipper/flock_bridge.fap 2>/dev/null | cmp -s - "$built" || {
+            echo "$apk does not contain the FAP built from this commit" >&2
+            exit 1
+        }
+        echo "OK: $apk"
+    done < <(find "$1" -name '*.apk')
+fi
 echo "Bundled Flipper app matches this commit ($(wc -c < "$asset") bytes)"

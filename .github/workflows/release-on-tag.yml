@@ -94,8 +94,12 @@ jobs:
       - name: Install ufbt and its SDK
         run: |
           python -m pip install --upgrade pip
-          pip install ufbt
-          cd flipper_app/flock_bridge && ufbt update
+          pip install ufbt==0.2.6
+          cd flipper_app/flock_bridge
+          # The release channel of the official firmware. A FAP loads only on firmware with a
+          # matching API version, so the SDK it was built against is printed for the build log.
+          ufbt update --channel=release
+          ufbt status
 
       - name: 🔨 Build Sideload Release APK
         env:
@@ -114,7 +118,7 @@ jobs:
           ./gradlew assembleSideloadRelease --build-cache
 
       - name: Check the bundled Flipper app was built from this commit
-        run: scripts/ci-check-bundled-fap.sh
+        run: scripts/ci-check-bundled-fap.sh app/build/outputs/apk
 
       - name: ✍️ Sign and verify APK
         id: sign

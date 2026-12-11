@@ -102,3 +102,6 @@ ehthumbs.db
 credentials.json
 
 __pycache__/
+# Built from flipper_app/flock_bridge by ./gradlew bundleFlipperFap (needs ufbt); never committed,
+# so an APK cannot carry a Flipper app older than its source
+app/src/main/assets/flipper/flock_bridge.fap
