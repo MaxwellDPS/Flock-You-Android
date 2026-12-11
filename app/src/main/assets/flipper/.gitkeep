@@ -1,2 +1,3 @@
 # This directory holds the flock_bridge.fap file
-# Run: ./gradlew bundleFlipperFap to populate this directory
+# Not committed: ./gradlew bundleFlipperFap builds it from flipper_app/flock_bridge (needs ufbt).
+# Release builds in CI always build it; a build without ufbt has no Flipper app to install.

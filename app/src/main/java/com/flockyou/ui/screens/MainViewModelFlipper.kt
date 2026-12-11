@@ -566,10 +566,10 @@ fun MainViewModel.installFapToFlipper() {
                 } catch (e: Exception) {
                     Log.e("MainViewModel", "FAP not found in assets, will need to build it first", e)
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        _flipperInstallProgress.value = "FAP not bundled. Run: ./gradlew bundleFlipperFap"
+                        _flipperInstallProgress.value = "This build does not include the Flipper app. Build it from flipper_app/flock_bridge with ufbt."
                         Toast.makeText(
                             context,
-                            "FAP file not found. Build it first using Gradle.",
+                            "The Flipper app is not included in this build.",
                             Toast.LENGTH_LONG
                         ).show()
                     }
