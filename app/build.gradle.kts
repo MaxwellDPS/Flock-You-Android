@@ -641,18 +641,18 @@ tasks.register("buildFlipperFap") {
     doLast {
         // Create build directory
         flipperBuildDir.mkdirs()
+        // A stale file in dist/ must not be taken for this build's output
+        delete(file("${flipperAppDir}/dist"))
 
         println("Building Flock Bridge FAP...")
         println("Source: ${flipperAppDir.absolutePath}")
 
         exec {
             workingDir = flipperAppDir
-            commandLine(
-                "ufbt",
-                "fap_flock_bridge",
-                "COMPACT=1",
-                "DEBUG=0"
-            )
+            // Plain "ufbt" builds the app and puts the .fap in dist/, as the Flipper CI
+            // workflow does. The "fap_flock_bridge" target used here before built it in
+            // ~/.ufbt/build only, so the copy below found nothing.
+            commandLine("ufbt")
         }
 
         // Copy the built FAP to our build directory

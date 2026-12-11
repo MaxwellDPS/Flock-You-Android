@@ -327,7 +327,7 @@ the handler together accept.
 
 ```
 Payload: [duration_ms u16]
-- Duration: 100-5000 ms (the parser raises smaller values to 100 and lowers larger ones to 5000)
+- Duration: 100-5000 ms (anything else is rejected)
 ```
 
 ### IR Strobe / Opticom (`0x0F`)
@@ -336,7 +336,7 @@ Traffic light preemption signal testing.
 ```
 Payload: [frequency_hz u16][duty_cycle u8][duration_ms u16]
 - Frequency: 1-100 Hz (10 Hz low priority, 14 Hz high priority)
-- Duty cycle: 1-100 % (a value over 100 is replaced by 50; 0 is rejected)
+- Duty cycle: 1-100 % (anything else is rejected)
 - Duration: 100-5000 ms (longer is rejected)
 ```
 
@@ -356,8 +356,9 @@ Force BLE devices to send scan responses.
 Payload: [mode u8]
 - Mode: 0 = passive, 1 = active
 - With an external radio that reports BLE scan capability, the command is passed to it.
-- Without one, the internal radio cannot scan actively: the command only resumes (1) or
-  pauses (0) the passive BLE scanner and still answers with a Heartbeat.
+- Without one, the internal radio cannot scan actively: mode 1 is answered with an Error
+  (not implemented, "Active BLE scan needs an external radio"); mode 0 is answered with a
+  Heartbeat and changes nothing.
 ```
 
 ### Zigbee Beacon (`0x12`)
@@ -377,8 +378,8 @@ Inductive loop sensor spoofing.
 ```
 Payload: [frequency_hz u32][duration_ms u16][pulse_count u16]
 - Frequency: 1-500000 Hz (20-150 kHz typical)
-- Duration: 10-5000 ms (larger values are lowered to 5000)
-- Pulse count: 1-20 (larger values are lowered to 20)
+- Duration: 10-5000 ms, otherwise rejected
+- Pulse count: 1-20, otherwise rejected
 ```
 
 ### Sub-GHz Replay (`0x14`)
@@ -387,7 +388,7 @@ Replay captured RF signals for testing replay attack defenses.
 ```
 Payload: [frequency u32][data_len u16][repeat_count u8][data...]
 - Frequency in Hz: 300-348, 387-464 or 779-928 MHz, otherwise rejected
-- data_len: 1-256 bytes (a larger value is cut to 256)
+- data_len: 1-256 bytes (more than 256 is rejected)
 - Repeat count: 1-10
 - Data: pairs of bytes, each pair one pulse duration in microseconds, high byte first
   (unlike the rest of the protocol); durations of 0 or of 50000 and more are skipped
@@ -435,9 +436,8 @@ Payload: [address 5 bytes][keycode_count u8][keycodes...]
 `FlipperProtocol.kt` in the app is stricter than the firmware in three places: it only builds
 26-bit Wiegand requests, it limits the GPIO pulse frequency to 1000-200000 Hz, and it limits
 its own values before sending (for example LF duration 100-5000 ms, Sub-GHz repeats 1-10,
-GPIO duration 50-5000 ms). For the IR strobe the app is looser than the firmware: it allows
-duty 0-100 and durations of 100-10000 ms, so it can build a request the firmware refuses
-(duty 0, or longer than 5000 ms).
+GPIO duration 50-5000 ms, IR strobe duty 1-100 % and 100-5000 ms). The firmware does not
+adjust a value that is out of range: its parsers pass values through and the handlers reject.
 
 ---
 
@@ -663,9 +663,6 @@ The same framing is implemented in the app (`scanner/flipper/FlipperProtocol.kt`
 
 The three configuration messages (`0x20` to `0x22`) are accepted and logged; the firmware
 does not act on them and sends no reply.
-
-The app also defines storage-write messages `0x30` to `0x33` (`FlipperProtocol.kt`). This
-firmware does not know those types and discards them.
 
 ### Status Response (0x06)
 
