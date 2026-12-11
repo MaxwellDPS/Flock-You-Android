@@ -51,19 +51,25 @@ internal class BaselineGate<T>(private val maxPending: Int = 50) {
 
 /** Trust of a cell from how often it has been seen (visits, see CellularMonitor.processSnapshot). */
 internal object CellTrust {
-    /** Score at and above which a cell counts as trusted (5 or more visits). */
+    /** Score at and above which a cell counts as trusted (enough visits, 5 unless the user changed it). */
     const val TRUSTED_SCORE = 60
 
-    fun score(seenCount: Int?): Int = when {
+    /**
+     * @param trustedThreshold visits before a cell is trusted: the user's "Trusted Cell
+     *   Threshold" slider (CellularMonitor.trustedCellThreshold). A cell below it never
+     *   scores as trusted, however the higher tiers fall; with the default of 5 the ladder
+     *   is 2 / 5 / 10 / 20 visits as before.
+     */
+    fun score(seenCount: Int?, trustedThreshold: Int = CellularMonitor.TRUSTED_CELL_THRESHOLD): Int = when {
         seenCount == null -> 0
+        seenCount < trustedThreshold -> if (seenCount >= 2) 30 else 10
         seenCount >= 20 -> 100
         seenCount >= 10 -> 80
-        seenCount >= CellularMonitor.TRUSTED_CELL_THRESHOLD -> TRUSTED_SCORE
-        seenCount >= 2 -> 30
-        else -> 10
+        else -> TRUSTED_SCORE
     }
 
-    fun isTrusted(seenCount: Int?): Boolean = score(seenCount) >= TRUSTED_SCORE
+    fun isTrusted(seenCount: Int?, trustedThreshold: Int = CellularMonitor.TRUSTED_CELL_THRESHOLD): Boolean =
+        score(seenCount, trustedThreshold) >= TRUSTED_SCORE
 
     /**
      * Note shown under the serving cell, or null for a trusted cell. Only a cell on its first
@@ -72,7 +78,8 @@ internal object CellTrust {
     fun untrustedNote(trustScore: Int): String? = when {
         trustScore >= TRUSTED_SCORE -> null
         trustScore <= 10 -> "New cell tower - not previously seen"
-        else -> "Cell tower seen before - not yet trusted (fewer than ${CellularMonitor.TRUSTED_CELL_THRESHOLD} visits)"
+        // No visit count: the threshold is a user setting the reader of this score may not know
+        else -> "Cell tower seen before - not yet trusted (too few visits so far)"
     }
 
     /**

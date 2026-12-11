@@ -95,3 +95,17 @@ fun <T> trimAnomalyList(
     }
     return if (kept.size > hardLimit) kept.subList(kept.size - hardLimit, kept.size).toList() else kept
 }
+
+/**
+ * Apply the user's cellular threshold sliders (signal spike, rapid switching while stationary /
+ * moving, visits before a cell is trusted). Default sliders leave behaviour unchanged; see
+ * [com.flockyou.detection.config.ThresholdMapping.cellular]. The "Anomaly Cooldown" slider is
+ * not applied here: it is the report rate limit of CellularDetectionHandler.
+ */
+fun CellularMonitor.applyThresholds(thresholds: com.flockyou.data.CellularThresholds) {
+    val effective = com.flockyou.detection.config.ThresholdMapping.cellular(thresholds)
+    signalSpikeThresholdDbm = effective.signalSpikeDbm
+    rapidSwitchCountStationary = effective.rapidSwitchCountStationary
+    rapidSwitchCountMoving = effective.rapidSwitchCountMoving
+    trustedCellThreshold = effective.trustedCellVisits
+}
