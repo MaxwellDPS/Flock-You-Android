@@ -350,7 +350,9 @@ private fun HealthSummaryCard(
 /** The former alert banner, as one tappable line inside the summary card. Static: no pulsing background. */
 @Composable
 private fun AttentionLine(unhealthyCount: Int, errorCount: Int, onClick: () -> Unit) {
-    val tone = if (errorCount > 0) StatusTone.ERROR else StatusTone.WARNING
+    // Log entries alone (a monitor reporting "no data from modem" while staying healthy) are notices,
+    // not failures: red and the word "error" only when a detector is actually unhealthy.
+    val tone = if (unhealthyCount > 0) StatusTone.ERROR else StatusTone.WARNING
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -372,7 +374,10 @@ private fun AttentionLine(unhealthyCount: Int, errorCount: Int, onClick: () -> U
             text = buildString {
                 if (unhealthyCount > 0) append("$unhealthyCount unhealthy detector${if (unhealthyCount > 1) "s" else ""}")
                 if (unhealthyCount > 0 && errorCount > 0) append(" · ")
-                if (errorCount > 0) append("$errorCount error${if (errorCount > 1) "s" else ""}")
+                if (errorCount > 0) {
+                    val noun = if (unhealthyCount > 0) "error" else "recent message"
+                    append("$errorCount $noun${if (errorCount > 1) "s" else ""}")
+                }
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
