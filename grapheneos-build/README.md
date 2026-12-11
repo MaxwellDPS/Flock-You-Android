@@ -227,20 +227,20 @@ BUILD_JOBS=32
 ```
 
 ### Repo sync failures
-Reduce sync parallelism. `REPO_JOBS` is fixed to 16 in `docker-compose.yml` (the value in
-`.env` is not passed to the container), so override it when calling the script:
+Reduce sync parallelism: set `REPO_JOBS` in `.env` (default 16) and recreate the
+container, or override it for one run:
 ```bash
 REPO_JOBS=8 /scripts/sync.sh
 ```
 
 ### Which `.env` values are used
-`docker-compose.yml` reads `DEVICE`, `BUILD_NUMBER`, `GRAPHENEOS_VERSION`,
-`GRAPHENEOS_BRANCH`, `GRAPHENEOS_SRC_PATH`, `GRAPHENEOS_OUT_PATH`,
+`docker-compose.yml` reads `DEVICE`, `BUILD_NUMBER`, `BUILD_TYPE`, `LUNCH_TARGET`,
+`BUILD_JOBS`, `REPO_JOBS`, `JAVA_HEAP`, `CCACHE_SIZE`, `OEM_IMAGE_BRANDING`,
+`GRAPHENEOS_VERSION`, `GRAPHENEOS_BRANCH`, `GRAPHENEOS_SRC_PATH`, `GRAPHENEOS_OUT_PATH`,
 `GRAPHENEOS_CCACHE_PATH`, `FLOCKYOU_SRC_PATH` and, for the signer service only,
-`BUILD_TYPE`, `LUNCH_TARGET`, `USE_YUBIKEY`, `STEP_CA_URL` and `STEP_CA_FINGERPRINT`.
-`REPO_JOBS`, `JAVA_HEAP` and `CCACHE_SIZE` from `.env.example` are not read. `BUILD_TYPE`
-and `LUNCH_TARGET` are not passed to the builder service: export them in the builder shell
-before `/scripts/build.sh` if they differ from the defaults.
+`USE_YUBIKEY`, `STEP_CA_URL` and `STEP_CA_FINGERPRINT`. `BUILD_TYPE` and `LUNCH_TARGET` go
+to both services, so `build.sh` and `sign.sh` use the same lunch combo. Values are read when
+the container is created: recreate it (`docker compose up -d`) after changing `.env`.
 
 ### Build errors
 Clean and retry:

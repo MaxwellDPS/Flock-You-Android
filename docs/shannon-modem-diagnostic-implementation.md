@@ -16,10 +16,10 @@ What exists in the app (`app/src/main/java/com/flockyou/shannon/`, OEM flavor on
 | RRC events, forced-2G redirect | Not implemented: RRC records are not requested and not decoded |
 | AT interface `/dev/umts_router` (2.4) | Not implemented |
 | SIPC interception, RIL shim (3.3) | Not implemented |
-| SELinux for a `shannon_diag` daemon domain (3.1), init service (3.2) | Not applicable to what was built. The app itself needs read and write access to the node; an example rule is in `oem/sepolicy/flockyou_shannon.te` (read-only as shipped) |
+| SELinux for a `shannon_diag` daemon domain (3.1), init service (3.2) | Not applicable to what was built. The app itself needs read and write access to the node; an example policy is in `oem/sepolicy/flockyou_shannon.te` (own type for the node, read and write for the platform app domains; the per-device parts are described in `oem/SHANNON_INTEGRATION.md`) |
 | Phase 4 listeners | `service/telephony/OemSecurityCallback.java` registers for security-algorithm and identifier-disclosure callbacks on privileged installs; the framework API names are assumed and not verified against SDK stubs (see the class comment) |
 
-How the reader works: it opens the node read-write, writes an SDM start sequence that selects only NAS signalling items, waits with `poll()`, treats an empty read as "no data yet", restarts a session that stayed silent for 10 minutes, and retries faults with backoff for as long as it runs. If only read access is available it listens read-only and reports "no write access".
+How the reader works: it opens the node read-write, writes an SDM start sequence that selects only NAS signalling items, waits with `poll()`, treats an empty read as "no data yet", restarts a session that stayed silent for 10 minutes, and retries faults with backoff for as long as it runs. It is started only when the capability check finds read and write access to the node; a node that is readable but not writable is reported as "Access denied". If that check passes and the read-write open is still refused, it listens read-only and reports "no write access".
 
 Device status: on a Pixel 9 Pro XL the node has to be world-readable/writable with its own SELinux type, and while the vendor DM daemon (`dmd`) runs the app has so far received zero bytes. That is unresolved.
 
@@ -166,7 +166,7 @@ Samsung Shannon modems on both Samsung Galaxy and Google Pixel devices expose th
 | Pixel 8/8 Pro/8a | Tensor G3 (Zuma) | Exynos Modem 5300 | g5300b | `drivers/soc/google/cpif/` |
 | Pixel 9/9 Pro | Tensor G4 | Exynos Modem 5400 | g5400 (baseband version prefix) | `drivers/soc/google/cpif/` |
 
-Note: the app does not use the codenames in this table. `ShannonCapabilityDetector` matches `ro.hardware.chipname` against `s5123ap`, `s5300ap`, `s5400`, `s6000` (commented there as Pixel 6, 7, 8 and 9), then falls back to `ro.board.platform` starting with `exynos` or `ro.soc.model` containing `Tensor`. That list and this table do not agree on the Pixel 8 and 9 modems; neither has been checked against devices here.
+Note: `ShannonCapabilityDetector` names the modem from the baseband version (`Build.getRadioVersion()`): a `g5300` prefix is an Exynos Modem 5300 (Pixel 8 family), `g5400` a 5400 (Pixel 9 family, checked on a Pixel 9 Pro XL). A device code name table (shiba, husky; tokay, caiman, komodo, comet) is the fallback when the radio reports no version, followed by the older unchecked property matches (`ro.hardware.chipname` `s5123ap` / `s5300ap`, `ro.board.platform` starting with `exynos`, `ro.soc.model` containing `Tensor`). The suffix letters in the codename column (`g5300b`) are not checked.
 
 Google uses the **exact same CPIF driver and device node naming** as Samsung. The RIL library is also Samsung's `libsec-ril.so`. The kernel modules loaded at boot are `cpif.ko`, `cpif_page.ko`, and `shm_ipc.ko`.
 
