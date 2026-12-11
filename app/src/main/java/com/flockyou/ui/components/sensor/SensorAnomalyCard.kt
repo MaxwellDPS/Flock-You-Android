@@ -61,7 +61,7 @@ internal fun sensorRelativeTime(timestamp: Long, now: Long): String {
  * Simple mode: [icon] tile, [title], optional [subtitle], [ThreatBadge][com.flockyou.ui.components.ThreatBadge] for
  * [severity], relative time, [confidence], [description] and [recommendations].
  *
- * A "Technical details" section (collapsed in simple mode, expanded by default in advanced mode) shows
+ * A "Technical details" section (collapsed by default in both modes) shows
  * [contributingFactors], [technicalText], every [technicalDetails] entry as a [KeyValueRow] (nested values
  * flattened, nulls kept), and, in advanced mode, every field of [rawObject] last through [RawFieldsSection], so no
  * field of the source anomaly is lost.

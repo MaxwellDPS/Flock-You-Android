@@ -54,7 +54,7 @@ import java.util.Locale
  * 2. Position (GNSS): fix headline, "N satellites · ±m · N systems", one C/N0 bar per constellation, the
  *    plain-language verdict. Severity badge for spoofing / jamming.
  * 3. What this sensor watches (paragraph).
- * 4. Technical details: collapsed row in simple mode, expanded in advanced mode (NTN state, satellite API,
+ * 4. Technical details: collapsed by default in both modes (NTN state, satellite API,
  *    NR-ARFCN, C/N0 spread, clock, raw measurements, with links to the tabs holding every raw field).
  *
  * Every full list (connection history, raw API state, per-satellite table, raw measurements, anomalies) stays on
@@ -394,8 +394,8 @@ private fun WatchesSection() {
 }
 
 /**
- * The design's Technical details block: the kind of fields advanced mode adds. Collapsed in simple mode with the
- * hint "Advanced mode shows all"; expanded in advanced mode with the ADVANCED badge. Every raw field lives on the
+ * The design's Technical details block: the kind of fields advanced mode adds. Collapsed by default in both modes: simple
+ * mode with the hint "Advanced mode shows all", advanced mode with the ADVANCED badge. Every raw field lives on the
  * Satellite link and GNSS tabs, linked at the bottom.
  */
 @Composable

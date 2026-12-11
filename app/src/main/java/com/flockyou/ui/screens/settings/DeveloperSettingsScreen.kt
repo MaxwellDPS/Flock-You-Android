@@ -109,8 +109,8 @@ fun DeveloperSettingsScreen(
     var confirmForceStop by rememberSaveable { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
 
-    // Technical details: expanded by default in advanced mode; the state resets when the mode changes.
-    var technicalExpanded by rememberSaveable(advanced) { mutableStateOf(advanced) }
+    // Technical details (advanced mode only): collapsed by default.
+    var technicalExpanded by rememberSaveable { mutableStateOf(false) }
     val showSignatures = advanced && technicalExpanded
 
     // Learned signatures: read from the multi-process store off the main thread, only when shown.

@@ -32,8 +32,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 // Technical details of the Service health screen (Health.dc.html, "advanced" tweak).
-// Simple mode: one collapsed row ("Advanced mode shows all") holding the figures the old dashboard kept in
-// collapsed sections (IPC, scan status, seen devices, threading, scanners). Advanced mode: expanded, plus heap,
+// One row, collapsed by default in both modes. Simple mode ("Advanced mode shows all"): the figures the old dashboard
+// kept in collapsed sections (IPC, scan status, seen devices, threading, scanners). Advanced mode: plus heap,
 // IPC traffic, restart times, stalled scanners, error codes and every raw field of every object.
 
 private const val TIME_PATTERN = "HH:mm:ss"

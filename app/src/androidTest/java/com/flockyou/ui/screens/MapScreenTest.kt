@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.flockyou.MainActivity
 import com.flockyou.config.OemFeatureFlags
@@ -299,7 +300,8 @@ class MapScreenTest {
  * Covered:
  * - A marker tap opens ONE sheet with "Open details"; opening another marker replaces it.
  * - "Open details" passes the detection id and dismisses; "Close" dismisses.
- * - Advanced mode adds "Technical details" with the detection id; simple mode does not show it.
+ * - Advanced mode adds "Technical details" (collapsed by default) with the detection id; simple mode
+ *   does not show it.
  */
 @HiltAndroidTest
 @RunWith(AndroidJUnit4::class)
@@ -441,7 +443,11 @@ class MapSheetTest {
 
         tapMarker(MARKER_FIRST)
 
-        composeTestRule.onAllNodes(hasText("Technical details") and hasClickAction()).onFirst().assertExists()
+        // "Technical details" is collapsed by default in both modes: the id is drawn once it is opened.
+        val technicalHeader = hasText("Technical details") and hasClickAction()
+        composeTestRule.onAllNodes(technicalHeader).onFirst().assertExists()
+        composeTestRule.onAllNodes(technicalHeader).onFirst().performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onAllNodes(
             hasText(first.id, substring = true) or hasContentDescription(first.id, substring = true)
         ).onFirst().assertExists()

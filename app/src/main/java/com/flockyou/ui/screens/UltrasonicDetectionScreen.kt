@@ -234,7 +234,7 @@ fun UltrasonicDetectionScreen(
         sensorSectionHeader(key = "us-watches-header", title = "What this sensor watches")
         sensorSection(key = "us-watches", contentType = "explainer") { UltrasonicWatchesSection() }
 
-        // Technical details: collapsed row in simple mode, expanded in advanced mode
+        // Technical details: collapsed by default in both modes
         sensorSection(key = "us-technical", contentType = "technical") {
             UltrasonicTechnicalSection(
                 status = status,

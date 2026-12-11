@@ -116,7 +116,7 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
 }
 
 /**
- * Manifest 3b "TD" rows (collapsed in simple mode, expanded in advanced mode) and, in advanced mode only, the
+ * Manifest 3b "TD" rows (collapsed by default in both modes) and, in advanced mode only, the
  * snapshot fields never shown elsewhere (15a: addresses, first seen, protocol version) plus every snapshot field
  * as a raw fallback.
  */

@@ -32,9 +32,9 @@ import com.flockyou.ai.EnrichedDetectorData
  * Renders protocol-specific enriched analysis data as visual widgets.
  * Dispatches to the appropriate widget based on EnrichedDetectorData subtype.
  *
- * Simple mode: the curated widgets, collapsed by default. Advanced mode ([LocalAdvancedMode]): expanded by
- * default, and the curated widgets are followed by a "Technical details" block with every field of the subtype
- * plus a raw fallback over the whole object ([EnrichedDataTechnicalDetails]).
+ * Collapsed by default in both modes. Simple mode: the curated widgets. Advanced mode ([LocalAdvancedMode]): the
+ * curated widgets are followed by a "Technical details" block with every field of the subtype plus a raw fallback
+ * over the whole object ([EnrichedDataTechnicalDetails]).
  */
 @Composable
 fun EnrichedDataSection(
@@ -42,7 +42,7 @@ fun EnrichedDataSection(
     modifier: Modifier = Modifier
 ) {
     val advanced = LocalAdvancedMode.current
-    var expanded by rememberSaveable(advanced) { mutableStateOf(advanced) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxWidth()) {
         // Section header

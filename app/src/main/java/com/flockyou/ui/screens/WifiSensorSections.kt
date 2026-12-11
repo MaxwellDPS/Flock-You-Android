@@ -37,8 +37,8 @@ import java.util.Locale
 /*
  * Simple-mode building blocks of the Wi-Fi sensor screen (Wifi.dc.html): banners (not scanning, open threat, evil
  * twin), environment summary, 24 h strip, threat, flagged-network and event cards, explainer. The Scanning card is
- * in WifiSensorScanning.kt. Each card carries its own "Technical details" section, collapsed in simple mode and
- * expanded by default in advanced mode. Screen-level technical details live in WifiSensorTechnical.kt.
+ * in WifiSensorScanning.kt. Each card carries its own "Technical details" section, collapsed by default in both
+ * modes. Screen-level technical details live in WifiSensorTechnical.kt.
  */
 
 internal const val WIFI_TIME_PATTERN = "HH:mm:ss"
@@ -199,7 +199,7 @@ internal fun WifiAnomalyItem(
 
 /**
  * One flagged network: lock icon, SSID or "(Hidden)", threat level, reason, signal and times seen. Technical
- * details (collapsed in simple, expanded in advanced) list BSSID, frequency, security, first / last seen, times
+ * details (collapsed by default in both modes) list BSSID, frequency, security, first / last seen, times
  * seen and location; advanced adds every field.
  */
 @Composable

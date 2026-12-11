@@ -13,7 +13,7 @@ height: 720
     <span class="muted row">{{icon:expand_more}}</span>
   </div>
 </div>
-<p class="ds-label">TechnicalDetailsSection - advanced mode, expanded by default</p>
+<p class="ds-label">TechnicalDetailsSection - advanced mode, opened (collapsed by default)</p>
 <div class="card">
   <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)">
     <span class="muted row">{{icon:tune}}</span>
@@ -32,6 +32,6 @@ height: 720
   <tr><td>Header</td><td>min <code>sizes.touchTarget</code>, <code>titleSmall</code> onSurface, icon and chevron onSurfaceVariant; heading semantics, state "Expanded" / "Collapsed"</td></tr>
   <tr><td>Motion</td><td>chevron rotates in the layer phase; body <code>expandVertically + fadeIn</code> over <code>motion.standard</code>; snaps with reduced motion</td></tr>
   <tr><td>Simple mode</td><td>TechnicalDetailsSection is collapsed (<code>visibleInSimpleMode = true</code>) or absent (<code>false</code>, advanced-only data)</td></tr>
-  <tr><td>Advanced mode</td><td>expanded by default; the saved state is keyed on the mode</td></tr>
+  <tr><td>Advanced mode</td><td>collapsed by default too (<code>initiallyExpanded = true</code> to override); the saved state is keyed on the mode</td></tr>
   <tr><td>Never</td><td>filter unknown keys: end the section with a <code>RawFieldsSection</code> excluding only keys that already have a bespoke row</td></tr>
 </tbody></table>

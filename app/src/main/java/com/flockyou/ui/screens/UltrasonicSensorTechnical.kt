@@ -54,7 +54,7 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * "Beacons heard": one card, one row per beacon (severity stripe, what it probably is, frequency · how long ·
  * source, severity badge). Tapping a row opens its details in place: where it was heard, first / last detected,
- * amplitude, count, environment, the known signature and the matching anomaly; advanced mode opens every row and
+ * amplitude, count, environment, the known signature and the matching anomaly; rows start collapsed in both modes and advanced mode
  * adds every raw field of the beacon, signature and anomaly. Rows are keyed by frequency.
  */
 @Composable
@@ -78,7 +78,7 @@ internal fun UltrasonicBeaconsCard(rows: List<UltrasonicBeaconRow>) {
 private fun UltrasonicBeaconRowItem(row: UltrasonicBeaconRow) {
     val advanced = LocalAdvancedMode.current
     val beacon = row.beacon
-    var expanded by rememberSaveable(advanced) { mutableStateOf(advanced) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val stripe = row.severity?.toColor() ?: ultrasonicSourceTone(beacon.possibleSource).color()
     val subtitle = remember(beacon.frequency, beacon.firstDetected, beacon.lastDetected, row.title, advanced) {
         buildList {
@@ -197,8 +197,8 @@ private fun UltrasonicBeaconDetails(row: UltrasonicBeaconRow, advanced: Boolean)
 
 /**
  * Screen-level Technical details, in the design's order first (sample rate, noise floor, peak), then every status
- * field, the analysis setup and the counts the debug export lists. Simple mode: one collapsed row ("Advanced mode
- * shows all"); advanced mode: expanded, with an ADVANCED badge and every raw field.
+ * field, the analysis setup and the counts the debug export lists. One row, collapsed by default in both modes. Simple mode: the hint
+ * "Advanced mode shows all"; advanced mode: an ADVANCED badge and every raw field.
  */
 @Composable
 internal fun UltrasonicTechnicalSection(

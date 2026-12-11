@@ -84,7 +84,7 @@ internal data class HealthExtraStatus(
  * 3. Recent errors (only when there are any).
  * 3b. USB sniffer boards (ESP32 sniffer builds only): one row per board.
  * 4. Scan activity: scan counts and the Wi-Fi scan throttle / device-idle state.
- * 5. Technical details: collapsed in simple mode, expanded in advanced mode (process, watchdog, threads, heap, IPC,
+ * 5. Technical details: collapsed by default in both modes (process, watchdog, threads, heap, IPC,
  *    seen devices, threading alerts, scanners, and every raw field).
  */
 @OptIn(ExperimentalMaterial3Api::class)
