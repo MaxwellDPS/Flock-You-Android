@@ -283,7 +283,7 @@ fun GettingStartedDialog(
                 // Feature highlights
                 GettingStartedFeatureItem(
                     icon = Icons.Default.History,
-                    title = "History Tab",
+                    title = "Detections",
                     description = "Detections appear here when surveillance devices are found nearby"
                 )
 

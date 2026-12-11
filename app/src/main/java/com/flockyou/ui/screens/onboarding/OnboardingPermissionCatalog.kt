@@ -177,7 +177,7 @@ private val locationMethods: List<DetectionMethodInfo> = listOf(
             "Rogue access points / Evil twin attacks",
             "Surveillance vans with mobile hotspots"
         ),
-        historyInfo = "Each WiFi detection is stored with timestamp, location (GPS coordinates), signal strength, and how many times the device has been seen. View in History tab sorted by date or threat level.",
+        historyInfo = "Each WiFi detection is stored with timestamp, location (GPS coordinates), signal strength, and how many times the device has been seen. View it on the Detections tab, sorted by date or threat level.",
         nearbyInfo = "Real-time list of all WiFi networks currently visible, with threat matches highlighted. Signal strength indicates approximate distance (stronger = closer).",
         evidenceCollected = listOf(
             "SSID (network name)",
