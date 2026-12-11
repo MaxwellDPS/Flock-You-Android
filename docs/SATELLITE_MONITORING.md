@@ -226,7 +226,7 @@ app/src/main/java/com/flockyou/
 ├── detection/handler/
 │   └── SatelliteDetectionHandler.kt        # Anomaly -> Detection, thresholds, scoring
 └── ui/screens/
-    ├── SatelliteScreen.kt                  # Satellite status overview
+    ├── SatelliteOverviewTab.kt             # Satellite link grid, connection history
     └── SatelliteDetection*.kt              # Satellite detection screen, tabs and cards
 ```
 

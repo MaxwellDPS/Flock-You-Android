@@ -195,7 +195,7 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `data/QuietTrackerPolicy.kt` | 185 | "Quiet trackers" rule: which tracker rows and pattern cards are quieted (see Key Constraints) |
 | `data/NukeSettings.kt` | 745 | Nuke trigger settings (USB, failed auth, dead man's switch, network isolation, SIM removal, rapid reboot, geofence, duress PIN) |
 | `data/repository/Database.kt` | 1,057 | Room database with SQLCipher encryption, DAOs, migrations (schema version 11; there is no `cell_tower_sightings` table yet) |
-| `data/repository/CellHistoryRepository.kt` | - | Cell history for the timeline and tower detail: paged, filtered cell events and per-cell sightings (`cell_tower_sightings`), live ephemeral events in private mode |
+| `ui/screens/cellhistory/CellHistoryViewModel.kt`, `CellTowerDetailViewModel.kt` | - | Cell history for the timeline and tower detail, built from the cell events the scanning service holds (`ScanningServiceConnection`). There is no `CellHistoryRepository` and no stored per-cell sightings yet: `persistCellSighting` in `service/CellularMonitorCellInfo.kt` only logs |
 
 ### AI & Analysis
 
@@ -920,7 +920,7 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 6. A new page: a `Route` (+ `legacyName`, `isEnabled()` for its OEM flag), a `composable<>` in `AppNavHost.kt`, a hub row in `SettingsHubSummary.kt` (subtitle built there, unit-tested), a search entry, a card update in `design-system/src/cards/pattern-settings.html`
 
 **Cell history (timeline, tower detail, sightings)?**
-- Data: `data/repository/CellHistoryRepository.kt`, `CellularDao.kt`, migration in `Database.kt`; recording in `service/CellularMonitorCellInfo.kt` (+ `CellSightingPolicy.kt`)
+- Data: recording in `service/CellularMonitorCellInfo.kt` (+ `CellSightingPolicy.kt`); the sighting table is not in the schema yet (`persistCellSighting` is a stub), so storing sightings needs an entity, `CellularDao.kt` methods and a migration in `Database.kt`; the view models in `ui/screens/cellhistory/` read live events from `ScanningServiceConnection`
 - UI: `ui/screens/cellhistory/` (timeline, filters, list, map pane, tower detail); Cell info page `CellInfoScreen.kt` + `CellInfoFormat.kt`
 
 **Changing ViewModel logic?**
