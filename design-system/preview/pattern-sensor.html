@@ -646,7 +646,7 @@ h1, h2, h3, p { margin: 0; }
     <div class="card"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg></span><div class="grow t-title-small">Technical details</div><span class="muted row"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M16.590 8.590 12 13.170 7.410 8.590 6 10l6 6 6-6z"/></svg></span></div></div>
   </div>
 </div>
-<p class="ds-label">Advanced mode - Technical details expanded by default, Sensor diagnostics added</p>
+<p class="ds-label">Advanced mode - Technical details opened (collapsed by default), Sensor diagnostics added</p>
 <div class="phone">
   <div class="screen">
     <div class="card"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg></span><div class="grow t-title-small">Technical details</div><span class="t-label-small muted" style="background:var(--fy-surface-variant);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">ADVANCED</span><span class="muted row" style="transform:rotate(180deg)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M16.590 8.590 12 13.170 7.410 8.590 6 10l6 6 6-6z"/></svg></span></div>
@@ -692,7 +692,7 @@ h1, h2, h3, p { margin: 0; }
   <tr><td>Header</td><td><code>FlockTopBar</code>: back, title, protocol hue square, <code>SensorHeaderStatus</code> chip (word + tone, Paused kept), On/Off switch when the sensor can be toggled</td></tr>
   <tr><td>Order</td><td>alert banner, Connected now hero, Last 24 hours, links, lists / anomalies, explainer, Technical details, Sensor diagnostics (advanced only)</td></tr>
   <tr><td>List</td><td>one <code>LazyColumn</code> built with <code>sensorSection(key, contentType)</code> / <code>sensorSectionHeader</code>; stable keys and content types on every item</td></tr>
-  <tr><td>Advanced</td><td>Technical details expanded by default; each ends with <code>RawFieldsSection</code> so no field is dropped; diagnostics collect the 1 Hz health flow only while composed</td></tr>
+  <tr><td>Advanced</td><td>Technical details collapsed by default; each ends with <code>RawFieldsSection</code> so no field is dropped; diagnostics collect the 1 Hz health flow only while composed</td></tr>
   <tr><td>Icons</td><td>Material icons from <code>SensorIcons.kt</code> (event / anomaly type &rarr; icon); no emoji anywhere</td></tr>
   <tr><td>Type</td><td>UI text in IBM Plex Sans; identifiers and measurements (cell id, MAC, ARFCN, dBm) in IBM Plex Mono data styles</td></tr>
 </tbody></table>
@@ -729,7 +729,7 @@ h1, h2, h3, p { margin: 0; }
     <div class="card"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg></span><div class="grow t-title-small">Technical details</div><span class="muted row"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M16.590 8.590 12 13.170 7.410 8.590 6 10l6 6 6-6z"/></svg></span></div></div>
   </div>
 </div>
-<p class="ds-label">Advanced mode - Technical details expanded by default, Sensor diagnostics added</p>
+<p class="ds-label">Advanced mode - Technical details opened (collapsed by default), Sensor diagnostics added</p>
 <div class="phone">
   <div class="screen">
     <div class="card"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg></span><div class="grow t-title-small">Technical details</div><span class="t-label-small muted" style="background:var(--fy-surface-variant);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">ADVANCED</span><span class="muted row" style="transform:rotate(180deg)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M16.590 8.590 12 13.170 7.410 8.590 6 10l6 6 6-6z"/></svg></span></div>
@@ -775,7 +775,7 @@ h1, h2, h3, p { margin: 0; }
   <tr><td>Header</td><td><code>FlockTopBar</code>: back, title, protocol hue square, <code>SensorHeaderStatus</code> chip (word + tone, Paused kept), On/Off switch when the sensor can be toggled</td></tr>
   <tr><td>Order</td><td>alert banner, Connected now hero, Last 24 hours, links, lists / anomalies, explainer, Technical details, Sensor diagnostics (advanced only)</td></tr>
   <tr><td>List</td><td>one <code>LazyColumn</code> built with <code>sensorSection(key, contentType)</code> / <code>sensorSectionHeader</code>; stable keys and content types on every item</td></tr>
-  <tr><td>Advanced</td><td>Technical details expanded by default; each ends with <code>RawFieldsSection</code> so no field is dropped; diagnostics collect the 1 Hz health flow only while composed</td></tr>
+  <tr><td>Advanced</td><td>Technical details collapsed by default; each ends with <code>RawFieldsSection</code> so no field is dropped; diagnostics collect the 1 Hz health flow only while composed</td></tr>
   <tr><td>Icons</td><td>Material icons from <code>SensorIcons.kt</code> (event / anomaly type &rarr; icon); no emoji anywhere</td></tr>
   <tr><td>Type</td><td>UI text in IBM Plex Sans; identifiers and measurements (cell id, MAC, ARFCN, dBm) in IBM Plex Mono data styles</td></tr>
 </tbody></table>

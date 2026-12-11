@@ -52,7 +52,7 @@ private const val HZ_PER_MHZ = 1_000_000f
 private const val TIME_PATTERN = "yyyy-MM-dd HH:mm:ss"
 
 /**
- * GNSS "Technical details" sections, one lazy item each (collapsed in simple mode, expanded in advanced mode via
+ * GNSS "Technical details" sections, one lazy item each (collapsed by default in both modes, via
  * [TechnicalDetailsSection]):
  *
  * - summary: avg C/N0, raw data available, DOPs, fix accuracy, status time;

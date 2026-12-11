@@ -1,4 +1,26 @@
 #include "external_radio_internal.h"
+#include <expansion/expansion.h>
+
+// The expansion service listens on a GPIO UART for expansion modules and holds
+// the serial handle while it does. expansion.h: applications that need the
+// serial port MUST call expansion_disable() before
+// furi_hal_serial_control_acquire() and expansion_enable() right after
+// furi_hal_serial_control_release().
+static void external_radio_expansion_disable(ExternalRadioManager* manager) {
+    if (manager->expansion_disabled) return;
+    Expansion* expansion = furi_record_open(RECORD_EXPANSION);
+    expansion_disable(expansion);
+    furi_record_close(RECORD_EXPANSION);
+    manager->expansion_disabled = true;
+}
+
+static void external_radio_expansion_restore(ExternalRadioManager* manager) {
+    if (!manager->expansion_disabled) return;
+    Expansion* expansion = furi_record_open(RECORD_EXPANSION);
+    expansion_enable(expansion);
+    furi_record_close(RECORD_EXPANSION);
+    manager->expansion_disabled = false;
+}
 
 // ============================================================================
 // Public API - Allocation and Deallocation
@@ -73,11 +95,13 @@ bool external_radio_start(ExternalRadioManager* manager) {
     FURI_LOG_I(TAG, "Starting external radio manager (serial_id=%d, baud=%lu)",
         manager->config.serial_id, (unsigned long)manager->config.baud_rate);
 
-    // Acquire serial
+    // Acquire serial (the expansion service must let go of the port first)
+    external_radio_expansion_disable(manager);
     manager->serial = furi_hal_serial_control_acquire(manager->config.serial_id);
     if (!manager->serial) {
         FURI_LOG_E(TAG, "Failed to acquire serial (id=%d) - may be in use by another app",
             manager->config.serial_id);
+        external_radio_expansion_restore(manager);
         manager->state = ExternalRadioStateError;
         return false;
     }
@@ -98,14 +122,23 @@ bool external_radio_start(ExternalRadioManager* manager) {
     manager->serial_active = true;
     manager->state = ExternalRadioStateConnecting;
     manager->rx_state = RxStateWaitStart;
+    manager->rx_accepted = 0;
+    manager->rx_consumed = 0;
+    manager->rx_dropped = 0;
+    manager->rx_discarding = false;
     manager->last_rx_time = furi_get_tick();
     manager->last_heartbeat = furi_get_tick();
     manager->detected_type = ExternalRadioNone;  // Will be set when radio responds
+    manager->info_valid = false;
+    manager->protocol_version = 0;
+    manager->last_nack_reason = ExtRadioNackUnspecified;
+    memset(&manager->radio_info, 0, sizeof(manager->radio_info));
 
     // Clear any stale sync state
     manager->sync_waiting = false;
     manager->sync_response_buf = NULL;
     manager->sync_response_len = NULL;
+    manager->ack_waiting = false;
 
     // Start worker thread
     manager->running = true;
@@ -121,6 +154,7 @@ bool external_radio_start(ExternalRadioManager* manager) {
         furi_hal_serial_control_release(manager->serial);
         manager->serial = NULL;
         manager->serial_active = false;
+        external_radio_expansion_restore(manager);
         manager->running = false;
         manager->state = ExternalRadioStateError;
         furi_stream_buffer_free(manager->rx_stream);
@@ -148,7 +182,7 @@ void external_radio_stop(ExternalRadioManager* manager) {
     manager->should_stop = true;
 
     // Release any waiting sync commands
-    if (manager->sync_waiting && manager->response_sem) {
+    if ((manager->sync_waiting || manager->ack_waiting) && manager->response_sem) {
         FURI_LOG_D(TAG, "Releasing blocked sync command");
         furi_semaphore_release(manager->response_sem);
     }
@@ -162,7 +196,10 @@ void external_radio_stop(ExternalRadioManager* manager) {
         FURI_LOG_D(TAG, "Worker thread finished");
     }
 
-    // Stop and release serial
+    // Stop and release serial. external_radio_send_command() transmits with
+    // the mutex held and re-checks `serial` under it, so the handle must only
+    // go away under the same mutex.
+    furi_mutex_acquire(manager->mutex, FuriWaitForever);
     if (manager->serial_active && manager->serial) {
         FURI_LOG_D(TAG, "Releasing serial interface");
         furi_hal_serial_async_rx_stop(manager->serial);
@@ -171,6 +208,8 @@ void external_radio_stop(ExternalRadioManager* manager) {
         manager->serial = NULL;
         manager->serial_active = false;
     }
+    furi_mutex_release(manager->mutex);
+    external_radio_expansion_restore(manager);
 
     // RX ISR stopped and worker joined: nothing touches the stream now
     if (manager->rx_stream) {
@@ -182,6 +221,9 @@ void external_radio_stop(ExternalRadioManager* manager) {
     manager->running = false;
     manager->state = ExternalRadioStateDisconnected;
     manager->detected_type = ExternalRadioNone;
+    manager->info_valid = false;
+    manager->protocol_version = 0;
+    memset(&manager->radio_info, 0, sizeof(manager->radio_info));
     manager->sync_waiting = false;
     manager->sync_response_buf = NULL;
     manager->sync_response_len = NULL;
@@ -213,12 +255,41 @@ bool external_radio_get_info(ExternalRadioManager* manager, ExtRadioInfo* info) 
     if (!manager || !info) return false;
     if (manager->state != ExternalRadioStateConnected) return false;
 
-    memcpy(info, &manager->radio_info, sizeof(ExtRadioInfo));
-    return true;
+    // radio_info is rewritten by the worker on every (re)connect
+    furi_mutex_acquire(manager->mutex, FuriWaitForever);
+    bool valid = manager->info_valid;
+    if (valid) {
+        memcpy(info, &manager->radio_info, sizeof(ExtRadioInfo));
+    }
+    furi_mutex_release(manager->mutex);
+    return valid;
 }
 
 uint32_t external_radio_get_capabilities(ExternalRadioManager* manager) {
     if (!manager) return 0;
     if (manager->state != ExternalRadioStateConnected) return 0;
+    // Zero until the radio has answered GetInfo for this connection
+    if (!manager->info_valid) return 0;
+    // radio_info.capabilities is stored without the protocol version bits
     return manager->radio_info.capabilities;
+}
+
+uint8_t external_radio_get_protocol_version(ExternalRadioManager* manager) {
+    if (!manager) return 0;
+    if (manager->state != ExternalRadioStateConnected) return 0;
+    if (!manager->info_valid) return 0;
+    return manager->protocol_version;
+}
+
+bool external_radio_firmware_outdated(ExternalRadioManager* manager) {
+    if (!manager) return false;
+    if (manager->state != ExternalRadioStateConnected) return false;
+    // Unknown until GetInfo is answered: not reported as outdated
+    if (!manager->info_valid) return false;
+    return manager->protocol_version < EXT_RADIO_PROTOCOL_VERSION_EXPECTED;
+}
+
+ExtRadioNackReason external_radio_get_last_nack_reason(ExternalRadioManager* manager) {
+    if (!manager) return ExtRadioNackUnspecified;
+    return (ExtRadioNackReason)manager->last_nack_reason;
 }

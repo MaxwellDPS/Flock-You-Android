@@ -67,6 +67,10 @@ internal class LiveDroneOverlay(
     @Volatile
     var drones: List<LiveDrone> = emptyList()
 
+    /** Draw the phone's stored position; off where the screen draws the current one itself. */
+    @Volatile
+    var showPhone: Boolean = true
+
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         this.style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -100,7 +104,7 @@ internal class LiveDroneOverlay(
         // Bottom to top: tracks and lines, operators, the phone, drones, labels
         for (drone in list) drawTrack(canvas, projection, drone)
         for (drone in list) drawOperator(canvas, projection, drone)
-        LiveDrones.phonePosition(list)?.let { (lat, lon) -> drawPhone(canvas, projection, lat, lon) }
+        if (showPhone) LiveDrones.phonePosition(list)?.let { (lat, lon) -> drawPhone(canvas, projection, lat, lon) }
         for (drone in list) drawDrone(canvas, projection, drone)
         for (drone in list) drawLabel(canvas, projection, drone)
     }
@@ -323,13 +327,16 @@ internal class LiveDroneOverlay(
  * @param drones from [LiveDrones.from]; pass a fresh list as time passes so ages and the stale
  *   state stay current
  * @param onDroneClick a drone's marker was tapped
+ * @param showPhone draw the phone's position stored with the detections (false where the
+ *   screen draws the current position itself, see [UserPositionMapLayer])
  */
 @Composable
 fun DroneMapLayer(
     mapView: MapView?,
     drones: List<LiveDrone>,
     onDroneClick: (LiveDrone) -> Unit,
-    visible: Boolean = true
+    visible: Boolean = true,
+    showPhone: Boolean = true
 ) {
     val density = LocalDensity.current.density
     val style = LiveDroneOverlayStyle(
@@ -361,9 +368,10 @@ fun DroneMapLayer(
         }
     }
 
-    LaunchedEffect(drones, overlay, mapView) {
+    LaunchedEffect(drones, overlay, mapView, showPhone) {
         overlay?.let {
             it.drones = drones
+            it.showPhone = showPhone
             // Markers added later by the screen would cover the labels: keep this layer on top
             mapView?.let { map ->
                 if (map.overlays.lastOrNull() !== it && map.overlays.remove(it)) map.overlays.add(it)

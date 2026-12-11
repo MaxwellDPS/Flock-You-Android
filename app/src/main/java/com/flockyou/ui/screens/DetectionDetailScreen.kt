@@ -381,7 +381,8 @@ private fun DetectionDetailBody(
         detailItem("technical") {
             TechnicalDetailsSection(
                 title = "Technical details",
-                subtitle = "Raw data, scoring and enriched analysis"
+                subtitle = "Raw data, scoring and enriched analysis",
+                initiallyExpanded = false
             ) {
                 // Own-device state (the list row's "Yours" marker); otherwise only implied by the menu label
                 KeyValueRow(label = "Own device", value = ownDeviceLabel(state), copyable = false)
@@ -403,7 +404,7 @@ internal fun ownDeviceLabel(state: DetectionDetailUiState): String = when {
     else -> "No (cannot be tied to a device)"
 }
 
-/** "Location, timeline and raw data": collapsed in simple mode, expanded in advanced mode. */
+/** "Location, timeline and raw data": collapsed by default in both modes. */
 @Composable
 private fun LocationTimelineRawSection(
     detection: Detection,
@@ -415,7 +416,7 @@ private fun LocationTimelineRawSection(
 ) {
     ExpandableSection(
         title = "Location, timeline and raw data",
-        initiallyExpanded = advanced,
+        initiallyExpanded = false,
         icon = Icons.Default.Timeline,
         badge = if (state.related.isNotEmpty()) "${state.related.size} related" else null
     ) {

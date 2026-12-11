@@ -302,7 +302,7 @@ class MainScreenTest {
         composeTestRule.onAllNodes(row(detection)).onFirst().performClick()
 
         waitForNode(hasText("${detection.protocol.displayName} detection"))
-        // Advanced mode: the detail carries the expanded "Technical details" section
+        // Advanced mode: the detail carries the "Technical details" section (collapsed by default)
         composeTestRule.onAllNodes(hasScrollToIndexAction()).onFirst()
             .performScrollToNode(hasText("Technical details") and hasClickAction())
     }

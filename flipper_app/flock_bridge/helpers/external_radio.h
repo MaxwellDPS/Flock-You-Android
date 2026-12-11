@@ -48,6 +48,12 @@ typedef enum {
 // LEN = payload length (16-bit, big-endian)
 // CMD = command byte
 // CRC8 = XOR of all bytes except START
+//
+// ACK, NACK and nRF24 TX-done replies carry the ID of the command they answer
+// as their first payload byte (ESP32 firmware FlockESP32 >= 1.1.0, FlockMulti
+// >= 2.1.0). Older firmware sends them with an empty payload; such a reply is
+// attributed to whichever command is currently being waited for.
+// From protocol version 1 a NACK carries a second byte, ExtRadioNackReason.
 
 #define EXT_RADIO_START_BYTE 0xAA
 #define EXT_RADIO_MAX_PAYLOAD 512
@@ -143,6 +149,37 @@ typedef struct __attribute__((packed)) {
     char name[16];
     uint32_t capabilities;
 } ExtRadioInfo;
+
+// Firmware protocol (feature) version
+// -----------------------------------
+// Carried in bits 24..31 of the `capabilities` word of the GetInfo reply, so
+// ExtRadioInfo keeps its 24-byte layout. The manager strips it from
+// `capabilities` and exposes it via external_radio_get_protocol_version().
+// Must match FLOCK_PROTOCOL_VERSION in esp32_firmware/flock_esp32_common.h.
+//
+//   0  firmware that predates the field (FlockESP32 <= 1.1.x, FlockMulti <=
+//      2.1.x). It may claim EXT_RADIO_CAP_WIFI_MONITOR without reporting
+//      deauth / probe frames, NACKs BLE scan commands, may send ACK / NACK
+//      with an empty payload and applies no transmit bounds of its own.
+//   1  FlockESP32 1.2.0 / FlockMulti 2.2.0: probe + deauth monitoring, BLE
+//      scanning on the ESP32 controller, NACK reason byte, firmware-side
+//      bounds on every transmit command.
+#define EXT_RADIO_PROTOCOL_VERSION_SHIFT 24
+#define EXT_RADIO_CAPABILITIES_MASK 0x00FFFFFFUL
+// What this app was written against. An attached board reporting less is
+// flagged by external_radio_firmware_outdated().
+#define EXT_RADIO_PROTOCOL_VERSION_EXPECTED 1
+
+// Second payload byte of a NACK (protocol version >= 1)
+typedef enum {
+    ExtRadioNackUnspecified = 0x00,  // also: firmware sent no reason
+    ExtRadioNackUnsupported = 0x01,  // command not implemented by the firmware
+    ExtRadioNackInvalidParam = 0x02, // malformed payload / outside the firmware's bounds
+    ExtRadioNackBusy = 0x03,         // radio busy (e.g. WiFi scan in progress); retry later
+    ExtRadioNackRateLimited = 0x04,  // firmware transmit rate cap reached; retry later
+    ExtRadioNackNoHardware = 0x05,   // the radio the command needs is absent / did not start
+    ExtRadioNackFailed = 0x06,       // the radio tried and the operation failed
+} ExtRadioNackReason;
 
 // Capability flags
 #define EXT_RADIO_CAP_WIFI_SCAN      (1 << 0)
@@ -280,9 +317,34 @@ ExternalRadioState external_radio_get_state(ExternalRadioManager* manager);
 bool external_radio_get_info(ExternalRadioManager* manager, ExtRadioInfo* info);
 
 /**
- * Get radio capabilities.
+ * Get radio capabilities (EXT_RADIO_CAP_* only; the protocol version bits are
+ * not included).
  */
 uint32_t external_radio_get_capabilities(ExternalRadioManager* manager);
+
+/**
+ * Firmware protocol version of the connected radio (see
+ * EXT_RADIO_PROTOCOL_VERSION_EXPECTED). 0 for firmware that predates the
+ * field, and while no radio has answered GetInfo.
+ */
+uint8_t external_radio_get_protocol_version(ExternalRadioManager* manager);
+
+/**
+ * True when a radio is connected, has answered GetInfo, and its firmware
+ * protocol version is lower than EXT_RADIO_PROTOCOL_VERSION_EXPECTED: features
+ * this app relies on (deauth / probe monitoring, BLE scanning, firmware-side
+ * transmit bounds) may be missing even where a capability bit is set. Logged
+ * once per connection; callers should show it to the user.
+ */
+bool external_radio_firmware_outdated(ExternalRadioManager* manager);
+
+/**
+ * Reason byte of the most recent NACK that completed a
+ * external_radio_send_command_wait_ack() / external_radio_send_command_sync()
+ * call. Read it right after that call returned ExtRadioAckNack / false.
+ * ExtRadioNackUnspecified when the firmware sent no reason.
+ */
+ExtRadioNackReason external_radio_get_last_nack_reason(ExternalRadioManager* manager);
 
 /**
  * Send a command to the external radio.

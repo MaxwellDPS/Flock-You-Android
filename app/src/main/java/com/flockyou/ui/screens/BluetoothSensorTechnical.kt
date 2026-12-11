@@ -57,8 +57,8 @@ internal fun bleSpamWindowLine(): String =
         " · Fast Pair ${DetectionConstants.Ble.FAST_PAIR_SPAM_THRESHOLD}"
 
 /**
- * The single "Technical details" section of the Bluetooth screen. Simple mode: collapsed row with the radio and
- * scan rows behind it. Advanced mode: expanded, plus every counter and raw field.
+ * The single "Technical details" section of the Bluetooth screen. Collapsed by default in both modes. Simple
+ * mode: the radio and scan rows behind it. Advanced mode: plus every counter and raw field.
  */
 @Composable
 internal fun BleTechnicalDetailsSection(model: BluetoothScreenModel, settings: BleScanSettingsUi) {

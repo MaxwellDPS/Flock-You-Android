@@ -36,6 +36,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,7 +60,9 @@ class TestModeOrchestrator @Inject constructor(
     @ApplicationContext private val context: Context,
     private val scenarioProvider: TestScenarioProvider,
     private val detectionRepository: DetectionRepository,
-    private val configRepository: TestModeConfigRepository
+    private val configRepository: TestModeConfigRepository,
+    private val ephemeralRepository: com.flockyou.data.repository.EphemeralDetectionRepository? = null,
+    private val privacySettingsRepository: com.flockyou.data.PrivacySettingsRepository? = null
 ) {
     companion object {
         private const val TAG = "TestModeOrchestrator"
@@ -72,6 +75,25 @@ class TestModeOrchestrator @Inject constructor(
     }
 
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+
+    /**
+     * Store a test-mode detection where real ones go: the database, or in ephemeral mode this
+     * process's in-memory list (shown through the service, see MainViewModelEphemeral.kt).
+     * Test mode used to write to the database whatever the mode.
+     */
+    private suspend fun storeTestDetection(detection: com.flockyou.data.model.Detection) {
+        val ephemeral = try {
+            privacySettingsRepository?.settings?.first()?.ephemeralModeEnabled == true
+        } catch (e: Exception) {
+            // Unknown: the side that writes nothing to disk
+            true
+        }
+        if (ephemeral && ephemeralRepository != null) {
+            ephemeralRepository.upsertDetection(detection)
+        } else if (!ephemeral) {
+            detectionRepository.upsertDetection(detection)
+        }
+    }
 
     // Test mode configuration state
     private val _config = MutableStateFlow(TestModeConfig())
@@ -164,6 +186,11 @@ class TestModeOrchestrator @Inject constructor(
             val testDetections = detectionRepository.getAllDetectionsSnapshot()
                 .filter { com.flockyou.data.repository.DetectionUpsertPolicy.isTestMode(it) }
             testDetections.forEach { detectionRepository.deleteDetection(it) }
+            // Ephemeral mode keeps them in this process's memory list; removing them here also
+            // removes them from the list the app shows (MainViewModelEphemeral.kt)
+            ephemeralRepository?.getAllDetectionsSnapshot()
+                ?.filter { com.flockyou.data.repository.DetectionUpsertPolicy.isTestMode(it) }
+                ?.forEach { ephemeralRepository.deleteDetection(it) }
             if (testDetections.isNotEmpty()) {
                 Log.i(TAG, "Purged ${testDetections.size} test mode detections")
             }
@@ -519,7 +546,7 @@ class TestModeOrchestrator @Inject constructor(
                 is TpmsEvent.Passing -> TpmsDetectionFactory.passing(event.record, testMode = true)
                 is TpmsEvent.Learned, null -> null
             } ?: continue
-            detectionRepository.upsertDetection(detection)
+            storeTestDetection(detection)
             incrementDetectionCount()
         }
     }
@@ -559,7 +586,7 @@ class TestModeOrchestrator @Inject constructor(
                 llmAnalyzed = false
             )
 
-            detectionRepository.upsertDetection(detection)
+            storeTestDetection(detection)
             incrementDetectionCount()
         }
     }
@@ -599,7 +626,7 @@ class TestModeOrchestrator @Inject constructor(
             llmAnalyzed = false
         )
 
-        detectionRepository.upsertDetection(detection)
+        storeTestDetection(detection)
         incrementDetectionCount()
     }
 
@@ -637,7 +664,7 @@ class TestModeOrchestrator @Inject constructor(
                 llmAnalyzed = false
             )
 
-            detectionRepository.upsertDetection(detection)
+            storeTestDetection(detection)
             incrementDetectionCount()
         }
     }
@@ -664,7 +691,7 @@ class TestModeOrchestrator @Inject constructor(
                 rawData = anomaly.description,
                 detectionSource = DetectionSource.GNSS
             )
-            detectionRepository.upsertDetection(detection)
+            storeTestDetection(detection)
             incrementDetectionCount()
         }
     }
@@ -694,7 +721,7 @@ class TestModeOrchestrator @Inject constructor(
             rawData = "frequency:${beacon.frequencyHz},amplitude:${beacon.amplitudeDb},type:${beacon.beaconType}",
             detectionSource = DetectionSource.AUDIO
         )
-        detectionRepository.upsertDetection(detection)
+        storeTestDetection(detection)
         incrementDetectionCount()
     }
 

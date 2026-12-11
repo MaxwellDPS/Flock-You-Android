@@ -22,12 +22,22 @@ import java.io.ByteArrayOutputStream
  *  - a two-octet update period;
  *  - item selections that list every item of the group with 0 or 1 (the daemon's item
  *    lists, [COMMON_ITEMS] and so on), padded with zeros to [ITEM_SELECTION_SLOTS] pairs.
- * Not yet confirmed on a phone with this code. Whether an older modem (Exynos 5300) wants
- * the SCAT forms is unknown; neither form has been seen working there.
+ * Confirmed on a Pixel 9 Pro XL: the stream starts and LTE EMM (2/5A) and NR NAS (1/09)
+ * records arrive and decode. Whether an older modem (Exynos 5300) wants the SCAT forms is
+ * unknown; neither form has been seen working there.
  *
  * Only the three signalling items this app decodes are selected. Everything else is
  * deselected, traces and ILM are stopped, and the TCP/IP dump is switched off (MTU 0/0), so
  * no user-plane traffic is ever requested from the modem.
+ *
+ * The 5400 does not honour all of that. It still sends trace records (group 5, command 0x90,
+ * although it acknowledges both trace stops), group-1 records 0xF1 / 0xF2 that are in no
+ * published table, and a few deselected LTE items (0x01, 0x05, 0x06): several hundred frames
+ * a second, of which the signalling records are a tiny fraction. Six variations of this
+ * sequence were tried on the phone (without 0x56, which SCAT names TRACE_TABLE_GET_REQUEST;
+ * without 0x0E; a longer update period; repeated trace stops; SCAT's deselect-all and
+ * refresh; trace stops right after the opening). All started the stream and none reduced
+ * it, so the sequence is unchanged and [SdmFrameParser] skips unwanted frames cheaply.
  */
 internal object SdmCommands {
 

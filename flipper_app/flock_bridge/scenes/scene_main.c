@@ -57,68 +57,103 @@ static void flock_bridge_main_menu_callback(void* context, uint32_t index) {
     }
 }
 
+// Label of one menu item (with its live counter / state)
+static void flock_bridge_main_item_label(
+    FlockBridgeApp* app, MainMenuItem item, char* buf, size_t size) {
+
+    switch (item) {
+    case MainMenuItemStatus: {
+        // Detection count summary
+        uint32_t total_det = app->subghz_detection_count + app->ble_scan_count +
+                             app->nfc_detection_count + app->ir_detection_count;
+        snprintf(buf, size, "Status (%lu detections)", (unsigned long)total_det);
+        break;
+    }
+    case MainMenuItemSubGhz:
+        snprintf(buf, size, "Sub-GHz  [%s] %lu",
+            app->radio_settings.enable_subghz ? "ON" : "--",
+            (unsigned long)app->subghz_detection_count);
+        break;
+    case MainMenuItemBle:
+        snprintf(buf, size, "BLE Scan [%s] %lu",
+            app->radio_settings.enable_ble ? "ON" : "--",
+            (unsigned long)app->ble_scan_count);
+        break;
+    case MainMenuItemWifi:
+        snprintf(buf, size, "WiFi     [%s] %lu",
+            app->radio_settings.enable_wifi ? "ON" : "--",
+            (unsigned long)app->wifi_scan_count);
+        break;
+    case MainMenuItemIr:
+        snprintf(buf, size, "IR Scan  [%s] %lu",
+            app->radio_settings.enable_ir ? "ON" : "--",
+            (unsigned long)app->ir_detection_count);
+        break;
+    case MainMenuItemNfc:
+        snprintf(buf, size, "NFC Scan [%s] %lu",
+            app->radio_settings.enable_nfc ? "ON" : "--",
+            (unsigned long)app->nfc_detection_count);
+        break;
+    case MainMenuItemWips:
+        snprintf(buf, size, "WIPS Monitor (%lu alerts)", (unsigned long)app->wips_alert_count);
+        break;
+    case MainMenuItemConnection: {
+        // Show BT advertising status too
+        const char* conn_mode = "None";
+        if (app->bt_connected) conn_mode = "BT Connected";
+        else if (app->usb_connected) conn_mode = "USB";
+        else if (app->bt_serial && flock_bt_serial_is_advertising(app->bt_serial)) conn_mode = "BT Ready";
+        snprintf(buf, size, "Connection [%s]", conn_mode);
+        break;
+    }
+    case MainMenuItemSettings:
+    default:
+        snprintf(buf, size, "Settings");
+        break;
+    }
+}
+
+static void flock_bridge_main_header(FlockBridgeApp* app, char* buf, size_t size) {
+    // Header with connection and battery status
+    snprintf(buf, size, "Flock Bridge [%s] %d%%",
+        (app->usb_connected || app->bt_connected) ? "OK" : "--",
+        furi_hal_power_get_pct());
+}
+
+// Update header and labels in place: the cursor stays where it is
+static void flock_bridge_main_refresh(FlockBridgeApp* app) {
+    char buf[48];
+
+    flock_bridge_main_header(app, buf, sizeof(buf));
+    submenu_set_header(app->submenu_main, buf);
+
+    for (uint32_t item = MainMenuItemStatus; item < MainMenuItemSettings; item++) {
+        flock_bridge_main_item_label(app, (MainMenuItem)item, buf, sizeof(buf));
+        submenu_change_item_label(app->submenu_main, item, buf);
+    }
+}
+
 void flock_bridge_scene_main_on_enter(void* context) {
     FlockBridgeApp* app = context;
     char buf[48];
 
     submenu_reset(app->submenu_main);
 
-    // Header with connection and battery status
-    snprintf(buf, sizeof(buf), "Flock Bridge [%s] %d%%",
-        (app->usb_connected || app->bt_connected) ? "OK" : "--",
-        furi_hal_power_get_pct());
+    flock_bridge_main_header(app, buf, sizeof(buf));
     submenu_set_header(app->submenu_main, buf);
 
-    // Status - with detection count summary
-    uint32_t total_det = app->subghz_detection_count + app->ble_scan_count +
-                         app->nfc_detection_count + app->ir_detection_count;
-    snprintf(buf, sizeof(buf), "Status (%lu detections)", total_det);
-    submenu_add_item(app->submenu_main, buf, MainMenuItemStatus, flock_bridge_main_menu_callback, app);
+    for (uint32_t item = MainMenuItemStatus; item <= MainMenuItemSettings; item++) {
+        flock_bridge_main_item_label(app, (MainMenuItem)item, buf, sizeof(buf));
+        submenu_add_item(app->submenu_main, buf, item, flock_bridge_main_menu_callback, app);
+    }
 
-    // Sub-GHz scanner with status
-    snprintf(buf, sizeof(buf), "Sub-GHz  [%s] %lu",
-        app->radio_settings.enable_subghz ? "ON" : "--",
-        app->subghz_detection_count);
-    submenu_add_item(app->submenu_main, buf, MainMenuItemSubGhz, flock_bridge_main_menu_callback, app);
+    // Returning from a sub-scene: put the cursor back on the item it was on
+    submenu_set_selected_item(
+        app->submenu_main,
+        scene_manager_get_scene_state(app->scene_manager, FlockBridgeSceneMain));
 
-    // BLE scanner with status
-    snprintf(buf, sizeof(buf), "BLE Scan [%s] %lu",
-        app->radio_settings.enable_ble ? "ON" : "--",
-        app->ble_scan_count);
-    submenu_add_item(app->submenu_main, buf, MainMenuItemBle, flock_bridge_main_menu_callback, app);
-
-    // WiFi scanner with status
-    snprintf(buf, sizeof(buf), "WiFi     [%s] %lu",
-        app->radio_settings.enable_wifi ? "ON" : "--",
-        app->wifi_scan_count);
-    submenu_add_item(app->submenu_main, buf, MainMenuItemWifi, flock_bridge_main_menu_callback, app);
-
-    // IR scanner with status
-    snprintf(buf, sizeof(buf), "IR Scan  [%s] %lu",
-        app->radio_settings.enable_ir ? "ON" : "--",
-        app->ir_detection_count);
-    submenu_add_item(app->submenu_main, buf, MainMenuItemIr, flock_bridge_main_menu_callback, app);
-
-    // NFC scanner with status
-    snprintf(buf, sizeof(buf), "NFC Scan [%s] %lu",
-        app->radio_settings.enable_nfc ? "ON" : "--",
-        app->nfc_detection_count);
-    submenu_add_item(app->submenu_main, buf, MainMenuItemNfc, flock_bridge_main_menu_callback, app);
-
-    // WIPS alerts with count
-    snprintf(buf, sizeof(buf), "WIPS Monitor (%lu alerts)", app->wips_alert_count);
-    submenu_add_item(app->submenu_main, buf, MainMenuItemWips, flock_bridge_main_menu_callback, app);
-
-    // Connection status - show BT advertising status too
-    const char* conn_mode = "None";
-    if (app->bt_connected) conn_mode = "BT Connected";
-    else if (app->usb_connected) conn_mode = "USB";
-    else if (app->bt_serial && flock_bt_serial_is_advertising(app->bt_serial)) conn_mode = "BT Ready";
-    snprintf(buf, sizeof(buf), "Connection [%s]", conn_mode);
-    submenu_add_item(app->submenu_main, buf, MainMenuItemConnection, flock_bridge_main_menu_callback, app);
-
-    // Settings
-    submenu_add_item(app->submenu_main, "Settings", MainMenuItemSettings, flock_bridge_main_menu_callback, app);
+    // Counters and connection state change while the menu is open
+    flock_bridge_scene_refresh_timer_start(app);
 
     view_dispatcher_switch_to_view(app->view_dispatcher, FlockBridgeViewMenu);
 }
@@ -129,31 +164,15 @@ bool flock_bridge_scene_main_on_event(void* context, SceneManagerEvent event) {
 
     if (event.type == SceneManagerEventTypeCustom) {
         switch (event.event) {
-        // Connection events - green blink
-        case FlockBridgeEventUsbConnected:
-            app->usb_connected = true;
-            flock_bridge_set_connection_mode(app, FlockConnectionUsb);
-            notification_message(app->notifications, &sequence_blink_green_100);
+        case FlockBridgeEventRefreshStatus:
+            flock_bridge_main_refresh(app);
             consumed = true;
             break;
-        case FlockBridgeEventUsbDisconnected:
-            app->usb_connected = false;
-            flock_bridge_set_connection_mode(app, FlockConnectionNone);
-            notification_message(app->notifications, &sequence_blink_red_100);
-            consumed = true;
-            break;
-        case FlockBridgeEventBtConnected:
-            app->bt_connected = true;
-            flock_bridge_set_connection_mode(app, FlockConnectionBluetooth);
-            notification_message(app->notifications, &sequence_blink_green_100);
-            consumed = true;
-            break;
-        case FlockBridgeEventBtDisconnected:
-            app->bt_connected = false;
-            flock_bridge_set_connection_mode(app, FlockConnectionNone);
-            notification_message(app->notifications, &sequence_blink_red_100);
-            consumed = true;
-            break;
+
+        // Connection state (usb_connected / bt_connected / connection_mode)
+        // is owned by the transport state callbacks in flock_bridge.c, which
+        // update it under app->mutex and give the user feedback. It is not
+        // written here: this scene only displays it (periodic refresh above).
 
         // Detection events - yellow blink
         case FlockBridgeEventSubGhzDetection:
@@ -179,6 +198,7 @@ bool flock_bridge_scene_main_on_event(void* context, SceneManagerEvent event) {
 
         // WIPS alert - red blink with haptic feedback for security alerts
         case FlockBridgeEventWipsAlert:
+            flock_bridge_main_refresh(app);
             notification_message(app->notifications, &sequence_blink_red_100);
             notification_message(app->notifications, &sequence_double_vibro);
             consumed = true;
@@ -196,5 +216,9 @@ bool flock_bridge_scene_main_on_event(void* context, SceneManagerEvent event) {
 
 void flock_bridge_scene_main_on_exit(void* context) {
     FlockBridgeApp* app = context;
+    flock_bridge_scene_refresh_timer_stop(app);
+    // Remember the cursor for when the user comes back
+    scene_manager_set_scene_state(
+        app->scene_manager, FlockBridgeSceneMain, submenu_get_selected_item(app->submenu_main));
     submenu_reset(app->submenu_main);
 }

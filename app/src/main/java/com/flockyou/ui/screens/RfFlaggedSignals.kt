@@ -44,8 +44,8 @@ import com.flockyou.ui.theme.FlockTheme
 /*
  * "Flagged signals" rows of the RF sensor screen (Rf.dc.html): severity stripe, title, one supporting line and a
  * severity badge. Tapping a row opens its details in place: confidence, description, and a "Technical details"
- * section with every field the old anomaly / drone cards showed (expanded by default in advanced mode, where
- * rows start open and add the raw fields of the source object).
+ * section with every field the old anomaly / drone cards showed. Rows and their technical details start collapsed in
+ * both modes; advanced mode adds the raw fields of the source object.
  */
 
 /** Short confidence word of an anomaly ("High" from "High - ..."). */
@@ -139,7 +139,7 @@ internal fun RfFlaggedDroneRow(drone: RfSignalAnalyzer.DroneInfo) {
 
 /**
  * The row frame: stripe in the level's colour, type icon, title, supporting line, [ThreatBadge]. In advanced mode
- * [advancedLine] (identifiers) is shown under the supporting line and the row starts expanded.
+ * [advancedLine] (identifiers) is shown under the supporting line. The row starts collapsed in both modes.
  */
 @Composable
 private fun RfFlaggedRow(
@@ -151,7 +151,7 @@ private fun RfFlaggedRow(
     details: @Composable () -> Unit
 ) {
     val advanced = LocalAdvancedMode.current
-    var expanded by rememberSaveable(advanced) { mutableStateOf(advanced) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = FlockTheme.shapes.md,

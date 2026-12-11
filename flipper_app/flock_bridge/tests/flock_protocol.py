@@ -69,6 +69,7 @@ class FlockMessageType(IntEnum):
     # Scanner Status/Metadata Messages
     SUBGHZ_SCAN_STATUS = 0x40
     SUBGHZ_DECODED = 0x41
+    PROBE_DONE = 0x42  # Active probe completed: payload = probe message type
 
     ERROR = 0xFF
 

@@ -41,7 +41,27 @@ data class LiveDrone(
     val flightPattern: DroneFlightPattern?,
     /** "Approaching you: 240 m, closing at 12 m/s", "Flight pattern: cannot be judged..." or null. */
     val flightSummary: String?,
-    val threatLevel: ThreatLevel
+    val threatLevel: ThreatLevel,
+    /** Declared aircraft type ("Helicopter / multirotor"), or null when not declared. Untrusted. */
+    val aircraftType: String? = null,
+    /** What kind of ID [uasId] is ("Serial number (ANSI/CTA-2063-A)"). */
+    val idKind: String? = null,
+    /** Declared flight status ("Airborne", "On the ground", "Emergency"). */
+    val flightStatus: String? = null,
+    /** Operator ID as broadcast. Untrusted text. */
+    val operatorId: String? = null,
+    /** Free-text description the operator set. Untrusted text. */
+    val selfId: String? = null,
+    /** Climb (positive) or descent rate, m/s. */
+    val verticalSpeedMps: Double? = null,
+    /** Distance from the phone to the operator / take-off position. */
+    val operatorDistanceM: Double? = null,
+    /** How it is being received ("Bluetooth 5 extended / long range", "Wi-Fi beacon"). */
+    val transports: List<String> = emptyList(),
+    /** Signal strength of the last frame, dBm. */
+    val rssi: Int? = null,
+    /** When this drone was first heard, phone clock ms. */
+    val firstSeenAt: Long = 0L
 ) {
     val hasPosition: Boolean get() = latitude != null && longitude != null
     val hasOperatorPosition: Boolean get() = operatorLatitude != null && operatorLongitude != null
@@ -132,7 +152,21 @@ object LiveDrones {
             stale = stale,
             flightPattern = snapshot.flightPatternEnum.takeUnless { stale },
             flightSummary = if (stale) null else snapshot.flightSummary,
-            threatLevel = detection.threatLevel
+            threatLevel = detection.threatLevel,
+            aircraftType = snapshot.uaTypeEnum?.takeIf { it != RemoteIdUaType.NONE }?.displayName,
+            idKind = snapshot.idTypeEnum?.takeIf { it != RemoteIdIdType.NONE }?.displayName,
+            flightStatus = snapshot.statusEnum?.takeIf { it != RemoteIdStatus.UNDECLARED }?.displayName,
+            operatorId = snapshot.operatorId?.takeIf { it.isNotBlank() },
+            selfId = snapshot.selfId?.takeIf { it.isNotBlank() },
+            verticalSpeedMps = snapshot.verticalSpeedMps,
+            operatorDistanceM = snapshot.distanceToOperatorM ?: if (phoneKnown && snapshot.hasOperatorPosition) {
+                RemoteIdSnapshot.distanceMeters(
+                    detection.latitude!!, detection.longitude!!, snapshot.operatorLatitude!!, snapshot.operatorLongitude!!
+                )
+            } else null,
+            transports = snapshot.transportEnums.map { it.displayName },
+            rssi = detection.rssi.takeIf { it < 0 },
+            firstSeenAt = snapshot.firstSeenAt
         )
     }.sortedWith(
         compareBy<LiveDrone> { it.stale }

@@ -66,7 +66,7 @@ height: 2480
     <p class="t-body-small muted" style="text-align:center;margin:var(--fy-space-sm) 0">Flock You <span class="t-data-small">0.1.0</span> &middot; OEM build &middot; all processing stays on this phone</p>
   </div>
 </div>
-<p class="ds-label">Advanced mode - the same groups, then one Technical details section (expanded) before the footer</p>
+<p class="ds-label">Advanced mode - the same groups, then one Technical details section (opened; collapsed by default) before the footer</p>
 <div class="phone">
   <div class="screen">
     <div class="section-header">System</div>
@@ -122,6 +122,6 @@ height: 2480
   <tr><td>Flag</td><td>"ARMED" is a <code>StatusChip</code> in the error tone before the chevron, spoken "Status: ARMED"; never colour alone</td></tr>
   <tr><td>OEM flags</td><td>a row whose route is compiled out is left out; a group with no rows is dropped (no holes)</td></tr>
   <tr><td>Search</td><td><code>SettingsSearchField</code> keeps local text; the ViewModel debounces and ranks (<code>searchSettings</code>: title prefix, title word, title, keyword, breadcrumb, all words). Advanced-only entries need Advanced mode; Gemini Nano is not offered without AICore; compiled-out routes are dropped</td></tr>
-  <tr><td>Advanced</td><td>one Technical details section per page, expanded by default, ending in <code>RawFieldsSection</code> (secret-looking keys masked to set / not set)</td></tr>
+  <tr><td>Advanced</td><td>one Technical details section per page, collapsed by default, ending in <code>RawFieldsSection</code> (secret-looking keys masked to set / not set)</td></tr>
   <tr><td>Footer</td><td><code>SettingsFooter</code>: "Flock You &lt;version&gt; &middot; &lt;flavor&gt; build &middot; all processing stays on this phone", from BuildConfig only</td></tr>
 </tbody></table>

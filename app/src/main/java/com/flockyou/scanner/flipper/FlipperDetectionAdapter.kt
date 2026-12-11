@@ -27,6 +27,10 @@ import java.util.UUID
 class FlipperDetectionAdapter {
 
     private companion object {
+        // protocol_name of an undecoded capture from the external (ESP32) CC1101,
+        // set by scheduler_external_radio_callback in sched_callbacks.c
+        const val EXTERNAL_RAW_PROTOCOL_NAME = "EXT RAW"
+
         val BEACON_PROTOCOLS = setOf(
             BeaconProtocolType.IBEACON,
             BeaconProtocolType.EDDYSTONE_UID,
@@ -229,6 +233,15 @@ class FlipperDetectionAdapter {
         // Specific tracker signature: its own level if LOW (e.g. a decoded key fob), else MEDIUM
         if (specificMatches.isNotEmpty()) {
             return if (specificMatches.all { it.threatLevel == ThreatLevel.LOW }) ThreatLevel.LOW else ThreatLevel.MEDIUM
+        }
+
+        // "EXT RAW" is the external (ESP32) CC1101 reporting that some carrier crossed its
+        // carrier-sense threshold: no decoder ran, and its RSSI is read after the radio has
+        // left RX. That is evidence of RF activity, not of a device, so it is stored at LOW
+        // and never promoted by the strong-unknown-signal rule below. (Jamming is reported
+        // separately under its own protocol name.)
+        if (detection.protocolName == EXTERNAL_RAW_PROTOCOL_NAME) {
+            return ThreatLevel.LOW
         }
 
         // Check for unknown protocol on tracker frequencies
@@ -513,8 +526,10 @@ class FlipperDetectionAdapter {
             deviceType = DeviceType.HIDDEN_TRANSMITTER,
             deviceName = "${detection.protocolName} IR Signal",
             macAddress = "ir_${detection.address}_${detection.command}",
-            rssi = detection.signalStrength,
-            signalStrength = rssiToSignalStrength(detection.signalStrength),
+            // IR has no RSSI: the firmware always sends 0 (scanners/ir/ir_scanner.c), which
+            // would read as an excellent signal. Same "unknown" as the WIPS path.
+            rssi = 0,
+            signalStrength = SignalStrength.UNKNOWN,
             latitude = latitude,
             longitude = longitude,
             threatLevel = ThreatLevel.LOW,

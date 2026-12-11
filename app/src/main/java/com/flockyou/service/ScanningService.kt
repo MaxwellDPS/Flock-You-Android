@@ -246,6 +246,19 @@ class ScanningService : Service() {
 
     @Volatile
     internal var remoteIdNanScanner: com.flockyou.scanner.remoteid.RemoteIdNanScanner? = null
+
+    // Recorded drone flights for the Drones map replay (RemoteIdFlightRecording.kt)
+    @Inject
+    lateinit var droneFlightRepository: com.flockyou.data.repository.DroneFlightRepository
+    internal val droneFlightRecorder = com.flockyou.detection.remoteid.DroneFlightRecorder()
+
+    // Stored cell sighting history; deleted here when no cellular monitor runs (ServiceDataPurge.kt)
+    @Inject
+    lateinit var cellSightingRepository: com.flockyou.data.repository.CellSightingRepository
+
+    @Volatile
+    internal var droneFlightFlushJob: kotlinx.coroutines.Job? = null
+    internal val droneFlightFlushLock = Any()
     // WiFi monitor-mode capture (OEM images with the sniffer daemon): WifiMonitorSubsystem.kt
     internal var wifiMonitorScanner: com.flockyou.scanner.monitor.WifiMonitorModeScanner? = null
     internal var wifiMonitorJob: Job? = null
@@ -262,6 +275,13 @@ class ScanningService : Service() {
     // Volatile: written by the settings collectors, read by the watchdog on other threads
     @Volatile
     internal var currentPrivacySettings: com.flockyou.data.PrivacySettings = com.flockyou.data.PrivacySettings()
+
+    /**
+     * The stored storage-privacy settings could not be read when scanning started
+     * (StoragePrivacyStartup.kt): nothing is written to disk until the collector delivers them.
+     */
+    @Volatile
+    internal var storagePrivacyAssumed = false
 
     internal var currentNotificationSettings: com.flockyou.data.NotificationSettings = com.flockyou.data.NotificationSettings()
 
@@ -595,6 +615,7 @@ class ScanningService : Service() {
                         // clearHistory() also dropped the monitor's location: hand it back
                         locationFanout.replay(LocationFanout.KEY_CELLULAR)
                         clearCellularHistory()
+                        clearStoredCellSightings()
                         broadcastCellularData()
                     }
                     ScanningServiceIpc.MSG_CLEAR_SATELLITE_HISTORY -> {
@@ -985,6 +1006,9 @@ class ScanningService : Service() {
     internal fun stopScanning() {
         scanStatus.value = ScanStatus.Stopping
         isScanning.value = false
+
+        // The end of the flights being recorded (RemoteIdFlightRecording.kt)
+        flushDroneFlightsOnStop()
 
         // Notify IPC clients that scanning has stopped
         broadcastScanningStopped()

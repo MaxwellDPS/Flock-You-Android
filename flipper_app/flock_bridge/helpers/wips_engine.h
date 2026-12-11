@@ -90,16 +90,35 @@ uint8_t flock_wips_engine_analyze_network(
     const FlockWifiNetwork* network);
 
 /**
- * Record a deauthentication frame (for deauth attack detection).
- * Call this when a deauth frame is observed.
+ * Record observed deauthentication / disassociation frames.
+ *
+ * @param bssid        AP the frames claim to come from (6 bytes)
+ * @param client_mac   Target station (6 bytes, FF:FF:FF:FF:FF:FF = broadcast), or NULL
+ * @param frame_count  Number of frames this report stands for (the ESP32
+ *                     reports an aggregated count per (BSSID, target) about
+ *                     once a second); 0 is treated as 1
+ *
+ * Alerts come through the alert callback (WipsAlertDeauthAttack):
+ *  - Critical "Deauth flood" when deauth_threshold_count frames for one BSSID
+ *    fall within deauth_detection_window_ms;
+ *  - otherwise Medium (High for a broadcast target) "Deauth frames observed",
+ *    at most once per BSSID per 5 minutes. A later flood is still reported.
+ *
+ * The alert callback runs inside this call with the engine lock held: do not
+ * call while holding a lock the callback takes (lock order: engine -> app).
  */
 void flock_wips_engine_record_deauth(
     FlockWipsEngine* engine,
     const uint8_t* bssid,
-    const uint8_t* client_mac);
+    const uint8_t* client_mac,
+    uint32_t frame_count);
 
 /**
- * Record a probe response (for Karma attack detection).
+ * Record that `bssid` answered a probe for / advertised `ssid` (Karma
+ * detection: one BSSID answering for 3+ distinct SSIDs -> High alert).
+ * flock_wips_engine_analyze_network() records its network the same way, so
+ * this is only needed for frames that are not delivered as networks.
+ * Same locking rule as flock_wips_engine_record_deauth().
  */
 void flock_wips_engine_record_probe_response(
     FlockWipsEngine* engine,

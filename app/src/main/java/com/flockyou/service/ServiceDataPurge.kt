@@ -6,6 +6,8 @@ package com.flockyou.service
  * screen-lock auto-purge, quick wipe (via IPC), the full nuke and retention enforcement.
  */
 
+import kotlinx.coroutines.launch
+
 /**
  * Clear the WiFi and RF anomaly / event lists. They carry SSIDs, BSSIDs and locations
  * and are not stored in the database, so deleting detections does not remove them.
@@ -31,11 +33,33 @@ internal fun ScanningService.clearWifiRfAnomalies() {
     ScanningServiceState.rfAnomalies.value = emptyList()
     ScanningServiceState.rfEvents.value = emptyList()
     ScanningServiceState.detectedDrones.value = emptyList()
+    // Flights being recorded: their rows go with the detections, the memory copy goes here
+    clearDroneFlightRecorder()
     broadcastRogueWifiData()
     broadcastRfData()
     // Every purge path (quick wipe, screen-lock purge, nuke) comes through here; the nuke
     // path does not clear the cellular history first, so drop the live cellular snapshots too.
     clearCellularSnapshots()
+    clearStoredCellSightings()
+}
+
+/**
+ * Delete the stored cell sighting history (`cell_sightings`: cell ids with the user's position
+ * and time). Part of the cellular history clear and of every purge path. Goes through the
+ * running monitor when there is one, so a write it has queued cannot land after the delete;
+ * without a monitor (cellular monitoring off) the rows are deleted directly. Skipped once the
+ * database is being shut down for the nuke, which wipes the whole file.
+ */
+internal fun ScanningService.clearStoredCellSightings() {
+    if (!ScanningServiceState.isDatabaseAvailable.value) return
+    val monitor = cellularMonitor
+    serviceScope.launch {
+        try {
+            if (monitor != null) monitor.sightingWriter.deleteAll() else cellSightingRepository.deleteAll()
+        } catch (e: Exception) {
+            android.util.Log.e("ServiceDataPurge", "Failed to delete stored cell sightings", e)
+        }
+    }
 }
 
 /**

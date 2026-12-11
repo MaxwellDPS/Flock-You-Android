@@ -52,7 +52,7 @@ import kotlinx.coroutines.flow.update
  * builds only), "Trackers near you" (tracker detections of the
  * last 24 hours, then seen tracker devices with locate), "Bugs and tools" (every other BLE detection: BLE spam,
  * Flipper, body cameras...), the stats grid, a link to Nearby, "What this sensor watches" and "Technical details"
- * (collapsed in simple mode, expanded in advanced mode). Advanced mode adds the 24 h strip, the nearby device
+ * (collapsed by default in both modes). Advanced mode adds the 24 h strip, the nearby device
  * preview and the BLE sensor diagnostics. When the 24 h list is cut to [BLE_DETECTIONS_24H_CAP], a link after
  * "Bugs and tools" opens the Detections tab filtered to Bluetooth LE, so every detection stays one tap away. Cards live in BluetoothSensorSections.kt and BluetoothSensorTechnical.kt.
  */

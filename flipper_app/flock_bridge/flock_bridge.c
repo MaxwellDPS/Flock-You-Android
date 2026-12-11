@@ -76,57 +76,181 @@ static bool flock_bridge_custom_event_callback(void* context, uint32_t event);
 // Bluetooth Connection State Callback
 // ============================================================================
 
+// Called from the BT service thread (or from whoever pauses/resumes BT serial).
+
 static void flock_bridge_bt_state_changed(void* context, bool connected) {
     FlockBridgeApp* app = context;
     if (!app) return;
 
-    furi_mutex_acquire(app->mutex, FuriWaitForever);
-    app->bt_connected = connected;
-
-    if (connected) {
-        FURI_LOG_I(TAG, "Bluetooth device connected");
-        if (!app->usb_connected) {
-            app->connection_mode = FlockConnectionBluetooth;
-        }
-        notification_message(app->notifications, &sequence_blink_green_100);
-    } else {
-        FURI_LOG_I(TAG, "Bluetooth device disconnected");
-        if (app->connection_mode == FlockConnectionBluetooth) {
-            app->connection_mode = app->usb_connected ? FlockConnectionUsb : FlockConnectionNone;
-        }
-        notification_message(app->notifications, &sequence_blink_red_100);
-    }
-
-    furi_mutex_release(app->mutex);
+    FURI_LOG_I(TAG, "Bluetooth device %s", connected ? "connected" : "disconnected");
+    flock_bridge_link_state_changed(app, FlockConnectionBluetooth, connected);
+    // The arm switch was set for the client that was connected then: a link
+    // going away ends it, so another client cannot use the rest of the window.
+    if (!connected) flock_bridge_probes_disarm(app);
+    notification_message(
+        app->notifications, connected ? &sequence_blink_green_100 : &sequence_blink_red_100);
 }
 
 // ============================================================================
 // USB CDC Connection State Callback
 // ============================================================================
-// Called from the USB CDC RX thread when the host opens/closes the port (DTR,
-// CDC state) or first sends data. flock_bridge_send_data() routes replies by
-// app->usb_connected, so this must track the real link state.
+// Called from the USB CDC RX thread when the host opens/closes the port (DTR),
+// first sends data, or the bus goes away. A host that merely enumerated the
+// Flipper (charging from a PC) is not reported as connected. Which link the
+// replies and detections go to is decided by flock_bridge_link_state_changed()
+// and flock_bridge_link_frame_received(), see flock_bridge_send_data().
 
 static void flock_bridge_usb_state_changed(void* context, bool connected) {
     FlockBridgeApp* app = context;
     if (!app) return;
 
-    furi_mutex_acquire(app->mutex, FuriWaitForever);
-    app->usb_connected = connected;
+    FURI_LOG_I(TAG, "USB host %s", connected ? "connected" : "disconnected");
+    flock_bridge_link_state_changed(app, FlockConnectionUsb, connected);
+    // The arm switch was set for the client that was connected then: a link
+    // going away ends it, so another client cannot use the rest of the window.
+    if (!connected) flock_bridge_probes_disarm(app);
+    notification_message(
+        app->notifications, connected ? &sequence_blink_green_100 : &sequence_blink_red_100);
+}
 
-    if (connected) {
-        FURI_LOG_I(TAG, "USB host connected");
-        app->connection_mode = FlockConnectionUsb;
-        notification_message(app->notifications, &sequence_blink_green_100);
-    } else {
-        FURI_LOG_I(TAG, "USB host disconnected");
-        if (app->connection_mode == FlockConnectionUsb) {
-            app->connection_mode = app->bt_connected ? FlockConnectionBluetooth : FlockConnectionNone;
+// ============================================================================
+// Scanner Stack (external radio, WIPS engine, detection scheduler)
+// ============================================================================
+
+// (Re)configure the scheduler from the current settings. The scheduler must
+// not be running. config.enable_* decides which scanners the scheduler
+// allocates and runs when it starts:
+// - Sub-GHz/BLE/IR stay enabled once they were (the Settings toggle then works
+//   at runtime through detection_scheduler_set_user_enabled), so turning one
+//   off and on again needs no restart;
+// - WiFi is always on with an external radio, same runtime toggle;
+// - NFC has no runtime toggle and follows the setting exactly.
+static void flock_bridge_configure_scheduler(FlockBridgeApp* app) {
+    uint8_t wanted = flock_bridge_settings_scanners(&app->radio_settings);
+    uint8_t scanners = (app->scheduler_scanners &
+                        (FLOCK_SCANNER_SUBGHZ | FLOCK_SCANNER_BLE | FLOCK_SCANNER_IR)) |
+                       (wanted & ~FLOCK_SCANNER_WIFI);
+    if (app->external_radio) scanners |= FLOCK_SCANNER_WIFI;
+
+    SchedulerConfig sched_config = {
+        .enable_subghz = (scanners & FLOCK_SCANNER_SUBGHZ) != 0,
+        .enable_ble = (scanners & FLOCK_SCANNER_BLE) != 0,
+        // WiFi scanner is created lazily when an ESP32 with WiFi connects;
+        // the user toggle (applied via flock_bridge_push_radio_settings)
+        // decides whether it runs, so it can be switched on at runtime.
+        .enable_wifi = (scanners & FLOCK_SCANNER_WIFI) != 0,
+        .enable_ir = (scanners & FLOCK_SCANNER_IR) != 0,
+        .enable_nfc = (scanners & FLOCK_SCANNER_NFC) != 0,
+        .radio_sources = {
+            .subghz_source = (RadioSourceMode)app->radio_settings.subghz_source,
+            .ble_source = (RadioSourceMode)app->radio_settings.ble_source,
+            .wifi_source = (RadioSourceMode)app->radio_settings.wifi_source,
+        },
+        .subghz_hop_interval_ms = 1000,  // 1s dwell for US key fobs
+        .subghz_continuous = true,
+        .ble_scan_duration_ms = 2000,
+        .ble_scan_interval_ms = 10000,
+        .ble_detect_trackers = true,
+        .wifi_scan_interval_ms = 10000,
+        .wifi_channel = 0,
+        .wifi_monitor_probes = true,
+        .wifi_detect_deauths = true,
+        .subghz_callback = on_subghz_detection,
+        .subghz_status_callback = on_subghz_scan_status,
+        .subghz_decoded_callback = on_subghz_decoded,
+        .ble_callback = on_ble_detection,
+        .wifi_callback = on_wifi_detection,
+        .wifi_deauth_callback = on_wifi_deauth,
+        .ir_callback = on_ir_detection,
+        .nfc_callback = on_nfc_detection,
+        .callback_context = app,
+    };
+    detection_scheduler_configure(app->detection_scheduler, &sched_config);
+    app->scheduler_scanners = scanners;
+}
+
+bool flock_bridge_scanners_ensure(FlockBridgeApp* app) {
+    if (!app) return false;
+    if (app->detection_scheduler) return true;
+
+    // Other threads (message handlers, detection callbacks) read these
+    // pointers without a lock, so each object is set up before its pointer is
+    // published. (The scheduler is published before it is configured and
+    // started; until then calls into it only record pause flags.)
+
+    // Allocate external radio manager
+    if (!app->external_radio) {
+        FURI_LOG_I(TAG, "Scanners enabled - allocating external radio manager");
+        ExternalRadioManager* radio = external_radio_alloc();
+        if (radio) {
+            ExternalRadioConfig ext_config = {
+                .serial_id = FuriHalSerialIdUsart,
+                .baud_rate = 115200,
+                .callback_context = app,
+            };
+            external_radio_configure(radio, &ext_config);
+            app->external_radio = radio;
         }
-        notification_message(app->notifications, &sequence_blink_red_100);
     }
 
-    furi_mutex_release(app->mutex);
+    // WIPS engine analyzes WiFi networks, which only come from the ESP32
+    if (app->external_radio && !app->wips_engine) {
+        FlockWipsEngine* wips = flock_wips_engine_alloc();
+        if (wips) {
+            flock_wips_engine_set_callback(wips, on_wips_alert, app);
+            app->wips_engine = wips;
+        }
+    }
+
+    // Allocate detection scheduler
+    FURI_LOG_I(TAG, "Allocating detection scheduler");
+    DetectionScheduler* scheduler = detection_scheduler_alloc();
+    if (!scheduler) {
+        FURI_LOG_E(TAG, "Failed to allocate detection scheduler");
+        return false;
+    }
+
+    detection_scheduler_set_external_radio(scheduler, app->external_radio);
+    if (app->bt_serial) {
+        detection_scheduler_set_bt_serial(scheduler, app->bt_serial);
+    }
+
+    app->scheduler_scanners = 0;
+    app->detection_scheduler = scheduler;
+    flock_bridge_configure_scheduler(app);
+    flock_bridge_push_radio_settings(app);
+
+    FURI_LOG_I(TAG, "Detection scanners initialized");
+    return true;
+}
+
+void flock_bridge_scanners_start(FlockBridgeApp* app) {
+    if (!app) return;
+
+    // Start external radio manager
+    if (app->external_radio) {
+        external_radio_start(app->external_radio);
+        FURI_LOG_I(TAG, "External radio manager started - scanning for ESP32");
+    }
+
+    // Start detection scheduler
+    if (app->detection_scheduler && !detection_scheduler_is_running(app->detection_scheduler)) {
+        detection_scheduler_start(app->detection_scheduler);
+        FURI_LOG_I(TAG, "Detection scheduler started");
+    }
+}
+
+void flock_bridge_scanners_restart(FlockBridgeApp* app) {
+    if (!app || !app->detection_scheduler) return;
+
+    FURI_LOG_I(TAG, "Restarting detection scheduler for new scanner settings");
+
+    // Joins the scheduler thread, which stops every scanner (their detection
+    // callbacks take app->mutex: the caller must not hold it).
+    detection_scheduler_stop(app->detection_scheduler);
+    flock_bridge_configure_scheduler(app);
+    flock_bridge_push_radio_settings(app);
+    detection_scheduler_start(app->detection_scheduler);
 }
 
 // ============================================================================
@@ -228,7 +352,7 @@ FlockBridgeApp* flock_bridge_app_alloc(void) {
     // Allocate USB CDC
     app->usb_cdc = flock_usb_cdc_alloc();
     if (app->usb_cdc) {
-        flock_usb_cdc_set_callback(app->usb_cdc, flock_bridge_data_received, app);
+        flock_usb_cdc_set_callback(app->usb_cdc, flock_bridge_usb_data_received, app);
         flock_usb_cdc_set_state_callback(app->usb_cdc, flock_bridge_usb_state_changed, app);
     }
 
@@ -236,7 +360,7 @@ FlockBridgeApp* flock_bridge_app_alloc(void) {
     app->bt_serial = flock_bt_serial_alloc();
     if (app->bt_serial) {
         flock_bt_serial_set_state_callback(app->bt_serial, flock_bridge_bt_state_changed, app);
-        flock_bt_serial_set_callback(app->bt_serial, flock_bridge_data_received, app);
+        flock_bt_serial_set_callback(app->bt_serial, flock_bridge_bt_data_received, app);
         FURI_LOG_I(TAG, "Bluetooth Serial allocated");
     }
 
@@ -271,84 +395,17 @@ FlockBridgeApp* flock_bridge_app_alloc(void) {
                                app->radio_settings.enable_ir ||
                                app->radio_settings.enable_nfc;
 
-    // Only allocate detection scheduler if at least one scanner is enabled
+    // Only allocate the detection scheduler if at least one scanner is
+    // enabled. If all are off it is created later, when one is switched on in
+    // Settings (flock_bridge_apply_radio_settings).
     if (any_scanner_enabled) {
-        FURI_LOG_I(TAG, "Scanners enabled - allocating external radio manager");
-        // Allocate external radio manager
-        app->external_radio = external_radio_alloc();
-        if (app->external_radio) {
-            ExternalRadioConfig ext_config = {
-                .serial_id = FuriHalSerialIdUsart,
-                .baud_rate = 115200,
-                .callback_context = app,
-            };
-            external_radio_configure(app->external_radio, &ext_config);
-        }
-
-        // WIPS engine analyzes WiFi networks, which only come from the ESP32
-        if (app->external_radio) {
-            app->wips_engine = flock_wips_engine_alloc();
-            if (app->wips_engine) {
-                flock_wips_engine_set_callback(app->wips_engine, on_wips_alert, app);
-            }
-        }
-
-        // Allocate detection scheduler
-        FURI_LOG_I(TAG, "Allocating detection scheduler");
-        app->detection_scheduler = detection_scheduler_alloc();
-        if (app->detection_scheduler) {
-            detection_scheduler_set_external_radio(app->detection_scheduler, app->external_radio);
-            flock_bridge_apply_radio_settings(app);
-
-            SchedulerConfig sched_config = {
-                .enable_subghz = app->radio_settings.enable_subghz,
-                .enable_ble = app->radio_settings.enable_ble,
-                // WiFi scanner is created lazily when an ESP32 with WiFi connects;
-                // the user toggle (applied via flock_bridge_apply_radio_settings)
-                // decides whether it runs, so it can be switched on at runtime.
-                .enable_wifi = app->external_radio != NULL,
-                .enable_ir = app->radio_settings.enable_ir,
-                .enable_nfc = app->radio_settings.enable_nfc,
-                .radio_sources = {
-                    .subghz_source = (RadioSourceMode)app->radio_settings.subghz_source,
-                    .ble_source = (RadioSourceMode)app->radio_settings.ble_source,
-                    .wifi_source = (RadioSourceMode)app->radio_settings.wifi_source,
-                },
-                .subghz_hop_interval_ms = 1000,  // 1s dwell for US key fobs
-                .subghz_continuous = true,
-                .ble_scan_duration_ms = 2000,
-                .ble_scan_interval_ms = 10000,
-                .ble_detect_trackers = true,
-                .wifi_scan_interval_ms = 10000,
-                .wifi_channel = 0,
-                .wifi_monitor_probes = true,
-                .wifi_detect_deauths = true,
-                .subghz_callback = on_subghz_detection,
-                .subghz_status_callback = on_subghz_scan_status,
-                .subghz_decoded_callback = on_subghz_decoded,
-                .ble_callback = on_ble_detection,
-                .wifi_callback = on_wifi_detection,
-                .wifi_deauth_callback = on_wifi_deauth,
-                .ir_callback = on_ir_detection,
-                .nfc_callback = on_nfc_detection,
-                .callback_context = app,
-            };
-            detection_scheduler_configure(app->detection_scheduler, &sched_config);
-
-            if (app->bt_serial) {
-                detection_scheduler_set_bt_serial(app->detection_scheduler, app->bt_serial);
-            }
-
-            // Only mark scanners as ready if they are actually enabled
-            app->subghz_ready = app->radio_settings.enable_subghz;
-            app->ble_ready = app->radio_settings.enable_ble;
-            app->ir_ready = app->radio_settings.enable_ir;
-            app->nfc_ready = app->radio_settings.enable_nfc;
-        }
-        FURI_LOG_I(TAG, "Detection scanners initialized");
+        flock_bridge_scanners_ensure(app);
     } else {
         FURI_LOG_I(TAG, "All scanners disabled - skipping detection scheduler allocation");
     }
+
+    // Only mark scanners as ready if they are actually enabled
+    flock_bridge_refresh_ready_flags(app);
 
     // Initialize state
     app->connection_mode = FlockConnectionNone;
@@ -366,14 +423,36 @@ void flock_bridge_app_free(FlockBridgeApp* app) {
     // Save settings before exit
     flock_bridge_save_settings(app);
 
-    // Stop the scheduler, then the external radio worker (it dispatches
-    // frames into the scheduler's router), then free both.
+    // Teardown order matters: message handlers run on the transports' RX
+    // threads and call into the scheduler, the external radio and both
+    // transports; the scheduler's scanner threads call back into the
+    // transports (detections) and pause/resume them.
+    //
+    // 0. Stop the TX thread: nothing writes to a transport from it afterwards.
+    //    Later sends fall back to a direct write, a no-op on a stopped transport.
+    flock_bridge_tx_stop(app);
+
+    // 1. Stop both transports. This joins their RX threads, so no message
+    //    handler is running afterwards. The transport objects stay allocated:
+    //    sends, pause and resume on a stopped transport are harmless no-ops.
+    if (app->usb_cdc) {
+        flock_usb_cdc_stop(app->usb_cdc);
+    }
+    if (app->bt_serial) {
+        flock_bt_serial_stop(app->bt_serial);
+    }
+
+    // 2. Stop the scheduler, then the external radio worker (it dispatches
+    //    frames into the scheduler's router). No detection callback runs
+    //    after this.
     if (app->detection_scheduler) {
         detection_scheduler_stop(app->detection_scheduler);
     }
     if (app->external_radio) {
         external_radio_stop(app->external_radio);
     }
+
+    // 3. Nothing is running any more: free everything, clearing each pointer.
     if (app->detection_scheduler) {
         detection_scheduler_free(app->detection_scheduler);
         app->detection_scheduler = NULL;
@@ -382,23 +461,17 @@ void flock_bridge_app_free(FlockBridgeApp* app) {
         external_radio_free(app->external_radio);
         app->external_radio = NULL;
     }
-
-    // Stop USB CDC
-    if (app->usb_cdc) {
-        flock_usb_cdc_stop(app->usb_cdc);
-        flock_usb_cdc_free(app->usb_cdc);
-    }
-
-    // Stop Bluetooth Serial
-    if (app->bt_serial) {
-        flock_bt_serial_stop(app->bt_serial);
-        flock_bt_serial_free(app->bt_serial);
-    }
-
-    // Free WIPS engine (scheduler and radio already stopped: no more WiFi callbacks)
     if (app->wips_engine) {
         flock_wips_engine_free(app->wips_engine);
         app->wips_engine = NULL;
+    }
+    if (app->usb_cdc) {
+        flock_usb_cdc_free(app->usb_cdc);
+        app->usb_cdc = NULL;
+    }
+    if (app->bt_serial) {
+        flock_bt_serial_free(app->bt_serial);
+        app->bt_serial = NULL;
     }
 
     // Remove views from dispatcher - must match all registered views
@@ -487,10 +560,15 @@ int32_t flock_bridge_app(void* p) {
         return -1;
     }
 
+    // Outgoing frames are written by their own thread (see flock_bridge_send_data)
+    flock_bridge_tx_start(app);
+
     // Start USB CDC (don't assume connected until we see actual communication)
     if (app->usb_cdc) {
         if (flock_usb_cdc_start(app->usb_cdc)) {
             FURI_LOG_I(TAG, "USB CDC started - waiting for host connection");
+        } else {
+            FURI_LOG_W(TAG, "USB CDC not available - Bluetooth only");
         }
     }
 
@@ -503,17 +581,8 @@ int32_t flock_bridge_app(void* p) {
         }
     }
 
-    // Start external radio manager
-    if (app->external_radio) {
-        external_radio_start(app->external_radio);
-        FURI_LOG_I(TAG, "External radio manager started - scanning for ESP32");
-    }
-
-    // Start detection scheduler
-    if (app->detection_scheduler) {
-        detection_scheduler_start(app->detection_scheduler);
-        FURI_LOG_I(TAG, "Detection scheduler started (scanners disabled)");
-    }
+    // Start external radio manager and detection scheduler (if allocated)
+    flock_bridge_scanners_start(app);
 
     // Enter main scene
     scene_manager_next_scene(app->scene_manager, FlockBridgeSceneMain);

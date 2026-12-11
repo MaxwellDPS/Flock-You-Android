@@ -10,9 +10,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewModelScope
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.FlipperViewMode
+import com.flockyou.scanner.flipper.FlipperClient
 import com.flockyou.scanner.flipper.FlipperConnectionPreference
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.flipper.FlipperSettings
+import com.flockyou.scanner.flipper.autoConnectOrder
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -29,30 +31,23 @@ internal enum class FlipperAutoConnectTransport { USB, BLUETOOTH }
 /**
  * Which transports the startup auto-connect should try, in order.
  *
- * Each transport is tried only if its own "Auto-connect" switch is on and the
- * preferred-connection setting does not exclude it; Bluetooth also needs a saved
- * device address and the runtime Bluetooth permission. The preferred transport
- * goes first.
+ * Nothing is tried while the Flipper integration switch is off. Each transport is tried
+ * only if its own "Auto-connect" switch is on and the preferred-connection setting does
+ * not exclude it; Bluetooth also needs a saved device address and the runtime Bluetooth
+ * permission. The preferred transport goes first. (The rule itself lives with the
+ * settings, [autoConnectOrder], because the USB attach path follows it too.)
  */
 internal fun planFlipperAutoConnect(
     settings: FlipperSettings,
     hasBluetoothPermission: Boolean
-): List<FlipperAutoConnectTransport> {
-    val pref = settings.preferredConnection
-    val usb = settings.autoConnectUsb && pref != FlipperConnectionPreference.BLUETOOTH_ONLY
-    val bluetooth = settings.autoConnectBluetooth &&
-        pref != FlipperConnectionPreference.USB_ONLY &&
-        !settings.savedBluetoothAddress.isNullOrBlank() &&
-        hasBluetoothPermission
-    val bluetoothFirst = pref == FlipperConnectionPreference.BLUETOOTH_PREFERRED ||
-        pref == FlipperConnectionPreference.BLUETOOTH_ONLY
-    val ordered = if (bluetoothFirst) {
-        listOf(FlipperAutoConnectTransport.BLUETOOTH to bluetooth, FlipperAutoConnectTransport.USB to usb)
-    } else {
-        listOf(FlipperAutoConnectTransport.USB to usb, FlipperAutoConnectTransport.BLUETOOTH to bluetooth)
+): List<FlipperAutoConnectTransport> =
+    settings.autoConnectOrder(hasBluetoothPermission).mapNotNull { type ->
+        when (type) {
+            FlipperClient.ConnectionType.USB -> FlipperAutoConnectTransport.USB
+            FlipperClient.ConnectionType.BLUETOOTH -> FlipperAutoConnectTransport.BLUETOOTH
+            FlipperClient.ConnectionType.NONE -> null
+        }
     }
-    return ordered.filter { it.second }.map { it.first }
-}
 
 /** Startup auto-connect runs once per process, not once per ViewModel instance. */
 private val flipperAutoConnectAttempted = AtomicBoolean(false)
@@ -135,13 +130,25 @@ fun MainViewModel.onFlipperTabEntered() {
  * Connect to Flipper Zero using preferred method from settings.
  */
 fun MainViewModel.connectFlipper() {
+    enableFlipperForManualConnect()
     flipperScannerManager.connect()
+}
+
+/**
+ * A connect the user asked for by hand (Flipper tab, device picker, wizard) switches the
+ * Flipper integration on. Startup and plug-in auto-connect need that switch, and it is only
+ * shown on the settings screen: without this, someone who set the Flipper up from the tab
+ * would never get auto-connect.
+ */
+internal fun MainViewModel.enableFlipperForManualConnect() {
+    viewModelScope.launch { flipperSettingsRepository.setFlipperEnabled(true) }
 }
 
 /**
  * Connect to Flipper Zero via USB with user feedback.
  */
 fun MainViewModel.connectFlipperViaUsb() {
+    enableFlipperForManualConnect()
     viewModelScope.launch {
         val success = flipperScannerManager.connectUsb()
         if (!success) {
@@ -203,6 +210,7 @@ fun MainViewModel.stopFlipperDeviceScan() {
  * Connect to a discovered Flipper device from the picker.
  */
 fun MainViewModel.connectToDiscoveredFlipper(device: com.flockyou.scanner.flipper.DiscoveredFlipperDevice) {
+    enableFlipperForManualConnect()
     flipperScannerManager.connectBluetooth(device.address, device.name)
     hideFlipperDevicePicker()
     // Remember the device so "Auto-connect Bluetooth" has an address to use at startup
@@ -213,6 +221,7 @@ fun MainViewModel.connectToDiscoveredFlipper(device: com.flockyou.scanner.flippe
  * Connect to a recent Flipper device from history.
  */
 fun MainViewModel.connectToRecentFlipper(device: com.flockyou.scanner.flipper.RecentFlipperDevice) {
+    enableFlipperForManualConnect()
     flipperScannerManager.connectToRecentDevice(device)
     hideFlipperDevicePicker()
     if (device.connectionType == "BLUETOOTH") {

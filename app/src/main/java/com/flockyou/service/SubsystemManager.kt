@@ -973,32 +973,37 @@ internal fun ScanningService.startShannonDiagMonitoring() {
         return
     }
 
-    // The modem diag node is part of cellular monitoring: do not open it, or raise STINGRAY
-    // alerts from it, while the user has cellular scanning switched off.
-    if (!ScanningServiceState.currentSettings.value.enableCellular) {
-        Log.d(TAG, "Shannon diagnostics not started: cellular monitoring is disabled")
+    // Build flag, device, the user's modem diagnostics switch and the cellular master switch
+    // (the diag node is part of cellular monitoring: it is not opened, and raises no STINGRAY
+    // alerts, while cellular scanning is off). ShannonSwitchPolicy has the whole table.
+    val capability = com.flockyou.shannon.ShannonCapabilityDetector.detect()
+    val decision = com.flockyou.shannon.ShannonSwitchPolicy.decide(
+        featureEnabled = true,
+        cellularEnabled = ScanningServiceState.currentSettings.value.enableCellular,
+        userEnabled = ScanningServiceState.shannonUserEnabled,
+        capability = capability
+    )
+    if (decision != com.flockyou.shannon.ShannonSwitchPolicy.Decision.RUN) {
+        Log.d(TAG, "Shannon diagnostics not started: $decision (${capability.displayName})")
+        // Never leave a session running that this decision says must not run
+        shannonStatusJob?.cancel()
+        shannonStatusJob = null
+        shannonAnomalyJob?.cancel()
+        shannonAnomalyJob = null
+        shannonSessionWanted = false
+        shannonDiagMonitor?.stopMonitoring()
+        ScanningServiceState.shannonDiagStatus.value = shannonSubsystemStatusFor(decision, capability)
         ScanningServiceState.shannonStatusReport.value =
-            com.flockyou.shannon.ShannonStatusReport.stopped(featureEnabled = true, cellularEnabled = false)
+            com.flockyou.shannon.ShannonSwitchPolicy.report(decision, capability)
         broadcastSubsystemStatus()
         return
     }
 
-    // Called again when cellular is re-enabled; never run two sets of collectors
+    // Called again when cellular or the switch is re-enabled; never run two sets of collectors
     shannonStatusJob?.cancel()
     shannonAnomalyJob?.cancel()
 
-    val capability = com.flockyou.shannon.ShannonCapabilityDetector.detect()
-    if (capability != com.flockyou.shannon.ShannonCapabilityDetector.ShannonStatus.AVAILABLE) {
-        ScanningServiceState.shannonDiagStatus.value = SubsystemStatus.Error(
-            -1, "Shannon: ${capability.displayName}"
-        )
-        ScanningServiceState.shannonStatusReport.value =
-            com.flockyou.shannon.ShannonStatusReport.fromCapability(capability)
-        broadcastSubsystemStatus()
-        Log.d(TAG, "Shannon diagnostics not available: ${capability.displayName}")
-        return
-    }
-
+    shannonSessionWanted = true
     shannonDiagMonitor?.startMonitoring()
     ScanningServiceState.shannonDiagStatus.value = SubsystemStatus.Active
     ScanningServiceState.shannonStatusReport.value =
@@ -1018,6 +1023,9 @@ internal fun ScanningService.startShannonDiagMonitoring() {
             }
         }
         monitor.status.combine(monitor.statusDetail) { status, detail -> status to detail }.collect { (status, detail) ->
+            // A stop cancels this job, but an emission already in flight would overwrite the
+            // "off" status the stop just published
+            if (!shannonSessionWanted) return@collect
             ScanningServiceState.shannonStatusReport.value =
                 com.flockyou.shannon.ShannonStatusReport.fromMonitor(status, detail)
             ScanningServiceState.shannonDiagStatus.value = when (status) {
@@ -1094,12 +1102,19 @@ internal fun ScanningService.stopShannonDiagMonitoring() {
     shannonStatusJob = null
     shannonAnomalyJob?.cancel()
     shannonAnomalyJob = null
+    shannonSessionWanted = false
     shannonDiagMonitor?.stopMonitoring()
-    ScanningServiceState.shannonDiagStatus.value = SubsystemStatus.Idle
+    val featureEnabled = com.flockyou.config.OemFeatureFlags.SHANNON_DIAG_ENABLED
+    // null = settings not read yet: not "off"
+    val userEnabled = ScanningServiceState.shannonUserEnabled != false
+    // "Off" rather than "Idle" when the user's own switch is what keeps it stopped
+    ScanningServiceState.shannonDiagStatus.value =
+        if (featureEnabled && !userEnabled) SubsystemStatus.Disabled else SubsystemStatus.Idle
     ScanningServiceState.shannonStatistics.value = null
     ScanningServiceState.shannonStatusReport.value = com.flockyou.shannon.ShannonStatusReport.stopped(
-        featureEnabled = com.flockyou.config.OemFeatureFlags.SHANNON_DIAG_ENABLED,
-        cellularEnabled = ScanningServiceState.currentSettings.value.enableCellular
+        featureEnabled = featureEnabled,
+        cellularEnabled = ScanningServiceState.currentSettings.value.enableCellular,
+        userEnabled = userEnabled
     )
     broadcastSubsystemStatus()
     broadcastShannonData()

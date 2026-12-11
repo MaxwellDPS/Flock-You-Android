@@ -632,7 +632,7 @@ h1, h2, h3, p { margin: 0; }
     <span class="btn text" style="align-self:flex-start">Open detection</span>
   </div>
 </div></div>
-<p class="ds-label">Advanced mode - Technical details expanded by default, raw object last</p>
+<p class="ds-label">Advanced mode - Technical details opened (collapsed by default), raw object last</p>
 <div class="card finding sev-high"><div class="stripe"></div><div class="body">
   <div class="head"><div class="tile"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 13h2v9h-2z"/><circle cx="12" cy="10" r="2"/><path d="M7.1 5.1 5.7 3.7a9 9 0 0 0 0 12.6l1.4-1.4a7 7 0 0 1 0-9.8zm9.8 0a7 7 0 0 1 0 9.8l1.4 1.4a9 9 0 0 0 0-12.6z"/></svg></div>
     <div class="grow"><div class="title">Encryption downgrade</div><div class="t-body-small muted">5G to 2G while stationary</div></div>
@@ -661,7 +661,7 @@ h1, h2, h3, p { margin: 0; }
   <tr><td>Container</td><td><code>FindingCard</code>: severity stripe and tile in the level's container tokens, <code>ThreatBadge</code> (glyph + word), relative time (<code>sensorRelativeTime</code>: "Just now", "4 min ago", absolute date after a week)</td></tr>
   <tr><td>Icon</td><td>a Material icon from <code>SensorIcons.kt</code> for the anomaly type (e.g. <code>WifiAnomalyType.icon()</code>); never an emoji</td></tr>
   <tr><td>Body</td><td>confidence (<code>labelMedium</code>), plain description (<code>bodyMedium</code>), recommendations as "What you can do"</td></tr>
-  <tr><td>Technical details</td><td><code>TechnicalDetailsSection</code>: collapsed in simple mode, expanded in advanced mode. Contributing factors, technical text in <code>dataSmall</code>, every <code>technicalDetails</code> entry as a <code>KeyValueRow</code> (nested maps flattened, nulls kept)</td></tr>
+  <tr><td>Technical details</td><td><code>TechnicalDetailsSection</code>: collapsed by default in both modes. Contributing factors, technical text in <code>dataSmall</code>, every <code>technicalDetails</code> entry as a <code>KeyValueRow</code> (nested maps flattened, nulls kept)</td></tr>
   <tr><td>Advanced</td><td>adds <code>RawFieldsSection(rawObject)</code> last, so every field of the source anomaly (location, analysis object, ids) is shown</td></tr>
   <tr><td>Action</td><td>"Open detection" text button when the anomaly has a stored detection</td></tr>
 </tbody></table>
@@ -684,7 +684,7 @@ h1, h2, h3, p { margin: 0; }
     <span class="btn text" style="align-self:flex-start">Open detection</span>
   </div>
 </div></div>
-<p class="ds-label">Advanced mode - Technical details expanded by default, raw object last</p>
+<p class="ds-label">Advanced mode - Technical details opened (collapsed by default), raw object last</p>
 <div class="card finding sev-high"><div class="stripe"></div><div class="body">
   <div class="head"><div class="tile"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 13h2v9h-2z"/><circle cx="12" cy="10" r="2"/><path d="M7.1 5.1 5.7 3.7a9 9 0 0 0 0 12.6l1.4-1.4a7 7 0 0 1 0-9.8zm9.8 0a7 7 0 0 1 0 9.8l1.4 1.4a9 9 0 0 0 0-12.6z"/></svg></div>
     <div class="grow"><div class="title">Encryption downgrade</div><div class="t-body-small muted">5G to 2G while stationary</div></div>
@@ -713,7 +713,7 @@ h1, h2, h3, p { margin: 0; }
   <tr><td>Container</td><td><code>FindingCard</code>: severity stripe and tile in the level's container tokens, <code>ThreatBadge</code> (glyph + word), relative time (<code>sensorRelativeTime</code>: "Just now", "4 min ago", absolute date after a week)</td></tr>
   <tr><td>Icon</td><td>a Material icon from <code>SensorIcons.kt</code> for the anomaly type (e.g. <code>WifiAnomalyType.icon()</code>); never an emoji</td></tr>
   <tr><td>Body</td><td>confidence (<code>labelMedium</code>), plain description (<code>bodyMedium</code>), recommendations as "What you can do"</td></tr>
-  <tr><td>Technical details</td><td><code>TechnicalDetailsSection</code>: collapsed in simple mode, expanded in advanced mode. Contributing factors, technical text in <code>dataSmall</code>, every <code>technicalDetails</code> entry as a <code>KeyValueRow</code> (nested maps flattened, nulls kept)</td></tr>
+  <tr><td>Technical details</td><td><code>TechnicalDetailsSection</code>: collapsed by default in both modes. Contributing factors, technical text in <code>dataSmall</code>, every <code>technicalDetails</code> entry as a <code>KeyValueRow</code> (nested maps flattened, nulls kept)</td></tr>
   <tr><td>Advanced</td><td>adds <code>RawFieldsSection(rawObject)</code> last, so every field of the source anomaly (location, analysis object, ids) is shown</td></tr>
   <tr><td>Action</td><td>"Open detection" text button when the anomaly has a stored detection</td></tr>
 </tbody></table>

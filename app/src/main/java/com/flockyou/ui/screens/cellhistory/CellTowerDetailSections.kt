@@ -340,7 +340,7 @@ private fun TowerSummaryCard(tower: CellularMonitor.SeenCellTower, advanced: Boo
 }
 
 /**
- * Every other stored identifier (collapsed in simple mode, expanded in advanced mode), plus in advanced mode every
+ * Every other stored identifier (collapsed by default in both modes), plus in advanced mode every
  * column of the tower through [RawFieldsSection] and what the screen has loaded.
  */
 @Composable

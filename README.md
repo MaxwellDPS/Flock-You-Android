@@ -39,7 +39,7 @@ Flock-You is a privacy-first surveillance detection application that empowers in
 ### Privacy-First Design
 - **100% On-Device Processing**: No cloud, no telemetry, no analytics
 - **Encrypted Database**: SQLCipher (AES-256); the database key is wrapped by an AES-256-GCM key in the Android Keystore
-- **Ephemeral Mode**: Optional RAM-only storage that leaves no trace
+- **Ephemeral Mode**: Optional RAM-only operation: detections, drone flights, cell and network history, tyre sensor history and device integrity events stay in memory and are never written to storage (saved places stop learning, scan capture is unavailable)
 - **Configurable Retention**: Control how long detection history is kept
 
 ### Security Features
@@ -57,7 +57,7 @@ Flock-You is a privacy-first surveillance detection application that empowers in
 - **Shannon Modem Diagnostics (OEM images)**: Reads NAS/RRC signalling from Samsung Shannon modems for IMSI-catcher evidence ([oem/SHANNON_INTEGRATION.md](oem/SHANNON_INTEGRATION.md))
 
 ### More Tools
-- **Drone Remote ID**: Decodes ASTM F3411 broadcasts (Bluetooth, WiFi beacon, opt-in WiFi Aware), keeps a flight track, shows a live drone map and alerts on approach, circling and following
+- **Drone Remote ID**: Decodes ASTM F3411 broadcasts (Bluetooth, WiFi beacon, opt-in WiFi Aware), keeps a flight track, shows a live drone map and a banner while a drone is being received, records flights for replay on the Drones map, and alerts on approach, circling and following
 - **Raw-Frame WiFi Detectors** (need the ESP32 sniffer or monitor mode): karma responder, beacon inconsistency, RTS/CTS flood, deauth flood, probe requests for surveillance equipment, Remote ID in raw frames
 - **WiFi Presence Check**: The one case in which the phone's WiFi transmits: a single frame to a WiFi detection you picked, to see whether the device answers. Needs monitor mode (OEM images) and the active-probe authorization
 - **Quiet Trackers**: Per-brand switches (AirTag / Tile / SmartTag, off by default) that hold back the alert and hide the History row of ordinary nearby trackers; trackers that follow you, are rated HIGH or above, or that you confirmed stay visible
@@ -226,7 +226,7 @@ These are the satellite anomalies the app reports (plus an informational note on
 |---------|----------------|
 | **No Cloud Processing** | All algorithms run locally |
 | **No Telemetry** | Zero analytics or crash reporting |
-| **No Detection Data Leaves the Device** | Detection works fully offline. The only network requests are downloads: the IEEE OUI list (automatic by default, weekly on WiFi; can be set to manual), OpenStreetMap map tiles when the map is open, the AI model when you download one, and a Tor connection check when Tor routing is on. Downloads can be routed through Tor (Orbot) |
+| **No Detection Data Leaves the Device** | Detection works fully offline. The only network requests are downloads: the IEEE OUI list (only when you press Update now or turn on automatic updates, which are off by default; the app ships with a bundled list), OpenStreetMap map tiles when the map is open, the AI model when you download one, and a Tor connection check when Tor routing is on. Downloads can be routed through Tor (Orbot) |
 | **Encrypted Storage** | SQLCipher (AES-256); key wrapped with AES-256-GCM |
 | **Key Protection** | Android Keystore (hardware-backed when available) |
 | **Open Source** | Full code transparency |

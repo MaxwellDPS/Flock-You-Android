@@ -205,6 +205,7 @@ its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 te
 | Detections | `DetectionsScreen.kt`, `DetectionsFilterBar.kt`, `DetectionsList.kt` | `component-swipeable-detection-row.html`, `component-filter-chips.html` | `Detections.dc.html` |
 | Detection detail (full screen) | `DetectionDetailRoute.kt`, `DetectionDetailScreen.kt` + section files | `pattern-detection-detail.html` | `Detail.dc.html` |
 | Nearby | `NearbyDevicesScreen.kt`, `NearbyDeviceRow.kt` | `pattern-nearby.html` | `Nearby.dc.html` |
+| Drones map | `drones/DronesScreen.kt`, `DronesPanels.kt`, `DroneReplayPanel.kt` | `pattern-drones-map.html` | `Map.dc.html` (same chrome and sheet) |
 | Sensor screens (Cellular, Wi-Fi, Bluetooth LE, Satellite + GNSS, Ultrasonic, RF + Flipper) | `ui/components/sensor/SensorScreen.kt` + each sensor's `*Sensor*.kt` / `*DetectionScreen.kt` files | `pattern-sensor.html`, `component-sensor-anomaly-card.html` | `Sensor.dc.html`, `Wifi.dc.html`, `Bluetooth.dc.html`, `Satellite.dc.html`, `Ultrasonic.dc.html`, `Rf.dc.html` |
 | Cell info | `CellInfoScreen.kt`, `CellInfoSections.kt`, `CellInfoFormat.kt` | `pattern-sensor.html` (same scaffold) | `Sensor.dc.html` |
 | Cell tower timeline, Tower detail | `ui/screens/cellhistory/` | `pattern-cell-timeline.html` | `CellTimeline.dc.html` |
@@ -234,8 +235,8 @@ Every sensor screen is one `SensorScreen` (`ui/components/sensor/SensorScreen.kt
 - **Order.** Alert banner (`SensorAlertBanner`), "Connected now" (`SensorHeroCard`), "Last 24 hours" (`SensorHistoryStrip`),
   links (`SensorLinkRow`), lists and anomalies (`SensorAnomalyCard`), explainer (`SensorExplainerCard`), Technical details,
   Sensor diagnostics.
-- **Technical details expanded in advanced mode.** Each screen's and each card's Technical details use
-  `TechnicalDetailsSection` (collapsed or absent in simple mode, expanded by default in advanced mode) and end with a
+- **Technical details collapsed by default.** Each screen's and each card's Technical details use
+  `TechnicalDetailsSection` (collapsed or absent in simple mode, collapsed by default in advanced mode too) and end with a
   `RawFieldsSection` of the source object, so a field without a bespoke row is still shown. `SensorDiagnosticsSection`
   is advanced only and collects the 1 Hz health flow only while composed.
 - **Icons, not emojis.** Event and anomaly types map to Material icons in `SensorIcons.kt`; no emoji in any sensor UI.
@@ -258,7 +259,7 @@ The Settings hub (`Route.Settings`) leads to one page per row (`ui/screens/setti
 - **Destructive means `ConfirmDialog`.** Anything that deletes, wipes, replaces settings or stops the service asks first: the
   title is the question, the message the consequence, the confirm label the verb, `destructive = true`. Turning protection
   on does not ask.
-- **One Technical details section per page**, advanced only, expanded by default, built from `KeyValueRow`s and ending in
+- **One Technical details section per page**, advanced only, collapsed by default, built from `KeyValueRow`s and ending in
   `RawFieldsSection`. The only Advanced mode switch is on Settings > System > Developer.
 - **Every setting is searchable.** A new setting or page needs a `SettingsSearchEntry` in `SettingsSearchIndex.kt` (title,
   breadcrumb, keywords, route, `advancedOnly`); compiled-out routes drop out of the results automatically.
@@ -308,8 +309,8 @@ composable reads it with `LocalAdvancedMode.current`; no ViewModel is needed.
 
 - Simple mode (default) shows the designs as drawn: plain language, curated fields.
 - Advanced mode is a strict superset: everything simple mode shows, plus identifiers, raw values and diagnostics.
-- Advanced-only content goes in a `TechnicalDetailsSection` on the screen it belongs to (expanded by default in
-  advanced mode), built from `KeyValueRow`s.
+- Advanced-only content goes in a `TechnicalDetailsSection` on the screen it belongs to (collapsed by default in
+  both modes), built from `KeyValueRow`s.
 - `TechnicalDetailsSection` and `RawFieldsSection` **never filter unknown keys**. End a technical section with a
   `RawFieldsSection` whose `excludeKeys` lists only the keys that already have a bespoke row on the same screen;
   every other key, including nulls and empty collections, is rendered.

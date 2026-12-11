@@ -67,6 +67,10 @@ void handle_ir_strobe_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t leng
 
     if (on_time_ms < 1) on_time_ms = 1;
     if (off_time_ms < 1) off_time_ms = 1;
+    // The 1 ms floors above can make a cycle longer than period_ms (100 Hz at
+    // 1% duty: 1 + 9 ms became 1 + 10), which let the run exceed its requested
+    // duration and the airtime cap. Count cycles of the real length.
+    total_cycles = ir_payload.duration_ms / (on_time_ms + off_time_ms);
     if (total_cycles < 1) total_cycles = 1;
 
     FURI_LOG_I(TAG, "IR Strobe: %lu cycles, %lu ms on, %lu ms off",

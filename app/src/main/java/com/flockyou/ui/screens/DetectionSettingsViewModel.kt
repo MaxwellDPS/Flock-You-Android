@@ -120,6 +120,11 @@ class DetectionSettingsViewModel @Inject constructor(
         viewModelScope.launch { repository.setWifiMonitorModeEnabled(enabled) }
     }
     
+    /** Modem diagnostics (Shannon); the cellular content shows the switch only where it can exist. */
+    fun setShannonDiagnosticsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setShannonDiagnosticsEnabled(enabled) }
+    }
+
     fun updateCellularThresholds(thresholds: CellularThresholds) {
         viewModelScope.launch { repository.updateCellularThresholds(thresholds) }
     }

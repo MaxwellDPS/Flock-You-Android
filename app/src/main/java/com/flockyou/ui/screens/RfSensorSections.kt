@@ -53,7 +53,7 @@ import java.util.Locale
 /*
  * Building blocks of the RF sensor screen (Rf.dc.html): radio-environment hero, alert banners, event rows and the
  * explainer. Flagged-signal rows are in RfFlaggedSignals.kt, the sub-GHz bars in RfSubGhzActivity.kt. Each card
- * carries its own "Technical details" section, collapsed in simple mode and expanded by default in advanced mode.
+ * carries its own "Technical details" section, collapsed by default in both modes.
  * The screen-level technical details live in RfSensorTechnical.kt.
  */
 

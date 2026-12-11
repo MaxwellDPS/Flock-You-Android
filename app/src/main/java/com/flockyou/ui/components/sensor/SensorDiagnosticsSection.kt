@@ -44,7 +44,7 @@ internal fun diagnosticsMillis(ms: Double): String = String.format(Locale.US, "%
 
 /**
  * Advanced-only "Sensor diagnostics" section of a sensor screen (the per-sensor slice of the service health
- * dashboard). Hidden in simple mode, expanded by default in advanced mode.
+ * dashboard). Hidden in simple mode, collapsed by default in advanced mode.
  *
  * Shows, when present:
  * - [subsystemStatus]: label and its detail (error message and code, missing permission, and the

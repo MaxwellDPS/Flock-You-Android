@@ -197,6 +197,34 @@ class JoinedNetworkSupportTest {
     }
 
     @Test
+    fun `switching to memory only deletes the file and keeps what is known in memory`() {
+        val file = File(tmp.root, "fp.json")
+        val store = JoinedNetworkStore(file)
+        val fp = NetworkFingerprint(key = "k").mergedWith(snapshot())
+        store.put(fp)
+        assertTrue(file.exists())
+        store.setPersist(false)
+        assertFalse(file.exists())
+        assertEquals(fp, store.get("k"))
+        store.put(NetworkFingerprint(key = "k2").mergedWith(snapshot()))
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun `leaving memory only forgets what was seen meanwhile instead of writing it`() {
+        val file = File(tmp.root, "fp.json")
+        val store = JoinedNetworkStore(file, persist = false)
+        store.put(NetworkFingerprint(key = "seenInEphemeral").mergedWith(snapshot()))
+        store.setPersist(true)
+        assertNull(store.get("seenInEphemeral"))
+        store.put(NetworkFingerprint(key = "after").mergedWith(snapshot()))
+        assertTrue(file.exists())
+        assertFalse(file.readText().contains("seenInEphemeral"))
+        assertNull(JoinedNetworkStore(file).get("seenInEphemeral"))
+        assertNotNull(JoinedNetworkStore(file).get("after"))
+    }
+
+    @Test
     fun `corrupt or partial file is tolerated`() {
         val file = File(tmp.root, "fp.json")
         file.writeText("{not json")

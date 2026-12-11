@@ -45,9 +45,8 @@ fun IncidentCard(
     onDetectionClick: (Detection) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Advanced mode opens the card so its technical details are visible without a tap.
-    val advanced = LocalAdvancedMode.current
-    var expanded by rememberSaveable(correlatedThreat.id, advanced) { mutableStateOf(advanced) }
+    // Collapsed by default in both modes; the card opens when tapped.
+    var expanded by rememberSaveable(correlatedThreat.id) { mutableStateOf(false) }
     val threatColor = correlatedThreat.combinedThreatLevel.toColor()
     val dateFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 

@@ -106,6 +106,13 @@ sealed interface Route {
     @Serializable data object AlertCustomization : Route
 
     /**
+     * Drones map: the drones being received over Remote ID now, and the recorded flights with
+     * their replay. Opened from the live drone banner, Home and the Map tab; gated by
+     * [OemFeatureFlags.MAP_ENABLED].
+     */
+    @Serializable data object Drones : Route
+
+    /**
      * One sensor's device list and thresholds, pushed from [Protection]. [sensor] is one of
      * [ProtectionSensors.all]; it must pass [isValidProtectionSensor].
      */
@@ -181,7 +188,7 @@ sealed interface Route {
             Home, Detections, Cellular, Flipper,
             Bluetooth, Gnss, CellInfo, CellTimeline,
             Protection, Automation, BackgroundScanning, Developer, EspSniffer,
-            AlertCustomization
+            AlertCustomization, Drones
         )
 
         private val byLegacyName: kotlin.collections.Map<String, Route> by lazy {
@@ -285,6 +292,7 @@ val Route.legacyName: String
         Route.Developer -> "developer"
         Route.EspSniffer -> "esp_sniffer"
         Route.AlertCustomization -> "alert_customization"
+        Route.Drones -> "drones"
         is Route.ProtectionSensor ->
             "${Route.PROTECTION_SENSOR_NAME}?${Route.PROTECTION_SENSOR_ARG}=${Route.encode(sensor)}"
         is Route.CellTower ->
@@ -302,7 +310,7 @@ val Route.legacyName: String
  * not register such destinations, so navigating to one would throw.
  */
 fun Route.isEnabled(): Boolean = when (this) {
-    Route.Map, Route.KnownCameras -> OemFeatureFlags.MAP_ENABLED
+    Route.Map, Route.KnownCameras, Route.Drones -> OemFeatureFlags.MAP_ENABLED
     Route.NukeSettings -> OemFeatureFlags.NUKE_ENABLED
     Route.AiSettings -> OemFeatureFlags.AI_ENABLED
     Route.UltrasonicDetection -> OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED

@@ -25,8 +25,8 @@ import com.flockyou.ui.theme.FlockYouTheme
  * Reads [LocalAdvancedMode]:
  * - Simple mode: rendered collapsed when [visibleInSimpleMode] (manifest "TD": behind the expander), and not at all
  *   otherwise (manifest "NO": advanced only).
- * - Advanced mode: expanded by default. The saved expanded state is keyed on the mode, so switching mode resets
- *   it to that mode's default.
+ * - Advanced mode: always rendered, and collapsed by default too: technical details open when the user taps them,
+ *   in either mode. A caller that needs it open passes `initiallyExpanded = true`.
  *
  * [content] receives `advanced` so callers can add advanced-only rows, e.g.
  * ```
@@ -36,6 +36,7 @@ import com.flockyou.ui.theme.FlockYouTheme
  * }
  * ```
  */
+// initiallyExpanded: closed until tapped unless the caller says otherwise (null and false are the same).
 @Composable
 fun TechnicalDetailsSection(
     modifier: Modifier = Modifier,
@@ -43,12 +44,14 @@ fun TechnicalDetailsSection(
     visibleInSimpleMode: Boolean = true,
     subtitle: String? = null,
     badge: String? = null,
+    initiallyExpanded: Boolean? = null,
     content: @Composable ColumnScope.(advanced: Boolean) -> Unit
 ) {
     val advanced = LocalAdvancedMode.current
     if (!advanced && !visibleInSimpleMode) return
 
-    var expanded by rememberSaveable(advanced) { mutableStateOf(advanced) }
+    val startExpanded = initiallyExpanded ?: false
+    var expanded by rememberSaveable(advanced, startExpanded) { mutableStateOf(startExpanded) }
     ExpandableSection(
         title = title,
         expanded = expanded,

@@ -91,7 +91,7 @@ Common literal to token map:
 
 Every list or data screen handles **empty, loading and error** explicitly.
 
-Sensor screens: one `SensorScreen` scaffold per sensor; Technical details expanded by default in advanced mode and
+Sensor screens: one `SensorScreen` scaffold per sensor; Technical details collapsed by default in both modes and
 ending in `RawFieldsSection` (the fallback for every field without a bespoke row); Material icons, never emojis;
 identifiers and measurements in the IBM Plex Mono data styles. See README "Sensor screens" and `pattern-sensor.html`.
 
@@ -173,6 +173,7 @@ Update its preview card in the same change, then run `python3 scripts/design_tok
 | `HomeScreen`, `HomeStatusHero`, `HomeSensorGrid` | `pattern-home.html` |
 | `DetectionDetailScreen`, `DetectionDetailHeader`, `DetectionDetailBottomBar` | `pattern-detection-detail.html` |
 | `NearbyDevicesScreen`, `NearbyDeviceRow` | `pattern-nearby.html` |
+| `DronesScreen`, `DronesPanels`, `DroneReplayPanel` | `pattern-drones-map.html` |
 | `FindingCard` | `component-finding-card.html` |
 | `StatusChip` / `StatusTone`, `SubsystemIndicator`, `StatusCard`, `SignalIndicator`, `SubsystemStatus.presentation()` | `component-status-indicators.html` |
 | `KeyValueRow` | `component-key-value-row.html` |

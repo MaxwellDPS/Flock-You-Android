@@ -60,7 +60,7 @@ import kotlinx.coroutines.flow.map
  * monitor status on OEM builds), Hardware (ESP32 boards capturing Wi-Fi, ESP32 builds only), Flagged networks
  * (Wi-Fi detections of the last 24 hours + networks the rogue-AP monitor flagged), Wi-Fi threats (every WifiAnomaly), the last 24 hours strip,
  * Wi-Fi events (24 h in simple mode, the whole timeline in advanced mode), "What this sensor watches", Technical
- * details (collapsed in simple mode, expanded in advanced mode) and, in advanced mode, the Wi-Fi sensor diagnostics.
+ * details (collapsed by default in both modes) and, in advanced mode, the Wi-Fi sensor diagnostics.
  *
  * Simple mode shows the first few rows of each list with an "All" action; advanced mode shows every row.
  * Cards live in WifiSensorSections.kt / WifiSensorScanning.kt, technical details in WifiSensorTechnical.kt.
