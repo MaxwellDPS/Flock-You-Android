@@ -105,7 +105,8 @@ internal fun DetectionRawTechnicalSection(
     TechnicalDetailsSection(
         modifier = modifier,
         title = "Raw technical data",
-        badge = fields.size.toString()
+        badge = fields.size.toString(),
+        initiallyExpanded = false
     ) {
         fields.forEach { field -> KeyValueRow(label = field.key, value = field.value) }
 

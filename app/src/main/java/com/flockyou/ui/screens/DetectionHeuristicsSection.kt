@@ -78,7 +78,8 @@ internal fun DetectionHeuristicsSection(
     TechnicalDetailsSection(
         modifier = modifier,
         title = "Heuristics analysis",
-        subtitle = "How the threat score was calculated"
+        subtitle = "How the threat score was calculated",
+        initiallyExpanded = false
     ) {
         DetectionHeuristicsContent(detection)
     }

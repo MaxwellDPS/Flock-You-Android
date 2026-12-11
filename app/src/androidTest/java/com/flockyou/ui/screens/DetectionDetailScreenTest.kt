@@ -2,6 +2,7 @@ package com.flockyou.ui.screens
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -38,7 +39,8 @@ import org.junit.runner.RunWith
  * service or database is needed.
  *
  * Covered:
- * - Advanced mode: "Technical details" is expanded and renders the detection id and MAC address.
+ * - Advanced mode: "Technical details" starts collapsed (it never opens by itself) and, once
+ *   tapped, renders the detection id and MAC address.
  * - Simple mode: "Technical details" stays collapsed and the id is not rendered until the user
  *   expands it (nothing becomes unreachable).
  * - "Location, timeline and raw data" follows the mode (collapsed simple / expanded advanced).
@@ -130,18 +132,25 @@ class DetectionDetailScreenTest {
     // ==================== Advanced mode ====================
 
     @Test
-    fun advancedMode_showsTechnicalDetailsExpanded() {
+    fun advancedMode_technicalDetailsStartCollapsed() {
         setDetail(advanced = true)
 
         scrollTo(sectionHeader("Technical details"))
-        header("Technical details").assert(stateIs("Expanded"))
+        header("Technical details").assert(stateIs("Collapsed"))
+    }
+
+    /** Opens the "Technical details" section of the detail body. */
+    private fun openTechnicalDetails() {
+        scrollTo(sectionHeader("Technical details"))
+        header("Technical details").performClick()
+        composeTestRule.waitForIdle()
     }
 
     @Test
     fun advancedMode_technicalDetailsRenderDetectionId() {
         setDetail(advanced = true)
 
-        scrollTo(sectionHeader("Technical details"))
+        openTechnicalDetails()
         scrollTo(showsValue(testDetection.id))
         composeTestRule.onAllNodes(showsValue(testDetection.id)).onFirst().assertExists()
     }
@@ -150,17 +159,18 @@ class DetectionDetailScreenTest {
     fun advancedMode_technicalDetailsRenderMacAddress() {
         setDetail(advanced = true)
 
-        scrollTo(sectionHeader("Technical details"))
+        openTechnicalDetails()
         scrollTo(showsValue(testDetection.macAddress!!))
         composeTestRule.onAllNodes(showsValue(testDetection.macAddress!!)).onFirst().assertExists()
     }
 
     @Test
-    fun advancedMode_rawTechnicalDataIsExpanded() {
+    fun advancedMode_rawTechnicalDataStartsCollapsed() {
         setDetail(advanced = true)
 
+        openTechnicalDetails()
         scrollTo(sectionHeader("Raw technical data"))
-        header("Raw technical data").assert(stateIs("Expanded"))
+        header("Raw technical data").assert(stateIs("Collapsed"))
     }
 
     @Test

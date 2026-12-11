@@ -55,7 +55,7 @@ import com.flockyou.ui.theme.FlockYouTheme
 import java.util.Locale
 
 /**
- * One detection in a list (Detections tab, Home "Needs attention").
+ * One detection in a list (Detections "All" and "Needs attention" tabs).
  *
  * Simple mode draws the design: severity stripe, protocol tile, title, plain-language subtitle,
  * meta line, badge and time, plus the user's own marks (confirmed, note, repeat sightings,
@@ -78,10 +78,9 @@ import java.util.Locale
  *   model does not carry (lat/lon, service UUIDs, matched patterns, source, raw data, both MAC
  *   and SSID). Without it advanced mode still shows every row-model field.
  * @param technicalDetailsInitiallyExpanded default state of the advanced "Technical details"
- *   section. Expanded by default, as the advanced-mode contract requires for every advanced-only
- *   section, in lists too (Detections list, Home "Needs attention"). The section is only drawn in
- *   advanced mode, and the user's collapse is kept per row id across recomposition and recycling.
- *   Pass false only for a deliberate, documented exception.
+ *   section. Collapsed by default (Max: technical details must not open by themselves on each
+ *   detection); one tap opens it. The section is only drawn in advanced mode, and the user's
+ *   choice is kept per row id across recomposition and recycling.
  * @param trailingAction optional slot after the badge column (e.g. an overflow button); it keeps
  *   its own semantics and is not merged into the row description
  * @param safe the user reviewed it or marked it a false positive: simple mode draws a "SAFE" badge
@@ -104,7 +103,7 @@ fun DetectionRow(
     modifier: Modifier = Modifier,
     detection: Detection? = null,
     onLongClick: (() -> Unit)? = null,
-    technicalDetailsInitiallyExpanded: Boolean = true,
+    technicalDetailsInitiallyExpanded: Boolean = false,
     trailingAction: (@Composable () -> Unit)? = null,
     safe: Boolean = false,
     accessibilityActions: List<Pair<String, () -> Unit>> = emptyList(),
@@ -678,15 +677,15 @@ private fun DetectionRowGallery(darkTheme: Boolean, advanced: Boolean) {
                 Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)) {
                     previewModels.forEachIndexed { index, model ->
                         Surface(color = MaterialTheme.colorScheme.surface) {
-                            // Technical details open by default in advanced mode; the first
-                            // row is collapsed to show the closed state, and the last row has no
-                            // detection, to show the model-only fallback.
+                            // Technical details start collapsed; the first row is opened to show
+                            // the open state, and the last row has no detection, to show the
+                            // model-only fallback.
                             DetectionRow(
                                 model = model,
                                 onClick = {},
                                 detection = previewDetections.getOrNull(index)
                                     ?.takeIf { index < previewModels.lastIndex },
-                                technicalDetailsInitiallyExpanded = index != 0,
+                                technicalDetailsInitiallyExpanded = index == 0,
                                 onPrioritize = {}
                             )
                         }
