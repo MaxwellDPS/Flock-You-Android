@@ -128,7 +128,7 @@ fun HomeTechnicalDetails(
         SubHeader("Detections")
         KeyValueRow("Total count", state.totalCount.toString())
         KeyValueRow("High threat count", state.highThreatCount.toString())
-        KeyValueRow("Needs attention", "${state.needsAttention.size} shown of ${state.needsAttentionTotal}")
+        KeyValueRow("Needs attention", "${state.needsAttentionTotal}")
         val last = state.lastDetection
         KeyValueRow("Last detection type", last?.deviceType?.let { "${it.displayName} (${it.name})" })
         KeyValueRow("Last detection name", last?.deviceName)

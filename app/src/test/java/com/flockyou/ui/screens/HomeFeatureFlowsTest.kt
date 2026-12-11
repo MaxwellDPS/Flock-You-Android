@@ -75,15 +75,18 @@ class HomeFeatureFlowsTest {
     }
 
     @Test
-    fun `needs attention keeps the last 24 h and caps at 5`() {
+    fun `needs attention keeps the last 24 h, uncapped`() {
         val inside = (1..7).map { d("in$it", ThreatLevel.HIGH, lastSeen = now - it * hour) }
         val edge = d("edge", ThreatLevel.HIGH, lastSeen = now - HOME_ATTENTION_WINDOW_MS)
         val outside = d("out", ThreatLevel.CRITICAL, lastSeen = now - HOME_ATTENTION_WINDOW_MS - 1)
         val home = build(MainUiState(detections = inside + edge + outside))
-        assertEquals(HOME_ATTENTION_CAP, home.needsAttention.size)
+        assertEquals(8, home.needsAttention.size)
         assertEquals(8, home.needsAttentionTotal)
         assertFalse(home.needsAttention.any { it.detection.id == "out" })
-        assertEquals(listOf("in1", "in2", "in3", "in4", "in5"), home.needsAttention.map { it.detection.id })
+        assertEquals(
+            listOf("in1", "in2", "in3", "in4", "in5", "in6", "in7", "edge"),
+            home.needsAttention.map { it.detection.id }
+        )
     }
 
     @Test
