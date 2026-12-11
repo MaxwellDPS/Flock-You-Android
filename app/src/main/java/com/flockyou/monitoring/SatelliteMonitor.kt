@@ -851,24 +851,6 @@ class SatelliteMonitor(
     )
 
     /**
-     * Complete detection context aggregating all data
-     */
-    data class ComprehensiveDetectionContext(
-        val timestamp: Long,
-        val connectionState: SatelliteConnectionState,
-        val signalCharacteristics: NtnSignalCharacteristics?,
-        val protocolParameters: NtnProtocolParameters?,
-        val locationContext: LocationCoverageContext?,
-        val behavioralContext: BehavioralContext?,
-        val hardwareContext: HardwareContext?,
-        val providerValidation: ProviderValidation?,
-        val emergencyContext: EmergencyContext?,
-        val claimedSatellitePosition: SatellitePosition?,
-        val calculatedSatellitePosition: SatellitePosition?,
-        val tleData: TleData?
-    )
-    
-    /**
      * Satellite Anomaly Detection
      */
     data class SatelliteAnomaly(
@@ -880,6 +862,14 @@ class SatelliteMonitor(
         val recommendations: List<String> = emptyList()
     )
     
+    // Reported today (all in SatelliteMonitorAnomalyChecks.kt): SATELLITE_SWITCHOVER,
+    // UNEXPECTED_SATELLITE_CONNECTION, UNKNOWN_SATELLITE_NETWORK, RAPID_SATELLITE_SWITCHING and
+    // NRARFCN_NTN_BAND_INVALID. RTT_ORBIT_MISMATCH has a check without a caller (no on-device
+    // RTT source). Every other value is reported by nothing: the rest of "Original Anomalies"
+    // never had a producer, and everything from "Timing & Latency Anomalies" down had one, the
+    // comprehensive detection engine, which was never called (its inputs: Doppler, HARQ,
+    // timing advance, TLE, polarisation, are not available to an Android app) and has been
+    // removed. The values stay because the UI and the handler enumerate the type.
     enum class SatelliteAnomalyType {
         // === Informational ===
         SATELLITE_SWITCHOVER,               // Normal terrestrial-to-satellite transition (always fires)
@@ -1346,64 +1336,6 @@ class SatelliteMonitor(
             word.lowercase().replaceFirstChar { it.uppercase() }
         }
     }
-
-    // ========================================================================
-    // Comprehensive Anomaly Detection Engine
-    // ========================================================================
-
-    /**
-     * Run all anomaly detection checks against the current context
-     */
-    suspend fun runComprehensiveDetection(context: ComprehensiveDetectionContext): List<SatelliteAnomaly> {
-        val anomalies = mutableListOf<SatelliteAnomaly>()
-
-        // Run all detection categories
-        anomalies.addAll(detectTimingAnomalies(context))
-        anomalies.addAll(detectOrbitalAnomalies(context))
-        anomalies.addAll(detectSignalAnomalies(context))
-        anomalies.addAll(detectProtocolAnomalies(context))
-        anomalies.addAll(detectSecurityAnomalies(context))
-        anomalies.addAll(detectCoverageAnomalies(context))
-        anomalies.addAll(detectCorrelationAnomalies(context))
-        anomalies.addAll(detectBehavioralAnomalies(context))
-        anomalies.addAll(detectHardwareAnomalies(context))
-        anomalies.addAll(detectProviderAnomalies(context))
-        anomalies.addAll(detectMessageAnomalies(context))
-        anomalies.addAll(detectEmergencyAnomalies(context))
-
-        // Emit all detected anomalies
-        for (anomaly in anomalies) {
-            _anomalies.emit(anomaly)
-        }
-
-        return anomalies
-    }
-
-    // ---------- Timing & Latency Detection ----------
-
-    // ---------- Orbital & Ephemeris Detection ----------
-
-    // ---------- Signal & RF Detection ----------
-
-    // ---------- Protocol & Network Detection ----------
-
-    // ---------- Security Detection ----------
-
-    // ---------- Coverage & Location Detection ----------
-
-    // ---------- Multi-System Correlation Detection ----------
-
-    // ---------- Behavioral Detection ----------
-
-    // ---------- Hardware Detection ----------
-
-    // ---------- Provider-Specific Detection ----------
-
-    // ---------- Message/Data Detection ----------
-
-    // ---------- Emergency Services Detection ----------
-
-    // ---------- Helper Methods ----------
 
     /**
      * Validate modem state transition
