@@ -86,7 +86,7 @@ overrides today, the others hard-code values, so `play` would hard-code its own.
 | ESP32 USB sniffer board | Keep | flag exists; add `uses-feature android.hardware.usb.host required="false"` | Receive-only by design, see section 8. Never run on real hardware |
 | Raw-frame WiFi detectors (karma responder, inconsistent AP, long RTS/CTS, hidden-name reveal, probe-request match, Remote ID from frames) | Keep; live only with an ESP32 board plugged in | none | These six need raw frames and do not run on ordinary scan results; the scan-result detectors (evil twin, following network, SSID / OUI matches) are separate and stay |
 | Flipper Zero scans | Keep sub-GHz / IR / nRF24 listening; WiFi, BLE and NFC scans only after they are traced (section 8) | flag exists | Needs `BLUETOOTH_SCAN` + `BLUETOOTH_CONNECT` or USB host |
-| Flipper Zero, transmitting probes and the Active Probes screen | **Remove, at source-set level** | move out of `src/main` | Eleven transmit opcodes and the whole probe catalog, including two entries typed `PHYSICAL`. See section 8 |
+| Flipper Zero, transmitting probes and the Active Probes screen | **Remove, at source-set level** | move out of `src/main` | Eleven transmit opcodes and the 11 `ACTIVE` plus 3 `PHYSICAL` catalog entries. The catalog file leaves `src/main` and play gets a passive-only catalog (18 entries), so Flipper listening stays. Some passive names ("Pager Snoops", "MDT Profiler") may still need store wording; their descriptions were not read. See section 8 |
 | Bundled Flipper app (FAP) or ESP32 firmware binary | **Do not ship in the APK** | build config | An executable for another device inside a store APK; firmware binaries also link closed vendor radio libraries. `flipper_app/esp32_firmware/` is a second, unrelated ESP32 firmware (Flipper WiFi board) with an active scan mode |
 | Ultrasonic detection | Keep as a spot check the user starts while the app is visible; no background microphone | flag exists, plus drop the `microphone` service type | Continuous background listening is the hardest type to get approved |
 | Stalkerware audit | Keep if `QUERY_ALL_PACKAGES` is approved, otherwise drop | new flag | The list of apps stays on the device today |
@@ -227,8 +227,9 @@ From the monitor / USB sniffer session, by reading main `f21d7eb`; nothing was b
 | WiFi monitor mode capture | Receive-only, but needs an OEM image | yes, gated by the same flag |
 | adb shell receiver | n/a | no, OEM source set only |
 
-The probe catalog (`ProbeCatalog` in `scanner/probes/ProbeConfig.kt`) has 14 entries: 11 typed
-`ACTIVE` (blueforce_handshake, honey_potter, opticom_verifier, tire_kicker, zigbee_knocker,
+The probe catalog (`ProbeCatalog` in `scanner/probes/ProbeConfig.kt`) has, by a grep
+count, 18 entries typed `PASSIVE` (listening only, for example TPMS listener, Drone ID, pager),
+11 typed `ACTIVE` (blueforce_handshake, honey_potter, opticom_verifier, tire_kicker, zigbee_knocker,
 ghost_car, optical_bridge, sleep_denial, magspoof, mousejacker, wifi_presence_check) and 3
 typed `PHYSICAL` (wire_tap, replay_injector, master_key). Two of the `PHYSICAL` ones,
 replay_injector (card-reader replay "to bypass reader auth") and master_key (iButton
@@ -259,7 +260,7 @@ flag alone is not enough, and the wording by itself would be a review problem.
 4. Developer account: personal (closed-test rule, your name on the listing) or organisation
    (needs a D-U-N-S number).
 5. Separate `applicationId` for Play: yes (recommended) or no.
-6. The two proprietary Google SDKs under a GPL-3 licence (section 7): ship as is, add a linking
+6. The proprietary Google SDKs under a GPL-3 licence (section 7): ship as is, add a linking
    exception, or replace them.
 
 ## Sources
