@@ -334,7 +334,7 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `MapMarkerLayer.kt` | 483 | MapView side of the map: marker layer diffed in place, view fitting, tile source, marker sheet (no accuracy circle: it was estimated from signal strength) |
 | `MapMarkerClustering.kt` | 255 | Pure-Kotlin grid clustering of map markers; runs on `Dispatchers.Default` and in unit tests |
 | `MapKnownCameraLayer.kt` + `MapLiveDroneLayer.kt` | 436 + 384 | Imported camera dataset layer; live Remote ID drone mode (own view models) |
-| `drones/DronesScreen.kt` + `DronesPanels.kt` + `DronesViewModel.kt` | 300 + 421 + 176 | Drones map (`Route.Drones`): live Remote ID drones, list of recorded flights, flight replay (play / pause, position slider, 1× to 60×). Live drones come from `LiveDroneMapViewModel` |
+| `drones/DronesScreen.kt` + `DronesPanels.kt` + `DroneReplayPanel.kt` + `DronesViewModel.kt` | 432 + 514 + 258 + 264 | Drones map (`Route.Drones`), Map design: full-bleed map, floating chrome (`MapRoundButton`, `MapControlsColumn`), bottom sheet (`DronesSheet`) with live drone cards (facts from `DroneInfo`), recorded flights and the flight replay (slider, 10 s skip, 1× to 60×). Phone position from `DronesViewModel.userPosition` (last known fix, not stored). The replay position is its own flow (`replayPositionMs`), read only by the overlay and the transport, so playback does not recompose the screen. Live drones come from `LiveDroneMapViewModel` |
 
 **Sensor screens** (all on the `ui/components/sensor/SensorScreen.kt` template)
 
@@ -492,7 +492,8 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `ui/components/MicrophonePermission.kt` | 167 | Microphone asked in context (`rememberMicrophonePermissionRequest`, `MicPermissionState`, `openAppPermissionSettings`, `rememberUltrasonicConsentAcknowledged`) |
 | `ui/components/PrivateMapTiles.kt` | 294 | Tile source gate (`PrivateMapGate`): no tile request without consent |
 | `ui/components/RemoteIdComponents.kt` + `RemoteIdTrackEntry.kt` + `RemoteIdMapOverlays.kt` + `RemoteIdLiveMapLayer.kt` | 255 + 99 + 108 + 393 | Remote ID detail section, flight track row, map overlays, live drone layer |
-| `ui/components/LiveDroneBanner.kt` + `DroneReplayMapLayer.kt` | 113 + 206 | App-wide banner while a drone's Remote ID is being received (hosted by `MainTabsScaffold`, text from `LiveDroneBanners`); replay overlay of the Drones map |
+| `ui/components/LiveDroneBanner.kt` + `DroneReplayMapLayer.kt` | 113 + 354 | App-wide banner while a drone's Remote ID is being received (hosted by `MainTabsScaffold`, text from `LiveDroneBanners`); replay overlay and "You" overlay (`UserPositionMapLayer`) of the Drones map |
+| `detection/remoteid/DroneInfo.kt` | 157 | Label / value facts of a live drone and of a replay moment (distance and bearing from the phone, heading, climb, max speed); pure, unit tested |
 | `ui/components/FlipperListOrder.kt` | 15 | Stable order of the Flipper device picker |
 | `ui/components/Motion.kt` | 115 | `rememberPulse` / `rememberSweepDegrees`: gated, reduced-motion-aware loop animations read only in draw/layer lambdas |
 | `ui/components/UiTimeFormat.kt` | 29 | Cached thread-safe date/time formatters for UI text (no `SimpleDateFormat` in composition) |

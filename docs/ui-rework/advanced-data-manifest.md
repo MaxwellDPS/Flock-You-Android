@@ -204,10 +204,14 @@ Target: a full screen with a pinned Safe / Threat / Share bar. This merges `Dete
 | field | source property | where shown today | simple mode? | advanced mode |
 |---|---|---|---|---|
 | Banner: count, nearest drone ID, distance, height, flight pattern | `LiveDroneBanners.textFor(drones)` | C/LiveDroneBanner.kt (host: MainTabsScaffold) [S][cond] | YES | YES |
-| Live drone: ID, height, speed, distance, age, flight summary | `LiveDrone.title/statusLine/flightSummary` | S/drones/DronesPanels.kt `LiveDroneListRow` [S] | YES | YES |
+| Live drone: ID, aircraft type, flight pattern / status chips, flight summary, distance and bearing, height, speed, heading, climb, operator distance, signal, last heard | `LiveDrone`, `DroneInfo.liveFacts` | S/drones/DronesPanels.kt `LiveDroneCard` [S] | YES | YES |
+| Live drone identity (card selected): status, ID type, operator ID, description, transports, time in range | `DroneInfo.liveIdentity` | `LiveDroneCard` `KeyValueRow`s [S][cond] | YES | YES |
+| Live drone coordinates, operator coordinates, track point count | `LiveDrone.latitude/longitude/operator*/track` | `LiveDroneCard` (selected) | no | YES |
+| Phone position ("You" marker, distances) | `DronesViewModel.userPosition` | C/DroneReplayMapLayer.kt `UserPositionMapLayer` [S][cond] | YES | YES |
 | Recorded flight: drone ID, start, duration, path length, max height | `DroneFlightSummary` | S/drones/DronesPanels.kt `FlightRow` [S] | YES | YES |
-| Replay position: elapsed / duration, height, speed, course, gap | `DroneReplayState` | S/drones/DronesPanels.kt `DroneReplayPanel` [S] | YES | YES |
-| Flight record: flightId, droneKey, uasId, startedAt, endedAt, pointCount, pathLengthM, maxHeightM, operator lat/lon, replay lat/lon/time | `DroneReplayUi`, `DroneReplayState` | `RawFieldsSection` "Flight record" in `DroneReplayPanel` | no | YES |
+| Replay position: elapsed / duration, height, speed, heading, distance from operator and from the phone now, gap | `DroneReplayState`, `DroneInfo.replayFacts` | S/drones/DroneReplayPanel.kt [S] | YES | YES |
+| Whole flight: start, end, duration, path, highest, fastest, farthest from operator, positions | `DroneReplayUi`, `flightSummaryFacts` | S/drones/DroneReplayPanel.kt [S] | YES | YES |
+| Flight record: flightId, droneKey, uasId, startedAt, endedAt, pointCount, pathLengthM, maxHeightM, maxSpeedMps, farthestFromOperatorM, operator lat/lon; replay lat/lon/time | `DroneReplayUi`, `DroneReplayState` | `RawFieldsSection` "Flight record" and "At this moment" in `DroneReplayPanel` | no | YES |
 
 ### 3c. Analysis (FP / AI)
 

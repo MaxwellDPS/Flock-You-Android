@@ -1,0 +1,67 @@
+<!-- card
+group: Patterns
+title: Screen pattern: drones map
+description: DronesScreen (ui/screens/drones/DronesScreen.kt, DronesPanels.kt, DroneReplayPanel.kt), Route.Drones. Follows the Map design (docs/ui-rework/designs/Map.dc.html): full-bleed map, floating chrome, bottom sheet.
+height: 1500
+-->
+<div class="phone">
+  <div class="screen" style="position:relative;padding:0;min-height:300px;background:var(--fy-surface-variant)">
+    <div class="row" style="position:absolute;top:var(--fy-space-md);left:var(--fy-space-md);gap:var(--fy-space-sm)">
+      <span class="row" style="justify-content:center;width:48px;height:48px;border-radius:var(--fy-radius-full);background:var(--fy-surface);box-shadow:var(--fy-elevation-2)">{{icon:arrow_back}}</span>
+      <span class="row t-title-medium" style="gap:var(--fy-space-sm);min-height:48px;padding:0 var(--fy-space-lg);border-radius:var(--fy-radius-full);background:var(--fy-surface);box-shadow:var(--fy-elevation-2)">Drones <span class="chip tone-active"><span class="chip-dot"></span>1 in the air</span></span>
+    </div>
+    <div style="position:absolute;right:var(--fy-space-md);bottom:var(--fy-space-md);display:flex;flex-direction:column;gap:var(--fy-space-sm)">
+      <span class="row" style="justify-content:center;width:48px;height:48px;border-radius:var(--fy-radius-full);background:var(--fy-surface);box-shadow:var(--fy-elevation-2)"><span class="t-title-medium">+</span></span>
+      <span class="row" style="justify-content:center;width:48px;height:48px;border-radius:var(--fy-radius-full);background:var(--fy-surface);box-shadow:var(--fy-elevation-2)"><span class="t-title-medium">&minus;</span></span>
+      <span class="row" style="justify-content:center;width:48px;height:48px;border-radius:var(--fy-radius-full);background:var(--fy-surface);box-shadow:var(--fy-elevation-2)">{{icon:location}}</span>
+    </div>
+    <span class="t-label-medium" style="position:absolute;left:38%;top:42%;padding:var(--fy-space-xxs) var(--fy-space-sm);border-radius:var(--fy-radius-sm);background:var(--fy-surface)">1581F5FKD229 &middot; 62 m</span>
+    <span class="t-label-medium" style="position:absolute;left:18%;top:72%;padding:var(--fy-space-xxs) var(--fy-space-sm);border-radius:var(--fy-radius-sm);background:var(--fy-surface)">You</span>
+  </div>
+  <div style="background:var(--fy-surface);border-radius:var(--fy-radius-xl) var(--fy-radius-xl) 0 0;box-shadow:var(--fy-elevation-3);padding:var(--fy-space-sm) var(--fy-space-lg) var(--fy-space-lg);display:flex;flex-direction:column;gap:var(--fy-space-sm)">
+    <span style="align-self:center;width:32px;height:4px;border-radius:var(--fy-radius-full);background:var(--fy-on-surface-variant);opacity:.5"></span>
+    <div><div class="t-title-medium">1 in the air</div><div class="t-body-small muted">3 recorded flights</div></div>
+    <div class="card pad" style="background:var(--fy-secondary-container);display:flex;flex-direction:column;gap:var(--fy-space-sm)">
+      <div class="row" style="gap:var(--fy-space-md)">{{icon:radar}}<div class="grow"><div class="t-data-medium">1581F5FKD229400CN3</div><div class="t-body-small muted">Helicopter / multirotor</div></div>{{icon:info}}</div>
+      <div class="row" style="gap:var(--fy-space-xs)"><span class="chip tone-warning">Approaching you</span><span class="chip tone-info">Airborne</span></div>
+      <div class="kv t-body-small"><span>From you</span><span class="t-data-medium">240 m NW</span></div>
+      <div class="kv t-body-small"><span>Above ground</span><span class="t-data-medium">62 m</span></div>
+      <div class="kv t-body-small"><span>Speed</span><span class="t-data-medium">11 m/s &middot; 40 km/h</span></div>
+      <div class="kv t-body-small"><span>Heading</span><span class="t-data-medium">135&deg; SE</span></div>
+      <div class="kv t-body-small"><span>Climb</span><span class="t-data-medium">level</span></div>
+      <div class="kv t-body-small"><span>Take-off point</span><span class="t-data-medium">410 m N</span></div>
+      <div class="kv t-body-small"><span>Signal</span><span class="t-data-medium">-71 dBm</span></div>
+      <div class="kv t-body-small"><span>Last heard</span><span class="t-data-medium">2 s ago</span></div>
+    </div>
+    <div class="t-title-small">Recorded flights (3)</div>
+    <div class="card row" style="gap:var(--fy-space-md);padding:var(--fy-space-sm) var(--fy-space-md)">{{icon:play}}<div class="grow"><div class="t-title-small">11 Dec, 14:05</div><div class="t-data-small muted">1581F5FKD229400CN3</div><div class="t-data-small muted">4:05 &middot; 1.2 km &middot; up to 80 m</div></div>{{icon:delete}}</div>
+  </div>
+</div>
+<p class="ds-label">Flight replay - the same sheet while a flight is open</p>
+<div class="phone">
+  <div style="background:var(--fy-surface);border-radius:var(--fy-radius-xl) var(--fy-radius-xl) 0 0;box-shadow:var(--fy-elevation-3);padding:var(--fy-space-sm) var(--fy-space-lg) var(--fy-space-lg);display:flex;flex-direction:column;gap:var(--fy-space-md)">
+    <span style="align-self:center;width:32px;height:4px;border-radius:var(--fy-radius-full);background:var(--fy-on-surface-variant);opacity:.5"></span>
+    <div><div class="t-data-medium">1581F5FKD229400CN3</div><div class="t-body-small muted">11 Dec, 14:05 &middot; 4:05 &middot; 1.2 km &middot; up to 80 m</div></div>
+    <div style="height:4px;border-radius:var(--fy-radius-full);background:linear-gradient(90deg,var(--fy-primary) 40%,var(--fy-outline-variant) 40%)"></div>
+    <div class="row"><span class="t-data-medium grow">1:38</span><span class="t-label-large muted">&minus;10 s</span><span class="row" style="justify-content:center;width:48px;height:48px;margin:0 var(--fy-space-sm);border-radius:var(--fy-radius-full);background:var(--fy-primary);color:var(--fy-on-primary)"><span class="t-label-large">II</span></span><span class="t-label-large muted">+10 s</span><span class="t-data-medium muted grow" style="text-align:right">4:05</span></div>
+    <div class="row" style="gap:var(--fy-space-xs)"><span class="t-label-medium muted">Speed</span><span class="chip">1&times;</span><span class="chip tone-info">4&times;</span><span class="chip">16&times;</span><span class="chip">60&times;</span></div>
+    <div class="t-title-small">At this moment</div>
+    <div class="kv t-body-small"><span>Height</span><span class="t-data-medium">62 m</span></div>
+    <div class="kv t-body-small"><span>Speed</span><span class="t-data-medium">11 m/s &middot; 40 km/h</span></div>
+    <div class="kv t-body-small"><span>From operator</span><span class="t-data-medium">310 m</span></div>
+    <div class="kv t-body-small"><span>From where you are now</span><span class="t-data-medium">1.4 km E</span></div>
+    <div class="t-title-small">Whole flight</div>
+    <div class="kv t-body-small"><span>Fastest</span><span class="t-data-medium">17 m/s &middot; 61 km/h</span></div>
+    <div class="kv t-body-small"><span>Farthest from operator</span><span class="t-data-medium">640 m</span></div>
+  </div>
+</div>
+<h3 class="ds-sub">Layout</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Map</td><td>full-bleed; live layer (<code>DroneMapLayer</code>) or replay layer (<code>DroneReplayMapLayer</code>: faint whole path, solid flown part, Start / End, operator square, drone as an arrow along its course with height and speed), never both; <code>UserPositionMapLayer</code> ("You") in both</td></tr>
+  <tr><td>Chrome</td><td><code>MapRoundButton</code> back (close while a flight is open), title pill with a <code>StatusChip</code> count, <code>MapControlsColumn</code> above the sheet (zoom, show everything, go to my location)</td></tr>
+  <tr><td>Sheet</td><td><code>DronesSheet</code>: xl top radius, 32 x 4 handle, header always visible; the handle row is a button (tap or drag) that collapses the content; content at most 42 % of the height</td></tr>
+  <tr><td>Drone card</td><td>ID (<code>dataMedium</code>), declared aircraft type, chips (flight pattern = warning, status, not heard lately), two-column facts from <code>DroneInfo.liveFacts</code>; tap centres the map and opens identity rows (<code>KeyValueRow</code>); advanced mode adds coordinates and track size</td></tr>
+  <tr><td>Replay</td><td>slider, 10 s back / play / 10 s forward, speed chips, "At this moment" and "Whole flight" facts, delete; advanced mode adds position, time and the "Flight record" raw fields</td></tr>
+  <tr><td>Performance</td><td>the replay position is a separate flow read only by the map overlay, the transport and the "At this moment" grid: a playing replay does not recompose the screen</td></tr>
+  <tr><td>Unknown values</td><td>left out, never shown as zero; a flight without broadcast height says "Altitude"</td></tr>
+</tbody></table>

@@ -1,7 +1,10 @@
 package com.flockyou.ui.screens.drones
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,28 +16,27 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -43,28 +45,36 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.repository.DroneFlightSummary
+import com.flockyou.detection.remoteid.DroneFact
 import com.flockyou.detection.remoteid.DroneFlightReplay
-import com.flockyou.detection.remoteid.DroneReplayState
+import com.flockyou.detection.remoteid.DroneInfo
+import com.flockyou.detection.remoteid.GroundPosition
 import com.flockyou.detection.remoteid.LiveDrone
 import com.flockyou.detection.remoteid.RemoteIdSnapshot
+import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
-import com.flockyou.ui.components.RawFieldsSection
+import com.flockyou.ui.components.StatusChip
+import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.theme.DesignTokens
 import com.flockyou.ui.theme.FlockTheme
-import java.util.Locale
 
-/*
- * Panels below the map of the Drones screen: the list (drones in the air, recorded flights)
- * and the replay controls. State-only; DronesScreen.kt wires them to the view models.
+/**
+ * What sits in the bottom sheet of the Drones map while no flight is open: the drones in the
+ * air (one card each, with everything known about them) and the recorded flights. The sheet
+ * frame itself ([DronesSheet]) is shared with the replay panel.
  */
 
-private const val CONTENT_LIVE = "live"
-private const val CONTENT_FLIGHT = "flight"
 private const val CONTENT_HEADER = "header"
 private const val CONTENT_NOTE = "note"
+private const val CONTENT_LIVE = "live"
+private const val CONTENT_FLIGHT = "flight"
+private const val CONTENT_LEGEND = "legend"
 
-/** ID shown for a drone: the broadcast UAS ID or "Unidentified drone". Untrusted text, shown as is. */
+/** Title for a drone or a flight: the UAS ID, or "Unidentified drone". Untrusted text, shown as data. */
 internal fun droneTitle(uasId: String?): String = uasId?.takeIf { it.isNotBlank() } ?: "Unidentified drone"
 
 /** "4:05 · 1.2 km · up to 80 m"; "... · altitude up to 1600 m" for a flight without broadcast height. */
@@ -79,11 +89,147 @@ internal fun flightFacts(
     maxHeightM?.let { if (verticalIsAltitude) "altitude up to ${it.toInt()} m" else "up to ${it.toInt()} m" }
 ).joinToString(" · ")
 
+/** "2 in the air", "1 in the air, 1 not heard lately", "None in the air". */
+internal fun liveCountLabel(receiving: Int, total: Int): String = when {
+    total == 0 -> "None in the air"
+    receiving == total -> "$receiving in the air"
+    receiving == 0 -> "$total not heard lately"
+    else -> "$receiving in the air, ${total - receiving} not heard lately"
+}
+
+/**
+ * The bottom sheet of the map screens (Map design): rounded top, a handle, a [header] that is
+ * always visible and [content] below it while [expanded]. The handle is a button; dragging it
+ * up or down does the same.
+ */
+@Composable
+internal fun DronesSheet(
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    maxContentHeight: Dp,
+    modifier: Modifier = Modifier,
+    header: @Composable () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val shape = remember {
+        RoundedCornerShape(topStart = DesignTokens.Radius.xl.dp, topEnd = DesignTokens.Radius.xl.dp)
+    }
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = FlockTheme.elevation.level3
+    ) {
+        Column(modifier = Modifier.navigationBarsPadding()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = FlockTheme.sizes.touchTarget)
+                    .pointerInput(expanded) {
+                        var dragged = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { dragged = 0f },
+                            onDragEnd = {
+                                if (dragged < -SHEET_DRAG_PX && !expanded) onExpandedChange(true)
+                                if (dragged > SHEET_DRAG_PX && expanded) onExpandedChange(false)
+                            }
+                        ) { _, amount -> dragged += amount }
+                    }
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = if (expanded) "Collapse" else "Expand"
+                    ) { onExpandedChange(!expanded) }
+                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                    .padding(start = FlockTheme.spacing.lg, end = FlockTheme.spacing.sm),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    Column {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = FlockTheme.spacing.sm, bottom = FlockTheme.spacing.xs)
+                                .align(Alignment.CenterHorizontally)
+                                .size(width = 32.dp, height = 4.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = FlockTheme.opacity.muted),
+                                    FlockTheme.shapes.full
+                                )
+                        )
+                        header()
+                        Spacer(modifier = Modifier.size(FlockTheme.spacing.sm))
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(FlockTheme.spacing.sm)
+                )
+            }
+            if (expanded) {
+                Box(modifier = Modifier.heightIn(max = maxContentHeight)) { content() }
+            }
+        }
+    }
+}
+
+/** Sheet header: a title line and a quieter second line. */
+@Composable
+internal fun SheetHeader(title: String, subtitle: String?, titleIsData: Boolean = false) {
+    Column {
+        Text(
+            text = title,
+            style = if (titleIsData) FlockTheme.typography.dataMedium else MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { heading() }
+        )
+        if (subtitle != null) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** Label / value facts in two columns; each cell reads as "label: value". */
+@Composable
+internal fun DroneFactGrid(facts: List<DroneFact>, modifier: Modifier = Modifier) {
+    val rows = remember(facts) { facts.chunked(2) }
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+        rows.forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
+                row.forEach { fact ->
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics(mergeDescendants = true) { contentDescription = "${fact.label}: ${fact.value}" }
+                    ) {
+                        Text(
+                            text = fact.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(text = fact.value, style = FlockTheme.typography.dataMedium)
+                    }
+                }
+                if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
 @Composable
 internal fun DronesList(
     liveDrones: List<LiveDrone>,
     selectedLiveId: String?,
     flights: List<DroneFlightSummary>,
+    userPosition: GroundPosition?,
     onSelectLive: (LiveDrone) -> Unit,
     onOpenDetection: (String) -> Unit,
     onOpenFlight: (String) -> Unit,
@@ -91,17 +237,15 @@ internal fun DronesList(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val receiving = receivingCount(liveDrones)
-    LazyColumn(modifier = modifier.navigationBarsPadding()) {
-        item(key = "live-header", contentType = CONTENT_HEADER) {
-            ListHeader(
-                when {
-                    liveDrones.isEmpty() -> "In the air now"
-                    receiving == liveDrones.size -> "In the air now ($receiving)"
-                    else -> "In the air now ($receiving, ${liveDrones.size - receiving} not heard lately)"
-                }
-            )
-        }
+    LazyColumn(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            start = FlockTheme.spacing.lg,
+            end = FlockTheme.spacing.lg,
+            bottom = FlockTheme.spacing.lg
+        )
+    ) {
         if (liveDrones.isEmpty()) {
             item(key = "live-empty", contentType = CONTENT_NOTE) {
                 Note(
@@ -111,8 +255,9 @@ internal fun DronesList(
             }
         } else {
             items(liveDrones, key = { "live-" + it.detectionId }, contentType = { CONTENT_LIVE }) { drone ->
-                LiveDroneListRow(
+                LiveDroneCard(
                     drone = drone,
+                    userPosition = userPosition,
                     selected = drone.detectionId == selectedLiveId,
                     onClick = { onSelectLive(drone) },
                     onDetails = { onOpenDetection(drone.detectionId) }
@@ -120,8 +265,15 @@ internal fun DronesList(
             }
         }
         item(key = "flights-header", contentType = CONTENT_HEADER) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            ListHeader(if (flights.isEmpty()) "Recorded flights" else "Recorded flights (${flights.size})")
+            Text(
+                text = if (flights.isEmpty()) "Recorded flights" else "Recorded flights (${flights.size})",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { heading() }
+                    .padding(top = FlockTheme.spacing.sm)
+            )
         }
         if (flights.isEmpty()) {
             item(key = "flights-empty", contentType = CONTENT_NOTE) {
@@ -140,26 +292,15 @@ internal fun DronesList(
                 )
             }
         }
+        item(key = "legend", contentType = CONTENT_LEGEND) { MapKey() }
         item(key = "footnote", contentType = CONTENT_NOTE) {
             Note(
                 "Positions are what each drone broadcasts about itself: not authenticated, and a drone " +
-                    "without Remote ID is not shown. A flight holds the drone's positions only, not yours."
+                    "without Remote ID is not shown. A flight holds the drone's positions only, not yours. " +
+                    "Your position is read from this phone and is not stored by this screen."
             )
         }
     }
-}
-
-@Composable
-private fun ListHeader(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics { heading() }
-            .padding(horizontal = FlockTheme.spacing.md, vertical = FlockTheme.spacing.sm)
-    )
 }
 
 @Composable
@@ -167,261 +308,207 @@ private fun Note(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = FlockTheme.spacing.md, vertical = FlockTheme.spacing.sm)
+        color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
 
+/** What the marker colours on the map mean. */
 @Composable
-private fun LiveDroneListRow(drone: LiveDrone, selected: Boolean, onClick: () -> Unit, onDetails: () -> Unit) {
-    val dimmed = if (drone.stale) FlockTheme.opacity.disabled else 1f
+private fun MapKey() {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = FlockTheme.sizes.rowMinHeight),
+        modifier = Modifier.semantics(mergeDescendants = true) {
+            contentDescription = "Map key: drone, operator or take-off point, you"
+        },
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.lg),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
+        KeyEntry("Drone", FlockTheme.colors.mapRemoteIdDrone, FlockTheme.shapes.full)
+        KeyEntry("Operator / take-off", FlockTheme.colors.mapRemoteIdOperator, FlockTheme.shapes.xs)
+        KeyEntry("You", MaterialTheme.colorScheme.primary, FlockTheme.shapes.full)
+    }
+}
+
+@Composable
+private fun KeyEntry(label: String, color: androidx.compose.ui.graphics.Color, shape: androidx.compose.ui.graphics.Shape) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
             modifier = Modifier
-                .weight(1f)
-                .heightIn(min = FlockTheme.sizes.rowMinHeight)
-                .clickable(role = Role.Button, onClickLabel = "Centre the map on this drone", onClick = onClick)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = drone.accessibilityText
-                    if (selected) stateDescription = "Centred on the map"
-                }
-                .padding(horizontal = FlockTheme.spacing.md, vertical = FlockTheme.spacing.xs),
-            verticalAlignment = Alignment.CenterVertically
+                .size(FlockTheme.sizes.statusDot)
+                .background(color, shape)
+        )
+        Spacer(modifier = Modifier.width(FlockTheme.spacing.xs))
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * One drone in the air: who it is, a flag when its flight pattern concerns the user, and what
+ * is known about it now. Tapping centres the map on it and opens its identity details.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LiveDroneCard(
+    drone: LiveDrone,
+    userPosition: GroundPosition?,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onDetails: () -> Unit
+) {
+    val advanced = LocalAdvancedMode.current
+    val facts = remember(drone, userPosition) { DroneInfo.liveFacts(drone, userPosition) }
+    val identity = remember(drone) { DroneInfo.liveIdentity(drone, System.currentTimeMillis()) }
+    val alert = drone.flightPattern != null
+    val dimmed = if (drone.stale) FlockTheme.opacity.disabled else 1f
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics {
+                stateDescription = if (selected) "Centred on the map, details shown" else "Details hidden"
+            },
+        shape = FlockTheme.shapes.lg,
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer
+            else MaterialTheme.colorScheme.surfaceVariant
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(
+                start = FlockTheme.spacing.md,
+                end = FlockTheme.spacing.xs,
+                top = FlockTheme.spacing.xs,
+                bottom = FlockTheme.spacing.md
+            ),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
-            Icon(
-                imageVector = Icons.Default.Flight,
-                contentDescription = null,
-                tint = (if (drone.flightPattern != null) FlockTheme.colors.threat(ThreatLevel.HIGH).accent
-                else FlockTheme.colors.mapRemoteIdDrone).copy(alpha = dimmed),
-                modifier = Modifier.size(FlockTheme.sizes.iconMd)
-            )
-            Spacer(modifier = Modifier.width(FlockTheme.spacing.md))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = drone.title + if (drone.stale) " (not heard lately)" else "",
-                    style = FlockTheme.typography.dataMedium,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = dimmed),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Flight,
+                    contentDescription = null,
+                    tint = (if (alert) FlockTheme.colors.threat(ThreatLevel.HIGH).accent
+                    else FlockTheme.colors.mapRemoteIdDrone).copy(alpha = dimmed),
+                    modifier = Modifier.size(FlockTheme.sizes.iconMd)
                 )
-                if (drone.statusLine.isNotEmpty()) {
+                Spacer(modifier = Modifier.width(FlockTheme.spacing.md))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = drone.statusLine,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = dimmed)
+                        text = drone.title,
+                        style = FlockTheme.typography.dataMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    Text(
+                        text = drone.aircraftType ?: "Remote ID drone",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onDetails) {
+                    Icon(imageVector = Icons.Default.Info, contentDescription = "Open the detection of ${drone.title}")
+                }
+            }
+            Column(
+                modifier = Modifier.padding(end = FlockTheme.spacing.sm),
+                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+            ) {
+                val chips = buildList {
+                    drone.flightPattern?.let { add(it.shortLabel to StatusTone.WARNING) }
+                    if (drone.stale) add("Not heard lately" to StatusTone.INACTIVE)
+                    else if (!drone.hasPosition) add("No position received" to StatusTone.INFO)
+                    drone.flightStatus?.let { add(it to if (it == "Emergency") StatusTone.ERROR else StatusTone.INFO) }
+                }
+                if (chips.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)) {
+                        chips.forEach { (label, tone) -> StatusChip(label = label, tone = tone) }
+                    }
                 }
                 drone.flightSummary?.let { summary ->
                     Text(
                         text = summary,
                         style = MaterialTheme.typography.bodySmall,
-                        fontWeight = if (drone.flightPattern != null) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (drone.flightPattern != null) FlockTheme.colors.threat(ThreatLevel.HIGH).text
+                        fontWeight = if (alert) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (alert) FlockTheme.colors.threat(ThreatLevel.HIGH).text
                         else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                DroneFactGrid(facts)
+                if (selected) {
+                    Column {
+                        identity.forEach { KeyValueRow(label = it.label, value = it.value, mono = false) }
+                        if (advanced) {
+                            if (drone.hasPosition) {
+                                KeyValueRow(
+                                    label = "Drone position",
+                                    value = RemoteIdSnapshot.formatCoordinate(drone.latitude!!) + ", " +
+                                        RemoteIdSnapshot.formatCoordinate(drone.longitude!!)
+                                )
+                            }
+                            if (drone.hasOperatorPosition) {
+                                KeyValueRow(
+                                    label = drone.operatorLabel ?: "Operator position",
+                                    value = RemoteIdSnapshot.formatCoordinate(drone.operatorLatitude!!) + ", " +
+                                        RemoteIdSnapshot.formatCoordinate(drone.operatorLongitude!!)
+                                )
+                            }
+                            KeyValueRow(label = "Track points", value = drone.track.size.toString())
+                        }
+                    }
+                }
             }
-        }
-        IconButton(onClick = onDetails) {
-            Icon(imageVector = Icons.Default.Info, contentDescription = "Open the detection of ${drone.title}")
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FlightRow(flight: DroneFlightSummary, startedAtText: String, onOpen: () -> Unit, onDelete: () -> Unit) {
     val title = droneTitle(flight.uasId)
     val facts = flightFacts(flight.durationMs, flight.pathLengthM, flight.maxHeightM, flight.verticalIsAltitude)
-    Row(
+    Card(
+        onClick = onOpen,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = FlockTheme.sizes.rowMinHeight),
-        verticalAlignment = Alignment.CenterVertically
+            .semantics { contentDescription = "Replay the flight of $title, $startedAtText, $facts" },
+        shape = FlockTheme.shapes.lg,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Row(
             modifier = Modifier
-                .weight(1f)
                 .heightIn(min = FlockTheme.sizes.rowMinHeight)
-                .clickable(role = Role.Button, onClickLabel = "Replay this flight", onClick = onOpen)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = "Flight of $title, $startedAtText, $facts"
-                }
-                .padding(horizontal = FlockTheme.spacing.md, vertical = FlockTheme.spacing.xs),
+                .padding(start = FlockTheme.spacing.md, end = FlockTheme.spacing.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Default.Replay,
+                imageVector = Icons.Default.PlayArrow,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(FlockTheme.sizes.iconMd)
             )
             Spacer(modifier = Modifier.width(FlockTheme.spacing.md))
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = FlockTheme.spacing.sm)
+            ) {
+                Text(text = startedAtText, style = MaterialTheme.typography.titleSmall)
                 Text(
                     text = title,
-                    style = FlockTheme.typography.dataMedium,
+                    style = FlockTheme.typography.dataSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "$startedAtText · $facts",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text(text = facts, style = FlockTheme.typography.dataSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        }
-        IconButton(onClick = onDelete) {
-            Icon(imageVector = Icons.Default.Delete, contentDescription = "Delete the flight of $title, $startedAtText")
-        }
-    }
-}
-
-/** "62 m up · 11 m/s · heading 270°" ("altitude 1600 m" for a flight without broadcast height); unknown parts are left out. */
-internal fun replayStateLine(state: DroneReplayState?, verticalIsAltitude: Boolean): String {
-    if (state == null) return ""
-    return listOfNotNull(
-        state.heightM?.let { if (verticalIsAltitude) "altitude ${it.toInt()} m" else "${it.toInt()} m up" },
-        state.speedMps?.let { "%.0f m/s".format(Locale.US, it) },
-        state.courseDeg?.let { "heading ${it.toInt()}°" },
-        "no positions received here".takeIf { state.inGap }
-    ).joinToString(" · ")
-}
-
-/**
- * Replay controls of one recorded flight: play / pause, position slider, speed and what the
- * drone was doing at the replay position (also the screen reader's view of the map).
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun DroneReplayPanel(
-    replay: DroneReplayUi,
-    startedAtText: String,
-    onTogglePlay: () -> Unit,
-    onSeek: (Long) -> Unit,
-    onSpeed: (Int) -> Unit,
-    onDelete: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val duration = replay.replay.durationMs
-    val state = replay.state
-    val title = droneTitle(replay.uasId)
-    val elapsedText = DroneFlightReplay.formatElapsed(replay.elapsedMs)
-    val durationText = DroneFlightReplay.formatElapsed(duration)
-    val stateLine = replayStateLine(state, replay.verticalIsAltitude)
-    Surface(modifier = modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
-        Column(
-            modifier = Modifier
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = FlockTheme.spacing.md, vertical = FlockTheme.spacing.sm)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        style = FlockTheme.typography.dataMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.semantics { heading() }
-                    )
-                    Text(
-                        text = "$startedAtText · " + flightFacts(duration, replay.pathLengthM, replay.maxHeightM, replay.verticalIsAltitude),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(imageVector = Icons.Default.Delete, contentDescription = "Delete this flight")
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                FilledIconButton(onClick = onTogglePlay) {
-                    Icon(
-                        imageVector = when {
-                            replay.playing -> Icons.Default.Pause
-                            replay.atEnd -> Icons.Default.Replay
-                            else -> Icons.Default.PlayArrow
-                        },
-                        contentDescription = when {
-                            replay.playing -> "Pause"
-                            replay.atEnd -> "Play again from the start"
-                            else -> "Play"
-                        }
-                    )
-                }
-                Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
-                Slider(
-                    value = if (duration > 0) replay.elapsedMs.toFloat() / duration else 0f,
-                    onValueChange = { onSeek((it * duration).toLong()) },
-                    enabled = duration > 0,
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics {
-                            contentDescription = "Replay position"
-                            stateDescription = "$elapsedText of $durationText" +
-                                if (stateLine.isNotEmpty()) ", $stateLine" else ""
-                        }
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "$elapsedText / $durationText",
-                    style = FlockTheme.typography.dataMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)) {
-                    DroneFlightReplay.SPEEDS.forEach { speed ->
-                        FilterChip(
-                            selected = speed == replay.speed,
-                            onClick = { onSpeed(speed) },
-                            label = { Text("${speed}×") },
-                            modifier = Modifier.semantics { contentDescription = "$speed times speed" }
-                        )
-                    }
-                }
-            }
-
-            if (stateLine.isNotEmpty()) {
-                Text(
-                    text = stateLine,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            if (LocalAdvancedMode.current) {
-                RawFieldsSection(
-                    map = mapOf(
-                        "flightId" to replay.flightId,
-                        "droneKey" to replay.droneKey,
-                        "uasId" to replay.uasId,
-                        "startedAt" to replay.replay.startMs,
-                        "endedAt" to replay.replay.endMs,
-                        "pointCount" to replay.replay.points.size,
-                        "pathLengthM" to replay.pathLengthM,
-                        "maxHeightM" to replay.maxHeightM,
-                        "verticalIsAltitude" to replay.verticalIsAltitude,
-                        "operatorLatitude" to replay.operator?.first,
-                        "operatorLongitude" to replay.operator?.second,
-                        "replayLatitude" to state?.latitude,
-                        "replayLongitude" to state?.longitude,
-                        "replayTimeMs" to state?.timeMs
-                    ),
-                    title = "Flight record"
-                )
+            IconButton(onClick = onDelete) {
+                Icon(imageVector = Icons.Default.Delete, contentDescription = "Delete the flight of $title, $startedAtText")
             }
         }
     }
 }
+
+/** How far the handle must be dragged to open or close the sheet. */
+private const val SHEET_DRAG_PX = 40f
