@@ -269,8 +269,7 @@ EXCEPTION_REASON: <why it's different>"""
 - First Seen: ${formatTimestampRelative(d.timestamp)}
 - Times Seen: ${d.seenCount}
 - Last RSSI: ${d.rssi} dBm
-- MAC: ${d.macAddress?.takeLast(8) ?: "Unknown"}
-${if (d.latitude != null) "- Location: ${String.format("%.4f", d.latitude)}, ${String.format("%.4f", d.longitude)}" else "- Location: Unknown"}"""
+${promptAddressLine(d.macAddress, "MAC") { it.takeLast(8) }?.let { "- $it\n" } ?: ""}${if (d.latitude != null) "- Location: ${String.format("%.4f", d.latitude)}, ${String.format("%.4f", d.longitude)}" else "- Location: Unknown"}"""
         }.joinToString("\n\n")
 
         val content = """Analyze these ${batch.detections.size} potential tracking devices for stalking risk.
@@ -329,7 +328,7 @@ PRIORITY_ACTION: <most important action to take>"""
 - Threat Level: ${d.threatLevel.displayName}
 - Signal: ${SignalLabels.value(d)}
 - Time: ${formatTimestampRelative(d.timestamp)}
-${d.macAddress?.let { "- Identifier: $it" } ?: ""}
+${promptAddressLine(d.macAddress, "Identifier")?.let { "- $it" } ?: ""}
 ${if (d.latitude != null) "- Location: ${String.format("%.5f", d.latitude)}, ${String.format("%.5f", d.longitude)}" else ""}"""
         }.joinToString("\n\n") + if (omitted > 0) "\n\n(+$omitted more detections not shown)" else ""
 

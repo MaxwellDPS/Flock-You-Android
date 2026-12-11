@@ -85,6 +85,9 @@ internal class LiveDroneOverlay(
     private val other = Point()
     private val path = Path()
     private val rect = RectF()
+    /** Label boxes already drawn in this frame, so close drones' labels do not cover each other. */
+    private val placed = ArrayList<RectF>()
+    private var placedCount = 0
 
     private fun toPixel(projection: Projection, latitude: Double, longitude: Double, out: Point): Point {
         geo.setCoords(latitude, longitude)
@@ -93,6 +96,7 @@ internal class LiveDroneOverlay(
 
     override fun draw(canvas: Canvas, projection: Projection) {
         val list = drones
+        placedCount = 0
         // Bottom to top: tracks and lines, operators, the phone, drones, labels
         for (drone in list) drawTrack(canvas, projection, drone)
         for (drone in list) drawOperator(canvas, projection, drone)
@@ -194,7 +198,9 @@ internal class LiveDroneOverlay(
             drone.flightSummary?.takeIf { drone.flightPattern != null },
             colorOf(drone),
             below = false,
-            dimmed = drone.stale
+            dimmed = drone.stale,
+            anchorX = pixel.x.toFloat(),
+            anchorY = pixel.y.toFloat()
         )
     }
 
@@ -208,7 +214,9 @@ internal class LiveDroneOverlay(
         line3: String?,
         edgeColor: Int,
         below: Boolean,
-        dimmed: Boolean = false
+        dimmed: Boolean = false,
+        anchorX: Float = x,
+        anchorY: Float = y
     ) {
         val pad = 4f * density
         val titleHeight = titlePaint.descent() - titlePaint.ascent()
@@ -217,9 +225,35 @@ internal class LiveDroneOverlay(
         val lines = listOfNotNull(line2?.let { it to false }, line3?.let { it to true })
         val width = maxOf(titlePaint.measureText(title), lines.maxOfOrNull { textPaint.measureText(it.first) } ?: 0f) + 2 * pad
         val height = titleHeight + lines.size * lineHeight + 2 * pad
-        val left = if (below) x - width / 2 else x
-        val top = if (below) y else y - height / 2
+        val baseLeft = if (below) x - width / 2 else x
+        val baseTop = if (below) y else y - height / 2
+        // First free spot: as asked, then on the other side of the marker, then stepped up and
+        // down; when every spot is taken the label goes where it was asked for.
+        val gap = 2f * density
+        val otherLeft = if (below) baseLeft else anchorX - (x - anchorX) - width
+        var left = baseLeft
+        var top = baseTop
+        search@ for (step in 0..6) {
+            val dy = if (step == 0) 0f else ((step + 1) / 2) * (height + gap) * (if (step % 2 == 1) 1 else -1)
+            for (candidateLeft in floatArrayOf(baseLeft, otherLeft)) {
+                rect.set(candidateLeft, baseTop + dy, candidateLeft + width, baseTop + dy + height)
+                if (isFree(rect)) {
+                    left = candidateLeft
+                    top = baseTop + dy
+                    break@search
+                }
+            }
+        }
         rect.set(left, top, left + width, top + height)
+        reserve(rect)
+        // Leader line when the label had to move off its marker
+        if (!below && (top > anchorY || top + height < anchorY)) {
+            stroke.color = edgeColor
+            stroke.alpha = if (dimmed) 90 else 160
+            stroke.strokeWidth = 1f * density
+            val edgeX = if (left >= anchorX) left else left + width
+            canvas.drawLine(anchorX, anchorY, edgeX, top + height / 2, stroke)
+        }
         fill.color = style.labelBackground
         fill.alpha = if (dimmed) 170 else 230
         canvas.drawRoundRect(rect, pad, pad, fill)
@@ -241,6 +275,16 @@ internal class LiveDroneOverlay(
             canvas.drawText(line, left + pad, baseline, textPaint)
             baseline += textPaint.descent()
         }
+    }
+
+    private fun isFree(candidate: RectF): Boolean {
+        for (i in 0 until placedCount) if (RectF.intersects(placed[i], candidate)) return false
+        return true
+    }
+
+    private fun reserve(box: RectF) {
+        if (placedCount == placed.size) placed.add(RectF())
+        placed[placedCount++].set(box)
     }
 
     private fun ring(canvas: Canvas, x: Float, y: Float, radius: Float, color: Int, alpha: Int) {
@@ -327,6 +371,15 @@ fun DroneMapLayer(
             }
         }
     }
+}
+
+/**
+ * Moves the live drone layer back to the top of [map]'s overlays. Call after adding markers
+ * (detections, stored Remote ID positions), which osmdroid appends above everything else.
+ */
+fun raiseLiveDroneLayer(map: MapView) {
+    val layer = map.overlays.lastOrNull { it is LiveDroneOverlay } ?: return
+    if (map.overlays.lastOrNull() !== layer && map.overlays.remove(layer)) map.overlays.add(layer)
 }
 
 /** Every position of [drones] worth having in view: drones, their tracks' ends, operators, the phone. */

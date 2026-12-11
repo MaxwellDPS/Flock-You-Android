@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Map</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0d1117}
+a{color:#00e676;text-decoration:none}a:hover{color:#6aff94}
+svg{flex-shrink:0}
+.card{background:#161b22;border-radius:12px}
+.row{display:flex;align-items:center;gap:12px;padding:10px 16px;min-height:56px;box-sizing:border-box;border-bottom:1px solid #30363d;color:#e1e3e1}
+.h2{margin:0;font-size:14px;font-weight:500}
+.sub{font-size:12px;color:#c0c8c4}
+.mono{font-family:'IBM Plex Mono',monospace;font-size:13px}
+.badge{border-radius:4px;padding:2px 6px;font-size:11px;font-weight:600;white-space:nowrap}
+.kv{display:flex;justify-content:space-between;gap:16px;font-size:14px;min-height:24px;align-items:center}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+<div style="position: relative; flex: 1; overflow: hidden">
+<div style="position: absolute; inset: 0; background: #1a2230"></div>
+<svg style="position: absolute; inset: 0" width="100%" height="100%" aria-hidden="true"><path d="M0 70 L390 40 M0 190 L390 230 M120 0 L90 400 M280 0 L320 400 M0 300 Q200 260 390 320" stroke="#2a3446" stroke-width="10" fill="none"></path><path d="M0 130 L390 120 M200 0 L215 400" stroke="#2a3446" stroke-width="4" fill="none"></path></svg>
+<header style="position: absolute; left: 12px; right: 12px; top: 12px; display: flex; gap: 8px; align-items: center">
+<span style="flex: 1; height: 48px; border-radius: 999px; background: #161b22; display: flex; align-items: center; padding: 0 16px; font-size: 15px; font-weight: 500">Map · last 24 h ▾</span>
+<button type="button" aria-pressed="true" style="height: 48px; padding: 0 14px; border-radius: 999px; border: 0; background: #5e4100; color: #ffddb6; font: 500 14px 'IBM Plex Sans', sans-serif">Live drones</button>
+<button type="button" aria-label="Filter" style="width: 48px; height: 48px; border-radius: 999px; border: 0; background: #161b22; color: #e1e3e1; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M6 12h12M10 18h4"></path></svg></button>
+</header>
+<span style="position: absolute; left: 96px; top: 210px; width: 30px; height: 30px; border-radius: 999px; background: #ff5722; border: 2px solid #fff; color: #0d1117; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center">3</span>
+<span style="position: absolute; left: 230px; top: 300px; width: 18px; height: 18px; border-radius: 999px; background: #ffb300; border: 2px solid #fff"></span>
+<span style="position: absolute; left: 290px; top: 170px; width: 18px; height: 18px; border-radius: 999px; background: #8bc34a; border: 2px solid #fff"></span>
+<span style="position: absolute; left: 160px; top: 360px; width: 18px; height: 18px; border-radius: 4px; background: #5e35b1; border: 2px solid #fff"></span>
+<svg style="position: absolute; inset: 0" width="100%" height="100%" aria-hidden="true"><path d="M250 120 Q300 150 280 200 T320 260" stroke="#b39ddb" stroke-width="2" fill="none" stroke-dasharray="3 3"></path><circle cx="320" cy="260" r="7" fill="#b39ddb" stroke="#fff" stroke-width="2"></circle></svg>
+<span style="position: absolute; left: 264px; top: 274px; background: rgba(13,17,23,.85); border-radius: 6px; padding: 2px 6px; font-size: 11px">DJI Mini 4 · 62 m</span>
+<span style="position: absolute; left: 175px; top: 245px; width: 16px; height: 16px; border-radius: 999px; background: #00e676; border: 3px solid #0d1117; box-shadow: 0 0 0 2px #00e676"></span>
+<button type="button" style="position: absolute; left: 12px; top: 72px; height: 32px; padding: 0 12px; border-radius: 999px; border: 0; background: #161b22; color: #c0c8c4; font: 500 12px 'IBM Plex Sans', sans-serif">Legend ▾</button>
+<section style="position: absolute; left: 0; right: 0; bottom: 0; background: #161b22; border-radius: 28px 28px 0 0; padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 10px">
+<span style="align-self: center; width: 32px; height: 4px; border-radius: 999px; background: #8a938e"></span>
+<div style="display: flex; align-items: center; gap: 12px"><span style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 16px; font-weight: 500">3 detections here</span><span class="sub">Main St and 4th · 13:50–14:02</span></span><span class="badge" style="background: #4e2922; color: #ffab91">▲ HIGH</span></div>
+<a href="Detail.dc.html" class="row" style="border: 0; padding: 0; min-height: 48px">Possible cell-site simulator<span class="sub" style="margin-left: auto">Cellular</span></a>
+</section>
+</div>
+<nav aria-label="Main" style="height: 80px; flex-shrink: 0; background: #161b22; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center">
+<a href="Main.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500"><span style="width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9H15v-6H9v6H3z"></path></svg></span>Home</a>
+<a href="Detections.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500"><span style="width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg></span>Detections</a>
+<a href="Nearby.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500"><span style="width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4.5"></circle><path d="M12 12l6-6"></path></svg></span>Nearby</a>
+<a href="Map.dc.html" aria-current="page" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #e1e3e1; font-size: 12px; font-weight: 600"><span style="width: 64px; height: 32px; border-radius: 999px; background: #005222; color: #6aff94; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14"></path></svg></span>Map</a>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 390, "height": 844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const adv = this.props.advanced ?? false;
+    return { advanced: adv, simple: !adv };
+  }
+}
+</script>
+</body>
+</html>

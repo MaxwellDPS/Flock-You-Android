@@ -1,95 +1,74 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.flockyou.ui.screens
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
-import androidx.compose.animation.*
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.ElevatedAssistChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import com.flockyou.data.model.*
-import com.flockyou.scanner.flipper.FlipperConnectionState
-import com.flockyou.service.CellularMonitor
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.res.stringResource
-import com.flockyou.R
-import java.text.SimpleDateFormat
-import java.util.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import com.flockyou.ui.components.*
-import com.flockyou.ui.theme.*
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.collectLatest
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.material.ExperimentalMaterialApi
-import androidx.compose.material.pullrefresh.PullRefreshIndicator
-import androidx.compose.material.pullrefresh.pullRefresh
-import androidx.compose.material.pullrefresh.rememberPullRefreshState
-import kotlinx.coroutines.delay
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import com.flockyou.data.model.ThreatLevel
+import com.flockyou.ui.components.ThreatBadge
+import com.flockyou.ui.components.countContentDescription
+import com.flockyou.ui.components.toColor
+import com.flockyou.ui.theme.FlockTheme
+import java.util.Locale
 
-// ========== Time-Grouped Detection Helpers ==========
+// groupDetectionsByTime / timeGroupHeaderKeys live in DetectionListArrangement.kt.
+
+/** Threat score from which a group header draws the critical (error) dot. */
+private const val GROUP_DOT_CRITICAL_SCORE = 90
+
+/** Threat score from which a group header draws a dot at all (high). */
+private const val GROUP_DOT_HIGH_SCORE = 70
 
 /**
- * Cuts the list, in the order given, into time groups for sticky headers.
- *
- * Grouped by when the device was last seen: the same time the list is sorted by and the
- * row label shows, so a row labelled "43m ago" cannot sit under "Just Now".
- *
- * The order of [detections] is kept exactly (the list holds its order still while it is on
- * screen, see StableListOrder.kt): a header starts wherever the group changes from one row to
- * the next, so a group label can occur more than once until the order is refreshed.
+ * Spoken text of a day group header, with the colour dot put into words:
+ * "Today, 5 detections, includes critical". The upper-case display label is spoken in sentence
+ * case so TalkBack does not spell it. Pure.
  */
-internal fun groupDetectionsByTime(
-    detections: List<Detection>,
-    now: Long = System.currentTimeMillis()
-): List<Pair<String, List<Detection>>> {
-    val groups = mutableListOf<Pair<String, MutableList<Detection>>>()
-    for (detection in detections) {
-        val label = timeGroupLabel(detection.lastSeenAt(), now)
-        if (groups.lastOrNull()?.first == label) {
-            groups.last().second.add(detection)
-        } else {
-            groups.add(label to mutableListOf(detection))
-        }
+internal fun timeGroupHeaderDescription(label: String, count: Int, highestThreat: Int): String {
+    val spokenLabel = label.lowercase(Locale.getDefault()).replaceFirstChar { it.titlecase(Locale.getDefault()) }
+    val base = "$spokenLabel, ${countContentDescription(count, "detection", "detections")}"
+    return when {
+        highestThreat >= GROUP_DOT_CRITICAL_SCORE -> "$base, includes critical"
+        highestThreat >= GROUP_DOT_HIGH_SCORE -> "$base, includes high"
+        else -> base
     }
-    return groups.map { (label, rows) -> label to rows.toList() }
 }
 
-/**
- * Unique LazyColumn keys for the headers of [groups]: a label that occurs twice gets a
- * numbered key the second time.
- */
-internal fun timeGroupHeaderKeys(groups: List<Pair<String, List<Detection>>>): List<String> {
-    val seen = HashMap<String, Int>()
-    return groups.map { (label, _) ->
-        val occurrence = seen.merge(label, 1, Int::plus)!! - 1
-        if (occurrence == 0) "header_$label" else "header_${label}_$occurrence"
-    }
+/** Severity a day group header shows (critical, high or none), from the group's highest threat score. Pure. */
+internal fun timeGroupHeaderLevel(highestThreat: Int): ThreatLevel? = when {
+    highestThreat >= GROUP_DOT_CRITICAL_SCORE -> ThreatLevel.CRITICAL
+    highestThreat >= GROUP_DOT_HIGH_SCORE -> ThreatLevel.HIGH
+    else -> null
 }
+
+/** Spoken text of [ListOrderPill]. */
+internal const val LIST_ORDER_PILL_DESCRIPTION = "New activity. Update list order"
 
 /**
  * Sticky header for time-grouped detection list.
@@ -107,6 +86,11 @@ internal fun TimeGroupHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                // One heading node; the count and the colour dot are spoken as words.
+                .clearAndSetSemantics {
+                    heading()
+                    contentDescription = timeGroupHeaderDescription(label, count, highestThreat)
+                }
                 .padding(horizontal = 4.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -122,17 +106,20 @@ internal fun TimeGroupHeader(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
             )
-            if (highestThreat >= 70) {
-                Spacer(modifier = Modifier.width(6.dp))
+            val groupLevel = timeGroupHeaderLevel(highestThreat)
+            if (groupLevel != null) {
+                // Dot in the severity token colour plus the shared glyph + word badge, so the group's
+                // severity is never shown by colour alone. Both are cleared from semantics above; the
+                // heading's description says "includes critical/high".
+                Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
-                        .background(
-                            if (highestThreat >= 90) MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.tertiary,
-                            shape = RoundedCornerShape(4.dp)
-                        )
+                        .size(FlockTheme.sizes.statusDot)
+                        .clip(FlockTheme.shapes.full)
+                        .background(groupLevel.toColor())
                 )
+                Spacer(modifier = Modifier.width(FlockTheme.spacing.xs))
+                ThreatBadge(threatLevel = groupLevel, compact = true)
             }
         }
     }
@@ -156,6 +143,11 @@ internal fun ListOrderPill(
     ) {
         ElevatedAssistChip(
             onClick = onClick,
+            // Announced once when it appears (the order really fell behind).
+            modifier = Modifier.semantics {
+                contentDescription = LIST_ORDER_PILL_DESCRIPTION
+                liveRegion = LiveRegionMode.Polite
+            },
             label = { Text("New activity \u00b7 Update order") },
             leadingIcon = {
                 Icon(
@@ -165,67 +157,5 @@ internal fun ListOrderPill(
                 )
             }
         )
-    }
-}
-
-/**
- * Bottom action bar shown when batch selection mode is active.
- */
-@Composable
-internal fun SelectionActionBar(
-    selectedCount: Int,
-    totalCount: Int,
-    onSelectAll: () -> Unit,
-    onCancel: () -> Unit,
-    onMarkReviewed: () -> Unit,
-    onMarkFalsePositive: () -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.primaryContainer
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "$selectedCount of $totalCount selected",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = onSelectAll) { Text("Select All") }
-                    TextButton(onClick = onCancel) { Text("Cancel") }
-                }
-            }
-            if (selectedCount > 0) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onMarkReviewed,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Mark Reviewed")
-                    }
-                    OutlinedButton(
-                        onClick = onMarkFalsePositive,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Mark FP")
-                    }
-                }
-            }
-        }
     }
 }

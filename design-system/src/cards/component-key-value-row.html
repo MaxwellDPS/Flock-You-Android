@@ -1,0 +1,29 @@
+<!-- card
+group: Components
+title: Key-value row
+description: KeyValueRow(label, value, mono, copyable, emphasis) in ui/components/KeyValueRow.kt. Every labelled value in detail screens and Technical details sections.
+height: 560
+-->
+<p class="ds-label">On surface - mono values for identifiers and numbers, prose values in bodyMedium</p>
+<div class="card pad">
+  <div class="kv t-body-small"><span>MAC address</span><span class="t-data-medium">AA:BB:CC:11:22:33</span></div>
+  <div class="kv t-body-small"><span>OUI vendor</span><span class="t-data-medium">Flock Group Inc</span></div>
+  <div class="kv t-body-small"><span>Threat score</span><span class="t-data-medium sev-high sev-text">87</span></div>
+  <div class="kv t-body-small"><span>Service UUIDs</span><span class="t-data-medium">0000feaa-0000-1000-8000-00805f9b34fb</span></div>
+  <div class="kv t-body-small"><span>User note</span><span class="t-body-medium" style="font-family:var(--fy-font-default)">Parked outside the office again</span></div>
+  <div class="kv t-body-small"><span>Latitude</span><span class="t-data-medium" aria-label="not available">&mdash;</span></div>
+</div>
+<p class="ds-label">On surfaceVariant, stacked layout (long label or font scale 1.3+)</p>
+<div class="card variant pad">
+  <div class="t-body-small muted">Manufacturer data (0x004C)</div>
+  <div class="t-data-medium" style="overflow-wrap:anywhere">4C 00 12 19 10 A3 5F 22 0B 9E 71 C4 08 1D 33 E0</div>
+</div>
+<h3 class="ds-sub">Spec</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Label</td><td><code>bodySmall</code> onSurfaceVariant, 40% width</td></tr>
+  <tr><td>Value</td><td><code>dataMedium</code> (mono) or <code>bodyMedium</code>, onSurface or an <code>emphasis</code> token colour; wraps, never truncated</td></tr>
+  <tr><td>Missing</td><td>null / blank renders an em dash, read as "not available"</td></tr>
+  <tr><td>Copy</td><td>long-press (and the accessibility long-click action "Copy value") copies, with a haptic tick</td></tr>
+  <tr><td>Stacking</td><td>label longer than 22 characters or font scale at least 1.3: label above value</td></tr>
+  <tr><td>Trailing overload</td><td><code>KeyValueRow(label) { chip / switch }</code>, min height <code>rowMinHeight</code>, merged semantics</td></tr>
+</tbody></table>

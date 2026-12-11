@@ -1,0 +1,122 @@
+<!-- card
+group: Patterns
+title: Screen pattern: lock
+description: App lock screen (ui/screens/LockScreen.kt: state, PIN verification, biometrics, haptics; ui/screens/LockScreenLayout.kt: pinDotCount, lockScreenLayout, PinDots, NumberPad). Drawn by MainActivity in a full-screen dialog above the navigation host. PIN dots grow from 4 with the digits entered and never show the configured length; a wrong PIN gives REJECT haptics and a short shake; landscape with a short window splits into two panes. No advanced content: the screen is shown before authentication (App lock settings carry the technical details).
+height: 2120
+-->
+<p class="ds-label">Portrait - PIN or biometrics, 2 digits entered: four dots, two filled</p>
+<div class="phone">
+  <div class="stack" style="padding:var(--fy-space-xxl);align-items:center;gap:0">
+    <span class="row" style="color:var(--fy-primary)">{{icon:lock xl}}</span>
+    <h2 class="t-headline-small" style="font-weight:700;text-align:center;margin-top:var(--fy-space-xl)">Flock You is Locked</h2>
+    <p class="t-body-medium muted" style="text-align:center;margin-top:var(--fy-space-sm)">Enter PIN or use biometrics</p>
+    <div class="row" role="img" aria-label="2 digits entered" style="gap:var(--fy-space-md);margin-top:var(--fy-space-xxl)">
+      <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+      <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+      <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);border:var(--fy-space-xxs) solid var(--fy-outline);box-sizing:border-box"></span>
+      <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);border:var(--fy-space-xxs) solid var(--fy-outline);box-sizing:border-box"></span>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3, 64px);gap:var(--fy-space-md) var(--fy-space-xl);margin-top:var(--fy-space-xxl)">
+      <span class="t-headline-medium" role="button" style="width:64px;height:64px;border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">1</span>
+      <span class="t-headline-medium" role="button" style="width:64px;height:64px;border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">2</span>
+      <span class="t-headline-medium" role="button" style="width:64px;height:64px;border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">3</span>
+      <span class="t-headline-medium" role="button" style="width:64px;height:64px;border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">4</span>
+      <span class="t-headline-medium" role="button" style="width:64px;height:64px;border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">5</span>
+      <span class="t-headline-medium" role="button" style="width:64px;height:64px;border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">6</span>
+      <span class="t-headline-medium" role="button" style="width:64px;height:64px;border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">7</span>
+      <span class="t-headline-medium" role="button" style="width:64px;height:64px;border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">8</span>
+      <span class="t-headline-medium" role="button" style="width:64px;height:64px;border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">9</span>
+      <span class="t-label-small" role="button" aria-label="Biometric" style="width:64px;height:64px;border-radius:var(--fy-radius-full);display:grid;place-items:center;color:var(--fy-primary)">Biometric</span>
+      <span class="t-headline-medium" role="button" style="width:64px;height:64px;border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">0</span>
+      <span class="muted" role="button" aria-label="Backspace" style="width:64px;height:64px;border-radius:var(--fy-radius-full);display:grid;place-items:center">{{icon:arrow_back}}</span>
+    </div>
+    <span class="btn disabled" role="button" aria-disabled="true" style="margin-top:var(--fy-space-lg);width:60%;min-height:var(--fy-size-touch-target)">Unlock</span>
+  </div>
+</div>
+<p class="ds-label">The bottom-left key is the fingerprint icon in the app and the bottom-right glyph stands in for Icons.Filled.Backspace (only PIN or biometrics shows the fingerprint; otherwise the slot is empty). Unlock enables at 4 digits</p>
+
+<p class="ds-label">Dots = max(4, digits entered): 0, 4 and 6 digits. A 6-digit PIN and a 4-digit duress PIN look the same until typed</p>
+<div class="card pad stack" style="gap:var(--fy-space-md);align-items:center">
+  <div class="row" role="img" aria-label="0 digits entered" style="gap:var(--fy-space-md)">
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);border:var(--fy-space-xxs) solid var(--fy-outline);box-sizing:border-box"></span>
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);border:var(--fy-space-xxs) solid var(--fy-outline);box-sizing:border-box"></span>
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);border:var(--fy-space-xxs) solid var(--fy-outline);box-sizing:border-box"></span>
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);border:var(--fy-space-xxs) solid var(--fy-outline);box-sizing:border-box"></span>
+  </div>
+  <div class="row" role="img" aria-label="4 digits entered" style="gap:var(--fy-space-md)">
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+  </div>
+  <div class="row" role="img" aria-label="6 digits entered" style="gap:var(--fy-space-md)">
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+  </div>
+</div>
+
+<p class="ds-label">Wrong PIN - entry cleared, REJECT haptic, the dot row shakes once (not with reduced motion), the error line is a polite live region</p>
+<div class="card pad stack" style="gap:var(--fy-space-lg);align-items:center">
+  <div class="row" role="img" aria-label="0 digits entered" style="gap:var(--fy-space-md)">
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);border:var(--fy-space-xxs) solid var(--fy-outline);box-sizing:border-box"></span>
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);border:var(--fy-space-xxs) solid var(--fy-outline);box-sizing:border-box"></span>
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);border:var(--fy-space-xxs) solid var(--fy-outline);box-sizing:border-box"></span>
+    <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);border:var(--fy-space-xxs) solid var(--fy-outline);box-sizing:border-box"></span>
+  </div>
+  <p class="t-body-small" role="status" style="color:var(--fy-error);text-align:center">Incorrect PIN (3 attempts remaining)</p>
+</div>
+<p class="ds-label">Lockout - the pad is removed and the error-container card counts down</p>
+<div class="card pad" style="background:var(--fy-error-container);color:var(--fy-on-error-container)">
+  <div class="row" style="gap:var(--fy-space-md)"><span class="row" style="color:var(--fy-error)">{{icon:history}}</span><div><div class="t-body-medium" style="font-weight:700">Too many failed attempts</div><div class="t-body-small">Try again in 28 seconds</div></div></div>
+</div>
+
+<p class="ds-label">Landscape, short window (wider than tall and under 600dp) - two panes: header, dots and error on the left; pad and Unlock (pad width) on the right; each pane scrolls on its own</p>
+<div class="phone" style="max-width:760px">
+  <div class="row" style="align-items:center;gap:0">
+    <div class="stack grow" style="flex-basis:0;align-items:center;gap:0;padding:var(--fy-space-lg) var(--fy-space-xl)">
+      <span class="row" style="color:var(--fy-primary)">{{icon:lock lg}}</span>
+      <h2 class="t-headline-small" style="font-weight:700;text-align:center;margin-top:var(--fy-space-md)">Flock You is Locked</h2>
+      <p class="t-body-medium muted" style="text-align:center;margin-top:var(--fy-space-sm)">Enter your PIN to unlock</p>
+      <div class="row" role="img" aria-label="6 digits entered" style="gap:var(--fy-space-md);margin-top:var(--fy-space-xl)">
+        <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+        <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+        <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+        <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+        <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+        <span style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></span>
+      </div>
+    </div>
+    <div class="stack grow" style="flex-basis:0;align-items:center;gap:var(--fy-space-lg);padding:var(--fy-space-lg) var(--fy-space-xl)">
+      <div style="display:grid;grid-template-columns:repeat(3, var(--fy-size-touch-target));gap:var(--fy-space-sm) var(--fy-space-lg)">
+        <span class="t-title-large" role="button" style="width:var(--fy-size-touch-target);height:var(--fy-size-touch-target);border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">1</span>
+        <span class="t-title-large" role="button" style="width:var(--fy-size-touch-target);height:var(--fy-size-touch-target);border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">2</span>
+        <span class="t-title-large" role="button" style="width:var(--fy-size-touch-target);height:var(--fy-size-touch-target);border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">3</span>
+        <span class="t-title-large" role="button" style="width:var(--fy-size-touch-target);height:var(--fy-size-touch-target);border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">4</span>
+        <span class="t-title-large" role="button" style="width:var(--fy-size-touch-target);height:var(--fy-size-touch-target);border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">5</span>
+        <span class="t-title-large" role="button" style="width:var(--fy-size-touch-target);height:var(--fy-size-touch-target);border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">6</span>
+        <span class="t-title-large" role="button" style="width:var(--fy-size-touch-target);height:var(--fy-size-touch-target);border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">7</span>
+        <span class="t-title-large" role="button" style="width:var(--fy-size-touch-target);height:var(--fy-size-touch-target);border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">8</span>
+        <span class="t-title-large" role="button" style="width:var(--fy-size-touch-target);height:var(--fy-size-touch-target);border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">9</span>
+        <span></span>
+        <span class="t-title-large" role="button" style="width:var(--fy-size-touch-target);height:var(--fy-size-touch-target);border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);display:grid;place-items:center;font-weight:500">0</span>
+        <span class="muted" role="button" aria-label="Backspace" style="width:var(--fy-size-touch-target);height:var(--fy-size-touch-target);display:grid;place-items:center">{{icon:arrow_back}}</span>
+      </div>
+      <span class="btn filled" role="button" style="width:calc(var(--fy-size-touch-target) * 3 + var(--fy-space-lg) * 2);box-sizing:border-box;min-height:var(--fy-size-touch-target)">Unlock</span>
+    </div>
+  </div>
+</div>
+
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Dots</td><td><code>pinDotCount(entered) = max(4, entered)</code>: filled <code>primary</code> per digit, hollow <code>outline</code> placeholders up to 4. Never the configured PIN length (the duress PIN may differ). One semantics node, "n digits entered"</td></tr>
+  <tr><td>Entry</td><td>4 to 8 digits; further digits are ignored. Verification only from Unlock (enabled at 4 digits), never automatically. The duress PIN unlocks exactly like the real one</td></tr>
+  <tr><td>Wrong PIN</td><td>Entry cleared, error "Incorrect PIN (n attempts remaining)" (polite live region), <code>HapticFeedbackConstants.REJECT</code> (<code>LONG_PRESS</code> below API 30) every time, plus a short shake of the dot row read only in <code>graphicsLayer</code>, skipped with reduced motion. No infinite animation</td></tr>
+  <tr><td>Layout</td><td><code>lockScreenLayout(width, height)</code>: two panes when wider than tall and under 600dp tall, otherwise one centred column; key size from the free height, 64-80dp (portrait) or 48-80dp (two-pane), never under the 48dp touch target. Smaller keys use <code>titleLarge</code>. Every pane scrolls, inside the safe-drawing insets</td></tr>
+  <tr><td>Methods</td><td>PIN pad (PIN, PIN or biometrics with the fingerprint key, biometrics-only with an app PIN as fallback), "Authenticate with Biometrics", or "Unlock with device screen lock" when biometrics are gone and no PIN is set. Lockout replaces the pad with a countdown card</td></tr>
+  <tr><td>Placement</td><td>MainActivity draws it in a full-screen <code>Dialog</code> over the navigation host (back stack, ViewModels and pending results survive); back moves the task to the back. <code>FLAG_SECURE</code> while app lock is on</td></tr>
+  <tr><td>Advanced</td><td>None by design: nothing technical is shown before authentication. Lock state, attempts, lockout and key storage are on Settings &gt; App lock, Technical details</td></tr>
+</tbody></table>

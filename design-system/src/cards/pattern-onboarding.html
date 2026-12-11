@@ -1,0 +1,128 @@
+<!-- card
+group: Patterns
+title: Screen pattern: onboarding
+description: Permission onboarding (ui/screens/onboarding/OnboardingScreen.kt with OnboardingStepContent.kt, OnboardingPermissionCatalog.kt, OnboardingTechnicalDetails.kt; step model in ui/screens/PermissionWizardLogic.kt; gated by MainActivity). A welcome intro, then one counted step per permission group asking with the in-context system dialog, background location last and only after foreground location, the microphone only when Ultrasonic is on, then the essentials check. Pinned actions; advanced mode adds Technical details. The battery step (OnboardingGateScreens.kt) uses the same OnboardingStepLayout. Design docs/ui-rework/designs/Onboarding.dc.html.
+height: 3200
+-->
+<p class="ds-label">Simple mode - a permission step, as drawn in Onboarding.dc.html (Bluetooth, step 2 of 5)</p>
+<div class="phone">
+  <div class="stack" style="padding:var(--fy-space-lg) var(--fy-space-xl) var(--fy-space-xl);gap:var(--fy-space-lg)">
+    <div class="row" style="gap:var(--fy-space-lg);min-height:var(--fy-size-touch-target)">
+      <div class="row grow" role="progressbar" aria-label="Step 2 of 5" aria-valuenow="40" aria-valuemin="0" aria-valuemax="100" style="gap:var(--fy-space-lg)">
+        <div class="grow" style="height:var(--fy-space-xs);border-radius:var(--fy-radius-full);background:var(--fy-surface-variant);overflow:hidden"><div style="width:40%;height:100%;border-radius:var(--fy-radius-full);background:var(--fy-primary)"></div></div>
+        <span class="t-label-medium muted">2 of 5</span>
+      </div>
+      <span class="btn text" role="button">Skip</span>
+    </div>
+    <div class="stack" style="gap:var(--fy-space-lg);padding-top:var(--fy-space-lg)">
+      <div class="proto-ble" style="width:calc(var(--fy-size-icon-xl) + var(--fy-space-sm));height:calc(var(--fy-size-icon-xl) + var(--fy-space-sm));border-radius:var(--fy-radius-lg);background:color-mix(in srgb, var(--c) calc(var(--fy-opacity-tint) * 100%), var(--fy-surface));color:var(--c);display:grid;place-items:center">{{icon:bluetooth lg}}</div>
+      <h2 class="t-headline-medium" style="font-weight:400" role="heading">Let Flock You see nearby Bluetooth devices</h2>
+      <p class="t-body-large muted">This is how it spots AirTags and other trackers that move with you, police body cameras, and tools like the Flipper Zero.</p>
+      <div class="stack" style="gap:var(--fy-space-md)">
+        <div class="row t-body-medium" style="gap:var(--fy-space-md);align-items:flex-start"><span class="row" style="color:var(--fy-primary)">{{icon:check_circle sm}}</span><span>Scans stay on this phone. Nothing is uploaded.</span></div>
+        <div class="row t-body-medium" style="gap:var(--fy-space-md);align-items:flex-start"><span class="row" style="color:var(--fy-primary)">{{icon:check_circle sm}}</span><span>Flock You never connects to the devices it sees.</span></div>
+        <div class="row t-body-medium" style="gap:var(--fy-space-md);align-items:flex-start"><span class="row" style="color:var(--fy-primary)">{{icon:check_circle sm}}</span><span>You can turn this sensor off later in Settings.</span></div>
+      </div>
+      <div class="card"><div class="row" role="button" aria-expanded="false" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:radar}}</span><div class="grow"><div class="t-title-small">What this lets Flock You detect</div><div class="t-body-small muted">Bluetooth Access</div></div><span class="t-label-small muted" style="background:var(--fy-surface-variant);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">3</span><span class="muted row">{{icon:expand_more}}</span></div></div>
+    </div>
+    <div class="stack" style="gap:var(--fy-space-sm);padding-top:var(--fy-space-sm);border-top:1px solid var(--fy-outline-variant)">
+      <span class="btn filled t-title-medium" role="button" style="min-height:var(--fy-size-row-min-height)">Allow Bluetooth</span>
+      <span class="btn text" role="button" style="min-height:var(--fy-size-touch-target);color:var(--fy-on-background)">Not now</span>
+    </div>
+  </div>
+</div>
+<p class="ds-label">The hairline above the buttons only marks the pinned area in this card: the step scrolls, the actions stay put</p>
+
+<p class="ds-label">Background location - always the last counted step, reached only once foreground location is granted, asked alone</p>
+<div class="phone">
+  <div class="stack" style="padding:var(--fy-space-lg) var(--fy-space-xl) var(--fy-space-xl);gap:var(--fy-space-lg)">
+    <div class="row" style="gap:var(--fy-space-lg);min-height:var(--fy-size-touch-target)">
+      <div class="row grow" role="progressbar" aria-label="Step 5 of 5" style="gap:var(--fy-space-lg)">
+        <div class="grow" style="height:var(--fy-space-xs);border-radius:var(--fy-radius-full);background:var(--fy-primary)"></div>
+        <span class="t-label-medium muted">5 of 5</span>
+      </div>
+      <span class="btn text" role="button">Skip</span>
+    </div>
+    <div class="stack" style="gap:var(--fy-space-lg);padding-top:var(--fy-space-lg)">
+      <div style="width:calc(var(--fy-size-icon-xl) + var(--fy-space-sm));height:calc(var(--fy-size-icon-xl) + var(--fy-space-sm));border-radius:var(--fy-radius-lg);background:color-mix(in srgb, var(--fy-primary) calc(var(--fy-opacity-tint) * 100%), var(--fy-surface));color:var(--fy-primary);display:grid;place-items:center">{{icon:location lg}}</div>
+      <h2 class="t-headline-medium" style="font-weight:400" role="heading">Keep scanning when the app is closed</h2>
+      <p class="t-body-large muted">Android will show its location options next. Choose "Allow all the time" so Flock You can keep scanning while the screen is off or another app is open.</p>
+      <div class="stack" style="gap:var(--fy-space-md)">
+        <div class="row t-body-medium" style="gap:var(--fy-space-md);align-items:flex-start"><span class="row" style="color:var(--fy-primary)">{{icon:check_circle sm}}</span><span>Scans stay on this phone. Nothing is uploaded.</span></div>
+        <div class="row t-body-medium" style="gap:var(--fy-space-md);align-items:flex-start"><span class="row" style="color:var(--fy-primary)">{{icon:check_circle sm}}</span><span>Flock You never connects to the devices it sees.</span></div>
+        <div class="row t-body-medium" style="gap:var(--fy-space-md);align-items:flex-start"><span class="row" style="color:var(--fy-primary)">{{icon:check_circle sm}}</span><span>You can turn this sensor off later in Settings.</span></div>
+      </div>
+      <div class="card"><div class="row" role="button" aria-expanded="false" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:radar}}</span><div class="grow"><div class="t-title-small">What this lets Flock You detect</div><div class="t-body-small muted">Background Location</div></div><span class="t-label-small muted" style="background:var(--fy-surface-variant);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">1</span><span class="muted row">{{icon:expand_more}}</span></div></div>
+    </div>
+    <div class="stack" style="gap:var(--fy-space-sm);padding-top:var(--fy-space-sm);border-top:1px solid var(--fy-outline-variant)">
+      <span class="btn filled t-title-medium" role="button" style="min-height:var(--fy-size-row-min-height)">Allow all the time</span>
+      <span class="btn text" role="button" style="min-height:var(--fy-size-touch-target);color:var(--fy-on-background)">Not now</span>
+    </div>
+  </div>
+</div>
+
+<p class="ds-label">Essentials check - after the last step while location (and Bluetooth on Android 12+) is missing; the only way on is to grant. Shown here after "Don't ask again": the button opens system settings</p>
+<div class="phone">
+  <div class="stack" style="padding:var(--fy-space-lg) var(--fy-space-xl) var(--fy-space-xl);gap:var(--fy-space-lg)">
+    <div class="stack" style="gap:var(--fy-space-lg);padding-top:var(--fy-space-lg)">
+      <div style="width:calc(var(--fy-size-icon-xl) + var(--fy-space-sm));height:calc(var(--fy-size-icon-xl) + var(--fy-space-sm));border-radius:var(--fy-radius-lg);background:color-mix(in srgb, var(--fy-error) calc(var(--fy-opacity-tint) * 100%), var(--fy-surface));color:var(--fy-error);display:grid;place-items:center">{{icon:shield lg}}</div>
+      <h2 class="t-headline-medium" style="font-weight:400" role="heading">Flock You needs location and Bluetooth to scan</h2>
+      <p class="t-body-large muted">Without these, Flock You cannot look for devices around you. Still missing:</p>
+      <div class="stack" style="gap:var(--fy-space-md)">
+        <div class="row t-body-medium" style="gap:var(--fy-space-md)"><span class="row" style="color:var(--fy-error)">{{icon:error_outline sm}}</span><span>Location</span></div>
+        <div class="row t-body-medium" style="gap:var(--fy-space-md)"><span class="row" style="color:var(--fy-error)">{{icon:error_outline sm}}</span><span>Bluetooth</span></div>
+      </div>
+      <p class="t-body-medium" style="color:var(--fy-error)">Android will not show this request again. Open settings, then Permissions, to allow it.</p>
+      <div class="card"><div class="row" role="button" aria-expanded="false" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:radar}}</span><div class="grow"><div class="t-title-small">What this lets Flock You detect</div><div class="t-body-small muted">Location Access</div></div><span class="t-label-small muted" style="background:var(--fy-surface-variant);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">3</span><span class="muted row">{{icon:expand_more}}</span></div></div>
+      <div class="card"><div class="row" role="button" aria-expanded="false" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:radar}}</span><div class="grow"><div class="t-title-small">What this lets Flock You detect</div><div class="t-body-small muted">Bluetooth Access</div></div><span class="t-label-small muted" style="background:var(--fy-surface-variant);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">3</span><span class="muted row">{{icon:expand_more}}</span></div></div>
+    </div>
+    <div class="stack" style="gap:var(--fy-space-sm);padding-top:var(--fy-space-sm);border-top:1px solid var(--fy-outline-variant)">
+      <span class="btn filled t-title-medium" role="button" style="min-height:var(--fy-size-row-min-height)">Open settings</span>
+    </div>
+  </div>
+</div>
+<p class="ds-label">No progress, no Skip, no "Not now": the essentials check has a single action ("Allow", or "Open settings" after a permanent denial)</p>
+
+<p class="ds-label">Advanced mode - "What this lets Flock You detect" starts expanded and Technical details follow (permission strings, grant state, rationale, minSdk, plan, privilege mode, raw map)</p>
+<div class="phone">
+  <div class="screen" style="gap:var(--fy-space-lg)">
+    <div class="card"><div class="row" role="button" aria-expanded="true" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:radar}}</span><div class="grow"><div class="t-title-small">What this lets Flock You detect</div><div class="t-body-small muted">Bluetooth Access</div></div><span class="t-label-small muted" style="background:var(--fy-surface-variant);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">3</span><span class="muted row" style="transform:rotate(180deg)">{{icon:expand_more}}</span></div>
+      <div class="stack" style="padding:0 var(--fy-space-lg) var(--fy-space-md);gap:var(--fy-space-sm)">
+        <div class="t-title-small">BLE Device Name Matching</div>
+        <div class="t-body-medium muted">Devices Detected, History, Nearby Detection and Evidence Collected for every method, as in the old wizard &hellip;</div>
+      </div>
+    </div>
+    <div class="card"><div class="row" role="button" aria-expanded="true" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:tune}}</span><div class="grow t-title-small">Technical details</div><span class="t-label-small muted" style="background:var(--fy-surface-variant);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">ADVANCED</span><span class="muted row" style="transform:rotate(180deg)">{{icon:expand_more}}</span></div>
+      <div style="padding:0 var(--fy-space-lg) var(--fy-space-md)">
+        <div class="t-label-large" role="heading" style="color:var(--fy-primary);padding-top:var(--fy-space-sm)">BLUETOOTH</div>
+        <div class="kv t-body-small"><span>android.permission.BLUETOOTH_SCAN</span><span class="t-data-medium">denied</span></div>
+        <div class="kv t-body-small"><span>shouldShowRationale (BLUETOOTH_SCAN)</span><span class="t-data-medium">false</span></div>
+        <div class="kv t-body-small"><span>android.permission.BLUETOOTH_CONNECT</span><span class="t-data-medium">denied</span></div>
+        <div class="kv t-body-small"><span>shouldShowRationale (BLUETOOTH_CONNECT)</span><span class="t-data-medium">true</span></div>
+        <div class="kv t-body-small"><span>minSdk</span><span class="t-data-medium">31</span></div>
+        <div class="kv t-body-small"><span>Required</span><span class="t-data-medium">essential</span></div>
+        <div class="kv t-body-small"><span>Looks permanently denied</span><span class="t-data-medium">false</span></div>
+        <div class="settings-divider" style="margin:var(--fy-space-sm) 0"></div>
+        <div class="kv t-body-small"><span>Current SDK</span><span class="t-data-medium">34</span></div>
+        <div class="kv t-body-small"><span>Plan position</span><span class="t-data-medium">2 of 5</span></div>
+        <div class="kv t-body-small"><span>Plan</span><span class="t-data-medium">LOCATION, BLUETOOTH, NEARBY_WIFI, PHONE_STATE, BACKGROUND_LOCATION</span></div>
+        <div class="kv t-body-small"><span>Privilege mode</span><span class="t-data-medium">Sideload</span></div>
+        <div class="kv t-body-small"><span>Ultrasonic compiled in</span><span class="t-data-medium">true</span></div>
+        <div class="kv t-body-small"><span>Ultrasonic enabled</span><span class="t-data-medium">false</span></div>
+        <div class="kv t-body-small"><span>Raw fields</span><span class="t-data-medium">step.BLUETOOTH.permissions, permission.*.granted &hellip;</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>One request per step</td><td>Each <code>OnboardingStep</code> asks for one permission group (<code>onboardingPermissions</code>) with the system dialog, only from the primary button. Order: location, Bluetooth (API 31+), nearby Wi-Fi (API 33+), phone state, notifications (API 33+), background location (API 29+), microphone. Steps already granted or absent on this SDK are left out of the plan; "n of m" counts the plan</td></tr>
+  <tr><td>Background after foreground</td><td><code>ACCESS_BACKGROUND_LOCATION</code> is requested alone, is placed last and is skipped by <code>nextStepIndex</code> while neither fine nor coarse location is granted</td></tr>
+  <tr><td>Microphone in context</td><td>The microphone step exists only when Ultrasonic is compiled in and switched on; a fresh install never shows it. Otherwise the microphone is asked where Ultrasonic is switched on (Protection, the Ultrasonic sensor screen) through <code>rememberMicrophonePermissionRequest</code></td></tr>
+  <tr><td>Layout</td><td><code>OnboardingStepLayout</code>: top row (4dp progress, "n of m", Skip), scrolling middle (72dp icon tile in the step hue, <code>headlineMedium</code>, <code>bodyLarge</code>, check bullets, detection methods, Technical details), pinned actions: 56dp filled pill and a 48dp "Not now" text button. Pads itself with the safe-drawing insets; nothing is cut off in landscape or at font scale 2</td></tr>
+  <tr><td>Denial</td><td>A denial answered within 400 ms with no rationale (<code>looksPermanentlyDenied</code>) turns the primary button into "Open settings" with the error note; "Not now" still advances</td></tr>
+  <tr><td>Navigation</td><td>"Skip" jumps to the essentials check; system back goes to the previous applicable step, and on the welcome intro moves the task to the back</td></tr>
+  <tr><td>Gate</td><td><code>MainActivity</code> shows the onboarding while the essentials are missing (or a saved instance had it open) and closes it only through <code>onFinished</code>, never from <code>onResume</code>. Privileged builds with pre-granted permissions skip it. The battery step follows in the same layout</td></tr>
+  <tr><td>Advanced</td><td>Detection methods expanded; <code>OnboardingTechnicalDetails</code> per step: every permission string with granted / denied and <code>shouldShowRationale</code>, minSdk, essential / optional, looks permanently denied; then SDK, plan position, plan, privilege mode, ultrasonic flags, and a <code>RawFieldsSection</code> of the same map</td></tr>
+</tbody></table>

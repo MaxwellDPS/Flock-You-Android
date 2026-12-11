@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.model.Detection
 import com.flockyou.export.LocationPrecision
 import com.flockyou.export.sweep.FollowerFinding
@@ -59,7 +60,7 @@ fun RouteSweepScreen(
     onNavigateToEvidenceBundle: () -> Unit
 ) {
     val context = LocalContext.current
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showDatePicker by remember { mutableStateOf(false) }
     // Survives the trip to the system file picker (the activity may be recreated meanwhile).
@@ -113,7 +114,7 @@ fun RouteSweepScreen(
             contentPadding = PaddingValues(FlockTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
         ) {
-            item {
+            item(key = "routes_117", contentType = "routes_117") {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
@@ -132,17 +133,17 @@ fun RouteSweepScreen(
 
             val report = uiState.report
             if (uiState.loading || report == null) {
-                item {
+                item(key = "routes_136", contentType = "routes_136") {
                     LoadingState(message = "Building the sweep…")
                 }
                 return@LazyColumn
             }
 
-            item { WindowHeader(report, uiState) }
-            item { SummaryCard(report) }
+            item(key = "routes_142", contentType = "routes_142") { WindowHeader(report, uiState) }
+            item(key = "routes_143", contentType = "routes_143") { SummaryCard(report) }
 
             if (report.isEmpty) {
-                item {
+                item(key = "routes_146", contentType = "routes_146") {
                     EmptyStateView(
                         icon = Icons.Default.Route,
                         title = "No detections in this window",
@@ -151,7 +152,7 @@ fun RouteSweepScreen(
                     )
                 }
             } else {
-                item {
+                item(key = "routes_155", contentType = "routes_155") {
                     SweepSection("Trace of detection points") {
                         if (report.trace.isEmpty()) {
                             Text(
@@ -172,7 +173,7 @@ fun RouteSweepScreen(
                     }
                 }
 
-                item {
+                item(key = "routes_176", contentType = "routes_176") {
                     SweepSection("Possible followers (${report.followers.size})") {
                         if (report.followers.isEmpty()) {
                             Text(
@@ -188,7 +189,7 @@ fun RouteSweepScreen(
                     }
                 }
 
-                item {
+                item(key = "routes_192", contentType = "routes_192") {
                     SweepSection("By threat level") {
                         report.countsByThreatLevel.forEach { (level, count) ->
                             CountRow(count, "${level.displayName}: $count") {
@@ -197,7 +198,7 @@ fun RouteSweepScreen(
                         }
                     }
                 }
-                item {
+                item(key = "routes_201", contentType = "routes_201") {
                     SweepSection("By protocol") {
                         report.countsByProtocol.forEach { (protocol, count) ->
                             CountRow(count, "${protocol.displayName}: $count") {
@@ -208,14 +209,14 @@ fun RouteSweepScreen(
                 }
 
                 if (report.topThreats.isNotEmpty()) {
-                    item {
+                    item(key = "routes_212", contentType = "routes_212") {
                         SectionHeader(title = "Top threats")
                     }
-                    items(report.topThreats, key = { it.id }) { ThreatRow(it) }
+                    items(report.topThreats, key = { it.id }, contentType = { "threat" }) { ThreatRow(it) }
                 }
             }
 
-            item { ExportCard(uiState, viewModel, onSave = { format ->
+            item(key = "routes_219", contentType = "routes_219") { ExportCard(uiState, onSetPrecision = viewModel::setLocationPrecision, onShare = viewModel::share, onSave = { format ->
                 pendingFormat = format
                 val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -230,7 +231,7 @@ fun RouteSweepScreen(
                 }
             }) }
 
-            item {
+            item(key = "routes_234", contentType = "routes_234") {
                 SweepSection("How to read this") {
                     report.caveats.forEach {
                         Text(
@@ -364,7 +365,10 @@ private fun CountRow(count: Int, description: String, label: @Composable () -> U
 
 @Composable
 private fun FollowerRow(follower: FollowerFinding) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)) {
+    Column(
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
@@ -412,7 +416,8 @@ private fun ThreatRow(detection: Detection) {
 @Composable
 private fun ExportCard(
     uiState: RouteSweepUiState,
-    viewModel: RouteSweepViewModel,
+    onSetPrecision: (LocationPrecision) -> Unit,
+    onShare: (SweepExportFormat) -> Unit,
     onSave: (SweepExportFormat) -> Unit
 ) {
     SweepSection("Export") {
@@ -422,7 +427,7 @@ private fun ExportCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Text("Location in exports", style = MaterialTheme.typography.labelLarge)
+        Text("Location in exports", style = MaterialTheme.typography.labelLarge, modifier = Modifier.semantics { heading() })
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
@@ -431,7 +436,7 @@ private fun ExportCard(
                 FilterChip(
                     selected = uiState.locationPrecision == precision,
                     enabled = uiState.storeLocation || precision == LocationPrecision.REMOVED,
-                    onClick = { viewModel.setLocationPrecision(precision) },
+                    onClick = { onSetPrecision(precision) },
                     label = { Text(precision.displayName) }
                 )
             }
@@ -460,7 +465,7 @@ private fun ExportCard(
         }
         SweepExportFormat.values().forEach { format ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                     Text(format.label, style = MaterialTheme.typography.titleSmall)
                     Text(
                         format.description,
@@ -471,7 +476,7 @@ private fun ExportCard(
                 IconButton(onClick = { onSave(format) }, enabled = !uiState.exporting) {
                     Icon(Icons.Default.SaveAlt, contentDescription = "Save ${format.label} to a file")
                 }
-                IconButton(onClick = { viewModel.share(format) }, enabled = !uiState.exporting) {
+                IconButton(onClick = { onShare(format) }, enabled = !uiState.exporting) {
                     Icon(Icons.Default.Share, contentDescription = "Share ${format.label}")
                 }
             }

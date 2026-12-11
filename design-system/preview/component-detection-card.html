@@ -5,7 +5,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Detection card - Flock-You design system</title>
+<title>Swipeable detection card (superseded) - Flock-You design system</title>
 <style>
 /* GENERATED FILE - DO NOT EDIT. Source: design-system/tokens/tokens.json */
 /* Regenerate: python3 scripts/design_tokens.py */
@@ -52,8 +52,8 @@
   --fy-opacity-tint: 0.16;
   --fy-opacity-tint-strong: 0.24;
   --fy-opacity-scrim: 0.5;
-  --fy-font-default: Roboto, "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --fy-font-mono: "Roboto Mono", "Droid Sans Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --fy-font-default: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --fy-font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 :root, .theme-dark {
   --fy-primary: #00E676;
@@ -464,7 +464,7 @@ h1, h2, h3, p { margin: 0; }
 .fchip.selected { background: var(--fy-secondary-container); color: var(--fy-on-secondary-container); border-color: transparent; padding-left: var(--fy-space-sm); }
 .fchip.disabled { opacity: var(--fy-opacity-disabled); }
 
-/* Card + DetectionCard / SwipeableDetectionCard / FindingCard */
+/* Card + SwipeableDetectionCard / DetectionRow / FindingCard */
 .card { background: var(--fy-surface); color: var(--fy-on-surface); border-radius: var(--fy-radius-md); overflow: hidden; }
 .card.pad { padding: var(--fy-space-lg); }
 .card.variant { background: var(--fy-surface-variant); }
@@ -611,8 +611,8 @@ h1, h2, h3, p { margin: 0; }
 <body>
 <header class="ds-head">
 <p class="ds-group">Components</p>
-<h1>Detection card</h1>
-<p class="ds-desc">DetectionCard and SwipeableDetectionCard (ui/components). The history list item, shown for each threat level and state.</p>
+<h1>Swipeable detection card (superseded)</h1>
+<p class="ds-desc">SUPERSEDED. The SwipeableDetectionCard / History tab row (MainScreenHistoryTab.kt) shown here was deleted in Phase 2 of the UI rework. The detection list item is now SwipeableDetectionRow; see component-swipeable-detection-row.html (Swipeable detection row) and Detection row. Kept for reference only.</p>
 </header>
 <main class="ds-pair">
 <section class="ds-panel theme-dark" aria-label="Dark theme">

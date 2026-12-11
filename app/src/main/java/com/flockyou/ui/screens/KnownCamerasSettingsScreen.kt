@@ -33,7 +33,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,9 +43,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import com.flockyou.ui.components.headingSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.cameras.KnownCameraDatasetInfo
 import com.flockyou.data.cameras.KnownCameraFileStore
 import com.flockyou.data.cameras.KnownCameraSettings
@@ -69,9 +72,9 @@ fun KnownCamerasSettingsScreen(
     viewModel: KnownCamerasViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit
 ) {
-    val settings by viewModel.settings.collectAsState()
-    val info by viewModel.info.collectAsState()
-    val importState by viewModel.importState.collectAsState()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val info by viewModel.info.collectAsStateWithLifecycle()
+    val importState by viewModel.importState.collectAsStateWithLifecycle()
 
     // Saveable: the activity can be recreated while the system file picker is open
     var pendingMode by rememberSaveable { mutableStateOf(KnownCameraFileStore.ImportMode.REPLACE) }
@@ -108,10 +111,10 @@ fun KnownCamerasSettingsScreen(
             contentPadding = PaddingValues(FlockTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
-            item { AboutCard() }
+            item(key = "knownc_111", contentType = "knownc_111") { AboutCard() }
 
-            item { SectionHeader(title = "Dataset") }
-            item {
+            item(key = "knownc_113", contentType = "knownc_113") { SectionHeader(title = "Dataset") }
+            item(key = "knownc_114", contentType = "knownc_114") {
                 DatasetCard(
                     info = info,
                     importing = importState.importing,
@@ -123,7 +126,7 @@ fun KnownCamerasSettingsScreen(
                 )
             }
             importState.message?.let { message ->
-                item {
+                item(key = "knownc_126", contentType = "knownc_126") {
                     // Import result: announced when it appears, since it follows a system file picker
                     Card(
                         modifier = Modifier
@@ -157,8 +160,8 @@ fun KnownCamerasSettingsScreen(
                 }
             }
 
-            item { SectionHeader(title = "Use") }
-            item {
+            item(key = "knownc_160", contentType = "knownc_160") { SectionHeader(title = "Use") }
+            item(key = "knownc_161", contentType = "knownc_161") {
                 ToggleCard(
                     title = "Show on map",
                     subtitle = "Draw imported cameras as a layer on the detection map",
@@ -166,7 +169,7 @@ fun KnownCamerasSettingsScreen(
                     onCheckedChange = { viewModel.setShowOnMap(it) }
                 )
             }
-            item {
+            item(key = "knownc_169", contentType = "knownc_169") {
                 ToggleCard(
                     title = "Confirm live detections",
                     subtitle = "When a Flock / ALPR detection happens within 100 m of an imported ALPR, " +
@@ -176,7 +179,7 @@ fun KnownCamerasSettingsScreen(
                     onCheckedChange = { viewModel.setCorroboration(it) }
                 )
             }
-            item {
+            item(key = "knownc_179", contentType = "knownc_179") {
                 ToggleCard(
                     title = "Proximity alerts",
                     subtitle = "While scanning, notify once when you approach an imported ALPR. Nearby " +
@@ -187,13 +190,13 @@ fun KnownCamerasSettingsScreen(
                 )
             }
             if (settings.proximityAlertsEnabled) {
-                item {
+                item(key = "knownc_190", contentType = "knownc_190") {
                     RadiusCard(
                         radiusMeters = settings.alertRadiusMeters,
                         onRadiusChange = { viewModel.setAlertRadius(it) }
                     )
                 }
-                item {
+                item(key = "knownc_196", contentType = "knownc_196") {
                     ToggleCard(
                         title = "Alert for other cameras too",
                         subtitle = "Include mapped surveillance cameras that are not licence plate readers",
@@ -262,6 +265,7 @@ private fun AboutCard() {
         ) {
             Text(
                 text = "Community maps of fixed cameras",
+                modifier = Modifier.headingSemantics(),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )
@@ -302,7 +306,7 @@ private fun DatasetCard(
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
         ) {
             if (info == null) {
-                Text("No camera dataset imported", style = MaterialTheme.typography.titleSmall)
+                Text("No camera dataset imported", style = MaterialTheme.typography.titleSmall, modifier = Modifier.headingSemantics())
                 Text(
                     text = "Map layer, proximity alerts and confirmation do nothing until a file is imported.",
                     style = MaterialTheme.typography.bodySmall,
@@ -312,6 +316,7 @@ private fun DatasetCard(
                 val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
                 Text(
                     text = "${info.totalCount} cameras",
+                    modifier = Modifier.headingSemantics(),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -347,7 +352,11 @@ private fun DatasetCard(
                 }
                 if (info != null) {
                     Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
-                    OutlinedButton(onClick = onClear, enabled = !importing) {
+                    OutlinedButton(
+                        onClick = onClear,
+                        enabled = !importing,
+                        modifier = Modifier.semantics { contentDescription = "Clear camera dataset" }
+                    ) {
                         Icon(Icons.Filled.Delete, contentDescription = null)
                         Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                         Text("Clear")
@@ -398,7 +407,11 @@ private fun RadiusCard(radiusMeters: Int, onRadiusChange: (Int) -> Unit) {
                 value = dragging,
                 onValueChange = { dragging = (it / 25f).roundToInt() * 25f },
                 onValueChangeFinished = { onRadiusChange(dragging.roundToInt()) },
-                valueRange = KnownCameraSettings.MIN_ALERT_RADIUS_M.toFloat()..KnownCameraSettings.MAX_ALERT_RADIUS_M.toFloat()
+                valueRange = KnownCameraSettings.MIN_ALERT_RADIUS_M.toFloat()..KnownCameraSettings.MAX_ALERT_RADIUS_M.toFloat(),
+                modifier = Modifier.semantics {
+                    contentDescription = "Alert radius"
+                    stateDescription = "${dragging.roundToInt()} metres"
+                }
             )
         }
     }

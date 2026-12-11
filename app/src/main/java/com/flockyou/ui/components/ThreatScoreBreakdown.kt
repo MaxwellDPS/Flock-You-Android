@@ -1,75 +1,101 @@
 package com.flockyou.ui.components
 
-import androidx.compose.animation.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.Divider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flockyou.data.model.Detection
-import com.flockyou.data.model.ThreatLevel
-import com.flockyou.detection.ThreatScoring
-import com.flockyou.ui.components.toColor
+import com.flockyou.detection.ImpactFactors
+import com.flockyou.ui.theme.FlockFonts
+import com.flockyou.ui.theme.FlockTheme
+import java.util.Locale
 
 /**
- * Compact threat score breakdown widget showing the three components
- * (likelihood, impact, confidence) as a segmented horizontal bar.
- * Tap to expand for detailed factor values.
+ * Note shown wherever the score is explained. Stored threat scores are per-protocol constants or anomaly scores
+ * clamped into their level's band; they are not computed as likelihood × impact × confidence.
+ */
+const val SCORE_BASIS_NOTE: String =
+    "The score is the value the detector stored for this finding, kept within its threat level's band. " +
+        "The impact factor is context about the device type, not a term of the score."
+
+/** Plain description of an impact factor (detection/ImpactFactors.kt bands). */
+internal fun impactFactorBandDescription(impactFactor: Double): String = when {
+    impactFactor >= 2.0 -> "Can intercept communications"
+    impactFactor >= 1.5 -> "Stalking or tracking risk"
+    impactFactor >= 1.0 -> "Known surveillance equipment"
+    impactFactor >= 0.7 -> "Consumer device"
+    else -> "Infrastructure"
+}
+
+/** "stored score 78 (HIGH band) · device impact ×2.0", the Detail design's "Score basis" line. */
+internal fun scoreBasisLine(detection: Detection): String =
+    "stored score ${detection.threatScore} (${detection.threatLevel.name} band) · device impact ×" +
+        String.format(Locale.US, "%.1f", ImpactFactors.get(detection.deviceType))
+
+/**
+ * Threat score widget: the stored score and level are the facts (bar = score out of 100 in the level's colour).
+ * Expanded, it shows the device type's impact factor as context and says how the score was produced. It does not
+ * show a likelihood / impact / confidence derivation, because the stored score is not computed that way.
  */
 @Composable
 fun ThreatScoreBreakdown(
     detection: Detection,
-    modifier: Modifier = Modifier,
-    compact: Boolean = true
+    modifier: Modifier = Modifier
 ) {
-    val impactFactor = remember(detection.deviceType) {
-        ThreatScoring.getImpactFactor(detection.deviceType)
-    }
-
-    // Estimate component values from the final score
-    // Since we don't store individual components, we reverse-engineer approximate values
-    val threatScore = detection.threatScore
-    // A missing signal reading (stored as 0) is not a strong signal
-    val measuredDbm = detection.measuredDbm()
-    val estimatedConfidence = when {
-        detection.seenCount >= 10 -> 0.9
-        detection.seenCount >= 5 -> 0.8
-        detection.seenCount >= 2 -> 0.7
-        measuredDbm != null && measuredDbm > -50 -> 0.75
-        measuredDbm != null && measuredDbm > -70 -> 0.6
-        else -> 0.5
-    }
-
-    // Back-calculate approximate likelihood
-    val estimatedLikelihood = if (impactFactor * estimatedConfidence > 0) {
-        (threatScore / (impactFactor * estimatedConfidence)).toInt().coerceIn(0, 100)
-    } else {
-        threatScore
-    }
-
-    var expanded by remember { mutableStateOf(false) }
+    val impactFactor = remember(detection.deviceType) { ImpactFactors.get(detection.deviceType) }
+    val score = detection.threatScore
+    val levelColor = detection.threatLevel.toColor()
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val barDescription = "Stored threat score $score out of 100, ${detection.threatLevel.displayName}"
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // Compact bar view
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded },
+                .accessibleClickable(onClickLabel = if (expanded) "Hide score basis" else "Show score basis") {
+                    expanded = !expanded
+                }
+                .expandableSemantics(expanded),
             shape = RoundedCornerShape(6.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
         ) {
             Column(modifier = Modifier.padding(8.dp)) {
-                // Score label with expand indicator
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -84,16 +110,17 @@ fun ThreatScoreBreakdown(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "${detection.threatScore}/100",
+                            text = "$score/100 · ${detection.threatLevel.displayName}",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = detection.threatLevel.toColor()
+                            fontFamily = FlockFonts.Mono,
+                            color = levelColor
                         )
                     }
                     Icon(
                         imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = if (expanded) "Collapse" else "Show breakdown",
+                        // The header's click label and expanded state already say this
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
                     )
@@ -101,59 +128,26 @@ fun ThreatScoreBreakdown(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                // Segmented bar
-                Row(
+                // Score bar: stored score out of 100
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp)
                         .clip(RoundedCornerShape(3.dp))
-                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
-                    horizontalArrangement = Arrangement.spacedBy(1.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                        .semantics { contentDescription = barDescription }
                 ) {
-                    // Likelihood segment (blue)
-                    val likelihoodWeight = estimatedLikelihood / 100f
                     Box(
                         modifier = Modifier
-                            .weight(likelihoodWeight.coerceAtLeast(0.05f))
+                            .fillMaxWidth((score / 100f).coerceIn(0f, 1f))
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp))
-                            .background(ScoreBlue)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(levelColor)
                     )
-                    // Impact segment (orange)
-                    val impactWeight = (impactFactor / 2.0).toFloat()
-                    Box(
-                        modifier = Modifier
-                            .weight(impactWeight.coerceAtLeast(0.05f))
-                            .fillMaxHeight()
-                            .background(ScoreOrange)
-                    )
-                    // Confidence segment (green)
-                    val confidenceWeight = estimatedConfidence.toFloat()
-                    Box(
-                        modifier = Modifier
-                            .weight(confidenceWeight.coerceAtLeast(0.05f))
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp))
-                            .background(ScoreGreen)
-                    )
-                }
-
-                if (!expanded) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    // Compact legend
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        ScoreLegendDot(color = ScoreBlue, label = "Likelihood")
-                        ScoreLegendDot(color = ScoreOrange, label = "Impact")
-                        ScoreLegendDot(color = ScoreGreen, label = "Confidence")
-                    }
                 }
             }
         }
 
-        // Expanded details
         AnimatedVisibility(
             visible = expanded,
             enter = expandVertically() + fadeIn(),
@@ -168,54 +162,23 @@ fun ThreatScoreBreakdown(
                     modifier = Modifier.padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // Likelihood
                     ScoreFactorRow(
-                        color = ScoreBlue,
-                        label = "Base Likelihood",
-                        value = "$estimatedLikelihood%",
-                        description = "How likely this device type matches a surveillance device"
+                        color = levelColor,
+                        label = "Stored score",
+                        value = "$score/100",
+                        description = "Threat level ${detection.threatLevel.displayName}"
                     )
-
-                    // Impact
-                    val impactDescription = when {
-                        impactFactor >= 2.0 -> "Can intercept communications"
-                        impactFactor >= 1.5 -> "Stalking/tracking risk"
-                        impactFactor >= 1.0 -> "Known surveillance"
-                        impactFactor >= 0.7 -> "Consumer IoT device"
-                        else -> "Infrastructure"
-                    }
                     ScoreFactorRow(
-                        color = ScoreOrange,
-                        label = "Impact Factor",
-                        value = "%.1fx".format(impactFactor),
-                        description = impactDescription
+                        color = FlockTheme.colors.protocolCellular,
+                        label = "Device impact (context)",
+                        value = String.format(Locale.US, "×%.1f", impactFactor),
+                        description = impactFactorBandDescription(impactFactor)
                     )
-
-                    // Confidence
-                    val confidenceFactors = buildList {
-                        if (measuredDbm != null && measuredDbm > -50) add("Strong signal (+)")
-                        if (detection.seenCount >= 5) add("Seen ${detection.seenCount}x (+)")
-                        if (detection.seenCount == 1) add("Single sighting (-)")
-                        if (measuredDbm != null && measuredDbm < -85) add("Weak signal (-)")
-                        if (measuredDbm == null) add("No signal measurement")
-                    }
-                    ScoreFactorRow(
-                        color = ScoreGreen,
-                        label = "Confidence",
-                        value = "${(estimatedConfidence * 100).toInt()}%",
-                        description = if (confidenceFactors.isNotEmpty())
-                            confidenceFactors.joinToString(", ")
-                        else
-                            "Based on signal strength and persistence"
-                    )
-
-                    // Formula
                     Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
                     Text(
-                        text = "score = likelihood x impact x confidence",
+                        text = SCORE_BASIS_NOTE,
                         style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -230,8 +193,9 @@ private fun ScoreFactorRow(
     value: String,
     description: String
 ) {
+    // One TalkBack node per row ("Stored score, 78/100, Threat level High"); the colour dot is decorative.
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { },
         verticalAlignment = Alignment.Top
     ) {
         Box(
@@ -257,41 +221,15 @@ private fun ScoreFactorRow(
                     text = value,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = FlockFonts.Mono,
                     color = color
                 )
             }
             Text(
                 text = description,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
 }
-
-@Composable
-private fun ScoreLegendDot(
-    color: Color,
-    label: String
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(color)
-        )
-        Spacer(modifier = Modifier.width(3.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-        )
-    }
-}
-
-// Score segment colors
-private val ScoreBlue = Color(0xFF42A5F5)
-private val ScoreOrange = Color(0xFFFFA726)
-private val ScoreGreen = Color(0xFF66BB6A)

@@ -1,6 +1,7 @@
 package com.flockyou.ui.components
 
 import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionAddress
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DetectionSource
 import com.flockyou.util.CopyText
@@ -12,6 +13,9 @@ import com.flockyou.util.CopyText
 //   - satellite: ssid = network / connection type, manufacturer = provider
 // So the labels are chosen here, values that say nothing ("Unknown", "?", blank) are left
 // out, and an internal UUID is never shown as a MAC address.
+// The macAddress column is labelled by what it holds (see DetectionAddress): a hardware
+// address is a "MAC address", a raw-frame / sniffer-board row key is a "Source key", an
+// internal UUID is an "Internal id" (advanced mode only), anything else an "Identifier".
 
 /** One labelled value of a detection. [primary] fields identify the device and fit a compact card. */
 data class DetectionField(
@@ -21,9 +25,52 @@ data class DetectionField(
     val primary: Boolean = true
 )
 
-private val MAC_SHAPE = Regex("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 private val UUID_SHAPE = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 private val CELL_ID_PREFIX = Regex("^Cell(?: ID)?:\\s*", RegexOption.IGNORE_CASE)
+
+/** Label of the macAddress column for a hardware address. DetectionDetailRoute finds the OUI target by it. */
+const val LABEL_MAC_ADDRESS = "MAC address"
+
+/** Label of the macAddress column for a raw-frame / sniffer-board row key (DetectionAddress.isSyntheticKey). */
+const val LABEL_SOURCE_KEY = "Source key"
+
+/** Label of the macAddress column for an internal UUID (cellular anomaly id); advanced mode only. */
+const val LABEL_INTERNAL_ID = "Internal id"
+
+/** Label of the macAddress column for any other value (Remote ID peer token, ...). */
+const val LABEL_IDENTIFIER = "Identifier"
+
+/** True when [value] is an internal UUID (the cellular anomaly id), not an address. */
+fun isInternalId(value: String?): Boolean = value != null && UUID_SHAPE.matches(value.trim())
+
+/**
+ * The label for a value of the macAddress column, regardless of protocol: [LABEL_MAC_ADDRESS],
+ * [LABEL_SOURCE_KEY], [LABEL_INTERNAL_ID] or [LABEL_IDENTIFIER]. Null for a blank / placeholder value.
+ * Callers that hide internal ids in simple mode check for [LABEL_INTERNAL_ID].
+ */
+fun detectionAddressLabel(value: String?): String? {
+    val v = value.meaningful() ?: return null
+    return when {
+        DetectionAddress.isSyntheticKey(v) -> LABEL_SOURCE_KEY
+        isInternalId(v) -> LABEL_INTERNAL_ID
+        DetectionAddress.isDeviceAddress(v) -> LABEL_MAC_ADDRESS
+        else -> LABEL_IDENTIFIER
+    }
+}
+
+/**
+ * A macAddress value as one line of text that carries its label when it is not a hardware address:
+ * the address itself, "Source key <key>", "Identifier <value>", or "Internal id <uuid>" when
+ * [includeInternal] (advanced mode); null for a blank value or a hidden internal id.
+ */
+fun detectionAddressText(value: String?, includeInternal: Boolean = false): String? {
+    val v = value.meaningful() ?: return null
+    return when (detectionAddressLabel(v)) {
+        LABEL_MAC_ADDRESS -> v
+        LABEL_INTERNAL_ID -> if (includeInternal) "$LABEL_INTERNAL_ID $v" else null
+        else -> "${detectionAddressLabel(v)} $v"
+    }
+}
 
 /** Protocols whose detections describe a radio device that has a hardware address. */
 private fun DetectionProtocol.hasMacAddress(): Boolean =
@@ -44,8 +91,11 @@ fun Detection.cellId(): String? {
 /**
  * The identity fields of [detection] with labels that fit its protocol, empty values left out.
  * Used by the expanded history card (primary fields) and the detail sheet (all fields).
+ *
+ * @param includeInternal also list an internal UUID in the macAddress column as "Internal id"
+ *   (non-primary); advanced-mode callers pass true. Off by default: the UUID means nothing to a user.
  */
-fun detectionIdentityFields(detection: Detection): List<DetectionField> = buildList {
+fun detectionIdentityFields(detection: Detection, includeInternal: Boolean = false): List<DetectionField> = buildList {
     val protocol = detection.protocol
     val mac = detection.macAddress.meaningful()
     val ssid = detection.ssid.meaningful()
@@ -54,9 +104,14 @@ fun detectionIdentityFields(detection: Detection): List<DetectionField> = buildL
     val firmware = detection.firmwareVersion.meaningful()
 
     when {
-        mac == null || UUID_SHAPE.matches(mac) -> Unit // nothing, or an internal id
-        MAC_SHAPE.matches(mac) && protocol.hasMacAddress() -> add(DetectionField("MAC address", mac, monospace = true))
-        else -> add(DetectionField("Identifier", mac, monospace = true))
+        mac == null -> Unit
+        UUID_SHAPE.matches(mac) ->
+            if (includeInternal) add(DetectionField(LABEL_INTERNAL_ID, mac, monospace = true, primary = false))
+        // Raw-frame / sniffer-board row key: never an address, so never offered to the OUI lookup
+        DetectionAddress.isSyntheticKey(mac) -> add(DetectionField(LABEL_SOURCE_KEY, mac, monospace = true))
+        DetectionAddress.isDeviceAddress(mac) && protocol.hasMacAddress() ->
+            add(DetectionField(LABEL_MAC_ADDRESS, mac, monospace = true))
+        else -> add(DetectionField(LABEL_IDENTIFIER, mac, monospace = true))
     }
 
     when (protocol) {
@@ -97,9 +152,11 @@ fun detectionIdentityFields(detection: Detection): List<DetectionField> = buildL
 /**
  * The one-line identifier under a row's title. Always says something real: an address, a
  * name, a cell identity, or failing all of those how the detection was made. Never "?" or "Unknown".
+ * A raw-frame / sniffer-board row key reads "Source key <key>" so it is never taken for a MAC.
  */
 fun detectionIdentifierLine(detection: Detection): String {
     val mac = detection.macAddress.meaningful()?.takeUnless { UUID_SHAPE.matches(it) }
+        ?.let { if (DetectionAddress.isSyntheticKey(it)) "$LABEL_SOURCE_KEY $it" else it }
     val ssid = detection.ssid.meaningful()
     val name = detection.deviceName.meaningful()
     val manufacturer = detection.manufacturer.meaningful()

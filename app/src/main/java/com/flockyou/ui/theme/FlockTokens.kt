@@ -40,7 +40,12 @@ data class ThreatColorSet(
     val onContainer: Color
 )
 
-/** Semantic colours that Material's ColorScheme does not cover. */
+/**
+ * Semantic colours that Material's ColorScheme does not cover.
+ *
+ * Divider / hairline colour is deliberately not duplicated here: use `MaterialTheme.colorScheme.outlineVariant`
+ * (fy-outline-variant, #30363D in dark). Likewise background / surface / primary etc. live only in the colour scheme.
+ */
 @Immutable
 data class FlockColors(
     val isDark: Boolean,
@@ -236,7 +241,12 @@ data class FlockSizes(
     val statusDot: Dp = DesignTokens.Size.statusDot.dp
 )
 
-/** Animation durations in milliseconds, for `tween(durationMillis = ...)`. */
+/**
+ * Animation durations in milliseconds, for `tween(durationMillis = ...)`.
+ *
+ * NavHost `enterTransition` / `exitTransition` lambdas are not composable and cannot read [FlockTheme.motion];
+ * read `DesignTokens.Motion.*` (e.g. `tween(DesignTokens.Motion.standard)`) directly there. The values are the same.
+ */
 @Immutable
 data class FlockMotion(
     val fast: Int = DesignTokens.Motion.fast,

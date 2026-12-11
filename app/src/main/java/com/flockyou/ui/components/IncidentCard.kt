@@ -12,10 +12,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,28 +45,23 @@ fun IncidentCard(
     onDetectionClick: (Detection) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    // Advanced mode opens the card so its technical details are visible without a tap.
+    val advanced = LocalAdvancedMode.current
+    var expanded by rememberSaveable(correlatedThreat.id, advanced) { mutableStateOf(advanced) }
     val threatColor = correlatedThreat.combinedThreatLevel.toColor()
     val dateFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
-    // Time span
-    val timestamps = correlatedThreat.detections.map { it.timestamp }
-    val timeSpan = if (timestamps.size >= 2) {
-        val earliest = timestamps.min()
-        val latest = timestamps.max()
-        val durationMin = (latest - earliest) / 60_000
-        when {
-            durationMin < 1 -> "< 1 min"
-            durationMin < 60 -> "${durationMin}m span"
-            else -> "${durationMin / 60}h ${durationMin % 60}m span"
-        }
-    } else "Single event"
-
-    // Cross-protocol indicators
-    val protocols = correlatedThreat.detections.map { it.protocol }.distinct()
+    // Time span and cross-protocol indicators (derived once per threat, not per frame)
+    val timeSpan = remember(correlatedThreat) { correlationTimeSpanLabel(correlatedThreat.detections) }
+    val protocols = remember(correlatedThreat) { correlatedThreat.detections.map { it.protocol }.distinct() }
 
     Card(
-        modifier = modifier.fillMaxWidth(),
+        // Spoken as a button that opens/closes the incident, with its expanded state. This semantics block sits
+        // outside the Card's own clickable, so its click label wins; the action is the same toggle.
+        modifier = modifier
+            .fillMaxWidth()
+            .spokenClickLabel(if (expanded) "Hide incident details" else "Show incident details") { expanded = !expanded }
+            .expandableSemantics(expanded),
         colors = CardDefaults.cardColors(
             containerColor = threatColor.copy(alpha = 0.08f)
         ),
@@ -106,10 +106,13 @@ fun IncidentCard(
                     )
                 }
 
-                // Threat badge
+                // Threat badge (spoken as "Threat level: High", not the constant name)
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = threatColor.copy(alpha = 0.2f)
+                    color = threatColor.copy(alpha = 0.2f),
+                    modifier = Modifier.clearAndSetSemantics {
+                        contentDescription = threatLevelContentDescription(correlatedThreat.combinedThreatLevel)
+                    }
                 ) {
                     Text(
                         text = correlatedThreat.combinedThreatLevel.name,
@@ -150,7 +153,7 @@ fun IncidentCard(
                             Text(
                                 text = protocol.name,
                                 style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = FlockFonts.Mono,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
@@ -245,6 +248,9 @@ fun IncidentCard(
                             }
                         }
                     }
+
+                    // Advanced mode: the correlation's own figures and every remaining field.
+                    IncidentTechnicalDetails(correlatedThreat)
                 }
             }
 
@@ -255,7 +261,8 @@ fun IncidentCard(
             ) {
                 Icon(
                     imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = if (expanded) "Collapse" else "Show details",
+                    // Decorative: the card's click label and expanded state say this
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                     modifier = Modifier.size(16.dp)
                 )
@@ -277,7 +284,10 @@ private fun CompactDetectionItem(
     val threatColor = detection.threatLevel.toColor()
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        // Outside the Surface's own clickable, so TalkBack says "Double-tap to open detection".
+        modifier = Modifier
+            .fillMaxWidth()
+            .spokenClickLabel("Open detection", onClick),
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
         onClick = onClick
@@ -288,12 +298,13 @@ private fun CompactDetectionItem(
                 .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Threat dot
+            // Threat dot: its colour is the level, so it carries the level as text for TalkBack
             Box(
                 modifier = Modifier
                     .size(8.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .background(threatColor)
+                    .semantics { contentDescription = threatLevelContentDescription(detection.threatLevel) }
             )
             Spacer(modifier = Modifier.width(8.dp))
 
@@ -321,7 +332,7 @@ private fun CompactDetectionItem(
                     text = "${detection.threatScore}/100",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = FlockFonts.Mono,
                     color = threatColor
                 )
                 Text(
@@ -333,6 +344,14 @@ private fun CompactDetectionItem(
         }
     }
 }
+
+/**
+ * Gives the click of a Material component that has no onClickLabel parameter (Card / Surface onClick) a spoken
+ * label. Put it in the component's modifier: this semantics node is outside the component's own clickable, so its
+ * label wins; [action] must be the component's own onClick.
+ */
+private fun Modifier.spokenClickLabel(label: String, action: () -> Unit): Modifier =
+    semantics { onClick(label = label) { action(); true } }
 
 @Composable
 private fun MetadataChip(label: String) {
@@ -346,6 +365,54 @@ private fun MetadataChip(label: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
+    }
+}
+
+/** Fields of [CorrelatedThreat] that already have a bespoke row on the card. */
+private val INCIDENT_BESPOKE_KEYS = setOf("detections", "analysis", "recommendations")
+
+/**
+ * "Technical details" of an incident (manifest 2c, 15b): correlation score and time window, the ids involved,
+ * then every other field of the [CorrelatedThreat] (metadata included) through [RawFieldsSection]. Advanced only.
+ */
+@Composable
+private fun IncidentTechnicalDetails(correlatedThreat: CorrelatedThreat) {
+    val detectionIds = remember(correlatedThreat) { correlatedThreat.detections.joinToString("\n") { it.id } }
+    Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+    TechnicalDetailsSection(visibleInSimpleMode = false) {
+        KeyValueRow(label = "Correlation score", value = correlationScoreValue(correlatedThreat.correlationScore))
+        KeyValueRow(label = "Time window", value = correlationTimeWindowValue(correlatedThreat.timeWindow))
+        KeyValueRow(label = "Correlation id", value = correlatedThreat.id)
+        KeyValueRow(label = "Correlation type", value = correlatedThreat.correlationType.name)
+        KeyValueRow(label = "Combined threat level", value = correlatedThreat.combinedThreatLevel.name)
+        KeyValueRow(label = "Detection ids", value = detectionIds)
+        RawFieldsSection(obj = correlatedThreat, excludeKeys = INCIDENT_BESPOKE_KEYS)
+    }
+}
+
+/** "0.823 (82%)": the raw 0..1 score and its percentage. */
+internal fun correlationScoreValue(score: Float): String =
+    String.format(Locale.ROOT, "%.3f (%d%%)", score, (score.coerceIn(0f, 1f) * 100).toInt())
+
+/** "300000 ms (5m 0s)": the raw window and a readable form. */
+internal fun correlationTimeWindowValue(windowMs: Long): String {
+    val totalSeconds = windowMs / 1000
+    val readable = when {
+        totalSeconds < 60 -> "${totalSeconds}s"
+        totalSeconds < 3600 -> "${totalSeconds / 60}m ${totalSeconds % 60}s"
+        else -> "${totalSeconds / 3600}h ${(totalSeconds % 3600) / 60}m"
+    }
+    return "$windowMs ms ($readable)"
+}
+
+/** "< 1 min", "12m span", "2h 5m span", or "Single event" when fewer than two detections. */
+internal fun correlationTimeSpanLabel(detections: List<Detection>): String {
+    if (detections.size < 2) return "Single event"
+    val durationMin = (detections.maxOf { it.timestamp } - detections.minOf { it.timestamp }) / 60_000
+    return when {
+        durationMin < 1 -> "< 1 min"
+        durationMin < 60 -> "${durationMin}m span"
+        else -> "${durationMin / 60}h ${durationMin % 60}m span"
     }
 }
 

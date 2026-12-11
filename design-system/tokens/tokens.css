@@ -43,8 +43,8 @@
   --fy-opacity-tint: 0.16;
   --fy-opacity-tint-strong: 0.24;
   --fy-opacity-scrim: 0.5;
-  --fy-font-default: Roboto, "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --fy-font-mono: "Roboto Mono", "Droid Sans Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --fy-font-default: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --fy-font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 :root, .theme-dark {
   --fy-primary: #00E676;

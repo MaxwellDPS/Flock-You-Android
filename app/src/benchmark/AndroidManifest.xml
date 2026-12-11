@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+    BENCHMARK-ONLY manifest additions. Merged only into the nonMinifiedRelease and
+    benchmarkRelease build types that the androidx.baselineprofile plugin creates (wired in
+    app/build.gradle.kts, "Benchmark-only sources"); never into debug, release or any shipped
+    flavor variant.
+    -->
+    <application>
+        <!--
+        Inserts synthetic [TEST_MODE] detections for the Macrobenchmarks (:baselineprofile).
+        Same exposure rules as the debug ScreenshotHelperActivity: no intent filters, and the
+        caller must hold DUMP, which only the adb shell (and the system) has. Exported only so
+        `adb shell am start -n` can reach it on a non-rooted device.
+        -->
+        <activity
+            android:name="com.flockyou.benchmark.BenchmarkSeedActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:taskAffinity=""
+            android:excludeFromRecents="true" />
+    </application>
+
+</manifest>

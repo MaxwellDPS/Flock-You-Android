@@ -8,6 +8,7 @@ import com.flockyou.data.SecuritySettings
 import com.flockyou.data.SecuritySettingsRepository
 import com.flockyou.security.AppLockManager
 import com.flockyou.ui.screens.LockScreen
+import com.flockyou.ui.theme.FlockYouTheme
 import com.flockyou.utils.TestHelpers
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -100,8 +101,8 @@ class LockScreenE2ETest {
     fun lockScreen_displaysPinEntryDots() {
         setLockScreenContent()
 
-        // PIN dots container should exist
-        composeTestRule.onNode(hasTestTag("pin_dots") or hasContentDescription("PIN"))
+        // The PIN dots row is one node described by the number of digits entered
+        composeTestRule.onNodeWithContentDescription("0 digits entered").assertExists()
     }
 
     // ==================== Number Pad Interaction Tests ====================
@@ -113,9 +114,8 @@ class LockScreenE2ETest {
         // Tap "1"
         composeTestRule.onNodeWithText("1").performClick()
 
-        // Should show one filled dot or some visual feedback
-        // The actual implementation may vary
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("1 digit entered").assertExists()
     }
 
     @Test
@@ -129,6 +129,7 @@ class LockScreenE2ETest {
         composeTestRule.onNodeWithText("7").performClick()
 
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("4 digits entered").assertExists()
     }
 
     @Test
@@ -147,6 +148,7 @@ class LockScreenE2ETest {
         ).performClick()
 
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("2 digits entered").assertExists()
     }
 
     // ==================== PIN Verification Tests ====================
@@ -330,12 +332,16 @@ class LockScreenE2ETest {
             lockMethod = LockMethod.PIN
         )
     ) {
+        // LockScreen takes its dependencies as parameters (no hiltViewModel), so the plain
+        // createComposeRule() host is enough.
         composeTestRule.setContent {
-            LockScreen(
-                appLockManager = appLockManager,
-                settings = settings,
-                onUnlocked = { wasUnlocked = true }
-            )
+            FlockYouTheme {
+                LockScreen(
+                    appLockManager = appLockManager,
+                    settings = settings,
+                    onUnlocked = { wasUnlocked = true }
+                )
+            }
         }
     }
 }

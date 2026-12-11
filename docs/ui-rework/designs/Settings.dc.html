@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0d1117}
+a{color:#00e676;text-decoration:none}a:hover{color:#6aff94}
+svg{flex-shrink:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+
+<header style="height: 64px; padding: 0 4px; display: flex; align-items: center; gap: 4px; flex-shrink: 0">
+<a href="Main.dc.html" aria-label="Back" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #e1e3e1"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg></a>
+<h1 style="flex: 1; margin: 0; font-size: 22px; font-weight: 500">Settings</h1>
+<button type="button" aria-label="Search settings" style="width: 48px; height: 48px; border: 0; background: transparent; color: #c0c8c4; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg></button>
+</header>
+
+<main style="flex: 1; overflow-y: auto; padding: 0 16px 24px; display: flex; flex-direction: column; gap: 24px">
+<sc-for list="{{ groups }}" as="g" hint-placeholder-count="3">
+<section style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0 0 0 4px; font-size: 14px; font-weight: 500; color: #00e676">{{ g.title }}</h2>
+<div style="background: #161b22; border-radius: 12px; overflow: hidden">
+<sc-for list="{{ g.rows }}" as="r" hint-placeholder-count="2">
+<a href="{{ r.href }}" style="display: flex; align-items: center; gap: 16px; padding: 10px 16px; min-height: 64px; box-sizing: border-box; color: #e1e3e1; border-bottom: 1px solid #30363d">
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 16px">{{ r.title }}</span>
+<span style="font-size: 14px; color: #c0c8c4">{{ r.sub }}</span>
+</span>
+<sc-if value="{{ r.hasFlag }}" hint-placeholder-val="{{ false }}"><span style="background: #5e4100; color: #ffddb6; border-radius: 4px; padding: 2px 6px; font-size: 11px; font-weight: 600; white-space: nowrap">{{ r.flag }}</span></sc-if>
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#c0c8c4" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+</a>
+</sc-for>
+</div>
+</section>
+</sc-for>
+<div style="display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0">
+<span style="font-size: 13px; color: #e1e3e1">Flock You <span style="font-family: 'IBM Plex Mono', monospace">0.1.0</span> · OEM build</span>
+<span style="font-size: 12px; color: #c0c8c4">Version code <span style="font-family: 'IBM Plex Mono', monospace">10000</span> · GNU GPL v3 or later · all processing stays on this phone</span>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const r = (title, sub, href, flag) => ({ title, sub, href: href || 'Settings.dc.html', hasFlag: !!flag, flag: flag || '' });
+    return { groups: [
+      { title: 'Protection', rows: [
+        r('Protection level', 'Balanced · 6 of 7 sensors on', 'Protection.dc.html'),
+        r('Detection rules', '312 built-in · 2 of yours')
+      ]},
+      { title: 'Alerts', rows: [
+        r('Notifications', 'HIGH and CRITICAL alert, MEDIUM silent'),
+        r('Full-screen alerts', 'CRITICAL only', 'Alert.dc.html'),
+        r('Automation', 'Broadcasts to Tasker off')
+      ]},
+      { title: 'Privacy and security', rows: [
+        r('App lock', 'PIN and fingerprint'),
+        r('Emergency wipe', 'Duress PIN, dead-man switch', null, 'ARMED'),
+        r('Data and retention', 'Keep 7 days · Tor off')
+      ]},
+      { title: 'Devices and AI', rows: [
+        r('Flipper Zero', 'Not connected · adds RF scanning'),
+        r('On-device AI', 'Gemini Nano · explanations on')
+      ]},
+      { title: 'System', rows: [
+        r('Background scanning', 'Battery unrestricted · starts on boot'),
+        r('Service health', 'All 7 sensors running'),
+        r('Developer', 'Technical details, test mode, export'),
+        r('About', 'Version 0.1.0 · open-source notices')
+      ]}
+    ]};
+  }
+}
+</script>
+</body>
+</html>

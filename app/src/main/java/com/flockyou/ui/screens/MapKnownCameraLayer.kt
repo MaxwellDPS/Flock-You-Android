@@ -5,33 +5,27 @@ import android.graphics.Paint
 import android.graphics.Point
 import android.graphics.RectF
 import android.view.MotionEvent
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,16 +33,13 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.cameras.KnownCamera
 import com.flockyou.data.cameras.KnownCameraBinner
 import com.flockyou.data.cameras.KnownCameraCluster
-import com.flockyou.data.cameras.KnownCameraGeo
 import com.flockyou.data.cameras.KnownCameraRepository
 import com.flockyou.data.cameras.KnownCameraSettingsRepository
 import com.flockyou.data.cameras.KnownCameraType
@@ -195,8 +186,9 @@ class KnownCameraMapViewModel @Inject constructor(
 
 /**
  * Draws camera markers and cluster bubbles straight onto the map canvas. A plain [Overlay]
- * (not one Marker per camera) so it is cheap with many points and is left alone when
- * MapScreen clears and rebuilds its detection Markers.
+ * (not one Marker per camera) so it is cheap with many points and is untouched by the
+ * detection marker diffing in MapMarkerLayer. New data replaces [items] in place (no overlay
+ * is removed or re-added), followed by a single invalidate.
  */
 private class KnownCameraOverlay(
     private val density: Float,
@@ -312,20 +304,23 @@ private class KnownCameraOverlay(
 }
 
 /**
- * Attaches the camera layer to [mapView] while it is switched on, keeps it in step with the
- * viewport, and shows the details of a tapped camera.
+ * Attaches the camera layer to [mapView] while it is switched on and keeps it in step with the
+ * viewport. A tapped camera goes to [onCameraClick]; the map's one sheet (MapSheets.kt) shows it.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun KnownCameraMapLayer(mapView: MapView?, viewModel: KnownCameraMapViewModel) {
-    val visible by viewModel.layerVisible.collectAsState()
-    val items by viewModel.items.collectAsState()
+fun KnownCameraMapLayer(
+    mapView: MapView?,
+    viewModel: KnownCameraMapViewModel,
+    onCameraClick: (KnownCamera) -> Unit
+) {
+    val visible by viewModel.layerVisible.collectAsStateWithLifecycle()
+    val items by viewModel.items.collectAsStateWithLifecycle()
     val density = LocalDensity.current.density
     val alprColor = FlockTheme.colors.mapKnownAlpr.toArgb()
     val genericColor = FlockTheme.colors.mapKnownCamera.toArgb()
     val outlineColor = FlockTheme.colors.mapMarkerOutline.toArgb()
     var overlay by remember { mutableStateOf<KnownCameraOverlay?>(null) }
-    var selected by remember { mutableStateOf<KnownCamera?>(null) }
+    val currentOnCameraClick by rememberUpdatedState(onCameraClick)
 
     DisposableEffect(mapView, visible) {
         val map = mapView
@@ -336,7 +331,7 @@ fun KnownCameraMapLayer(mapView: MapView?, viewModel: KnownCameraMapViewModel) {
         val layer = KnownCameraOverlay(density, alprColor, genericColor, outlineColor) { cluster ->
             val camera = cluster.camera
             if (camera != null && cluster.count == 1) {
-                selected = camera
+                currentOnCameraClick(camera)
             } else {
                 map.controller.animateTo(
                     GeoPoint(cluster.latitude, cluster.longitude),
@@ -387,91 +382,32 @@ fun KnownCameraMapLayer(mapView: MapView?, viewModel: KnownCameraMapViewModel) {
             mapView?.invalidate()
         }
     }
-
-    selected?.let { camera ->
-        ModalBottomSheet(onDismissRequest = { selected = null }) {
-            KnownCameraDetails(camera)
-        }
-    }
-}
-
-@Composable
-private fun KnownCameraDetails(camera: KnownCamera) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-                start = FlockTheme.spacing.xl,
-                end = FlockTheme.spacing.xl,
-                bottom = FlockTheme.spacing.xxl
-            ),
-        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
-    ) {
-        Text(
-            text = camera.label,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.semantics { heading() }
-        )
-        Text(
-            text = "From the camera dataset you imported. This is a mapped location, not a live detection.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
-        KnownCameraDetailRow("Type", camera.type.displayName)
-        camera.manufacturer?.let { KnownCameraDetailRow("Manufacturer", it) }
-        camera.operator?.let { KnownCameraDetailRow("Operator", it) }
-        camera.directionDeg?.let {
-            KnownCameraDetailRow("Facing", "${KnownCameraGeo.compassPoint(it.toDouble())} ($it°)")
-        }
-        camera.sourceId?.let { KnownCameraDetailRow("Source ID", it, isData = true) }
-        KnownCameraDetailRow(
-            "Position",
-            String.format(java.util.Locale.US, "%.5f, %.5f", camera.latitude, camera.longitude),
-            isData = true
-        )
-    }
-}
-
-@Composable
-private fun KnownCameraDetailRow(label: String, value: String, isData: Boolean = false) {
-    // Weights, not a fixed label width: both columns wrap at large font scales. Merged so a screen
-    // reader announces "Type, ALPR" as one item.
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics(mergeDescendants = true) { },
-        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            text = value,
-            style = if (isData) FlockTheme.typography.dataMedium else MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(2f)
-        )
-    }
 }
 
 /** Top bar toggle for the layer; nothing is shown until a dataset has been imported. */
+/**
+ * Known cameras on/off, as an entry of the map title menu (only once a dataset is imported). Calls [onDone] after
+ * toggling so the menu closes.
+ */
 @Composable
-fun KnownCameraLayerToggle(viewModel: KnownCameraMapViewModel) {
-    val hasData by viewModel.hasData.collectAsState()
-    val show by viewModel.showOnMap.collectAsState()
+fun KnownCameraMenuItem(viewModel: KnownCameraMapViewModel, onDone: () -> Unit) {
+    val hasData by viewModel.hasData.collectAsStateWithLifecycle()
+    val show by viewModel.showOnMap.collectAsStateWithLifecycle()
     if (!hasData || !OemFeatureFlags.MAP_ENABLED) return
-    IconButton(onClick = { viewModel.toggleShowOnMap() }) {
-        Icon(
-            imageVector = if (show) Icons.Default.Videocam else Icons.Default.VideocamOff,
-            contentDescription = if (show) "Hide known cameras" else "Show known cameras",
-            tint = if (show) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
+    DropdownMenuItem(
+        text = { Text(if (show) "Hide known cameras" else "Show known cameras") },
+        leadingIcon = {
+            Icon(
+                imageVector = if (show) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                contentDescription = null,
+                tint = if (show) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        onClick = {
+            viewModel.toggleShowOnMap()
+            onDone()
+        }
+    )
 }
 
 /** Legend rows for the layer (same layout as MapScreen's threat-level legend rows). */

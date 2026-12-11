@@ -43,4 +43,8 @@ class ScanTimingSettingsHolder @Inject constructor(
     fun setEnableWifi(enabled: Boolean) {
         viewModelScope.launch { scanSettingsRepository.setEnableWifi(enabled) }
     }
+
+    fun setTrackSeenDevices(enabled: Boolean) {
+        viewModelScope.launch { scanSettingsRepository.setTrackSeenDevices(enabled) }
+    }
 }

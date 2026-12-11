@@ -47,8 +47,84 @@ data class SeenDevice(
     val manufacturer: String? = null,
     val serviceUuids: List<String> = emptyList(),
     val manufacturerData: Map<Int, String> = emptyMap(),
-    val advertisingRate: Float = 0f
+    val advertisingRate: Float = 0f,
+    // Raw fields for advanced mode (Nearby). All nullable and defaulted so older JSON
+    // payloads (and Gson, which bypasses Kotlin defaults) still parse: missing = null.
+    /** BLE advertised TX power in dBm; null when the advertisement carries none. */
+    val txPowerLevel: Int? = null,
+    /** BLE: whether the advertisement is connectable. */
+    val isConnectable: Boolean? = null,
+    /**
+     * BLE address type: "public", "random static", "random resolvable", "random non-resolvable",
+     * "random" (random, subtype unknown) or "public or random" (cannot tell, see [bleAddressTypeOf]).
+     */
+    val addressType: String? = null,
+    /** Wi-Fi: primary channel centre frequency in MHz. */
+    val frequencyMhz: Int? = null,
+    /** Wi-Fi: capabilities string as reported by the system, e.g. "[WPA2-PSK-CCMP][ESS]". */
+    val capabilities: String? = null,
+    /** Wi-Fi: channel width in MHz (20/40/80/160/320; 80+80 is reported as 160). */
+    val channelWidth: Int? = null
 )
+
+// ==================== Raw seen-device field helpers (pure, unit-tested) ====================
+
+const val BLE_ADDRESS_PUBLIC = "public"
+const val BLE_ADDRESS_RANDOM_STATIC = "random static"
+const val BLE_ADDRESS_RANDOM_RESOLVABLE = "random resolvable"
+const val BLE_ADDRESS_RANDOM_NON_RESOLVABLE = "random non-resolvable"
+const val BLE_ADDRESS_RANDOM = "random"
+const val BLE_ADDRESS_PUBLIC_OR_RANDOM = "public or random"
+
+/**
+ * BLE address subtype from the top two bits of the first (most significant) octet, per the
+ * Bluetooth Core spec Vol 6 Part B 1.3: 11 = random static, 01 = random resolvable (RPA),
+ * 00 = random non-resolvable. 10 is reserved, and an unparseable address gives
+ * "public or random".
+ *
+ * Caveat: the bits only mean this IF the address is random. Whether an address is public or
+ * random travels in the TxAdd header bit, which Android exposes only on API 35+
+ * (BluetoothDevice.getAddressType(), see [bleAddressTypeFromApi]). Below API 35 a public
+ * address is indistinguishable and will be labelled by its bit pattern. Most phones,
+ * wearables and trackers advertise with random addresses, so this is usually right.
+ */
+fun bleAddressTypeOf(mac: String): String {
+    val firstOctet = mac.trim().split(':', '-').firstOrNull()
+        ?.takeIf { it.length == 2 }
+        ?.toIntOrNull(16)
+        ?: return BLE_ADDRESS_PUBLIC_OR_RANDOM
+    return when (firstOctet shr 6) {
+        0b11 -> BLE_ADDRESS_RANDOM_STATIC
+        0b01 -> BLE_ADDRESS_RANDOM_RESOLVABLE
+        0b00 -> BLE_ADDRESS_RANDOM_NON_RESOLVABLE
+        else -> BLE_ADDRESS_PUBLIC_OR_RANDOM
+    }
+}
+
+/**
+ * Address type from BluetoothDevice.getAddressType() (API 35: ADDRESS_TYPE_PUBLIC = 0,
+ * ADDRESS_TYPE_RANDOM = 1; anonymous 0xFF / unknown 0xFFFF). A random address gets its
+ * subtype from the address bits; the reserved pattern gives plain "random". Returns null for
+ * an unknown/anonymous type so the caller can fall back to [bleAddressTypeOf].
+ */
+fun bleAddressTypeFromApi(apiType: Int, mac: String): String? = when (apiType) {
+    0 -> BLE_ADDRESS_PUBLIC
+    1 -> bleAddressTypeOf(mac).let { if (it == BLE_ADDRESS_PUBLIC_OR_RANDOM) BLE_ADDRESS_RANDOM else it }
+    else -> null
+}
+
+/** BLE TX power from the scan record / ScanResult; 127 and Int.MIN_VALUE mean "not present". */
+fun bleTxPowerOrNull(value: Int?): Int? = value?.takeIf { it != 127 && it != Int.MIN_VALUE }
+
+/** ScanResult.channelWidth constant (CHANNEL_WIDTH_20MHZ = 0 ... 320MHZ = 5) to MHz. */
+fun wifiChannelWidthMhz(constant: Int): Int? = when (constant) {
+    0 -> 20
+    1 -> 40
+    2 -> 80
+    3, 4 -> 160 // 4 = 80+80 MHz
+    5 -> 320
+    else -> null
+}
 
 /** Learned device signature (user-confirmed suspicious device) */
 data class LearnedSignature(

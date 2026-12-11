@@ -93,6 +93,7 @@ internal fun ScanningService.updateWifiMonitorCapture(
                         if (state.health == MonitorHealth.RECONNECTING) -4 else -1, state.reason
                     )
                 }
+                broadcastServiceFlagsThrottled()
                 // Say why WiFi dropped (and that it is back) at once, not a scan cycle later
                 if (capturing != wasCapturing) {
                     wasCapturing = capturing
@@ -122,6 +123,7 @@ internal fun ScanningService.stopWifiMonitorCapture(): Unit = synchronized(WifiM
     val wasCapturing = WifiMonitorGate.ownsRadio
     WifiMonitorGate.ownsRadio = false
     ScanningServiceState.wifiMonitorStatus.value = SubsystemStatus.Idle
+    broadcastServiceFlagsThrottled()
     // The state collector was cancelled above, so the notice is taken down here
     if (wasCapturing) refreshStatusNotification()
 }

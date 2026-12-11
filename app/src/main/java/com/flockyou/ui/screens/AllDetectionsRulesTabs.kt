@@ -2,43 +2,97 @@
 
 package com.flockyou.ui.screens
 
-import androidx.compose.animation.*
+import com.flockyou.ui.components.headingSemantics
+import com.flockyou.ui.components.expandedStateDescription
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import com.flockyou.data.*
-import com.flockyou.data.model.DetectionPatterns
+import androidx.compose.ui.tooling.preview.Preview
+import com.flockyou.data.CustomRule
+import com.flockyou.data.RuleType
+import com.flockyou.data.ScannerType
 import com.flockyou.data.model.DeviceType
-import com.flockyou.data.model.PatternType
-import com.flockyou.ui.components.OuiLookupViewModel
-import com.flockyou.ui.theme.*
+import com.flockyou.ui.components.ConfirmDialog
+import com.flockyou.ui.components.EmptyStateView
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.RawFieldsSection
+import com.flockyou.ui.components.StatusChip
+import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.ThreatBadge
+import com.flockyou.ui.components.settings.HeuristicRulesUnavailableNotice
+import com.flockyou.ui.components.toTextColor
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.FlockYouTheme
+import java.text.DateFormat
+import java.util.Date
 
+/** Filters the custom rules by search text and scanner type. Pure; runs off the main thread. */
+internal fun filterCustomRules(
+    customRules: List<CustomRule>,
+    searchQuery: String,
+    selectedScannerType: ScannerType?
+): List<CustomRule> = customRules.filter {
+    val matchesSearch = searchQuery.isEmpty() ||
+        it.name.contains(searchQuery, ignoreCase = true) ||
+        it.pattern.contains(searchQuery, ignoreCase = true) ||
+        it.description.contains(searchQuery, ignoreCase = true)
+    val matchesScannerType = selectedScannerType == null || it.scannerType == selectedScannerType
+    matchesSearch && matchesScannerType
+}
+
+/**
+ * Custom rules tab: the user's own pattern rules with toggle, edit and delete (confirmed).
+ *
+ * @param heuristicRuleCount stored heuristic rules; when non-zero a notice explains they have no effect
+ */
 @Composable
 internal fun CustomRulesTabEnhanced(
     customRules: List<CustomRule>,
+    heuristicRuleCount: Int,
     searchQuery: String,
     selectedScannerType: ScannerType?,
     onToggleRule: (String, Boolean) -> Unit,
@@ -46,74 +100,71 @@ internal fun CustomRulesTabEnhanced(
     onDeleteRule: (String) -> Unit,
     onAddRule: () -> Unit
 ) {
-    val filteredRules = remember(customRules, searchQuery, selectedScannerType) {
-        customRules.filter {
-            val matchesSearch = searchQuery.isEmpty() ||
-                it.name.contains(searchQuery, ignoreCase = true) ||
-                it.pattern.contains(searchQuery, ignoreCase = true) ||
-                it.description.contains(searchQuery, ignoreCase = true)
-            val matchesScannerType = selectedScannerType == null || it.scannerType == selectedScannerType
-            matchesSearch && matchesScannerType
-        }
+    val filteredRules = rememberOffMain(customRules, searchQuery, selectedScannerType) {
+        filterCustomRules(customRules, searchQuery, selectedScannerType)
     }
+    var pendingDelete by remember { mutableStateOf<CustomRule?>(null) }
+    val unfiltered = searchQuery.isEmpty() && selectedScannerType == null
 
-    if (filteredRules.isEmpty()) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(32.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Checklist,
-                    contentDescription = null,
-                    modifier = Modifier.size(64.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = if (searchQuery.isEmpty() && selectedScannerType == null) "No Custom Rules" else "No Matching Rules",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = if (searchQuery.isEmpty() && selectedScannerType == null)
-                        "Add pattern-based rules to detect specific devices"
-                    else
-                        "Try a different search or filter",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                )
-                if (searchQuery.isEmpty() && selectedScannerType == null) {
-                    Spacer(modifier = Modifier.height(24.dp))
-                    Button(onClick = onAddRule) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Add Custom Rule")
-                    }
-                }
-            }
+    when {
+        filteredRules == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
         }
-    } else {
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        filteredRules.isEmpty() -> Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center
         ) {
-            items(filteredRules, key = { it.id }) { rule ->
+            EmptyStateView(
+                icon = Icons.Default.Checklist,
+                title = if (unfiltered) "No Custom Rules" else "No Matching Rules",
+                message = if (unfiltered) {
+                    "Add pattern-based rules to detect specific devices"
+                } else {
+                    "Try a different search or filter"
+                },
+                actionLabel = if (unfiltered) "Add Custom Rule" else null,
+                actionIcon = if (unfiltered) Icons.Default.Add else null,
+                primaryAction = true,
+                onAction = if (unfiltered) onAddRule else null
+            )
+            if (heuristicRuleCount > 0) HeuristicRulesUnavailableNotice(heuristicRuleCount)
+        }
+        else -> LazyColumn(
+            contentPadding = PaddingValues(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
+            items(filteredRules, key = { it.id }, contentType = { "custom_rule" }) { rule ->
                 EnhancedCustomRuleCard(
                     rule = rule,
                     onToggle = { onToggleRule(rule.id, it) },
                     onEdit = { onEditRule(rule) },
-                    onDelete = { onDeleteRule(rule.id) }
+                    onDelete = { pendingDelete = rule }
                 )
+            }
+            if (heuristicRuleCount > 0) {
+                item(key = "heuristic_notice", contentType = "notice") {
+                    HeuristicRulesUnavailableNotice(heuristicRuleCount)
+                }
             }
         }
     }
+
+    pendingDelete?.let { rule ->
+        ConfirmDialog(
+            title = "Delete rule?",
+            message = "\"${rule.name}\" will be removed and will no longer match during scans. This cannot be undone.",
+            confirmLabel = "Delete",
+            destructive = true,
+            icon = Icons.Default.Delete,
+            onConfirm = {
+                onDeleteRule(rule.id)
+                pendingDelete = null
+            },
+            onDismiss = { pendingDelete = null }
+        )
+    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EnhancedCustomRuleCard(
     rule: CustomRule,
@@ -121,137 +172,120 @@ private fun EnhancedCustomRuleCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    var showDeleteDialog by remember { mutableStateOf(false) }
-    var expanded by remember { mutableStateOf(false) }
+    val advanced = LocalAdvancedMode.current
+    var expanded by rememberSaveable(rule.id) { mutableStateOf(false) }
+    // The switch moves immediately; the persisted value resyncs it when it arrives.
+    var enabled by remember(rule.enabled) { mutableStateOf(rule.enabled) }
+    val threatLevel = ruleScoreThreatLevel(rule.threatScore)
 
-    val threatColor = when {
-        rule.threatScore >= 90 -> ThreatCritical
-        rule.threatScore >= 75 -> ThreatHigh
-        rule.threatScore >= 50 -> ThreatMedium
-        rule.threatScore >= 25 -> ThreatLow
-        else -> ThreatInfo
-    }
-
+    // The card is one node with the expand action and its state; the switch and the Edit / Delete
+    // buttons are their own focus targets, each labelled with the rule name.
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics {
+                role = Role.Button
+                stateDescription = expandedStateDescription(expanded)
+                onClick(label = if (expanded) "collapse" else "expand") {
+                    expanded = !expanded
+                    true
+                }
+            },
         onClick = { expanded = !expanded },
+        shape = FlockTheme.shapes.md,
         colors = CardDefaults.cardColors(
-            containerColor = if (rule.enabled)
-                MaterialTheme.colorScheme.surface
-            else
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            containerColor = if (enabled) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant
         )
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(FlockTheme.spacing.lg)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        // Scanner type icon
                         Icon(
-                            imageVector = when (rule.scannerType) {
-                                ScannerType.WIFI -> Icons.Default.Wifi
-                                ScannerType.BLUETOOTH -> Icons.Default.Bluetooth
-                                ScannerType.CELLULAR -> Icons.Default.CellTower
-                                ScannerType.SATELLITE -> Icons.Default.SatelliteAlt
-                                ScannerType.GNSS -> Icons.Default.GpsFixed
-                                ScannerType.RF -> Icons.Default.Radio
-                                ScannerType.ULTRASONIC -> Icons.Default.GraphicEq
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            imageVector = rule.scannerType.ruleIcon(),
+                            contentDescription = rule.scannerType.displayName,
+                            modifier = Modifier.size(FlockTheme.sizes.iconSm),
                             tint = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = rule.name,
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = FlockTheme.spacing.sm)
                         )
-                        if (!rule.enabled) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = MaterialTheme.colorScheme.errorContainer
-                            ) {
-                                Text(
-                                    text = "DISABLED",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                        if (!enabled) StatusChip(label = "DISABLED", tone = StatusTone.DISABLED)
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(top = FlockTheme.spacing.xs),
+                        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
+                        RuleTag(rule.type.displayName)
+                        ThreatBadge(threatLevel = threatLevel, compact = true)
+                        Text(
+                            text = "Score: ${rule.threatScore}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = threatLevel.toTextColor()
+                        )
+                        if (advanced) {
                             Text(
-                                text = rule.type.displayName,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = threatColor.copy(alpha = 0.2f)
-                        ) {
-                            Text(
-                                text = "Score: ${rule.threatScore}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = threatColor,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                text = threatLevel.name,
+                                style = FlockTheme.typography.dataSmall,
+                                color = threatLevel.toTextColor()
                             )
                         }
                     }
                 }
                 Switch(
-                    checked = rule.enabled,
-                    onCheckedChange = onToggle
+                    checked = enabled,
+                    onCheckedChange = {
+                        enabled = it
+                        onToggle(it)
+                    },
+                    modifier = Modifier.semantics { contentDescription = "Rule ${rule.name}" }
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Pattern display
             Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant
+                shape = FlockTheme.shapes.sm,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.padding(top = FlockTheme.spacing.sm)
             ) {
                 Text(
                     text = rule.pattern,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.padding(8.dp),
+                    style = FlockTheme.typography.dataSmall,
+                    modifier = Modifier.padding(FlockTheme.spacing.sm),
                     maxLines = if (expanded) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
             if (rule.description.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = rule.description,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = if (expanded) Int.MAX_VALUE else 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = FlockTheme.spacing.xs)
                 )
             }
 
-            // Expanded content with actions
+            if (advanced) {
+                Text(
+                    text = "Detects: ${rule.deviceType.name}",
+                    style = FlockTheme.typography.dataSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = FlockTheme.spacing.xs)
+                )
+            }
+
             AnimatedVisibility(visible = expanded) {
-                Column {
-                    Spacer(modifier = Modifier.height(12.dp))
+                Column(modifier = Modifier.padding(top = FlockTheme.spacing.md)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -260,387 +294,112 @@ private fun EnhancedCustomRuleCard(
                         Text(
                             text = "Detects: ${rule.deviceType.name.replace("_", " ")}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
                         )
-                        Row {
-                            TextButton(onClick = onEdit) {
-                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Edit")
-                            }
-                            TextButton(
-                                onClick = { showDeleteDialog = true },
-                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                            ) {
-                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Delete")
-                            }
+                        TextButton(
+                            onClick = onEdit,
+                            modifier = Modifier.semantics { contentDescription = "Edit rule ${rule.name}" }
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
+                            Text("Edit", modifier = Modifier.padding(start = FlockTheme.spacing.xs))
+                        }
+                        TextButton(
+                            onClick = onDelete,
+                            modifier = Modifier.semantics { contentDescription = "Delete rule ${rule.name}" },
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
+                            Text("Delete", modifier = Modifier.padding(start = FlockTheme.spacing.xs))
                         }
                     }
+                    if (advanced) CustomRuleTechnicalDetails(rule)
                 }
-            }
-        }
-    }
-
-    if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            icon = { Icon(Icons.Default.Delete, contentDescription = null) },
-            title = { Text("Delete Rule?") },
-            text = { Text("Delete \"${rule.name}\"? This cannot be undone.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDelete()
-                        showDeleteDialog = false
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun HeuristicRulesTab(
-    heuristicRules: List<HeuristicRule>,
-    searchQuery: String,
-    selectedScannerType: ScannerType?,
-    onToggleRule: (String, Boolean) -> Unit,
-    onEditRule: (HeuristicRule) -> Unit,
-    onDeleteRule: (String) -> Unit,
-    onAddRule: () -> Unit
-) {
-    val filteredRules = remember(heuristicRules, searchQuery, selectedScannerType) {
-        heuristicRules.filter {
-            val matchesSearch = searchQuery.isEmpty() ||
-                it.name.contains(searchQuery, ignoreCase = true) ||
-                it.description.contains(searchQuery, ignoreCase = true)
-            val matchesScannerType = selectedScannerType == null || it.scannerType == selectedScannerType
-            matchesSearch && matchesScannerType
-        }
-    }
-
-    if (filteredRules.isEmpty()) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(32.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Psychology,
-                    contentDescription = null,
-                    modifier = Modifier.size(64.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = if (searchQuery.isEmpty() && selectedScannerType == null) "No Heuristic Rules" else "No Matching Rules",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = if (searchQuery.isEmpty() && selectedScannerType == null)
-                        "Add behavioral rules to detect anomalies"
-                    else
-                        "Try a different search or filter",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                )
-                if (searchQuery.isEmpty() && selectedScannerType == null) {
-                    Spacer(modifier = Modifier.height(24.dp))
-                    Button(onClick = onAddRule) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Add Heuristic Rule")
-                    }
-                }
-            }
-        }
-    } else {
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(filteredRules, key = { it.id }) { rule ->
-                HeuristicRuleCard(
-                    rule = rule,
-                    onToggle = { onToggleRule(rule.id, it) },
-                    onEdit = { onEditRule(rule) },
-                    onDelete = { onDeleteRule(rule.id) }
-                )
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Advanced mode: every field of the rule, ending in the raw-field fallback. */
 @Composable
-private fun HeuristicRuleCard(
-    rule: HeuristicRule,
-    onToggle: (Boolean) -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    var showDeleteDialog by remember { mutableStateOf(false) }
-    var expanded by remember { mutableStateOf(false) }
-
-    val threatColor = when {
-        rule.threatScore >= 90 -> ThreatCritical
-        rule.threatScore >= 75 -> ThreatHigh
-        rule.threatScore >= 50 -> ThreatMedium
-        rule.threatScore >= 25 -> ThreatLow
-        else -> ThreatInfo
+private fun CustomRuleTechnicalDetails(rule: CustomRule) {
+    val created = remember(rule.createdAt) {
+        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(rule.createdAt))
     }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = { expanded = !expanded },
-        colors = CardDefaults.cardColors(
-            containerColor = if (rule.enabled)
-                MaterialTheme.colorScheme.surface
-            else
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+    Column {
+        Text(
+            text = "Technical details",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .padding(top = FlockTheme.spacing.sm)
+                .headingSemantics()
         )
+        KeyValueRow(label = "Rule id", value = rule.id)
+        KeyValueRow(label = "Rule type", value = rule.type.name)
+        KeyValueRow(label = "Pattern hint", value = rule.type.patternHint)
+        KeyValueRow(label = "Scanner", value = rule.scannerType.name)
+        KeyValueRow(label = "Device type", value = rule.deviceType.name)
+        KeyValueRow(label = "Threat score", value = "${rule.threatScore}/100")
+        KeyValueRow(label = "Enabled", value = rule.enabled.toString())
+        KeyValueRow(label = "Created", value = created)
+        RawFieldsSection(obj = rule, title = "All fields")
+    }
+}
+
+@Composable
+private fun RuleTag(text: String) {
+    Surface(
+        shape = FlockTheme.shapes.xs,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        // Scanner type icon
-                        Icon(
-                            imageVector = when (rule.scannerType) {
-                                ScannerType.WIFI -> Icons.Default.Wifi
-                                ScannerType.BLUETOOTH -> Icons.Default.Bluetooth
-                                ScannerType.CELLULAR -> Icons.Default.CellTower
-                                ScannerType.SATELLITE -> Icons.Default.SatelliteAlt
-                                ScannerType.GNSS -> Icons.Default.GpsFixed
-                                ScannerType.RF -> Icons.Default.Radio
-                                ScannerType.ULTRASONIC -> Icons.Default.GraphicEq
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(
-                            imageVector = Icons.Default.Psychology,
-                            contentDescription = "Heuristic",
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.tertiary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = rule.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (!rule.enabled) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = MaterialTheme.colorScheme.errorContainer
-                            ) {
-                                Text(
-                                    text = "DISABLED",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer
-                        ) {
-                            Text(
-                                text = "${rule.conditions.size} condition${if (rule.conditions.size != 1) "s" else ""}",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = rule.conditionLogic.displayName,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = threatColor.copy(alpha = 0.2f)
-                        ) {
-                            Text(
-                                text = "Score: ${rule.threatScore}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = threatColor,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-                Switch(
-                    checked = rule.enabled,
-                    onCheckedChange = onToggle
-                )
-            }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = FlockTheme.spacing.sm, vertical = FlockTheme.spacing.xxs)
+        )
+    }
+}
 
-            if (rule.description.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = rule.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = if (expanded) Int.MAX_VALUE else 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+// ==================== Previews ====================
 
-            // Expanded content showing conditions
-            AnimatedVisibility(visible = expanded) {
-                Column {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Divider()
-                    Spacer(modifier = Modifier.height(8.dp))
+private val previewRule = CustomRule(
+    id = "preview-rule",
+    name = "Local PD cameras",
+    pattern = "(?i)^PD-CAM-.*",
+    type = RuleType.SSID_REGEX,
+    deviceType = DeviceType.UNKNOWN_SURVEILLANCE,
+    threatScore = 80,
+    description = "Cameras seen on my commute",
+    createdAt = 0L
+)
 
-                    Text(
-                        text = "Conditions:",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    rule.conditions.forEachIndexed { index, condition ->
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 2.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = condition.field.displayName,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = condition.operator.symbol,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (condition.operator == HeuristicOperator.BETWEEN)
-                                        "${condition.value} - ${condition.secondValue}"
-                                    else condition.value,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                                if (condition.field.unit.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = condition.field.unit,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                        if (index < rule.conditions.size - 1) {
-                            Text(
-                                text = if (rule.conditionLogic == ConditionLogic.AND) "AND" else "OR",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(start = 16.dp, top = 2.dp, bottom = 2.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Cooldown: ${rule.cooldownMs / 1000}s",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row {
-                            TextButton(onClick = onEdit) {
-                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Edit")
-                            }
-                            TextButton(
-                                onClick = { showDeleteDialog = true },
-                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                            ) {
-                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Delete")
-                            }
-                        }
-                    }
-                }
+@Preview(name = "Custom rule card - simple")
+@Composable
+private fun CustomRuleCardSimplePreview() {
+    FlockYouTheme {
+        ProvideAdvancedMode(advancedMode = false) {
+            Box(Modifier.background(MaterialTheme.colorScheme.background).padding(FlockTheme.spacing.lg)) {
+                EnhancedCustomRuleCard(rule = previewRule, onToggle = {}, onEdit = {}, onDelete = {})
             }
         }
     }
+}
 
-    if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            icon = { Icon(Icons.Default.Delete, contentDescription = null) },
-            title = { Text("Delete Heuristic Rule?") },
-            text = { Text("Delete \"${rule.name}\"? This cannot be undone.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDelete()
-                        showDeleteDialog = false
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text("Cancel")
-                }
+@Preview(name = "Custom rule card - advanced, disabled, light")
+@Composable
+private fun CustomRuleCardAdvancedPreview() {
+    FlockYouTheme(darkTheme = false) {
+        ProvideAdvancedMode(advancedMode = true) {
+            Box(Modifier.background(MaterialTheme.colorScheme.background).padding(FlockTheme.spacing.lg)) {
+                EnhancedCustomRuleCard(
+                    rule = previewRule.copy(enabled = false),
+                    onToggle = {},
+                    onEdit = {},
+                    onDelete = {}
+                )
             }
-        )
+        }
     }
 }

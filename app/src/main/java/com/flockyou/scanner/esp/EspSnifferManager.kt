@@ -43,7 +43,9 @@ data class EspSnifferStatus(
     /** Set while a USB device is waiting for the user to allow it. */
     val waitingForPermission: Boolean = false,
     /** Zigbee/Thread devices heard so far (counted only). */
-    val zigbeeThreadDevices: Int = 0
+    val zigbeeThreadDevices: Int = 0,
+    /** PAN/address keys of those devices, e.g. 1A2B/0011223344556677, bounded. */
+    val zigbeeThreadDeviceKeys: List<String> = emptyList()
 ) {
     val capturing: Boolean get() = boards.any { it.capturing }
 }

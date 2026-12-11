@@ -32,7 +32,7 @@ class MainUiFixesTest {
         fpScore = null
     )
 
-    // --- Sort / time range / grouping by last seen (finding 21) ---
+    // --- Sort by first seen, time range by last seen (finding 21, Phase 0) ---
 
     // First seen this morning, still following now
     private val follower = detection("follower", firstSeen = now - 6 * 3_600_000L, lastSeen = now - 60_000L)
@@ -50,15 +50,28 @@ class MainUiFixesTest {
         )
 
     @Test
-    fun `newest first sorts by last seen, not first seen`() {
+    fun `newest first sorts by first seen, so a re-seen device keeps its place`() {
         val ids = filterAndSortDetections(state(), now).map { it.id }
-        assertEquals(listOf("follower", "recent", "old"), ids)
+        assertEquals(listOf("recent", "follower", "old"), ids)
     }
 
     @Test
-    fun `oldest first sorts by last seen ascending`() {
+    fun `oldest first sorts by first seen ascending`() {
         val ids = filterAndSortDetections(state(sort = SortOrder.OLDEST_FIRST), now).map { it.id }
-        assertEquals(listOf("old", "recent", "follower"), ids)
+        assertEquals(listOf("old", "follower", "recent"), ids)
+    }
+
+    @Test
+    fun `equal first-seen times are ordered by id in both directions`() {
+        val b = detection("b", firstSeen = now)
+        val a = detection("a", firstSeen = now)
+        val c = detection("c", firstSeen = now)
+        val s = MainUiState(detections = listOf(b, c, a), hideFalsePositives = false)
+        assertEquals(listOf("a", "b", "c"), filterAndSortDetections(s, now).map { it.id })
+        assertEquals(
+            listOf("a", "b", "c"),
+            filterAndSortDetections(s.copy(sortOrder = SortOrder.OLDEST_FIRST), now).map { it.id }
+        )
     }
 
     @Test
@@ -85,9 +98,14 @@ class MainUiFixesTest {
     }
 
     @Test
-    fun `groups use last seen`() {
+    fun `groups use first seen`() {
+        // First seen six hours ago, seen a minute ago: grouped by when it first appeared
         val groups = groupDetectionsByTime(listOf(follower), now)
-        assertEquals("Just Now", groups.single().first)
+        assertEquals(
+            com.flockyou.ui.components.timeGroupLabel(follower.timestamp, now),
+            groups.single().first
+        )
+        assertTrue(groups.single().first != "Just Now")
     }
 
     @Test

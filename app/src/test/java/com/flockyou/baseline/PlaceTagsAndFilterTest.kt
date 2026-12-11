@@ -14,6 +14,7 @@ import com.flockyou.ui.components.placeBaselineExplanation
 import com.flockyou.ui.components.placeBaselineLabel
 import com.flockyou.ui.screens.MainUiState
 import com.flockyou.ui.screens.computePlaceTags
+import com.flockyou.ui.screens.countBaseline
 import com.flockyou.ui.screens.detectionFilterSignature
 import com.flockyou.ui.screens.entryStatusLabel
 import com.flockyou.ui.screens.filterAndSortDetections
@@ -81,6 +82,17 @@ class PlaceTagsAndFilterTest {
         val hidden = filterAndSortDetections(state.copy(hideBaseline = true), NOW).map { it.id }.toSet()
         // The critical, confirmed, new, learning and unknown devices and the sighting elsewhere stay
         assertEquals(setOf("critical", "confirmed", "new", "learning", "unknown", "elsewhere"), hidden)
+        // The count the filter row shows is what the filter hides
+        assertEquals(detections.size - hidden.size, countBaseline(detections, tags))
+        assertEquals(0, countBaseline(detections, emptyMap()))
+    }
+
+    @Test
+    fun `rows first seen at the same time keep a fixed order by id`() {
+        // Every fixture shares one first-seen time: the history order must still be total
+        val state = MainUiState(detections = detections.shuffled(java.util.Random(7)), hideFalsePositives = false)
+        val ids = filterAndSortDetections(state, NOW).map { it.id }
+        assertEquals(detections.map { it.id }.sorted(), ids)
     }
 
     @Test

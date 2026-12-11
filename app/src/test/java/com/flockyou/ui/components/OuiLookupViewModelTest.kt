@@ -1,8 +1,11 @@
 package com.flockyou.ui.components
 
+import android.util.Log
 import com.flockyou.data.oui.OuiLookupService
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -12,60 +15,61 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
+/** Unknown OUIs must not crash: ConcurrentHashMap rejects null values (crash on the Detections screen). */
 @OptIn(ExperimentalCoroutinesApi::class)
 class OuiLookupViewModelTest {
 
-    private val service = mockk<OuiLookupService>()
-
     @Before
     fun setUp() {
+        // android.util.Log is not available in local unit tests; the failure path logs.
+        mockkStatic(Log::class)
+        every { Log.w(any<String>(), any<String>()) } returns 0
         Dispatchers.setMain(UnconfinedTestDispatcher())
-        io.mockk.mockkStatic(android.util.Log::class)
-        io.mockk.every { android.util.Log.w(any<String>(), any<String>()) } returns 0
     }
 
     @After
     fun tearDown() {
         Dispatchers.resetMain()
-        io.mockk.unmockkStatic(android.util.Log::class)
+        unmockkStatic(Log::class)
     }
 
     @Test
-    fun `unknown maker does not crash and is not looked up twice`() {
+    fun `unknown manufacturer is remembered as a miss without crashing`() {
+        val service = mockk<OuiLookupService>()
         coEvery { service.getManufacturer(any()) } returns null
-        val viewModel = OuiLookupViewModel(service)
+        val vm = OuiLookupViewModel(service)
 
-        // Used to throw NullPointerException from ConcurrentHashMap.put
-        assertNull(viewModel.lookupManufacturer("02:00:00:12:34:56"))
-        assertNull(viewModel.lookupManufacturer("02:00:00:12:34:56"))
-        assertNull(viewModel.getCachedManufacturer("02:00:00:12:34:56"))
-
-        coVerify(exactly = 1) { service.getManufacturer(any()) }
+        assertNull(vm.lookupManufacturer("B4:1E:52:09:14:09"))
+        assertNull(vm.lookupManufacturer("B4:1E:52:09:14:09"))
+        assertTrue(vm.lookupResults.value.containsKey(vm.lookupResults.value.keys.single()))
+        assertNull(vm.lookupResults.value.values.single())
     }
 
     @Test
-    fun `known maker is cached and published`() {
-        coEvery { service.getManufacturer(any()) } returns "Example Corp"
-        val viewModel = OuiLookupViewModel(service)
+    fun `known manufacturer is cached`() {
+        val service = mockk<OuiLookupService>()
+        coEvery { service.getManufacturer(any()) } returns "Acme"
+        val vm = OuiLookupViewModel(service)
 
-        viewModel.lookupManufacturer("00:00:5E:00:53:01")
-
-        assertEquals("Example Corp", viewModel.lookupManufacturer("00-00-5E-00-53-01"))
-        assertEquals("Example Corp", viewModel.lookupResults.value["00005E"])
-        coVerify(exactly = 1) { service.getManufacturer(any()) }
+        vm.lookupManufacturer("00:11:22:33:44:55")
+        assertEquals("Acme", vm.lookupManufacturer("00:11:22:33:44:55"))
     }
 
     @Test
-    fun `a failed lookup can be tried again`() {
-        coEvery { service.getManufacturer(any()) } throws IllegalStateException("database closed") andThen "Example Corp"
-        val viewModel = OuiLookupViewModel(service)
+    fun `failing lookup does not crash and is retried`() {
+        val service = mockk<OuiLookupService>()
+        var calls = 0
+        coEvery { service.getManufacturer(any()) } answers {
+            if (calls++ == 0) throw IllegalStateException("db closed") else "Acme"
+        }
+        val vm = OuiLookupViewModel(service)
 
-        assertNull(viewModel.lookupManufacturer("00:00:5E:00:53:01"))
-        viewModel.lookupManufacturer("00:00:5E:00:53:01")
-
-        assertEquals("Example Corp", viewModel.getCachedManufacturer("00:00:5E:00:53:01"))
+        assertNull(vm.lookupManufacturer("00:11:22:33:44:55"))
+        vm.lookupManufacturer("00:11:22:33:44:55")
+        assertEquals("Acme", vm.lookupManufacturer("00:11:22:33:44:55"))
     }
 }

@@ -1,17 +1,21 @@
 package com.flockyou.ui.screens
 
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.flockyou.data.*
 import com.flockyou.data.model.DeviceType
+import com.flockyou.debug.HiltTestActivity
+import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.theme.FlockYouTheme
 import com.flockyou.utils.TestDataFactory
 import com.flockyou.utils.TestHelpers
+import com.flockyou.utils.TestHelpers.waitForNode
+import com.flockyou.utils.TestHelpers.waitForText
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -21,19 +25,14 @@ import org.junit.runner.RunWith
 import javax.inject.Inject
 
 /**
- * Comprehensive E2E tests for AllDetectionsScreen.
+ * E2E tests for the Detection rules screen (AllDetectionsScreen, Settings > Protection >
+ * Detection rules).
  *
- * Tests cover:
- * 1. Pattern list display and rendering
- * 2. Category and scanner type filtering
- * 3. Search functionality across patterns
- * 4. Custom rules tab with CRUD operations
- * 5. Heuristic rules tab with management
- * 6. Categories tab functionality
- * 7. Empty states and edge cases
- * 8. LazyColumn performance with large datasets
- * 9. Pattern card expansion and details
- * 10. Tab switching and state preservation
+ * The screen calls hiltViewModel(), so it is hosted in the debug-only [HiltTestActivity]
+ * instead of the plain ComponentActivity of createComposeRule().
+ *
+ * Tabs: Patterns, Categories, Custom rules, and (advanced mode only) Technical details. Stored
+ * heuristic rules are listed in Technical details (there is no separate heuristic rules tab).
  */
 @HiltAndroidTest
 @RunWith(AndroidJUnit4::class)
@@ -43,10 +42,13 @@ class AllDetectionsScreenTest {
     var hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeTestRule = createComposeRule()
+    val composeTestRule = createAndroidComposeRule<HiltTestActivity>()
 
     @Inject
     lateinit var ruleSettingsRepository: RuleSettingsRepository
+
+    @Inject
+    lateinit var detectionSettingsRepository: DetectionSettingsRepository
 
     private val context = TestHelpers.getContext()
 
@@ -55,29 +57,24 @@ class AllDetectionsScreenTest {
         hiltRule.inject()
         TestHelpers.clearAppData(context)
         runBlocking {
-            // Clear all custom and heuristic rules
-            val settings = ruleSettingsRepository.settings.first()
-            settings.customRules.forEach { rule ->
-                ruleSettingsRepository.deleteCustomRule(rule.id)
-            }
-            settings.heuristicRules.forEach { rule ->
-                ruleSettingsRepository.deleteHeuristicRule(rule.id)
-            }
+            clearRules()
+            detectionSettingsRepository.setAdvancedMode(false)
         }
     }
 
     @After
     fun cleanup() {
         runBlocking {
-            // Clean up any test data
-            val settings = ruleSettingsRepository.settings.first()
-            settings.customRules.forEach { rule ->
-                ruleSettingsRepository.deleteCustomRule(rule.id)
-            }
-            settings.heuristicRules.forEach { rule ->
-                ruleSettingsRepository.deleteHeuristicRule(rule.id)
-            }
+            clearRules()
+            detectionSettingsRepository.setAdvancedMode(false)
         }
+    }
+
+    private suspend fun clearRules() {
+        val settings = ruleSettingsRepository.settings.first()
+        settings.customRules.forEach { ruleSettingsRepository.deleteCustomRule(it.id) }
+        settings.heuristicRules.forEach { ruleSettingsRepository.deleteHeuristicRule(it.id) }
+        BuiltInRuleCategory.entries.forEach { ruleSettingsRepository.setCategoryEnabled(it, true) }
     }
 
     // ==================== Screen Rendering Tests ====================
@@ -86,13 +83,10 @@ class AllDetectionsScreenTest {
     fun allDetectionsScreen_displaysTopBarWithTitle() {
         launchAllDetectionsScreen()
 
-        composeTestRule
-            .onNodeWithText("All Detections")
-            .assertIsDisplayed()
-
-        composeTestRule
-            .onNodeWithText("Pattern matching and behavioral rules")
-            .assertIsDisplayed()
+        composeTestRule.onNodeWithText("Detection rules").assertIsDisplayed()
+        // Subtitle: "<n> built-in · <m> of yours"
+        composeTestRule.waitForText("built-in", substring = true)
+        composeTestRule.onNodeWithText("0 of yours", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -109,25 +103,13 @@ class AllDetectionsScreenTest {
     }
 
     @Test
-    fun allDetectionsScreen_displaysSummaryCard() {
-        launchAllDetectionsScreen()
+    fun allDetectionsScreen_displaysSignaturePacksAction() {
+        var packsOpened = false
+        launchAllDetectionsScreen(onNavigateToSignaturePacks = { packsOpened = true })
 
-        // Summary card should show counts for built-in, custom, and heuristic rules
-        composeTestRule
-            .onNodeWithText("Built-in")
-            .assertIsDisplayed()
+        composeTestRule.onNodeWithText("Packs").assertIsDisplayed().performClick()
 
-        composeTestRule
-            .onNodeWithText("Pattern")
-            .assertIsDisplayed()
-
-        composeTestRule
-            .onNodeWithText("Heuristic")
-            .assertIsDisplayed()
-
-        composeTestRule
-            .onNodeWithText("Total")
-            .assertIsDisplayed()
+        assertTrue("Packs action should open signature packs", packsOpened)
     }
 
     @Test
@@ -143,162 +125,104 @@ class AllDetectionsScreenTest {
     fun allDetectionsScreen_displaysScannerTypeFilters() {
         launchAllDetectionsScreen()
 
-        // Verify all scanner types are displayed
+        // The chips sit in a horizontally scrolling row, so later ones may be off screen.
         ScannerType.entries.forEach { scannerType ->
             composeTestRule
                 .onNodeWithText(scannerType.displayName)
-                .assertIsDisplayed()
+                .assertExists()
         }
     }
 
     @Test
-    fun allDetectionsScreen_displaysTabs() {
+    fun allDetectionsScreen_displaysTabsInSimpleMode() {
         launchAllDetectionsScreen()
 
-        // Verify all tabs are present
-        composeTestRule.onNodeWithText("All Patterns").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Custom Rules").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Heuristic Rules").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Patterns").assertIsDisplayed()
         composeTestRule.onNodeWithText("Categories").assertIsDisplayed()
-    }
-
-    // ==================== All Patterns Tab Tests ====================
-
-    @Test
-    fun allPatternsTab_displaysBuiltInPatterns() {
-        launchAllDetectionsScreen()
-
-        // Should display some built-in patterns by default
-        composeTestRule.waitForIdle()
-
-        // Check that pattern cards are rendered
-        // Built-in patterns should have various scanner type icons
-        composeTestRule.onAllNodesWithContentDescription("null")
-            .assertCountEquals(0) // Sanity check - no null content
+        composeTestRule.onNodeWithText("Custom rules").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Technical details").assertDoesNotExist()
     }
 
     @Test
-    fun allPatternsTab_displaysCategoryFilters() {
+    fun allDetectionsScreen_advancedModeAddsTechnicalDetailsTab() {
+        enableAdvancedMode()
         launchAllDetectionsScreen()
 
-        composeTestRule.waitForIdle()
+        composeTestRule.waitForText("Technical details")
+        composeTestRule.onNodeWithText("Technical details").assertIsDisplayed()
+    }
 
-        // Category filters should be present
-        val expectedCategories = listOf(
-            "Flock Safety",
-            "Police Tech",
-            "Acoustic Sensors",
-            "MAC Prefixes",
-            "Generic"
-        )
+    // ==================== Patterns Tab Tests ====================
 
-        // At least some categories should be visible
-        // (exact categories depend on built-in patterns)
+    @Test
+    fun patternsTab_displaysCategoryFilterChips() {
+        launchAllDetectionsScreen()
+
+        // Category chips read "<category> (<count>)"; built-in Flock Safety patterns always exist.
+        composeTestRule.waitForText("Flock Safety (", substring = true)
+        composeTestRule
+            .onAllNodesWithText("Flock Safety (", substring = true)
+            .onFirst()
+            .assertExists()
     }
 
     @Test
-    fun allPatternsTab_filtersByCategoryWhenClicked() {
+    fun patternsTab_filtersByCategoryWhenClicked() {
         launchAllDetectionsScreen()
+
+        composeTestRule.waitForText("MAC Prefixes (", substring = true)
+        composeTestRule
+            .onAllNodesWithText("MAC Prefixes (", substring = true)
+            .onFirst()
+            .performScrollTo()
+            .performClick()
 
         composeTestRule.waitForIdle()
-
-        // Find and click a category filter chip
-        // Note: This test assumes at least one category chip is present
-        try {
-            composeTestRule
-                .onAllNodesWithText("Flock Safety", substring = true)
-                .onFirst()
-                .performClick()
-
-            composeTestRule.waitForIdle()
-
-            // After clicking, only patterns in that category should be visible
-            // The chip should show as selected (implementation-dependent)
-        } catch (e: Exception) {
-            // If no Flock Safety patterns exist, test is skipped
-        }
+        composeTestRule
+            .onAllNodesWithText("MAC Prefixes (", substring = true)
+            .onFirst()
+            .assertIsSelected()
     }
 
     @Test
-    fun allPatternsTab_displaysEmptyStateWhenNoMatches() {
+    fun patternsTab_displaysEmptyStateWhenNoMatches() {
         launchAllDetectionsScreen()
 
-        // Search for something that won't match
         composeTestRule
             .onNodeWithText("Search patterns and rules...")
             .performTextInput("XYZNONEXISTENT12345")
 
-        composeTestRule.waitForIdle()
-
-        // Empty state should be shown
-        composeTestRule
-            .onNodeWithText("No patterns found")
-            .assertIsDisplayed()
+        composeTestRule.waitForText("No patterns found")
+        composeTestRule.onNodeWithText("No patterns found").assertIsDisplayed()
     }
 
     @Test
-    fun allPatternsTab_patternCardShowsBasicInfo() {
+    fun patternsTab_showsCustomRulesWithCustomTag() {
+        runBlocking {
+            ruleSettingsRepository.addCustomRule(
+                TestDataFactory.createCustomRule(name = "Patterns Tab Custom", pattern = "PTC.*")
+            )
+        }
         launchAllDetectionsScreen()
 
-        composeTestRule.waitForIdle()
-
-        // Pattern cards should display:
-        // - Scanner type icon
-        // - Pattern name
-        // - Threat score
-        // - Type badge (SSID, BLE, MAC, etc.)
-        // - Description
-        // - Device type
-
-        // Verify at least one pattern card exists with expected structure
-        // (exact assertions depend on which built-in patterns are loaded)
-    }
-
-    @Test
-    fun allPatternsTab_patternCardExpandsOnClick() {
-        launchAllDetectionsScreen()
-
-        composeTestRule.waitForIdle()
-
-        // Find a pattern card and click to expand
-        // Look for expand icons
-        val expandIcons = composeTestRule.onAllNodesWithContentDescription("null")
-
-        // If there are any pattern cards, clicking should expand them
-        // Expanded cards show full pattern, source link, etc.
+        // Custom rules sort first in the Patterns list.
+        composeTestRule.waitForText("Patterns Tab Custom")
+        composeTestRule.onNodeWithText("Patterns Tab Custom").assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("CUSTOM").onFirst().assertExists()
     }
 
     // ==================== Search Functionality Tests ====================
 
     @Test
-    fun allDetectionsScreen_searchFiltersPatternsInAllPatternsTab() {
-        launchAllDetectionsScreen()
-
-        composeTestRule.waitForIdle()
-
-        // Type search query
-        composeTestRule
-            .onNodeWithText("Search patterns and rules...")
-            .performTextInput("Flock")
-
-        composeTestRule.waitForIdle()
-
-        // Results should be filtered
-        // (exact verification depends on built-in patterns containing "Flock")
-    }
-
-    @Test
     fun allDetectionsScreen_searchClearButtonWorks() {
         launchAllDetectionsScreen()
 
-        // Type search query
         composeTestRule
             .onNodeWithText("Search patterns and rules...")
             .performTextInput("test")
 
         composeTestRule.waitForIdle()
 
-        // Clear button should appear
         composeTestRule
             .onNodeWithContentDescription("Clear")
             .assertIsDisplayed()
@@ -306,95 +230,88 @@ class AllDetectionsScreenTest {
 
         composeTestRule.waitForIdle()
 
-        // Search field should be empty
+        // Placeholder is visible again once the field is empty
         composeTestRule
             .onNodeWithText("Search patterns and rules...")
             .assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Clear").assertDoesNotExist()
     }
 
     @Test
-    fun allDetectionsScreen_searchWorksAcrossAllTabs() {
+    fun allDetectionsScreen_searchIsKeptWhenSwitchingTabs() {
+        runBlocking {
+            ruleSettingsRepository.addCustomRule(
+                TestDataFactory.createCustomRule(name = "Wifi Camera Rule", pattern = "CAM.*")
+            )
+            ruleSettingsRepository.addCustomRule(
+                TestDataFactory.createCustomRule(name = "Tracker Rule", pattern = "TRK.*")
+            )
+        }
         launchAllDetectionsScreen()
 
-        // Search in All Patterns tab
         composeTestRule
             .onNodeWithText("Search patterns and rules...")
-            .performTextInput("wifi")
+            .performTextInput("wifi camera")
 
+        composeTestRule.onNodeWithText("Custom rules").performClick()
+
+        composeTestRule.waitForText("Wifi Camera Rule")
+        composeTestRule.onNodeWithText("Tracker Rule").assertDoesNotExist()
+    }
+
+    @Test
+    fun allDetectionsScreen_searchAndFiltersHiddenOnCategoriesTab() {
+        launchAllDetectionsScreen()
+
+        composeTestRule.onNodeWithText("Categories").performClick()
         composeTestRule.waitForIdle()
 
-        // Switch to Custom Rules tab
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Search should still be applied
-        // (if custom rules exist with "wifi", they should be filtered)
+        composeTestRule.onNodeWithText("Search patterns and rules...").assertDoesNotExist()
+        composeTestRule.onNodeWithText(ScannerType.WIFI.displayName).assertDoesNotExist()
     }
 
     // ==================== Scanner Type Filter Tests ====================
 
     @Test
-    fun allDetectionsScreen_scannerTypeFilterWorks() {
+    fun allDetectionsScreen_scannerTypeFilterSelects() {
         launchAllDetectionsScreen()
 
-        composeTestRule.waitForIdle()
-
-        // Click WiFi scanner type filter
         composeTestRule
             .onNodeWithText(ScannerType.WIFI.displayName)
             .performClick()
 
         composeTestRule.waitForIdle()
-
-        // Should filter to only WiFi patterns
-        // The filter chip should show as selected
+        composeTestRule.onNode(hasText(ScannerType.WIFI.displayName) and isSelectable()).assertIsSelected()
     }
 
     @Test
     fun allDetectionsScreen_scannerTypeFilterToggles() {
         launchAllDetectionsScreen()
 
+        val chip = hasText(ScannerType.BLUETOOTH.displayName) and isSelectable()
+        composeTestRule.onNode(chip).performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNode(chip).assertIsSelected()
 
-        // Click to select
-        composeTestRule
-            .onNodeWithText(ScannerType.BLUETOOTH.displayName)
-            .performClick()
-
+        composeTestRule.onNode(chip).performClick()
         composeTestRule.waitForIdle()
-
-        // Click again to deselect
-        composeTestRule
-            .onNodeWithText(ScannerType.BLUETOOTH.displayName)
-            .performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Filter should be cleared, all patterns visible again
+        composeTestRule.onNode(chip).assertIsNotSelected()
     }
 
     @Test
-    fun allDetectionsScreen_multipleScannerTypeFiltersNotAllowed() {
+    fun allDetectionsScreen_scannerTypeFilterIsSingleSelect() {
         launchAllDetectionsScreen()
 
+        val wifi = hasText(ScannerType.WIFI.displayName) and isSelectable()
+        val ble = hasText(ScannerType.BLUETOOTH.displayName) and isSelectable()
+
+        composeTestRule.onNode(wifi).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNode(ble).performClick()
         composeTestRule.waitForIdle()
 
-        // Click WiFi filter
-        composeTestRule
-            .onNodeWithText(ScannerType.WIFI.displayName)
-            .performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Click Bluetooth filter
-        composeTestRule
-            .onNodeWithText(ScannerType.BLUETOOTH.displayName)
-            .performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Only Bluetooth should be selected (toggles, not multi-select)
+        composeTestRule.onNode(ble).assertIsSelected()
+        composeTestRule.onNode(wifi).assertIsNotSelected()
     }
 
     // ==================== Custom Rules Tab Tests ====================
@@ -403,367 +320,375 @@ class AllDetectionsScreenTest {
     fun customRulesTab_displaysEmptyStateWhenNoRules() {
         launchAllDetectionsScreen()
 
-        // Switch to Custom Rules tab
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
+        composeTestRule.onNodeWithText("Custom rules").performClick()
 
-        composeTestRule.waitForIdle()
-
-        // Empty state should be displayed
-        composeTestRule
-            .onNodeWithText("No Custom Rules")
-            .assertIsDisplayed()
-
+        composeTestRule.waitForText("No Custom Rules")
+        composeTestRule.onNodeWithText("No Custom Rules").assertIsDisplayed()
         composeTestRule
             .onNodeWithText("Add pattern-based rules to detect specific devices")
             .assertIsDisplayed()
-
-        composeTestRule
-            .onNodeWithText("Add Custom Rule")
-            .assertIsDisplayed()
+        composeTestRule.onNodeWithText("Add Custom Rule").assertIsDisplayed()
     }
 
     @Test
     fun customRulesTab_showsAddButtonInTopBar() {
         launchAllDetectionsScreen()
 
-        // Switch to Custom Rules tab
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
+        // Only the Custom rules tab offers the add action
+        composeTestRule.onNodeWithContentDescription("Add Custom Rule").assertDoesNotExist()
 
+        composeTestRule.onNodeWithText("Custom rules").performClick()
         composeTestRule.waitForIdle()
 
-        // Add button should be visible in top bar
         composeTestRule
             .onNodeWithContentDescription("Add Custom Rule")
             .assertIsDisplayed()
     }
 
     @Test
-    fun customRulesTab_displaysCustomRules() = runTest {
-        // Add a custom rule using TestDataFactory
+    fun customRulesTab_displaysCustomRules() {
         val testRule = TestDataFactory.createCustomRule(
             name = "Test Surveillance Camera",
             pattern = "(?i)^SURV-CAM-.*",
             threatScore = 85,
             enabled = true
         )
-        ruleSettingsRepository.addCustomRule(testRule)
+        runBlocking { ruleSettingsRepository.addCustomRule(testRule) }
 
         launchAllDetectionsScreen()
+        openCustomRulesTab()
 
-        // Switch to Custom Rules tab
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Rule should be displayed
-        composeTestRule
-            .onNodeWithText("Test Surveillance Camera")
-            .assertIsDisplayed()
-
-        composeTestRule
-            .onNodeWithText("(?i)^SURV-CAM-.*")
-            .assertIsDisplayed()
-
-        composeTestRule
-            .onNodeWithText("Test pattern for surveillance cameras")
-            .assertIsDisplayed()
+        composeTestRule.waitForText("Test Surveillance Camera")
+        composeTestRule.onNodeWithText("Test Surveillance Camera").assertIsDisplayed()
+        composeTestRule.onNodeWithText("(?i)^SURV-CAM-.*").assertIsDisplayed()
+        composeTestRule.onNodeWithText(testRule.description).assertIsDisplayed()
     }
 
     @Test
-    fun customRulesTab_displaysMultipleRules() = runTest {
-        // Add multiple custom rules using TestDataFactory
-        val rules = TestDataFactory.createMultipleCustomRules(3)
-        rules.forEach { ruleSettingsRepository.addCustomRule(it) }
+    fun customRulesTab_displaysMultipleRules() {
+        runBlocking {
+            TestDataFactory.createMultipleCustomRules(3).forEach { ruleSettingsRepository.addCustomRule(it) }
+        }
 
         launchAllDetectionsScreen()
+        openCustomRulesTab()
 
-        // Switch to Custom Rules tab
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
-
-        composeTestRule.waitForIdle()
-
-        // All rules should be displayed
+        composeTestRule.waitForText("Custom Rule 0")
         composeTestRule.onNodeWithText("Custom Rule 0").assertIsDisplayed()
         composeTestRule.onNodeWithText("Custom Rule 1").assertIsDisplayed()
         composeTestRule.onNodeWithText("Custom Rule 2").assertIsDisplayed()
     }
 
     @Test
-    fun customRulesTab_ruleCardShowsThreatScore() = runTest {
-        val testRule = TestDataFactory.createCustomRule(
-            name = "High Threat Rule",
-            pattern = "THREAT.*",
-            threatScore = 95
-        )
-        ruleSettingsRepository.addCustomRule(testRule)
+    fun customRulesTab_ruleCardShowsThreatScore() {
+        runBlocking {
+            ruleSettingsRepository.addCustomRule(
+                TestDataFactory.createCustomRule(name = "High Threat Rule", pattern = "THREAT.*", threatScore = 95)
+            )
+        }
 
         launchAllDetectionsScreen()
+        openCustomRulesTab()
 
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
-        composeTestRule.waitForIdle()
-
-        // Threat score should be displayed
-        composeTestRule
-            .onNodeWithText("Score: 95", substring = true)
-            .assertIsDisplayed()
+        composeTestRule.waitForText("Score: 95")
+        composeTestRule.onNodeWithText("Score: 95").assertIsDisplayed()
     }
 
     @Test
-    fun customRulesTab_ruleCardShowsRuleType() = runTest {
-        val testRule = TestDataFactory.createCustomRule(
-            name = "BLE Test Rule",
-            pattern = "BLE_DEVICE.*",
-            type = RuleType.BLE_NAME_REGEX,
-            threatScore = 80
-        )
-        ruleSettingsRepository.addCustomRule(testRule)
+    fun customRulesTab_ruleCardShowsRuleType() {
+        runBlocking {
+            ruleSettingsRepository.addCustomRule(
+                TestDataFactory.createCustomRule(
+                    name = "BLE Test Rule",
+                    pattern = "BLE_DEVICE.*",
+                    type = RuleType.BLE_NAME_REGEX,
+                    threatScore = 80
+                )
+            )
+        }
 
         launchAllDetectionsScreen()
+        openCustomRulesTab()
 
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
-        composeTestRule.waitForIdle()
-
-        // Rule type display name should be shown
-        composeTestRule
-            .onNodeWithText(RuleType.BLE_NAME_REGEX.displayName)
-            .assertIsDisplayed()
+        composeTestRule.waitForText("BLE Test Rule")
+        composeTestRule.onNodeWithText(RuleType.BLE_NAME_REGEX.displayName).assertIsDisplayed()
     }
 
     @Test
-    fun customRulesTab_toggleSwitchEnablesDisablesRule() = runTest {
-        val testRule = TestDataFactory.createCustomRule(
-            name = "Toggle Test Rule",
-            pattern = "TOGGLE.*",
-            enabled = true
-        )
-        ruleSettingsRepository.addCustomRule(testRule)
+    fun customRulesTab_toggleSwitchDisablesRule() {
+        val testRule = TestDataFactory.createCustomRule(name = "Toggle Test Rule", pattern = "TOGGLE.*", enabled = true)
+        runBlocking { ruleSettingsRepository.addCustomRule(testRule) }
 
         launchAllDetectionsScreen()
+        openCustomRulesTab()
 
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
-        composeTestRule.waitForIdle()
+        composeTestRule.waitForText("Toggle Test Rule")
+        composeTestRule.onNode(isToggleable()).assertIsOn().performClick()
 
-        // Find the switch (it should be checked)
-        composeTestRule
-            .onNode(hasContentDescription("").and(hasClickAction()))
-            .assertExists()
-
-        // Toggle the switch
-        composeTestRule
-            .onNode(hasContentDescription("").and(hasClickAction()))
-            .performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Verify rule is disabled in repository
-        val settings = ruleSettingsRepository.settings.first()
-        val updatedRule = settings.customRules.find { it.id == testRule.id }
-        assertFalse("Rule should be disabled", updatedRule?.enabled ?: true)
+        composeTestRule.waitUntil(TestHelpers.UI_TIMEOUT_MS) {
+            runBlocking {
+                ruleSettingsRepository.settings.first().customRules.find { it.id == testRule.id }?.enabled == false
+            }
+        }
+        composeTestRule.onNodeWithText("DISABLED").assertIsDisplayed()
     }
 
     @Test
-    fun customRulesTab_disabledRuleShowsDisabledBadge() = runTest {
-        val testRule = TestDataFactory.createCustomRule(
-            name = "Disabled Rule",
-            pattern = "DISABLED.*",
-            enabled = false
-        )
-        ruleSettingsRepository.addCustomRule(testRule)
+    fun customRulesTab_disabledRuleShowsDisabledBadge() {
+        runBlocking {
+            ruleSettingsRepository.addCustomRule(
+                TestDataFactory.createCustomRule(name = "Disabled Rule", pattern = "DISABLED.*", enabled = false)
+            )
+        }
 
         launchAllDetectionsScreen()
+        openCustomRulesTab()
 
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
-        composeTestRule.waitForIdle()
-
-        // Should show DISABLED badge
-        composeTestRule
-            .onNodeWithText("DISABLED")
-            .assertIsDisplayed()
+        composeTestRule.waitForText("Disabled Rule")
+        composeTestRule.onNodeWithText("DISABLED").assertIsDisplayed()
+        composeTestRule.onNode(isToggleable()).assertIsOff()
     }
 
     @Test
-    fun customRulesTab_ruleCardExpandsToShowFullPattern() = runTest {
-        val testRule = TestDataFactory.createCustomRule(
-            name = "Expandable Rule",
-            pattern = "(?i)^VERY_LONG_PATTERN_FOR_TESTING_EXPANSION.*"
-        )
-        ruleSettingsRepository.addCustomRule(testRule)
+    fun customRulesTab_ruleCardExpandsToShowActions() {
+        runBlocking {
+            ruleSettingsRepository.addCustomRule(
+                TestDataFactory.createCustomRule(
+                    name = "Expandable Rule",
+                    pattern = "(?i)^VERY_LONG_PATTERN_FOR_TESTING_EXPANSION.*"
+                )
+            )
+        }
 
         launchAllDetectionsScreen()
+        openCustomRulesTab()
 
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
+        composeTestRule.waitForText("Expandable Rule")
+        composeTestRule.onNodeWithText("Edit").assertDoesNotExist()
+
+        composeTestRule.onNodeWithText("Expandable Rule").performClick()
         composeTestRule.waitForIdle()
 
-        // Click the card to expand
-        composeTestRule
-            .onNodeWithText("Expandable Rule")
-            .performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Full pattern should be visible when expanded
         composeTestRule
             .onNodeWithText("(?i)^VERY_LONG_PATTERN_FOR_TESTING_EXPANSION.*")
             .assertIsDisplayed()
+        composeTestRule.onNodeWithText("Edit").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Delete").assertIsDisplayed()
     }
 
     @Test
-    fun customRulesTab_filtersBySearchQuery() = runTest {
-        val rules = listOf(
-            TestDataFactory.createCustomRule(name = "Camera Rule", pattern = "CAM.*", type = RuleType.SSID_REGEX),
-            TestDataFactory.createCustomRule(name = "Tracker Rule", pattern = "TRACK.*", type = RuleType.BLE_NAME_REGEX)
-        )
-        rules.forEach { ruleSettingsRepository.addCustomRule(it) }
+    fun customRulesTab_deleteRuleAfterConfirmation() {
+        val testRule = TestDataFactory.createCustomRule(name = "Delete Me Rule", pattern = "DEL.*")
+        runBlocking { ruleSettingsRepository.addCustomRule(testRule) }
 
         launchAllDetectionsScreen()
+        openCustomRulesTab()
 
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
-        composeTestRule.waitForIdle()
+        composeTestRule.waitForText("Delete Me Rule")
+        composeTestRule.onNodeWithText("Delete Me Rule").performClick()
+        composeTestRule.onNodeWithText("Delete").performClick()
 
-        // Search for "Camera"
+        composeTestRule.waitForText("Delete rule?")
+        composeTestRule.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+
+        composeTestRule.waitUntil(TestHelpers.UI_TIMEOUT_MS) {
+            runBlocking { ruleSettingsRepository.settings.first().customRules.none { it.id == testRule.id } }
+        }
+        composeTestRule.waitForText("No Custom Rules")
+    }
+
+    @Test
+    fun customRulesTab_advancedModeShowsDetectedDeviceType() {
+        enableAdvancedMode()
+        runBlocking {
+            ruleSettingsRepository.addCustomRule(
+                TestDataFactory.createCustomRule(
+                    name = "Advanced Rule",
+                    pattern = "ADV.*",
+                    deviceType = DeviceType.FLOCK_SAFETY_CAMERA
+                )
+            )
+        }
+
+        launchAllDetectionsScreen()
+        openCustomRulesTab()
+
+        composeTestRule.waitForText("Detects: ${DeviceType.FLOCK_SAFETY_CAMERA.name}")
+        composeTestRule.onNodeWithText("Detects: ${DeviceType.FLOCK_SAFETY_CAMERA.name}").assertIsDisplayed()
+    }
+
+    @Test
+    fun customRulesTab_filtersBySearchQuery() {
+        runBlocking {
+            ruleSettingsRepository.addCustomRule(
+                TestDataFactory.createCustomRule(name = "Camera Rule", pattern = "CAM.*", type = RuleType.SSID_REGEX)
+            )
+            ruleSettingsRepository.addCustomRule(
+                TestDataFactory.createCustomRule(name = "Tracker Rule", pattern = "TRACK.*", type = RuleType.BLE_NAME_REGEX)
+            )
+        }
+
+        launchAllDetectionsScreen()
+        openCustomRulesTab()
+        composeTestRule.waitForText("Tracker Rule")
+
         composeTestRule
             .onNodeWithText("Search patterns and rules...")
             .performTextInput("Camera")
 
-        composeTestRule.waitForIdle()
-
-        // Only Camera Rule should be visible
+        // The search is debounced; wait for the list to update
+        composeTestRule.waitUntil(TestHelpers.UI_TIMEOUT_MS) {
+            composeTestRule.onAllNodesWithText("Tracker Rule").fetchSemanticsNodes().isEmpty()
+        }
         composeTestRule.onNodeWithText("Camera Rule").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Tracker Rule").assertDoesNotExist()
     }
 
     @Test
-    fun customRulesTab_filtersByScannerType() = runTest {
-        val rules = listOf(
-            TestDataFactory.createCustomRule(name = "WiFi Rule", pattern = "WIFI.*", type = RuleType.SSID_REGEX),
-            TestDataFactory.createCustomRule(name = "BLE Rule", pattern = "BLE.*", type = RuleType.BLE_NAME_REGEX)
-        )
-        rules.forEach { ruleSettingsRepository.addCustomRule(it) }
+    fun customRulesTab_filtersByScannerType() {
+        runBlocking {
+            ruleSettingsRepository.addCustomRule(
+                TestDataFactory.createCustomRule(name = "WiFi Rule", pattern = "WIFI.*", type = RuleType.SSID_REGEX)
+            )
+            ruleSettingsRepository.addCustomRule(
+                TestDataFactory.createCustomRule(name = "BLE Rule", pattern = "BLE.*", type = RuleType.BLE_NAME_REGEX)
+            )
+        }
 
         launchAllDetectionsScreen()
+        openCustomRulesTab()
+        composeTestRule.waitForText("BLE Rule")
 
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
-        composeTestRule.waitForIdle()
+        composeTestRule.onNode(hasText(ScannerType.WIFI.displayName) and isSelectable()).performClick()
 
-        // Filter by WiFi scanner type
-        composeTestRule
-            .onNodeWithText(ScannerType.WIFI.displayName)
-            .performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Only WiFi Rule should be visible
+        composeTestRule.waitUntil(TestHelpers.UI_TIMEOUT_MS) {
+            composeTestRule.onAllNodesWithText("BLE Rule").fetchSemanticsNodes().isEmpty()
+        }
         composeTestRule.onNodeWithText("WiFi Rule").assertIsDisplayed()
-        composeTestRule.onNodeWithText("BLE Rule").assertDoesNotExist()
     }
 
     @Test
-    fun customRulesTab_showsEmptyStateAfterFiltering() = runTest {
-        val testRule = TestDataFactory.createCustomRule(
-            name = "WiFi Only Rule",
-            pattern = "WIFI.*",
-            type = RuleType.SSID_REGEX
-        )
-        ruleSettingsRepository.addCustomRule(testRule)
+    fun customRulesTab_showsEmptyStateAfterFiltering() {
+        runBlocking {
+            ruleSettingsRepository.addCustomRule(
+                TestDataFactory.createCustomRule(name = "WiFi Only Rule", pattern = "WIFI.*", type = RuleType.SSID_REGEX)
+            )
+        }
 
         launchAllDetectionsScreen()
+        openCustomRulesTab()
+        composeTestRule.waitForText("WiFi Only Rule")
 
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
-        composeTestRule.waitForIdle()
-
-        // Filter by Cellular (should match nothing)
         composeTestRule
-            .onNodeWithText(ScannerType.CELLULAR.displayName)
+            .onNode(hasText(ScannerType.CELLULAR.displayName) and isSelectable())
+            .performScrollTo()
             .performClick()
 
-        composeTestRule.waitForIdle()
-
-        // Empty state should show "No Matching Rules"
-        composeTestRule
-            .onNodeWithText("No Matching Rules")
-            .assertIsDisplayed()
-
-        composeTestRule
-            .onNodeWithText("Try a different search or filter")
-            .assertIsDisplayed()
+        composeTestRule.waitForText("No Matching Rules")
+        composeTestRule.onNodeWithText("No Matching Rules").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Try a different search or filter").assertIsDisplayed()
     }
 
-    // ==================== Heuristic Rules Tab Tests ====================
+    // ==================== Heuristic rules (Technical details, advanced mode) ====================
 
     @Test
-    fun heuristicRulesTab_displaysEmptyStateWhenNoRules() {
+    fun technicalDetails_listsStoredHeuristicRules() {
+        enableAdvancedMode()
+        runBlocking {
+            ruleSettingsRepository.addHeuristicRule(
+                TestDataFactory.createHeuristicRule(
+                    name = "Stingray Detection",
+                    description = "Detects potential IMSI catcher",
+                    field = HeuristicField.CELL_ENCRYPTION_LEVEL,
+                    operator = HeuristicOperator.LESS_THAN,
+                    value = "3",
+                    deviceType = DeviceType.STINGRAY_IMSI,
+                    threatScore = 95
+                )
+            )
+        }
+
         launchAllDetectionsScreen()
+        openTechnicalDetailsTab()
 
-        // Switch to Heuristic Rules tab
-        composeTestRule.onNodeWithText("Heuristic Rules").performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Empty state should be displayed
-        composeTestRule
-            .onNodeWithText("No Heuristic Rules")
-            .assertIsDisplayed()
-    }
-
-    @Test
-    fun heuristicRulesTab_showsAddButtonInTopBar() {
-        launchAllDetectionsScreen()
-
-        // Switch to Heuristic Rules tab
-        composeTestRule.onNodeWithText("Heuristic Rules").performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Add button should be visible in top bar
-        composeTestRule
-            .onNodeWithContentDescription("Add Heuristic Rule")
-            .assertIsDisplayed()
+        scrollTechnicalListTo(hasText("Stingray Detection"))
+        composeTestRule.onNodeWithText("Stingray Detection").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Detects potential IMSI catcher").assertExists()
     }
 
     @Test
-    fun heuristicRulesTab_displaysHeuristicRules() = runTest {
-        // Add a heuristic rule using TestDataFactory
-        val testRule = TestDataFactory.createHeuristicRule(
-            name = "Stingray Detection",
-            description = "Detects potential IMSI catcher",
-            field = HeuristicField.CELL_ENCRYPTION_LEVEL,
-            operator = HeuristicOperator.LESS_THAN,
-            value = "3",
-            deviceType = DeviceType.STINGRAY_IMSI,
-            threatScore = 95
-        )
-        ruleSettingsRepository.addHeuristicRule(testRule)
+    fun technicalDetails_deletesHeuristicRuleAfterConfirmation() {
+        enableAdvancedMode()
+        val rule = TestDataFactory.createHeuristicRule(name = "Removable Heuristic", description = "To be deleted")
+        runBlocking { ruleSettingsRepository.addHeuristicRule(rule) }
 
         launchAllDetectionsScreen()
+        openTechnicalDetailsTab()
 
-        // Switch to Heuristic Rules tab
-        composeTestRule.onNodeWithText("Heuristic Rules").performClick()
+        scrollTechnicalListTo(hasText("Delete") and hasClickAction())
+        composeTestRule.onNode(hasText("Delete") and hasClickAction()).performClick()
 
+        composeTestRule.waitForText("Delete heuristic rule?")
+        composeTestRule.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+
+        composeTestRule.waitUntil(TestHelpers.UI_TIMEOUT_MS) {
+            runBlocking { ruleSettingsRepository.settings.first().heuristicRules.none { it.id == rule.id } }
+        }
+    }
+
+    @Test
+    fun technicalDetails_showsPatternCounts() {
+        enableAdvancedMode()
+        launchAllDetectionsScreen()
+        openTechnicalDetailsTab()
+
+        composeTestRule.waitForText("Pattern counts")
+        composeTestRule.onNodeWithText("SSID patterns").assertExists()
+        composeTestRule.onNodeWithText("BLE name patterns").assertExists()
+        composeTestRule.onNodeWithText("MAC prefixes").assertExists()
+    }
+
+    @Test
+    fun technicalDetails_notReachableInSimpleMode() {
+        runBlocking {
+            ruleSettingsRepository.addHeuristicRule(
+                TestDataFactory.createHeuristicRule(name = "Hidden Heuristic", description = "Simple mode")
+            )
+        }
+        launchAllDetectionsScreen()
         composeTestRule.waitForIdle()
 
-        // Rule should be displayed
-        composeTestRule
-            .onNodeWithText("Stingray Detection")
-            .assertIsDisplayed()
-
-        composeTestRule
-            .onNodeWithText("Detects potential IMSI catcher")
-            .assertIsDisplayed()
+        composeTestRule.onNodeWithText("Technical details").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Hidden Heuristic").assertDoesNotExist()
     }
 
     // ==================== Categories Tab Tests ====================
 
     @Test
-    fun categoriesTab_displaysCategories() {
+    fun categoriesTab_displaysBuiltInCategories() {
         launchAllDetectionsScreen()
 
-        // Switch to Categories tab
         composeTestRule.onNodeWithText("Categories").performClick()
+        composeTestRule.waitForText("Built-in categories")
 
-        composeTestRule.waitForIdle()
+        BuiltInRuleCategory.entries.forEach { category ->
+            composeTestRule.onNodeWithText(category.displayName).assertExists()
+        }
+        composeTestRule.onNodeWithText("Reset categories").assertIsNotEnabled()
+    }
 
-        // Should display device type categories
-        // (exact categories depend on implementation)
+    @Test
+    fun categoriesTab_toggleDisablesCategory() {
+        launchAllDetectionsScreen()
+
+        composeTestRule.onNodeWithText("Categories").performClick()
+        composeTestRule.waitForText(BuiltInRuleCategory.POLICE_TECH.displayName)
+
+        composeTestRule.onNodeWithText(BuiltInRuleCategory.POLICE_TECH.displayName).performClick()
+
+        composeTestRule.waitUntil(TestHelpers.UI_TIMEOUT_MS) {
+            runBlocking { !ruleSettingsRepository.settings.first().policeTechEnabled }
+        }
+        composeTestRule.onNodeWithText("Reset categories").assertIsEnabled()
     }
 
     // ==================== Tab Switching Tests ====================
@@ -772,114 +697,90 @@ class AllDetectionsScreenTest {
     fun allDetectionsScreen_tabSwitchingWorks() {
         launchAllDetectionsScreen()
 
-        // Start on All Patterns tab
-        composeTestRule.onNodeWithText("All Patterns").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Patterns").assertIsSelected()
 
-        // Switch to Custom Rules
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
-        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Custom rules").performClick()
+        composeTestRule.waitForText("No Custom Rules")
 
-        // Switch to Heuristic Rules
-        composeTestRule.onNodeWithText("Heuristic Rules").performClick()
-        composeTestRule.waitForIdle()
-
-        // Switch to Categories
         composeTestRule.onNodeWithText("Categories").performClick()
-        composeTestRule.waitForIdle()
+        composeTestRule.waitForText("Built-in categories")
 
-        // Switch back to All Patterns
-        composeTestRule.onNodeWithText("All Patterns").performClick()
-        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Patterns").performClick()
+        composeTestRule.waitForText("Search patterns and rules...")
     }
 
     @Test
-    fun allDetectionsScreen_tabBadgesShowCounts() = runTest {
-        // Add custom and heuristic rules using TestDataFactory
-        ruleSettingsRepository.addCustomRule(
-            TestDataFactory.createCustomRule(name = "Rule 1", pattern = "TEST.*")
-        )
-        ruleSettingsRepository.addHeuristicRule(
-            TestDataFactory.createHeuristicRule(name = "Heuristic 1", description = "Test")
-        )
+    fun allDetectionsScreen_customRulesTabBadgeShowsCount() {
+        runBlocking {
+            ruleSettingsRepository.addCustomRule(TestDataFactory.createCustomRule(name = "Rule 1", pattern = "ONE.*"))
+            ruleSettingsRepository.addCustomRule(TestDataFactory.createCustomRule(name = "Rule 2", pattern = "TWO.*"))
+        }
 
         launchAllDetectionsScreen()
 
-        composeTestRule.waitForIdle()
-
-        // Custom Rules tab should show badge with count
-        // Heuristic Rules tab should show badge with count
-        // (Exact assertion depends on how badges are rendered)
+        composeTestRule.waitForText("2 of yours", substring = true)
+        composeTestRule.onNodeWithText("2", useUnmergedTree = true).assertExists()
     }
 
     // ==================== Performance Tests ====================
 
     @Test
-    fun allPatternsTab_handlesLargePatternList() = runTest {
-        // Add many custom rules to test LazyColumn performance
-        val largeRuleSet = TestDataFactory.createMultipleCustomRules(50)
-        largeRuleSet.forEach { ruleSettingsRepository.addCustomRule(it) }
+    fun patternsTab_handlesLargeRuleList() {
+        runBlocking {
+            TestDataFactory.createMultipleCustomRules(50).forEach { ruleSettingsRepository.addCustomRule(it) }
+        }
 
         launchAllDetectionsScreen()
 
-        composeTestRule.waitForIdle()
-
-        // Should render without crashing or freezing
-        // LazyColumn should handle scrolling efficiently
+        composeTestRule.waitForText("50 of yours", substring = true)
         composeTestRule.onRoot().assertExists()
     }
 
     @Test
-    fun allPatternsTab_lazyColumnKeysPreventFlicker() = runTest {
-        // Add custom rules
-        val rules = TestDataFactory.createMultipleCustomRules(10)
-        rules.forEach { ruleSettingsRepository.addCustomRule(it) }
+    fun customRulesTab_scrollsLargeRuleList() {
+        runBlocking {
+            TestDataFactory.createMultipleCustomRules(30).forEach { ruleSettingsRepository.addCustomRule(it) }
+        }
 
         launchAllDetectionsScreen()
-        composeTestRule.waitForIdle()
+        openCustomRulesTab()
+        composeTestRule.waitForText("Custom Rule 0")
 
-        // Switch to All Patterns tab
-        composeTestRule.onNodeWithText("All Patterns").performClick()
-        composeTestRule.waitForIdle()
-
-        // Items should have stable keys (tested by no crash/recomposition)
-        composeTestRule.onRoot().assertExists()
+        composeTestRule
+            .onNode(hasScrollToIndexAction())
+            .performScrollToNode(hasText("Custom Rule 29"))
+        composeTestRule.onNodeWithText("Custom Rule 29").assertIsDisplayed()
     }
 
     // ==================== Edge Cases ====================
 
     @Test
-    fun allDetectionsScreen_handlesVeryLongPatternName() = runTest {
+    fun allDetectionsScreen_handlesVeryLongRuleName() {
         val longName = "A".repeat(200)
-        val testRule = TestDataFactory.createCustomRule(
-            name = longName,
-            pattern = "TEST.*"
-        )
-        ruleSettingsRepository.addCustomRule(testRule)
+        runBlocking {
+            ruleSettingsRepository.addCustomRule(TestDataFactory.createCustomRule(name = longName, pattern = "TEST.*"))
+        }
 
         launchAllDetectionsScreen()
+        openCustomRulesTab()
 
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
-        composeTestRule.waitForIdle()
-
-        // Should handle long names gracefully (truncation, ellipsis)
+        composeTestRule.waitForText(longName)
         composeTestRule.onRoot().assertExists()
     }
 
     @Test
-    fun allDetectionsScreen_handlesVeryLongPattern() = runTest {
+    fun allDetectionsScreen_handlesVeryLongPattern() {
         val longPattern = "(?i)^" + "VERY_LONG_PATTERN_".repeat(20) + ".*"
-        val testRule = TestDataFactory.createCustomRule(
-            name = "Long Pattern Rule",
-            pattern = longPattern
-        )
-        ruleSettingsRepository.addCustomRule(testRule)
+        runBlocking {
+            ruleSettingsRepository.addCustomRule(
+                TestDataFactory.createCustomRule(name = "Long Pattern Rule", pattern = longPattern)
+            )
+        }
 
         launchAllDetectionsScreen()
+        openCustomRulesTab()
 
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
-        composeTestRule.waitForIdle()
-
-        // Should handle long patterns gracefully
+        composeTestRule.waitForText("Long Pattern Rule")
         composeTestRule.onNodeWithText("Long Pattern Rule").assertIsDisplayed()
     }
 
@@ -887,58 +788,43 @@ class AllDetectionsScreenTest {
     fun allDetectionsScreen_handlesSpecialCharactersInSearch() {
         launchAllDetectionsScreen()
 
-        // Search with special regex characters
         composeTestRule
             .onNodeWithText("Search patterns and rules...")
             .performTextInput(".*[^test]\\d+")
 
         composeTestRule.waitForIdle()
-
-        // Should not crash with special characters
         composeTestRule.onRoot().assertExists()
     }
 
     @Test
-    fun allDetectionsScreen_searchIsCaseInsensitive() = runTest {
-        val testRule = TestDataFactory.createCustomRule(
-            name = "CaseSensitiveTest",
-            pattern = "TEST.*"
-        )
-        ruleSettingsRepository.addCustomRule(testRule)
+    fun allDetectionsScreen_searchIsCaseInsensitive() {
+        runBlocking {
+            ruleSettingsRepository.addCustomRule(
+                TestDataFactory.createCustomRule(name = "CaseSensitiveTest", pattern = "TEST.*")
+            )
+        }
 
         launchAllDetectionsScreen()
+        openCustomRulesTab()
 
-        composeTestRule.onNodeWithText("Custom Rules").performClick()
-        composeTestRule.waitForIdle()
-
-        // Search with lowercase
         composeTestRule
             .onNodeWithText("Search patterns and rules...")
             .performTextInput("casesensitive")
 
-        composeTestRule.waitForIdle()
-
-        // Should match despite case difference
+        composeTestRule.waitForText("CaseSensitiveTest")
         composeTestRule.onNodeWithText("CaseSensitiveTest").assertIsDisplayed()
     }
 
     @Test
-    fun allDetectionsScreen_handlesEmptyPatternString() = runTest {
-        // Edge case: empty pattern (should not be allowed in production, but test resilience)
-        val testRule = TestDataFactory.createCustomRule(
-            name = "Empty Pattern Rule",
-            pattern = ""
-        )
-
+    fun allDetectionsScreen_handlesEmptyPatternString() {
+        val testRule = TestDataFactory.createCustomRule(name = "Empty Pattern Rule", pattern = "")
         try {
-            ruleSettingsRepository.addCustomRule(testRule)
+            runBlocking { ruleSettingsRepository.addCustomRule(testRule) }
 
             launchAllDetectionsScreen()
+            openCustomRulesTab()
 
-            composeTestRule.onNodeWithText("Custom Rules").performClick()
             composeTestRule.waitForIdle()
-
-            // Should display without crashing
             composeTestRule.onRoot().assertExists()
         } catch (e: Exception) {
             // If validation prevents empty patterns, that's also acceptable
@@ -946,33 +832,53 @@ class AllDetectionsScreenTest {
     }
 
     @Test
-    fun allDetectionsScreen_summaryCardUpdatesWithRuleChanges() = runTest {
+    fun allDetectionsScreen_subtitleUpdatesWithRuleChanges() {
         launchAllDetectionsScreen()
+        composeTestRule.waitForText("0 of yours", substring = true)
 
-        composeTestRule.waitForIdle()
+        runBlocking {
+            ruleSettingsRepository.addCustomRule(TestDataFactory.createCustomRule(name = "New Rule", pattern = "NEW.*"))
+        }
 
-        // Get initial counts from summary card
-        // Note: Built-in count is static, but custom count should be 0
-
-        // Add a custom rule using TestDataFactory
-        ruleSettingsRepository.addCustomRule(
-            TestDataFactory.createCustomRule(
-                name = "New Rule",
-                pattern = "NEW.*"
-            )
-        )
-
-        composeTestRule.waitForIdle()
-
-        // Summary card should update to reflect new rule
-        // (Exact assertion depends on how reactive the UI is)
+        composeTestRule.waitForText("1 of yours", substring = true)
     }
 
     // ==================== Helper Functions ====================
 
-    private fun launchAllDetectionsScreen(onNavigateBack: () -> Unit = {}) {
+    private fun enableAdvancedMode() {
+        runBlocking { detectionSettingsRepository.setAdvancedMode(true) }
+    }
+
+    private fun openCustomRulesTab() {
+        composeTestRule.onNodeWithText("Custom rules").performClick()
+        composeTestRule.waitForIdle()
+    }
+
+    private fun openTechnicalDetailsTab() {
+        composeTestRule.waitForText("Technical details")
+        composeTestRule.onNodeWithText("Technical details").performClick()
+        composeTestRule.waitForText("Pattern counts")
+    }
+
+    /** The Technical details tab is one LazyColumn; scroll it until [matcher] is composed. */
+    private fun scrollTechnicalListTo(matcher: SemanticsMatcher) {
+        composeTestRule.waitForNode(hasScrollToIndexAction())
+        composeTestRule.onNode(hasScrollToIndexAction()).performScrollToNode(matcher)
+    }
+
+    private fun launchAllDetectionsScreen(
+        onNavigateBack: () -> Unit = {},
+        onNavigateToSignaturePacks: () -> Unit = {}
+    ) {
         composeTestRule.setContent {
-            AllDetectionsScreen(onNavigateBack = onNavigateBack)
+            FlockYouTheme {
+                ProvideAdvancedMode(repository = detectionSettingsRepository) {
+                    AllDetectionsScreen(
+                        onNavigateBack = onNavigateBack,
+                        onNavigateToSignaturePacks = onNavigateToSignaturePacks
+                    )
+                }
+            }
         }
     }
 }

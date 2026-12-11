@@ -313,7 +313,7 @@ class RuleBasedAnalyzer @Inject constructor() {
             append(" | Method: ${detection.detectionMethod.name}")
             append(" | Signal: ${SignalLabels.value(detection)}")
             append(" | Score: ${detection.threatScore}/100")
-            detection.macAddress?.let { append(" | MAC: ${it.take(8)}...") }
+            promptAddressLine(detection.macAddress, "MAC") { "${it.take(8)}..." }?.let { append(" | $it") }
             detection.matchedPatterns?.let { append(" | Patterns: $it") }
         }
     }

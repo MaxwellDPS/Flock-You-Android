@@ -1,0 +1,43 @@
+<!-- card
+group: Components
+title: Swipeable detection row
+description: SwipeableDetectionRow(model, detection, onClick, onMarkReviewed, onMarkFalsePositive) in ui/components/SwipeableDetectionRow.kt. The Detections list item; a DetectionRow with swipe marks. Replaces SwipeableDetectionCard.
+height: 900
+-->
+<p class="ds-label">At rest - a DetectionRow; a tap opens the full detail on the first tap</p>
+<div class="card finding sev-high"><div class="stripe"></div><div class="body">
+  <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+    <div class="proto-cellular c" style="width:40px;height:40px;border-radius:var(--fy-radius-sm);background:var(--fy-surface-variant);display:grid;place-items:center;flex:none">{{icon:cell_tower}}</div>
+    <div class="grow" style="min-width:0">
+      <div class="t-title-medium ellipsis">Possible cell-site simulator</div>
+      <div class="t-body-small muted ellipsis">Cellular &middot; 5G &rarr; 2G while still</div>
+    </div>
+    <div class="side" style="display:flex;flex-direction:column;align-items:flex-end;gap:var(--fy-space-xs)"><span class="badge compact sev-high">{{icon:warning}}HIGH</span><span class="t-label-small muted">14:02</span></div>
+  </div>
+</div></div>
+<p class="ds-label">Swiping start to end - Mark reviewed (icon + word, never colour alone)</p>
+<div class="card row" style="background:var(--fy-primary-container);color:var(--fy-on-primary-container);gap:var(--fy-space-sm);min-height:72px;padding:0 var(--fy-space-lg)">{{icon:check_circle}}<span class="t-label-large">Mark reviewed</span></div>
+<p class="ds-label">Swiping end to start - Mark false positive ("Safe")</p>
+<div class="card row" style="background:var(--fy-surface-variant);color:var(--fy-on-surface);gap:var(--fy-space-sm);min-height:72px;padding:0 var(--fy-space-lg);justify-content:flex-end"><span class="t-label-large">Mark false positive</span>{{icon:shield}}</div>
+<p class="ds-label">After a verdict - dimmed to opacity 0.6, "Safe" badge, swipe and its accessibility actions off</p>
+<div class="card finding sev-low" style="opacity:0.6"><div class="stripe"></div><div class="body">
+  <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+    <div class="proto-ble c" style="width:40px;height:40px;border-radius:var(--fy-radius-sm);background:var(--fy-surface-variant);display:grid;place-items:center;flex:none">{{icon:bluetooth}}</div>
+    <div class="grow" style="min-width:0">
+      <div class="t-title-medium ellipsis">Ring doorbell</div>
+      <div class="t-body-small muted ellipsis">Bluetooth LE &middot; own device</div>
+    </div>
+    <div class="side" style="display:flex;flex-direction:column;align-items:flex-end;gap:var(--fy-space-xs)"><span class="chip tone-inactive">Safe</span><span class="t-label-small muted">09:41</span></div>
+  </div>
+</div></div>
+<p class="ds-label">Snackbar after a mark (shared app host, above the bottom bar)</p>
+<div class="row" style="background:var(--fy-inverse-surface);color:var(--fy-inverse-on-surface);border-radius:var(--fy-radius-xs);padding:var(--fy-space-md) var(--fy-space-lg);gap:var(--fy-space-md)"><span class="grow t-body-medium">Marked as reviewed</span><span class="t-label-large" style="color:var(--fy-inverse-primary)">Undo</span></div>
+<h3 class="ds-sub">Spec</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Row</td><td><code>DetectionRow(model)</code>; advanced mode adds the identifier, dBm, FP score and analysis state lines (see Detection row)</td></tr>
+  <tr><td>Swipe</td><td>M3 <code>SwipeToDismissBox</code>; the callback runs and the row snaps back, the list updates from data. Never dismisses by itself</td></tr>
+  <tr><td>Accessibility</td><td>custom actions "Mark reviewed" / "Mark false positive", same callbacks; off with the swipe once <code>model.hasUserVerdict</code></td></tr>
+  <tr><td>Markers</td><td><code>isOwnDevice</code> draws "Yours", <code>placeTag</code> draws "Baseline at Home" / "New at Home" above the row</td></tr>
+  <tr><td>Tap</td><td>opens <code>Route.DetectionDetail(id)</code> on the first tap in every mode; nothing expands in place</td></tr>
+  <tr><td>Lists</td><td>key by detection id, <code>contentType</code> per row kind; no <code>hiltViewModel()</code> per item</td></tr>
+</tbody></table>

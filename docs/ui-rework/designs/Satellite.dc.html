@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Satellite and GNSS sensor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0d1117}
+a{color:#00e676;text-decoration:none}a:hover{color:#6aff94}
+svg{flex-shrink:0}
+.card{background:#161b22;border-radius:12px}
+.row{display:flex;align-items:center;gap:12px;padding:10px 16px;min-height:56px;box-sizing:border-box;border-bottom:1px solid #30363d;color:#e1e3e1}
+.h2{margin:0;font-size:14px;font-weight:500}
+.sub{font-size:12px;color:#c0c8c4}
+.mono{font-family:'IBM Plex Mono',monospace;font-size:13px}
+.badge{border-radius:4px;padding:2px 6px;font-size:11px;font-weight:600;white-space:nowrap}
+.kv{display:flex;justify-content:space-between;gap:16px;font-size:14px;min-height:24px;align-items:center}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+<header style="height: 64px; padding: 0 16px 0 4px; display: flex; align-items: center; gap: 4px; flex-shrink: 0">
+<a href="Main.dc.html" aria-label="Back" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #e1e3e1"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg></a>
+<span style="width: 10px; height: 10px; border-radius: 3px; background: #b39ddb"></span>
+<h1 style="flex: 1; margin: 0 0 0 6px; font-size: 22px; font-weight: 500">Satellite and GNSS</h1>
+<label style="display: flex; align-items: center; gap: 8px; font-size: 14px; color: #c0c8c4; min-height: 48px">On
+<span role="switch" aria-checked="true" style="width: 52px; height: 32px; border-radius: 999px; background: #00e676; position: relative; display: inline-block"><span style="position: absolute; right: 4px; top: 4px; width: 24px; height: 24px; border-radius: 999px; background: #003915"></span></span>
+</label>
+</header>
+<main style="flex: 1; overflow-y: auto; padding: 0 16px 24px; display: flex; flex-direction: column; gap: 20px">
+<section style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; align-items: center"><h2 class="h2">Satellite link</h2></div>
+<div class="card" style="padding: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<div style="display: flex; flex-direction: column; gap: 2px"><span class="sub">Connection</span><span style="font-size: 15px">Not connected</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span class="sub">Network</span><span style="font-size: 15px">Terrestrial 5G</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span class="sub">Satellite-capable</span><span style="font-size: 15px">Yes · T-Mobile T-Sat</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span class="sub">Unexpected handoffs</span><span style="font-size: 15px">None in 24 h</span></div>
+</div>
+</section>
+<section style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; align-items: center"><h2 class="h2">Position (GNSS)</h2></div>
+<div class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: baseline; gap: 10px"><span style="font-size: 28px">3D fix</span><span class="sub" style="font-size: 13px">31 satellites · ±4 m · 4 systems</span></div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; align-items: center; gap: 10px; font-size: 13px"><span style="width: 64px">GPS</span><div style="flex: 1; height: 6px; border-radius: 999px; background: #1f2937"><div style="width: 82%; height: 6px; border-radius: 999px; background: #4db6ac"></div></div><span class="mono" style="font-size: 12px">11 · 38 dB</span></div>
+<div style="display: flex; align-items: center; gap: 10px; font-size: 13px"><span style="width: 64px">Galileo</span><div style="flex: 1; height: 6px; border-radius: 999px; background: #1f2937"><div style="width: 70%; height: 6px; border-radius: 999px; background: #4db6ac"></div></div><span class="mono" style="font-size: 12px">8 · 35 dB</span></div>
+<div style="display: flex; align-items: center; gap: 10px; font-size: 13px"><span style="width: 64px">GLONASS</span><div style="flex: 1; height: 6px; border-radius: 999px; background: #1f2937"><div style="width: 55%; height: 6px; border-radius: 999px; background: #4db6ac"></div></div><span class="mono" style="font-size: 12px">7 · 31 dB</span></div>
+<div style="display: flex; align-items: center; gap: 10px; font-size: 13px"><span style="width: 64px">BeiDou</span><div style="flex: 1; height: 6px; border-radius: 999px; background: #1f2937"><div style="width: 48%; height: 6px; border-radius: 999px; background: #4db6ac"></div></div><span class="mono" style="font-size: 12px">5 · 29 dB</span></div>
+</div>
+<span class="sub" style="font-size: 13px">No signs of spoofing or jamming. Signal strengths vary normally between satellites.</span>
+</div>
+</section>
+<section style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; align-items: center"><h2 class="h2">What this sensor watches</h2></div>
+<p style="margin: 0; font-size: 14px; line-height: 20px; color: #c0c8c4">Unexpected switches to satellite networks, which can mean your mobile signal is being blocked, and GPS spoofing or jamming that fakes or hides your position.</p>
+</section>
+<sc-if value="{{ simple }}" hint-placeholder-val="{{ true }}">
+<button type="button" aria-expanded="false" style="height: 56px; border-radius: 12px; border: 0; background: #161b22; color: #e1e3e1; font: 500 14px 'IBM Plex Sans', sans-serif; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; flex-shrink: 0">Technical details<span class="sub">Advanced mode shows all</span></button>
+</sc-if>
+<sc-if value="{{ advanced }}" hint-placeholder-val="{{ false }}">
+<section style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; align-items: center"><h2 class="h2">Technical details</h2><span class="badge" style="background: #294055; color: #a6d4fa">ADVANCED</span></div>
+<div class="card" style="padding: 12px 16px; display: flex; flex-direction: column; gap: 6px">
+<div class="kv"><span class="sub" style="font-size: 13px">NTN state</span><span class="mono">IDLE · not provisioned</span></div>
+<div class="kv"><span class="sub" style="font-size: 13px">Satellite API</span><span class="mono">Android 15 SatelliteManager · supported</span></div>
+<div class="kv"><span class="sub" style="font-size: 13px">NR-ARFCN</span><span class="mono">520110 · n41 · terrestrial</span></div>
+<div class="kv"><span class="sub" style="font-size: 13px">C/N0 spread</span><span class="mono">σ 3.8 dB (spoof < 0.15)</span></div>
+<div class="kv"><span class="sub" style="font-size: 13px">AGC</span><span class="mono">normal · 2.1</span></div>
+<div class="kv"><span class="sub" style="font-size: 13px">Clock drift</span><span class="mono">+12 ns/s</span></div>
+<div class="kv"><span class="sub" style="font-size: 13px">OSNMA</span><span class="mono">authenticated · 6 Galileo</span></div>
+<div class="kv"><span class="sub" style="font-size: 13px">Raw measurements</span><span class="mono">31 rows ▸</span></div>
+</div>
+</section>
+</sc-if>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"advanced": {"editor": "boolean", "default": true, "section": "Mode"}, "$preview": {"width": 390, "height": 844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const adv = this.props.advanced ?? true;
+    return { advanced: adv, simple: !adv };
+  }
+}
+</script>
+</body>
+</html>

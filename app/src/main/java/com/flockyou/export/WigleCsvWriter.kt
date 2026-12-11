@@ -1,6 +1,7 @@
 package com.flockyou.export
 
 import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionAddress
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.export.ExportEscaping.csvRfc4180
 
@@ -27,7 +28,7 @@ import com.flockyou.export.ExportEscaping.csvRfc4180
  *
  * Each row is one observation: the time is the device's last sighting, which is the moment the
  * stored RSSI and position were recorded. Rows without a position are skipped (WiGLE cannot
- * place them). Text is not rewritten to defuse spreadsheet formulas, since WiGLE needs the
+ * place them), and so are rows whose macAddress is not a hardware address (see [wigleAddress]). Text is not rewritten to defuse spreadsheet formulas, since WiGLE needs the
  * exact SSID; open the file in a spreadsheet with that in mind.
  */
 object WigleCsvWriter {
@@ -68,7 +69,15 @@ object WigleCsvWriter {
         val rowCount: Int get() = wifiRows + bleRows + cellRows
     }
 
-    private val MAC_REGEX = Regex("^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
+    /**
+     * WiGLE rows are keyed by a real BSSID / Bluetooth address. The detection macAddress column
+     * also holds row keys that are not addresses (raw-frame "rts-cts-flood:..." / "probe-for:...",
+     * sniffer-board "esp-rf-...", anomaly UUIDs, peer tokens; see [DetectionAddress]); WiGLE would
+     * reject those, so such rows are skipped and counted in [Result.skipped]. Addresses written
+     * with "-" separators are normalised to ":".
+     */
+    internal fun wigleAddress(d: Detection): String? =
+        DetectionAddress.deviceAddressOrNull(d.macAddress)?.replace('-', ':')?.lowercase()
     private val CHANNEL_REGEX = Regex("(?:^|[,\\s])channel:(\\d{1,3})(?:[,\\s]|$)")
     private val SECURITY_REGEX = Regex("(?:^|[,\\s])security:([A-Za-z0-9_]+)(?:[,\\s]|$)")
     // Line written by BleDetectionHandler.formatRawBleData: "  0x004C: <hex>"
@@ -120,13 +129,13 @@ object WigleCsvWriter {
     ).joinToString(",") { csvRfc4180(oneLine(it)) }
 
     private fun wifiRow(d: Detection): String? {
-        val mac = d.macAddress?.trim()?.takeIf { MAC_REGEX.matches(it) } ?: return null
+        val mac = wigleAddress(d) ?: return null
         val lat = d.latitude ?: return null
         val lon = d.longitude ?: return null
         val channel = d.rawData?.let { CHANNEL_REGEX.find(it) }?.groupValues?.get(1)?.toIntOrNull()
         val security = d.rawData?.let { SECURITY_REGEX.find(it) }?.groupValues?.get(1)
         return row(
-            key = mac.lowercase(),
+            key = mac,
             name = d.ssid.orEmpty(),
             capabilities = security?.let { "[$it]" }.orEmpty(),
             timeMs = d.lastSeenTimestamp,
@@ -141,12 +150,12 @@ object WigleCsvWriter {
     }
 
     private fun bleRow(d: Detection): String? {
-        val mac = d.macAddress?.trim()?.takeIf { MAC_REGEX.matches(it) } ?: return null
+        val mac = wigleAddress(d) ?: return null
         val lat = d.latitude ?: return null
         val lon = d.longitude ?: return null
         val mfgr = d.rawData?.let { BLE_MFGR_REGEX.find(it) }?.groupValues?.get(1)?.toIntOrNull(16)
         return row(
-            key = mac.lowercase(),
+            key = mac,
             name = d.deviceName.orEmpty(),
             capabilities = "[LE]",
             timeMs = d.lastSeenTimestamp,

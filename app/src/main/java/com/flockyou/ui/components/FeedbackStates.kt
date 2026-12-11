@@ -1,5 +1,6 @@
 package com.flockyou.ui.components
 
+import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -155,29 +156,36 @@ private fun StateMessage(
             tint = iconTint
         )
         Spacer(modifier = Modifier.height(FlockTheme.spacing.lg))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center
-        )
-        if (message != null) {
-            Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
+        // Title, message and footnote are read as one heading node ("No detections yet. Start scanning to ...");
+        // the action button stays a separate node.
+        Column(
+            modifier = Modifier.semantics(mergeDescendants = true) { heading() },
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center
             )
-        }
-        if (footnote != null) {
-            Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
-            Text(
-                text = footnote,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
+            if (message != null) {
+                Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+            if (footnote != null) {
+                Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+                Text(
+                    text = footnote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
         if (actionLabel != null && onAction != null) {
             Spacer(modifier = Modifier.height(FlockTheme.spacing.lg))

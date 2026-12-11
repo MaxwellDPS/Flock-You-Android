@@ -1,0 +1,21 @@
+<!-- card
+group: Components
+title: Top bar
+description: FlockTopBar(title, onBack, hue, actions, scrollBehavior) in ui/components/FlockTopBar.kt. The app bar of every screen.
+height: 420
+-->
+<p class="ds-label">Home style - title and actions</p>
+<div class="phone" style="border-radius:var(--fy-radius-md)">
+  <div class="appbar"><span class="grow">Flock You</span><span class="icon-btn" role="img" aria-label="Search">{{icon:search}}</span><span class="icon-btn" role="img" aria-label="Settings">{{icon:tune}}</span></div>
+</div>
+<p class="ds-label">Sensor style - back, protocol hue square, trailing switch</p>
+<div class="phone" style="border-radius:var(--fy-radius-md)">
+  <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back">{{icon:arrow_back}}</span><span class="proto-cellular" style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-xs);background:var(--c);flex:none;margin-right:var(--fy-space-sm)"></span><span class="grow ellipsis">Cellular</span><span class="switch on" role="switch" aria-checked="true" style="margin-right:var(--fy-space-md)"></span></div>
+</div>
+<h3 class="ds-sub">Spec</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Colours</td><td>container <code>background</code> (scrolled: <code>surface</code>); title and back icon <code>onBackground</code>; actions <code>onSurfaceVariant</code></td></tr>
+  <tr><td>Title</td><td><code>titleLarge</code>, one line, ellipsized</td></tr>
+  <tr><td>Back</td><td><code>AutoMirrored ArrowBack</code>, "Back", at least <code>sizes.touchTarget</code></td></tr>
+  <tr><td>Insets</td><td><code>TopAppBarDefaults.windowInsets</code> (edge-to-edge)</td></tr>
+</tbody></table>

@@ -19,6 +19,10 @@ import com.flockyou.ai.importModel
 import com.flockyou.ai.isAiCoreAvailable
 import com.flockyou.ai.isGeminiNanoSupported
 import com.flockyou.ai.retryAiEngine
+import com.flockyou.ai.aiBackendLabel
+import com.flockyou.ai.geminiNanoUnavailableMessage
+import com.flockyou.ai.isPlayServicesInstalled
+import com.flockyou.data.LlmEnginePreference
 import com.flockyou.data.AiModel
 import com.flockyou.data.AiModelStatus
 import com.flockyou.data.AiSettings
@@ -34,13 +38,16 @@ import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.worker.BackgroundAnalysisWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -110,6 +117,30 @@ class AiSettingsViewModel @Inject constructor(
     /** Why the active engine differs from the requested one / last LLM failure, or null. */
     val engineNote: StateFlow<String?> = detectionAnalyzer.engineNote
 
+    /**
+     * AICore present (Gemini Nano possible). False until capabilities load, so the screen never
+     * offers Gemini Nano on a phone that does not have it.
+     */
+    val hasAiCore: StateFlow<Boolean> = _deviceCapabilities
+        .map { it?.hasAiCore == true }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private val _playServicesInstalled = MutableStateFlow(false)
+
+    /** Google Play services installed. Only then may the UI suggest updating it. */
+    val playServicesInstalled: StateFlow<Boolean> = _playServicesInstalled.asStateFlow()
+
+    /** Honest label of the AI backend in use, e.g. "Automatic: Gemma (on-device, MediaPipe)". */
+    val backendLabel: StateFlow<String> = combine(aiSettings, activeEngine, hasAiCore) { settings, engine, aiCore ->
+        val preference = LlmEnginePreference.entries.find { it.id == settings.preferredEngine }
+            ?: LlmEnginePreference.AUTO
+        aiBackendLabel(preference, engine, aiCore)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        aiBackendLabel(LlmEnginePreference.AUTO, null, false)
+    )
+
     private val _isRetryingEngine = MutableStateFlow(false)
     val isRetryingEngine: StateFlow<Boolean> = _isRetryingEngine.asStateFlow()
 
@@ -159,6 +190,7 @@ class AiSettingsViewModel @Inject constructor(
 
     private fun loadDeviceCapabilities() {
         viewModelScope.launch {
+            _playServicesInstalled.value = withContext(Dispatchers.IO) { isPlayServicesInstalled(application) }
             val capabilities = detectionAnalyzer.getDeviceCapabilities()
             _deviceCapabilities.value = capabilities
             _availableModels.value = capabilities.supportedModels
@@ -676,12 +708,14 @@ class AiSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val available = detectionAnalyzer.isAiCoreAvailable()
             Log.d(TAG, "AICore available: $available")
-            if (!available) {
-                Toast.makeText(
-                    application,
-                    "AICore not available - update Google Play Services",
-                    Toast.LENGTH_LONG
-                ).show()
+            // Say nothing on phones where Gemini Nano does not exist (no AICore, no Play services)
+            val message = if (available) null else geminiNanoUnavailableMessage(
+                aiCoreInstalled = false,
+                playServicesInstalled = isPlayServicesInstalled(application),
+                deviceSupported = detectionAnalyzer.isGeminiNanoSupported()
+            )
+            if (message != null) {
+                Toast.makeText(application, message, Toast.LENGTH_LONG).show()
             }
         }
     }

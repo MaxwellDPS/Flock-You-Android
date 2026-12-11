@@ -35,6 +35,15 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!--
+        Debug-only empty Hilt host activity for instrumented Compose tests
+        (createAndroidComposeRule<HiltTestActivity>()). Not exported and no intent filters:
+        only the app process and its instrumentation can start it.
+        -->
+        <activity
+            android:name="com.flockyou.debug.HiltTestActivity"
+            android:exported="false" />
     </application>
 
 </manifest>

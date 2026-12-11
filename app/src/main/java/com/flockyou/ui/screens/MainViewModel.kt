@@ -5,25 +5,14 @@ import android.content.Intent
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.work.WorkManager
-import com.flockyou.data.BroadcastSettings
-import com.flockyou.data.BroadcastSettingsRepository
 import com.flockyou.data.DetectionSettingsRepository
 import com.flockyou.data.FlipperUiSettings
 import com.flockyou.data.FlipperUiSettingsRepository
-import com.flockyou.data.NetworkSettings
-import com.flockyou.data.NetworkSettingsRepository
-import com.flockyou.data.OuiSettings
-import com.flockyou.data.OuiSettingsRepository
-import com.flockyou.data.PrivacySettings
 import com.flockyou.data.quietedTrackerTypes
 import com.flockyou.data.PrivacySettingsRepository
 import com.flockyou.data.model.*
 import com.flockyou.data.repository.EphemeralDetectionRepository
 import com.flockyou.data.repository.DetectionRepository
-import com.flockyou.network.OrbotHelper
-import com.flockyou.network.TorAwareHttpClient
-import com.flockyou.network.TorConnectionStatus
 import com.flockyou.scanner.flipper.FlipperClient
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.flipper.FlipperOnboardingRepository
@@ -88,7 +77,12 @@ data class MainUiState(
     val filterThreatLevel: ThreatLevel? = null,
     val filterDeviceTypes: Set<DeviceType> = emptySet(), // Multiple device types now
     val filterMatchAll: Boolean = true, // true = AND, false = OR
-    val hideFalsePositives: Boolean = true, // Hide detections flagged as FP by default
+    // FP hiding. The user's own choice, null = the default for the mode: hidden in simple mode,
+    // shown in advanced mode (nothing is hidden by a default filter there). Read the result
+    // through [effectiveHideFalsePositives], never these fields directly.
+    val hideFalsePositivesOverride: Boolean? = null,
+    // Legacy explicit value (older callers and tests); same meaning as the override, which wins.
+    val hideFalsePositives: Boolean? = null,
     val fpFilterThreshold: Float = 0.6f, // FP score threshold for filtering (MEDIUM_CONFIDENCE)
     // Place profiles: hide detections that are baseline at a saved place (MainViewModelPlaces.kt)
     val hideBaseline: Boolean = false,
@@ -106,6 +100,10 @@ data class MainUiState(
     val filterCustomEndTime: Long? = null,
     val filterSignalStrength: Set<SignalStrength> = emptySet(), // Empty = all signal strengths
     val filterActiveOnly: Boolean = false,
+    // Only detections without a user verdict that are not hidden false positives
+    val filterNeedsReview: Boolean = false,
+    // Minimum severity (compared by ThreatLevel.severity); null = any
+    val filterMinThreatLevel: ThreatLevel? = null,
     // Sort and search
     val sortOrder: SortOrder = SortOrder.NEWEST_FIRST,
     val searchQuery: String = "",
@@ -148,6 +146,15 @@ data class MainUiState(
     val gnssAnomalies: List<com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomaly> = emptyList(),
     val gnssEvents: List<com.flockyou.monitoring.GnssSatelliteMonitor.GnssEvent> = emptyList(),
     val gnssMeasurements: com.flockyou.monitoring.GnssSatelliteMonitor.GnssMeasurementData? = null,
+    // Phase 3 sensor streams (collected in MainViewModelSensors.kt)
+    val gnssMonitorStatus: com.flockyou.service.SubsystemStatus = com.flockyou.service.SubsystemStatus.Idle,
+    val cellInfoReport: com.flockyou.service.cellinfo.CellInfoReport? = null,
+    val wifiEvents: List<com.flockyou.service.RogueWifiMonitor.WifiEvent> = emptyList(),
+    val rfEvents: List<com.flockyou.service.RfSignalAnalyzer.RfEvent> = emptyList(),
+    val ultrasonicEvents: List<com.flockyou.service.UltrasonicDetector.UltrasonicEvent> = emptyList(),
+    val shannonAnomalies: List<com.flockyou.shannon.ShannonAnomaly> = emptyList(),
+    val shannonStatistics: com.flockyou.shannon.ShannonDiagStatistics? = null,
+    val serviceFlags: com.flockyou.service.ServiceFlags = com.flockyou.service.ServiceFlags(),
     // Detector health status
     val detectorHealth: Map<String, com.flockyou.service.DetectorHealthStatus> = emptyMap(),
     // Scan statistics
@@ -161,9 +168,6 @@ data class MainUiState(
     val dismissedCorrelationIds: Set<String> = emptySet(),
     // Related detection counts (detectionId -> count of related)
     val relatedDetectionCounts: Map<String, Int> = emptyMap(),
-    // Selection mode for batch actions
-    val selectionMode: Boolean = false,
-    val selectedDetectionIds: Set<String> = emptySet(),
     // View mode
     val viewMode: DetectionViewMode = DetectionViewMode.TIMELINE,
     // UI settings
@@ -188,7 +192,11 @@ data class MainUiState(
     val flipperIsScanningForDevices: Boolean = false,
     val flipperConnectionRssi: Int? = null,
     val flipperShowDevicePicker: Boolean = false
-)
+) {
+    /** Whether false positives are hidden: the user's choice, else hidden only in simple mode. */
+    val effectiveHideFalsePositives: Boolean
+        get() = hideFalsePositivesOverride ?: hideFalsePositives ?: !advancedMode
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -197,13 +205,8 @@ class MainViewModel @Inject constructor(
     internal val repository: DetectionRepository,
     internal val ephemeralRepository: EphemeralDetectionRepository,
     internal val settingsRepository: DetectionSettingsRepository,
-    internal val ouiSettingsRepository: OuiSettingsRepository,
-    internal val networkSettingsRepository: NetworkSettingsRepository,
-    internal val broadcastSettingsRepository: BroadcastSettingsRepository,
+    // Ephemeral mode decides which store the list and edits use
     internal val privacySettingsRepository: PrivacySettingsRepository,
-    internal val orbotHelper: OrbotHelper,
-    internal val torAwareHttpClient: TorAwareHttpClient,
-    internal val workManager: WorkManager,
     internal val detectionAnalyzer: com.flockyou.ai.DetectionAnalyzer,
     internal val crossDomainAnalyzer: com.flockyou.ai.correlation.CrossDomainAnalyzer,
     internal val serviceConnection: ScanningServiceConnection,  // Injected singleton
@@ -233,6 +236,65 @@ class MainViewModel @Inject constructor(
     internal val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
+    // Feature slices of uiState (MainFeatureFlows.kt / MainFeatureState.kt): screens collect only
+    // the slice they show; filtering, sorting and grouping run on Dispatchers.Default.
+    internal val featureFlows = MainFeatureFlows(viewModelScope, _uiState, ownDeviceKeys, { d, keys -> isOwnDevice(d, keys) })
+    val scanStatusState: StateFlow<ScanStatusUiState> get() = featureFlows.scanStatus
+    val homeModuleCounts: StateFlow<HomeModuleCounts> get() = featureFlows.homeModuleCounts
+    val topBarState: StateFlow<TopBarUiState> get() = featureFlows.topBar
+    val detectionFilterState: StateFlow<DetectionFilterUiState> get() = featureFlows.detectionFilter
+    val detectionListState: StateFlow<DetectionListUiState> get() = featureFlows.detectionList
+    val aiAnalysisState: StateFlow<AiAnalysisUiState> get() = featureFlows.aiAnalysis
+    val cellularState: StateFlow<CellularUiState> get() = featureFlows.cellular
+    val satelliteState: StateFlow<SatelliteUiState> get() = featureFlows.satellite
+    val gnssState: StateFlow<GnssUiState> get() = featureFlows.gnss
+    val wifiSecurityState: StateFlow<WifiSecurityUiState> get() = featureFlows.wifiSecurity
+    val rfState: StateFlow<RfUiState> get() = featureFlows.rf
+    val ultrasonicState: StateFlow<UltrasonicUiState> get() = featureFlows.ultrasonic
+    val nearbyState: StateFlow<NearbyUiState> get() = featureFlows.nearby
+    val serviceHealthState: StateFlow<ServiceHealthUiState> get() = featureFlows.serviceHealth
+    val flipperState: StateFlow<FlipperUiState> get() = featureFlows.flipper
+    val bluetoothState: StateFlow<BluetoothSensorUiState> get() = featureFlows.bluetooth
+    val sensorHealthState: StateFlow<SensorHealthUiState> get() = featureFlows.sensorHealth
+    /** Named Shannon modem-diagnostics state (Service health "Modem diagnostics" row). */
+    val shannonStatus: StateFlow<com.flockyou.shannon.ShannonStatusReport> get() = serviceConnection.shannonStatus
+
+    /** Sensor on/off switches of the SensorScreen header (MainViewModelSensors.kt). */
+    internal val sensorSwitches = SensorSwitches(viewModelScope, application, settingsRepository, privacySettingsRepository)
+    val sensorEnabledState: StateFlow<Map<DetectionProtocol, Boolean>> get() = sensorSwitches.enabled
+
+    /** Home screen state (HomeFeatureFlows.kt): 1 Hz, derived on Dispatchers.Default. */
+    val homeState: StateFlow<HomeUiState> = homeUiStateFlow(
+        viewModelScope, _uiState, serviceConnection.serviceFlags, serviceConnection.batteryState
+    )
+
+    /**
+     * ESP32 sniffer and Wi-Fi monitor status (MainFeatureFlows.kt). Not part of MainUiState or
+     * any other slice: only the screens that show it collect it (service health, ESP32 settings,
+     * the Wi-Fi / BLE / RF sensor screens, Nearby), so sniffer ticks recompose nothing else.
+     */
+    val hardwareState: StateFlow<HardwareState> = hardwareStateFlow(serviceConnection.serviceFlags)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HardwareState())
+
+    /** Badge of the Detections destination: detections that need the user's attention. */
+    val detectionsBadgeCount: StateFlow<Int> = detectionsBadgeCountFlow(viewModelScope, homeState)
+
+    /** The app-wide advanced mode switch, for composables that only need the mode. */
+    val advancedMode: StateFlow<Boolean> = settingsRepository.settings
+        .map { it.advancedMode }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    /** Put the history list back in sorted order (see StableListOrder.kt). */
+    fun requestListReorder() = featureFlows.requestReorder()
+
+    /** The live version of one detection, for the detail sheet. */
+    fun observeDetection(id: String): Flow<Detection?> = featureFlows.observeDetection(id)
+
+    // True while a pull-to-refresh is running (see requestRefresh)
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
     // Privilege mode for feasibility-aware UI
     val privilegeMode: com.flockyou.privilege.PrivilegeMode =
         com.flockyou.privilege.PrivilegeModeDetector.detect(application)
@@ -240,48 +302,8 @@ class MainViewModel @Inject constructor(
     // Expose the service connection bound state for debugging
     val serviceConnectionBound: StateFlow<Boolean> = serviceConnection.isBound
 
-    // OUI Settings
-    val ouiSettings: StateFlow<OuiSettings> = ouiSettingsRepository.settings
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = OuiSettings()
-        )
-
-    internal val _isOuiUpdating = MutableStateFlow(false)
-    val isOuiUpdating: StateFlow<Boolean> = _isOuiUpdating.asStateFlow()
-
-    // Network Settings
-    val networkSettings: StateFlow<NetworkSettings> = networkSettingsRepository.settings
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = NetworkSettings()
-        )
-
-    // Broadcast Settings
-    val broadcastSettings: StateFlow<BroadcastSettings> = broadcastSettingsRepository.settings
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = BroadcastSettings()
-        )
-
-    // Privacy Settings
-    val privacySettings: StateFlow<PrivacySettings> = privacySettingsRepository.settings
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = PrivacySettings()
-        )
-
-    // Detection Settings (patterns, thresholds, presets)
-    val detectionSettings: StateFlow<com.flockyou.data.DetectionSettings> = settingsRepository.settings
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = com.flockyou.data.DetectionSettings()
-        )
+    // OUI, network (Tor), broadcast, privacy and detection-settings state lives in
+    // SettingsViewModel; this ViewModel only reads advancedMode and the ephemeral flag.
 
     // Flipper UI Settings
     val flipperUiSettings: StateFlow<FlipperUiSettings> = flipperUiSettingsRepository.settings
@@ -322,18 +344,6 @@ class MainViewModel @Inject constructor(
     // Flipper Setup Wizard state
     internal val _showFlipperSetupWizard = MutableStateFlow(false)
     val showFlipperSetupWizard: StateFlow<Boolean> = _showFlipperSetupWizard.asStateFlow()
-
-    private val _isOrbotInstalled = MutableStateFlow(false)
-    val isOrbotInstalled: StateFlow<Boolean> = _isOrbotInstalled.asStateFlow()
-
-    private val _isOrbotRunning = MutableStateFlow(false)
-    val isOrbotRunning: StateFlow<Boolean> = _isOrbotRunning.asStateFlow()
-
-    internal val _torConnectionStatus = MutableStateFlow<TorConnectionStatus?>(null)
-    val torConnectionStatus: StateFlow<TorConnectionStatus?> = _torConnectionStatus.asStateFlow()
-
-    internal val _isTorTesting = MutableStateFlow(false)
-    val isTorTesting: StateFlow<Boolean> = _isTorTesting.asStateFlow()
 
     // Related detections for the currently selected detection
     private val _relatedDetections = MutableStateFlow<List<Detection>>(emptyList())
@@ -638,9 +648,10 @@ class MainViewModel @Inject constructor(
                 .flatMapLatest { ephemeral ->
                     ephemeralModeActive = ephemeral
                     if (ephemeral) {
+                        // O(n) count: run it on Default, not in the Main collector
                         serviceConnection.ephemeralDetections.map { detections ->
                             Triple(detections, detections.size, countHighThreat(detections))
-                        }
+                        }.flowOn(Dispatchers.Default)
                     } else {
                         combine(
                             repository.allDetections,
@@ -691,41 +702,23 @@ class MainViewModel @Inject constructor(
                 }
         }
 
-        // Check Orbot status periodically
+        // Observe advanced mode and the quiet-tracker brands (only re-copy the state when
+        // one of them changes)
         viewModelScope.launch {
-            while (true) {
-                try {
-                    _isOrbotInstalled.value = orbotHelper.isOrbotInstalled()
-                    if (_isOrbotInstalled.value) {
-                        // Read from the repository: networkSettings is a WhileSubscribed StateFlow
-                        // and only holds defaults unless a settings screen is collecting it.
-                        val settings = networkSettingsRepository.settings.first()
-                        _isOrbotRunning.value = orbotHelper.isOrbotRunning(
-                            settings.torProxyHost,
-                            settings.torProxyPort
-                        )
-                    } else {
-                        _isOrbotRunning.value = false
-                    }
-                } catch (e: Exception) {
-                    Log.e("MainViewModel", "Error checking Orbot status", e)
+            settingsRepository.settings
+                .map { it.advancedMode to it.quietedTrackerTypes() }
+                .distinctUntilChanged()
+                .collect { (advanced, quieted) ->
+                    _uiState.update { it.copy(advancedMode = advanced, quietedTrackerTypes = quieted) }
                 }
-                delay(5000) // Check every 5 seconds
-            }
-        }
-
-        // Observe advanced mode setting
-        viewModelScope.launch {
-            settingsRepository.settings.collect { settings ->
-                _uiState.update { it.copy(advancedMode = settings.advancedMode, quietedTrackerTypes = settings.quietedTrackerTypes()) }
-            }
         }
 
         // Sync ephemeral mode to FlipperScannerManager when privacy settings change
         viewModelScope.launch {
-            privacySettingsRepository.settings.collect { settings ->
-                flipperScannerManager.setEphemeralMode(settings.ephemeralModeEnabled)
-            }
+            privacySettingsRepository.settings
+                .map { it.ephemeralModeEnabled }
+                .distinctUntilChanged()
+                .collect { ephemeral -> flipperScannerManager.setEphemeralMode(ephemeral) }
         }
 
         // Observe error log from service via IPC
@@ -819,6 +812,9 @@ class MainViewModel @Inject constructor(
         // Flipper onboarding bookkeeping + one-time auto-connect (MainViewModelFlipper.kt)
         initFlipperIntegration()
 
+        // Phase 3 sensor streams: events, cell info report, Shannon, GNSS monitor status, flags
+        startSensorCollectors()
+
         // Request the current state after all collectors are set up
         // This ensures state updates will be properly received
         serviceConnection.requestState()
@@ -885,74 +881,10 @@ class MainViewModel @Inject constructor(
         _uiState.update { it.copy(viewMode = mode) }
     }
 
-    // --- Batch/selection actions ---
-
-    fun toggleSelectionMode() {
-        _uiState.update {
-            if (it.selectionMode) {
-                // Exiting selection mode - clear selections
-                it.copy(selectionMode = false, selectedDetectionIds = emptySet())
-            } else {
-                it.copy(selectionMode = true)
-            }
-        }
-    }
-
-    fun toggleDetectionSelection(detectionId: String) {
-        _uiState.update { state ->
-            val newSelection = if (detectionId in state.selectedDetectionIds) {
-                state.selectedDetectionIds - detectionId
-            } else {
-                state.selectedDetectionIds + detectionId
-            }
-            state.copy(selectedDetectionIds = newSelection)
-        }
-    }
-
-    fun selectAllDetections(detectionIds: List<String>) {
-        _uiState.update { it.copy(selectedDetectionIds = detectionIds.toSet()) }
-    }
-
-    fun batchMarkReviewed() {
-        viewModelScope.launch {
-            val detections = _uiState.value.detections.filter {
-                it.id in _uiState.value.selectedDetectionIds
-            }
-            detections.forEach { detection ->
-                val updated = liveRow(detection).copy(
-                    fpCategory = "USER_REVIEWED",
-                    fpReason = "Manually reviewed and dismissed by user",
-                    analyzedAt = System.currentTimeMillis()
-                )
-                if (!storeUpdate(updated)) return@launch
-            }
-            _uiState.update { it.copy(selectionMode = false, selectedDetectionIds = emptySet()) }
-        }
-    }
-
-    fun batchMarkFalsePositive() {
-        viewModelScope.launch {
-            val detections = _uiState.value.detections.filter {
-                it.id in _uiState.value.selectedDetectionIds
-            }
-            detections.forEach { detection ->
-                val updated = liveRow(detection).copy(
-                    confirmedThreat = false,
-                    fpScore = 0.9f,
-                    fpCategory = "USER_MARKED_FP",
-                    fpReason = "Manually marked as false positive by user",
-                    analyzedAt = System.currentTimeMillis()
-                )
-                if (!storeUpdate(updated)) return@launch
-            }
-            _uiState.update { it.copy(selectionMode = false, selectedDetectionIds = emptySet()) }
-        }
-    }
-
     // --- Related detection count computation ---
 
     private fun countHighThreat(detections: List<Detection>): Int =
-        detections.count { it.threatLevel == ThreatLevel.CRITICAL || it.threatLevel == ThreatLevel.HIGH }
+        detections.count { it.threatLevel.severity >= ThreatLevel.HIGH.severity }
 
     /**
      * For each detection, the number of other detections that share its MAC address or share its
@@ -1229,14 +1161,6 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun clearAllDetections() {
-        viewModelScope.launch {
-            repository.deleteAllDetections()
-        }
-        // Ephemeral-mode detections live in the scanning service's memory
-        serviceConnection.clearEphemeralDetections()
-    }
-
     fun clearErrors() {
         serviceConnection.clearErrors()
     }
@@ -1264,9 +1188,18 @@ class MainViewModel @Inject constructor(
      * This triggers the service to send all current state to the UI.
      */
     fun requestRefresh() {
+        // One refresh at a time: a pull made while one is running is ignored
+        if (!_isRefreshing.compareAndSet(expect = false, update = true)) return
+        val countBefore = _uiState.value.totalCount
         serviceConnection.requestState()
         viewModelScope.launch {
-            refreshDetections()
+            try {
+                refreshDetections()
+                requestListReorder()
+            } finally {
+                _isRefreshing.value = false
+            }
+            _userMessages.tryEmit(refreshResultMessage(_uiState.value.totalCount - countBefore))
         }
     }
 
@@ -1281,12 +1214,13 @@ class MainViewModel @Inject constructor(
         try {
             val detections = repository.getAllDetectionsSnapshot()
             val totalCount = repository.getTotalDetectionCount()
+            val highThreatCount = withContext(Dispatchers.Default) { countHighThreat(detections) }
             if (ephemeralModeActive) return
             _uiState.update {
                 it.copy(
                     detections = detections,
                     totalCount = totalCount,
-                    highThreatCount = countHighThreat(detections)
+                    highThreatCount = highThreatCount
                 )
             }
         } catch (e: Exception) {

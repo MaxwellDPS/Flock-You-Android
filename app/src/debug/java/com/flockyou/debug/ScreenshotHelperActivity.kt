@@ -6,8 +6,18 @@ import android.content.SharedPreferences
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
+import com.flockyou.data.DetectionSettingsRepository
+import com.flockyou.data.LockMethod
+import com.flockyou.data.repository.DetectionRepository
+import com.flockyou.security.AppLockManager
 import com.flockyou.testmode.TestModeOrchestrator
+import com.flockyou.ui.EmergencyAlertActivity
+import com.flockyou.ui.buildEmergencyAlertExtras
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -43,11 +53,24 @@ import javax.inject.Inject
  *   - normal_environment (INFO - baseline)
  *   - drone_surveillance (HIGH threat)
  *
- * Available Routes:
- *   main, map, settings, nearby, all_detections, detection_settings,
- *   security, privacy, nuke_settings, rf_detection, ultrasonic_detection,
- *   satellite_detection, wifi_security, ai_settings, service_health,
- *   flipper_settings, active_probes, test_mode, notifications
+ * Routes: any legacy route name of com.flockyou.ui.navigation.Route (home, detections,
+ *   nearby, map, cellular, bluetooth, gnss, satellite_detection, wifi_security, rf_detection,
+ *   ultrasonic_detection, flipper, settings, protection, service_health, ...). The special
+ *   route "detection_detail?id=TOP" opens the highest-threat detection in the database.
+ *
+ * 4. Advanced mode (the single app-wide switch):
+ *    adb shell am start -a com.flockyou.debug.ADVANCED_MODE --ez enabled true \
+ *        -n com.flockyou.debug/.debug.ScreenshotHelperActivity
+ *
+ * 5. Full-screen alert for the highest-threat detection (no sound, no vibration):
+ *    adb shell am start -a com.flockyou.debug.ALERT -n com.flockyou.debug/.debug.ScreenshotHelperActivity
+ *
+ * 6. App lock screen (sets a throwaway PIN and locks; "off" removes the PIN and the lock):
+ *    adb shell am start -a com.flockyou.debug.APP_LOCK --es action on \
+ *        -n com.flockyou.debug/.debug.ScreenshotHelperActivity
+ *
+ * Every action relaunches MainActivity in a fresh task, so the pending route is consumed by a
+ * new composition each time (AppNavHost reads it once, on first composition).
  */
 @AndroidEntryPoint
 class ScreenshotHelperActivity : ComponentActivity() {
@@ -57,6 +80,18 @@ class ScreenshotHelperActivity : ComponentActivity() {
 
         const val ACTION_TEST_MODE = "com.flockyou.debug.TEST_MODE"
         const val ACTION_NAVIGATE = "com.flockyou.debug.NAVIGATE"
+        const val ACTION_ADVANCED_MODE = "com.flockyou.debug.ADVANCED_MODE"
+        const val ACTION_ALERT = "com.flockyou.debug.ALERT"
+        const val ACTION_APP_LOCK = "com.flockyou.debug.APP_LOCK"
+
+        /** Route placeholder id: replaced by the id of the highest-threat detection. */
+        private const val TOP_DETECTION_ID = "TOP"
+
+        /** Throwaway PIN for the lock screen screenshot; removed again by APP_LOCK off. */
+        private const val SCREENSHOT_PIN = "482915"
+
+        /** Outlives the (immediately finished) activity so suspend actions can complete. */
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         // SharedPreferences for navigation commands (cross-process safe)
         private const val PREFS_NAME = "screenshot_helper"
@@ -88,6 +123,15 @@ class ScreenshotHelperActivity : ComponentActivity() {
     @Inject
     lateinit var testModeOrchestrator: TestModeOrchestrator
 
+    @Inject
+    lateinit var detectionSettingsRepository: DetectionSettingsRepository
+
+    @Inject
+    lateinit var detectionRepository: DetectionRepository
+
+    @Inject
+    lateinit var appLockManager: AppLockManager
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleIntent(intent)
@@ -106,6 +150,9 @@ class ScreenshotHelperActivity : ComponentActivity() {
         when {
             intent.action == ACTION_TEST_MODE -> handleTestModeIntent(intent)
             intent.action == ACTION_NAVIGATE -> handleNavigateIntent(intent)
+            intent.action == ACTION_ADVANCED_MODE -> handleAdvancedModeIntent(intent)
+            intent.action == ACTION_ALERT -> handleAlertIntent()
+            intent.action == ACTION_APP_LOCK -> handleAppLockIntent(intent)
             intent.data?.scheme == "flockyou" -> handleDeepLink(intent)
             else -> Log.w(TAG, "Unknown intent: ${intent.action}")
         }
@@ -136,10 +183,67 @@ class ScreenshotHelperActivity : ComponentActivity() {
     private fun handleNavigateIntent(intent: Intent) {
         val route = intent.getStringExtra("route") ?: "main"
         Log.i(TAG, "Navigate to: $route")
-
-        setPendingRoute(this, route)
+        val appContext = applicationContext
+        if (route.endsWith("=$TOP_DETECTION_ID")) {
+            scope.launch {
+                val top = topDetection()
+                if (top == null) {
+                    Log.w(TAG, "No detection to open")
+                    return@launch
+                }
+                setPendingRoute(appContext, route.removeSuffix(TOP_DETECTION_ID) + top.id)
+                launchMainActivity(appContext)
+            }
+            return
+        }
+        setPendingRoute(appContext, route)
         launchMainActivity()
     }
+
+    private fun handleAdvancedModeIntent(intent: Intent) {
+        val enabled = intent.getBooleanExtra("enabled", false)
+        Log.i(TAG, "Advanced mode: $enabled")
+        val appContext = applicationContext
+        scope.launch {
+            detectionSettingsRepository.setAdvancedMode(enabled)
+            launchMainActivity(appContext)
+        }
+    }
+
+    private fun handleAlertIntent() {
+        val appContext = applicationContext
+        scope.launch {
+            val top = topDetection() ?: run {
+                Log.w(TAG, "No detection for the alert")
+                return@launch
+            }
+            val extras = buildEmergencyAlertExtras(top, playSound = false, vibrate = false)
+            appContext.startActivity(EmergencyAlertActivity.createIntent(appContext, extras))
+        }
+    }
+
+    private fun handleAppLockIntent(intent: Intent) {
+        val on = intent.getStringExtra("action") != "off"
+        val appContext = applicationContext
+        scope.launch {
+            if (on) {
+                appLockManager.setPinChecked(SCREENSHOT_PIN)?.let { Log.w(TAG, "PIN rejected: $it") }
+                appLockManager.setLockMethod(LockMethod.PIN)
+                appLockManager.setAppLockEnabled(true)
+                appLockManager.lock()
+            } else {
+                appLockManager.removePin()
+                appLockManager.setAppLockEnabled(false)
+                appLockManager.setLockMethod(LockMethod.NONE)
+                appLockManager.unlock()
+            }
+            Log.i(TAG, "App lock ${if (on) "on" else "off"}")
+            launchMainActivity(appContext)
+        }
+    }
+
+    private suspend fun topDetection() = detectionRepository.getAllDetectionsSnapshot()
+        .maxWithOrNull(compareBy({ it.threatLevel.severity }, { it.threatScore }, { it.timestamp }))
 
     private fun handleDeepLink(intent: Intent) {
         val uri = intent.data ?: return
@@ -169,10 +273,11 @@ class ScreenshotHelperActivity : ComponentActivity() {
         }
     }
 
-    private fun launchMainActivity() {
-        val mainIntent = Intent(this, Class.forName("com.flockyou.MainActivity")).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    private fun launchMainActivity(context: Context = this) {
+        // CLEAR_TASK recreates MainActivity so AppNavHost reads the pending route again.
+        val mainIntent = Intent(context, Class.forName("com.flockyou.MainActivity")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         }
-        startActivity(mainIntent)
+        context.startActivity(mainIntent)
     }
 }

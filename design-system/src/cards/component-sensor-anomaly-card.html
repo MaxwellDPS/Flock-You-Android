@@ -1,0 +1,54 @@
+<!-- card
+group: Components
+title: Sensor anomaly card
+description: SensorAnomalyCard(icon, title, severity, confidence, timestamp, description, subtitle, recommendations, contributingFactors, technicalDetails, technicalText, rawObject, onOpenDetection) in ui/components/sensor/SensorAnomalyCard.kt. The one anomaly card of every sensor screen (Cellular, Wi-Fi, RF, Ultrasonic, GNSS, Satellite), built on FindingCard.
+height: 1100
+-->
+<p class="ds-label">Simple mode - Technical details collapsed</p>
+<div class="card finding sev-high"><div class="stripe"></div><div class="body">
+  <div class="head"><div class="tile">{{icon:cell_tower}}</div>
+    <div class="grow"><div class="title">Encryption downgrade</div><div class="t-body-small muted">5G to 2G while stationary</div></div>
+    <div class="side"><span class="badge sev-high">{{icon:warning}}HIGH</span><span>4 min ago</span></div></div>
+  <div class="stack" style="margin-top:var(--fy-space-sm)">
+    <div class="t-label-medium muted">Confidence: High</div>
+    <div class="t-body-medium">Your phone dropped from 5G to 2G on a tower it has never seen, while you were not moving.</div>
+    <div class="t-title-small">What you can do</div>
+    <div class="row t-body-small" style="gap:var(--fy-space-sm);align-items:flex-start"><span class="muted">&bull;</span><span>Avoid calls and SMS until the phone is back on 4G or 5G.</span></div>
+    <div class="row t-body-small" style="gap:var(--fy-space-sm);align-items:flex-start"><span class="muted">&bull;</span><span>Turn on "LTE only" if your phone offers it.</span></div>
+    <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target)"><span class="muted row">{{icon:tune}}</span><div class="grow t-title-small">Technical details</div><span class="muted row">{{icon:expand_more}}</span></div>
+    <span class="btn text" style="align-self:flex-start">Open detection</span>
+  </div>
+</div></div>
+<p class="ds-label">Advanced mode - Technical details expanded by default, raw object last</p>
+<div class="card finding sev-high"><div class="stripe"></div><div class="body">
+  <div class="head"><div class="tile">{{icon:cell_tower}}</div>
+    <div class="grow"><div class="title">Encryption downgrade</div><div class="t-body-small muted">5G to 2G while stationary</div></div>
+    <div class="side"><span class="badge sev-high">{{icon:warning}}HIGH</span><span>4 min ago</span></div></div>
+  <div class="stack" style="margin-top:var(--fy-space-sm)">
+    <div class="t-label-medium muted">Confidence: High</div>
+    <div class="t-body-medium">Your phone dropped from 5G to 2G on a tower it has never seen, while you were not moving.</div>
+    <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target)"><span class="muted row">{{icon:tune}}</span><div class="grow t-title-small">Technical details</div><span class="muted row" style="transform:rotate(180deg)">{{icon:expand_more}}</span></div>
+    <div class="t-label-medium muted">Contributing factors</div>
+    <div class="row t-body-small" style="gap:var(--fy-space-sm);align-items:flex-start"><span class="muted">&bull;</span><span>Unknown tower (first sighting)</span></div>
+    <div class="row t-body-small" style="gap:var(--fy-space-sm);align-items:flex-start"><span class="muted">&bull;</span><span>Stationary for 11 min</span></div>
+    <div class="t-label-medium muted">Details</div>
+    <div class="t-data-small">IMSI-catcher score 78/100; cipher A5/1</div>
+    <div class="kv t-body-small"><span>cellId</span><span class="t-data-medium">48211</span></div>
+    <div class="kv t-body-small"><span>previousCellId</span><span class="t-data-medium">1029384</span></div>
+    <div class="kv t-body-small"><span>previousNetworkType</span><span class="t-data-medium">NR</span></div>
+    <div class="kv t-body-small"><span>mccMnc</span><span class="t-data-medium">310-260</span></div>
+    <div class="kv t-body-small"><span>latitude, longitude</span><span class="t-data-medium">47.60621, -122.33207</span></div>
+    <div class="kv t-body-small"><span>analysis.signalDelta</span><span class="t-data-medium">null</span></div>
+    <div class="kv t-body-small"><span>Raw fields</span><span class="t-data-medium">RawFieldsSection(rawObject) &hellip;</span></div>
+    <span class="btn text" style="align-self:flex-start">Open detection</span>
+  </div>
+</div></div>
+<h3 class="ds-sub">Spec</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Container</td><td><code>FindingCard</code>: severity stripe and tile in the level's container tokens, <code>ThreatBadge</code> (glyph + word), relative time (<code>sensorRelativeTime</code>: "Just now", "4 min ago", absolute date after a week)</td></tr>
+  <tr><td>Icon</td><td>a Material icon from <code>SensorIcons.kt</code> for the anomaly type (e.g. <code>WifiAnomalyType.icon()</code>); never an emoji</td></tr>
+  <tr><td>Body</td><td>confidence (<code>labelMedium</code>), plain description (<code>bodyMedium</code>), recommendations as "What you can do"</td></tr>
+  <tr><td>Technical details</td><td><code>TechnicalDetailsSection</code>: collapsed in simple mode, expanded in advanced mode. Contributing factors, technical text in <code>dataSmall</code>, every <code>technicalDetails</code> entry as a <code>KeyValueRow</code> (nested maps flattened, nulls kept)</td></tr>
+  <tr><td>Advanced</td><td>adds <code>RawFieldsSection(rawObject)</code> last, so every field of the source anomaly (location, analysis object, ids) is shown</td></tr>
+  <tr><td>Action</td><td>"Open detection" text button when the anomaly has a stored detection</td></tr>
+</tbody></table>

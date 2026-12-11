@@ -132,8 +132,12 @@ class BootWatcher : BroadcastReceiver() {
 
         // Check if rapid reboot trigger is enabled
         if (!settings.nukeEnabled || !settings.rapidRebootTriggerEnabled) {
-            Log.d(TAG, "Rapid reboot trigger is disabled")
-            recordBootTime(context)
+            // Triggers can be configured before the wipe is armed. Boots that happen while
+            // the trigger is not armed must not count towards a later wipe (otherwise
+            // rebooting while setting it up, then arming, then one more reboot would wipe),
+            // so the history is dropped instead of recorded. Only boots while armed count.
+            Log.d(TAG, "Rapid reboot trigger is not armed")
+            clearBootTimes(context)
             return
         }
 
@@ -180,6 +184,13 @@ class BootWatcher : BroadcastReceiver() {
 
         // Record this boot time
         recordBootTime(context)
+    }
+
+    private fun clearBootTimes(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_BOOT_TIMES)
+            .apply()
     }
 
     private fun recordBootTime(context: Context) {
