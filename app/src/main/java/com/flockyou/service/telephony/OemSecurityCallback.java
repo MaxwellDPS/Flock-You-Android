@@ -37,11 +37,12 @@ import androidx.annotation.RequiresApi;
  *       never matches it, {@code OemTelephonyMonitor} sees no platform listener and reports
  *       "not offered by this Android version";</li>
  *   <li>the interface exists but its method differs: {@code OemTelephonyMonitor} compares this
- *       class with the platform interface before registering ({@code ListenerSignatureCheck})
- *       and reports the feature unavailable with a warning in the log. Where the platform hides
- *       the interface's methods from reflection that check sees nothing and registration goes
- *       ahead; the framework's call then raises AbstractMethodError inside the executor passed
- *       at registration, which is wrapped in a catch-all that logs a warning per lost event.</li>
+ *       class with the platform interface before registering ({@code ListenerSignatureCheck}),
+ *       logs a warning and says so in the status; it still registers, because another method
+ *       may match. Where the platform hides the interface's methods from reflection that check
+ *       sees nothing. A call to a method this class lacks raises AbstractMethodError inside the
+ *       executor passed at registration, which is wrapped in a catch-all that logs a warning
+ *       per lost event.</li>
  * </ul>
  *
  * <p>Instantiated reflectively from Kotlin so the Kotlin compiler never has to resolve the

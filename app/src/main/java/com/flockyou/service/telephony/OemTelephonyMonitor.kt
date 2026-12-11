@@ -507,9 +507,11 @@ class OemTelephonyMonitor(
         } else {
             emptyList()
         }
+        // A mismatch does not stop registration: one listener or method may still match and
+        // deliver events, and refusing would turn a partly working source off. It is logged and
+        // shown in the status so "listening" is not read as "verified".
         if (mismatch.isNotEmpty()) {
-            Log.w(TAG, "Modem security listener not registered; platform interface differs: $mismatch")
-            return "modem security events: unavailable (platform listener differs from the expected one)"
+            Log.w(TAG, "Modem security listener: platform interface differs, events may be lost: $mismatch")
         }
         val registered = platformHasListeners && register(executor) {
             // Reflective construction: see OemSecurityCallback for why.
@@ -518,7 +520,9 @@ class OemTelephonyMonitor(
                 .newInstance(securitySink) as TelephonyCallback
         }
         return "modem security events: " + when {
-            registered -> "listening" + if (enabled.isNotEmpty()) " (${enabled.joinToString("+")} indications on)" else ""
+            registered -> "listening" +
+                (if (enabled.isNotEmpty()) " (${enabled.joinToString("+")} indications on)" else "") +
+                (if (mismatch.isNotEmpty()) "; platform listener differs from the expected one, events may be lost" else "")
             !platformHasListeners -> "not offered by this Android version"
             else -> "registration refused"
         }
