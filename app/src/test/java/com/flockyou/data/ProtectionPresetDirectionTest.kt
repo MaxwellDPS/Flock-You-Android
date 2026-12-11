@@ -1,6 +1,7 @@
 package com.flockyou.data
 
 import com.flockyou.detection.config.ThresholdMapping
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -114,6 +115,23 @@ class ProtectionPresetDirectionTest {
         assertTrue(
             ProtectionPreset.PARANOID.getCellularThresholds().trustedCellThreshold >
                 ProtectionPreset.BALANCED.getCellularThresholds().trustedCellThreshold
+        )
+    }
+
+    @Test
+    fun `no preset trusts a cell sooner than the default`() {
+        val default = CellularThresholds().trustedCellThreshold
+        for (preset in ProtectionPreset.values()) {
+            val value = preset.getCellularThresholds().trustedCellThreshold
+            assertTrue("$preset trusts after $value sightings, default is $default", value >= default)
+        }
+        // The floor is the default itself, and PARANOID keeps its higher value (5 / 0.7 = 7)
+        assertEquals(default, ProtectionPreset.ESSENTIAL.getCellularThresholds().trustedCellThreshold)
+        assertEquals(default, ProtectionPreset.BALANCED.getCellularThresholds().trustedCellThreshold)
+        assertEquals(7, ProtectionPreset.PARANOID.getCellularThresholds().trustedCellThreshold)
+        assertEquals(
+            ThresholdMapping.cellular(CellularThresholds()).trustedCellVisits,
+            ThresholdMapping.cellular(ProtectionPreset.ESSENTIAL.getCellularThresholds()).trustedCellVisits
         )
     }
 }
