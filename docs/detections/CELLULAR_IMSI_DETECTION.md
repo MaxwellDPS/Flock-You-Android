@@ -508,6 +508,31 @@ The threat score is the anomaly's confidence multiplied by 95 (CRITICAL), 85 (HI
 
 ---
 
+### 2.11 Neighbour List Collapse and Timing Advance Near Zero (v0.0.15)
+
+Two weak heuristics that use only public telephony APIs, so they run on every build flavor.
+The rules are in `service/CellularNeighbourWatch.kt` (pure, unit tested in
+`CellularNeighbourWatchTest`); `service/CellularMonitorRadioWatch.kt` reads the inputs from the
+cell info list and feeds them in after the baseline gate.
+
+| Anomaly type | Detection method | Base score | What it means |
+|---|---|---:|---|
+| `NEIGHBOUR_LIST_COLLAPSE` | `CELL_NEIGHBOUR_COLLAPSE` | 15 | A phone that normally reports neighbour cells reports none while its serving cell is strong |
+| `TIMING_ADVANCE_NEAR_ZERO` | `CELL_TIMING_ADVANCE_NEAR_ZERO` | 10 | A strong LTE serving cell that the trust database does not know reports a distance of at most about 150 m |
+
+- Both have ordinary causes (standing next to a real tower, being indoors, a small cell nearby),
+  so each rule speaks only after it has learned what this phone normally reports and the
+  observation persists. A phone that has never reported neighbours, or never reported a timing
+  advance above near zero, keeps the matching rule quiet and logs that once per session.
+- Timing advance is judged on LTE serving cells only. The 5G value is not used.
+- Everything learned is dropped when the phone has no normal cellular service (out of service,
+  emergency only, airplane mode).
+- On their own these never rate above MEDIUM. They are meant to add weight to other indicators.
+- Each has a toggle under Cellular patterns (`CellularPattern.NEIGHBOUR_LIST_COLLAPSE`,
+  `CellularPattern.TIMING_ADVANCE_NEAR_ZERO`), on by default.
+
+---
+
 ## 3. Known Device Signatures
 
 The following IMSI catcher devices are documented in the codebase for AI analysis context and pattern matching.
