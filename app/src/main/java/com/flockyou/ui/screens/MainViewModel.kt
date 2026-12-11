@@ -276,6 +276,14 @@ class MainViewModel @Inject constructor(
     val hardwareState: StateFlow<HardwareState> = hardwareStateFlow(serviceConnection.serviceFlags)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HardwareState())
 
+    private val _detectionsTab = kotlinx.coroutines.flow.MutableStateFlow(DetectionsTab.ALL)
+    /** Selected Detections tab; Home's review button opens [DetectionsTab.NEEDS_ATTENTION]. */
+    val detectionsTab: StateFlow<DetectionsTab> = _detectionsTab
+
+    fun selectDetectionsTab(tab: DetectionsTab) {
+        _detectionsTab.value = tab
+    }
+
     /** Badge of the Detections destination: detections that need the user's attention. */
     val detectionsBadgeCount: StateFlow<Int> = detectionsBadgeCountFlow(viewModelScope, homeState)
 
