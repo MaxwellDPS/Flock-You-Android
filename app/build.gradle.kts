@@ -1015,6 +1015,13 @@ echo "1. Copy your signed APK to: ${'$'}TARGET_DIR/FlockYou.apk"
 echo "2. Update Android.bp/Android.mk in ${'$'}TARGET_DIR if needed"
 echo "3. Add 'FlockYou' to PRODUCT_PACKAGES in your device.mk"
 echo "4. Build your ROM"
+echo ""
+echo "Not covered by these files (device-specific, done in the device's vendor tree):"
+echo "- Shannon modem diagnostics: SELinux type and rules for /dev/umts_dm0 and node"
+echo "  mode 0666. See oem/SHANNON_INTEGRATION.md. Without it the app reports"
+echo "  'Access denied' for modem diagnostics; everything else works."
+echo "- WiFi monitor mode: the image's sniffer daemon and socket."
+echo "  See docs/WIFI_MONITOR_DAEMON.md."
 """
         scriptFile.writeText(scriptContent)
         scriptFile.setExecutable(true)

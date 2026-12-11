@@ -3,6 +3,13 @@ set -euo pipefail
 
 # OEM Setup Script - Integrates Flock-You app into GrapheneOS build
 # This script is called during the build process
+#
+# UNTESTED EXAMPLE (see ../README.md). It installs the app as a privileged,
+# platform-signed import with its allowlists. It does not set up Shannon modem
+# diagnostics or the WiFi monitor daemon; both need changes in the device's vendor tree.
+#
+# Optional: OEM_IMAGE_BRANDING=true also changes PRODUCT_BRAND / PRODUCT_MODEL of the
+# WHOLE image (see below). Off by default.
 
 DEVICE="${DEVICE:-husky}"
 OEM_APP_DIR="/src/vendor/flockyou"
@@ -68,27 +75,35 @@ cat > "${OEM_APP_DIR}/flockyou.mk" << 'EOF'
 # with it; do not also PRODUCT_COPY_FILES them (duplicate install rule).
 PRODUCT_PACKAGES += \
     FlockYou
+EOF
 
-# OEM branding. NOTE: this changes PRODUCT_BRAND / PRODUCT_MODEL for the whole
-# device image, not just the app. Remove if you want stock device identity.
+# No system properties are set: the app reads none (earlier versions of this script wrote
+# ro.flockyou.enabled, ro.flockyou.version and persist.flockyou.auto_scan, which nothing
+# used).
+#
+# Image branding is opt-in. PRODUCT_BRAND / PRODUCT_MODEL are the identity of the whole
+# device image (Build.BRAND / Build.MODEL for every app), not of this app, so the default
+# leaves them alone.
+if [ "${OEM_IMAGE_BRANDING:-false}" = "true" ]; then
+    cat >> "${OEM_APP_DIR}/flockyou.mk" << 'BRANDING'
+
+# OEM_IMAGE_BRANDING=true: changes the identity of the WHOLE image, not only the app.
 PRODUCT_BRAND := FlockYou
 PRODUCT_MODEL := $(PRODUCT_MODEL) Security Edition
-
-# Enable additional security features
-PRODUCT_PROPERTY_OVERRIDES += \
-    ro.flockyou.enabled=true \
-    ro.flockyou.version=1.0.0 \
-    persist.flockyou.auto_scan=true
-EOF
+BRANDING
+    echo "OEM_IMAGE_BRANDING=true: PRODUCT_BRAND / PRODUCT_MODEL overridden for the whole image"
+fi
 
 # SELinux: a platform-signed priv-app runs in the stock platform_app domain, which
 # is what the app expects, so no policy is generated here. (Older versions of this
 # script wrote a custom flockyou_app domain that was never added to
 # BOARD_SEPOLICY_DIRS; it had no effect and is removed above.)
 #
-# The optional Shannon modem-diagnostic policy is copied for reference only. It is
-# NOT wired into the build: it defines a type that may already exist in the device
-# tree and it must be reviewed per device. See oem/SHANNON_INTEGRATION.md.
+# The Shannon modem-diagnostic policy is copied for reference only. It is NOT wired
+# into the build and cannot be: the node has to be relabelled in the DEVICE's vendor
+# file_contexts, the vendor modem services need matching rules generated from that
+# device's policy, and the node's mode is set in the vendor ueventd.rc. Without those
+# the app reports "Access denied" for modem diagnostics. See oem/SHANNON_INTEGRATION.md.
 SHANNON_POLICY_DIR=""
 for candidate in "${SYSTEM_FILES_DIR}/sepolicy" "${FLOCKYOU_SRC}/oem/sepolicy"; do
     if [ -d "${candidate}" ]; then
