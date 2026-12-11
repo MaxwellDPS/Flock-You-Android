@@ -19,8 +19,10 @@ class OuiLookupViewModel @Inject constructor(
     private val ouiLookupService: OuiLookupService
 ) : ViewModel() {
 
-    // Thread-safe cache of OUI prefix -> manufacturer name
-    private val cache = java.util.concurrent.ConcurrentHashMap<String, String?>()
+    // Thread-safe cache of OUI prefix -> manufacturer name. ConcurrentHashMap rejects null values,
+    // so prefixes with no known manufacturer go into [misses] instead.
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val misses = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     // Thread-safe set of currently loading OUIs
     private val loading = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -37,9 +39,8 @@ class OuiLookupViewModel @Inject constructor(
         val normalized = normalizeOui(macOrOui)
 
         // Return cached result if available
-        if (cache.containsKey(normalized)) {
-            return cache[normalized]
-        }
+        cache[normalized]?.let { return it }
+        if (normalized in misses) return null
 
         // Skip if already loading
         if (loading.contains(normalized)) {
@@ -50,9 +51,9 @@ class OuiLookupViewModel @Inject constructor(
         loading.add(normalized)
         viewModelScope.launch {
             val result = ouiLookupService.getManufacturer(macOrOui)
-            cache[normalized] = result
+            if (result != null) cache[normalized] = result else misses.add(normalized)
             loading.remove(normalized)
-            _lookupResults.value = cache.toMap()
+            _lookupResults.value = misses.associateWith { null as String? } + cache
         }
 
         return null
