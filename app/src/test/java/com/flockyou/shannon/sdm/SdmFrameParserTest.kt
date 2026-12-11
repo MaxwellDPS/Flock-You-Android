@@ -269,9 +269,25 @@ class SdmFrameParserTest {
     // ==================== Session commands ====================
 
     @Test
-    fun `start sequence begins with CONTROL_START and the SCAT magic`() {
-        val first = SdmCommands.startSequence().first()
-        assertArrayEquals(hex("7f120000" + "0f00" + "0000" + "a0" + "00" + "00" + "00000000" + "41414141" + "7e"), first)
+    fun `start sequence opens the way the vendor daemon does`() {
+        // The four frames after which an Exynos Modem 5400 starts to send, octet for octet
+        val opening = SdmCommands.startSequence().take(4)
+        assertArrayEquals(hex("7f0f00000c000000a0000e00000000007e"), opening[0])
+        assertArrayEquals(hex("7f1200000f000000a0000000000000006f6f477e"), opening[1])
+        assertArrayEquals(hex("7f0f00000c000000a0000e00000000007e"), opening[2])
+        assertArrayEquals(hex("7f0e00000b000000a00056000000007e"), opening[3])
+        // Update period: two octets
+        assertArrayEquals(hex("7f1000000d000000a000060000000005007e"), SdmCommands.startSequence()[4])
+    }
+
+    @Test
+    fun `item selection is a count and 256 sixteen-bit slots`() {
+        val selection = SdmCommands.selectItems(0x00, 0x01, 0x10, 0x30, 0x31)
+        assertEquals(1 + 512, selection.size)
+        assertArrayEquals(hex("05" + "0000" + "0100" + "1000" + "3000" + "3100"), selection.copyOf(11))
+        assertTrue(selection.drop(11).all { it == 0.toByte() })
+        // Framed, it has the length the vendor daemon's selections have
+        assertEquals(529, SdmCommands.packet(SdmFrameParser.GROUP_CONTROL, 0x44, selection).size)
     }
 
     @Test
@@ -282,13 +298,15 @@ class SdmFrameParserTest {
 
         // COMMON select (0x10): deselect all, then signalling (3), multi signalling (6), NR NAS (9)
         val common = frames.filter { it.command == 0x10 }.map { it.payload }
-        assertArrayEquals(hex("00"), common[0])
-        assertArrayEquals(hex("03" + "0301" + "0601" + "0901"), common[1])
+        assertTrue(common[0].all { it == 0.toByte() })
+        assertArrayEquals(hex("03" + "0300" + "0600" + "0900"), common[1].copyOf(7))
+        assertTrue(common[1].drop(7).all { it == 0.toByte() })
 
         // LTE select (0x20): deselect all, then EMM message (0x5A) only
         val lte = frames.filter { it.command == 0x20 }.map { it.payload }
-        assertArrayEquals(hex("00"), lte[0])
-        assertArrayEquals(hex("01" + "5a01"), lte[1])
+        assertTrue(lte[0].all { it == 0.toByte() })
+        assertArrayEquals(hex("01" + "5a00"), lte[1].copyOf(3))
+        assertTrue(lte[1].drop(3).all { it == 0.toByte() })
 
         // TCP/IP dump (0x90) is switched off
         assertArrayEquals(hex("00000000"), frames.single { it.command == 0x90 }.payload)
