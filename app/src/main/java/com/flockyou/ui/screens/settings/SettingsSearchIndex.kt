@@ -45,13 +45,25 @@ private const val G_DEVICES = "Devices and AI"
 private const val G_SYSTEM = "System"
 private const val SEP = " › "
 
+/** [ShannonSwitchPolicy.switchVisible] for this build and phone; false where it cannot be checked (JVM tests). */
+private fun shannonSwitchVisibleOnThisDevice(): Boolean = try {
+    com.flockyou.shannon.ShannonSwitchPolicy.switchVisible(
+        featureEnabled = OemFeatureFlags.SHANNON_DIAG_ENABLED,
+        capability = com.flockyou.shannon.ShannonCapabilityDetector.detect()
+    )
+} catch (e: Throwable) {
+    false
+}
+
 /**
  * Builds the index. [wifiMonitorEnabled] and [torEnabled] add the entries of settings that
- * exist only when those features are compiled in.
+ * exist only when those features are compiled in; [shannonSwitchVisible] adds the modem
+ * diagnostics switch, which also needs a Shannon modem (same condition as the switch itself).
  */
 fun buildSettingsSearchEntries(
     wifiMonitorEnabled: Boolean = OemFeatureFlags.WIFI_MONITOR_ENABLED,
-    torEnabled: Boolean = OemFeatureFlags.TOR_ENABLED
+    torEnabled: Boolean = OemFeatureFlags.TOR_ENABLED,
+    shannonSwitchVisible: Boolean = shannonSwitchVisibleOnThisDevice()
 ): List<SettingsSearchEntry> = buildList {
     fun e(
         id: String,
@@ -118,6 +130,12 @@ fun buildSettingsSearchEntries(
     e("drones_remote_id", "Drones and Remote ID", G_PROTECTION + SEP + sensorDisplayName(ProtectionSensors.BLE),
         Route.ProtectionSensor(ProtectionSensors.BLE),
         "drone", "drones", "remote id", "uas", "dji", "opendroneid")
+    if (shannonSwitchVisible) {
+        e("shannon_diagnostics", "Modem diagnostics (Shannon)",
+            G_PROTECTION + SEP + sensorDisplayName(ProtectionSensors.CELLULAR),
+            Route.ProtectionSensor(ProtectionSensors.CELLULAR),
+            "shannon", "modem", "diagnostics", "exynos", "baseband", "null cipher", "silent sms", "imsi")
+    }
     if (wifiMonitorEnabled) {
         e("wifi_monitor_mode", "Monitor mode (raw frame capture)",
             G_PROTECTION + SEP + sensorDisplayName(ProtectionSensors.WIFI),

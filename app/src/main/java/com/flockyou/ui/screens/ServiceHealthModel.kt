@@ -220,7 +220,8 @@ internal fun healthSummaryTitle(rows: List<HealthSensorRow>): String {
 /**
  * The "Modem diagnostics" row from the service's [ShannonStatusReport]. The status word is the report's label
  * (Active / Starting / No data from modem / Access denied / Reconnecting / Modem diagnostic node missing /
- * No Shannon modem / Off (cellular monitoring disabled) / Not available on this build); problems are errors,
+ * No Shannon modem / Off (cellular monitoring disabled) / Off (turned off in settings) / Not available on this
+ * build); problems are errors,
  * neutral states (including "Not available on this build") use the neutral inactive tone.
  */
 internal fun shannonReportRow(report: ShannonStatusReport, status: SubsystemStatus): HealthSensorRow {

@@ -61,6 +61,10 @@ Shannon diagnostics.
    platform-signed app runs
 4. **Cellular monitoring enabled in the app**: the node is opened only while scanning
    runs with cellular monitoring switched on
+5. **The user's "Modem diagnostics (Shannon)" switch** (Settings > Protection > Cellular,
+   on by default; shown only on a build with the flag and a phone with a Shannon modem and
+   its node): switching it off ends the SDM session and closes the node at once, without
+   restarting the service, and switching it on starts it again
 
 ## Access to the node
 
@@ -226,6 +230,7 @@ tag `ShannonCapability`: `No read+write access to /dev/umts_dm0 (read=... write=
 | Modem diagnostic node missing | `/dev/umts_dm0` does not exist |
 | No Shannon modem | Not a Shannon/Exynos modem device |
 | Off (cellular monitoring disabled) | The user switched cellular monitoring off; the node is not opened |
+| Off (turned off in settings) | The user switched "Modem diagnostics (Shannon)" off; the node is not opened. The Cell info page shows "Off" with the detail "Turned off in settings" |
 | Not available on this build | Feature flag off: every sideload and system build, or an OEM build without it. Shown in a neutral colour, not as an error |
 | Idle | Scanning is not running |
 

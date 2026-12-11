@@ -97,6 +97,12 @@ object ScanningServiceState {
     val shannonStatusReport = MutableStateFlow(
         com.flockyou.shannon.ShannonStatusReport.initial(com.flockyou.config.OemFeatureFlags.SHANNON_DIAG_ENABLED)
     )
+    /**
+     * The user's "Modem diagnostics" switch (DetectionSettings.enableShannonDiagnostics) as
+     * last read by the detection settings collector; null until the first read. Process-local.
+     */
+    @Volatile
+    var shannonUserEnabled: Boolean? = null
     val shannonAnomalies = MutableStateFlow<List<com.flockyou.shannon.ShannonAnomaly>>(emptyList())
     /** Shannon SDM decoder counters; null while the monitor is not running. */
     val shannonStatistics = MutableStateFlow<com.flockyou.shannon.ShannonDiagStatistics?>(null)
