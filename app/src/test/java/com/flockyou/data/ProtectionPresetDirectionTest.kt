@@ -29,6 +29,10 @@ class ProtectionPresetDirectionTest {
         Check("cell.rapidSwitchCountMoving (switches > max)", MoreSensitiveWhen.LOWER) { it.getCellularThresholds().rapidSwitchCountMoving.toDouble() },
         Check("cell.trustedCellThreshold (sightings before trusted)", MoreSensitiveWhen.HIGHER) { it.getCellularThresholds().trustedCellThreshold.toDouble() },
         Check("cell.minAnomalyIntervalMs (cooldown between repeats)", MoreSensitiveWhen.LOWER) { it.getCellularThresholds().minAnomalyIntervalMs.toDouble() },
+        Check("cell effective signalSpikeDbm", MoreSensitiveWhen.LOWER) { ThresholdMapping.cellular(it.getCellularThresholds()).signalSpikeDbm.toDouble() },
+        Check("cell effective rapidSwitchCountStationary", MoreSensitiveWhen.LOWER) { ThresholdMapping.cellular(it.getCellularThresholds()).rapidSwitchCountStationary.toDouble() },
+        Check("cell effective rapidSwitchCountMoving", MoreSensitiveWhen.LOWER) { ThresholdMapping.cellular(it.getCellularThresholds()).rapidSwitchCountMoving.toDouble() },
+        Check("cell effective trustedCellVisits", MoreSensitiveWhen.HIGHER) { ThresholdMapping.cellular(it.getCellularThresholds()).trustedCellVisits.toDouble() },
 
         // ---- Satellite (SatelliteThresholds, read by SatelliteDetectionHandler.meetsThresholds) ----
         Check("sat.unexpectedSatelliteThresholdMs (timeSince < window)", MoreSensitiveWhen.HIGHER) { it.getSatelliteThresholds().unexpectedSatelliteThresholdMs.toDouble() },

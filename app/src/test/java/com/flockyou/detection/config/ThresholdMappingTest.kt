@@ -1,6 +1,10 @@
 package com.flockyou.detection.config
 
 import com.flockyou.data.BleThresholds
+import com.flockyou.data.CellularThresholds
+import com.flockyou.data.ProtectionPreset
+import com.flockyou.service.CellTrust
+import com.flockyou.service.CellularMonitor
 import com.flockyou.data.GnssThresholds
 import com.flockyou.data.RfThresholds
 import com.flockyou.data.UltrasonicThresholds
@@ -180,5 +184,64 @@ class ThresholdMappingTest {
         assertEquals(-30, ThresholdMapping.ble(BleThresholds(minRssiForAlert = 500)).rssiThreshold)
         assertEquals(3, ThresholdMapping.gnss(GnssThresholds(minSatellites = 0)).minSatellitesForFix)
         assertEquals(5, ThresholdMapping.rf(RfThresholds(jammerDetectionThreshold = -100)).jammerSignalDropDb)
+    }
+
+    // ---- Cellular ----
+
+    @Test
+    fun `default cellular sliders equal the monitor's built-in thresholds`() {
+        val e = ThresholdMapping.cellular(CellularThresholds())
+
+        assertEquals(CellularMonitor.SIGNAL_SPIKE_THRESHOLD, e.signalSpikeDbm)
+        assertEquals(CellularMonitor.RAPID_SWITCH_COUNT_WALKING, e.rapidSwitchCountStationary)
+        assertEquals(CellularMonitor.RAPID_SWITCH_COUNT_DRIVING, e.rapidSwitchCountMoving)
+        assertEquals(CellularMonitor.TRUSTED_CELL_THRESHOLD, e.trustedCellVisits)
+        // BALANCED is the defaults
+        assertEquals(e, ThresholdMapping.cellular(ProtectionPreset.BALANCED.getCellularThresholds()))
+    }
+
+    @Test
+    fun `cellular sliders move the monitor thresholds in the same direction`() {
+        val lower = ThresholdMapping.cellular(CellularThresholds(
+            signalSpikeThreshold = 15, rapidSwitchCountStationary = 1, rapidSwitchCountMoving = 4, trustedCellThreshold = 2))
+        val higher = ThresholdMapping.cellular(CellularThresholds(
+            signalSpikeThreshold = 40, rapidSwitchCountStationary = 6, rapidSwitchCountMoving = 16, trustedCellThreshold = 12))
+
+        assertEquals(15, lower.signalSpikeDbm)            // additive, same built-in and default
+        assertEquals(40, higher.signalSpikeDbm)
+        assertEquals(2, lower.rapidSwitchCountStationary)  // 5 * 1/3, rounded
+        assertEquals(10, higher.rapidSwitchCountStationary) // 5 * 6/3
+        assertEquals(6, lower.rapidSwitchCountMoving)      // 12 * 4/8
+        assertEquals(24, higher.rapidSwitchCountMoving)    // 12 * 16/8
+        assertEquals(2, lower.trustedCellVisits)
+        assertEquals(12, higher.trustedCellVisits)
+    }
+
+    @Test
+    fun `cellular slider extremes stay in a sane range`() {
+        val e = ThresholdMapping.cellular(CellularThresholds(
+            signalSpikeThreshold = -500, rapidSwitchCountStationary = 0, rapidSwitchCountMoving = 0, trustedCellThreshold = 0))
+        assertEquals(5, e.signalSpikeDbm)
+        assertEquals(1, e.rapidSwitchCountStationary)
+        assertEquals(2, e.rapidSwitchCountMoving)
+        assertEquals(1, e.trustedCellVisits)
+    }
+
+    @Test
+    fun `trust ladder follows the trusted-cell threshold`() {
+        // Default threshold: unchanged ladder
+        assertEquals(listOf(0, 10, 30, 30, 60, 80, 100),
+            listOf(null, 1, 2, 4, 5, 10, 20).map { CellTrust.score(it, 5) })
+        assertEquals(listOf(null, 1, 2, 4, 5, 10, 20).map { CellTrust.score(it) },
+            listOf(null, 1, 2, 4, 5, 10, 20).map { CellTrust.score(it, 5) })
+
+        // Raised threshold: ten visits are not enough any more, twelve are
+        assertTrue(CellTrust.score(10, 12) < CellTrust.TRUSTED_SCORE)
+        assertTrue(CellTrust.isTrusted(12, 12))
+        assertEquals(100, CellTrust.score(20, 12))
+
+        // Lowered threshold: trusted from the third visit, never before
+        assertTrue(CellTrust.isTrusted(3, 3))
+        assertTrue(CellTrust.score(2, 3) < CellTrust.TRUSTED_SCORE)
     }
 }

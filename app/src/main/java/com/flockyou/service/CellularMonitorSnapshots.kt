@@ -13,7 +13,6 @@ import com.flockyou.service.CellularMonitor.CellSnapshot
 import com.flockyou.service.CellularMonitor.CellStatus
 import com.flockyou.service.CellularMonitor.CellularEventType
 import com.flockyou.service.CellularMonitor.Companion.TAG
-import com.flockyou.service.CellularMonitor.Companion.TRUSTED_CELL_THRESHOLD
 import com.flockyou.service.CellularMonitor.Companion.UNAVAILABLE_INT
 import com.flockyou.service.CellularMonitor.SeenCellTower
 import kotlinx.coroutines.*
@@ -195,7 +194,7 @@ internal fun CellularMonitor.updateCellStatus(snapshot: CellSnapshot) {
     }
     
     val trusted = trustedCells[cellIdStr]
-    val trustScore = CellTrust.score(trusted?.seenCount)
+    val trustScore = CellTrust.score(trusted?.seenCount, trustedCellThreshold)
     
     _cellStatus.value = CellStatus(
         cellId = cellIdStr,
@@ -253,7 +252,7 @@ internal fun CellularMonitor.updateSeenCellTower(snapshot: CellSnapshot) {
             lastSignal = snapshot.signalStrength,
             latitude = snapshot.latitude ?: existing.latitude,
             longitude = snapshot.longitude ?: existing.longitude,
-            isTrusted = trusted?.seenCount ?: 0 >= TRUSTED_CELL_THRESHOLD
+            isTrusted = (trusted?.seenCount ?: 0) >= trustedCellThreshold
         )
         seenCellTowerMap[cellId] = updatedTower
         persistSeenCellTower(updatedTower)
