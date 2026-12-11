@@ -92,7 +92,10 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
                     ssid = ssid,
                     bssid = bssid,
                     rssi = WifiRssi.measuredOrNull(result.level),
-                    confidence = if (verdict.corroborated) AnomalyConfidence.MEDIUM else AnomalyConfidence.LOW,
+                    // Same level as the list entry above and as the corroborated fleet-router
+                    // OUI match in WifiDetectionHandler (table score 85 = HIGH). It used to be
+                    // MEDIUM here, so the stored row was MEDIUM / 69 and nothing was notified.
+                    confidence = if (verdict.corroborated) AnomalyConfidence.HIGH else AnomalyConfidence.LOW,
                     contributingFactors = verdict.factors + listOf(
                         "Manufacturer: ${getManufacturerFromOui(oui)}",
                         "Note: Joke SSIDs like 'FBI Van' are filtered out"
