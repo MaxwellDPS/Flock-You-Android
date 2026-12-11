@@ -21,6 +21,8 @@ data class ShannonStatusReport(
         FEATURE_DISABLED("Not available on this build", Tone.NEUTRAL),
         /** The user switched cellular monitoring off; the node is not opened. */
         CELLULAR_OFF("Off (cellular monitoring disabled)", Tone.NEUTRAL),
+        /** The user switched modem diagnostics off (DetectionSettings.enableShannonDiagnostics). */
+        USER_OFF("Off (turned off in settings)", Tone.NEUTRAL),
         IDLE("Idle", Tone.NEUTRAL),
         NO_SHANNON_MODEM("No Shannon modem", Tone.NEUTRAL),
         NO_DEVICE_NODE("Modem diagnostic node missing", Tone.PROBLEM),
@@ -85,9 +87,17 @@ data class ShannonStatusReport(
             return ShannonStatusReport(state, detail?.ifBlank { null })
         }
 
-        /** The monitor is not running: why. */
-        fun stopped(featureEnabled: Boolean, cellularEnabled: Boolean): ShannonStatusReport = when {
+        /**
+         * The monitor is not running: why. The user's own modem diagnostics switch is named
+         * before the cellular switch, so "off in settings" is never shown as anything else.
+         */
+        fun stopped(
+            featureEnabled: Boolean,
+            cellularEnabled: Boolean,
+            userEnabled: Boolean = true
+        ): ShannonStatusReport = when {
             !featureEnabled -> ShannonStatusReport(State.FEATURE_DISABLED)
+            !userEnabled -> ShannonStatusReport(State.USER_OFF)
             !cellularEnabled -> ShannonStatusReport(State.CELLULAR_OFF)
             else -> ShannonStatusReport(State.IDLE)
         }

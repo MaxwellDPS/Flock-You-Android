@@ -534,6 +534,8 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `security/NukeManager.kt` | 629 | Executes the emergency wipe (database, settings, cache, optional multi-pass overwrite) |
 | `shannon/ShannonDiagMonitor.kt` | 665 | Reads Samsung Shannon modem diagnostics from `/dev/umts_dm0` (OEM flavor only) |
 | `shannon/ShannonStatusReport.kt` | ~100 | Shannon monitor state as sent to the UI over IPC (`KEY_SHANNON_STATUS`) and shown on the Service Health screen |
+| `shannon/ShannonSwitchPolicy.kt` | ~85 | Pure decision whether the Shannon monitor runs (build flag x capability x user switch `DetectionSettings.enableShannonDiagnostics` x cellular switch) and whether the settings switch is shown |
+| `service/ShannonServiceSwitch.kt` | ~60 | `:scanning` side of the user's modem diagnostics switch: `applyShannonUserSwitch` (called by the detection settings collector), subsystem status per decision |
 | `shannon/ShannonModemIdentity.kt` | ~55 | Modem name from the baseband version prefix (`g5300` / `g5400`), device code name as fallback; never from `ro.hardware.chipname` |
 | `shannon/sdm/NasMessageParser.kt` | 680 | Parses layer-3 signalling carried in SDM frames into IMSI-catcher-relevant events |
 | `testmode/TestModeOrchestrator.kt` | 722 | Runs test scenarios in the UI process (see Debug & Test Mode) |
@@ -961,6 +963,7 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 **Changing an impact factor?** -> `detection/ImpactFactors.kt`
 **Changing raw-frame WiFi capture (monitor mode, ESP32 boards)?** -> `scanner/monitor/`, `scanner/esp/`, `service/WifiMonitorSubsystem.kt`, `service/EspSnifferSubsystem.kt`; change the contract documents (`docs/WIFI_MONITOR_DAEMON.md`, `docs/ESP32_SNIFFER_PROTOCOL.md`) together with the code
 **Changing Shannon modem diagnostics?** -> `shannon/`, `oem/SHANNON_INTEGRATION.md`
+**Shannon on/off?** -> user switch `DetectionSettings.enableShannonDiagnostics` (default on, in no preset; Protection > Cellular, shown only when `ShannonSwitchPolicy.switchVisible`). `startShannonDiagMonitoring` asks `ShannonSwitchPolicy.decide` every time; switched off reads `ShannonStatusReport.State.USER_OFF` / `SubsystemStatus.Disabled`. The service does not open the node before the switch has been read from DataStore.
 **Changing what Quiet trackers hides?** -> `data/QuietTrackerPolicy.kt` (rule), `service/QuietTrackerGate.kt` (alert gate)
 **Adding device info for LLM context?** -> `data/model/DeviceTypeInfoEntries.kt`
 

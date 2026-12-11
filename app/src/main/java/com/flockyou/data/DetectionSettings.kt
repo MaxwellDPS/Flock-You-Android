@@ -284,6 +284,11 @@ data class DetectionSettings(
     // preset, off by default: WiFi connectivity stops while it is on.
     val enableWifiMonitorMode: Boolean = false,
 
+    // Modem diagnostics (Shannon, /dev/umts_dm0). Only has an effect on builds with
+    // OemFeatureFlags.SHANNON_DIAG_ENABLED on a Shannon modem. On by default and in no preset:
+    // switching it off stops the null cipher / IMSI request / silent SMS / forced 2G checks.
+    val enableShannonDiagnostics: Boolean = true,
+
     // Quiet trackers (QuietTrackerPolicy.kt), one switch per brand: ordinary nearby trackers of
     // that brand raise no alert and are hidden from the history list. All off by default;
     // never applies to a tracker that follows the user.
@@ -353,6 +358,7 @@ class DetectionSettingsRepository @Inject constructor(
         val ENABLE_WIFI = booleanPreferencesKey("detection_wifi_enabled")
         val ENABLE_HIDDEN_NETWORK_RF_ANOMALY = booleanPreferencesKey("detection_hidden_network_rf_anomaly_enabled")
         val ENABLE_WIFI_MONITOR_MODE = booleanPreferencesKey("detection_wifi_monitor_mode_enabled")
+        val ENABLE_SHANNON_DIAGNOSTICS = booleanPreferencesKey("detection_shannon_diagnostics_enabled")
         val QUIET_AIRTAGS = booleanPreferencesKey("detection_quiet_airtags")
         val QUIET_TILES = booleanPreferencesKey("detection_quiet_tiles")
         val QUIET_SMARTTAGS = booleanPreferencesKey("detection_quiet_smarttags")
@@ -858,6 +864,13 @@ class DetectionSettingsRepository @Inject constructor(
         }
     }
 
+    /** Modem diagnostics (Shannon): the scanning service starts / stops the diag session at once. */
+    suspend fun setShannonDiagnosticsEnabled(enabled: Boolean) {
+        context.detectionDataStore.edit { prefs ->
+            prefs[Keys.ENABLE_SHANNON_DIAGNOSTICS] = enabled
+        }
+    }
+
     /** Quiet trackers (QuietTrackerPolicy.kt): no alert for, and hide, AirTags that are just nearby. */
     suspend fun setQuietAirTagsEnabled(enabled: Boolean) = setQuietTrackerEnabled(DeviceType.AIRTAG, enabled)
 
@@ -1001,6 +1014,7 @@ class DetectionSettingsRepository @Inject constructor(
                 enableUltrasonicDetection = prefs[Keys.ENABLE_ULTRASONIC] ?: false,
                 enableHiddenNetworkRfAnomaly = prefs[Keys.ENABLE_HIDDEN_NETWORK_RF_ANOMALY] ?: false,
                 enableWifiMonitorMode = prefs[Keys.ENABLE_WIFI_MONITOR_MODE] ?: false,
+                enableShannonDiagnostics = prefs[Keys.ENABLE_SHANNON_DIAGNOSTICS] ?: true,
                 quietAirTags = prefs[Keys.QUIET_AIRTAGS] ?: false,
                 quietTiles = prefs[Keys.QUIET_TILES] ?: false,
                 quietSmartTags = prefs[Keys.QUIET_SMARTTAGS] ?: false,
@@ -1082,7 +1096,7 @@ class DetectionSettingsRepository @Inject constructor(
             val (spec, thresholdKeys) = when (protocol) {
                 ProtocolReset.CELLULAR -> cellularSpec to listOf<Preferences.Key<*>>(
                     Keys.CELL_SIGNAL_SPIKE_THRESHOLD, Keys.CELL_RAPID_SWITCH_STATIONARY, Keys.CELL_RAPID_SWITCH_MOVING,
-                    Keys.CELL_TRUSTED_THRESHOLD, Keys.CELL_ANOMALY_INTERVAL)
+                    Keys.CELL_TRUSTED_THRESHOLD, Keys.CELL_ANOMALY_INTERVAL, Keys.ENABLE_SHANNON_DIAGNOSTICS)
                 ProtocolReset.SATELLITE -> satelliteSpec to listOf<Preferences.Key<*>>(
                     Keys.SAT_UNEXPECTED_THRESHOLD, Keys.SAT_RAPID_HANDOFF_THRESHOLD, Keys.SAT_MIN_TERRESTRIAL_SIGNAL,
                     Keys.SAT_RAPID_SWITCH_WINDOW, Keys.SAT_RAPID_SWITCH_COUNT)

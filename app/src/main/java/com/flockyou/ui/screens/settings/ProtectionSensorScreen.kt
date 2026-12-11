@@ -240,7 +240,8 @@ private fun SensorContent(
             onUpdateRapidSwitchMoving = viewModel::updateCellularRapidSwitchMoving,
             onUpdateTrustedThreshold = viewModel::updateCellularTrustedThreshold,
             onUpdateAnomalyInterval = viewModel::updateCellularAnomalyInterval,
-            showMasterSwitch = false
+            showMasterSwitch = false,
+            onSetShannonDiagnostics = viewModel::setShannonDiagnosticsEnabled
         )
         ProtectionSensors.SATELLITE -> SatelliteSettingsContent(
             settings = settings,
