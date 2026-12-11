@@ -120,34 +120,64 @@ internal object SdmCommands {
     private fun control(command: Int, payload: ByteArray) =
         packet(SdmFrameParser.GROUP_CONTROL, command, payload)
 
-    /** Packets that start a session limited to NAS / layer-3 signalling, in send order. */
-    fun startSequence(): List<ByteArray> = listOf(
-        bareStop(),
-        control(OPEN_SESSION_REQUEST, byteArrayOf(0x00)),
-        control(CONTROL_START, START_MAGIC),
-        control(OPEN_SESSION_REQUEST, byteArrayOf(0x00)),
-        control(SESSION_ENABLE_REQUEST, ByteArray(0)),
-        control(CHANGE_UPDATE_PERIOD_REQUEST, byteArrayOf(0x05, 0x00)),
+    /**
+     * EXPERIMENT BRANCH ONLY, not for merge: start-sequence variants chosen on the device
+     * with `setprop debug.flockyou.sdm_variant N`, to find what makes the modem send less.
+     * 0 = the released sequence.
+     */
+    fun startSequence(variant: Int = 0): List<ByteArray> {
+        val open0e = control(OPEN_SESSION_REQUEST, byteArrayOf(0x00))
+        val start = control(CONTROL_START, START_MAGIC)
+        val tableGet = control(SESSION_ENABLE_REQUEST, ByteArray(0)) // SCAT: TRACE_TABLE_GET_REQUEST
+        val period = control(
+            CHANGE_UPDATE_PERIOD_REQUEST,
+            if (variant == 3) byteArrayOf(0xFF.toByte(), 0x00) else byteArrayOf(0x05, 0x00)
+        )
+        val selects = listOf(
+            control(
+                COMMON_ITEM_SELECT_REQUEST,
+                selectItems(
+                    COMMON_ITEMS,
+                    SdmFrameParser.COMMON_SIGNALING_INFO,
+                    SdmFrameParser.COMMON_MULTI_SIGNALING_INFO,
+                    SdmFrameParser.COMMON_NR_NAS_SIGNALING_INFO
+                )
+            ),
+            control(LTE_ITEM_SELECT_REQUEST, selectItems(LTE_ITEMS, SdmFrameParser.LTE_NAS_EMM_MESSAGE)),
+            control(HSPA_ITEM_SELECT_REQUEST, selectItems(HSPA_ITEMS)),
+            control(EDGE_ITEM_SELECT_REQUEST, selectItems(EDGE_ITEMS)),
+            control(CDMA_ITEM_SELECT_REQUEST, selectItems(CDMA_ITEMS))
+        )
+        val selectCommands = listOf(
+            COMMON_ITEM_SELECT_REQUEST, LTE_ITEM_SELECT_REQUEST, EDGE_ITEM_SELECT_REQUEST,
+            HSPA_ITEM_SELECT_REQUEST, CDMA_ITEM_SELECT_REQUEST
+        )
+        // SCAT: one-octet "deselect all" before the lists, and a refresh (select + 2) after
+        val deselectAll = selectCommands.map { control(it, byteArrayOf(0x00)) }
+        val refresh = selectCommands.map { control(it + 2, byteArrayOf(0xFF.toByte())) }
+        val traceStops = listOf(
+            control(TRACE_STOP_REQUEST, byteArrayOf(0x01)),
+            control(TRACE_STOP_REQUEST, byteArrayOf(0x02))
+        )
+        val ilmStop = control(ILM_STOP_REQUEST, ByteArray(0))
+        val dumpOff = control(TCPIP_DUMP_REQUEST, ByteArray(4))
 
-        control(
-            COMMON_ITEM_SELECT_REQUEST,
-            selectItems(
-                COMMON_ITEMS,
-                SdmFrameParser.COMMON_SIGNALING_INFO,
-                SdmFrameParser.COMMON_MULTI_SIGNALING_INFO,
-                SdmFrameParser.COMMON_NR_NAS_SIGNALING_INFO
-            )
-        ),
-        control(LTE_ITEM_SELECT_REQUEST, selectItems(LTE_ITEMS, SdmFrameParser.LTE_NAS_EMM_MESSAGE)),
-        control(HSPA_ITEM_SELECT_REQUEST, selectItems(HSPA_ITEMS)),
-        control(EDGE_ITEM_SELECT_REQUEST, selectItems(EDGE_ITEMS)),
-        control(CDMA_ITEM_SELECT_REQUEST, selectItems(CDMA_ITEMS)),
-
-        control(TRACE_STOP_REQUEST, byteArrayOf(0x01)),
-        control(TRACE_STOP_REQUEST, byteArrayOf(0x02)),
-        control(ILM_STOP_REQUEST, ByteArray(0)),
-        control(TCPIP_DUMP_REQUEST, ByteArray(4)) // rx/tx MTU 0: dump off
-    )
+        val opening = when (variant) {
+            1 -> listOf(bareStop(), open0e, start, open0e)             // no 0x56
+            2 -> listOf(bareStop(), start)                             // no 0x56, no 0x0E
+            6 -> listOf(bareStop(), open0e, start, open0e, tableGet) + traceStops // stop traces at once
+            else -> listOf(bareStop(), open0e, start, open0e, tableGet)
+        }
+        val body = when (variant) {
+            5 -> deselectAll + selects + refresh
+            else -> selects
+        }
+        val closing = when (variant) {
+            4 -> traceStops + traceStops + listOf(ilmStop, dumpOff) + traceStops // SCAT repeats the stops
+            else -> traceStops + listOf(ilmStop, dumpOff)
+        }
+        return opening + listOf(period) + body + closing
+    }
 
     /** Packets that end the session. */
     fun stopSequence(): List<ByteArray> = listOf(

@@ -468,13 +468,22 @@ class ShannonDiagMonitor(
             return RandomAccessFile(DIAG_DEVICE_PATH, "r") to DiagAccess.READ_ONLY
         }
         try {
-            for (packet in SdmCommands.startSequence()) stream.write(packet)
+            val variant = sdmVariant()
+            for (packet in SdmCommands.startSequence(variant)) stream.write(packet)
             sessionStarted = true
-            Log.w(TAG, "SDM session started (NAS signalling items only)")
+            Log.w(TAG, "SDM session started (NAS signalling items only), variant=$variant")
         } catch (e: IOException) {
             Log.w(TAG, "Could not send SDM start commands: ${e.message}")
         }
         return stream to DiagAccess.READ_WRITE
+    }
+
+    /** EXPERIMENT BRANCH ONLY: `setprop debug.flockyou.sdm_variant N` picks the start sequence. */
+    private fun sdmVariant(): Int = try {
+        val p = Runtime.getRuntime().exec(arrayOf("getprop", "debug.flockyou.sdm_variant"))
+        p.inputStream.bufferedReader().use { it.readText() }.trim().toIntOrNull() ?: 0
+    } catch (e: Exception) {
+        0
     }
 
     /** A session ended by an error: one warning line per distinct cause, visible in release builds. */
