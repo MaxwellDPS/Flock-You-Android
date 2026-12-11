@@ -163,6 +163,8 @@ internal object CellularAnomalyRestore {
             DetectionMethod.CELL_RAPID_SWITCHING -> AnomalyType.RAPID_CELL_SWITCHING
             DetectionMethod.CELL_SIGNAL_ANOMALY -> AnomalyType.SIGNAL_SPIKE
             DetectionMethod.CELL_LAC_TAC_ANOMALY -> AnomalyType.LAC_TAC_ANOMALY
+            DetectionMethod.CELL_NEIGHBOUR_COLLAPSE -> AnomalyType.NEIGHBOUR_LIST_COLLAPSE
+            DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO -> AnomalyType.TIMING_ADVANCE_NEAR_ZERO
             DetectionMethod.CELL_MODEM_NULL_CIPHER -> AnomalyType.MODEM_NULL_CIPHER
             DetectionMethod.CELL_IDENTIFIER_DISCLOSURE -> AnomalyType.IDENTIFIER_DISCLOSURE
             DetectionMethod.CELL_REGISTRATION_REJECT -> AnomalyType.REGISTRATION_REJECT

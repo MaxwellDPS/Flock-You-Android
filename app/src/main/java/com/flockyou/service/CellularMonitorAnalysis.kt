@@ -57,12 +57,16 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
         analysis.movementType == MovementType.WALKING)
     val currentCellTrusted = analysis.cellTrustScore >= 60
 
+    // Neighbour list collapse / timing advance near zero (CellularNeighbourWatch): weak
+    // signals that corroborate whatever else is found below.
+    val radioWatch = radioWatchContribution()
+
     // 1. CRITICAL: Suspicious MCC/MNC - always flag
     if (mccMnc in SUSPICIOUS_MCC_MNC) {
         val enrichedFactors = buildCellularContributingFactors(analysis) + listOf(
             "Test network MCC/MNC detected",
             "Network: $mccMnc"
-        )
+        ) + radioWatch.factors
         reportAnomalyImproved(
             type = AnomalyType.SUSPICIOUS_NETWORK,
             description = "Connected to suspicious test network",
@@ -106,6 +110,10 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
         if (analysis.impossibleSpeed) {
             contributingFactors.add("Impossible movement detected (${String.format("%.0f", analysis.speedKmh)} km/h)")
             totalScore += 20
+        }
+        if (radioWatch.active) {
+            contributingFactors.addAll(radioWatch.factors)
+            totalScore += radioWatch.points
         }
 
         // 2G downgrade is always at least MEDIUM, but boost based on IMSI score
@@ -290,13 +298,26 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
         totalScore += 20
     }
 
+    // 9. Neighbour list collapse / timing advance near zero. They join any report that has
+    // other factors; on their own they are reported once, when a rule starts to hold.
+    val otherFactorCount = contributingFactors.count { !it.startsWith("Note:") }
+    val radioWatchCounts = radioWatch.active && (otherFactorCount > 0 || radioWatch.reportType != null)
+    if (radioWatchCounts) contributingFactors.addAll(radioWatch.factors)
+
     // Determine if we should report based on total score and factors.
     // The IMSI score has no terms for rapid switching, signal spikes, unknown cells in a
     // familiar area, LAC/TAC anomalies or the stationary-pattern bonuses, so fold the
     // accumulated behaviour score in. Otherwise e.g. a dozen cell changes a minute while
     // stationary scores 10 and is never even logged.
     val behaviourScore = (analysis.imsiCatcherScore + totalScore / 3).coerceIn(0, 100)
-    val effectiveScore = maxOf(analysis.imsiCatcherScore, behaviourScore)
+    val scoreWithoutRadioWatch = maxOf(analysis.imsiCatcherScore, behaviourScore)
+    // Added on top, and capped at MEDIUM when nothing else was found (RadioWatchScoring)
+    val effectiveScore = if (radioWatchCounts) {
+        RadioWatchScoring.score(
+            scoreWithoutRadioWatch, radioWatch.neighbourCollapse, radioWatch.timingAdvanceNear, otherFactorCount
+        )
+    } else scoreWithoutRadioWatch
+    if (radioWatchCounts && effectiveScore >= 15) radioWatchReported()
     val scoredAnalysis = if (effectiveScore != analysis.imsiCatcherScore) {
         analysis.copy(imsiCatcherScore = effectiveScore)
     } else analysis
@@ -323,6 +344,10 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
             analysis.lacTacChanged -> AnomalyType.LAC_TAC_ANOMALY
             contributingFactors.any { it.contains("unknown", ignoreCase = true) } ->
                 AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA
+            // Lowest priority: only when no existing type describes the report
+            radioWatchCounts -> radioWatch.reportType
+                ?: if (radioWatch.neighbourCollapse) AnomalyType.NEIGHBOUR_LIST_COLLAPSE
+                else AnomalyType.TIMING_ADVANCE_NEAR_ZERO
             else -> AnomalyType.CELL_TOWER_CHANGE
         }
 
@@ -388,6 +413,12 @@ private fun CellularMonitor.buildSpecificAnomalyDescription(
         }
         AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA -> {
             sb.append("Unknown cell tower appeared in an area where you've been before")
+        }
+        AnomalyType.NEIGHBOUR_LIST_COLLAPSE -> {
+            sb.append("Neighbour cells disappeared while the serving cell stayed strong")
+        }
+        AnomalyType.TIMING_ADVANCE_NEAR_ZERO -> {
+            sb.append("Strong cell this phone does not know reports a distance near zero")
         }
         AnomalyType.CELL_TOWER_CHANGE -> {
             if (analysis.impossibleSpeed) {

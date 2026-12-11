@@ -53,6 +53,19 @@ internal fun CellularDetectionHandler.getAnomalyExplanation(type: CellularMonito
             "Your phone switched to a different cell tower. This is usually normal during " +
             "movement, but can be suspicious when combined with other indicators."
 
+        CellularMonitor.AnomalyType.NEIGHBOUR_LIST_COLLAPSE ->
+            "Your phone normally reports several neighbouring cells, but for a while it has " +
+            "reported none although the cell it is using is strong. Fake cell towers often " +
+            "announce no neighbours so that phones stay camped on them. On its own this is a " +
+            "weak sign: phones may also stop measuring neighbours right next to a real " +
+            "tower, and indoor systems can have none."
+
+        CellularMonitor.AnomalyType.TIMING_ADVANCE_NEAR_ZERO ->
+            "The 4G cell your phone is using is strong, reports a timing advance near zero " +
+            "(the cell is within roughly 150 metres) and is not a cell this phone has come " +
+            "to trust. That fits a portable cell placed close by. On its own this is a weak " +
+            "sign: it can be normal indoors or with a small cell nearby."
+
         CellularMonitor.AnomalyType.MODEM_NULL_CIPHER,
         CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE,
         CellularMonitor.AnomalyType.REGISTRATION_REJECT,
@@ -118,6 +131,8 @@ internal fun CellularDetectionHandler.mapAnomalyTypeToMethod(type: CellularMonit
         CellularMonitor.AnomalyType.SIGNAL_SPIKE -> DetectionMethod.CELL_SIGNAL_ANOMALY
         CellularMonitor.AnomalyType.LAC_TAC_ANOMALY -> DetectionMethod.CELL_LAC_TAC_ANOMALY
         CellularMonitor.AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA -> DetectionMethod.CELL_TOWER_CHANGE
+        CellularMonitor.AnomalyType.NEIGHBOUR_LIST_COLLAPSE -> DetectionMethod.CELL_NEIGHBOUR_COLLAPSE
+        CellularMonitor.AnomalyType.TIMING_ADVANCE_NEAR_ZERO -> DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO
         CellularMonitor.AnomalyType.MODEM_NULL_CIPHER -> DetectionMethod.CELL_MODEM_NULL_CIPHER
         CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE -> DetectionMethod.CELL_IDENTIFIER_DISCLOSURE
         CellularMonitor.AnomalyType.REGISTRATION_REJECT -> DetectionMethod.CELL_REGISTRATION_REJECT
@@ -140,6 +155,8 @@ internal fun CellularDetectionHandler.mapMethodToPattern(method: DetectionMethod
         DetectionMethod.CELL_RAPID_SWITCHING -> CellularPattern.RAPID_CELL_SWITCHING
         DetectionMethod.CELL_SIGNAL_ANOMALY -> CellularPattern.SIGNAL_SPIKE
         DetectionMethod.CELL_LAC_TAC_ANOMALY -> CellularPattern.LAC_TAC_ANOMALY
+        DetectionMethod.CELL_NEIGHBOUR_COLLAPSE -> CellularPattern.NEIGHBOUR_LIST_COLLAPSE
+        DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO -> CellularPattern.TIMING_ADVANCE_NEAR_ZERO
         else -> null
     }
 }
@@ -162,7 +179,10 @@ internal fun CellularDetectionHandler.getAnomalyBaseScore(type: CellularMonitor.
         CellularMonitor.AnomalyType.LAC_TAC_ANOMALY -> 20            // Technical anomaly, needs context
         CellularMonitor.AnomalyType.SIGNAL_SPIKE -> 15               // Common near towers, needs context
         CellularMonitor.AnomalyType.CELL_TOWER_CHANGE -> 10          // Very common, baseline event
-        // Privileged-source types: base score comes from the enum (see CellularMonitor.AnomalyType)
+        // Neighbour / timing advance and privileged-source types: base score comes from the
+        // enum (see CellularMonitor.AnomalyType)
+        CellularMonitor.AnomalyType.NEIGHBOUR_LIST_COLLAPSE,
+        CellularMonitor.AnomalyType.TIMING_ADVANCE_NEAR_ZERO,
         CellularMonitor.AnomalyType.MODEM_NULL_CIPHER,
         CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE,
         CellularMonitor.AnomalyType.REGISTRATION_REJECT,
@@ -182,6 +202,8 @@ internal fun CellularDetectionHandler.getAnomalyEmoji(type: CellularMonitor.Anom
         CellularMonitor.AnomalyType.RAPID_CELL_SWITCHING -> "🔄"
         CellularMonitor.AnomalyType.LAC_TAC_ANOMALY -> "📍"
         CellularMonitor.AnomalyType.STATIONARY_CELL_CHANGE -> "🚫"
+        CellularMonitor.AnomalyType.NEIGHBOUR_LIST_COLLAPSE,
+        CellularMonitor.AnomalyType.TIMING_ADVANCE_NEAR_ZERO,
         CellularMonitor.AnomalyType.MODEM_NULL_CIPHER,
         CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE,
         CellularMonitor.AnomalyType.REGISTRATION_REJECT,
@@ -201,6 +223,8 @@ internal fun CellularDetectionHandler.getAnomalyDisplayName(type: CellularMonito
         CellularMonitor.AnomalyType.RAPID_CELL_SWITCHING -> "Rapid Cell Switching"
         CellularMonitor.AnomalyType.LAC_TAC_ANOMALY -> "Location Area Anomaly"
         CellularMonitor.AnomalyType.STATIONARY_CELL_CHANGE -> "Cell Changed While Stationary"
+        CellularMonitor.AnomalyType.NEIGHBOUR_LIST_COLLAPSE,
+        CellularMonitor.AnomalyType.TIMING_ADVANCE_NEAR_ZERO,
         CellularMonitor.AnomalyType.MODEM_NULL_CIPHER,
         CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE,
         CellularMonitor.AnomalyType.REGISTRATION_REJECT,

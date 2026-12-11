@@ -123,6 +123,11 @@ internal fun CellularMonitor.extractCellSnapshot(cellInfoList: List<CellInfo>): 
         signalDbm = lastKnownCell?.signalStrength ?: -100
     }
 
+    val radio = readRadioInputs(
+        cellInfoList, registeredCell,
+        servingPlmn = if (mcc != null && mnc != null) mcc + mnc else null
+    )
+
     return CellSnapshot(
         timestamp = elapsedClock(), // interval math only (speed, switching rate); never displayed
         cellId = cellId,
@@ -133,7 +138,10 @@ internal fun CellularMonitor.extractCellSnapshot(cellInfoList: List<CellInfo>): 
         signalStrength = signalDbm,
         networkType = networkType,
         latitude = currentLatitude,
-        longitude = currentLongitude
+        longitude = currentLongitude,
+        neighbourCount = radio.neighbourCount,
+        timingAdvance = radio.timingAdvance,
+        cellInfoAgeMs = radio.infoAgeMs
     )
 }
 

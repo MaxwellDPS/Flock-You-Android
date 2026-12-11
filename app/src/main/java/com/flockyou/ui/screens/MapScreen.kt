@@ -47,7 +47,6 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
 import java.text.SimpleDateFormat
 import java.util.*
-import kotlin.math.cos
 import kotlin.math.sqrt
 
 // Cluster radius in degrees (approximately 100m at equator)
@@ -93,7 +92,9 @@ fun MapScreen(
 
     // GPS status state
     var gpsStatus by remember { mutableStateOf(GpsStatus.SEARCHING) }
-    var gpsAccuracyMeters by remember { mutableStateOf<Float?>(null) }
+    // map-accuracy fix: no accuracy state. The figure used to be derived from the detected
+    // device's signal strength, which says nothing about this phone's position fix, and the
+    // real fix accuracy is not stored with a detection.
     var userLocation by remember { mutableStateOf<GeoPoint?>(null) }
 
     // Location permission launcher for requesting location permissions
@@ -172,14 +173,7 @@ fun MapScreen(
             .maxByOrNull { it.timestamp }
             ?.let { latest ->
                 userLocation = GeoPoint(latest.latitude!!, latest.longitude!!)
-                // Estimate accuracy based on signal strength (rough approximation)
-                gpsAccuracyMeters = when (latest.signalStrength) {
-                    SignalStrength.EXCELLENT -> 10f
-                    SignalStrength.GOOD -> 25f
-                    SignalStrength.MEDIUM -> 50f
-                    SignalStrength.WEAK -> 100f
-                    else -> 150f
-                }
+                // map-accuracy fix: no accuracy estimate from the device's signal strength
             }
     }
     
@@ -297,13 +291,7 @@ fun MapScreen(
                 }
             }
 
-            // Add GPS accuracy circle if user location is available
-            userLocation?.let { location ->
-                gpsAccuracyMeters?.let { accuracy ->
-                    val accuracyCircle = createAccuracyCircle(location, accuracy.toDouble())
-                    map.overlays.add(0, accuracyCircle) // Add at bottom so markers are on top
-                }
-            }
+            // map-accuracy fix: the "GPS accuracy" circle is no longer drawn (invented radius)
 
             // Auto-zoom to fit all markers on first load
             if (points.isNotEmpty() && currentZoom == 4.0) {
@@ -489,9 +477,8 @@ fun MapScreen(
 
             LiveDronePanel(liveDrones, Modifier.align(Alignment.TopCenter)) // drone-map wiring
             // GPS Status Indicator (top-start corner)
-            GpsStatusIndicator(
+            GpsStatusIndicator( // map-accuracy fix: no accuracy figure passed
                 status = gpsStatus,
-                accuracyMeters = gpsAccuracyMeters,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(16.dp)
@@ -706,34 +693,7 @@ private fun calculateDistance(lat1: Double, lon1: Double, lat2: Double, lon2: Do
     return sqrt(dLat * dLat + dLon * dLon)
 }
 
-/**
- * Create GPS accuracy circle overlay
- */
-private fun createAccuracyCircle(center: GeoPoint, radiusMeters: Double): Polygon {
-    val circle = Polygon()
-    val points = mutableListOf<GeoPoint>()
-
-    // Convert meters to degrees (rough approximation)
-    // 1 degree latitude ~ 111km
-    // 1 degree longitude ~ 111km * cos(latitude)
-    val radiusLatDegrees = radiusMeters / 111000.0
-    val radiusLonDegrees = radiusMeters / (111000.0 * cos(Math.toRadians(center.latitude)))
-
-    // Create circle points
-    for (i in 0..36) {
-        val angle = Math.toRadians(i * 10.0)
-        val lat = center.latitude + radiusLatDegrees * kotlin.math.sin(angle)
-        val lon = center.longitude + radiusLonDegrees * kotlin.math.cos(angle)
-        points.add(GeoPoint(lat, lon))
-    }
-
-    circle.points = points
-    circle.fillPaint.color = Color.argb(50, 33, 150, 243) // Semi-transparent blue
-    circle.outlinePaint.color = Color.argb(150, 33, 150, 243) // Blue outline
-    circle.outlinePaint.strokeWidth = 3f
-
-    return circle
-}
+// map-accuracy fix: createAccuracyCircle() removed with its only caller
 
 private fun createMarkerDrawable(threatLevel: ThreatLevel): android.graphics.drawable.Drawable {
     val color = when (threatLevel) {
@@ -1105,8 +1065,7 @@ private fun MapDetectionSheet(
  */
 @Composable
 private fun GpsStatusIndicator(
-    status: GpsStatus,
-    accuracyMeters: Float?,
+    status: GpsStatus, // map-accuracy fix: accuracyMeters parameter removed
     modifier: Modifier = Modifier
 ) {
     val (statusColor, statusIcon, statusText) = when (status) {
@@ -1158,14 +1117,7 @@ private fun GpsStatusIndicator(
                     fontWeight = FontWeight.Medium,
                     color = statusColor
                 )
-                if (status == GpsStatus.ACTIVE && accuracyMeters != null) {
-                    Text(
-                        text = "+/- ${accuracyMeters.toInt()}m",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                // map-accuracy fix: the "+/- N m" line is gone; nothing real to show
             }
         }
     }
