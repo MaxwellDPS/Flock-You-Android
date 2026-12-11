@@ -57,7 +57,7 @@ Flock-You is a privacy-first surveillance detection application that empowers in
 - **Shannon Modem Diagnostics (OEM images)**: Reads NAS/RRC signalling from Samsung Shannon modems for IMSI-catcher evidence ([oem/SHANNON_INTEGRATION.md](oem/SHANNON_INTEGRATION.md))
 
 ### More Tools
-- **Drone Remote ID**: Decodes ASTM F3411 broadcasts (Bluetooth, WiFi beacon, opt-in WiFi Aware), keeps a flight track, shows a live drone map and alerts on approach, circling and following
+- **Drone Remote ID**: Decodes ASTM F3411 broadcasts (Bluetooth, WiFi beacon, opt-in WiFi Aware), keeps a flight track, shows a live drone map and a banner while a drone is being received, records flights for replay on the Drones map, and alerts on approach, circling and following
 - **Raw-Frame WiFi Detectors** (need the ESP32 sniffer or monitor mode): karma responder, beacon inconsistency, RTS/CTS flood, deauth flood, probe requests for surveillance equipment, Remote ID in raw frames
 - **WiFi Presence Check**: The one case in which the phone's WiFi transmits: a single frame to a WiFi detection you picked, to see whether the device answers. Needs monitor mode (OEM images) and the active-probe authorization
 - **Quiet Trackers**: Per-brand switches (AirTag / Tile / SmartTag, off by default) that hold back the alert and hide the History row of ordinary nearby trackers; trackers that follow you, are rated HIGH or above, or that you confirmed stay visible

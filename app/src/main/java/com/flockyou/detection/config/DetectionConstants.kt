@@ -417,6 +417,23 @@ object DetectionConstants {
         /** Points of the track written with the detection (delta encoded, about 1.5 KB) for the map trail. */
         const val STORED_TRACK_MAX_POINTS = 120
 
+        // --- Recorded flights (Drones map replay) ---
+
+        /** No position for this long ends a recorded flight; the next position starts a new one. Same as the live map's removal time. */
+        const val FLIGHT_GAP_MS = 5 * 60_000L
+
+        /** Points kept per recorded flight (about 30 KB encoded). A longer flight is thinned, not cut. */
+        const val FLIGHT_MAX_POINTS = 2_000
+
+        /** A flight being received is rewritten to the database at most this often. */
+        const val FLIGHT_PERSIST_INTERVAL_MS = 15_000L
+
+        /** A flight needs this many positions to be stored: one position is not a path. */
+        const val FLIGHT_MIN_POINTS = 2
+
+        /** Recorded flights kept in the database; the oldest are deleted beyond this. */
+        const val FLIGHT_MAX_STORED = 500
+
         // --- Intercept / approach ---
 
         /** Window the approach is fitted over. Long enough to average GPS jitter, short enough to react within one pass. */

@@ -199,6 +199,16 @@ Target: a full screen with a pinned Safe / Threat / Share bar. This merges `Dete
 | Last update | lastUpdate | same [S][cond] | YES | YES |
 | Drone/operator map overlay | `rawData` | S/DetectionDetailSheet.kt:558 [S][cond] | YES | YES |
 
+### 3b-2. Drones map (`ui/screens/drones/`) and live drone banner
+
+| field | source property | where shown today | simple mode? | advanced mode |
+|---|---|---|---|---|
+| Banner: count, nearest drone ID, distance, height, flight pattern | `LiveDroneBanners.textFor(drones)` | C/LiveDroneBanner.kt (host: MainTabsScaffold) [S][cond] | YES | YES |
+| Live drone: ID, height, speed, distance, age, flight summary | `LiveDrone.title/statusLine/flightSummary` | S/drones/DronesPanels.kt `LiveDroneListRow` [S] | YES | YES |
+| Recorded flight: drone ID, start, duration, path length, max height | `DroneFlightSummary` | S/drones/DronesPanels.kt `FlightRow` [S] | YES | YES |
+| Replay position: elapsed / duration, height, speed, course, gap | `DroneReplayState` | S/drones/DronesPanels.kt `DroneReplayPanel` [S] | YES | YES |
+| Flight record: flightId, droneKey, uasId, startedAt, endedAt, pointCount, pathLengthM, maxHeightM, operator lat/lon, replay lat/lon/time | `DroneReplayUi`, `DroneReplayState` | `RawFieldsSection` "Flight record" in `DroneReplayPanel` | no | YES |
+
 ### 3c. Analysis (FP / AI)
 
 | field | source property | where shown today | simple mode? | advanced mode |

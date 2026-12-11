@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Route as RouteIcon
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -198,7 +199,8 @@ private fun HomeMoreGroup(
     val showFlipper = OemFeatureFlags.FLIPPER_ZERO_ENABLED && Route.Flipper.isEnabled()
     val showBugSweep = Route.BugSweep.isEnabled()
     val showRouteSweep = Route.RouteSweep.isEnabled()
-    if (!showFlipper && !showBugSweep && !showRouteSweep) return
+    val showDrones = Route.Drones.isEnabled()
+    if (!showFlipper && !showBugSweep && !showRouteSweep && !showDrones) return
 
     SettingsGroup(modifier = Modifier.fillMaxWidth(), title = "More") {
         var first = true
@@ -230,6 +232,17 @@ private fun HomeMoreGroup(
                 subtitle = "What was seen along a trip",
                 icon = Icons.Default.RouteIcon,
                 onClick = { onNavigate(Route.RouteSweep) },
+                showChevron = true
+            )
+            first = false
+        }
+        if (showDrones) {
+            if (!first) SettingsDivider()
+            SettingsRow(
+                title = "Drones",
+                subtitle = "Drones in the air now and flight replays",
+                icon = Icons.Default.Flight,
+                onClick = { onNavigate(Route.Drones) },
                 showChevron = true
             )
         }

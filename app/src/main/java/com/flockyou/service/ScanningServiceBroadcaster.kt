@@ -38,7 +38,7 @@ internal inline fun ScanningService.broadcastToClients(createMessage: () -> Mess
             val clientMsg = Message.obtain(msg)
             client.send(clientMsg)
         } catch (e: RemoteException) {
-            handleClientSendFailure(client, e)
+            handleClientSendFailure(client, e, msg.what)
         }
     }
     msg.recycle()
@@ -50,14 +50,14 @@ internal inline fun ScanningService.broadcastToClients(createMessage: () -> Mess
  * say nothing about the client's health; evicting on those permanently silenced a live UI,
  * because clients only register once (in onServiceConnected).
  */
-internal fun ScanningService.handleClientSendFailure(client: Messenger, e: RemoteException) {
+internal fun ScanningService.handleClientSendFailure(client: Messenger, e: RemoteException, what: Int? = null) {
     if (e is android.os.DeadObjectException) {
         ipcClients.remove(client)
         dropAndroidAutoClient(client)
         threadingMonitor.updateIpcClientCount(ipcClients.size)
         Log.d(TAG, "Removed dead IPC client (remaining: ${ipcClients.size})")
     } else {
-        Log.w(TAG, "IPC send failed, keeping client registered: ${e.javaClass.simpleName}: ${e.message}")
+        Log.w(TAG, "IPC send failed (message ${what ?: "?"}), keeping client registered: ${e.javaClass.simpleName}: ${e.message}")
     }
 }
 
@@ -75,7 +75,7 @@ private fun ScanningService.trySend(client: Messenger, what: Int, bundle: Bundle
         }
         SendResult.TOO_LARGE
     } catch (e: RemoteException) {
-        handleClientSendFailure(client, e)
+        handleClientSendFailure(client, e, what)
         if (e is android.os.DeadObjectException) SendResult.DEAD else SendResult.OK
     }
 }
@@ -817,24 +817,22 @@ internal fun ScanningService.broadcastCorrelationResults(result: com.flockyou.ai
     if (ipcClients.isEmpty()) return
 
     try {
-        broadcastToClients {
-            android.os.Message.obtain(null, ScanningServiceIpc.MSG_CORRELATION_RESULTS).apply {
-                data = android.os.Bundle().apply {
-                    putInt("correlation_count", result.correlatedThreats.size)
-                    putString("summary", result.summary)
-                    putBoolean("has_critical", result.hasCriticalCorrelations)
-                    putString("highest_threat", result.highestThreatLevel?.displayName)
-                    putLong("timestamp", result.analysisTimestamp)
-                    // Serialize correlation types found
-                    val types = result.correlationsByType.entries.map { "${it.key.name}:${it.value}" }
-                    putStringArrayList("correlation_types", ArrayList(types))
-                    // The threats themselves - the UI process cannot see this process's
-                    // CrossDomainAnalyzer, so a bare count was all it ever received.
-                    putString(
-                        ScanningServiceIpc.KEY_CORRELATED_THREATS_JSON,
-                        correlatedThreatsJson(result.correlatedThreats)
-                    )
-                }
+        broadcastBounded(ScanningServiceIpc.MSG_CORRELATION_RESULTS) { truncated ->
+            android.os.Bundle().apply {
+                putInt("correlation_count", result.correlatedThreats.size)
+                putString("summary", result.summary)
+                putBoolean("has_critical", result.hasCriticalCorrelations)
+                putString("highest_threat", result.highestThreatLevel?.displayName)
+                putLong("timestamp", result.analysisTimestamp)
+                // Serialize correlation types found
+                val types = result.correlationsByType.entries.map { "${it.key.name}:${it.value}" }
+                putStringArrayList("correlation_types", ArrayList(types))
+                // The threats themselves - the UI process cannot see this process's
+                // CrossDomainAnalyzer, so a bare count was all it ever received.
+                putString(
+                    ScanningServiceIpc.KEY_CORRELATED_THREATS_JSON,
+                    correlatedThreatsJson(result.correlatedThreats, truncated)
+                )
             }
         }
     } catch (e: Exception) {
@@ -842,18 +840,10 @@ internal fun ScanningService.broadcastCorrelationResults(result: com.flockyou.ai
     }
 }
 
-/** Cap on correlated threats per message (each embeds its detections; keep the Binder payload small). */
-private const val MAX_CORRELATED_THREATS_PER_MESSAGE = 20
-
-private fun correlatedThreatsJson(threats: List<com.flockyou.ai.correlation.CorrelatedThreat>): String {
-    val top = threats
-        .sortedWith(
-            compareByDescending<com.flockyou.ai.correlation.CorrelatedThreat> { it.combinedThreatLevel.severity }
-                .thenByDescending { it.correlationScore }
-        )
-        .take(MAX_CORRELATED_THREATS_PER_MESSAGE)
-    return ScanningServiceIpc.gson.toJson(top)
-}
+private fun correlatedThreatsJson(
+    threats: List<com.flockyou.ai.correlation.CorrelatedThreat>,
+    truncated: Boolean
+): String = CorrelatedThreatPayload.json(threats, truncated) { ScanningServiceIpc.gson.toJson(it) }
 
 /**
  * Send the analyzer's current correlated-threat list (possibly empty) to all IPC clients.
@@ -862,12 +852,10 @@ private fun correlatedThreatsJson(threats: List<com.flockyou.ai.correlation.Corr
 internal fun ScanningService.broadcastCorrelatedThreats() {
     if (ipcClients.isEmpty()) return
     try {
-        val json = correlatedThreatsJson(crossDomainAnalyzer.correlatedThreats.value)
-        broadcastToClients {
-            Message.obtain(null, ScanningServiceIpc.MSG_CORRELATION_RESULTS).apply {
-                data = Bundle().apply {
-                    putString(ScanningServiceIpc.KEY_CORRELATED_THREATS_JSON, json)
-                }
+        val threats = crossDomainAnalyzer.correlatedThreats.value
+        broadcastBounded(ScanningServiceIpc.MSG_CORRELATION_RESULTS) { truncated ->
+            Bundle().apply {
+                putString(ScanningServiceIpc.KEY_CORRELATED_THREATS_JSON, correlatedThreatsJson(threats, truncated))
             }
         }
     } catch (e: Exception) {
