@@ -164,7 +164,7 @@ Samsung Shannon modems on both Samsung Galaxy and Google Pixel devices expose th
 | Pixel 6/6 Pro/6a | Tensor G1 (GS101) | Exynos Modem 5123 | s5123 | `drivers/soc/google/cpif/` |
 | Pixel 7/7 Pro/7a | Tensor G2 (GS201) | Exynos Modem 5300 | g5300b | `drivers/soc/google/cpif/` |
 | Pixel 8/8 Pro/8a | Tensor G3 (Zuma) | Exynos Modem 5300 | g5300b | `drivers/soc/google/cpif/` |
-| Pixel 9/9 Pro | Tensor G4 | Exynos Modem 5400 | - | `drivers/soc/google/cpif/` |
+| Pixel 9/9 Pro | Tensor G4 | Exynos Modem 5400 | g5400 (baseband version prefix) | `drivers/soc/google/cpif/` |
 
 Note: the app does not use the codenames in this table. `ShannonCapabilityDetector` matches `ro.hardware.chipname` against `s5123ap`, `s5300ap`, `s5400`, `s6000` (commented there as Pixel 6, 7, 8 and 9), then falls back to `ro.board.platform` starting with `exynos` or `ro.soc.model` containing `Tensor`. That list and this table do not agree on the Pixel 8 and 9 modems; neither has been checked against devices here.
 
@@ -301,7 +301,7 @@ src/scat/parsers/samsung/        (file names as in fgsect/scat)
 #### 2.2: Implement SDM Capture Daemon
 
 As planned, a native daemon (as built, the Kotlin class `ShannonDiagMonitor` in the scanning service) that:
-1. Opens `/dev/umts_dm0` (requires root or custom SELinux policy). Reading alone is not enough: the node must be opened read-write so the session start commands can be written
+1. Opens `/dev/umts_dm0` read-write and writes the SDM session start commands; the modem sends nothing before that, so read access alone is not enough (requires root or custom SELinux policy)
 2. Parses SDM framing (proprietary Samsung header format)
 3. Extracts control plane messages (NAS, RRC)
 4. Generates structured events for the detection pipeline
@@ -425,7 +425,16 @@ cat /dev/umts_router
 
 #### 3.1: SELinux Policy for `/dev/umts_dm0`
 
-Create a custom SELinux domain for the Shannon diagnostic daemon (plan only: no such daemon exists; the app reads the node itself, and the policy it needs is described in `oem/SHANNON_INTEGRATION.md`):
+> **What was built instead.** The shipped OEM build has no daemon: the platform-signed app
+> opens the node itself, read-write (it has to write the session start commands). The
+> policy that works on a device is described in `oem/SHANNON_INTEGRATION.md` with an example
+> in `oem/sepolicy/flockyou_shannon.te`: the node gets its own type (stock labels it
+> `radio_device`, which no core domain may open), the modem services get the same access on
+> that type, each platform-app domain gets `{ open read write getattr }`, and the node's
+> mode becomes `0666`. The daemon design below is kept as the original plan; its type names
+> (`umts_dm_device`, ...) do not exist in a Pixel tree.
+
+Create a custom SELinux domain for the Shannon diagnostic daemon (plan only: no such daemon exists):
 
 ```
 # file: sepolicy/shannon_diag.te

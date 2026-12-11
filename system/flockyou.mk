@@ -20,8 +20,9 @@ PRODUCT_PACKAGES += \
 # Alternatively, for Soong-only builds, you may need:
 # PRODUCT_SOONG_NAMESPACES += $(FLOCKYOU_PATH)
 
-# SELinux policy (if custom policies are needed)
-# BOARD_SEPOLICY_DIRS += $(FLOCKYOU_PATH)/sepolicy
+# SELinux policy: none is needed for the app itself (a platform-signed priv-app runs in
+# the stock platform_app domain). Shannon modem diagnostics need device-specific policy
+# and a ueventd change in the DEVICE's vendor tree, not here; see oem/SHANNON_INTEGRATION.md.
 
 # Runtime permission pre-grants (default-permissions-flockyou.xml), the privileged
 # permission allowlist (privapp-permissions-flockyou.xml) and the Doze exemption

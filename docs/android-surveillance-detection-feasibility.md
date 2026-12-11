@@ -349,7 +349,7 @@ Cellular detection sees the most dramatic improvement with a custom OS, through 
 **Android 14 `DISALLOW_CELLULAR_2G` enforcement**: On a custom OS, you can enforce 2G disablement by default at the framework level (not just exposing it as a toggle). Combined with carrier config overrides, this provides baseline protection against 2G downgrade attacks for all users of the OS, not just those who find the setting.
 
 **Samsung Shannon SDM (`/dev/umts_dm0`) access**: On devices with Samsung Exynos modems (Pixel 6-9, Samsung Galaxy S20-S22 Exynos). Shannon modems expose diagnostic data via `/dev/umts_dm0` using the proprietary SDM (Samsung Diagnostic Message) format. The open-source [SCAT](https://github.com/fgsect/scat) tool parses SDM into GSMTAP for analysis. A custom OS can:
-- Create a SELinux domain granting access to `/dev/umts_dm0` (no magic number required for on-device access -- only USB diagnostic sessions require authentication)
+- Grant read and write access to `/dev/umts_dm0` (own SELinux type for the node plus mode `0666`; see `oem/SHANNON_INTEGRATION.md`; no magic number required for on-device access -- only USB diagnostic sessions require authentication)
 - Parse SDM messages to extract NAS and RRC signaling, including cipher mode selection, identity requests, and authentication events
 - Integrate SCAT's parsing logic as a native library for real-time signaling analysis
 - Monitor the SIPC IPC protocol on `/dev/umts_ipc0` for all 873+ baseband commands (documented by BaseMirror, CCS 2024)
@@ -782,7 +782,7 @@ Device selection is the most consequential decision, because chipset determines 
 | **Samsung S10/S20 (Exynos)** | Broadcom BCM4375 | **Yes (Nexmon)** | Samsung Shannon | **Yes (SDM via SCAT)** | Broadcom | WiFi attack detection focus |
 | **Google Pixel 4/5** | Qualcomm QCA6390 | **Yes (qcacld-3.0)** | Qualcomm SDX55 | **Yes (QCDM)** | Qualcomm | Cellular IMSI catcher focus (QCDM) |
 | **Google Pixel 6/7** | Broadcom BCM4389 | **Yes (Nexmon)** | Samsung Exynos 5300 | **Yes (SDM via SCAT)** | Qualcomm | Balanced (WiFi + GNSS + Shannon SDM) |
-| **Google Pixel 8/9** | Broadcom BCM4398 | Likely (Nexmon WIP) | Samsung Exynos 5400 | **SDM (untested on 5400)** | Qualcomm | Future-proofing + Gemini Nano |
+| **Google Pixel 8/9** | Broadcom BCM4398 | Likely (Nexmon WIP) | Samsung Exynos 5300 (Pixel 8) / 5400 (Pixel 9) | **SDM (run on a Pixel 9 Pro XL only)** | Qualcomm | Future-proofing + Gemini Nano |
 | **OnePlus 7/8** | Qualcomm QCA6390 | **Yes (qcacld-3.0)** | Qualcomm SDX55 | **Yes (QCDM)** | Qualcomm | Budget QCDM option |
 | **PinePhone Pro** | RTL8723CS | Limited | Quectel EG25-G | **Yes (AT commands)** | u-blox | Hardware isolation research |
 
