@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
-import kotlin.random.Random
+import com.flockyou.testmode.SignalVariation
 
 /**
  * Mock BLE device data for test mode.
@@ -100,12 +100,13 @@ data class MockBleScanResult(
  * }
  * ```
  */
-class MockBleScanner : IBluetoothScanner {
+class MockBleScanner(
+    private val variation: SignalVariation = SignalVariation()
+) : IBluetoothScanner {
 
     companion object {
         private const val TAG = "MockBleScanner"
         private const val DEFAULT_EMISSION_INTERVAL_MS = 1000L
-        private const val RSSI_VARIATION_RANGE = 5 // +/- 5 dBm
     }
 
     // Coroutine management
@@ -149,7 +150,6 @@ class MockBleScanner : IBluetoothScanner {
     // Mock data configuration
     private var mockDevices: List<MockBleDevice> = emptyList()
     private var emissionIntervalMs: Long = DEFAULT_EMISSION_INTERVAL_MS
-    private var enableRssiVariation: Boolean = true
     private var currentConfig = BleScanConfig()
 
     /**
@@ -193,9 +193,14 @@ class MockBleScanner : IBluetoothScanner {
      * @param enabled Whether to enable RSSI variation
      */
     fun setRssiVariationEnabled(enabled: Boolean) {
-        enableRssiVariation = enabled
+        variation.enabled = enabled
         Log.d(TAG, "RSSI variation enabled: $enabled")
     }
+
+    internal fun isRssiVariationEnabled(): Boolean = variation.enabled
+
+    /** RSSI emitted for [device]: its own value, jittered when RSSI variation is on. */
+    internal fun emittedRssi(device: MockBleDevice): Int = variation.rssi(device.rssi)
 
     /**
      * Get the current list of mock devices.
@@ -301,12 +306,7 @@ class MockBleScanner : IBluetoothScanner {
 
         for (device in mockDevices) {
             // Apply RSSI variation if enabled
-            val rssiWithVariation = if (enableRssiVariation) {
-                val variation = Random.nextInt(-RSSI_VARIATION_RANGE, RSSI_VARIATION_RANGE + 1)
-                (device.rssi + variation).coerceIn(-100, -10)
-            } else {
-                device.rssi
-            }
+            val rssiWithVariation = emittedRssi(device)
 
             val mockResult = MockBleScanResult(
                 device = device,

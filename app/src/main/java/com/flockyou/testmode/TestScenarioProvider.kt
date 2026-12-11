@@ -74,7 +74,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockBleDevice(
                     name = null,  // AirTags don't broadcast names
                     macAddress = generateAppleMac(),
-                    rssi = varyRssi(-65),  // Strong signal = close proximity
+                    rssi = -65,  // Strong signal = close proximity
                     serviceUuids = listOf(
                         "7DFC9000-7D1C-4951-86AA-8D9728F8D66C"  // Apple Find My service UUID
                     ),
@@ -86,7 +86,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockBleDevice(
                     name = "Tile",
                     macAddress = generateRandomMac("C0:A5:3E"),  // Nordic Semiconductor
-                    rssi = varyRssi(-70),
+                    rssi = -70,
                     serviceUuids = listOf(
                         "0000FEED-0000-1000-8000-00805F9B34FB"  // Tile service UUID
                     ),
@@ -147,7 +147,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockWifiNetwork(
                     ssid = "Flock-${generateHexString(6).uppercase()}",
                     bssid = generateRandomMac("B4:1E:52"),  // Flock Safety IEEE OUI (B4:A3:82 is Hikvision)
-                    rssi = varyRssi(-55),
+                    rssi = -55,
                     frequency = 2437,
                     capabilities = "[WPA2-PSK-CCMP][ESS]",
                     isHidden = false,
@@ -157,7 +157,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockWifiNetwork(
                     ssid = "PENGUIN_CAM_${generateHexString(4).uppercase()}",
                     bssid = generateRandomMac("00:1A:2B"),
-                    rssi = varyRssi(-60),
+                    rssi = -60,
                     frequency = 5180,
                     capabilities = "[WPA2-PSK-CCMP][ESS]",
                     isHidden = false,
@@ -169,7 +169,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockBleDevice(
                     name = "CAM-${generateHexString(4).uppercase()}",
                     macAddress = generateRandomMac("B4:1E:52"),
-                    rssi = varyRssi(-60),
+                    rssi = -60,
                     serviceUuids = emptyList(),
                     manufacturerId = null,
                     manufacturerData = null,
@@ -221,7 +221,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockWifiNetwork(
                     ssid = "Flock-${generateHexString(6).uppercase()}",
                     bssid = generateRandomMac("B4:1E:52"),
-                    rssi = varyRssi(-50),
+                    rssi = -50,
                     frequency = 2437,
                     capabilities = "[WPA2-PSK-CCMP][ESS]",
                     isHidden = false,
@@ -231,7 +231,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockWifiNetwork(
                     ssid = "Axon_Body_${generateHexString(4).uppercase()}",
                     bssid = generateRandomMac("00:1A:2B"),
-                    rssi = varyRssi(-55),
+                    rssi = -55,
                     frequency = 5180,
                     capabilities = "[WPA2-PSK-CCMP][ESS]",
                     isHidden = true,
@@ -243,7 +243,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockBleDevice(
                     name = null,
                     macAddress = generateAppleMac(),
-                    rssi = varyRssi(-60),
+                    rssi = -60,
                     serviceUuids = listOf("7DFC9000-7D1C-4951-86AA-8D9728F8D66C"),
                     manufacturerId = MockBleDevice.MANUFACTURER_APPLE,
                     manufacturerData = generateAirTagManufacturerData(),
@@ -253,7 +253,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockBleDevice(
                     name = "APX",
                     macAddress = generateRandomMac("00:1E:C0"),  // Motorola OUI
-                    rssi = varyRssi(-55),
+                    rssi = -55,
                     serviceUuids = emptyList(),
                     manufacturerId = null,
                     manufacturerData = null,
@@ -293,7 +293,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockWifiNetwork(
                     ssid = "xfinitywifi",
                     bssid = generateRandomMac("44:E5:17"),  // Comcast OUI
-                    rssi = varyRssi(-70),
+                    rssi = -70,
                     frequency = 2437,
                     capabilities = "[WPA2-PSK-CCMP][ESS]",
                     isHidden = false,
@@ -302,7 +302,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockWifiNetwork(
                     ssid = "Starbucks WiFi",
                     bssid = generateRandomMac("00:1A:2B"),
-                    rssi = varyRssi(-65),
+                    rssi = -65,
                     frequency = 5180,
                     capabilities = "[WPA2-PSK-CCMP][ESS]",
                     isHidden = false,
@@ -313,7 +313,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockBleDevice(
                     name = "JBL Flip 6",
                     macAddress = generateRandomMac("20:74:CF"),
-                    rssi = varyRssi(-50),
+                    rssi = -50,
                     serviceUuids = listOf("0000111E-0000-1000-8000-00805F9B34FB"),
                     manufacturerId = null,
                     manufacturerData = null,
@@ -322,7 +322,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockBleDevice(
                     name = "Fitbit Versa",
                     macAddress = generateRandomMac("D0:B0:CD"),
-                    rssi = varyRssi(-60),
+                    rssi = -60,
                     serviceUuids = emptyList(),
                     manufacturerId = null,
                     manufacturerData = null,
@@ -342,7 +342,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockWifiNetwork(
                     ssid = "DJI_Mavic3_${generateHexString(4).uppercase()}",
                     bssid = generateRandomMac("60:60:1F"),  // DJI OUI
-                    rssi = varyRssi(-50),
+                    rssi = -50,
                     frequency = 5745,
                     capabilities = "[WPA2-PSK-CCMP][ESS]",
                     isHidden = false,
@@ -354,7 +354,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockBleDevice(
                     name = "RC-N1",
                     macAddress = generateRandomMac("60:60:1F"),
-                    rssi = varyRssi(-55),
+                    rssi = -55,
                     serviceUuids = emptyList(),
                     manufacturerId = null,
                     manufacturerData = null,
@@ -378,7 +378,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockWifiNetwork(
                     ssid = "AutoVu-SharpV-${generateHexString(4)}",
                     bssid = generateRandomMac("0C:BF:15"),  // Genetec Inc. IEEE OUI
-                    rssi = varyRssi(-62),
+                    rssi = -62,
                     frequency = 2437,
                     capabilities = "[WPA2-PSK-CCMP][ESS]",
                     deviceType = DeviceType.LICENSE_PLATE_READER
@@ -387,7 +387,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockWifiNetwork(
                     ssid = "",
                     bssid = generateRandomMac("BC:AD:28"),  // Hangzhou Hikvision IEEE OUI
-                    rssi = varyRssi(-70),
+                    rssi = -70,
                     frequency = 2412,
                     capabilities = "[WPA2-PSK-CCMP][ESS]",
                     isHidden = true,
@@ -399,7 +399,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockBleDevice(
                     name = null,
                     macAddress = generateRandomMac(),
-                    rssi = varyRssi(-58),
+                    rssi = -58,
                     serviceUuids = listOf(metaService),
                     manufacturerId = VendorBleSignatures.COMPANY_LUXOTTICA,
                     manufacturerData = byteArrayOf(0x01, 0x00, Random.nextInt(256).toByte()),
@@ -409,7 +409,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockBleDevice(
                     name = "Spectacles ${generateHexString(4)}",
                     macAddress = generateRandomMac(),
-                    rssi = varyRssi(-66),
+                    rssi = -66,
                     serviceUuids = emptyList(),
                     manufacturerId = VendorBleSignatures.COMPANY_SNAPCHAT,
                     manufacturerData = byteArrayOf(0x00),
@@ -419,7 +419,7 @@ class TestScenarioProvider @Inject constructor() {
                 MockBleDevice(
                     name = null,
                     macAddress = generateRandomMac(),
-                    rssi = varyRssi(-75),
+                    rssi = -75,
                     serviceUuids = listOf(amaService),
                     manufacturerId = VendorBleSignatures.COMPANY_AMAZON,
                     manufacturerData = byteArrayOf(0x21, 0x13, 0x80.toByte(), 0xA0.toByte(), 0x01, 0x02, 0x03, 0x04),
@@ -500,7 +500,6 @@ class TestScenarioProvider @Inject constructor() {
         )
     }
 
-    private fun varyRssi(baseRssi: Int, variation: Int = 5): Int {
-        return baseRssi + Random.nextInt(-variation, variation + 1)
-    }
+    // Signal values above are the scenario's exact base values. Per-emission jitter is applied
+    // by the mock scanners (SignalVariation) when TestModeConfig.simulateSignalVariation is on.
 }

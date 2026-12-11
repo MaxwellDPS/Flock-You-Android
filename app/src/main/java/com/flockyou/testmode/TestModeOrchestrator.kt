@@ -81,12 +81,12 @@ class TestModeOrchestrator @Inject constructor(
     private val _status = MutableStateFlow(TestModeStatus())
     val status: StateFlow<TestModeStatus> = _status.asStateFlow()
 
-    // Mock scanners
-    private val mockWifiScanner = MockWifiScanner()
-    private val mockBleScanner = MockBleScanner()
-    private val mockCellularScanner = MockCellularScanner()
+    // Mock scanners (internal so unit tests can check what the config pushed into them)
+    internal val mockWifiScanner = MockWifiScanner()
+    internal val mockBleScanner = MockBleScanner()
+    internal val mockCellularScanner = MockCellularScanner()
     private val mockGnssScanner = MockGnssScanner()
-    private val mockAudioScanner = MockAudioScanner()
+    internal val mockAudioScanner = MockAudioScanner()
 
     // Active scenario job
     private var scenarioJob: Job? = null
@@ -103,11 +103,7 @@ class TestModeOrchestrator @Inject constructor(
                 val persisted = configRepository.getCurrentConfig()
                 // Do not clobber anything the user did before the load finished
                 if (_config.value == TestModeConfig()) {
-                    mockWifiScanner.setEmissionInterval(persisted.dataEmissionIntervalMs)
-                    mockBleScanner.setEmissionInterval(persisted.dataEmissionIntervalMs)
-                    mockCellularScanner.setEmissionInterval(persisted.dataEmissionIntervalMs)
-                    mockGnssScanner.setEmissionInterval(persisted.dataEmissionIntervalMs)
-                    mockAudioScanner.setEmissionInterval(persisted.dataEmissionIntervalMs)
+                    applyScannerSettings(persisted)
                     if (persisted.enabled) {
                         Log.i(TAG, "Restoring persisted test mode state (scenario=${persisted.activeScenarioId})")
                         _config.value = persisted
@@ -261,11 +257,24 @@ class TestModeOrchestrator @Inject constructor(
      */
     fun updateConfig(newConfig: TestModeConfig) {
         _config.value = newConfig
-        mockWifiScanner.setEmissionInterval(newConfig.dataEmissionIntervalMs)
-        mockBleScanner.setEmissionInterval(newConfig.dataEmissionIntervalMs)
-        mockCellularScanner.setEmissionInterval(newConfig.dataEmissionIntervalMs)
-        mockGnssScanner.setEmissionInterval(newConfig.dataEmissionIntervalMs)
-        mockAudioScanner.setEmissionInterval(newConfig.dataEmissionIntervalMs)
+        applyScannerSettings(newConfig)
+    }
+
+    /**
+     * Push the settings the mock scanners act on (emission interval, signal variation) into
+     * them. Used for a config change and for the config restored at start-up; the mock
+     * GNSS scanner and the scripted TPMS frames have no signal value to vary.
+     */
+    private fun applyScannerSettings(config: TestModeConfig) {
+        mockWifiScanner.setEmissionInterval(config.dataEmissionIntervalMs)
+        mockBleScanner.setEmissionInterval(config.dataEmissionIntervalMs)
+        mockCellularScanner.setEmissionInterval(config.dataEmissionIntervalMs)
+        mockGnssScanner.setEmissionInterval(config.dataEmissionIntervalMs)
+        mockAudioScanner.setEmissionInterval(config.dataEmissionIntervalMs)
+        mockWifiScanner.setSignalVariationEnabled(config.simulateSignalVariation)
+        mockBleScanner.setRssiVariationEnabled(config.simulateSignalVariation)
+        mockCellularScanner.setSignalVariation(config.simulateSignalVariation)
+        mockAudioScanner.setAmplitudeVariation(config.simulateSignalVariation)
     }
 
     /**

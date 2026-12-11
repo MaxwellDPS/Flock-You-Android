@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
-import kotlin.random.Random
+import com.flockyou.testmode.SignalVariation
 
 /**
  * Mock WiFi network data for test mode.
@@ -67,12 +67,13 @@ data class MockWifiNetwork(
  * }
  * ```
  */
-class MockWifiScanner : IWifiScanner {
+class MockWifiScanner(
+    private val variation: SignalVariation = SignalVariation()
+) : IWifiScanner {
 
     companion object {
         private const val TAG = "MockWifiScanner"
         private const val DEFAULT_EMISSION_INTERVAL_MS = 3000L
-        private const val SIGNAL_VARIATION_RANGE = 5 // +/- 5 dBm
     }
 
     // Coroutine management
@@ -93,7 +94,6 @@ class MockWifiScanner : IWifiScanner {
     // Mock data configuration
     private var mockNetworks: List<MockWifiNetwork> = emptyList()
     private var emissionIntervalMs: Long = DEFAULT_EMISSION_INTERVAL_MS
-    private var enableSignalVariation: Boolean = true
     private var throttlingDisabled: Boolean = false
 
     /**
@@ -137,9 +137,14 @@ class MockWifiScanner : IWifiScanner {
      * @param enabled Whether to enable signal variation
      */
     fun setSignalVariationEnabled(enabled: Boolean) {
-        enableSignalVariation = enabled
+        variation.enabled = enabled
         Log.d(TAG, "Signal variation enabled: $enabled")
     }
+
+    internal fun isSignalVariationEnabled(): Boolean = variation.enabled
+
+    /** RSSI emitted for [network]: its own value, jittered when signal variation is on. */
+    internal fun emittedRssi(network: MockWifiNetwork): Int = variation.rssi(network.rssi)
 
     /**
      * Get the current list of mock networks.
@@ -262,12 +267,7 @@ class MockWifiScanner : IWifiScanner {
         val result = newScanResult() ?: return null
 
         // Apply signal variation if enabled
-        val rssiWithVariation = if (enableSignalVariation) {
-            val variation = Random.nextInt(-SIGNAL_VARIATION_RANGE, SIGNAL_VARIATION_RANGE + 1)
-            (network.rssi + variation).coerceIn(-100, -10)
-        } else {
-            network.rssi
-        }
+        val rssiWithVariation = emittedRssi(network)
 
         // Set fields using reflection since ScanResult fields are public but
         // may have restricted access in some contexts
