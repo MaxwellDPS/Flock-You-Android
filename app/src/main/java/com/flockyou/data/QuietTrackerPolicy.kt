@@ -123,6 +123,47 @@ object QuietTrackerPolicy {
     }
 
     /**
+     * Pattern cards that only restate the quieted crowd. A "Tracker Network" or "Spatial
+     * Clustering" card is hidden with the rows it is made of when EVERY member is an ordinary
+     * tracker ([isOrdinaryTracker]) of a brand the user switched to quiet. One member of any
+     * other kind keeps the card, at its full rating: a brand that is not quieted, a generic or
+     * unknown tracker, a camera, or a tracker that is following, HIGH or above, or confirmed.
+     * A card with no member list is never hidden. Display only: the correlation, its rating
+     * and its alert are untouched, and "Show" brings the card back with the rows.
+     *
+     * [current] returns the stored row for a member id when the caller has it, so a member
+     * that has escalated since the card was built is judged as it is now.
+     */
+    private val hideableCardTypes: Set<CorrelationType> = setOf(
+        CorrelationType.TRACKER_NETWORK,
+        CorrelationType.SPATIAL_CLUSTERING
+    )
+
+    fun isQuietedCard(
+        threat: CorrelatedThreat,
+        quietedTypes: Set<DeviceType>,
+        current: (String) -> Detection? = { null }
+    ): Boolean {
+        if (quietedTypes.isEmpty() || threat.correlationType !in hideableCardTypes) return false
+        if (threat.detections.isEmpty()) return false
+        return threat.detections.all { member ->
+            val row = current(member.id) ?: member
+            row.deviceType in quietedTypes && isOrdinaryTracker(row) && isOrdinaryTracker(member)
+        }
+    }
+
+    /** [threats] without the cards [isQuietedCard] hides, or all of them when [showHidden]. Order is kept. */
+    fun visibleCards(
+        threats: List<CorrelatedThreat>,
+        quietedTypes: Set<DeviceType>,
+        showHidden: Boolean,
+        current: (String) -> Detection? = { null }
+    ): List<CorrelatedThreat> {
+        if (quietedTypes.isEmpty() || showHidden) return threats
+        return threats.filterNot { isQuietedCard(it, quietedTypes, current) }
+    }
+
+    /**
      * The one list filter every screen uses: [detections] without the quieted trackers, or all
      * of them when [showHidden] is set. Order is kept.
      */

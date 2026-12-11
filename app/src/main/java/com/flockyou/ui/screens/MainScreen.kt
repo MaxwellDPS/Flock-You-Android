@@ -558,11 +558,16 @@ fun MainScreen(
                             groupDetectionsByTime(filteredDetections)
                         }
                         val groupHeaderKeys = remember(groupedDetections) { timeGroupHeaderKeys(groupedDetections) }
-                        val visibleCorrelations = remember(uiState.correlatedThreats, uiState.dismissedCorrelationIds) {
+                        val visibleCorrelations = remember(
+                            uiState.correlatedThreats, uiState.dismissedCorrelationIds,
+                            uiState.quietedTrackerTypes, uiState.showQuietedTrackers, uiState.detections
+                        ) {
                             // distinctBy: ids key LazyColumn items and must be unique
-                            uiState.correlatedThreats
-                                .filter { it.id !in uiState.dismissedCorrelationIds }
-                                .distinctBy { it.id }
+                            uiState.correlationsWithoutQuietedCards( // quiet-trackers wiring
+                                uiState.correlatedThreats
+                                    .filter { it.id !in uiState.dismissedCorrelationIds }
+                                    .distinctBy { it.id }
+                            )
                         }
 
                         Box(modifier = Modifier.fillMaxSize()) {

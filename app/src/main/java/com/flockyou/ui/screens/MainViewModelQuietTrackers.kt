@@ -22,6 +22,19 @@ internal fun MainUiState.detectionsWithoutQuietedTrackers(): List<Detection> =
 internal fun MainUiState.quietedTrackerCount(): Int =
     QuietTrackerPolicy.hiddenCount(detections, quietedTrackerTypes, quietTrackerCorrelatedIds())
 
+/**
+ * Pattern cards without the ones made only of quieted trackers ([QuietTrackerPolicy.isQuietedCard]).
+ * Cards are hidden only while the "N trackers hidden · Show" row is on screen (it is drawn
+ * when the count is above zero), so a hidden card always has a visible way back.
+ */
+internal fun MainUiState.correlationsWithoutQuietedCards(
+    threats: List<com.flockyou.ai.correlation.CorrelatedThreat>
+): List<com.flockyou.ai.correlation.CorrelatedThreat> {
+    if (quietedTrackerTypes.isEmpty() || showQuietedTrackers || quietedTrackerCount() == 0) return threats
+    val byId = detections.associateBy { it.id }
+    return QuietTrackerPolicy.visibleCards(threats, quietedTrackerTypes, showHidden = false) { byId[it] }
+}
+
 /** Show / hide the quieted trackers in the list. Not persisted: hidden again after a restart. */
 fun MainViewModel.toggleShowQuietedTrackers() {
     _uiState.update { it.copy(showQuietedTrackers = !it.showQuietedTrackers) }
