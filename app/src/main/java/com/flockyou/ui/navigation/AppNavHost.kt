@@ -37,6 +37,7 @@ import com.flockyou.ui.screens.DeviceIntegrityScreen
 import com.flockyou.ui.screens.EvidenceBundleScreen
 import com.flockyou.ui.screens.FlipperSettingsScreen
 import com.flockyou.ui.screens.KnownCamerasSettingsScreen
+import com.flockyou.ui.screens.drones.DronesScreen
 import com.flockyou.ui.screens.BluetoothSensorScreen
 import com.flockyou.ui.screens.CellInfoScreen
 import com.flockyou.ui.screens.CellularSensorScreen
@@ -223,7 +224,8 @@ fun AppNavHost(
 
     MainTabsScaffold(
         navController = navController,
-        onSelectTab = { tab -> navController.navigateToTab(tab.route) }
+        onSelectTab = { tab -> navController.navigateToTab(tab.route) },
+        onOpenDrones = { navController.navigateSingleTop(Route.Drones) }
     ) { navHostModifier, tabsViewModel ->
         // Notification deep link (already gated on the app lock by MainActivity). Handled once the
         // tab graph and its MainViewModel exist.
@@ -487,6 +489,12 @@ private fun AppNavGraph(
         composable<Route.AlertCustomization> {
             AlertCustomizationScreen(
                 onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
+        if (OemFeatureFlags.MAP_ENABLED) composable<Route.Drones> {
+            DronesScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onOpenDetection = { id -> navController.navigateSingleTop(Route.detectionDetail(id)) }
             )
         }
         if (OemFeatureFlags.MAP_ENABLED) composable<Route.KnownCameras> {

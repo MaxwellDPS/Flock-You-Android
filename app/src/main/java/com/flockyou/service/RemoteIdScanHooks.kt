@@ -217,6 +217,8 @@ internal suspend fun ScanningService.handleRemoteIdFrame(
         } else {
             repository.updateRemoteIdSnapshot(canonical, name, rawData)
         }
+        // The flight so far, for the replay on the Drones map (RemoteIdFlightRecording.kt)
+        recordDroneFlight(canonical, update.snapshot, update.track)
         // A flight pattern that has just started: raise the row and alert once per episode
         raiseDroneFlightAlert(update, detection, canonical, storeInMemory)
         broadcastDetectionRefresh()
