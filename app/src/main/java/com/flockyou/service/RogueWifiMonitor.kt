@@ -359,6 +359,8 @@ class RogueWifiMonitor(
     internal val ssidToBssids = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>() // SSID -> set of BSSIDs
     private val disconnectHistory = java.util.concurrent.CopyOnWriteArrayList<Long>() // Timestamps of disconnects
     private val anomalyCooldown = KeyedCooldown<Pair<WifiAnomalyType, String?>>(ANOMALY_COOLDOWN_MS)
+    /** Per network and rating: a camera access point that stays in range is not re-reported every 2 minutes. */
+    internal val hiddenCameraCooldown = KeyedCooldown<String>(HiddenCameraWifiRules.REPORT_COOLDOWN_MS)
     /** Anomaly ids the service has processed; only these may be trimmed from the list. */
     private val handledAnomalyIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
@@ -1099,6 +1101,7 @@ class RogueWifiMonitor(
             _anomalies.value = emptyList()
         }
         anomalyCooldown.clear()
+        hiddenCameraCooldown.clear()
     }
 
     /**

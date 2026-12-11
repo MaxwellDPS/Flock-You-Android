@@ -6,8 +6,6 @@ import android.util.Log
 import com.flockyou.data.model.*
 import com.flockyou.service.RogueWifiMonitor.AnomalyConfidence
 import com.flockyou.service.RogueWifiMonitor.Companion.COMMON_LEGITIMATE_SSIDS
-import com.flockyou.service.RogueWifiMonitor.Companion.HIDDEN_CAMERA_OUIS
-import com.flockyou.service.RogueWifiMonitor.Companion.HIDDEN_CAMERA_SSID_PATTERNS
 import com.flockyou.service.RogueWifiMonitor.Companion.JOKE_SURVEILLANCE_SSID_PATTERNS
 import com.flockyou.service.RogueWifiMonitor.FollowingNetworkAnalysis
 import com.flockyou.service.RogueWifiMonitor.NetworkHistory
@@ -32,22 +30,40 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
     var suspicionReason: String? = null
     var threatLevel = ThreatLevel.INFO
 
-    // Check for hidden camera OUIs
-    if (oui in HIDDEN_CAMERA_OUIS) {
-        suspicionReason = "Known hidden camera manufacturer (${getManufacturerFromOui(oui)})"
-        threatLevel = ThreatLevel.MEDIUM
+    // Hidden camera: camera-maker OUI and / or camera-style SSID (rating: HiddenCameraWifiRules)
+    val camera = HiddenCameraWifiRules.verdict(ssid, bssid)
+    if (camera != null) {
+        val manufacturer = getManufacturerFromOui(oui)
+        suspicionReason = if (camera.ssidMatch) {
+            "Hidden camera SSID pattern: $ssid"
+        } else {
+            "Known hidden camera manufacturer ($manufacturer)"
+        }
+        threatLevel = camera.threatLevel
+
+        // Networks the signature database matches are reported by WifiDetectionHandler.
+        // The key carries the rating, so a network first seen by maker only is reported
+        // again at once when its name shows it to be a camera.
+        val cameraKey = "$bssid|${camera.threatScore}"
+        if (!camera.coveredBySignature &&
+            hiddenCameraCooldown.tryAcquire(cameraKey, System.currentTimeMillis())
+        ) {
+            reportAnomaly(
+                type = WifiAnomalyType.HIDDEN_CAMERA,
+                description = HiddenCameraWifiRules.description(camera),
+                technicalDetails = HiddenCameraWifiRules.technicalDetails(camera, ssid, manufacturer),
+                ssid = ssid.ifEmpty { null },
+                bssid = bssid,
+                rssi = WifiRssi.measuredOrNull(result.level),
+                confidence = camera.confidence,
+                contributingFactors = HiddenCameraWifiRules.factors(camera, manufacturer),
+                cooldownKey = cameraKey,
+                threatScore = camera.threatScore
+            )
+        }
     }
 
-    // Check for hidden camera SSID patterns
     if (ssid.isNotEmpty()) {
-        for (pattern in HIDDEN_CAMERA_SSID_PATTERNS) {
-            if (pattern.matches(ssid)) {
-                suspicionReason = "Hidden camera SSID pattern: $ssid"
-                threatLevel = ThreatLevel.MEDIUM
-                break
-            }
-        }
-
         // Check for surveillance van patterns
         // FIRST: Check if this is an obvious JOKE SSID (e.g., "FBI Van", "CIA Surveillance")
         // Real surveillance uses BLAND names, not movie references. Skip jokes entirely.
