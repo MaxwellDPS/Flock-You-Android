@@ -381,9 +381,9 @@ fun cellularDbmToSignalStrength(dbm: Int): SignalStrength = when {
 /**
  * Converts threat score to ThreatLevel.
  *
- * IMPORTANT: This is a LEGACY function for backward compatibility.
- * For proper threat assessment, use ThreatScoring.calculateThreat() which
- * considers likelihood, impact factor, and confidence.
+ * This is the mapping the live detectors use (BLE / WiFi signature matches derive the
+ * level from the pattern's score with it). ThreatScoring.calculateThreat() (likelihood,
+ * impact factor, confidence) has no production caller.
  *
  * Thresholds are calibrated to ensure severity matches actual threat probability:
  * - CRITICAL (90-100): Confirmed active threat, immediate action needed
@@ -411,8 +411,8 @@ fun scoreToThreatLevel(score: Int): ThreatLevel = when {
 /**
  * Calculate proper threat level from likelihood and device type.
  *
- * This is the PREFERRED method for determining threat level as it uses
- * the proper formula: threat_score = likelihood * impact_factor * confidence
+ * NOT CALLED by any production code. It uses the formula
+ * threat_score = likelihood * impact_factor * confidence
  *
  * This ensures:
  * - 20% IMSI likelihood -> LOW/INFO severity, not HIGH

@@ -866,7 +866,7 @@ class SatelliteMonitor(
     // UNEXPECTED_SATELLITE_CONNECTION, UNKNOWN_SATELLITE_NETWORK, RAPID_SATELLITE_SWITCHING and
     // NRARFCN_NTN_BAND_INVALID. RTT_ORBIT_MISMATCH has a check without a caller (no on-device
     // RTT source). Every other value is reported by nothing: the rest of "Original Anomalies"
-    // never had a producer, and everything from "Timing & Latency Anomalies" down had one, the
+    // has no producer, and everything from "Timing & Latency Anomalies" down had one, the
     // comprehensive detection engine, which was never called (its inputs: Doppler, HARQ,
     // timing advance, TLE, polarisation, are not available to an Android app) and has been
     // removed. The values stay because the UI and the handler enumerate the type.
