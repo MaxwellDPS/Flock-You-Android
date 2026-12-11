@@ -63,6 +63,16 @@ distributed under Google's terms. Anyone redistributing a build should check tho
 `-POEM_FEATURE_AI_ENABLED=false` switches the AI feature off in the OEM flavor only; the
 libraries stay declared as dependencies of every flavor in `app/build.gradle.kts`.
 
+## IP country database (not included)
+
+The Tor connection test can show the country of the exit address. It reads that from a
+database file the user imports; the app does not download or contain one. The file the feature
+is written for is IPinfo Lite (https://ipinfo.io/lite), which IPinfo publishes under the
+Creative Commons Attribution-ShareAlike 4.0 International license and which requires
+attribution to IPinfo. The app shows "IP address data powered by IPinfo" next to the import
+control when a database is installed. Anyone who distributes a build with such a file inside
+takes on those terms.
+
 ## Firmware built from this repository
 
 For the ESP32 boards the repository and its releases contain *sources* only
