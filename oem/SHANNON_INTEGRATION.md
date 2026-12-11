@@ -16,7 +16,7 @@ Code: `app/src/main/java/com/flockyou/shannon/` (`ShannonDiagMonitor.kt`,
 tested, and on the one device tested so far (Pixel 9 Pro XL, app v0.1.1-oem) NAS messages
 are decoded when the vendor DM daemon (`dmd`) is stopped. With `dmd` running the two
 readers split the stream and the app misses frames. No SDM anomaly rule has fired on
-a device yet, and the read cost (about 19% CPU) is open. See "Known limits".
+a device yet. Reading the stream costs about 3–5% of one CPU core. See "Known limits".
 
 ## Compatible Devices
 
@@ -291,7 +291,9 @@ The Shannon diagnostic feature is designed to degrade gracefully:
   - `dmd` stopped: 14.1 MB / 16,858 frames in the first 60 s, about 315 KB/s afterwards;
     in 15 minutes 431,215 frames, none rejected, 8 LTE NAS and 8 NR NAS messages and
     4 events decoded, no anomaly; the stream continued across an airplane-mode cycle.
-    The scanning process used about 19% CPU while reading; that cost is open.
+    CPU of the scanning process, measured over 60 s (app v0.1.1-oem): 23–25% of one
+    core with Shannon reading, about 20% with it off, so the stream costs about 3–5%
+    of a core. The 20% baseline is the rest of scanning, not Shannon.
   - `dmd` running: 6.5 MB / 5,083 frames at 60 s, 15.1 MB / 13,512 frames at 181 s
     (about 83 KB/s), no corrupt frame, `emptyReads=4`. The app sees roughly a third to
     a half of the frames and can miss NAS messages. NAS decoding was not measured in
