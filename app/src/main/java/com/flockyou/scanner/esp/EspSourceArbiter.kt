@@ -88,6 +88,11 @@ class EspIeee154Census(private val capacity: Int = 1024) {
     @Synchronized
     fun reset() = devices.clear()
 
+    /** Up to [limit] device keys (PAN/address), in the order they were first heard. */
+    @Synchronized
+    fun snapshot(limit: Int = 256): List<String> =
+        if (limit <= 0) emptyList() else devices.take(limit)
+
     companion object {
         fun sourceKey(f: ByteArray): String? {
             if (f.size < 3) return null

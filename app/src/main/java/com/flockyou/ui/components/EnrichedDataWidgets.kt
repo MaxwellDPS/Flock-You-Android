@@ -8,19 +8,22 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flockyou.ai.EnrichedDetectorData
@@ -28,20 +31,30 @@ import com.flockyou.ai.EnrichedDetectorData
 /**
  * Renders protocol-specific enriched analysis data as visual widgets.
  * Dispatches to the appropriate widget based on EnrichedDetectorData subtype.
+ *
+ * Simple mode: the curated widgets, collapsed by default. Advanced mode ([LocalAdvancedMode]): expanded by
+ * default, and the curated widgets are followed by a "Technical details" block with every field of the subtype
+ * plus a raw fallback over the whole object ([EnrichedDataTechnicalDetails]).
  */
 @Composable
 fun EnrichedDataSection(
     enrichedData: EnrichedDetectorData,
     modifier: Modifier = Modifier
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    val advanced = LocalAdvancedMode.current
+    var expanded by rememberSaveable(advanced) { mutableStateOf(advanced) }
 
     Column(modifier = modifier.fillMaxWidth()) {
         // Section header
         Surface(
+            // A heading button: "Enriched Analysis, BLE, Collapsed, heading. Double-tap to show analysis"
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded },
+                .accessibleClickable(onClickLabel = if (expanded) "Hide analysis" else "Show analysis") {
+                    expanded = !expanded
+                }
+                .expandableSemantics(expanded)
+                .headingSemantics(),
             shape = RoundedCornerShape(8.dp),
             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.3f)
         ) {
@@ -82,7 +95,7 @@ fun EnrichedDataSection(
                 }
                 Icon(
                     imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = if (expanded) "Collapse" else "Show analysis",
+                    contentDescription = null, // the header's click label and state say this
                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.size(18.dp)
                 )
@@ -111,6 +124,10 @@ fun EnrichedDataSection(
                         is EnrichedDetectorData.WifiSsidMatch -> WifiSsidWidget(enrichedData)
                         is EnrichedDetectorData.Shannon -> ShannonWidget(enrichedData)
                         is EnrichedDetectorData.TpmsFollowing -> TpmsFollowingWidget(enrichedData)
+                    }
+                    if (advanced) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        EnrichedDataTechnicalDetails(enrichedData)
                     }
                 }
             }
@@ -328,6 +345,24 @@ private fun UltrasonicWidget(data: EnrichedDetectorData.Ultrasonic) {
         if (analysis.riskIndicators.isNotEmpty()) {
             IndicatorList(label = "Risk Factors", items = analysis.riskIndicators)
         }
+
+        // Plain-language explanation and advice (manifest 15a: shown in simple mode too)
+        if (analysis.whatItDoes.isNotBlank()) {
+            MetricRow(
+                icon = Icons.Default.Info,
+                label = "What it does",
+                value = analysis.whatItDoes,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (analysis.recommendedAction.isNotBlank()) {
+            MetricRow(
+                icon = Icons.Default.Lightbulb,
+                label = "What you can do",
+                value = analysis.recommendedAction,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -472,12 +507,16 @@ private fun WifiSsidWidget(data: EnrichedDetectorData.WifiSsidMatch) {
 @Composable
 private fun ShannonWidget(data: EnrichedDetectorData.Shannon) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        MetricRow(
-            icon = Icons.Default.Memory,
-            label = "Shannon SDM",
-            value = "Modem diagnostic data captured",
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        // Type and description in both modes; id, time, severity, confidence and details are in the
+        // advanced "Technical details" block.
+        shannonSimpleRows(data).forEachIndexed { index, row ->
+            MetricRow(
+                icon = if (index == 0) Icons.Default.Memory else Icons.Default.Info,
+                label = row.key,
+                value = row.value,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -490,9 +529,9 @@ private fun TpmsFollowingWidget(data: EnrichedDetectorData.TpmsFollowing) {
             label = "Following Score",
             value = "${a.score}/100",
             color = when {
-                a.score >= 70 -> Color(0xFFE53935)
-                a.score >= 50 -> Color(0xFFFFA726)
-                else -> Color(0xFF66BB6A)
+                a.score >= 70 -> FlockTheme.colors.statusError
+                a.score >= 50 -> FlockTheme.colors.statusWarning
+                else -> FlockTheme.colors.statusActive
             }
         )
         MetricRow(
@@ -531,8 +570,9 @@ private fun MetricRow(
     value: String,
     color: Color
 ) {
+    // One TalkBack node per metric ("IMSI Catcher Score, 72/100"); the tinted icon is decorative.
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { },
         verticalAlignment = Alignment.Top
     ) {
         Icon(
@@ -554,7 +594,7 @@ private fun MetricRow(
             Text(
                 text = value,
                 style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = FlockFonts.Mono,
                 color = color
             )
         }
@@ -573,7 +613,8 @@ private fun ThreatGauge(
         else -> FlockTheme.colors.statusActive
     }
 
-    Column(modifier = modifier) {
+    // The bar is read as text: "Spoofing, 42 percent" (the colour only repeats the value).
+    Column(modifier = modifier.clearAndSetSemantics { contentDescription = "$label, ${value.toInt()} percent" }) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
@@ -588,7 +629,7 @@ private fun ThreatGauge(
                 text = "${value.toInt()}%",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = FlockFonts.Mono,
                 color = gaugeColor
             )
         }
@@ -621,7 +662,8 @@ private fun IndicatorList(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.headingSemantics()
         )
         Spacer(modifier = Modifier.height(4.dp))
         items.take(5).forEach { indicator ->
@@ -632,7 +674,8 @@ private fun IndicatorList(
                 Text(
                     text = "\u2022 ",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clearAndSetSemantics { } // bullet: decoration
                 )
                 Text(
                     text = indicator,
@@ -657,7 +700,7 @@ private fun FpIndicatorRow(
     indicators: List<String>
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { },
         shape = RoundedCornerShape(6.dp),
         color = FlockTheme.colors.statusActive.copy(alpha = 0.1f)
     ) {

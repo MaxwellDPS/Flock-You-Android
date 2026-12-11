@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.flockyou.ui.components.headingSemantics
 
 /**
  * Shown in place of the heuristic rule editor. Heuristic rules were stored but never evaluated
@@ -34,7 +35,11 @@ fun HeuristicRulesUnavailableNotice(storedRuleCount: Int, modifier: Modifier = M
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(Icons.Default.Info, contentDescription = null)
-            Text("Heuristic rules are not available", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Heuristic rules are not available",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.headingSemantics()
+            )
             Text(
                 text = "The scanner does not evaluate heuristic rules yet, so they would never " +
                     "trigger a detection. Use Custom Rules instead: SSID and BLE name patterns, " +

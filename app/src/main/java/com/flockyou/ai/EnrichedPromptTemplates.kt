@@ -359,8 +359,7 @@ Consider these FP indicators when analyzing. If FP likelihood > 50%, lean toward
 
 === FOLLOWING PATTERN ===
 Network SSID: ${sanitize(detection.ssid, 64).ifEmpty { "Unknown" }}
-MAC Address: ${sanitize(detection.macAddress, 32).ifEmpty { "Unknown" }}
-Times Spotted: ${analysis.sightingCount}
+${promptAddressLine(detection.macAddress, "MAC Address")?.let { it + "\n" } ?: ""}Times Spotted: ${analysis.sightingCount}
 Distinct Locations: ${analysis.distinctLocations}
 Following Confidence: ${String.format("%.0f", analysis.followingConfidence)}%
 Tracking Duration: ${analysis.trackingDurationMs / 60000} minutes

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Detections list</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0d1117}
+a{color:#00e676;text-decoration:none}a:hover{color:#6aff94}
+svg{flex-shrink:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+
+<header style="height: 64px; padding: 0 4px 0 16px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0">
+<h1 style="margin: 0; font-size: 22px; font-weight: 500">Detections</h1>
+<button type="button" aria-label="Sort and group" style="width: 48px; height: 48px; border: 0; background: transparent; color: #c0c8c4; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M6 12h12M10 18h4"></path></svg></button>
+</header>
+
+<div style="padding: 0 16px 8px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0">
+<label style="height: 48px; border-radius: 999px; background: #1f2937; display: flex; align-items: center; gap: 12px; padding: 0 16px; color: #c0c8c4">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>
+<input type="search" placeholder="Search name, MAC, SSID" style="flex: 1; min-width: 0; background: transparent; border: 0; color: #e1e3e1; font: 400 16px 'IBM Plex Sans', sans-serif; outline: none">
+</label>
+<div style="display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px">
+<span style="height: 32px; padding: 0 12px; border-radius: 8px; background: #5e4100; color: #ffddb6; font-size: 14px; font-weight: 500; display: flex; align-items: center; gap: 6px; white-space: nowrap"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg>Needs review</span>
+<span style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #8a938e; font-size: 14px; font-weight: 500; display: flex; align-items: center; white-space: nowrap; box-sizing: border-box">MEDIUM and up</span>
+<span style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #8a938e; font-size: 14px; font-weight: 500; display: flex; align-items: center; white-space: nowrap; box-sizing: border-box">Sensor ▾</span>
+<span style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #8a938e; font-size: 14px; font-weight: 500; display: flex; align-items: center; white-space: nowrap; box-sizing: border-box">Last 24 h ▾</span>
+</div>
+</div>
+
+<main style="flex: 1; overflow-y: auto; padding: 0 16px 16px; display: flex; flex-direction: column; gap: 8px">
+
+<a href="Detail.dc.html" style="background: #294055; color: #a6d4fa; border-radius: 16px; padding: 12px 16px; display: flex; align-items: center; gap: 12px">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="6" r="3"></circle><circle cx="18" cy="18" r="3"></circle><path d="M8.5 8.5l7 7"></path></svg>
+<span style="flex: 1; font-size: 14px; line-height: 20px">2 detections look linked: a 2G downgrade and a new tower, 1 min apart.</span>
+<span style="font-size: 14px; font-weight: 500">View</span>
+</a>
+
+<div style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 4px; color: #c0c8c4; font-size: 14px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A9.6 9.6 0 0 1 12 5c5 0 9 5 9 7a10 10 0 0 1-2.2 3.2M6.6 6.6C4.4 8 3 10.4 3 12c0 2 4 7 9 7 1.6 0 3.1-.4 4.4-1.1"></path></svg><span style="flex: 1">14 trackers hidden</span><button type="button" style="height: 40px; padding: 0 12px; border: 0; background: transparent; color: #00e676; font: 500 14px 'IBM Plex Sans', sans-serif">Show</button></div>
+<sc-for list="{{ groups }}" as="g" hint-placeholder-count="2">
+<h2 style="margin: 8px 0 0; font-size: 12px; font-weight: 500; letter-spacing: .5px; color: #c0c8c4">{{ g.label }}</h2>
+<div style="background: #161b22; border-radius: 12px; overflow: hidden">
+<sc-for list="{{ g.rows }}" as="r" hint-placeholder-count="3">
+<a href="Detail.dc.html" style="display: flex; align-items: center; gap: 12px; padding: 12px 16px 12px 12px; color: #e1e3e1; border-left: 4px solid {{ r.accent }}; border-bottom: 1px solid #30363d; opacity: {{ r.opacity }}">
+<span style="width: 40px; height: 40px; border-radius: 8px; background: #1f2937; display: flex; align-items: center; justify-content: center"><span style="width: 12px; height: 12px; border-radius: 3px; background: {{ r.hue }}"></span></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 16px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ r.title }}</span>
+<span style="font-size: 12px; color: #c0c8c4">{{ r.meta }}</span>
+</span>
+<span style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px">
+<span style="background: {{ r.bg }}; color: {{ r.fg }}; border-radius: 4px; padding: 2px 6px; font-size: 11px; font-weight: 600; white-space: nowrap">{{ r.badge }}</span>
+<span style="font-size: 11px; color: #c0c8c4">{{ r.time }}</span>
+</span>
+</a>
+</sc-for>
+</div>
+</sc-for>
+</main>
+
+<nav aria-label="Main" style="height: 80px; flex-shrink: 0; background: #161b22; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center">
+<a href="Main.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500"><span style="width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9H15v-6H9v6H3z"></path></svg></span>Home</a>
+<a href="Detections.dc.html" aria-current="page" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #e1e3e1; font-size: 12px; font-weight: 600"><span style="width: 64px; height: 32px; border-radius: 999px; background: #005222; color: #6aff94; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg></span>Detections</a>
+<a href="Nearby.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500"><span style="width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4.5"></circle><path d="M12 12l6-6"></path></svg></span>Nearby</a>
+<a href="Map.dc.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; color: #c0c8c4; font-size: 12px; font-weight: 500"><span style="width: 64px; height: 32px; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14"></path></svg></span>Map</a>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const S = {
+      HIGH: { accent: '#ff5722', bg: '#4e2922', fg: '#ffab91', badge: '▲ HIGH' },
+      MEDIUM: { accent: '#ffb300', bg: '#4e3f1a', fg: '#ffd166', badge: '● MEDIUM' },
+      LOW: { accent: '#8bc34a', bg: '#32432c', fg: '#b5db8a', badge: 'i LOW' },
+      INFO: { accent: '#64b5f6', bg: '#294055', fg: '#a6d4fa', badge: 'i INFO' }
+    };
+    const H = { cell: '#ffb74d', ble: '#82b1ff', wifi: '#4dd0e1', audio: '#f48fb1' };
+    const row = (lvl, p, title, meta, time, safe) => ({ ...S[lvl], hue: H[p], title, meta, time, opacity: safe ? 0.6 : 1, ...(safe ? { badge: 'Safe', bg: '#1f2937', fg: '#c0c8c4' } : {}) });
+    return {
+      groups: [
+        { label: 'TODAY', rows: [
+          row('HIGH', 'cell', 'Possible cell-site simulator', 'Cellular · 5G → 2G while still', '14:02'),
+          row('MEDIUM', 'ble', 'Unknown tracker moving with you', 'Bluetooth LE · 3 places', '13:50'),
+          row('LOW', 'wifi', 'Flock Safety camera', 'Wi-Fi · seen 4 times', '11:18'),
+          row('LOW', 'ble', 'Ring doorbell', 'Bluetooth LE · own device', '09:41', true)
+        ]},
+        { label: 'YESTERDAY', rows: [
+          row('MEDIUM', 'audio', 'Ultrasonic ad beacon', 'Ultrasonic · 19.4 kHz · 40 s', '20:15'),
+          row('INFO', 'wifi', 'Police hotspot nearby', 'Wi-Fi · seen once', '17:03')
+        ]}
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

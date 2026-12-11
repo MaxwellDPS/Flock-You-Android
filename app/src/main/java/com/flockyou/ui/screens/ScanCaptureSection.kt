@@ -1,5 +1,8 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.headingSemantics
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.contentDescription
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,8 +41,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,7 +54,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,9 +65,14 @@ import com.flockyou.capture.CaptureRequest
 import com.flockyou.capture.CaptureStatus
 import com.flockyou.capture.CaptureStore
 import com.flockyou.ui.components.ConfirmDialog
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.SectionHeader
+import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.delay
+import java.time.Instant
 
 /**
  * "Scan capture & replay" section of the test-mode screen: record what the scanners see,
@@ -74,10 +82,10 @@ import kotlinx.coroutines.delay
 @Composable
 fun ScanCaptureSection(viewModel: ScanCaptureViewModel = hiltViewModel()) {
     val context = LocalContext.current
-    val request by viewModel.request.collectAsState()
-    val status by viewModel.status.collectAsState()
-    val captures by viewModel.captures.collectAsState()
-    val notice by viewModel.notice.collectAsState()
+    val request by viewModel.request.collectAsStateWithLifecycle()
+    val status by viewModel.status.collectAsStateWithLifecycle()
+    val captures by viewModel.captures.collectAsStateWithLifecycle()
+    val notice by viewModel.notice.collectAsStateWithLifecycle()
 
     var replaySpeed by rememberSaveable { mutableStateOf(1f) }
     var pendingSaveName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -94,11 +102,7 @@ fun ScanCaptureSection(viewModel: ScanCaptureViewModel = hiltViewModel()) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
-        Text(
-            text = "Scan Capture & Replay",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.semantics { heading() }
-        )
+        SectionHeader(title = "Scan capture & replay")
         Text(
             text = "Record what the scanners receive (Bluetooth, WiFi, cellular) and replay it through " +
                 "the real detection handlers, to reproduce a report or check a tuning change. " +
@@ -141,6 +145,8 @@ fun ScanCaptureSection(viewModel: ScanCaptureViewModel = hiltViewModel()) {
         }
 
         captures.forEach { capture ->
+            // Stable identity per capture file so row state follows the file, not its position
+            key(capture.name) {
             CaptureRow(
                 capture = capture,
                 isBeingRecorded = status.recording && status.recordingFile == capture.name,
@@ -153,6 +159,7 @@ fun ScanCaptureSection(viewModel: ScanCaptureViewModel = hiltViewModel()) {
                 },
                 onDelete = { viewModel.delete(capture.name) }
             )
+            }
         }
 
         notice?.let { text ->
@@ -163,6 +170,27 @@ fun ScanCaptureSection(viewModel: ScanCaptureViewModel = hiltViewModel()) {
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
             )
+        }
+
+        // Advanced only: every field of the capture request and status, so nothing the service
+        // reports is hidden (manifest 13 rows plus fields that have no bespoke row above).
+        TechnicalDetailsSection(title = "Capture technical details", visibleInSimpleMode = false) {
+            RawFieldsSection(obj = request, title = "Capture request")
+            RawFieldsSection(obj = status, title = "Capture status")
+            KeyValueRow(label = "Replay speed", value = replaySpeed.toString())
+            KeyValueRow(label = "Captures", value = captures.size.toString())
+            // Every capture file in full: untruncated name, exact byte count and absolute
+            // modification time (ISO-8601 UTC plus epoch ms), which the rows above abbreviate.
+            captures.forEachIndexed { index, capture ->
+                key(capture.name) {
+                    KeyValueRow(label = "captures[$index].name", value = capture.name)
+                    KeyValueRow(label = "captures[$index].sizeBytes", value = capture.sizeBytes.toString())
+                    KeyValueRow(
+                        label = "captures[$index].modifiedAtMs",
+                        value = "${Instant.ofEpochMilli(capture.modifiedAtMs)} (${capture.modifiedAtMs})"
+                    )
+                }
+            }
         }
     }
 }
@@ -234,7 +262,7 @@ private fun RecordingCard(
                 return@Column
             }
 
-            Text("Record", style = MaterialTheme.typography.titleMedium)
+            Text("Record", style = MaterialTheme.typography.titleMedium, modifier = Modifier.headingSemantics())
 
             // The whole row is the switch: one focus target, announced with its title and explanation
             Row(
@@ -344,7 +372,7 @@ private fun ReplayCard(
 
     Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
         Column(modifier = Modifier.padding(FlockTheme.spacing.lg), verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
-            Text("Replay capture", style = MaterialTheme.typography.titleMedium)
+            Text("Replay capture", style = MaterialTheme.typography.titleMedium, modifier = Modifier.headingSemantics())
             Text(
                 "Feeds a capture through the detection handlers, deduplication, scoring and storage. " +
                     "Results are marked [TEST_MODE,REPLAY], never alert, and live Bluetooth / WiFi " +
@@ -401,6 +429,7 @@ private fun CaptureRow(
     onDelete: () -> Unit
 ) {
     val context = LocalContext.current
+    val advanced = LocalAdvancedMode.current
     var confirmDelete by rememberSaveable(capture.name) { mutableStateOf(false) }
 
     if (confirmDelete) {
@@ -427,34 +456,42 @@ private fun CaptureRow(
                 bottom = FlockTheme.spacing.xs
             )
         ) {
-            Text(
-                text = capture.name,
-                style = FlockTheme.typography.dataMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = Formatter.formatShortFileSize(context, capture.sizeBytes) + ", " +
-                    DateUtils.getRelativeTimeSpanString(capture.modifiedAtMs) +
-                    if (isBeingRecorded) " (recording)" else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            // Name, size, age and "(recording)" are read as one node; the actions follow.
+            Column(modifier = Modifier.semantics(mergeDescendants = true) {}) {
+                Text(
+                    text = capture.name,
+                    style = FlockTheme.typography.dataMedium,
+                    // Advanced mode shows the full file name; simple mode keeps the row compact
+                    maxLines = if (advanced) Int.MAX_VALUE else 2,
+                    overflow = if (advanced) TextOverflow.Clip else TextOverflow.Ellipsis
+                )
+                Text(
+                    text = Formatter.formatShortFileSize(context, capture.sizeBytes) + ", " +
+                        DateUtils.getRelativeTimeSpanString(capture.modifiedAtMs) +
+                        if (isBeingRecorded) " (recording)" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onReplay, enabled = canReplay && !isBeingRecorded) {
+                TextButton(
+                    onClick = onReplay,
+                    enabled = canReplay && !isBeingRecorded,
+                    modifier = Modifier.semantics { contentDescription = "Replay capture ${capture.name}" }
+                ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
                     Spacer(modifier = Modifier.width(FlockTheme.spacing.xs))
                     Text("Replay")
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 IconButton(onClick = onShare, enabled = !isBeingRecorded) {
-                    Icon(Icons.Default.Share, contentDescription = "Share capture")
+                    Icon(Icons.Default.Share, contentDescription = "Share capture ${capture.name}")
                 }
                 IconButton(onClick = onSave, enabled = !isBeingRecorded) {
-                    Icon(Icons.Default.Save, contentDescription = "Save capture to a file")
+                    Icon(Icons.Default.Save, contentDescription = "Save capture ${capture.name} to a file")
                 }
                 IconButton(onClick = { confirmDelete = true }, enabled = !isBeingRecorded) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete capture")
+                    Icon(Icons.Default.Delete, contentDescription = "Delete capture ${capture.name}")
                 }
             }
         }
@@ -471,10 +508,17 @@ private fun <T> ChipRow(
     onSelect: (T) -> Unit
 ) {
     Column {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.headingSemantics()
+        )
         Spacer(modifier = Modifier.height(FlockTheme.spacing.xxs))
         Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
             options.forEach { (text, value) ->

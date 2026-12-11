@@ -1,9 +1,12 @@
 package com.flockyou.ui.screens
 
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.flockyou.debug.HiltTestActivity
 import com.flockyou.scanner.flipper.*
+import com.flockyou.ui.theme.FlockYouTheme
 import com.flockyou.utils.TestHelpers
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -32,6 +35,9 @@ import javax.inject.Inject
  *
  * These tests validate OEM readiness by ensuring all Flipper features
  * work correctly across different configurations and connection types.
+ *
+ * FlipperSettingsScreen gets its view model from hiltViewModel(), so the screen is hosted in the
+ * debug-only [HiltTestActivity] (a plain createComposeRule() activity is not a Hilt entry point).
  */
 @HiltAndroidTest
 @RunWith(AndroidJUnit4::class)
@@ -41,7 +47,7 @@ class FlipperSettingsScreenTest {
     var hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeTestRule = createComposeRule()
+    val composeTestRule = createAndroidComposeRule<HiltTestActivity>()
 
     @Inject
     lateinit var settingsRepository: FlipperSettingsRepository
@@ -80,7 +86,7 @@ class FlipperSettingsScreenTest {
         flipperScannerManager.disconnect()
         delay(500)
 
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -95,7 +101,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun connectionStateDisplay_showsConnectingWithProgressIndicator() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -118,7 +124,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun connectionStateDisplay_showsConnectedWithConnectionType() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -134,7 +140,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun connectionStateDisplay_showsErrorMessage() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -150,7 +156,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun connectionStateDisplay_cardColorChangesWithState() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -173,7 +179,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun bleDiscovery_showsDevicePickerDialog() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -196,7 +202,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun bleDiscovery_showsScanningIndicator() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -216,7 +222,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun bleDiscovery_displaysDiscoveredDevices() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -243,7 +249,7 @@ class FlipperSettingsScreenTest {
         // - MAC address in monospace font
         // - Signal strength: Strong/Good/Fair/Weak with dBm value
 
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -255,7 +261,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun bleDiscovery_selectingDeviceSavesAndConnects() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -277,7 +283,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun bleDiscovery_rescanButtonRefreshesDeviceList() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -299,7 +305,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun bleDiscovery_cancelButtonDismissesDialog() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -322,7 +328,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun bleDiscovery_dismissingDialogStopsScan() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -347,7 +353,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun settingsToggle_flipperEnabledToggleWorks() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -375,7 +381,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun settingsToggle_autoConnectUsbToggleWorks() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -402,7 +408,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun settingsToggle_autoConnectBluetoothToggleWorks() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -427,7 +433,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun settingsToggle_wifiScanningToggleWorks() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -454,7 +460,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun settingsToggle_subGhzScanningToggleWorks() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -477,7 +483,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun settingsToggle_bleScanningToggleWorks() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -500,7 +506,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun settingsToggle_nfcScanningToggleWorks() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -523,7 +529,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun settingsToggle_irScanningToggleWorks() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -546,7 +552,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun settingsToggle_wipsEnabledToggleWorks() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -571,7 +577,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun settingsToggle_wipsEvilTwinDetectionToggleWorks() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -598,7 +604,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun settingsToggle_wipsDeauthDetectionToggleWorks() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -624,7 +630,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun settingsToggle_wipsSubTogglesHiddenWhenDisabled() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -644,7 +650,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun settingsToggle_connectionPreferenceRadioButtons() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -675,7 +681,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun connectionAction_connectButtonInitiatesConnection() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -694,7 +700,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun connectionAction_disconnectButtonEndsConnection() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -709,7 +715,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun connectionAction_connectButtonHiddenWhenFlipperDisabled() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -727,7 +733,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun connectionAction_savedBluetoothAddressDisplayed() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -749,7 +755,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun connectionAction_connectionTypeDisplayedWhenConnected() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -764,7 +770,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun connectionAction_cancelButtonDuringConnecting() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -781,7 +787,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun statusDisplay_aboutCardShowsVersionInfo() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -801,7 +807,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun statusDisplay_aboutCardShowsFeatureDescription() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -817,7 +823,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun statusDisplay_fapInstallationCardVisible() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -834,7 +840,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun statusDisplay_fapInstallButtonDisabledWhenDisconnected() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -851,7 +857,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun statusDisplay_fapFeatureListDisplayed() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -870,7 +876,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun statusDisplay_activeProbesCardVisible() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -887,7 +893,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun statusDisplay_activeProbesListsCapabilities() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -904,7 +910,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun statusDisplay_activeProbesShowsAuthorizationWarning() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -924,7 +930,7 @@ class FlipperSettingsScreenTest {
     fun navigation_backButtonNavigatesBack() = runTest {
         var backPressed = false
 
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = { backPressed = true },
                 onNavigateToActiveProbes = {}
@@ -943,7 +949,7 @@ class FlipperSettingsScreenTest {
     fun navigation_activeProbesCardNavigatesToActiveProbes() = runTest {
         var navigatedToActiveProbes = false
 
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = { navigatedToActiveProbes = true }
@@ -962,7 +968,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun integration_enablingFlipperShowsConnectionControls() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -988,7 +994,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun integration_disablingFlipperHidesConnectionControls() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -1020,7 +1026,7 @@ class FlipperSettingsScreenTest {
         settingsRepository.setWipsEnabled(false)
         delay(500)
 
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -1039,7 +1045,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun integration_allSectionHeadersVisible() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -1062,7 +1068,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun edgeCase_rapidTogglingSavesCorrectly() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -1092,7 +1098,7 @@ class FlipperSettingsScreenTest {
         settingsRepository.setEnableNfcScanning(false)
         delay(500)
 
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -1109,7 +1115,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun edgeCase_longBluetoothAddressDisplays() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -1133,7 +1139,7 @@ class FlipperSettingsScreenTest {
         settingsRepository.setFlipperEnabled(true)
         delay(500)
 
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -1149,7 +1155,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun oemReadiness_allStringsAreLocalizable() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -1169,7 +1175,7 @@ class FlipperSettingsScreenTest {
         // Settings should be changeable even without Bluetooth permissions
         // The scan functionality may fail, but settings UI should work
 
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -1190,7 +1196,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun oemReadiness_iconAndColorConsistency() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -1209,7 +1215,7 @@ class FlipperSettingsScreenTest {
 
     @Test
     fun oemReadiness_layoutWorksOnDifferentScreenSizes() = runTest {
-        composeTestRule.setContent {
+        setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
                 onNavigateToActiveProbes = {}
@@ -1222,5 +1228,12 @@ class FlipperSettingsScreenTest {
         // All content should be accessible
         composeTestRule.onNodeWithText("Connection").assertIsDisplayed()
         composeTestRule.onNodeWithText("About").assertExists()
+    }
+
+    /** Hosts [content] in the app theme inside the Hilt test activity. */
+    private fun setScreenContent(content: @Composable () -> Unit) {
+        composeTestRule.setContent {
+            FlockYouTheme { content() }
+        }
     }
 }

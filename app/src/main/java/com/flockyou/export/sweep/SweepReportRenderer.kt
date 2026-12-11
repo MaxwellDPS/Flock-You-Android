@@ -42,13 +42,13 @@ object SweepReportRenderer {
         append("<title>").append(html(title)).append("</title>\n<style>\n")
         append(
             """
-            body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:24px auto;max-width:960px;padding:0 16px;color:#1b1b1f;background:#fff}
+            body{font-family:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;margin:24px auto;max-width:960px;padding:0 16px;color:#1b1b1f;background:#fff}
             h1{font-size:1.5em;margin-bottom:.2em}h2{font-size:1.15em;margin-top:1.8em;border-bottom:1px solid #ccc;padding-bottom:.2em}
             table{border-collapse:collapse;width:100%;font-size:.9em}th,td{border:1px solid #ccc;padding:4px 8px;text-align:left;vertical-align:top;word-break:break-word}
             th{background:#f1f1f4}.meta{color:#555;font-size:.9em}.pill{display:inline-block;padding:1px 8px;border-radius:10px;color:#fff;font-size:.85em}
             .stats{display:flex;flex-wrap:wrap;gap:12px}.stat{border:1px solid #ccc;border-radius:8px;padding:8px 14px}.stat b{display:block;font-size:1.4em}
             svg{border:1px solid #ccc;border-radius:8px;max-width:100%;height:auto;background:#fafafc}.caveats{color:#555;font-size:.9em}
-            code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em}
+            code{font-family:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;font-size:.92em}
             """.trimIndent()
         )
         append("\n</style>\n</head>\n<body>\n")

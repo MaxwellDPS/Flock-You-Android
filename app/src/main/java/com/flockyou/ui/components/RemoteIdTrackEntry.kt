@@ -19,6 +19,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.ThreatLevel
@@ -32,10 +34,10 @@ import com.flockyou.ui.theme.FlockTheme
  * Renders nothing for a detection that is not a Remote ID drone.
  *
  * @param onOpenMap open the map screen; the live drone layer there shows this drone while it
- *   is still being received
+ *   is still being received. Null (map compiled out by an OEM flag): no button.
  */
 @Composable
-fun DroneTrackEntry(detection: Detection, onOpenMap: () -> Unit, modifier: Modifier = Modifier) {
+fun DroneTrackEntry(detection: Detection, onOpenMap: (() -> Unit)?, modifier: Modifier = Modifier) {
     val snapshot = remember(detection.rawData) { RemoteIdSnapshot.fromRawData(detection.rawData) } ?: return
     val track = remember(snapshot.track) { snapshot.trackPoints() }
     val pattern = snapshot.flightPatternEnum
@@ -56,7 +58,8 @@ fun DroneTrackEntry(detection: Detection, onOpenMap: () -> Unit, modifier: Modif
                 modifier = Modifier.size(FlockTheme.sizes.iconMd)
             )
             Spacer(modifier = Modifier.width(FlockTheme.spacing.md))
-            Column(modifier = Modifier.weight(1f)) {
+            // Title, track summary and flight pattern read as one item
+            Column(modifier = Modifier.weight(1f).semantics(mergeDescendants = true) { }) {
                 Text(
                     text = "Flight track",
                     style = MaterialTheme.typography.titleSmall,
@@ -84,7 +87,13 @@ fun DroneTrackEntry(detection: Detection, onOpenMap: () -> Unit, modifier: Modif
                     )
                 }
             }
-            TextButton(onClick = onOpenMap) { Text("Live map") }
+            if (onOpenMap != null) {
+                TextButton(
+                    onClick = onOpenMap,
+                    // Outside the button's own clickable, so this label is the one spoken
+                    modifier = Modifier.semantics { onClick(label = "Open the live drone map") { onOpenMap(); true } }
+                ) { Text("Live map") }
+            }
         }
     }
 }

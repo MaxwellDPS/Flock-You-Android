@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import com.flockyou.R
 import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionAddress
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.export.ExportEscaping
 import com.flockyou.security.SecureKeyManager
@@ -183,45 +184,7 @@ class ExportDetectionsUseCase @Inject constructor(
         val isHardwareBacked: Boolean
     )
 
-    private fun buildCsv(detections: List<Detection>): String {
-        val sb = StringBuilder()
-
-        // Header
-        sb.appendLine("ID,Timestamp,Device Type,Threat Level,Protocol,Detection Method," +
-                "RSSI,Signal Strength,MAC Address,SSID,Device Name,Manufacturer," +
-                "Latitude,Longitude,Seen Count,Is Active,Last Seen")
-
-        // Data rows
-        detections.forEach { d ->
-            sb.appendLine(listOf(
-                d.id,
-                csvDateFormat.format(Date(d.timestamp)),
-                d.deviceType.name,
-                d.threatLevel.name,
-                d.protocol.name,
-                d.detectionMethod.name,
-                d.rssi,
-                d.signalStrength.name,
-                escapeCsv(d.macAddress ?: ""),
-                escapeCsv(d.ssid ?: ""),
-                escapeCsv(d.deviceName ?: ""),
-                escapeCsv(d.manufacturer ?: ""),
-                d.latitude?.toString() ?: "",
-                d.longitude?.toString() ?: "",
-                d.seenCount,
-                d.isActive,
-                csvDateFormat.format(Date(d.lastSeenTimestamp))
-            ).joinToString(","))
-        }
-
-        return sb.toString()
-    }
-
-    /**
-     * Escape value for CSV format: always quoted, spreadsheet formulas neutralised.
-     * Shared with the other export writers, see [ExportEscaping.csvQuoted].
-     */
-    private fun escapeCsv(value: String): String = ExportEscaping.csvQuoted(value)
+    private fun buildCsv(detections: List<Detection>): String = buildDetectionsCsv(detections, csvDateFormat)
 
     private fun buildKml(detections: List<Detection>): String {
         val sb = StringBuilder()
@@ -243,7 +206,11 @@ class ExportDetectionsUseCase @Inject constructor(
             if (d.latitude != null && d.longitude != null) {
                 val styleId = d.threatLevel.name.lowercase()
                 // Escape all user-controlled content in CDATA to prevent XML injection
-                val safeMac = d.macAddress?.let { escapeCdata(it) } ?: ""
+                // Only a hardware address is labelled MAC; another row key is shown under its own label
+                val address = ExportAddressColumns.of(d.macAddress)
+                val safeMac = address.mac?.let { escapeCdata(it) } ?: ""
+                val safeSourceKey = address.sourceKey?.let { escapeCdata(it) } ?: ""
+                val safeIdentifier = address.identifier?.let { escapeCdata(it) } ?: ""
                 val safeSsid = d.ssid?.let { escapeCdata(it) } ?: ""
                 val safeDeviceName = d.deviceName?.let { escapeCdata(it) } ?: ""
 
@@ -257,6 +224,8 @@ class ExportDetectionsUseCase @Inject constructor(
         <b>Detected:</b> ${csvDateFormat.format(Date(d.timestamp))}<br/>
         <b>Times Seen:</b> ${d.seenCount}<br/>
         ${if (safeMac.isNotEmpty()) "<b>MAC:</b> $safeMac<br/>" else ""}
+        ${if (safeSourceKey.isNotEmpty()) "<b>Source key:</b> $safeSourceKey<br/>" else ""}
+        ${if (safeIdentifier.isNotEmpty()) "<b>Identifier:</b> $safeIdentifier<br/>" else ""}
         ${if (safeSsid.isNotEmpty()) "<b>SSID:</b> $safeSsid<br/>" else ""}
         ${if (safeDeviceName.isNotEmpty()) "<b>Name:</b> $safeDeviceName<br/>" else ""}
       ]]></description>""")
@@ -418,6 +387,7 @@ class ExportDetectionsUseCase @Inject constructor(
         val detectionMethod: String,
         val rssi: Int,
         val signalStrength: String,
+        /** Only a hardware address (see [ExportAddressColumns]). */
         val macAddress: String?,
         val ssid: String?,
         val deviceName: String?,
@@ -425,10 +395,20 @@ class ExportDetectionsUseCase @Inject constructor(
         val latitude: Double?,
         val longitude: Double?,
         val seenCount: Int,
-        val isActive: Boolean
+        val isActive: Boolean,
+        /** Row key of a raw-frame / sniffer-board finding (DetectionAddress.isSyntheticKey). */
+        val sourceKey: String? = null,
+        /** Any other non-address value of the macAddress column (anomaly UUID, peer token). */
+        val identifier: String? = null
     )
 
-    private fun Detection.toExportDetection() = ExportDetection(
+    private fun Detection.toExportDetection() = toExportDetectionRecord()
+}
+
+/** JSON export record of one detection; the macAddress column is split by [ExportAddressColumns]. */
+internal fun Detection.toExportDetectionRecord(): ExportDetectionsUseCase.ExportDetection {
+    val address = ExportAddressColumns.of(macAddress)
+    return ExportDetectionsUseCase.ExportDetection(
         id = id,
         timestamp = timestamp,
         lastSeenTimestamp = lastSeenTimestamp,
@@ -438,13 +418,73 @@ class ExportDetectionsUseCase @Inject constructor(
         detectionMethod = detectionMethod.name,
         rssi = rssi,
         signalStrength = signalStrength.name,
-        macAddress = macAddress,
+        macAddress = address.mac,
         ssid = ssid,
         deviceName = deviceName,
         manufacturer = manufacturer,
         latitude = latitude,
         longitude = longitude,
         seenCount = seenCount,
-        isActive = isActive
+        isActive = isActive,
+        sourceKey = address.sourceKey,
+        identifier = address.identifier
     )
+}
+
+/**
+ * Splits the `macAddress` column of a detection for export (see [DetectionAddress]): a hardware
+ * address goes to [mac], a raw-frame / sniffer-board row key to [sourceKey], and anything else
+ * (cellular anomaly UUID, WiFi Aware peer token) to [identifier]. Exactly one is set for a
+ * non-blank value, so nothing is dropped and nothing that is not an address is called a MAC.
+ */
+internal data class ExportAddressColumns(val mac: String?, val sourceKey: String?, val identifier: String?) {
+    companion object {
+        fun of(value: String?): ExportAddressColumns {
+            val v = value?.takeIf { it.isNotBlank() } ?: return ExportAddressColumns(null, null, null)
+            DetectionAddress.deviceAddressOrNull(v)?.let { return ExportAddressColumns(it, null, null) }
+            return if (DetectionAddress.isSyntheticKey(v)) ExportAddressColumns(null, v, null)
+            else ExportAddressColumns(null, null, v)
+        }
+    }
+}
+
+/** CSV header. New columns are appended at the end so existing consumers keep their column order. */
+internal const val DETECTIONS_CSV_HEADER = "ID,Timestamp,Device Type,Threat Level,Protocol,Detection Method," +
+    "RSSI,Signal Strength,MAC Address,SSID,Device Name,Manufacturer," +
+    "Latitude,Longitude,Seen Count,Is Active,Last Seen,source_key,identifier"
+
+/**
+ * CSV body of the detections export. "MAC Address" holds only hardware addresses; a synthetic row
+ * key goes to `source_key` and any other identifier to `identifier`. Pure, for tests.
+ */
+internal fun buildDetectionsCsv(detections: List<Detection>, dateFormat: SimpleDateFormat): String {
+    // Always quoted, spreadsheet formulas neutralised (shared with the other export writers)
+    fun esc(value: String?): String = ExportEscaping.csvQuoted(value ?: "")
+    val sb = StringBuilder()
+    sb.appendLine(DETECTIONS_CSV_HEADER)
+    detections.forEach { d ->
+        val address = ExportAddressColumns.of(d.macAddress)
+        sb.appendLine(listOf(
+            d.id,
+            dateFormat.format(Date(d.timestamp)),
+            d.deviceType.name,
+            d.threatLevel.name,
+            d.protocol.name,
+            d.detectionMethod.name,
+            d.rssi,
+            d.signalStrength.name,
+            esc(address.mac),
+            esc(d.ssid),
+            esc(d.deviceName),
+            esc(d.manufacturer),
+            d.latitude?.toString() ?: "",
+            d.longitude?.toString() ?: "",
+            d.seenCount,
+            d.isActive,
+            dateFormat.format(Date(d.lastSeenTimestamp)),
+            esc(address.sourceKey),
+            esc(address.identifier)
+        ).joinToString(","))
+    }
+    return sb.toString()
 }

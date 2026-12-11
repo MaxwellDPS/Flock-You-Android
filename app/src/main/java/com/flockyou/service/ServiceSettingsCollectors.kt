@@ -69,6 +69,7 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             if ((isFirstEmission && settings.ephemeralModeEnabled) || (!isFirstEmission && ephemeralToggled)) {
                 ephemeralRepository.clearAll()
                 enrichedDataCache.clear() // Also clear enriched data for privacy
+                clearCellularSnapshots() // Cell info report, Shannon anomalies / statistics
                 Log.d(TAG, "Ephemeral mode ${if (settings.ephemeralModeEnabled) "active - in-memory storage only" else "disabled - in-memory data cleared"}")
                 broadcastEphemeralDetections(force = true)
             }

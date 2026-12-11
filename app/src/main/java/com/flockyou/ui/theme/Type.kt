@@ -2,17 +2,18 @@ package com.flockyou.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /*
  * Type scale. Sizes, line heights, weights and tracking come from design-system/tokens/tokens.json through the
  * generated DesignTokens.Type; change them there and run scripts/design_tokens.py.
+ * Families: IBM Plex Sans for UI text, IBM Plex Mono for data styles (see [FlockFonts]). Both bundle weights
+ * 400/500/600/700, the full set the scale uses.
  */
 
 private fun tokenStyle(size: Float, lineHeight: Float, weight: Int, tracking: Float, mono: Boolean) = TextStyle(
-    fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
+    fontFamily = if (mono) FlockFonts.Mono else FlockFonts.Sans,
     fontWeight = FontWeight(weight),
     fontSize = size.sp,
     lineHeight = lineHeight.sp,

@@ -829,7 +829,8 @@ class GeminiNanoClient @Inject constructor(
             isInitialized = isInitialized,
             isReady = isReady(),
             lastError = initializationError,
-            currentStatus = _modelStatus.value
+            currentStatus = _modelStatus.value,
+            isPlayServicesInstalled = isPlayServicesInstalled(context)
         )
     }
 
@@ -907,12 +908,13 @@ class GeminiNanoClient @Inject constructor(
                     return@withContext false
                 }
                 FeatureStatus.UNAVAILABLE -> {
-                    val errMsg = "Gemini Nano is unavailable. This may be due to:\n" +
-                            "• Unsupported device (requires Pixel 8+)\n" +
-                            "• Unlocked bootloader\n" +
-                            "• Missing or outdated AICore\n" +
-                            "• Region restrictions\n\n" +
-                            "Try updating Google Play Services and restarting your device."
+                    // Only suggest a Play services update when Play services is installed; on
+                    // phones without AICore and Play services Gemini Nano simply does not exist.
+                    val errMsg = geminiNanoUnavailableMessage(
+                        aiCoreInstalled = isAiCoreAvailable(),
+                        playServicesInstalled = isPlayServicesInstalled(context),
+                        deviceSupported = isDeviceSupported()
+                    ) ?: GEMINI_NANO_NOT_PRESENT_MESSAGE
                     Log.w(TAG, errMsg)
                     initializationError = errMsg
                     updateStatus(GeminiNanoStatus.Error(errMsg))
@@ -955,6 +957,13 @@ class GeminiNanoClient @Inject constructor(
     }
 }
 
+/**
+ * Neutral wording for phones where Gemini Nano does not exist (no AICore, no Play services).
+ * Used only where a status string is required; it does not present anything as missing or broken.
+ */
+internal const val GEMINI_NANO_NOT_PRESENT_MESSAGE =
+    "Gemini Nano is not part of this phone. The on-device Gemma model or rule-based analysis is used."
+
 sealed class GeminiNanoStatus {
     object NotSupported : GeminiNanoStatus()
     object NotInitialized : GeminiNanoStatus()
@@ -995,7 +1004,8 @@ data class GeminiNanoDiagnostics(
     val isInitialized: Boolean,
     val isReady: Boolean,
     val lastError: String?,
-    val currentStatus: GeminiNanoStatus
+    val currentStatus: GeminiNanoStatus,
+    val isPlayServicesInstalled: Boolean = false
 ) {
     fun toDetailedReport(): String = buildString {
         appendLine("=== Gemini Nano Diagnostics ===")
@@ -1010,6 +1020,7 @@ data class GeminiNanoDiagnostics(
         appendLine("AICore Status:")
         appendLine("  Installed: $isAiCoreInstalled")
         appendLine("  Package Version: ${aiCorePackageVersion ?: "N/A"}")
+        appendLine("  Play services installed: $isPlayServicesInstalled")
         appendLine()
         appendLine("Model Status:")
         appendLine("  Feature Status: $featureStatusName ($featureStatus)")
@@ -1028,7 +1039,11 @@ data class GeminiNanoDiagnostics(
 
     fun getSummary(): String = when {
         !isDeviceSupported -> "Device not supported (requires Pixel 8+ with Android 14+)"
-        !isAiCoreInstalled -> "AICore not installed - update Google Play Services"
+        !isAiCoreInstalled -> geminiNanoUnavailableMessage(
+            aiCoreInstalled = false,
+            playServicesInstalled = isPlayServicesInstalled,
+            deviceSupported = isDeviceSupported
+        ) ?: GEMINI_NANO_NOT_PRESENT_MESSAGE
         featureStatus == FeatureStatus.UNAVAILABLE -> "Model unavailable on this device"
         featureStatus == FeatureStatus.DOWNLOADABLE -> "Model ready to download"
         featureStatus == FeatureStatus.DOWNLOADING -> "Model downloading..."

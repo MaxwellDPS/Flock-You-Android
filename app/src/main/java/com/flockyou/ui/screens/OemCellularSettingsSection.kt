@@ -1,50 +1,67 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.headingSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CellTower
+import androidx.compose.material.icons.filled.Emergency
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.SignalCellularOff
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Divider
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.OemCellularSettings
 import com.flockyou.data.OemCellularSettingsRepository
 import com.flockyou.data.TwoGLockoutRecord
 import com.flockyou.privilege.PrivilegeModeDetector
 import com.flockyou.service.telephony.TwoGLockout
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.RawFieldsSection
+import com.flockyou.ui.components.SettingsDivider
+import com.flockyou.ui.components.SettingsGroup
+import com.flockyou.ui.components.SettingsRow
+import com.flockyou.ui.components.StatusChip
+import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.SwitchRow
+import com.flockyou.ui.components.rawFieldsOf
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.FlockYouTheme
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
 /**
- * Settings card for the privileged cellular features (`service/telephony/`).
+ * Settings group for the privileged cellular features (`service/telephony/`).
  *
  * Self-contained: reads and writes [OemCellularSettingsRepository] directly, so it can be
  * dropped into any settings screen as `OemCellularSettingsSection()`. Renders nothing on
  * builds without system/OEM privileges.
  */
-@OptIn(ExperimentalMaterial3Api::class) // FilterChip in the Material3 version this app pins
 @Composable
 fun OemCellularSettingsSection(modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -58,93 +75,151 @@ fun OemCellularSettingsSection(modifier: Modifier = Modifier) {
     if (!privileged) return
 
     val repository = remember { OemCellularSettingsRepository(context) }
-    val settings by repository.settings.collectAsState(initial = OemCellularSettings())
-    val lockout by repository.activeLockout.collectAsState(initial = null)
+    val settings by repository.settings.collectAsStateWithLifecycle(initialValue = OemCellularSettings())
+    val lockout by repository.activeLockout.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
     val lockoutSupported = remember { TwoGLockout.isSupported(context) }
     var revertMessage by remember { mutableStateOf<String?>(null) }
 
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = "Privileged cellular monitoring",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "Available because this build has system privileges. Everything stays on the device.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    OemCellularSettingsContent(
+        settings = settings,
+        lockout = lockout,
+        lockoutSupported = lockoutSupported,
+        revertMessage = revertMessage,
+        modifier = modifier,
+        onModemSecurityEvents = { scope.launch { repository.setModemSecurityEventsEnabled(it) } },
+        onRegistrationEvents = { scope.launch { repository.setRegistrationEventsEnabled(it) } },
+        onNetworkScanOnAnomaly = { scope.launch { repository.setNetworkScanOnAnomalyEnabled(it) } },
+        onEmergencyAlertChecks = { scope.launch { repository.setEmergencyAlertChecksEnabled(it) } },
+        onAuto2gLockout = { scope.launch { repository.setAuto2gLockoutEnabled(it) } },
+        onLockoutMinutes = { scope.launch { repository.setAuto2gLockoutMinutes(it) } },
+        onRestoreNow = {
+            scope.launch { revertMessage = TwoGLockout.revert(context.applicationContext, repository) }
+        }
+    )
+}
 
-            OemToggleRow(
-                title = "Modem security reports",
-                description = "Use the modem's own reports of unencrypted connections and of your IMSI/IMEI being sent in the clear. Needs Android 15 or later and a supporting modem.",
-                checked = settings.modemSecurityEventsEnabled,
-                onChange = { scope.launch { repository.setModemSecurityEventsEnabled(it) } }
-            )
-            OemToggleRow(
-                title = "Network rejects and barring",
-                description = "Watch for registration rejects that can force a downgrade or deny service, and for cells that bar normal use. Routine causes are ignored.",
-                checked = settings.registrationEventsEnabled,
-                onChange = { scope.launch { repository.setRegistrationEventsEnabled(it) } }
-            )
-            OemToggleRow(
-                title = "Scan nearby cells after an alert",
-                description = "After a high-severity cellular alert, scan for surrounding cells to see whether they support it. At most once every 10 minutes; mobile data may pause for a few seconds.",
-                checked = settings.networkScanOnAnomalyEnabled,
-                onChange = { scope.launch { repository.setNetworkScanOnAnomalyEnabled(it) } }
-            )
-            OemToggleRow(
-                title = "Check emergency alerts",
-                description = "Flag emergency alerts that arrive in circumstances typical of a forged broadcast. Ordinary alerts are not reported.",
-                checked = settings.emergencyAlertChecksEnabled,
-                onChange = { scope.launch { repository.setEmergencyAlertChecksEnabled(it) } }
-            )
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OemCellularSettingsContent(
+    settings: OemCellularSettings,
+    lockout: TwoGLockoutRecord?,
+    lockoutSupported: Boolean,
+    revertMessage: String?,
+    modifier: Modifier,
+    onModemSecurityEvents: (Boolean) -> Unit,
+    onRegistrationEvents: (Boolean) -> Unit,
+    onNetworkScanOnAnomaly: (Boolean) -> Unit,
+    onEmergencyAlertChecks: (Boolean) -> Unit,
+    onAuto2gLockout: (Boolean) -> Unit,
+    onLockoutMinutes: (Int) -> Unit,
+    onRestoreNow: () -> Unit
+) {
+    val advanced = LocalAdvancedMode.current
+    SettingsGroup(modifier = modifier, title = "Privileged cellular options") {
+        SettingsInlineNote(
+            text = "Available because this build has system privileges. Everything stays on the device."
+        )
+        SettingsDivider()
+        SwitchRow(
+            title = "Modem security reports",
+            subtitle = "Use the modem's own reports of unencrypted connections and of your IMSI/IMEI being sent " +
+                "in the clear. Needs Android 15 or later and a supporting modem.",
+            icon = Icons.Default.CellTower,
+            checked = settings.modemSecurityEventsEnabled,
+            onCheckedChange = onModemSecurityEvents
+        )
+        SettingsDivider()
+        SwitchRow(
+            title = "Network rejects and barring",
+            subtitle = "Watch for registration rejects that can force a downgrade or deny service, and for cells " +
+                "that bar normal use. Routine causes are ignored.",
+            icon = Icons.Default.Block,
+            checked = settings.registrationEventsEnabled,
+            onCheckedChange = onRegistrationEvents
+        )
+        SettingsDivider()
+        SwitchRow(
+            title = "Scan nearby cells after an alert",
+            subtitle = "After a high-severity cellular alert, scan for surrounding cells to see whether they " +
+                "support it. At most once every 10 minutes; mobile data may pause for a few seconds.",
+            icon = Icons.Default.NetworkCheck,
+            checked = settings.networkScanOnAnomalyEnabled,
+            onCheckedChange = onNetworkScanOnAnomaly
+        )
+        SettingsDivider()
+        SwitchRow(
+            title = "Check emergency alerts",
+            subtitle = "Flag emergency alerts that arrive in circumstances typical of a forged broadcast. " +
+                "Ordinary alerts are not reported.",
+            icon = Icons.Default.Emergency,
+            checked = settings.emergencyAlertChecksEnabled,
+            onCheckedChange = onEmergencyAlertChecks
+        )
+        SettingsDivider()
+        SwitchRow(
+            title = "Temporarily disable 2G after a forced downgrade",
+            subtitle = if (lockoutSupported) {
+                "Off by default. When a forced downgrade is detected, turns the system \"Allow 2G\" setting off, " +
+                    "notifies you, and restores your previous setting afterwards. In areas with only 2G coverage " +
+                    "you will have no service during that time. Skipped if 2G is the only network type allowed."
+            } else {
+                "Not available: this build lacks the phone-state privileges or Android version (13+) it needs."
+            },
+            icon = Icons.Default.SignalCellularOff,
+            checked = settings.auto2gLockoutEnabled && lockoutSupported,
+            enabled = lockoutSupported,
+            onCheckedChange = onAuto2gLockout
+        )
 
-            Divider(modifier = Modifier.padding(vertical = 8.dp))
-
-            OemToggleRow(
-                title = "Temporarily disable 2G after a forced downgrade",
-                description = if (lockoutSupported) {
-                    "Off by default. When a forced downgrade is detected, turns the system \"Allow 2G\" setting off, " +
-                        "notifies you, and restores your previous setting afterwards. In areas with only 2G coverage " +
-                        "you will have no service during that time. Skipped if 2G is the only network type allowed."
-                } else {
-                    "Not available: this build lacks the phone-state privileges or Android version (13+) it needs."
-                },
-                checked = settings.auto2gLockoutEnabled && lockoutSupported,
-                enabled = lockoutSupported,
-                onChange = { scope.launch { repository.setAuto2gLockoutEnabled(it) } }
-            )
-
-            if (settings.auto2gLockoutEnabled && lockoutSupported) {
+        if (settings.auto2gLockoutEnabled && lockoutSupported) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm),
+                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
+            ) {
                 Text(
                     text = "Restore 2G after",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(top = 4.dp)
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.headingSemantics()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    modifier = Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+                ) {
                     LOCKOUT_CHOICES_MINUTES.forEach { minutes ->
                         FilterChip(
                             selected = settings.auto2gLockoutMinutes == minutes,
-                            onClick = { scope.launch { repository.setAuto2gLockoutMinutes(minutes) } },
+                            onClick = { onLockoutMinutes(minutes) },
                             label = { Text(formatMinutes(minutes)) }
                         )
                     }
                 }
             }
+        }
 
-            lockout?.let { record ->
-                ActiveLockoutRow(record) {
-                    scope.launch { revertMessage = TwoGLockout.revert(context.applicationContext, repository) }
-                }
+        lockout?.let { record ->
+            SettingsDivider()
+            ActiveLockoutRow(record = record, onRestoreNow = onRestoreNow)
+        }
+        // Polite live region: the result of "Restore now".
+        revertMessage?.let {
+            SettingsInlineNote(text = it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+
+        if (advanced) {
+            val fields = remember(settings, lockout, lockoutSupported) {
+                rawFieldsOf(
+                    "settings" to settings,
+                    "activeLockout" to lockout,
+                    "lockoutSupported" to lockoutSupported
+                )
             }
-            revertMessage?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SettingsDivider()
+            Column(modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm)) {
+                RawFieldsSection(fields = fields, title = "Privileged cellular (all fields)")
             }
         }
     }
@@ -160,41 +235,58 @@ private fun ActiveLockoutRow(record: TwoGLockoutRecord, onRestoreNow: () -> Unit
     val until = remember(record.untilMs) {
         DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(record.untilMs))
     }
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    SettingsRow(
+        title = "2G is disabled until $until",
+        icon = Icons.Default.Timer,
+        trailing = {
+            StatusChip(label = "Active", tone = StatusTone.WARNING)
+            TextButton(
+                onClick = onRestoreNow,
+                modifier = Modifier.semantics { contentDescription = "Restore 2G now" }
+            ) { Text("Restore now") }
+        }
+    )
+}
+
+// ==================== PREVIEWS ====================
+
+@Composable
+private fun OemCellularPreviewContent() {
+    Column(
+        modifier = Modifier
+            .background(MaterialTheme.colorScheme.background)
+            .padding(FlockTheme.spacing.lg)
     ) {
-        Text(
-            text = "2G is disabled until $until",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.weight(1f)
+        OemCellularSettingsContent(
+            settings = OemCellularSettings(auto2gLockoutEnabled = true),
+            lockout = TwoGLockoutRecord(
+                subscriptionId = 1,
+                previousMask = 0L,
+                appliedMask = 0L,
+                untilMs = 1_765_400_000_000L
+            ),
+            lockoutSupported = true,
+            revertMessage = null,
+            modifier = Modifier,
+            onModemSecurityEvents = {},
+            onRegistrationEvents = {},
+            onNetworkScanOnAnomaly = {},
+            onEmergencyAlertChecks = {},
+            onAuto2gLockout = {},
+            onLockoutMinutes = {},
+            onRestoreNow = {}
         )
-        TextButton(onClick = onRestoreNow) { Text("Restore now") }
     }
 }
 
+@Preview(name = "Privileged cellular - simple, dark")
 @Composable
-private fun OemToggleRow(
-    title: String,
-    description: String,
-    checked: Boolean,
-    enabled: Boolean = true,
-    onChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
-    }
+private fun OemCellularSimplePreview() {
+    FlockYouTheme { ProvideAdvancedMode(advancedMode = false) { OemCellularPreviewContent() } }
+}
+
+@Preview(name = "Privileged cellular - advanced, light")
+@Composable
+private fun OemCellularAdvancedPreview() {
+    FlockYouTheme(darkTheme = false) { ProvideAdvancedMode(advancedMode = true) { OemCellularPreviewContent() } }
 }

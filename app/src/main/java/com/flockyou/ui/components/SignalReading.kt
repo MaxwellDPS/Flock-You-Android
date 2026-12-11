@@ -1,5 +1,6 @@
 package com.flockyou.ui.components
 
+import androidx.compose.runtime.Immutable
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DetectionSource
@@ -18,6 +19,7 @@ import com.flockyou.data.model.rssiToSignalStrength
  * @property valueText the measurement with its unit ("-44 dBm", "38 dB-Hz"), or null when there is none
  * @property strength category for colour and icon; [SignalStrength.UNKNOWN] when there is no category
  */
+@Immutable
 data class SignalReading(
     val valueText: String?,
     val strength: SignalStrength

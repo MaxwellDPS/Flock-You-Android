@@ -1,6 +1,19 @@
 package com.flockyou.utils
 
 import android.content.Context
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import com.flockyou.ui.components.UiTestTags
+import org.junit.Assume.assumeTrue
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
@@ -246,5 +259,92 @@ object TestHelpers {
      */
     fun databaseExists(context: Context, dbName: String): Boolean {
         return context.getDatabasePath(dbName).exists()
+    }
+
+    // ==================== Compose helpers ====================
+
+    /** Default wait for asynchronously loaded UI (DataStore / Room flows, off-main filtering). */
+    const val UI_TIMEOUT_MS = 5_000L
+
+    /**
+     * Waits until at least one node matches [matcher]. Screens load their data from flows and
+     * filter lists off the main thread, so the first frame is often a placeholder.
+     */
+    fun ComposeTestRule.waitForNode(
+        matcher: SemanticsMatcher,
+        timeoutMs: Long = UI_TIMEOUT_MS,
+        useUnmergedTree: Boolean = false
+    ) {
+        waitUntil(timeoutMs) {
+            onAllNodes(matcher, useUnmergedTree).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    /** Waits until a node with [text] exists (see [waitForNode]). */
+    fun ComposeTestRule.waitForText(
+        text: String,
+        substring: Boolean = false,
+        timeoutMs: Long = UI_TIMEOUT_MS
+    ) = waitForNode(hasText(text, substring = substring), timeoutMs)
+
+    /** Waits until a node tagged [tag] exists (see [waitForNode]). */
+    fun ComposeTestRule.waitForTag(
+        tag: String,
+        timeoutMs: Long = UI_TIMEOUT_MS
+    ) = waitForNode(hasTestTag(tag), timeoutMs)
+
+    /** True if at least one node matches [matcher] right now. */
+    fun ComposeTestRule.nodeExists(matcher: SemanticsMatcher, useUnmergedTree: Boolean = false): Boolean =
+        onAllNodes(matcher, useUnmergedTree).fetchSemanticsNodes().isNotEmpty()
+
+    // ==================== App navigation (MainActivity) ====================
+
+    /** Time MainActivity gets to show the main shell (bottom bar). */
+    const val SHELL_TIMEOUT_MS = 10_000L
+
+    /**
+     * Skips the test (assumption) unless MainActivity shows the main shell: on a device without
+     * the onboarding permissions it shows the permission wizard, and an enabled app lock shows
+     * the lock screen instead.
+     */
+    fun ComposeTestRule.assumeMainShell() {
+        val shown = runCatching {
+            waitUntil(SHELL_TIMEOUT_MS) {
+                onAllNodes(hasTestTag(UiTestTags.TAB_HOME)).fetchSemanticsNodes().isNotEmpty()
+            }
+        }.isSuccess
+        assumeTrue("Main shell not shown (permissions not granted or app locked)", shown)
+    }
+
+    /** Taps the bottom bar item tagged [tabTag] (UiTestTags.TAB_*). */
+    fun ComposeTestRule.openMainTab(tabTag: String) {
+        onNode(hasTestTag(tabTag) and isSelectable()).performClick()
+        waitForIdle()
+    }
+
+    /** Home tab > top bar "Settings": opens the Settings hub. Call [assumeMainShell] first. */
+    fun ComposeTestRule.openSettingsHub() {
+        openMainTab(UiTestTags.TAB_HOME)
+        onNode(hasContentDescription("Settings") and hasClickAction()).performClick()
+        waitForNode(hasText("Protection"))
+    }
+
+    /**
+     * On the Settings hub (or any screen built on one LazyColumn), scrolls to the row titled
+     * [title] and opens it.
+     */
+    fun ComposeTestRule.openSettingsRow(title: String) {
+        val row = hasText(title) and hasClickAction()
+        waitForNode(hasScrollToIndexAction())
+        onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(row)
+        onAllNodes(row).onFirst().performClick()
+        waitForIdle()
+    }
+
+    /** Settings hub > [rowTitle]; waits for the pushed screen's title [screenTitle]. */
+    fun ComposeTestRule.openSettingsScreen(rowTitle: String, screenTitle: String = rowTitle) {
+        openSettingsHub()
+        openSettingsRow(rowTitle)
+        waitForNode(hasText(screenTitle) and !hasClickAction())
     }
 }

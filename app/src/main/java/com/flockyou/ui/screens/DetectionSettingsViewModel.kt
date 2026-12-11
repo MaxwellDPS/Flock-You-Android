@@ -1,18 +1,17 @@
 package com.flockyou.ui.screens
 
-import androidx.compose.animation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import android.content.Context
 import com.flockyou.data.*
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.privilege.PrivilegeModeDetector
+import com.flockyou.ui.navigation.ProtectionSensors
+import com.flockyou.ui.screens.settings.ScanConfigPusher
+import com.flockyou.ui.screens.settings.applySensorEnabled
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -22,7 +21,8 @@ import javax.inject.Inject
 @HiltViewModel
 class DetectionSettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val repository: DetectionSettingsRepository
+    private val repository: DetectionSettingsRepository,
+    private val scanConfigPusher: ScanConfigPusher
 ) : ViewModel() {
 
     val privilegeMode: PrivilegeMode = PrivilegeModeDetector.detect(context)
@@ -31,7 +31,7 @@ class DetectionSettingsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DetectionSettings())
 
     /** Set when the ultrasonic switch was refused for lack of microphone consent / permission. */
-    val ultrasonicConsentNeeded = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val ultrasonicConsentNeeded = MutableStateFlow(false)
 
     init {
         // Idempotent; also run by the scanning service. Done here too so the screen shows the
@@ -91,7 +91,33 @@ class DetectionSettingsViewModel @Inject constructor(
         rf: Boolean? = null,
         ultrasonic: Boolean? = null
     ) {
-        viewModelScope.launch { repository.setGlobalDetectionEnabled(cellular, satellite, ble, wifi, gnss, rf, ultrasonic) }
+        viewModelScope.launch {
+            repository.setGlobalDetectionEnabled(cellular, satellite, ble, wifi, gnss, rf, ultrasonic)
+            // The running service takes BLE / Wi-Fi / cellular enables from the scan config.
+            if (ble != null || wifi != null || cellular != null) scanConfigPusher.push()
+        }
+    }
+
+    /**
+     * Switch the sensor with id [sensor] (one of [ProtectionSensors.all]). Ultrasonic goes through
+     * the microphone consent check and sets [ultrasonicConsentNeeded] when refused; BLE / Wi-Fi /
+     * cellular also push the scan config to the service.
+     */
+    fun setSensorEnabled(sensor: String, enabled: Boolean) {
+        viewModelScope.launch {
+            if (!applySensorEnabled(repository, scanConfigPusher, sensor, enabled)) {
+                ultrasonicConsentNeeded.value = true
+            }
+        }
+    }
+
+    fun dismissUltrasonicConsent() {
+        ultrasonicConsentNeeded.value = false
+    }
+
+    /** Wi-Fi monitor mode (OEM builds with the flag only; the Wi-Fi content shows the switch). */
+    fun setWifiMonitorModeEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setWifiMonitorModeEnabled(enabled) }
     }
     
     fun updateCellularThresholds(thresholds: CellularThresholds) {
@@ -227,5 +253,24 @@ class DetectionSettingsViewModel @Inject constructor(
 
     fun resetToDefaults() {
         viewModelScope.launch { repository.resetToDefaults() }
+    }
+
+    /**
+     * Restore only [sensor]'s patterns and thresholds to the built-in defaults; other sensors and
+     * the sensor's master switch are left alone. An unknown id does nothing.
+     */
+    fun resetSensorToDefaults(sensor: String) {
+        viewModelScope.launch {
+            when (sensor) {
+                ProtectionSensors.CELLULAR -> repository.resetCellularToDefaults()
+                ProtectionSensors.SATELLITE -> repository.resetSatelliteToDefaults()
+                ProtectionSensors.BLE -> repository.resetBleToDefaults()
+                ProtectionSensors.WIFI -> repository.resetWifiToDefaults()
+                ProtectionSensors.GNSS -> repository.resetGnssToDefaults()
+                ProtectionSensors.RF -> repository.resetRfToDefaults()
+                ProtectionSensors.ULTRASONIC -> repository.resetUltrasonicToDefaults()
+                else -> Unit
+            }
+        }
     }
 }

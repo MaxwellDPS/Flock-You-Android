@@ -1,5 +1,6 @@
 package com.flockyou.ui.components
 
+import androidx.compose.ui.Modifier
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material3.AlertDialog
@@ -24,6 +25,8 @@ import com.flockyou.ui.theme.FlockYouTheme
  *
  * @param onConfirm called when the user confirms; the caller closes the dialog
  * @param onDismiss called on cancel, back press or outside tap
+ * @param confirmEnabled false disables the confirm button (e.g. until a typed confirmation matches); dismiss
+ *   stays enabled
  */
 @Composable
 fun ConfirmDialog(
@@ -34,13 +37,15 @@ fun ConfirmDialog(
     onDismiss: () -> Unit,
     dismissLabel: String = "Cancel",
     destructive: Boolean = false,
-    icon: ImageVector? = null
+    icon: ImageVector? = null,
+    confirmEnabled: Boolean = true
 ) {
     val accent = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = icon?.let { { Icon(imageVector = it, contentDescription = null, tint = accent) } },
-        title = { Text(text = title) },
+        // The dialog title is a heading, read first when the dialog opens.
+        title = { Text(text = title, modifier = Modifier.headingSemantics()) },
         text = {
             Text(
                 text = message,
@@ -51,6 +56,7 @@ fun ConfirmDialog(
         confirmButton = {
             TextButton(
                 onClick = onConfirm,
+                enabled = confirmEnabled,
                 colors = ButtonDefaults.textButtonColors(contentColor = accent)
             ) {
                 Text(confirmLabel)

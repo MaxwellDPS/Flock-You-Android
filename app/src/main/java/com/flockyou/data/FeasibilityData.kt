@@ -340,15 +340,63 @@ object FeasibilityData {
         }
     }
 
+    /**
+     * Wi-Fi patterns that only work on raw 802.11 frames (RTS/CTS control frames, probe requests). The phone's
+     * Wi-Fi scan APIs report access points only, so these need a raw-frame capture source: monitor mode (OEM
+     * builds with the sniffer daemon) or a USB sniffer board.
+     */
+    val RAW_FRAME_WIFI_PATTERNS: Set<WifiPattern> = setOf(
+        WifiPattern.CHANNEL_RESERVATION_FLOOD,
+        WifiPattern.PROBE_REQUEST_MATCH
+    )
+
+    /** True when [pattern] needs raw-frame capture (see [RAW_FRAME_WIFI_PATTERNS]). */
+    fun requiresRawFrameCapture(pattern: WifiPattern): Boolean = pattern in RAW_FRAME_WIFI_PATTERNS
+
+    /**
+     * Exhaustive over [WifiPattern] (no `else`), so a new pattern cannot be added without deciding its entry.
+     * `null` means no caveat: the phone's Wi-Fi scan APIs are enough.
+     */
     private fun getWifiPatternFeasibility(pattern: WifiPattern, mode: PrivilegeMode): PatternFeasibility? {
         return when (pattern) {
             WifiPattern.STINGRAY_WIFI -> PatternFeasibility(
                 level = FeasibilityLevel.HEURISTIC_ONLY,
                 note = "SSID pattern matching only - cannot confirm cell site simulator"
             )
-            else -> null
+            WifiPattern.CHANNEL_RESERVATION_FLOOD -> rawFrameFeasibility(mode, "RTS/CTS frames")
+            WifiPattern.PROBE_REQUEST_MATCH -> rawFrameFeasibility(mode, "probe requests")
+            WifiPattern.POLICE_HOTSPOT,
+            WifiPattern.SURVEILLANCE_VAN,
+            WifiPattern.BODY_CAM_WIFI,
+            WifiPattern.DRONE_WIFI,
+            WifiPattern.JOINED_NETWORK_MITM,
+            WifiPattern.DRONE_REMOTE_ID,
+            WifiPattern.DRONE_APPROACH,
+            WifiPattern.DRONE_CIRCLING,
+            WifiPattern.DRONE_FOLLOWING,
+            WifiPattern.DRONE_REMOTE_ID_NAN,
+            WifiPattern.GENERIC_SUSPECT -> null
         }
     }
+
+    /**
+     * Raw-frame patterns in every mode: DEGRADED, never FULL, because the phone's Wi-Fi APIs alone cannot see
+     * [frames]. Not NOT_FEASIBLE either: a USB sniffer board works in every install mode, so the toggle stays usable.
+     * Monitor mode is offered on OEM builds only.
+     */
+    private fun rawFrameFeasibility(mode: PrivilegeMode, frames: String): PatternFeasibility =
+        when (mode) {
+            is PrivilegeMode.OEM -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Requires raw-frame capture (monitor mode or a USB sniffer board): " +
+                    "phone Wi-Fi scans cannot see $frames"
+            )
+            is PrivilegeMode.System,
+            is PrivilegeMode.Sideload -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Requires raw-frame capture (a USB sniffer board): phone Wi-Fi scans cannot see $frames"
+            )
+        }
 
     private fun getGnssPatternFeasibility(pattern: GnssPattern, mode: PrivilegeMode): PatternFeasibility? {
         return when (pattern) {

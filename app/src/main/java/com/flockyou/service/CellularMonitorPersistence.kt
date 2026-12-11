@@ -87,10 +87,11 @@ internal fun CellularMonitor.persistCellularEvent(event: CellularEvent) {
     persistenceScope.launch {
         try {
             cellularDao.insertCellularEvent(cellularEventToEntity(event))
-            // Trim old events to keep database size manageable
+            // Keep the newest maxPersistedEvents rows (the in-memory list stays at
+            // maxEventHistory); DataRetentionWorker also prunes them by age
             val count = cellularDao.getCellularEventCount()
-            if (count > maxEventHistory * 2) {
-                cellularDao.trimCellularEvents(maxEventHistory)
+            if (count > maxPersistedEvents) {
+                cellularDao.trimCellularEvents(maxPersistedEvents)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to persist cellular event", e)
@@ -204,17 +205,12 @@ private fun CellularMonitor.cellularEventToEntity(event: CellularEvent): Cellula
 }
 
 internal fun CellularMonitor.entityToCellularEvent(entity: CellularEventEntity): CellularEvent {
-    val eventType = try {
-        CellularEventType.valueOf(entity.eventType)
-    } catch (e: IllegalArgumentException) {
-        CellularEventType.MONITORING_STARTED
-    }
+    // A type name this build does not know (newer build, renamed value) falls back to a
+    // neutral handoff instead of failing the whole load
+    val eventType = CellularEventType.entries.firstOrNull { it.name == entity.eventType }
+        ?: CellularEventType.CELL_HANDOFF
 
-    val threatLevel = try {
-        ThreatLevel.valueOf(entity.threatLevel)
-    } catch (e: IllegalArgumentException) {
-        ThreatLevel.INFO
-    }
+    val threatLevel = ThreatLevel.entries.firstOrNull { it.name == entity.threatLevel } ?: ThreatLevel.INFO
 
     return CellularEvent(
         id = entity.id,

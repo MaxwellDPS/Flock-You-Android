@@ -23,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -76,13 +75,9 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
                     "${it.toInt()} m above ${if (snapshot.heightIsAboveGround == true) "ground" else "take-off point"}"
                 )
             }
-            snapshot.altitudeGeoM?.let { RemoteIdRow("Altitude (geodetic)", "${it.toInt()} m") }
-            snapshot.altitudeBaroM?.let { RemoteIdRow("Altitude (barometric)", "${it.toInt()} m") }
             snapshot.speedMps?.let {
                 RemoteIdRow("Ground speed", "%.1f m/s (%.0f km/h)".format(Locale.US, it, it * 3.6))
             }
-            snapshot.verticalSpeedMps?.let { RemoteIdRow("Vertical speed", "%+.1f m/s".format(Locale.US, it)) }
-            snapshot.directionDeg?.let { RemoteIdRow("Track", "${it.toInt()}°") }
             snapshot.positionUpdatedAt?.let { RemoteIdRow("Position received", formatClock(it)) }
 
             Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
@@ -94,7 +89,6 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
                         RemoteIdSnapshot.formatCoordinate(snapshot.operatorLongitude!!),
                     monospace = true
                 )
-                snapshot.operatorLocationTypeEnum?.let { RemoteIdRow("Position is", it.displayName) }
                 snapshot.distanceToOperatorM?.let { RemoteIdRow("Distance from you", RemoteIdSnapshot.formatDistance(it)) }
                 snapshot.operatorAltitudeGeoM?.let { RemoteIdRow("Altitude (geodetic)", "${it.toInt()} m") }
             } else {
@@ -105,11 +99,10 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
 
             Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
             RemoteIdGroupTitle("Reception")
-            if (snapshot.transports.isNotEmpty()) {
-                RemoteIdRow("Received via", snapshot.transportEnums.joinToString("\n") { it.displayName })
-            }
-            snapshot.ssid?.takeIf { it.isNotBlank() }?.let { RemoteIdRow("Beacon SSID", it, monospace = true) }
             if (snapshot.updatedAt > 0) RemoteIdRow("Last update", formatClock(snapshot.updatedAt))
+
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+            RemoteIdTechnicalDetails(snapshot)
 
             Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
             Text(
@@ -122,6 +115,40 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
     }
 }
 
+/**
+ * Manifest 3b "TD" rows (collapsed in simple mode, expanded in advanced mode) and, in advanced mode only, the
+ * snapshot fields never shown elsewhere (15a: addresses, first seen, protocol version) plus every snapshot field
+ * as a raw fallback.
+ */
+@Composable
+private fun RemoteIdTechnicalDetails(snapshot: RemoteIdSnapshot) {
+    TechnicalDetailsSection { advanced ->
+        snapshot.altitudeGeoM?.let { KeyValueRow("Altitude (geodetic)", "${it.toInt()} m") }
+        snapshot.altitudeBaroM?.let { KeyValueRow("Altitude (barometric)", "${it.toInt()} m") }
+        snapshot.verticalSpeedMps?.let { KeyValueRow("Vertical speed", "%+.1f m/s".format(Locale.US, it)) }
+        snapshot.directionDeg?.let { KeyValueRow("Track", "${it.toInt()}°") }
+        if (snapshot.hasOperatorPosition) {
+            snapshot.operatorLocationTypeEnum?.let { KeyValueRow("Operator position is", it.displayName, mono = false) }
+        }
+        if (snapshot.transports.isNotEmpty()) {
+            KeyValueRow("Received via", snapshot.transportEnums.joinToString("\n") { it.displayName }, mono = false)
+        }
+        snapshot.ssid?.takeIf { it.isNotBlank() }?.let { KeyValueRow("Beacon SSID", it) }
+
+        if (advanced) {
+            KeyValueRow("Addresses", snapshot.addresses.joinToString("\n").ifEmpty { null })
+            KeyValueRow(
+                "First seen",
+                snapshot.firstSeenAt.takeIf { it > 0 }?.let { UiTimeFormat.format(it, FULL_TIME_PATTERN) }
+            )
+            KeyValueRow("Protocol version", snapshot.protocolVersion?.toString())
+            RawFieldsSection(obj = snapshot, title = "All Remote ID fields")
+        }
+    }
+}
+
+private const val FULL_TIME_PATTERN = "yyyy-MM-dd HH:mm:ss"
+
 @Composable
 private fun RemoteIdGroupTitle(text: String) {
     Text(
@@ -131,7 +158,7 @@ private fun RemoteIdGroupTitle(text: String) {
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier
             .padding(bottom = FlockTheme.spacing.xxs)
-            .semantics { heading() }
+            .headingSemantics()
     )
 }
 
@@ -198,7 +225,8 @@ fun TrackerUwbNote(deviceType: DeviceType, modifier: Modifier = Modifier) {
                 Text(
                     text = "Ultra-wideband (UWB)",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.headingSemantics()
                 )
             }
             Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))

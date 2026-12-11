@@ -1,36 +1,57 @@
 package com.flockyou.ui.screens
 
+import android.os.Build
 import android.util.Log
+import android.view.HapticFeedbackConstants
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.flockyou.R
 import com.flockyou.data.LockMethod
 import com.flockyou.data.SecuritySettings
 import com.flockyou.security.AppLockManager
+import com.flockyou.ui.components.headingSemantics
+import com.flockyou.ui.components.rememberReducedMotion
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.FlockYouTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val TAG = "LockScreen"
+
+/** What the unlock area offers, derived from the lock method and biometric availability. */
+internal enum class LockEntryMode {
+    /** PIN pad (PIN, PIN or biometric, or biometric-only falling back to the app PIN). */
+    PIN_PAD,
+    /** Biometric only: a single "Authenticate with Biometrics" button. */
+    BIOMETRIC_ONLY,
+    /** Biometric only with no usable biometrics and no app PIN: device screen lock. */
+    DEVICE_CREDENTIAL
+}
 
 @Composable
 fun LockScreen(
@@ -39,12 +60,16 @@ fun LockScreen(
     onUnlocked: () -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     var enteredPin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var isVerifying by remember { mutableStateOf(false) }
     var isLockedOut by remember { mutableStateOf(appLockManager.isLockedOut()) }
     var remainingLockoutTime by remember { mutableStateOf(0L) }
+    // Incremented on every rejected PIN (including the one that starts a lockout). Never on
+    // success or on the duress result, which must look exactly like success.
+    var rejectCount by remember { mutableIntStateOf(0) }
 
     // Biometric-only lock whose biometrics can no longer be used (all fingerprints/faces
     // removed, sensor gone): fall back to the app PIN if one is set, otherwise to the
@@ -75,11 +100,30 @@ fun LockScreen(
         }
     }
 
+    // Wrong-PIN feedback: haptic always, a short horizontal shake of the dot row unless the
+    // user has turned animations off. The offset is read only in graphicsLayer.
+    val reducedMotion = rememberReducedMotion()
+    val shake = remember { Animatable(0f) }
+    val shakeDistancePx = with(LocalDensity.current) { FlockTheme.spacing.md.toPx() }
+    val shakeStepMs = FlockTheme.motion.standard / 6
+    LaunchedEffect(rejectCount) {
+        if (rejectCount == 0) return@LaunchedEffect
+        view.performHapticFeedback(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.REJECT
+            else HapticFeedbackConstants.LONG_PRESS
+        )
+        shake.snapTo(0f)
+        if (reducedMotion) return@LaunchedEffect
+        for (factor in floatArrayOf(-1f, 1f, -0.66f, 0.66f, -0.33f, 0f)) {
+            shake.animateTo(shakeDistancePx * factor, tween(durationMillis = shakeStepMs))
+        }
+    }
+
     // Verification is started explicitly (Unlock button). PINs are 4-8 digits, so
     // verifying automatically at 4 digits made longer PINs impossible to enter and
     // counted every attempt as a failure (towards lockout and the failed-auth wipe).
     val submitPin: () -> Unit = {
-        if (!isVerifying && enteredPin.length >= 4) {
+        if (!isVerifying && enteredPin.length >= MIN_PIN_LENGTH) {
             val pinToVerify = enteredPin
             isVerifying = true
             scope.launch {
@@ -97,6 +141,7 @@ fun LockScreen(
                                 "Incorrect PIN ($remaining attempts remaining)"
                             }
                             enteredPin = ""
+                            rejectCount++
                         }
                     }
                 } finally {
@@ -106,301 +151,392 @@ fun LockScreen(
         }
     }
 
+    val subtitle = when (settings.lockMethod) {
+        LockMethod.PIN -> "Enter your PIN to unlock"
+        LockMethod.BIOMETRIC -> when {
+            pinFallback -> "Biometrics unavailable - enter your PIN"
+            biometricOnlyUnavailable -> "Biometrics unavailable - use your device screen lock"
+            else -> "Use biometrics to unlock"
+        }
+        LockMethod.PIN_OR_BIOMETRIC -> "Enter PIN or use biometrics"
+        else -> "Unlock to continue"
+    }
+    val entryMode = when {
+        settings.lockMethod != LockMethod.BIOMETRIC || pinFallback -> LockEntryMode.PIN_PAD
+        biometricOnlyUnavailable -> LockEntryMode.DEVICE_CREDENTIAL
+        else -> LockEntryMode.BIOMETRIC_ONLY
+    }
+    val biometricFromPad: (() -> Unit)? = if (settings.lockMethod == LockMethod.PIN_OR_BIOMETRIC) {
+        {
+            triggerBiometric(context, appLockManager, settings.lockMethod, onUnlocked) { errorMsg ->
+                error = errorMsg
+            }
+        }
+    } else null
+
+    LockScreenContent(
+        subtitle = subtitle,
+        entryMode = entryMode,
+        isLockedOut = isLockedOut,
+        remainingLockoutSeconds = remainingLockoutTime / 1000,
+        enteredLength = enteredPin.length,
+        error = error,
+        isVerifying = isVerifying,
+        shakeOffsetPx = { shake.value },
+        onDigit = { number ->
+            if (!isVerifying && enteredPin.length < MAX_PIN_LENGTH) {
+                enteredPin += number
+                error = null
+            }
+        },
+        onBackspace = {
+            if (enteredPin.isNotEmpty()) {
+                enteredPin = enteredPin.dropLast(1)
+            }
+        },
+        onSubmit = submitPin,
+        onPadBiometric = biometricFromPad,
+        onBiometric = {
+            triggerBiometric(context, appLockManager, settings.lockMethod, onUnlocked) { errorMsg ->
+                error = errorMsg
+            }
+        },
+        onDeviceCredential = {
+            triggerDeviceCredential(context, appLockManager, onUnlocked) { errorMsg ->
+                error = errorMsg
+            }
+        }
+    )
+}
+
+/**
+ * Stateless lock screen. Portrait (or tall windows): one scrolling column. Landscape with a
+ * short window ([lockScreenLayout]): header and status on the left, pad and Unlock on the right,
+ * each pane scrolling on its own so every control stays reachable at large font scales.
+ */
+@Composable
+internal fun LockScreenContent(
+    subtitle: String,
+    entryMode: LockEntryMode,
+    isLockedOut: Boolean,
+    remainingLockoutSeconds: Long,
+    enteredLength: Int,
+    error: String?,
+    isVerifying: Boolean,
+    shakeOffsetPx: () -> Float,
+    onDigit: (String) -> Unit,
+    onBackspace: () -> Unit,
+    onSubmit: () -> Unit,
+    onPadBiometric: (() -> Unit)?,
+    onBiometric: () -> Unit,
+    onDeviceCredential: () -> Unit
+) {
+    val spacing = FlockTheme.spacing
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
-        Column(
+        // safeDrawing keeps the PIN pad off the system bars, cutouts and the IME when this is
+        // shown edge to edge; the layout decision uses the size left inside the insets.
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+        ) {
+            val layout = lockScreenLayout(maxWidth.value, maxHeight.value)
+            val keySize = layout.keySizeDp.dp
+            // The action area (pad, or biometric / device-lock button) is absent during lockout;
+            // then the header and lockout card take the whole width.
+            val showActions = !isLockedOut
+
+            val header: @Composable ColumnScope.() -> Unit = {
+                LockHeader(subtitle = subtitle, compact = layout.twoPane)
+                if (isLockedOut) {
+                    Spacer(modifier = Modifier.height(spacing.xxl))
+                    LockoutCard(remainingLockoutSeconds)
+                } else if (entryMode == LockEntryMode.PIN_PAD) {
+                    Spacer(modifier = Modifier.height(if (layout.twoPane) spacing.xl else spacing.xxl))
+                    PinDots(enteredLength = enteredLength, shakeOffsetPx = shakeOffsetPx)
+                    Spacer(modifier = Modifier.height(spacing.lg))
+                    error?.let { LockErrorText(it) }
+                }
+            }
+
+            if (layout.twoPane && showActions) {
+                val columnGap = spacing.lg
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = spacing.xl, vertical = spacing.lg),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        content = header
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = spacing.xl, vertical = spacing.lg),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        LockActions(
+                            entryMode = entryMode,
+                            keySize = keySize,
+                            columnGap = columnGap,
+                            rowGap = spacing.sm,
+                            unlockModifier = Modifier.width(numberPadWidth(keySize, columnGap)),
+                            enteredLength = enteredLength,
+                            error = error,
+                            isVerifying = isVerifying,
+                            onDigit = onDigit,
+                            onBackspace = onBackspace,
+                            onSubmit = onSubmit,
+                            onPadBiometric = onPadBiometric,
+                            onBiometric = onBiometric,
+                            onDeviceCredential = onDeviceCredential
+                        )
+                    }
+                }
+            } else {
+                // fillMaxSize before verticalScroll keeps the content centred when it fits.
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(spacing.xxl),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    header()
+                    if (showActions) {
+                        if (entryMode == LockEntryMode.PIN_PAD) {
+                            Spacer(modifier = Modifier.height(spacing.lg))
+                        }
+                        LockActions(
+                            entryMode = entryMode,
+                            keySize = keySize,
+                            columnGap = spacing.xl,
+                            rowGap = spacing.md,
+                            unlockModifier = Modifier.fillMaxWidth(0.6f),
+                            enteredLength = enteredLength,
+                            error = error,
+                            isVerifying = isVerifying,
+                            onDigit = onDigit,
+                            onBackspace = onBackspace,
+                            onSubmit = onSubmit,
+                            onPadBiometric = onPadBiometric,
+                            onBiometric = onBiometric,
+                            onDeviceCredential = onDeviceCredential
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LockHeader(subtitle: String, compact: Boolean) {
+    val spacing = FlockTheme.spacing
+    Icon(
+        imageVector = Icons.Default.Lock,
+        contentDescription = null,
+        modifier = Modifier.size(if (compact) FlockTheme.sizes.iconLg else FlockTheme.sizes.iconXl),
+        tint = MaterialTheme.colorScheme.primary
+    )
+    Spacer(modifier = Modifier.height(if (compact) spacing.md else spacing.xl))
+    Text(
+        text = stringResource(R.string.lock_screen_title),
+        style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.Bold,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.headingSemantics()
+    )
+    Spacer(modifier = Modifier.height(spacing.sm))
+    Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center
+    )
+}
+
+@Composable
+private fun LockoutCard(remainingSeconds: Long) {
+    Card(
+        shape = FlockTheme.shapes.md,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer
+        )
+    ) {
+        // One node; no live region, since the seconds change every second.
+        Row(
+            modifier = Modifier
+                .semantics(mergeDescendants = true) {}
+                .padding(FlockTheme.spacing.lg),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Default.Lock,
+                imageVector = Icons.Default.Timer,
                 contentDescription = null,
-                modifier = Modifier.size(64.dp),
-                tint = MaterialTheme.colorScheme.primary
+                tint = MaterialTheme.colorScheme.error
             )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Text(
-                text = stringResource(R.string.lock_screen_title),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = when (settings.lockMethod) {
-                    LockMethod.PIN -> "Enter your PIN to unlock"
-                    LockMethod.BIOMETRIC -> when {
-                        pinFallback -> "Biometrics unavailable - enter your PIN"
-                        biometricOnlyUnavailable -> "Biometrics unavailable - use your device screen lock"
-                        else -> "Use biometrics to unlock"
-                    }
-                    LockMethod.PIN_OR_BIOMETRIC -> "Enter PIN or use biometrics"
-                    else -> "Unlock to continue"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(32.dp))
-
-            if (isLockedOut) {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Timer,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "Too many failed attempts",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            Text(
-                                text = "Try again in ${remainingLockoutTime / 1000} seconds",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
-                    }
-                }
-            } else {
-                // PIN display
-                if (settings.lockMethod != LockMethod.BIOMETRIC || pinFallback) {
-                    PinDisplay(
-                        length = enteredPin.length,
-                        maxLength = 8
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // Error message
-                    error?.let { errorMsg ->
-                        Text(
-                            text = errorMsg,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // Number pad
-                    NumberPad(
-                        onNumberClick = { number ->
-                            if (!isVerifying && enteredPin.length < 8) {
-                                enteredPin += number
-                                error = null
-                            }
-                        },
-                        onBackspaceClick = {
-                            if (enteredPin.isNotEmpty()) {
-                                enteredPin = enteredPin.dropLast(1)
-                            }
-                        },
-                        onBiometricClick = if (settings.lockMethod == LockMethod.PIN_OR_BIOMETRIC) {
-                            {
-                                triggerBiometric(context, appLockManager, settings.lockMethod, onUnlocked) { errorMsg ->
-                                    error = errorMsg
-                                }
-                            }
-                        } else null
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Button(
-                        onClick = submitPin,
-                        enabled = !isVerifying && enteredPin.length >= 4,
-                        modifier = Modifier.fillMaxWidth(0.6f)
-                    ) {
-                        if (isVerifying) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                        } else {
-                            Text("Unlock")
-                        }
-                    }
-                } else if (biometricOnlyUnavailable) {
-                    // Biometric only, but no usable biometrics and no app PIN
-                    Button(
-                        onClick = {
-                            triggerDeviceCredential(context, appLockManager, onUnlocked) { errorMsg ->
-                                error = errorMsg
-                            }
-                        }
-                    ) {
-                        Icon(Icons.Default.Lock, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Unlock with device screen lock")
-                    }
-
-                    error?.let { errorMsg ->
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = errorMsg,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                } else {
-                    // Biometric only
-                    Button(
-                        onClick = {
-                            triggerBiometric(context, appLockManager, settings.lockMethod, onUnlocked) { errorMsg ->
-                                error = errorMsg
-                            }
-                        }
-                    ) {
-                        Icon(Icons.Default.Fingerprint, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Authenticate with Biometrics")
-                    }
-
-                    error?.let { errorMsg ->
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = errorMsg,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PinDisplay(
-    length: Int,
-    maxLength: Int
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        repeat(maxLength.coerceAtMost(8)) { index ->
-            Box(
-                modifier = Modifier
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (index < length) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outlineVariant
-                    )
-            )
-        }
-    }
-}
-
-@Composable
-private fun NumberPad(
-    onNumberClick: (String) -> Unit,
-    onBackspaceClick: () -> Unit,
-    onBiometricClick: (() -> Unit)?
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Row 1-2-3
-        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            NumberButton("1", onClick = { onNumberClick("1") })
-            NumberButton("2", onClick = { onNumberClick("2") })
-            NumberButton("3", onClick = { onNumberClick("3") })
-        }
-
-        // Row 4-5-6
-        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            NumberButton("4", onClick = { onNumberClick("4") })
-            NumberButton("5", onClick = { onNumberClick("5") })
-            NumberButton("6", onClick = { onNumberClick("6") })
-        }
-
-        // Row 7-8-9
-        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            NumberButton("7", onClick = { onNumberClick("7") })
-            NumberButton("8", onClick = { onNumberClick("8") })
-            NumberButton("9", onClick = { onNumberClick("9") })
-        }
-
-        // Row biometric/empty - 0 - backspace
-        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            if (onBiometricClick != null) {
-                IconButton(
-                    onClick = onBiometricClick,
-                    modifier = Modifier.size(80.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Fingerprint,
-                        contentDescription = "Biometric",
-                        modifier = Modifier.size(36.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-            } else {
-                Spacer(modifier = Modifier.size(80.dp))
-            }
-
-            NumberButton("0", onClick = { onNumberClick("0") })
-
-            IconButton(
-                onClick = onBackspaceClick,
-                modifier = Modifier.size(80.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Backspace,
-                    contentDescription = "Backspace",
-                    modifier = Modifier.size(32.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+            Spacer(modifier = Modifier.width(FlockTheme.spacing.md))
+            Column {
+                Text(
+                    text = "Too many failed attempts",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+                Text(
+                    text = "Try again in $remainingSeconds seconds",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer
                 )
             }
         }
     }
 }
 
+/** Error line, announced politely by screen readers when it appears or changes. */
 @Composable
-private fun NumberButton(
-    number: String,
-    onClick: () -> Unit
+private fun LockErrorText(text: String) {
+    Text(
+        text = text,
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodySmall,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    )
+    Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+}
+
+/** Pad + Unlock, or the biometric / device-lock button with its error line. */
+@Composable
+private fun LockActions(
+    entryMode: LockEntryMode,
+    keySize: Dp,
+    columnGap: Dp,
+    rowGap: Dp,
+    unlockModifier: Modifier,
+    enteredLength: Int,
+    error: String?,
+    isVerifying: Boolean,
+    onDigit: (String) -> Unit,
+    onBackspace: () -> Unit,
+    onSubmit: () -> Unit,
+    onPadBiometric: (() -> Unit)?,
+    onBiometric: () -> Unit,
+    onDeviceCredential: () -> Unit
 ) {
-    Surface(
-        modifier = Modifier.size(80.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = CircleShape,
-        onClick = onClick
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = number,
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Medium
+    val spacing = FlockTheme.spacing
+    when (entryMode) {
+        LockEntryMode.PIN_PAD -> {
+            NumberPad(
+                keySize = keySize,
+                columnGap = columnGap,
+                rowGap = rowGap,
+                onNumberClick = onDigit,
+                onBackspaceClick = onBackspace,
+                onBiometricClick = onPadBiometric
             )
+            Spacer(modifier = Modifier.height(spacing.lg))
+            Button(
+                onClick = onSubmit,
+                enabled = !isVerifying && enteredLength >= MIN_PIN_LENGTH,
+                modifier = unlockModifier.heightIn(min = FlockTheme.sizes.touchTarget)
+            ) {
+                if (isVerifying) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(FlockTheme.sizes.iconSm),
+                        strokeWidth = spacing.xxs,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                } else {
+                    Text("Unlock")
+                }
+            }
+        }
+        LockEntryMode.DEVICE_CREDENTIAL -> {
+            // Biometric only, but no usable biometrics and no app PIN
+            Button(
+                onClick = onDeviceCredential,
+                modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
+            ) {
+                Icon(Icons.Default.Lock, contentDescription = null)
+                Spacer(modifier = Modifier.width(spacing.sm))
+                Text("Unlock with device screen lock", textAlign = TextAlign.Center)
+            }
+            error?.let {
+                Spacer(modifier = Modifier.height(spacing.lg))
+                LockErrorText(it)
+            }
+        }
+        LockEntryMode.BIOMETRIC_ONLY -> {
+            Button(
+                onClick = onBiometric,
+                modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
+            ) {
+                Icon(Icons.Default.Fingerprint, contentDescription = null)
+                Spacer(modifier = Modifier.width(spacing.sm))
+                Text("Authenticate with Biometrics", textAlign = TextAlign.Center)
+            }
+            error?.let {
+                Spacer(modifier = Modifier.height(spacing.lg))
+                LockErrorText(it)
+            }
         }
     }
 }
+
+@Composable
+private fun LockScreenPreviewBody(enteredLength: Int = 2, error: String? = null) {
+    FlockYouTheme {
+        LockScreenContent(
+            subtitle = "Enter PIN or use biometrics",
+            entryMode = LockEntryMode.PIN_PAD,
+            isLockedOut = false,
+            remainingLockoutSeconds = 0,
+            enteredLength = enteredLength,
+            error = error,
+            isVerifying = false,
+            shakeOffsetPx = { 0f },
+            onDigit = {},
+            onBackspace = {},
+            onSubmit = {},
+            onPadBiometric = {},
+            onBiometric = {},
+            onDeviceCredential = {}
+        )
+    }
+}
+
+@Preview(name = "Lock - portrait", widthDp = 411, heightDp = 891, showBackground = true)
+@Composable
+private fun LockScreenPortraitPreview() = LockScreenPreviewBody()
+
+@Preview(name = "Lock - landscape", widthDp = 800, heightDp = 360, showBackground = true)
+@Composable
+private fun LockScreenLandscapePreview() =
+    LockScreenPreviewBody(enteredLength = 6, error = "Incorrect PIN (3 attempts remaining)")
+
+@Preview(name = "Lock - font scale 2", widthDp = 411, heightDp = 891, fontScale = 2f, showBackground = true)
+@Composable
+private fun LockScreenFontScalePreview() = LockScreenPreviewBody()
+
+@Preview(name = "Lock - landscape, font scale 2", widthDp = 800, heightDp = 360, fontScale = 2f, showBackground = true)
+@Composable
+private fun LockScreenLandscapeFontScalePreview() = LockScreenPreviewBody()
 
 private fun triggerBiometric(
     context: android.content.Context,

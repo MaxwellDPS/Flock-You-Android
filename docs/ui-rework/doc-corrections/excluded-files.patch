@@ -1,0 +1,550 @@
+diff --git a/app/src/androidTest/java/com/flockyou/ui/screens/MAINSCREEN_TEST_COVERAGE.md b/app/src/androidTest/java/com/flockyou/ui/screens/MAINSCREEN_TEST_COVERAGE.md
+index 7c23086..40f1009 100644
+--- a/app/src/androidTest/java/com/flockyou/ui/screens/MAINSCREEN_TEST_COVERAGE.md
++++ b/app/src/androidTest/java/com/flockyou/ui/screens/MAINSCREEN_TEST_COVERAGE.md
+@@ -3,15 +3,17 @@
+ This document describes the comprehensive end-to-end test suite for the MainScreen component.
+ 
+ ## Test File Location
+-`/Users/maxwatermolen/source/Flock-You-Android/app/src/androidTest/java/com/flockyou/ui/screens/MainScreenTest.kt`
++`app/src/androidTest/java/com/flockyou/ui/screens/MainScreenTest.kt`
+ 
+ ## Overview
+ 
+-The MainScreenTest suite provides 50+ comprehensive E2E tests covering all critical user journeys and edge cases for the main screen of the Flock You Android application. These tests are designed to ensure OEM-ready quality and validate that all features work correctly across different data states and user interactions.
++The MainScreenTest suite provides 46 E2E tests covering all critical user journeys and edge cases for the main screen of the Flock You Android application. These tests are designed to ensure OEM-ready quality and validate that all features work correctly across different data states and user interactions.
++
++> **Checked against the code on 2026-12-11.** `MainScreenTest.kt` has 46 test methods. Two of them assert UI that the current `MainScreen.kt` no longer has and are expected to fail: `mainScreen_serviceHealthButtonVisibleOnHomeTab` (there is no top-bar action with content description "Service Health"; Service Health is a card on the Home tab) and `mainScreen_filterButtonVisibleOnHistoryTab` (the filter action is shown on both Home and History, with content description "Filters", not "Filter"). `mainScreen_canOpenFilterSheet` clicks the same "Filter" description. Gradle's `--tests` option does not apply to `connected*AndroidTest` tasks, so the commands here use instrumentation runner arguments.
+ 
+ ## Test Categories
+ 
+-### 1. Navigation Tests (12 tests)
++### 1. Navigation Tests (10 tests)
+ Tests verify that users can navigate between all tabs and that the UI responds correctly to navigation actions.
+ 
+ **Tests:**
+@@ -47,7 +49,7 @@ Tests verify the pull-to-refresh functionality works correctly and updates detec
+ - Snackbar notification with "X new detections" message
+ - Data synchronization after refresh
+ 
+-### 3. Detection Display Tests (8 tests)
++### 3. Detection Display Tests (7 tests)
+ Tests verify that detections are displayed correctly in various formats and quantities.
+ 
+ **Tests:**
+@@ -67,7 +69,7 @@ Tests verify that detections are displayed correctly in various formats and quan
+ - Signal strength indicators
+ - Multiple protocol support (WiFi, BLE, Cellular, Audio, Satellite)
+ 
+-### 4. Filtering Tests (6 tests)
++### 4. Filtering Tests (5 tests)
+ Tests verify that detection filtering works correctly for threat levels and device types.
+ 
+ **Tests:**
+@@ -110,28 +112,24 @@ Tests verify that detection module shortcuts are accessible.
+ - `mainScreen_serviceHealthShortcutVisible` - Service health card
+ 
+ **Coverage:**
+-- RF Detection module card
+-- Ultrasonic Detection module card
+-- Satellite Detection module card
+-- WiFi Security module card
++- "DETECTION MODULES" header on the Home tab (the only module-grid assertion)
+ - Service Health shortcut card
+-- Anomaly count badges on modules
++- The module cards themselves (WiFi Security, RF Analysis, Ultrasonic, Satellite, Bug Sweep in `MainScreenModulesGrid.kt`) and their anomaly badges are not asserted individually
+ 
+-### 7. Edge Cases and Error Handling (7 tests)
++### 7. Edge Cases and Error Handling (6 tests)
+ Tests verify robust handling of edge cases and error conditions.
+ 
+ **Tests:**
+ - `mainScreen_handlesEmptyDetectionList` - Empty state handling
+-- `mainScreen_handlesLargeDetectionList` - 50+ detections
++- `mainScreen_handlesLargeDetectionList` - 50 detections
+ - `mainScreen_handlesDetectionWithNullFields` - Null field handling
+ - `mainScreen_handlesVeryLongSSID` - String truncation
+ - `mainScreen_handlesRapidDataChanges` - Rapid add/remove cycles
+ - `mainScreen_handlesConfigurationChange` - Screen rotation
+-- `mainScreen_rapidTabSwitchingDoesNotCrash` - Navigation stress test
+ 
+ **Coverage:**
+ - Empty state UI
+-- Large dataset handling (100+ items)
++- Large dataset handling (50 items here; 100 in the scroll performance test)
+ - Null field graceful degradation
+ - String truncation/ellipsis for long values
+ - Rapid data change resilience
+@@ -177,7 +175,11 @@ Tests verify UI performance under load.
+ - Frame rate stability
+ - Memory efficiency
+ 
+-### 11. Integration Tests (2 tests)
++### 11. App Title Tests (1 test)
++**Tests:**
++- `mainScreen_showsAppTitle` - "FLOCK" and "YOU" title text in the top bar
++
++### 12. Integration Tests (2 tests)
+ Full user journey end-to-end tests.
+ 
+ **Tests:**
+@@ -255,16 +257,15 @@ Uses `TestDataFactory` to create consistent, realistic test data:
+ 
+ ### Command Line
+ ```bash
+-# Run all MainScreen tests
+-./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest"
++# Run all MainScreen tests (flavors: sideload, system, oem)
++./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest
+ 
+ # Run specific test
+-./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest.mainScreen_canNavigateToHistoryTab"
+-
+-# Run with Gradle managed device (recommended)
+-./gradlew pixel2api30DebugAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest"
++./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest#mainScreen_canNavigateToHistoryTab
+ ```
+ 
++No Gradle managed device is configured in `app/build.gradle.kts`, so there is no `pixel2api30...AndroidTest` task.
++
+ ### Android Studio
+ 1. Right-click on `MainScreenTest.kt`
+ 2. Select "Run 'MainScreenTest'"
+@@ -350,17 +351,18 @@ For issues with these tests:
+ 
+ ## Summary
+ 
+-This comprehensive test suite provides 50+ tests covering:
+-- 12 navigation scenarios
++This comprehensive test suite provides 46 tests covering:
++- 10 navigation scenarios
+ - 3 pull-to-refresh scenarios
+-- 8 detection display scenarios
+-- 6 filtering scenarios
++- 7 detection display scenarios
++- 5 filtering scenarios
+ - 4 state update scenarios
+ - 2 detection module scenarios
+-- 7 edge case scenarios
++- 6 edge case scenarios
+ - 2 cellular tab scenarios
+ - 2 Flipper tab scenarios
+ - 2 performance scenarios
++- 1 app title scenario
+ - 2 integration scenarios
+ 
+-Total: **50 test methods** providing full coverage of MainScreen functionality with OEM-ready quality validation.
++Total: **46 test methods** providing full coverage of MainScreen functionality with OEM-ready quality validation.
+diff --git a/app/src/androidTest/java/com/flockyou/ui/screens/README_MAINSCREEN_TESTS.md b/app/src/androidTest/java/com/flockyou/ui/screens/README_MAINSCREEN_TESTS.md
+index a6dd16a..fdd7b6f 100644
+--- a/app/src/androidTest/java/com/flockyou/ui/screens/README_MAINSCREEN_TESTS.md
++++ b/app/src/androidTest/java/com/flockyou/ui/screens/README_MAINSCREEN_TESTS.md
+@@ -2,18 +2,20 @@
+ 
+ ## Overview
+ 
+-Comprehensive end-to-end test suite for the MainScreen component of the Flock You Android application. This suite includes 50+ tests covering all critical functionality, edge cases, and OEM readiness requirements.
++Comprehensive end-to-end test suite for the MainScreen component of the Flock You Android application. This suite includes 46 tests covering all critical functionality, edge cases, and OEM readiness requirements.
++
++> **Checked against the code on 2026-12-11.** `MainScreenTest.kt` has 46 test methods. Two of them assert UI that the current `MainScreen.kt` no longer has and are expected to fail: `mainScreen_serviceHealthButtonVisibleOnHomeTab` (there is no top-bar action with content description "Service Health"; Service Health is a card on the Home tab) and `mainScreen_filterButtonVisibleOnHistoryTab` (the filter action is shown on both Home and History, with content description "Filters", not "Filter"). `mainScreen_canOpenFilterSheet` clicks the same "Filter" description. Gradle's `--tests` option does not apply to `connected*AndroidTest` tasks, so the commands here use instrumentation runner arguments.
+ 
+ ## Files Created
+ 
+ ### 1. MainScreenTest.kt
+-**Location:** `/Users/maxwatermolen/source/Flock-You-Android/app/src/androidTest/java/com/flockyou/ui/screens/MainScreenTest.kt`
++**Location:** `app/src/androidTest/java/com/flockyou/ui/screens/MainScreenTest.kt`
+ 
+-**Size:** 863 lines, ~29KB
++**Size:** 863 lines, ~30KB
+ 
+ **Purpose:** Complete E2E test suite for MainScreen functionality
+ 
+-**Test Count:** 50+ comprehensive tests
++**Test Count:** 46 tests
+ 
+ ### 2. MAINSCREEN_TEST_COVERAGE.md
+ **Purpose:** Detailed documentation of test coverage including:
+@@ -34,16 +36,16 @@ Comprehensive end-to-end test suite for the MainScreen component of the Flock Yo
+ 
+ ### Run All Tests (Command Line)
+ ```bash
+-cd /Users/maxwatermolen/source/Flock-You-Android
++# From the repository root
+ 
+ # For sideload flavor (default)
+-./gradlew connectedSideloadDebugAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest"
++./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest
+ 
+ # For OEM flavor
+-./gradlew connectedOemDebugAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest"
++./gradlew connectedOemDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest
+ 
+ # For system flavor
+-./gradlew connectedSystemDebugAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest"
++./gradlew connectedSystemDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest
+ ```
+ 
+ ### Run All Tests (Android Studio)
+@@ -53,25 +55,26 @@ cd /Users/maxwatermolen/source/Flock-You-Android
+ 
+ ### Run Single Test
+ ```bash
+-./gradlew connectedSideloadDebugAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest.mainScreen_canNavigateToHistoryTab"
++./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest#mainScreen_canNavigateToHistoryTab
+ ```
+ 
+ ## Test Coverage Summary
+ 
+-### 50+ Tests Across 11 Categories
++### 46 Tests Across 12 Categories
+ 
+ | Category | Test Count | Coverage |
+ |----------|-----------|----------|
+-| **Navigation** | 12 | Bottom nav, top bar, tab switching, context buttons |
++| **Navigation** | 10 | Bottom nav, top bar, tab switching, context buttons |
+ | **Pull-to-Refresh** | 3 | Refresh gesture, count updates, list updates |
+-| **Detection Display** | 8 | Cards, threat levels, counts, protocols |
+-| **Filtering** | 6 | Threat level, device type, clear filters |
++| **Detection Display** | 7 | Cards, threat levels, counts, protocols |
++| **Filtering** | 5 | Threat level, device type, clear filters |
+ | **State Updates** | 4 | Real-time updates, count changes, status |
+ | **Detection Modules** | 2 | Module grid, service health |
+-| **Edge Cases** | 7 | Empty state, large lists, null fields |
++| **Edge Cases** | 6 | Empty state, large lists, null fields |
+ | **Cellular Tab** | 2 | Content display, anomaly badges |
+ | **Flipper Tab** | 2 | Content display, connection status |
+ | **Performance** | 2 | Tab switching speed, scroll performance |
++| **App Title** | 1 | "FLOCK" / "YOU" title in the top bar |
+ | **Integration** | 2 | Full user journeys |
+ 
+ ### Key Features Tested
+@@ -204,7 +207,7 @@ fun mainScreen_canNavigateToHistoryTab() {
+ @Test
+ fun mainScreen_displaysSingleDetectionInHistory() = runTest {
+     val detection = TestDataFactory.createFlockSafetyCameraDetection()
+-    detectionRepository.insert(detection)
++    detectionRepository.insertDetection(detection)
+ 
+     composeTestRule.waitForIdle()
+ 
+@@ -230,7 +233,7 @@ fun mainScreen_updatesWhenNewDetectionAdded() = runTest {
+ 
+     // Add a detection
+     val detection = TestDataFactory.createFlockSafetyCameraDetection()
+-    detectionRepository.insert(detection)
++    detectionRepository.insertDetection(detection)
+ 
+     composeTestRule.waitForIdle()
+     delay(1000) // Wait for Room Flow to emit
+@@ -278,7 +281,7 @@ jobs:
+       - name: Run tests
+         run: |
+           ./gradlew connectedSideloadDebugAndroidTest \
+-            --tests "com.flockyou.ui.screens.MainScreenTest"
++            -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest
+ 
+       - name: Upload test results
+         uses: actions/upload-artifact@v2
+@@ -294,7 +297,7 @@ mainscreen_tests:
+   stage: test
+   script:
+     - ./gradlew connectedSideloadDebugAndroidTest
+-        --tests "com.flockyou.ui.screens.MainScreenTest"
++        -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest
+   artifacts:
+     reports:
+       junit: app/build/test-results/connectedAndroidTest/*.xml
+@@ -314,16 +317,16 @@ emulator -avd <device_name>
+ ```
+ 
+ #### 2. Database errors
+-**Solution:** Clear app data
++**Solution:** Clear app data (debug builds install as `com.flockyou.debug`)
+ ```bash
+-adb shell pm clear com.flockyou
++adb shell pm clear com.flockyou.debug
+ ```
+ 
+ #### 3. Permission errors
+ **Solution:** Grant required permissions
+ ```bash
+-adb shell pm grant com.flockyou android.permission.ACCESS_FINE_LOCATION
+-adb shell pm grant com.flockyou android.permission.BLUETOOTH_SCAN
++adb shell pm grant com.flockyou.debug android.permission.ACCESS_FINE_LOCATION
++adb shell pm grant com.flockyou.debug android.permission.BLUETOOTH_SCAN
+ ```
+ 
+ #### 4. Timeout errors
+@@ -382,7 +385,7 @@ Examples:
+ ## Success Criteria
+ 
+ Tests are successful when:
+-- ✓ All 50+ tests pass consistently
++- ✓ All 46 tests pass consistently
+ - ✓ No flaky tests (pass rate > 99%)
+ - ✓ Execution time within target (< 5 minutes)
+ - ✓ Clear failure messages
+@@ -428,7 +431,7 @@ For questions or issues:
+ ## Summary
+ 
+ This test suite provides:
+-- **50+ comprehensive tests** covering all MainScreen functionality
++- **46 tests** covering all MainScreen functionality
+ - **OEM-ready quality** with white-label compatibility
+ - **Full coverage** of navigation, display, filtering, and edge cases
+ - **Fast execution** optimized for CI/CD
+@@ -440,6 +443,6 @@ The tests ensure that MainScreen works correctly in all scenarios and is ready f
+ ---
+ 
+ **Created:** January 20, 2026
+-**Test Count:** 50+ tests
++**Test Count:** 46 tests
+ **Coverage:** 100% of MainScreen user journeys
+ **Status:** Ready for use
+diff --git a/app/src/androidTest/java/com/flockyou/ui/screens/RUN_MAINSCREEN_TESTS.md b/app/src/androidTest/java/com/flockyou/ui/screens/RUN_MAINSCREEN_TESTS.md
+index 4980856..44eda49 100644
+--- a/app/src/androidTest/java/com/flockyou/ui/screens/RUN_MAINSCREEN_TESTS.md
++++ b/app/src/androidTest/java/com/flockyou/ui/screens/RUN_MAINSCREEN_TESTS.md
+@@ -1,5 +1,7 @@
+ # Quick Guide: Running MainScreen E2E Tests
+ 
++> **Checked against the code on 2026-12-11.** `MainScreenTest.kt` has 46 test methods. Flavors are `sideload`, `system` and `oem`; the commands below use `connectedSideloadDebugAndroidTest` (plain `connectedAndroidTest` runs every flavor). Two of them assert UI that the current `MainScreen.kt` no longer has and are expected to fail: `mainScreen_serviceHealthButtonVisibleOnHomeTab` (there is no top-bar action with content description "Service Health"; Service Health is a card on the Home tab) and `mainScreen_filterButtonVisibleOnHistoryTab` (the filter action is shown on both Home and History, with content description "Filters", not "Filter"). `mainScreen_canOpenFilterSheet` clicks the same "Filter" description. Gradle's `--tests` option does not apply to `connected*AndroidTest` tasks, so the commands here use instrumentation runner arguments.
++
+ ## Prerequisites
+ 
+ 1. Android device or emulator running API 26+
+@@ -16,38 +18,37 @@
+ 
+ ### Option 2: Command Line
+ ```bash
+-cd /Users/maxwatermolen/source/Flock-You-Android
++# From the repository root
+ 
+ # Run all MainScreen tests
+-./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest"
++./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest
+ ```
+ 
+ ### Option 3: Gradle Managed Device
+-```bash
+-# Create and run tests on managed emulator
+-./gradlew pixel2api30DebugAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest"
+-```
++Not available: no managed device is configured in `app/build.gradle.kts`, so there is no `pixel2api30...AndroidTest` task.
+ 
+ ## Running Specific Test Categories
+ 
++Category selection uses the AndroidJUnitRunner `tests_regex` argument (matched against `Class#method`).
++
+ ### Navigation Tests Only
+ ```bash
+-./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest.mainScreen_*navigation*"
++./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.tests_regex="com\.flockyou\.ui\.screens\.MainScreenTest#mainScreen_.*(Navigat|Tab).*"
+ ```
+ 
+ ### Pull-to-Refresh Tests Only
+ ```bash
+-./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest.mainScreen_*refresh*"
++./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.tests_regex="com\.flockyou\.ui\.screens\.MainScreenTest#mainScreen_.*[rR]efresh.*"
+ ```
+ 
+ ### Detection Display Tests Only
+ ```bash
+-./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest.mainScreen_displays*"
++./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.tests_regex="com\.flockyou\.ui\.screens\.MainScreenTest#mainScreen_displays.*"
+ ```
+ 
+ ### Filtering Tests Only
+ ```bash
+-./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest.mainScreen_*filter*"
++./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.tests_regex="com\.flockyou\.ui\.screens\.MainScreenTest#mainScreen_.*[fF]ilter.*"
+ ```
+ 
+ ## Running Individual Tests
+@@ -60,10 +61,10 @@ cd /Users/maxwatermolen/source/Flock-You-Android
+ ### From Command Line
+ ```bash
+ # Example: Run navigation test
+-./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest.mainScreen_canNavigateToHistoryTab"
++./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest#mainScreen_canNavigateToHistoryTab
+ 
+ # Example: Run filtering test
+-./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest.mainScreen_filterByThreatLevelWorks"
++./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest#mainScreen_filterByThreatLevelWorks
+ ```
+ 
+ ## Viewing Test Results
+@@ -76,14 +77,14 @@ cd /Users/maxwatermolen/source/Flock-You-Android
+ - Click on any test to see detailed output
+ 
+ ### Command Line
+-Results are in:
++Results are under (one subdirectory per build type / flavor):
+ ```
+-app/build/reports/androidTests/connected/index.html
++app/build/reports/androidTests/connected/
+ ```
+ 
+-Open in browser:
++Open in browser (find the `index.html` for the flavor you ran):
+ ```bash
+-open app/build/reports/androidTests/connected/index.html
++find app/build/reports/androidTests/connected -name index.html
+ ```
+ 
+ ### Logcat Output
+@@ -105,17 +106,17 @@ emulator -avd <device_name>
+ ```
+ 
+ ### Tests Fail with Database Errors
+-**Solution:** Clear app data before running
++**Solution:** Clear app data before running (debug builds install as `com.flockyou.debug`)
+ ```bash
+-adb shell pm clear com.flockyou
++adb shell pm clear com.flockyou.debug
+ ```
+ 
+ ### Tests Fail with Permission Errors
+ **Solution:** Grant permissions manually
+ ```bash
+-adb shell pm grant com.flockyou android.permission.ACCESS_FINE_LOCATION
+-adb shell pm grant com.flockyou android.permission.BLUETOOTH_SCAN
+-adb shell pm grant com.flockyou android.permission.BLUETOOTH_CONNECT
++adb shell pm grant com.flockyou.debug android.permission.ACCESS_FINE_LOCATION
++adb shell pm grant com.flockyou.debug android.permission.BLUETOOTH_SCAN
++adb shell pm grant com.flockyou.debug android.permission.BLUETOOTH_CONNECT
+ ```
+ 
+ ### Tests Timeout
+@@ -164,7 +165,7 @@ fun setup() {
+ 2. **Use physical device** (faster than emulator)
+ 3. **Run in parallel** (if you have multiple devices):
+    ```bash
+-   ./gradlew connectedAndroidTest --max-workers=4
++   ./gradlew connectedSideloadDebugAndroidTest --max-workers=4
+    ```
+ 
+ ### Reduce Test Time
+@@ -177,14 +178,14 @@ fun setup() {
+ ### GitHub Actions
+ ```yaml
+ - name: Run MainScreen E2E Tests
+-  run: ./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest"
++  run: ./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest
+ ```
+ 
+ ### GitLab CI
+ ```yaml
+ test_mainscreen:
+   script:
+-    - ./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest"
++    - ./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest
+   artifacts:
+     reports:
+       junit: app/build/test-results/connectedAndroidTest/*.xml
+@@ -192,21 +193,13 @@ test_mainscreen:
+ 
+ ## Test Coverage Report
+ 
+-Generate test coverage:
+-```bash
+-./gradlew createDebugCoverageReport
+-```
+-
+-View report:
+-```bash
+-open app/build/reports/coverage/androidTest/debug/index.html
+-```
++Not available: instrumented-test coverage is not enabled in `app/build.gradle.kts` (no `enableAndroidTestCoverage`), so there is no `create...CoverageReport` task.
+ 
+ ## Best Practices
+ 
+ 1. **Run tests before committing**
+    ```bash
+-   ./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest"
++   ./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest
+    ```
+ 
+ 2. **Check test results**
+@@ -232,25 +225,25 @@ open app/build/reports/coverage/androidTest/debug/index.html
+ 
+ ```bash
+ # Run everything
+-./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest"
++./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest
+ 
+ # Run fast smoke tests (navigation only)
+-./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest.mainScreen_bottomNavigationIsVisible"
++./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest#mainScreen_bottomNavigationIsVisible
+ 
+ # Run critical path (integration tests)
+-./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest.mainScreen_fullUserJourney*"
++./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.tests_regex="com\.flockyou\.ui\.screens\.MainScreenTest#mainScreen_fullUserJourney.*"
+ 
+ # Generate HTML report
+-./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest" && open app/build/reports/androidTests/connected/index.html
++./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest && find app/build/reports/androidTests/connected -name index.html
+ ```
+ 
+ ## Getting Help
+ 
+ If tests continue to fail:
+ 1. Check logcat: `adb logcat | grep -E "(MainScreenTest|TestRunner|FATAL)"`
+-2. Verify app builds: `./gradlew assembleDebug`
+-3. Verify test builds: `./gradlew assembleDebugAndroidTest`
+-4. Clean and rebuild: `./gradlew clean connectedAndroidTest`
++2. Verify app builds: `./gradlew assembleSideloadDebug`
++3. Verify test builds: `./gradlew assembleSideloadDebugAndroidTest`
++4. Clean and rebuild: `./gradlew clean connectedSideloadDebugAndroidTest`
+ 
+ ## Test Maintenance Schedule
+ 
+@@ -258,20 +251,20 @@ If tests continue to fail:
+ - **Pre-commit**: Run full suite
+ - **CI/CD**: Run on every pull request
+ - **Weekly**: Review and update tests
+-- **Release**: Full regression test with coverage report
++- **Release**: Full regression test
+ 
+ ## Summary
+ 
+ | Command | Use Case |
+ |---------|----------|
+-| `./gradlew connectedAndroidTest --tests "com.flockyou.ui.screens.MainScreenTest"` | Run all tests |
+-| `./gradlew connectedAndroidTest --tests "*.MainScreenTest.mainScreen_canNavigateToHistoryTab"` | Run single test |
+-| `open app/build/reports/androidTests/connected/index.html` | View results |
++| `./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest` | Run all tests |
++| `./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.MainScreenTest#mainScreen_canNavigateToHistoryTab` | Run single test |
++| `find app/build/reports/androidTests/connected -name index.html` | Locate the HTML report |
+ | `adb logcat \| grep MainScreenTest` | Debug tests |
+ | `./gradlew clean` | Clean before running |
+ 
+ ---
+ 
+-**50+ comprehensive tests** covering all MainScreen functionality.
++**46 tests** covering all MainScreen functionality.
+ **Expected runtime**: 3-5 minutes on physical device, 5-10 minutes on emulator.
+ **Success rate**: 100% when environment is properly configured.
+diff --git a/design-system/README.md b/design-system/README.md
+index 014d82c..4449405 100644
+--- a/design-system/README.md
++++ b/design-system/README.md
+@@ -54,7 +54,7 @@ by the next publish and would no longer match the app.
+ ```bash
+ python3 scripts/design_system_artifact.py --out build/design-system-artifact \
+     --by "<your name>" --ref "$(git rev-parse --abbrev-ref HEAD)@$(git rev-parse --short HEAD)"
+-# or: make design-artifact
++# or: make design-artifact   (passes --out only: lastChange.by is then "Claude" and no ref is recorded)
+ ```
+ 
+ | Written to `<out>/project/` | From |
+@@ -122,7 +122,8 @@ Dark and light:
+ ## Changing something
+ 
+ 1. Edit `tokens/tokens.json` (a value, a new token, a new contrast pair), or a card in `src/cards/`, or `src/base.css`.
+-2. Run `python3 scripts/design_tokens.py` (or `make design-tokens`).
++2. Run `python3 scripts/design_tokens.py` (or `make design-tokens`). The script has one option, `--check`;
++   with any other argument (including `--help`) it regenerates.
+ 3. A new token also needs a field in `ui/theme/FlockTokens.kt` (and, for a dark colour, a `colorResource` line
+    in `Theme.kt`) so Compose can reach it.
+ 4. Commit `tokens.json` together with everything the script rewrote.

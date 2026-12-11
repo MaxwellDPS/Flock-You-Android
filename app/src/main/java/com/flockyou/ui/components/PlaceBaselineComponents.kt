@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import com.flockyou.baseline.BaselineAssessment
 import com.flockyou.baseline.BaselineStatus
@@ -64,7 +65,7 @@ fun PlaceBaselineMarker(assessment: BaselineAssessment, modifier: Modifier = Mod
     val label = placeBaselineLabel(assessment) ?: return
     val isNew = assessment.status == BaselineStatus.NEW_AT_PLACE
     Surface(
-        modifier = modifier,
+        modifier = modifier.semantics(mergeDescendants = true) { },
         shape = FlockTheme.shapes.sm,
         color = if (isNew) MaterialTheme.colorScheme.tertiaryContainer
         else MaterialTheme.colorScheme.surfaceVariant,
@@ -97,7 +98,7 @@ fun PlaceBaselineLine(assessment: BaselineAssessment, modifier: Modifier = Modif
     val explanation = placeBaselineExplanation(assessment)
     val isNew = assessment.status == BaselineStatus.NEW_AT_PLACE
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().semantics(mergeDescendants = true) { },
         shape = FlockTheme.shapes.md,
         color = if (isNew) MaterialTheme.colorScheme.tertiaryContainer
         else MaterialTheme.colorScheme.surfaceVariant,

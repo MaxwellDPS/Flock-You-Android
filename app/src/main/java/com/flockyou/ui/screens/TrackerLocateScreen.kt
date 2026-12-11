@@ -5,7 +5,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,7 +49,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -85,6 +91,7 @@ import com.flockyou.locate.ProximityTrend
 import com.flockyou.locate.TrackerSoundState
 import com.flockyou.ui.components.ErrorState
 import com.flockyou.ui.theme.FlockTheme
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.roundToInt
 
 /**
@@ -97,7 +104,15 @@ fun TrackerLocateScreen(
     onNavigateBack: () -> Unit,
     viewModel: TrackerLocateViewModel = hiltViewModel()
 ) {
-    val state by viewModel.uiState.collectAsState()
+    // The State object: the per-tick fields (reading, candidates) are read only by the gauge and the
+    // candidates card. Everything else recomposes only when a coarse field changes.
+    val uiState = viewModel.uiState.collectAsStateWithLifecycle()
+    val state by remember(uiState) {
+        derivedStateOf { uiState.value.copy(reading = null, candidates = emptyList()) }
+    }
+    val hasCandidates by remember(uiState) { derivedStateOf { uiState.value.candidates.isNotEmpty() } }
+    val reading: () -> LocateReading? = remember(uiState) { { uiState.value.reading } }
+    val candidates: () -> List<LocateCandidate> = remember(uiState) { { uiState.value.candidates } }
     val context = LocalContext.current
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -184,8 +199,8 @@ fun TrackerLocateScreen(
                     onRetry = { viewModel.start() }
                 )
                 else -> {
-                    ProximityGauge(state.status, state.reading)
-                    StatusAdvice(state)
+                    ProximityGauge(state.status, reading)
+                    StatusAdvice(state.status, hasCandidates)
                     FeedbackToggles(
                         hapticEnabled = state.hapticEnabled,
                         audioEnabled = state.audioEnabled,
@@ -200,11 +215,11 @@ fun TrackerLocateScreen(
                         onStop = viewModel::stopSound,
                         onDismiss = viewModel::dismissSoundResult
                     )
-                    val showCandidates = state.candidates.isNotEmpty() &&
+                    val showCandidates = hasCandidates &&
                         (state.status == LocateStatus.NOT_HEARD || state.status == LocateStatus.LOST ||
                             state.status == LocateStatus.SIGNAL_WEAK)
                     if (showCandidates) {
-                        CandidatesCard(state.candidates, onSelect = viewModel::selectCandidate)
+                        CandidatesCard(candidates, onSelect = viewModel::selectCandidate)
                     }
                 }
             }
@@ -260,28 +275,54 @@ private fun TargetHeader(state: TrackerLocateUiState) {
     }
 }
 
+/**
+ * Hot/cold gauge. [reading] changes on every advertisement: the arc reads the animated fraction in the
+ * draw phase and the dBm figure reads it in its own small scope, so a tick neither recomposes the card nor
+ * this composable. Composition follows only the coarse values (band, trend).
+ */
 @Composable
-private fun ProximityGauge(status: LocateStatus, reading: LocateReading?) {
+private fun ProximityGauge(status: LocateStatus, reading: () -> LocateReading?) {
     val live = status == LocateStatus.TRACKING || status == LocateStatus.SIGNAL_WEAK
-    val fraction by animateFloatAsState(
-        targetValue = if (live) reading?.gaugeFraction ?: 0f else 0f,
-        label = "locateGauge"
-    )
+    val band by remember(reading) { derivedStateOf { reading()?.band } }
+    val trend by remember(reading) { derivedStateOf { reading()?.trend } }
+    val hasReading by remember(reading) { derivedStateOf { reading() != null } }
+    val animatedFraction = remember { Animatable(0f) }
+    val currentLive by rememberUpdatedState(live)
+    LaunchedEffect(animatedFraction, reading) {
+        // Same default spring as the animateFloatAsState it replaces
+        snapshotFlow { if (currentLive) reading()?.gaugeFraction ?: 0f else 0f }
+            .collectLatest { animatedFraction.animateTo(it) }
+    }
     val cold = MaterialTheme.colorScheme.primary
     val hot = MaterialTheme.colorScheme.error
     val track = MaterialTheme.colorScheme.surfaceVariant
-    val arcColor = if (status == LocateStatus.SIGNAL_WEAK) {
-        MaterialTheme.colorScheme.outline
-    } else {
-        lerp(cold, hot, fraction)
-    }
+    val weakColor = MaterialTheme.colorScheme.outline
+    val weak = status == LocateStatus.SIGNAL_WEAK
     val headline = when (status) {
-        LocateStatus.TRACKING, LocateStatus.SIGNAL_WEAK -> reading?.band?.label ?: "Measuring"
+        LocateStatus.TRACKING, LocateStatus.SIGNAL_WEAK -> band?.label ?: "Measuring"
         LocateStatus.LOST -> "Signal lost"
         LocateStatus.NOT_HEARD -> "Not heard"
         else -> "Searching"
     }
-    val percent = (fraction * 100).roundToInt()
+    // Fine-grained proximity for TalkBack. Recomposes only when the percentage moves into another
+    // 5-point bucket, not on every RSSI tick; the dBm figure is sampled at that moment.
+    val percentBucket by remember(reading) {
+        derivedStateOf {
+            reading()?.let { ((it.gaugeFraction * 100f) / PROXIMITY_SPEECH_STEP).roundToInt() * PROXIMITY_SPEECH_STEP }
+        }
+    }
+    val spokenState = remember(headline, live, percentBucket) {
+        val bucket = percentBucket
+        if (!live || bucket == null) {
+            headline
+        } else {
+            val rssi = Snapshot.withoutReadObservation { reading()?.smoothedRssi }
+            buildString {
+                append(headline).append(", proximity ").append(bucket.coerceIn(0, 100)).append(" percent")
+                if (rssi != null) append(", ").append(rssi.roundToInt()).append(" dBm")
+            }
+        }
+    }
 
     Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.lg) {
         Column(
@@ -290,18 +331,22 @@ private fun ProximityGauge(status: LocateStatus, reading: LocateReading?) {
                 .padding(FlockTheme.spacing.lg),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // One description for the whole gauge (arc + headline + dBm); the arc alone is colour and
-            // length, so the percentage and the band word carry the meaning. 240dp / 22dp are the
+            // One node for the whole gauge (arc + headline + dBm). The arc alone is colour and length, so
+            // the spoken state carries band, percentage and dBm; it changes per 5-point step, not per RSSI
+            // tick, and is not a live region (read when the gauge is focused). 240dp / 22dp are the
             // gauge's own geometry, not layout spacing.
             Box(
                 modifier = Modifier
                     .size(240.dp)
                     .clearAndSetSemantics {
-                        contentDescription = if (live) "Proximity $percent percent. $headline" else headline
+                        contentDescription = "Proximity meter"
+                        stateDescription = spokenState
                     },
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    val fraction = animatedFraction.value
+                    val arcColor = if (weak) weakColor else lerp(cold, hot, fraction)
                     val stroke = 22.dp.toPx()
                     val inset = stroke / 2
                     val arcSize = Size(size.width - stroke, size.height - stroke)
@@ -342,18 +387,12 @@ private fun ProximityGauge(status: LocateStatus, reading: LocateReading?) {
                         // Stay inside the ring when the font is scaled up
                         modifier = Modifier.padding(horizontal = FlockTheme.spacing.xxl)
                     )
-                    if (live && reading?.smoothedRssi != null) {
-                        Text(
-                            text = "${reading.smoothedRssi.roundToInt()} dBm",
-                            style = FlockTheme.typography.dataMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    if (live) LiveRssiText(reading)
                 }
             }
-            if (status == LocateStatus.TRACKING && reading != null) {
-                TrendRow(reading.trend)
-                reading.band?.let {
+            if (status == LocateStatus.TRACKING && hasReading) {
+                trend?.let { TrendRow(it) }
+                band?.let {
                     Text(
                         text = it.hint,
                         style = MaterialTheme.typography.bodyMedium,
@@ -366,6 +405,17 @@ private fun ProximityGauge(status: LocateStatus, reading: LocateReading?) {
     }
 }
 
+/** Smoothed RSSI figure; the only part of the gauge that recomposes per tick. */
+@Composable
+private fun LiveRssiText(reading: () -> LocateReading?) {
+    val rssi = reading()?.smoothedRssi ?: return
+    Text(
+        text = "${rssi.roundToInt()} dBm",
+        style = FlockTheme.typography.dataMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
 @Composable
 private fun TrendRow(trend: ProximityTrend) {
     val (icon, tint) = when (trend) {
@@ -373,7 +423,10 @@ private fun TrendRow(trend: ProximityTrend) {
         ProximityTrend.FARTHER -> Icons.Filled.TrendingDown to MaterialTheme.colorScheme.primary
         ProximityTrend.STEADY, ProximityTrend.UNKNOWN -> Icons.Filled.TrendingFlat to MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = Modifier.semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Icon(icon, contentDescription = null, tint = tint)
         Spacer(Modifier.width(FlockTheme.spacing.sm))
         Text(text = trend.label, style = MaterialTheme.typography.titleMedium, color = tint)
@@ -381,19 +434,19 @@ private fun TrendRow(trend: ProximityTrend) {
 }
 
 @Composable
-private fun StatusAdvice(state: TrackerLocateUiState) {
-    val text = when (state.status) {
+private fun StatusAdvice(status: LocateStatus, hasCandidates: Boolean) {
+    val text = when (status) {
         LocateStatus.SEARCHING -> "Listening for the tracker. This can take a few seconds: trackers advertise every 2 to 4 seconds."
         LocateStatus.NOT_HEARD ->
             "The address recorded for this tracker is silent. Trackers change their address regularly " +
                 "(AirTags every 15 minutes near their owner, daily otherwise), so it may be advertising under a " +
                 "new one, or it is no longer nearby." +
-                if (state.candidates.isEmpty()) " No trackers are being heard right now." else " Pick one of the trackers heard nearby below."
+                if (!hasCandidates) " No trackers are being heard right now." else " Pick one of the trackers heard nearby below."
         LocateStatus.SIGNAL_WEAK -> "No signal for a few seconds. Hold still, or step back to where it was last strong."
         LocateStatus.LOST ->
             "The tracker has not been heard for a while. It is out of range, was switched off, or changed its " +
                 "address. Go back to where the signal was last strong." +
-                if (state.candidates.isEmpty()) "" else " If it changed address it may be one of the trackers below."
+                if (!hasCandidates) "" else " If it changed address it may be one of the trackers below."
         else -> return
     }
     // Changes on its own when the signal is lost or found again, so it is announced
@@ -417,6 +470,7 @@ private fun FeedbackToggles(
     Column {
         Text(
             text = "Proximity ticks (faster as you get closer)",
+            modifier = Modifier.semantics { heading() },
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -564,8 +618,10 @@ private fun PlaySoundCard(
     }
 }
 
+/** Nearby trackers; [candidatesState] (RSSI per scan) is read here, so only this card recomposes. */
 @Composable
-private fun CandidatesCard(candidates: List<LocateCandidate>, onSelect: (String) -> Unit) {
+private fun CandidatesCard(candidatesState: () -> List<LocateCandidate>, onSelect: (String) -> Unit) {
+    val candidates = candidatesState()
     Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
         Column(
             modifier = Modifier.padding(FlockTheme.spacing.lg),
@@ -712,4 +768,8 @@ private fun MessageCard(
 
 private const val GAUGE_START_ANGLE = 150f
 private const val GAUGE_SWEEP_ANGLE = 240f
+
+/** Percentage step at which the gauge's spoken proximity is refreshed. */
+private const val PROXIMITY_SPEECH_STEP = 5
+
 private const val MAX_CANDIDATES_SHOWN = 6

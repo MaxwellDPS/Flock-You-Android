@@ -11,6 +11,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -160,7 +162,7 @@ fun PrivateMapGate(
     }
     when (val access = rememberMapTileAccess().value) {
         MapTileAccess.Checking -> Box(modifier, contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+            CircularProgressIndicator(modifier = Modifier.semantics { contentDescription = "Loading map" })
         }
         is MapTileAccess.TorUnavailable -> MapPlaceholder(
             modifier = modifier,
