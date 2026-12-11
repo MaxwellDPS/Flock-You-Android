@@ -84,8 +84,22 @@ jobs:
           # any other combination fails
           scripts/ci-release-signing.sh mode
 
+      - name: Set up Python for ufbt
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # The Flipper app (FAP) the APK carries is built from this commit's source, so the
+      # copy the app installs on a Flipper is never older than flipper_app/flock_bridge.
+      - name: Install ufbt and its SDK
+        run: |
+          python -m pip install --upgrade pip
+          pip install ufbt
+          cd flipper_app/flock_bridge && ufbt update
+
       - name: 🔨 Build Sideload Release APK
         env:
+          SKIP_FLIPPER_BUILD: 'false'  # build the Flipper app from source (ufbt installed above)
           SIGNING_MODE: ${{ steps.signing.outputs.mode }}
           # Read by the signingConfig in app/build.gradle.kts (not passed as -P arguments).
           FLOCKYOU_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -98,6 +112,9 @@ jobs:
             export FLOCKYOU_RELEASE_STORE_FILE="$RUNNER_TEMP/release-keystore.jks"
           fi
           ./gradlew assembleSideloadRelease --build-cache
+
+      - name: Check the bundled Flipper app was built from this commit
+        run: scripts/ci-check-bundled-fap.sh
 
       - name: ✍️ Sign and verify APK
         id: sign
