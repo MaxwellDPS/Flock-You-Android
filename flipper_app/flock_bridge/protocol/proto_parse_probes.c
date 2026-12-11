@@ -39,12 +39,8 @@ bool flock_protocol_parse_lf_probe(
     const uint8_t* p = buffer + HEADER_SIZE;
     payload->duration_ms = (uint16_t)p[0] | ((uint16_t)p[1] << 8);
 
-    if (payload->duration_ms > 5000) {
-        payload->duration_ms = 5000;
-    }
-    if (payload->duration_ms < 100) {
-        payload->duration_ms = 100;
-    }
+    // Range (100-5000 ms) is checked by the handler, which rejects rather than
+    // changing the value: a probe never runs longer than what was asked for.
 
     return true;
 }
@@ -74,9 +70,8 @@ bool flock_protocol_parse_ir_strobe(
     payload->duty_cycle = p[2];
     payload->duration_ms = (uint16_t)p[3] | ((uint16_t)p[4] << 8);
 
-    if (payload->duty_cycle > 100) payload->duty_cycle = 50;
-    if (payload->duration_ms > 10000) payload->duration_ms = 10000;
-    if (payload->duration_ms < 100) payload->duration_ms = 100;
+    // Ranges are checked by the handler, which rejects out-of-range values
+    // instead of replacing them.
 
     return true;
 }
@@ -145,8 +140,8 @@ bool flock_protocol_parse_gpio_pulse(
     payload->duration_ms = (uint16_t)p[4] | ((uint16_t)p[5] << 8);
     payload->pulse_count = (uint16_t)p[6] | ((uint16_t)p[7] << 8);
 
-    if (payload->duration_ms > 5000) payload->duration_ms = 5000;
-    if (payload->pulse_count > 20) payload->pulse_count = 20;
+    // Ranges are checked by the handler, which rejects out-of-range values
+    // instead of lowering them.
 
     return true;
 }
@@ -177,12 +172,10 @@ bool flock_protocol_parse_subghz_replay(
     payload->data_len = (uint16_t)p[4] | ((uint16_t)p[5] << 8);
     payload->repeat_count = p[6];
 
+    // Reject rather than cut: a truncated capture is a different signal.
+    // repeat_count (1-10) is checked by the handler.
     if (payload->data_len > MAX_REPLAY_DATA_SIZE) {
-        payload->data_len = MAX_REPLAY_DATA_SIZE;
-    }
-
-    if (payload->repeat_count > 100) {
-        payload->repeat_count = 100;
+        return false;
     }
 
     if (length < (size_t)(HEADER_SIZE + 7 + payload->data_len)) {

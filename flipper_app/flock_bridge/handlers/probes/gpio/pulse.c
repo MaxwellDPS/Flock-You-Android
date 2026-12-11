@@ -29,7 +29,7 @@ void handle_gpio_pulse_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t len
     // Validate parameters for safety
     if (gpio_payload.frequency_hz < 1 || gpio_payload.frequency_hz > 500000 ||
         gpio_payload.duration_ms < 10 || gpio_payload.duration_ms > FLOCK_PROBE_MAX_AIRTIME_MS ||
-        gpio_payload.pulse_count < 1 || gpio_payload.pulse_count > 1000) {
+        gpio_payload.pulse_count < 1 || gpio_payload.pulse_count > 20) {
         flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "GPIO pulse params out of range");
         return;
     }

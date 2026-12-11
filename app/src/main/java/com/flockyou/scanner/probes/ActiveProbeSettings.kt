@@ -30,7 +30,7 @@ data class ActiveProbeSettings(
 
     // Safety limits
     val maxLfDurationMs: Int = 5000,        // Max TPMS wake duration
-    val maxIrStrobeDurationMs: Int = 10000, // Max Opticom strobe duration
+    val maxIrStrobeDurationMs: Int = 5000,  // Max Opticom strobe duration (firmware limit 5000)
     val maxReplayCount: Int = 10,           // Max sub-GHz replay iterations
 
     // Audit logging
@@ -127,8 +127,9 @@ class ActiveProbeSettingsRepository @Inject constructor(
             physicalAccessProbesEnabled = preferences[PreferencesKeys.PHYSICAL_ACCESS_ENABLED] ?: false,
             digitalProbesEnabled = preferences[PreferencesKeys.DIGITAL_ENABLED] ?: false,
             maxLfDurationMs = preferences[PreferencesKeys.MAX_LF_DURATION_MS] ?: 5000,
-            maxIrStrobeDurationMs = preferences[PreferencesKeys.MAX_IR_STROBE_DURATION_MS] ?: 10000,
-            maxReplayCount = preferences[PreferencesKeys.MAX_REPLAY_COUNT] ?: 10,
+            // Values up to 10000 were stored by older builds; the firmware rejects more than 5000
+            maxIrStrobeDurationMs = (preferences[PreferencesKeys.MAX_IR_STROBE_DURATION_MS] ?: 5000).coerceIn(100, 5000),
+            maxReplayCount = (preferences[PreferencesKeys.MAX_REPLAY_COUNT] ?: 10).coerceIn(1, 10),
             logActiveProbeUsage = preferences[PreferencesKeys.LOG_ACTIVE_PROBE_USAGE] ?: true,
             authorizationNote = preferences[PreferencesKeys.AUTHORIZATION_NOTE] ?: "",
             authorizationTimestamp = preferences[PreferencesKeys.AUTHORIZATION_TIMESTAMP] ?: 0,
@@ -341,10 +342,10 @@ class ActiveProbeSettingsRepository @Inject constructor(
                 preferences[PreferencesKeys.MAX_LF_DURATION_MS] = it.coerceIn(100, 5000)
             }
             maxIrStrobeDurationMs?.let {
-                preferences[PreferencesKeys.MAX_IR_STROBE_DURATION_MS] = it.coerceIn(100, 10000)
+                preferences[PreferencesKeys.MAX_IR_STROBE_DURATION_MS] = it.coerceIn(100, 5000)
             }
             maxReplayCount?.let {
-                preferences[PreferencesKeys.MAX_REPLAY_COUNT] = it.coerceIn(1, 100)
+                preferences[PreferencesKeys.MAX_REPLAY_COUNT] = it.coerceIn(1, 10)
             }
         }
     }

@@ -691,8 +691,8 @@ private fun SafetyLimitsCard(
                     Slider(
                         value = settings.maxIrStrobeDurationMs.toFloat(),
                         onValueChange = { onUpdateLimits(null, it.toInt(), null) },
-                        valueRange = 100f..10000f,
-                        steps = 98
+                        valueRange = 100f..5000f,
+                        steps = 48
                     )
 
                     // Replay Count
@@ -703,8 +703,8 @@ private fun SafetyLimitsCard(
                     Slider(
                         value = settings.maxReplayCount.toFloat(),
                         onValueChange = { onUpdateLimits(null, null, it.toInt()) },
-                        valueRange = 1f..100f,
-                        steps = 98
+                        valueRange = 1f..10f,
+                        steps = 8
                     )
                 }
             }
