@@ -11,6 +11,9 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.multiProcessPreferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -129,7 +132,12 @@ class IntegritySettingsRepository(context: Context) {
         )
     }
 
-    val events: Flow<List<IntegrityEvent>> = preferences.map { IntegrityEventCodec.decode(it[Keys.EVENTS]) }
+    private val privacy = com.flockyou.data.PrivacySettingsRepository(context.applicationContext)
+
+    /** Stored events, plus (ephemeral mode) the ones this process holds in memory only. */
+    val events: Flow<List<IntegrityEvent>> = combine(preferences, memoryEvents) { p, memory ->
+        (memory + IntegrityEventCodec.decode(p[Keys.EVENTS])).sortedByDescending { it.timestampMs }
+    }
 
     suspend fun current(): IntegritySettings = settings.first()
 
@@ -169,6 +177,22 @@ class IntegritySettingsRepository(context: Context) {
      * notification: callers notify only when this returns true).
      */
     suspend fun recordEvent(event: IntegrityEvent, dedupeWindowMs: Long = DEFAULT_DEDUPE_WINDOW_MS): Boolean {
+        // Ephemeral mode: nothing observed is written to disk. The event is kept in this
+        // process's memory (so it is de-duplicated per process, not across both).
+        val ephemeral = try {
+            privacy.settings.first().ephemeralModeEnabled
+        } catch (e: Exception) {
+            true
+        }
+        if (ephemeral) {
+            var added = false
+            memoryEvents.update { existing ->
+                val updated = IntegrityEventCodec.append(existing, event, dedupeWindowMs)
+                added = updated != null
+                updated ?: existing
+            }
+            return added
+        }
         var recorded = false
         dataStore.edit { p ->
             val updated = IntegrityEventCodec.append(IntegrityEventCodec.decode(p[Keys.EVENTS]), event, dedupeWindowMs)
@@ -179,10 +203,13 @@ class IntegritySettingsRepository(context: Context) {
     }
 
     suspend fun clearEvents() {
+        memoryEvents.value = emptyList()
         dataStore.edit { it.remove(Keys.EVENTS) }
     }
 
     companion object {
+        /** Events of this process while ephemeral mode is on; never written anywhere. */
+        private val memoryEvents = MutableStateFlow<List<IntegrityEvent>>(emptyList())
         const val DEFAULT_DEDUPE_WINDOW_MS = 60_000L
     }
 }

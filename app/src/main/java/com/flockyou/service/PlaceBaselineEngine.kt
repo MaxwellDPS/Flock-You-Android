@@ -62,6 +62,14 @@ class PlaceBaselineEngine @Inject constructor(
     @Volatile
     var isLocationEnabled: () -> Boolean = { true }
 
+    /**
+     * Whether anything may be learned (and so written to the store) right now. False in
+     * ephemeral mode: nothing observed is written to disk then. Baselines learned before are
+     * still used to judge detections. Set by the service.
+     */
+    @Volatile
+    var isLearningAllowed: () -> Boolean = { true }
+
     /** The last fix, with the serving cell at the time it arrived. */
     private data class FixState(
         val fix: PlaceFix,
@@ -96,6 +104,8 @@ class PlaceBaselineEngine @Inject constructor(
     suspend fun flush() {
         val batch = pending.drain()
         if (batch.isEmpty) return
+        // Collected before learning was switched off (ephemeral mode on): dropped, not written
+        if (!isLearningAllowed()) return
         try {
             if (!repository.applyLearning(batch)) {
                 Log.d(TAG, "Place baseline batch not stored (no key yet or store unavailable)")
@@ -157,6 +167,7 @@ class PlaceBaselineEngine @Inject constructor(
      */
     internal fun tick(now: Long) {
         if (now - lastTickAt < TICK_INTERVAL_MS) return
+        if (!isLearningAllowed()) return
         val current = snapshot
         if (current.places.isEmpty() && !current.settings.suggestPlaces) return
         val fix = usableFix(now) ?: return
@@ -204,6 +215,7 @@ class PlaceBaselineEngine @Inject constructor(
      * clearly away from every place is remembered as "seen away".
      */
     fun observe(detection: Detection, now: Long = System.currentTimeMillis()) {
+        if (!isLearningAllowed()) return
         val current = snapshot
         if (current.places.isEmpty()) return
         if (DetectionUpsertPolicy.isTestMode(detection)) return

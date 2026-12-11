@@ -15,42 +15,11 @@ import org.json.JSONArray
 // Persistence helpers and entity conversion of CellularMonitor.
 
 /**
- * Persist all current in-memory data to the database.
- * Called when transitioning from ephemeral to normal mode.
- */
-internal fun CellularMonitor.persistAllCurrentData() {
-    if (ephemeralModeEnabled) return
-
-    persistenceScope.launch {
-        try {
-            // Persist all seen cell towers
-            seenCellTowerMap.values.forEach { tower ->
-                cellularDao.insertSeenCellTower(seenCellTowerToEntity(tower))
-            }
-
-            // Persist all trusted cells
-            trustedCells.forEach { (cellId, info) ->
-                cellularDao.insertTrustedCell(trustedCellInfoToEntity(cellId, info))
-            }
-
-            // Persist recent events
-            eventHistory.forEach { event ->
-                cellularDao.insertCellularEvent(cellularEventToEntity(event))
-            }
-
-            Log.d(TAG, "Persisted ${seenCellTowerMap.size} towers, ${trustedCells.size} trusted cells, ${eventHistory.size} events")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to persist current cellular data", e)
-        }
-    }
-}
-
-/**
  * Save a seen cell tower to the database.
  */
 internal fun CellularMonitor.persistSeenCellTower(tower: SeenCellTower) {
     // Skip persistence in ephemeral mode
-    if (ephemeralModeEnabled) return
+    if (!persistenceAllowed) return
 
     persistenceScope.launch {
         try {
@@ -66,7 +35,7 @@ internal fun CellularMonitor.persistSeenCellTower(tower: SeenCellTower) {
  */
 internal fun CellularMonitor.persistTrustedCell(cellId: String, info: TrustedCellInfo) {
     // Skip persistence in ephemeral mode
-    if (ephemeralModeEnabled) return
+    if (!persistenceAllowed) return
 
     persistenceScope.launch {
         try {
@@ -82,7 +51,7 @@ internal fun CellularMonitor.persistTrustedCell(cellId: String, info: TrustedCel
  */
 internal fun CellularMonitor.persistCellularEvent(event: CellularEvent) {
     // Skip persistence in ephemeral mode
-    if (ephemeralModeEnabled) return
+    if (!persistenceAllowed) return
 
     persistenceScope.launch {
         try {

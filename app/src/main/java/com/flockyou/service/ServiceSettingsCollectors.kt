@@ -30,6 +30,11 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
     notificationSettingsJob?.cancel()
     detectionSettingsJob?.cancel()
 
+    // Storage privacy first: nothing below may store a detection before this is known.
+    // At every start of scanning: the collector is cancelled while scanning is stopped, so
+    // the value in memory can be stale. (A watchdog restart re-installs running collectors.)
+    if (!isRestart) loadStoragePrivacyBeforeScanning()
+
     // Custom rules and built-in category switches (ServiceRuleHooks.kt)
     startRuleSettingsCollector()
 
@@ -66,6 +71,16 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             // Not on every emission: any unrelated privacy-setting change used to wipe the
             // whole in-memory detection list.
             val ephemeralToggled = settings.ephemeralModeEnabled != previousSettings.ephemeralModeEnabled
+            // The stored settings could not be read before scanning started and the service
+            // ran memory-only to be safe: with the real value here, what was held back goes
+            // to the database after all (StoragePrivacyStartup.kt)
+            val heldBack = storagePrivacyAssumed
+            storagePrivacyAssumed = false
+            if (heldBack) {
+                cellularMonitor?.persistenceHeld = false
+                joinedNetworkMonitor?.setWritesHeld(false)
+                if (!settings.ephemeralModeEnabled) storeHeldBackDetections()
+            }
             if ((isFirstEmission && settings.ephemeralModeEnabled) || (!isFirstEmission && ephemeralToggled)) {
                 ephemeralRepository.clearAll()
                 enrichedDataCache.clear() // Also clear enriched data for privacy
@@ -73,10 +88,21 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 Log.d(TAG, "Ephemeral mode ${if (settings.ephemeralModeEnabled) "active - in-memory storage only" else "disabled - in-memory data cleared"}")
                 broadcastEphemeralDetections(force = true)
             }
+            // Turned on while running: the app deletes the stored history when it writes the
+            // setting, but a detection this process was storing at that moment lands after
+            // that delete. Delete again from here, now that this process stores in memory.
+            if (ephemeralToggled && settings.ephemeralModeEnabled) {
+                purgeStoredDetectionsForEphemeral()
+                captureController?.onEphemeralModeEnabled()
+                // Learned-place observations not yet written are dropped at the next flush
+                placeBaselineEngine.clearPending()
+            }
 
             // Update cellular monitor ephemeral mode
             cellularMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
             joinedNetworkMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
+            // The monitor may never have been created (rogue-WiFi monitoring off)
+            if (settings.ephemeralModeEnabled && joinedNetworkMonitor == null) deleteJoinedNetworkFile()
 
             // Handle ultrasonic detection opt-in/opt-out changes
             // On first emission, start if enabled (handles service restart with ultrasonic already enabled)

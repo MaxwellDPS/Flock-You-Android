@@ -67,7 +67,8 @@ internal fun ScanningService.applyPrivacySettings(detection: Detection): Detecti
  * detecting and alerting from RAM instead of silently dropping every detection.
  */
 internal val ScanningService.useEphemeralStorage: Boolean
-    get() = currentPrivacySettings.ephemeralModeEnabled || !ScanningServiceState.isDatabaseAvailable.value
+    get() = currentPrivacySettings.ephemeralModeEnabled || storagePrivacyAssumed ||
+        !ScanningServiceState.isDatabaseAvailable.value
 
 /** Look up an already-stored detection in whichever store is currently in use. */
 internal suspend fun ScanningService.findStoredDetection(macAddress: String?, ssid: String?): Detection? {
