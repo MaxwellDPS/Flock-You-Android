@@ -49,9 +49,10 @@ Flock-You uses a **handler-based architecture** where each detection protocol (W
 | WifiDetectionHandler.kt | WiFi AP scanning | `app/src/main/java/com/flockyou/detection/handler/` |
 | BleDetectionHandler.kt | Bluetooth LE devices | `app/src/main/java/com/flockyou/detection/handler/` |
 | CellularDetectionHandler.kt | Cell tower anomalies | `app/src/main/java/com/flockyou/detection/handler/` |
-| GnssDetectionHandler.kt | GPS/satellite spoofing | `app/src/main/java/com/flockyou/detection/handler/` |
-| UltrasonicDetectionHandler.kt | Audio/ultrasonic beacons (handler) | `app/src/main/java/com/flockyou/detection/handler/` |
-| UltrasonicDetector.kt | Audio capture and beacon detection | `app/src/main/java/com/flockyou/service/` |
+| GnssDetectionHandler.kt, UltrasonicDetectionHandler.kt, RfDetectionHandler.kt | NOT on the live path: nothing in production calls their analysis. Do not add detection logic here | `app/src/main/java/com/flockyou/detection/handler/` |
+| GnssSatelliteMonitor.kt (+ split files) | GPS/satellite spoofing and jamming (live) | `app/src/main/java/com/flockyou/monitoring/` |
+| UltrasonicDetector.kt (+ split files) | Audio capture and beacon detection (live) | `app/src/main/java/com/flockyou/service/` |
+| RfSignalAnalyzer.kt (+ split files) | RF environment analysis from WiFi scans (live) | `app/src/main/java/com/flockyou/service/` |
 
 ---
 
@@ -106,6 +107,8 @@ object ImpactFactors {
 | 0.5-0.6 | Minimal - Infrastructure, low privacy impact | TRAFFIC_SENSOR, TOLL_READER |
 
 **Nothing else to update:** `ThreatScoring.getImpactFactor()` and `Detection.kt` `getImpactFactorForDeviceType()` both delegate to `ImpactFactors.get()`. `ImpactFactorsTest` fails if a `DeviceType` has no entry.
+
+**What the impact factor does:** it decides loud or quiet alerts (`service/AlertPrecisionPolicy.kt`) and appears in the score breakdown in the UI. It does not enter any stored score: `ThreatScoring.calculateThreat` (likelihood x impact x confidence) has no production caller. The stored score and level of a signature match come from the pattern's `threatScore` (Step 3), so choose that value with care; anomaly monitors set their own score and level, and `ThreatScoring.reconcile` keeps the score inside the band of its level.
 
 ### Step 3: Add Detection Patterns
 
@@ -298,7 +301,7 @@ fun `impact factor exists for YOUR_NEW_DEVICE`() {
 - [ ] `Detection.kt` - `DetectionMethod` enum (if new method)
 - [ ] Handler file - Custom detection logic (if needed)
 - [ ] `ThemeExtensions.kt` - Custom icon (if emoji insufficient)
-- [ ] `data/DetectionSettings.kt` pattern enum and `data/ProtectionPreset.kt` - if the detection needs its own settings toggle
+- [ ] `data/DetectionSettings.kt` pattern enum and `data/ProtectionPreset.kt` - if the detection needs its own settings toggle. Add a toggle only when a live check is controlled by it (map it in `service/DetectionSettingsGate.kt`); toggles that no check read were removed
 
 ### Quality Checks
 - [ ] Pattern regex tested with positive and negative cases

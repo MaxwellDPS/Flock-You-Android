@@ -719,7 +719,7 @@ Shannon modem diagnostic access exposes sensitive cellular signaling data. On a 
 
 2. **Minimize captured data.** Only parse and retain signaling events relevant to surveillance detection. Discard raw SDM frames after analysis. Do not log full NAS messages that may contain user plane data. (As built: only NAS signalling items are selected, the TCP/IP dump is switched off, SIP records are dropped unread, and raw frames are not stored.)
 
-3. **Protect the diagnostic daemon.** The `shannon_diag` SELinux domain should be tightly constrained (see Phase 3). Access to `/dev/umts_dm0` should not grant broader system access. (As built there is no daemon: the app's own domain gets the access. The example rule for `platform_app` covers every platform-signed app; `oem/sepolicy/flockyou_shannon.te` describes a dedicated-domain alternative.)
+3. **Protect the diagnostic daemon.** The `shannon_diag` SELinux domain should be tightly constrained (see Phase 3). Access to `/dev/umts_dm0` should not grant broader system access. (As built there is no daemon: the app's own domain gets the access. The example rule for `platform_app` covers every platform-signed app; `oem/sepolicy/flockyou_shannon.te` says so and contains no dedicated-domain alternative.)
 
 4. **User transparency.** If Shannon diagnostic capture is enabled, the user should be informed that baseband signaling is being monitored for security purposes.
 

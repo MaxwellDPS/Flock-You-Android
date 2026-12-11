@@ -716,7 +716,7 @@ val LOW_RSSI_VARIANCE_THRESHOLD = 10.0
 
 ---
 
-> Heuristics 5 and 6 are guidance entries (`DetectionPatterns.stalkingHeuristics`). The app does not compute them and they do not change the suspicion score; they describe patterns to watch for yourself.
+> Heuristics 5 and 6 are guidance only. The app does not compute them and they do not change the suspicion score; they describe patterns to watch for yourself. (The `DetectionPatterns.stalkingHeuristics` table that listed them was never read by any check and has been removed; the rule the code computes is documented on `analyzeTracker` in `detection/handler/BleTrackerAnalysis.kt`. Nothing else, such as time of day, home or work location, or who is nearby, enters it.)
 
 ### Heuristic 5: Home Departure Pattern (CRITICAL)
 

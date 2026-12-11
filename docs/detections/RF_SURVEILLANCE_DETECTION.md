@@ -303,7 +303,7 @@ DJI is the dominant consumer drone manufacturer. Their drones broadcast Remote I
 - **Remote ID Broadcast**: WiFi Beacon
 - **WiFi SSID Patterns**: `(?i)^mavic[-_]?(pro|air|mini|[0-9]).*`
 - **BLE Name Patterns**: `(?i)^(mavic|dji)[-_]?.*`
-- **MAC OUI Prefixes**: 60:60:1F, 34:D2:62, 48:1C:B9, 60:C7:98 (profile data; the live WiFi drone check in `RfSignalAnalyzer` does not match 60:C7:98, which the IEEE registry assigns to Verifone)
+- **MAC OUI Prefixes**: 60:60:1F, 34:D2:62, 48:1C:B9 (60:C7:98 was removed from the profile and from the WiFi drone check in `RfSignalAnalyzer`: the IEEE registry assigns it to Verifone)
 - **Typical Range**: Up to 10km (OcuSync 3.0)
 
 **Suspicious Indicators**:
@@ -318,7 +318,7 @@ DJI is the dominant consumer drone manufacturer. Their drones broadcast Remote I
 - **Control Protocol**: Lightbridge/OcuSync
 - **Remote ID Broadcast**: WiFi Beacon
 - **WiFi SSID Patterns**: `(?i)^phantom[-_]?[0-9].*`
-- **MAC OUI Prefixes**: 60:60:1F, 60:C7:98
+- **MAC OUI Prefixes**: 60:60:1F
 - **Typical Range**: Up to 7km
 
 ### Other Manufacturers
@@ -421,7 +421,7 @@ stateDiagram-v2
 
 ### How the App Detects Jamming
 
-- **WiFi environment** (`RfSignalAnalyzer.checkForJammer`): after a baseline of at least 10 scans with 5+ networks, a scan looks jammed when the network count falls to one third of the baseline or less **and** either no networks remain, or strong stable networks vanished abruptly (at least 2 networks at -70 dBm or better seen in 3 consecutive scans, and at least a third of such networks; `RfJammerEvidence.kt`), or the average signal fell by the jammer slider value (25 dB with the default slider). Three consecutive such scans are reported as `RF_JAMMER` at MEDIUM, five at HIGH. The baseline follows normal readings, and 20 low readings in a row are adopted as the new normal so a rural road does not alert forever. One report per anomaly type per 3 minutes.
+- **WiFi environment** (`RfSignalAnalyzer.checkForJammer`): after a baseline of at least 10 scans with 5+ networks, a scan looks jammed when the network count falls to one third of the baseline or less **and** either no networks remain, or strong stable networks vanished abruptly (at least 2 networks at -70 dBm or better seen in 3 consecutive scans, and at least a third of such networks; `RfJammerEvidence.kt`), or the average signal fell by the jammer threshold (25 dB, `JAMMER_SIGNAL_DROP_THRESHOLD`, when the "Jammer Detection Threshold" slider is at its default value of 30; each dB on the slider moves the drop by one dB, so the slider value is not the drop itself). Three consecutive such scans are reported as `RF_JAMMER` at MEDIUM, five at HIGH. The baseline follows normal readings, and 20 low readings in a row are adopted as the new normal so a rural road does not alert forever. One report per anomaly type per 3 minutes.
 - **USB sniffer board energy readings** (`scanner/esp/EspRfEnergyDetector.kt`): with an ESP32 sniffer board that has a CC1101 or nRF24 module, a sub-GHz frequency (315, 433.92, 868.35, 915 MHz) held for 10 s at -65 dBm or more and 20 dB above its learned level, or 80% of the 2.4 GHz channels showing a strong carrier for 10 s, is reported. One held sub-GHz frequency is MEDIUM (score 60); several at once or the whole 2.4 GHz band is HIGH (score 85).
 - **GNSS jamming** is detected by the GNSS monitor, not here (see GNSS_SPOOFING_DETECTION.md). The app has no cellular-jammer detector; the cellular and GPS frequency tables below are background.
 
@@ -923,7 +923,7 @@ WiFi detection uses multiple methods:
 
 ### RF Environment Analysis
 
-RF analysis is **disabled by default** (`enableRfDetection = false` in `data/DetectionSettings.kt`; the PARANOID preset enables it). `service/RfSignalAnalyzer.kt` (with `RfHiddenNetworkAnalysis.kt`, `RfJammerEvidence.kt`, `RfSignalAnalyzerDebug.kt`) works on the phone's WiFi scan results (the BLE environment hook is currently a no-op); it does not need extra hardware. It reports:
+RF analysis is **disabled by default** (`enableRfDetection = false` in `data/DetectionSettings.kt`; the PARANOID preset enables it). `service/RfSignalAnalyzer.kt` (with `RfHiddenNetworkAnalysis.kt`, `RfJammerEvidence.kt`, `RfSignalAnalyzerDebug.kt`) works on the phone's WiFi scan results only (BLE scans are not used; the empty `analyzeBleEnvironment` stub was removed); it does not need extra hardware. It reports:
 
 | Anomaly | Method / device type | Trigger | Base score |
 |---------|----------------------|---------|-----------|
@@ -982,6 +982,8 @@ Higher confidence when device detected on multiple protocols:
 ```
 threat_score = base_likelihood * impact_factor * confidence
 ```
+
+This formula is `ThreatScoring.calculateThreat`, which has no production caller: it is **not** how stored scores are computed. A stored RF detection takes the base score of its anomaly type (table in "RF Environment Analysis" above) with the level from the check's confidence, and `ThreatScoring.reconcile` keeps the score inside the band of that level. The impact factors below are used by the alert policy (loud or quiet alert) and the score breakdown in the UI. The confidence adjustments listed above belong to the same unused calculator.
 
 **Impact Factors by Device Type**:
 | Device Type | Impact Factor |

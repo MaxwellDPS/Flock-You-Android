@@ -104,6 +104,7 @@ All paths are relative to `app/src/main/java/com/flockyou/`.
 - `service/RogueWifiMonitor.kt` - Anomaly detection state, constants and tables (evil twins, following networks, disconnect counting)
 - `service/RogueWifiEvilTwinDetection.kt`, `service/RogueWifiBssidSiblings.kt` - Evil twin evaluation, same-radio BSSID grouping, mesh exclusion
 - `service/RogueWifiNetworkAnalysis.kt`, `service/WifiFollowingScorer.kt` - Per-network checks, following-network analysis and reporting rule
+- `service/RogueWifiHiddenCamera.kt` - Rating of a hidden-camera access point found in the platform scan (`HiddenCameraWifiRules`)
 - `service/RogueWifiVehicleRules.kt` - Fleet / surveillance vehicle SSID and OUI rules (`VehicleWifiRules`)
 - `service/WifiRawFrameDetections.kt`, `service/WifiRawFrameReports.kt`, `scanner/monitor/` - Detectors that work on raw 802.11 frames (see [Raw-Frame Detections](#raw-frame-detections))
 - `service/JoinedNetwork*.kt` - Checks on the network the phone is connected to
@@ -693,7 +694,7 @@ flowchart TD
 
     CHECK_OUI --> OUI{"Known Camera<br/>Manufacturer?"}
 
-    OUI -->|"Hikvision, Dahua,<br/>Wyze, ESP32"| HIGH_ALERT["HIGH ALERT<br/>Camera Likely Nearby"]
+    OUI -->|"Hikvision, Dahua,<br/>Wyze, Reolink"| HIGH_ALERT["Camera Possibly Nearby"]
     OUI -->|"Unknown OUI"| LOW_ALERT["Monitor Signal<br/>Strength"]
 
     HIGH_ALERT --> LOCATE["Walk Room to<br/>Find Strongest Signal"]
@@ -739,20 +740,20 @@ flowchart TD
 "E0:50:8B", "3C:EF:8C", "4C:11:BF", "A0:BD:1D",
 "90:02:A9"
 
-// Known spy/covert camera manufacturers
-"00:18:AE"  // Shenzhen TVT
-"7C:DD:90"  // Shenzhen Ogemray (spy cameras)
-"E8:AB:FA"  // Shenzhen Reecam (nanny cams)
-
-// Espressif (ESP8266/ESP32 - common in cheap cameras)
-"5C:CF:7F", "60:01:94", "A4:7B:9D", "24:0A:C4", "84:F3:EB", "B0:A7:32"
+// Other camera and camera-module makers (registrant as in the IEEE registry)
+"00:18:AE"  // TVT CO.,LTD (DVRs and cameras)
+"7C:DD:90"  // Shenzhen Ogemray Technology (IP camera WiFi modules)
+"E8:AB:FA"  // Shenzhen Reecam Tech
+"48:02:2A"  // B-Link Electronic (WiFi modules used in mini cameras)
+"EC:71:DB"  // Reolink Innovation
+"9C:8E:CD"  // Amcrest Technologies
 
 // Consumer brands often found in unauthorized placement
-"2C:AA:8E", "D0:3F:27"  // Wyze
-"78:8B:2A", "64:09:80"  // Xiaomi/YI
+"2C:AA:8E", "D0:3F:27"  // Wyze Labs
+"78:8B:2A"              // Zhen Shi Information Technology (listed as YI cameras)
 ```
 
-This is an excerpt; the full set is `HIDDEN_CAMERA_OUIS` in `RogueWifiMonitor.kt`. `D4:D2:52` was removed from the set because the IEEE registry assigns it to Intel (laptop WiFi cards).
+This is the full set, `HIDDEN_CAMERA_OUIS` in `RogueWifiMonitor.kt`. Every entry was checked against the bundled IEEE registry (`assets/oui.csv`), and only makers of cameras or camera modules are kept, because an OUI match alone marks the access point as a possible camera. Removed after that check: prefixes not in the registry (`AC:B7:4D`, `00:62:6E`), and general-purpose vendors whose products are mostly not cameras: Espressif (`5C:CF:7F`, `60:01:94`, `A4:7B:9D`, `24:0A:C4`, `84:F3:EB`, `B0:A7:32`), MediaTek (`00:0C:43`), Quantenna (`00:26:86`), Xiaomi (`64:09:80`, `F8:A4:5F`), Nexxt Solutions (`C0:25:67`), Cisco-Linksys (`00:12:17`), NETGEAR (`B0:B9:8A`), Samsung (`00:E0:64`), Apple (`00:1C:B3`) and, earlier, Intel (`D4:D2:52`, laptop WiFi cards).
 
 ### SSID Patterns
 
@@ -777,7 +778,16 @@ This is an excerpt; the full set is `HIDDEN_CAMERA_OUIS` in `RogueWifiMonitor.kt
 "(?i)^(clock|smoke|outlet|charger)[-_]?cam.*"
 ```
 
-This is an excerpt of `HIDDEN_CAMERA_SSID_PATTERNS`. A match on these tables or on `HIDDEN_CAMERA_OUIS` puts the network on the monitor's suspicious-networks list at MEDIUM; it is not stored as a detection by itself. Stored hidden-camera detections come from the SSID patterns in `SsidPatterns.kt` (device type `HIDDEN_CAMERA`, method `SSID_PATTERN`):
+This is an excerpt of `HIDDEN_CAMERA_SSID_PATTERNS`. A match on these tables or on `HIDDEN_CAMERA_OUIS` puts the network on the monitor's suspicious-networks list and is also stored as a detection (device type `HIDDEN_CAMERA`, method `WIFI_HIDDEN_CAMERA`). The rating is `HiddenCameraWifiRules` in `service/RogueWifiHiddenCamera.kt`:
+
+| Match | Level | Score |
+|---|---|---:|
+| Camera-maker OUI only | LOW | 35 |
+| Generic setup-mode or smart-home name only (`GENERIC_SSID_PATTERNS`: `setup-...`, `config-...`, `direct-...`, `smartlife-...`, `tuya...`, `usb-...`, `p2p-...`, `ring` / `nest`) | LOW | 35 |
+| Camera name (a generic name counts as one only on a camera-maker OUI) | MEDIUM | 55 |
+| Camera name and camera-maker OUI | MEDIUM | 65 |
+
+It is never HIGH, so it does not notify (the service notifies for HIGH and CRITICAL WiFi anomalies only); it is stored and shown in the history. The same network and rating is reported at most once per 30 minutes. A network that the signature database already matches (SSID pattern or MAC prefix in `DetectionPatterns`) is not reported a second time by the monitor: `WifiDetectionHandler` stores it from the SSID patterns in `SsidPatterns.kt` (device type `HIDDEN_CAMERA`, method `SSID_PATTERN`):
 
 ```kotlin
 "(?i)^(ipc|ipcam|ip[_-]?cam(era)?)[_-]?[0-9a-f]*$"       // score 70
@@ -872,7 +882,7 @@ The `FollowingNetworkAnalysis` data class computes:
 
 **Important**: Real surveillance operations use **bland, generic names** - NOT "FBI_Van"! Joke names ("FBI Van", "Surveillance Van" and similar, `JOKE_SURVEILLANCE_SSID_PATTERNS`) are skipped.
 
-A vendor default SSID is reported on its own (MEDIUM confidence). A bland numbered name, or a fleet-router vendor OUI, is a weak indicator on its own because car hotspots, kiosks and buses use the same names and routers. It keeps the higher level only when corroborated: the other weak indicator is also present, or the access point was seen at points at least 1000 m apart (`MOBILE_MIN_SPREAD_M`), meaning it travels with the user. Uncorroborated matches are still recorded, at LOW: score 35 for a name only (30 on a randomized MAC), 40 for a fleet-router OUI only.
+A vendor default SSID is reported on its own, at HIGH (base score 85). A bland numbered name, or a fleet-router vendor OUI, is a weak indicator on its own because car hotspots, kiosks and buses use the same names and routers. It gets the HIGH level only when corroborated: the other weak indicator is also present, or the access point was seen at points at least 1000 m apart (`MOBILE_MIN_SPREAD_M`), meaning it travels with the user. Uncorroborated matches are still recorded, at LOW: score 35 for a name only (30 on a randomized MAC), 40 for a fleet-router OUI only.
 
 ### Signal Mapping
 
@@ -953,10 +963,10 @@ DetectionPattern(
 | 90-100 | CRITICAL | StingRay (100), Cellebrite / GrayKey (95), Flock (95), WiFi Pineapple (90) |
 | 70-89 | HIGH | Axon equipment (85), Vigilant (85), generic ALPR (80), body cameras (80), spy / disguised camera names (80-85) |
 | 50-69 | MEDIUM | Generic IP camera names (65-70), retail analytics (50) |
-| 30-49 | LOW | Smart home cameras (35-40), uncorroborated vehicle names or fleet-router OUIs (30-40) |
+| 30-49 | LOW | Smart home cameras (35-40), uncorroborated vehicle names or fleet-router OUIs (30-40), access point of a camera maker or with a generic setup-mode name (35) |
 | 0-29 | INFO | Devices probing for a surveillance network name (20) |
 
-Anomalies from `RogueWifiMonitor` (evil twin, following network, deauth, karma, surveillance van) take their level from the anomaly's confidence (LOW / MEDIUM / HIGH / CRITICAL map to the same threat levels), not from a pattern score.
+Anomalies from `RogueWifiMonitor` (evil twin, following network, deauth, karma, surveillance van, hidden camera) take their level from the anomaly's confidence (LOW / MEDIUM / HIGH / CRITICAL map to the same threat levels), not from a pattern score.
 
 ### Pattern Matching Confidence
 
@@ -1319,7 +1329,7 @@ flowchart TD
 | Security Downgrade | `WIFI_SECURITY_DOWNGRADE` | Connected network's security weakened |
 | Link State Anomaly | `WIFI_LINK_STATE_ANOMALY` | Connectivity state anomaly on the connected network |
 
-`WIFI_HIDDEN_CAMERA`, `WIFI_ROGUE_AP` and `WIFI_SIGNAL_ANOMALY` exist as enum values, but no code path on this branch reports an anomaly of those kinds from the platform scan; hidden cameras are stored as `SSID_PATTERN` matches.
+`WIFI_ROGUE_AP` and `WIFI_SIGNAL_ANOMALY` exist as enum values, but no code path reports an anomaly of those kinds from the platform scan (the monitor's `ROGUE_AP`, `SUSPICIOUS_OPEN_NETWORK` and `SIGNAL_ANOMALY` anomaly types are never raised). `WIFI_HIDDEN_CAMERA` is stored for a hidden-camera access point that the monitor finds and the signature database does not match (section 6); a network the signature database matches is stored as an `SSID_PATTERN` or `MAC_PREFIX` match.
 
 ---
 

@@ -49,7 +49,7 @@ make sideload                            # Build + install + launch debug APK
 | `BleDetectionHandler.kt` | + `BleDetectionModels.kt`, `BleSpamDetection.kt`, `BleTrackerAnalysis.kt`, `BleSignatureChecks.kt` | Models, spam detection, tracker/following analysis, signature checks and prompts |
 | `CellularMonitor.kt` | + `CellularMonitorAnalysis.kt`, `CellularMonitorScoring.kt`, `CellularMonitorDescriptions.kt`, `CellularMonitorPersistence.kt`, `CellularMonitorSnapshots.kt` | Anomaly analysis, IMSI-catcher scoring, wording, persistence, cell snapshots |
 | `GnssSatelliteMonitor.kt` | + `GnssSatelliteMonitorAnalysis.kt`, `...Patterns.kt`, `...Conversion.kt`, `...Measurements.kt` | Spoofing/jamming analysis, attack patterns, analysis building, raw measurements |
-| `SatelliteMonitor.kt` | + `...Connection.kt`, `...AnomalyChecks.kt`, `...Manager.kt`, `...Conversion.kt` | Heuristics, telephony handlers, connection checks, SatelliteManager probing |
+| `SatelliteMonitor.kt` | + `...Connection.kt`, `...AnomalyChecks.kt`, `...Manager.kt`, `...Conversion.kt` | Telephony handlers and connection detection, connection anomaly checks, SatelliteManager probing, anomaly-to-detection mapping |
 | `SatelliteDetectionHeuristics.kt` | + `SatelliteDetectionHeuristicsLlmText.kt`, `...Environment.kt`, `...Rules.kt` | LLM text, environment detection, rule tables |
 | `UltrasonicDetector.kt` | + `UltrasonicDetectorAnalysis.kt`, `...Descriptions.kt`, `...ScanProcessing.kt` | Beacon analysis, wording, per-scan processing |
 | `RogueWifiMonitor.kt` | + `RogueWifiEvilTwinDetection.kt`, `RogueWifiNetworkAnalysis.kt` | Evil twin, per-network and following analysis |
@@ -109,20 +109,20 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `detection/handler/WifiDetectionHandler.kt` | 1,479 | WiFi detection: SSID pattern matching, evil twin, deauth, hidden camera, following network |
 | `detection/handler/CellularDetectionHandler.kt` | 1,003 | Cellular detection: IMSI catcher scoring, encryption downgrade, cell switching, signal anomalies |
 | `detection/handler/SatelliteDetectionHandler.kt` | 1,416 | Satellite/NTN detection: forced handoff, timing anomaly, orbit analysis |
-| `detection/handler/DetectionHandler.kt` | 1,161 | Base detection handler interface and shared types (DetectionContext, DetectionResult, DeviceTypeProfile) |
+| `detection/handler/DetectionHandler.kt` | 801 | Base detection handler interface and shared types (DetectionContext, DetectionResult, DeviceTypeProfile) |
 | `detection/handler/GnssDetectionHandler.kt` | 1,191 | GNSS spoofing/jamming detection: C/N0 analysis, geometry anomaly, constellation checks |
 | `detection/handler/RfDetectionHandler.kt` | 910 | RF spectrum detection: jammers, drones, hidden transmitters (requires Flipper Zero) |
 | `detection/handler/UltrasonicDetectionHandler.kt` | 821 | Ultrasonic beacon detection: ad tracking, retail beacons, cross-device linking |
-| `detection/ThreatScoring.kt` | 606 | Threat score calculation: confidence adjustments, base likelihoods, severity levels, `reconcile` (impact factors are in `ImpactFactors.kt`)
-| `detection/ImpactFactors.kt` | 129 | The one impact-factor table, one entry per `DeviceType` (enforced by `ImpactFactorsTest`) |
-| `detection/DetectionRegistry.kt` | 632 | Registry that maps protocols and device types to their detection handlers |
+| `detection/ThreatScoring.kt` | 618 | Threat score calculation: confidence adjustments, base likelihoods, severity levels, `reconcile` (impact factors are in `ImpactFactors.kt`)
+| `detection/ImpactFactors.kt` | 132 | The one impact-factor table, one entry per `DeviceType` (enforced by `ImpactFactorsTest`) |
+| `detection/DetectionRegistry.kt` | 397 | Registry that maps protocols and device types to their detection handlers |
 | `detection/handler/LearnedSignatureHandler.kt` | 762 | Matches user-confirmed (learned) device signatures |
 | `detection/handler/BleSignatureChecks.kt` | 685 | BLE signature checks and prompts (extension functions on `BleDetectionHandler`) |
 | `detection/handler/BleTrackerAnalysis.kt` | 643 | Tracker classification, possession signal and following analysis |
 | `detection/handler/BleSpamDetection.kt` | 604 | BLE spam detection (Apple proximity / Fast Pair floods) |
 | `detection/config/DetectionConfig.kt` | 998 | Unified detection configuration: per-protocol configs, device overrides, import/export |
 | `detection/config/DetectionConstants.kt` | 466 | Centralized threshold and timing constants for all 7 detection protocols |
-| `detection/config/ThresholdMapping.kt` | 240 | Maps user threshold sliders to detector thresholds (defaults = built-in constants) |
+| `detection/config/ThresholdMapping.kt` | 278 | Maps user threshold sliders to detector thresholds (defaults = built-in constants) |
 | `detection/config/ProtocolConfigGson.kt` | 88 | Gson adapters for per-protocol config import/export |
 | `detection/handler/BleSpamAttribution.kt` | 159 | BLE spam: which adverts count (excludes bonded / steady long-lived accessories), source attribution, median RSSI |
 | `detection/gnss/GnssConstellationMatcher.kt` | 145 | Expected vs observed GNSS constellations; not scored when too few satellites are tracked |
@@ -145,7 +145,7 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `data/model/SsidPatterns.kt` | 663 | WiFi SSID regex patterns: Flock Safety, police tech, forensics, smart home, traffic, pineapple |
 | `data/model/BleNamePatterns.kt` | 631 | BLE name regex patterns: body cameras, vehicle systems, trackers, Flipper, Hak5, SDR, RFID tools |
 | `data/model/DeviceTypeInfoEntries.kt` | 1,289 | Per-device-type descriptions, capabilities, privacy concerns, recommendations, source URLs |
-| `data/DetectionSettings.kt` | 1,118 | User-facing detection settings: per-protocol pattern enums, threshold configs, DataStore persistence |
+| `data/DetectionSettings.kt` | 1,147 | User-facing detection settings: per-protocol pattern enums, threshold configs, DataStore persistence |
 | `data/QuietTrackerPolicy.kt` | 185 | "Quiet trackers" rule: which tracker rows and pattern cards are quieted (see Key Constraints) |
 | `data/NukeSettings.kt` | 745 | Nuke trigger settings (USB, failed auth, dead man's switch, network isolation, SIM removal, rapid reboot, geofence, duress PIN) |
 | `data/repository/Database.kt` | 1,057 | Room database with SQLCipher encryption, DAOs, migrations |
@@ -182,7 +182,7 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `service/WifiScanController.kt` | 647 | WiFi scan request pacing (throttle budget, idle pause, monitor-mode hold-back); pure logic |
 | `service/ScanningServiceIpc.kt` | 375 | IPC protocol object: message and key constants shared by service and client
 | `service/ScanningServiceBroadcaster.kt` | 730 | IPC broadcast helpers: message serialization, client notification, dead client cleanup |
-| `service/SubsystemManager.kt` | 1,115 | Subsystem start/stop for all 7 detection protocols (cellular, satellite, GNSS, RF, ultrasonic, etc.) |
+| `service/SubsystemManager.kt` | 1,130 | Subsystem start/stop for all 7 detection protocols (cellular, satellite, GNSS, RF, ultrasonic, etc.) |
 | `service/DetectionProcessor.kt` | 1,036 | Detection result handling: database storage, privacy filtering, alerts, automation broadcasts |
 | `service/ScanningServiceState.kt` | 308 | Shared state flows for cross-process communication (process-local, synced via IPC) |
 | `service/ScanningServiceModels.kt` | 205 | Data classes: ScanConfig, SeenDevice, ScanStatus (extracted for testability) |
@@ -191,12 +191,12 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `service/CellularMonitorRadioWatch.kt` | ~220 | CellInfo inputs (neighbour count, timing advance, info age), service-state reset and glue between `CellularMonitor` and the rules |
 | `service/RogueWifiHiddenCamera.kt` | ~140 | Rating of hidden-camera WiFi matches: maker-only or generic setup-mode name LOW, camera name MEDIUM, never HIGH; 30-minute per-network cooldown |
 | `service/telephony/ListenerSignatureCheck.kt` | ~45 | Reflection check that `OemSecurityCallback` implements the platform's hidden listener interfaces; a mismatch is logged and shown in the status |
-| `service/telephony/OemTelephonyMonitor.kt` | 761 | Cellular features that need system/OEM privileges: modem security events (null/weak cipher, identifier disclosure) and related monitors |
+| `service/telephony/OemTelephonyMonitor.kt` | 789 | Cellular features that need system/OEM privileges: modem security events (null/weak cipher, identifier disclosure) and related monitors |
 | `service/UltrasonicDetector.kt` | 1,181 | Audio capture and ultrasonic beacon detection core (spectrum maths in `UltrasonicSpectrum.kt`; analysis, wording and per-scan processing in `UltrasonicDetector*.kt`)
 | `service/UltrasonicSpectrum.kt` | 137 | Hann-windowed spectrum of the ultrasonic band: dBFS peaks per 100 Hz bucket, median noise floor |
 | `service/ServiceSettingsCollectors.kt` | 246 | Settings collectors of the scanning service; applies detection settings and threshold sliders to detectors |
 | `service/nuke/NukeTriggerMonitor.kt` | 181 | Runtime relay of connectivity / USB-state events (not delivered to manifest receivers) to the nuke trigger receivers |
-| `service/RogueWifiMonitor.kt` | 1,254 | Rogue AP detection core; evil twin and per-network/following analysis are in `RogueWifiEvilTwinDetection.kt`, `RogueWifiNetworkAnalysis.kt`
+| `service/RogueWifiMonitor.kt` | 1,225 | Rogue AP detection core; evil twin and per-network/following analysis are in `RogueWifiEvilTwinDetection.kt`, `RogueWifiNetworkAnalysis.kt`
 | `service/RfSignalAnalyzer.kt` | 1,214 | RF environment analysis that uses WiFi scan data as a proxy for the RF spectrum: jammer, drone, hidden transmitter indicators (hidden-network analysis and debug export in separate files)
 | `service/WifiMonitorSubsystem.kt` | 349 | WiFi monitor-mode capture in the scanning service (OEM images with the sniffer daemon) |
 | `service/EspSnifferSubsystem.kt` | 300 | ESP32 USB sniffer boards in the scanning service |
@@ -205,7 +205,7 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `monitoring/SatelliteMonitor.kt` | 1,414 | NTN/satellite connection monitoring core: state tracking, anomaly types; heuristics, telephony handlers, connection checks and SatelliteManager probing are in `SatelliteMonitor*.kt`
+| `monitoring/SatelliteMonitor.kt` | 1,346 | NTN/satellite connection monitoring core: state tracking, anomaly types; telephony handlers, connection anomaly checks, SatelliteManager probing and anomaly-to-detection mapping are in `SatelliteMonitor*.kt`
 | `monitoring/GnssSatelliteMonitor.kt` | 1,255 | GNSS satellite monitoring core; spoofing/jamming analysis, attack patterns, conversion and raw measurements are in `GnssSatelliteMonitor*.kt`
 | `monitoring/SatelliteDetectionHeuristics.kt` | 1,455 | Satellite-specific heuristics; LLM text, environment detection and rule tables are in `SatelliteDetectionHeuristics*.kt`
 | `monitoring/ScannerThreadingMonitor.kt` | 805 | Scanner thread health monitoring: deadlock detection, duty cycle tracking |
@@ -276,7 +276,7 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `scanner/system/SystemCellularScanner.kt` | 663 | System-privileged cellular scanner: real IMEI/IMSI, continuous monitoring |
 | `security/AppLockManager.kt` | 931 | App lock: PIN, biometrics, duress PIN detection |
 | `security/NukeManager.kt` | 629 | Executes the emergency wipe (database, settings, cache, optional multi-pass overwrite) |
-| `shannon/ShannonDiagMonitor.kt` | 663 | Reads Samsung Shannon modem diagnostics from `/dev/umts_dm0` (OEM flavor only) |
+| `shannon/ShannonDiagMonitor.kt` | 665 | Reads Samsung Shannon modem diagnostics from `/dev/umts_dm0` (OEM flavor only) |
 | `shannon/ShannonStatusReport.kt` | ~100 | Shannon monitor state as sent to the UI over IPC (`KEY_SHANNON_STATUS`) and shown on the Service Health screen |
 | `shannon/ShannonModemIdentity.kt` | ~55 | Modem name from the baseband version prefix (`g5300` / `g5400`), device code name as fallback; never from `ro.hardware.chipname` |
 | `shannon/sdm/NasMessageParser.kt` | 680 | Parses layer-3 signalling carried in SDM frames into IMSI-catcher-relevant events |
@@ -312,7 +312,7 @@ One row per feature; each package has small, single-purpose files (none over ~60
 | WiFi monitor mode | `scanner/monitor/` (pcap, radiotap and 802.11 header parsers, aggregator, deauth flood detector, raw-frame detectors, daemon protocol, scanner), `service/WifiMonitorSubsystem.kt`, `service/WifiRawFrameDetections.kt`, shell switch `app/src/oem/java/com/flockyou/monitor/WifiMonitorShellReceiver.kt`, `docs/WIFI_MONITOR_DAEMON.md` | Raw 802.11 frame capture from an OS-side sniffer daemon over a local socket (OEM images that ship it). Receive-only. Access points enter the normal WiFi path through `processWifiResults`; adds real deauth-flood detection and OUI checks of client stations |
 | ESP32 USB sniffer | `scanner/esp/` (framing, protocol records, BLE advertising data, board session, USB transport, role assignment, RF energy detector, source arbitration, manager), `service/EspSnifferSubsystem.kt`, `data/EspSnifferSettings.kt`, `ui/screens/EspSnifferSettingsEntry.kt`, firmware in `esp32_sniffer/`, contract in `docs/ESP32_SNIFFER_PROTOCOL.md` | Raw WiFi frames, BLE advertisements, 802.15.4 frames and RF levels from an ESP32 board on USB; all flavours, receive-only, no Flipper. WiFi frames reuse the monitor-mode aggregator and detectors (`RawFrameSource`) |
 | WiFi presence check ("active confirm") | `scanner/probes/ActiveConfirmGate.kt`, `ActiveConfirmControl.kt`, `scanner/monitor/PublicActionFrames.kt`, `MonitorActionClient.kt`, `service/ActiveConfirmController.kt`, `ActiveConfirmEngine.kt`, `ui/components/ActiveConfirm.kt`, `ui/screens/ActiveConfirmViewModel.kt` | The one WiFi transmission: one unicast public action frame to a WiFi detection the user picked, answer "acknowledged" or not, through the monitor daemon's `ACTION` command. Sent by the scanning service only, behind the active-probe authorization gate |
-| Shannon modem diagnostics | `shannon/` (capability detector, diag monitor, reconnect policy), `shannon/sdm/` (SDM frame parser, commands, NAS parser), `oem/SHANNON_INTEGRATION.md`, `oem/sepolicy/`, `docs/shannon-modem-diagnostic-implementation.md` | NAS/RRC signalling from Samsung Shannon modems (`/dev/umts_dm0`) for IMSI-catcher evidence. OEM flavor only (`FEATURE_SHANNON_DIAG_ENABLED` is false in sideload and system); needs an image that grants access to the node. Broadcasts `com.flockyou.SHANNON_SDM_ANOMALY` |
+| Shannon modem diagnostics | `shannon/` (capability detector, modem identity, diag monitor, reconnect policy, status report), `shannon/sdm/` (SDM frame parser, commands, NAS parser), `oem/SHANNON_INTEGRATION.md`, `oem/sepolicy/`, `docs/shannon-modem-diagnostic-implementation.md` | NAS signalling (RRC is not requested or decoded) from Samsung Shannon modems (`/dev/umts_dm0`) for IMSI-catcher evidence. OEM flavor only (`FEATURE_SHANNON_DIAG_ENABLED` is false in sideload and system); needs an image that grants access to the node. Broadcasts `com.flockyou.SHANNON_SDM_ANOMALY` |
 | Quiet trackers | `data/QuietTrackerPolicy.kt`, `service/QuietTrackerGate.kt`, `DetectionSettings.quietAirTags` / `quietTiles` / `quietSmartTags` | Per-brand switches, off by default, that hold back the alert and hide the History row (and tracker-only pattern cards) of ordinary AirTags, Tiles and SmartTags; rules in Key Constraints |
 | Design system | `design-system/` (not in the APK), `scripts/design_tokens.py`, `ui/theme/FlockTokens.kt`, generated `ui/theme/DesignTokens.kt`, `ui/components/SeverityComponents.kt`, `FeedbackStates.kt`, `SettingsRows.kt`, `ConfirmDialog.kt` | Tokens, shared components, preview cards for `/design-sync`; `design-system/ADOPTION.md` is the checklist for a new screen |
 
@@ -732,4 +732,4 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 ## Project Setup
 
 - Android Studio Ladybug (2024.2.1)+, JDK 17, Android SDK 34
-- CI: GitHub Actions (`.github/workflows/android-ci.yml`: build and unit tests per flavor, lint, manual release; `release-on-tag.yml`; `design-tokens.yml`; `esp32-sniffer-tests.yml`; `flipper-fap-ci.yml`), uses `SKIP_FLIPPER_BUILD=true` in CI
+- CI: GitHub Actions (`.github/workflows/android-ci.yml`: build and unit tests per flavor, lint, manual release; `release-on-tag.yml`; `design-tokens.yml`; `esp32-sniffer-tests.yml`; `flipper-fap-ci.yml`). `SKIP_FLIPPER_BUILD=true` is the workflow default in `android-ci.yml` and `release-on-tag.yml`; their release build steps and the `bundle-fap` job install `ufbt` and set it to `false`, so release APKs carry a Flipper app built from the same commit (`scripts/ci-check-bundled-fap.sh` fails the job otherwise)
