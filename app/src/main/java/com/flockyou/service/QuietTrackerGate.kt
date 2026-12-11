@@ -19,7 +19,8 @@ import com.flockyou.data.model.Detection
  * UpsertResult.Outcome.ESCALATED -> alertUser) is no longer quieted and alerts as with the
  * setting off. Joining a correlation does not pass through alertUser, so the ids that were
  * quieted are remembered here and [alertQuietedTrackersInCorrelations] raises the alert they
- * never had once a correlation pass includes them.
+ * never had once a correlation pass has a following pattern for them. Being near other
+ * devices (the co-presence correlations) does not release it.
  */
 internal object QuietedTrackerLedger {
     private const val MAX_IDS = 500
@@ -54,13 +55,18 @@ internal fun ScanningService.isQuietedTrackerNow(detection: Detection): Boolean 
  * with the switch off.
  */
 internal suspend fun ScanningService.alertQuietedTrackersInCorrelations(threats: List<CorrelatedThreat>) {
-    val counted = QuietTrackerPolicy.correlatedIds(threats)
+    val counted = QuietTrackerPolicy.releasingCorrelations(threats)
     if (counted.isEmpty()) return
     val members = threats.flatMap { it.detections }.filter { it.id in counted }.distinctBy { it.id }
     for (detection in members) {
         if (isQuietedTrackerNow(detection)) continue
         if (!QuietedTrackerLedger.takeIfQuieted(detection.id)) continue
-        Log.w("ScanningService", "Quieted tracker joined a correlation, alerting now")
+        // Type names only: shows on a device which correlation released the alert
+        Log.w(
+            "ScanningService",
+            "Quieted tracker joined a correlation, alerting now: ${counted[detection.id]?.name} " +
+                "(${detection.deviceType.name})"
+        )
         com.flockyou.surface.SurfaceUpdater.onDetection(this, detection)
         alertUser(detection, isOwnDevice = isOwnDeviceForAlerting(detection))
     }

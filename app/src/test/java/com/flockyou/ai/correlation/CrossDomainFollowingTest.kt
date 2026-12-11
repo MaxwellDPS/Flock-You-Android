@@ -137,4 +137,71 @@ class CrossDomainFollowingTest {
         }
         assertTrue(following().isEmpty())
     }
+
+    // ---- Quiet trackers: what releases a held-back alert (QuietTrackerPolicy) ----
+
+    @Test
+    fun `a quieted tracker that follows the user is released by its following pattern, passers-by are not`() = runTest {
+        val now = System.currentTimeMillis()
+        val quietedTypes = setOf(DeviceType.AIRTAG, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG)
+        // The follower: the same AirTag at three of the user's places, six minutes apart
+        val followerMac = "E1:00:00:00:00:01"
+        val follower = row("follower", followerMac, DeviceType.AIRTAG).copy(manufacturer = "Example")
+        var last = follower
+        listOf(13 * min, 7 * min, 1 * min).forEachIndexed { i, ago ->
+            val lat = 10.0 + i * 0.005
+            ledger.record(followerMac, "AIRTAG", "fam", -62, lat, 20.0, now - ago)
+            last = follower.copy(latitude = lat, longitude = 20.0, timestamp = now - ago)
+            analyzer.recordSighting(follower, last)
+        }
+        // The street right now: two AirTags and a Tile of passers-by and a camera, each seen once
+        val here = 10.0 + 2 * 0.005
+        fun once(d: Detection, i: Int) = d.copy(latitude = here + i * 0.0001, longitude = 20.0, timestamp = now - 20_000L - i * 1_000L)
+        val passers = listOf(
+            once(row("p1", "E2:00:00:00:00:01", DeviceType.AIRTAG).copy(manufacturer = "Example"), 1),
+            once(row("p2", "E2:00:00:00:00:02", DeviceType.AIRTAG).copy(manufacturer = "Example"), 2),
+            once(row("p3", "E2:00:00:00:00:03", DeviceType.TILE_TRACKER).copy(manufacturer = "Example2"), 3)
+        )
+        val camera = once(
+            Detection(
+                id = "cam", protocol = DetectionProtocol.WIFI, detectionMethod = DetectionMethod.SSID_PATTERN,
+                deviceType = DeviceType.FLOCK_SAFETY_CAMERA, ssid = "Example-0001", rssi = -60,
+                signalStrength = SignalStrength.GOOD, threatLevel = ThreatLevel.HIGH
+            ),
+            4
+        )
+        passers.forEach { analyzer.recordSighting(it, it) }
+
+        val threats = analyzer.analyzeCorrelations(passers + camera + last, timeWindowMs = 10 * min).correlatedThreats
+        val types = threats.map { it.correlationType }.toSet()
+        // The walk: the passers-by ARE members of co-presence correlations with the camera
+        assertTrue(types.toString(), CorrelationType.SPATIAL_CLUSTERING in types)
+        assertTrue(types.toString(), CorrelationType.FOLLOWING_PATTERN in types)
+        assertTrue(threats.any { t -> t.correlationType != CorrelationType.FOLLOWING_PATTERN &&
+            t.detections.any { it.id == "cam" } && t.detections.any { it.id == "p1" } })
+
+        val releasing = com.flockyou.data.QuietTrackerPolicy.releasingCorrelations(threats)
+        assertEquals(mapOf("follower" to CorrelationType.FOLLOWING_PATTERN), releasing)
+        assertTrue(!com.flockyou.data.QuietTrackerPolicy.isQuietedTracker(last, quietedTypes, releasing.keys))
+        for (p in passers) {
+            assertTrue(p.id, com.flockyou.data.QuietTrackerPolicy.isQuietedTracker(p, quietedTypes, releasing.keys))
+        }
+    }
+
+    @Test
+    fun `a tracker seen once next to a camera on a walk has no following pattern`() = runTest {
+        val now = System.currentTimeMillis()
+        // A walk: every 30 s another passer-by's AirTag, 40 m further on, each seen once
+        val rows = (0 until 20).map { i ->
+            val mac = "E3:00:00:00:00:%02X".format(i)
+            val t = now - 10 * min + i * 30_000L
+            val d = row("w$i", mac, DeviceType.AIRTAG).copy(latitude = 10.0 + i * 0.0004, longitude = 20.0, timestamp = t)
+            ledger.record(mac, "AIRTAG", "fam", -60 - (i % 5) * 6, d.latitude, d.longitude, t)
+            analyzer.recordSighting(d, d)
+            d
+        }
+        val threats = analyzer.analyzeCorrelations(rows, timeWindowMs = 10 * min).correlatedThreats
+        assertTrue(threats.none { it.correlationType == CorrelationType.FOLLOWING_PATTERN })
+        assertTrue(com.flockyou.data.QuietTrackerPolicy.correlatedIds(threats).isEmpty())
+    }
 }

@@ -75,8 +75,8 @@ internal const val PROTECTION_LEGEND =
 
 /** The quiet-tracker exceptions. They are fixed rules (QuietTrackerPolicy), not settings. */
 internal const val QUIET_TRACKERS_EXCEPTIONS =
-    "Always alerts, even when quiet: a tracker that follows you, any HIGH or CRITICAL threat, " +
-        "a tracker you confirmed as a threat, and one linked to other suspicious activity."
+    "Always alerts, even when quiet: a tracker that follows you (seen with you at several places), " +
+        "any HIGH or CRITICAL threat, and a tracker you confirmed as a threat."
 
 /** Preset descriptions as drawn in Protection.dc.html. */
 internal fun presetDescription(preset: ProtectionPreset): String = when (preset) {

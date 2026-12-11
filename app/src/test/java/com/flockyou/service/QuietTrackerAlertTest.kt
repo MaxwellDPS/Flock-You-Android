@@ -207,6 +207,62 @@ class QuietTrackerAlertTest {
         assertTrue(delivered(raised, settingOn = true).notify)
     }
 
+    private fun correlation(type: com.flockyou.ai.correlation.CorrelationType, vararg members: Detection) =
+        com.flockyou.ai.correlation.CorrelatedThreat(
+            id = "corr-${type.name}",
+            detections = members.toList(),
+            correlationType = type,
+            correlationScore = 0.6f,
+            timeWindow = 60_000L,
+            spatialProximity = null,
+            analysis = "test",
+            combinedThreatLevel = ThreatLevel.HIGH,
+            recommendations = emptyList()
+        )
+
+    /** The members [alertQuietedTrackersInCorrelations] would alert for, by the same rule. */
+    private fun released(threats: List<com.flockyou.ai.correlation.CorrelatedThreat>): List<String> {
+        val counted = QuietTrackerPolicy.releasingCorrelations(threats)
+        return threats.flatMap { it.detections }.filter { it.id in counted }.distinctBy { it.id }
+            .filterNot { QuietTrackerPolicy.isQuietedTracker(it, allThree, counted.keys) }
+            .filter { QuietedTrackerLedger.takeIfQuieted(it.id) }
+            .map { it.id }
+    }
+
+    @Test
+    fun `walking through a crowd next to a camera releases no held-back alert`() {
+        val a = airTag(); val b = airTag(); val t = tile()
+        val camera = airTag(ThreatLevel.HIGH, DetectionMethod.SSID_PATTERN, 80, DeviceType.FLOCK_SAFETY_CAMERA)
+            .copy(protocol = DetectionProtocol.WIFI, macAddress = null, ssid = "Example-0001")
+        listOf(a, b, t).forEach { QuietedTrackerLedger.markQuieted(it.id) }
+        val threats = com.flockyou.ai.correlation.CorrelationType.values()
+            .filter { it != com.flockyou.ai.correlation.CorrelationType.FOLLOWING_PATTERN &&
+                it != com.flockyou.ai.correlation.CorrelationType.IMSI_CATCHER_COMBO }
+            .map { correlation(it, a, b, t, camera) }
+        assertEquals(4, threats.size)
+        assertTrue(released(threats).isEmpty())
+        // still held: a later following pattern releases it
+        for (d in listOf(a, b, t)) {
+            assertFalse(delivered(d, settingOn = true, correlated = QuietTrackerPolicy.correlatedIds(threats)).notify)
+        }
+    }
+
+    @Test
+    fun `a following pattern releases the held-back alert of that tracker only, once, with the old decision`() {
+        val follower = tile(); val passerBy = airTag()
+        listOf(follower, passerBy).forEach { QuietedTrackerLedger.markQuieted(it.id) }
+        val threats = listOf(
+            correlation(com.flockyou.ai.correlation.CorrelationType.SPATIAL_CLUSTERING, follower, passerBy),
+            correlation(com.flockyou.ai.correlation.CorrelationType.FOLLOWING_PATTERN, follower)
+        )
+        assertEquals(listOf(follower.id), released(threats))
+        assertTrue("only once", released(threats).isEmpty())
+        val ids = QuietTrackerPolicy.correlatedIds(threats)
+        assertEquals(before(follower), delivered(follower, settingOn = true, correlated = ids))
+        assertTrue(delivered(follower, settingOn = true, correlated = ids).notify)
+        assertFalse(delivered(passerBy, settingOn = true, correlated = ids).notify)
+    }
+
     @Test
     fun `held-back alert is released once when the AirTag joins a correlation`() {
         QuietedTrackerLedger.markQuieted("air-1")
