@@ -1,30 +1,87 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.flockyou.ui.screens
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.flockyou.ui.components.headingSemantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.DangerZone
 import com.flockyou.data.NukeSettings
 import com.flockyou.data.NukeSettingsRepository
 import com.flockyou.security.AppLockManager
 import com.flockyou.security.DuressAuthenticator
+import com.flockyou.ui.components.ConfirmDialog
+import com.flockyou.ui.components.FlockTopBar
+import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.components.RawFieldsSection
+import com.flockyou.ui.components.StatusChip
+import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.TechnicalDetailsSection
+import com.flockyou.ui.theme.FlockTheme
+import com.flockyou.ui.theme.FlockYouTheme
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
-import java.util.UUID
 
-@OptIn(ExperimentalMaterial3Api::class)
+/*
+ * Settings > Privacy and security > Emergency wipe (Route.NukeSettings, only with OemFeatureFlags.NUKE_ENABLED).
+ *
+ * Triggers are configured first and armed separately: every trigger group is always visible and editable
+ * (NukeTriggerSections.kt), and nothing fires until the wipe is armed (each trigger path checks nukeEnabled).
+ * Arming asks for confirmation listing the triggers and the wipe scope; it is possible only once a trigger is
+ * configured (NukeArmingPolicy). Disarming is immediate. Danger zones are picked on a map (DangerZonePicker.kt).
+ */
+
+/** Picker target for a new zone. */
+private const val NEW_ZONE = "\u0000new"
+
 @Composable
 fun NukeSettingsScreen(
     nukeSettingsRepository: NukeSettingsRepository,
@@ -33,467 +90,158 @@ fun NukeSettingsScreen(
     onNavigateBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val settings by nukeSettingsRepository.settings.collectAsState(initial = NukeSettings())
+    val settings by nukeSettingsRepository.settings.collectAsStateWithLifecycle(initialValue = NukeSettings())
+    val update: NukeUpdate = remember(nukeSettingsRepository, scope) {
+        { block -> scope.launch { nukeSettingsRepository.block() } }
+    }
+
+    // Parsed once per change of the stored value, not on every recomposition
+    val zones = remember(settings.dangerZonesJson) { settings.getDangerZones() }
+    val enabledTriggers = remember(settings) { NukeArmingPolicy.enabledTriggerLabels(settings) }
+    val incompleteTriggers = remember(settings) { NukeArmingPolicy.incompleteTriggers(settings) }
 
     var showDuressPinDialog by remember { mutableStateOf(false) }
-    var showAddDangerZoneDialog by remember { mutableStateOf(false) }
+    var showRemoveDuressConfirm by remember { mutableStateOf(false) }
     var showArmConfirmDialog by remember { mutableStateOf(false) }
-    var expandedSection by remember { mutableStateOf<String?>(null) }
+    var zoneToDelete by remember { mutableStateOf<DangerZone?>(null) }
+    // Map picker target: null = closed, NEW_ZONE = add, otherwise the id of the zone being edited
+    var pickerTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    // Coordinate-entry dialog (builds without the map feature): null = closed, NEW_ZONE = add, otherwise zone id
+    var coordinatesTarget by rememberSaveable { mutableStateOf<String?>(null) }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Emergency Wipe") },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                }
-            )
-        }
-    ) { paddingValues ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Master Enable
-            item {
-                MasterEnableCard(
-                    enabled = settings.nukeEnabled,
-                    onEnabledChange = { enable ->
-                        if (enable) {
-                            // Arming re-activates every previously configured trigger at
-                            // once - require an explicit confirmation
-                            showArmConfirmDialog = true
-                        } else {
-                            scope.launch { nukeSettingsRepository.setNukeEnabled(false) }
-                        }
-                    }
-                )
-            }
-
-            if (settings.nukeEnabled) {
-                // Warning Banner
-                item {
-                    WarningBanner()
-                }
-
-                // USB/ADB Trigger
-                item {
-                    TriggerSection(
-                        title = "USB/ADB Detection",
-                        icon = Icons.Default.Usb,
-                        enabled = settings.usbTriggerEnabled,
-                        onEnabledChange = { scope.launch { nukeSettingsRepository.setUsbTriggerEnabled(it) } },
-                        expanded = expandedSection == "usb",
-                        onExpandChange = { expandedSection = if (it) "usb" else null },
-                        description = "Trigger when forensic tools connect via USB",
-                        whenEnabledText = "Data will be wiped if USB debugging or data connection is detected. Protects against forensic extraction tools.",
-                        whenDisabledText = "USB connections will not trigger any wipe. Device can be connected to computers without protection."
-                    ) {
-                        SwitchSetting(
-                            label = "Trigger on data connection",
-                            checked = settings.usbTriggerOnDataConnection,
-                            onCheckedChange = { scope.launch { nukeSettingsRepository.setUsbTriggerOnDataConnection(it) } }
-                        )
-                        SwitchSetting(
-                            label = "Trigger when ADB detected",
-                            checked = settings.usbTriggerOnAdbConnection,
-                            onCheckedChange = { scope.launch { nukeSettingsRepository.setUsbTriggerOnAdbConnection(it) } }
-                        )
-                        SliderSetting(
-                            label = "Delay before wipe",
-                            value = settings.usbTriggerDelaySeconds.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setUsbTriggerDelaySeconds(it.toInt()) } },
-                            valueRange = 0f..60f,
-                            valueLabel = "${settings.usbTriggerDelaySeconds}s",
-                            steps = 59,
-                            minLabel = "Instant",
-                            maxLabel = "1 minute"
-                        )
-                    }
-                }
-
-                // Failed Auth Trigger
-                item {
-                    TriggerSection(
-                        title = "Failed Authentication",
-                        icon = Icons.Default.Lock,
-                        enabled = settings.failedAuthTriggerEnabled,
-                        onEnabledChange = { scope.launch { nukeSettingsRepository.setFailedAuthTriggerEnabled(it) } },
-                        expanded = expandedSection == "auth",
-                        onExpandChange = { expandedSection = if (it) "auth" else null },
-                        description = "Trigger after multiple failed unlock attempts",
-                        whenEnabledText = "Data wiped after ${settings.failedAuthThreshold} failed PIN/password attempts. Protects against brute-force attacks.",
-                        whenDisabledText = "Unlimited unlock attempts allowed. No protection against someone guessing your PIN."
-                    ) {
-                        SliderSetting(
-                            label = "Failed attempts threshold",
-                            value = settings.failedAuthThreshold.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setFailedAuthThreshold(it.toInt()) } },
-                            valueRange = 3f..50f,
-                            valueLabel = "${settings.failedAuthThreshold} attempts",
-                            steps = 46,
-                            minLabel = "3 attempts",
-                            maxLabel = "50 attempts"
-                        )
-                        SliderSetting(
-                            label = "Reset counter after",
-                            value = settings.failedAuthResetHours.toFloat(),
-                            // Same 1..168 h bound as NukeSettingsRepository.setFailedAuthResetHours,
-                            // snapping to whole hours.
-                            onValueChange = { scope.launch { nukeSettingsRepository.setFailedAuthResetHours(it.roundToInt()) } },
-                            valueRange = 1f..168f,
-                            valueLabel = "${settings.failedAuthResetHours} hours",
-                            steps = 166,
-                            minLabel = "1 hour",
-                            maxLabel = "7 days"
-                        )
-                    }
-                }
-
-                // Dead Man's Switch
-                item {
-                    TriggerSection(
-                        title = "Dead Man's Switch",
-                        icon = Icons.Default.Timer,
-                        enabled = settings.deadManSwitchEnabled,
-                        onEnabledChange = { scope.launch { nukeSettingsRepository.setDeadManSwitchEnabled(it) } },
-                        expanded = expandedSection == "deadman",
-                        onExpandChange = { expandedSection = if (it) "deadman" else null },
-                        description = "Wipe if not authenticated within time limit",
-                        whenEnabledText = "Data wiped after ${formatHours(settings.deadManSwitchHours)} without unlocking the app. Protects if you become incapacitated.",
-                        whenDisabledText = "No time-based protection. Data remains indefinitely even if you cannot access the device."
-                    ) {
-                        SliderSetting(
-                            label = "Time until wipe",
-                            value = settings.deadManSwitchHours.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setDeadManSwitchHours(it.toInt()) } },
-                            valueRange = 1f..168f,
-                            valueLabel = formatHours(settings.deadManSwitchHours),
-                            minLabel = "1 hour",
-                            maxLabel = "7 days"
-                        )
-                        SwitchSetting(
-                            label = "Show warning before wipe",
-                            checked = settings.deadManSwitchWarningEnabled,
-                            onCheckedChange = { scope.launch { nukeSettingsRepository.setDeadManSwitchWarningEnabled(it) } }
-                        )
-                        // The warning has to come before the wipe: limit the lead time
-                        // to less than the time until wipe
-                        val maxWarningHours = (settings.deadManSwitchHours - 1).coerceIn(1, 48)
-                        if (settings.deadManSwitchWarningEnabled && maxWarningHours > 1) {
-                            SliderSetting(
-                                label = "Warning before wipe",
-                                value = settings.deadManSwitchWarningHours.coerceIn(1, maxWarningHours).toFloat(),
-                                onValueChange = { scope.launch { nukeSettingsRepository.setDeadManSwitchWarningHours(it.toInt()) } },
-                                valueRange = 1f..maxWarningHours.toFloat(),
-                                valueLabel = "${settings.deadManSwitchWarningHours.coerceIn(1, maxWarningHours)} hours",
-                                steps = (maxWarningHours - 2).coerceAtLeast(0),
-                                minLabel = "1 hour",
-                                maxLabel = formatHours(maxWarningHours)
-                            )
-                        }
-                    }
-                }
-
-                // Network Isolation
-                item {
-                    TriggerSection(
-                        title = "Network Isolation",
-                        icon = Icons.Default.AirplanemodeActive,
-                        enabled = settings.networkIsolationTriggerEnabled,
-                        onEnabledChange = { scope.launch { nukeSettingsRepository.setNetworkIsolationTriggerEnabled(it) } },
-                        expanded = expandedSection == "network",
-                        onExpandChange = { expandedSection = if (it) "network" else null },
-                        description = "Trigger when device is isolated from networks",
-                        whenEnabledText = "Data wiped after ${settings.networkIsolationHours} hours of complete network isolation. Protects in Faraday cage scenarios.",
-                        whenDisabledText = "Airplane mode and network isolation will not trigger wipe. Device can be isolated indefinitely."
-                    ) {
-                        SliderSetting(
-                            label = "Hours offline before wipe",
-                            value = settings.networkIsolationHours.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setNetworkIsolationHours(it.toInt()) } },
-                            valueRange = 1f..48f,
-                            valueLabel = "${settings.networkIsolationHours} hours",
-                            steps = 46,
-                            minLabel = "1 hour",
-                            maxLabel = "2 days"
-                        )
-                        SwitchSetting(
-                            label = "Require both airplane mode AND no network",
-                            checked = settings.networkIsolationRequireBoth,
-                            onCheckedChange = { scope.launch { nukeSettingsRepository.setNetworkIsolationRequireBoth(it) } }
-                        )
-                    }
-                }
-
-                // SIM Removal
-                item {
-                    TriggerSection(
-                        title = "SIM Removal",
-                        icon = Icons.Default.SimCard,
-                        enabled = settings.simRemovalTriggerEnabled,
-                        onEnabledChange = { scope.launch { nukeSettingsRepository.setSimRemovalTriggerEnabled(it) } },
-                        expanded = expandedSection == "sim",
-                        onExpandChange = { expandedSection = if (it) "sim" else null },
-                        description = "Trigger when SIM card is removed",
-                        whenEnabledText = "Data wiped ${formatSeconds(settings.simRemovalDelaySeconds)} after SIM removal. Protects if someone tries to prevent tracking.",
-                        whenDisabledText = "SIM card can be removed without consequence. Common forensic technique to disable tracking."
-                    ) {
-                        SliderSetting(
-                            label = "Delay after SIM removal",
-                            value = settings.simRemovalDelaySeconds.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setSimRemovalDelaySeconds(it.toInt()) } },
-                            valueRange = 0f..600f,
-                            valueLabel = formatSeconds(settings.simRemovalDelaySeconds)
-                        )
-                        SwitchSetting(
-                            label = "Only if SIM was previously present",
-                            checked = settings.simRemovalTriggerOnPreviouslyPresent,
-                            onCheckedChange = { scope.launch { nukeSettingsRepository.setSimRemovalTriggerOnPreviouslyPresent(it) } }
-                        )
-                    }
-                }
-
-                // Rapid Reboot
-                item {
-                    TriggerSection(
-                        title = "Rapid Reboot Detection",
-                        icon = Icons.Default.RestartAlt,
-                        enabled = settings.rapidRebootTriggerEnabled,
-                        onEnabledChange = { scope.launch { nukeSettingsRepository.setRapidRebootTriggerEnabled(it) } },
-                        expanded = expandedSection == "reboot",
-                        onExpandChange = { expandedSection = if (it) "reboot" else null },
-                        description = "Trigger when device reboots suspiciously fast",
-                        whenEnabledText = "Data wiped if device reboots ${settings.rapidRebootCount} times in ${settings.rapidRebootWindowMinutes} minutes. Detects boot-loop forensic attacks.",
-                        whenDisabledText = "Multiple rapid reboots will not trigger wipe. Forensic tools may exploit boot sequences."
-                    ) {
-                        SliderSetting(
-                            label = "Reboot count threshold",
-                            value = settings.rapidRebootCount.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setRapidRebootCount(it.toInt()) } },
-                            valueRange = 2f..10f,
-                            valueLabel = "${settings.rapidRebootCount} reboots"
-                        )
-                        SliderSetting(
-                            label = "Time window",
-                            value = settings.rapidRebootWindowMinutes.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setRapidRebootWindowMinutes(it.toInt()) } },
-                            valueRange = 1f..30f,
-                            valueLabel = "${settings.rapidRebootWindowMinutes} minutes"
-                        )
-                    }
-                }
-
-                // Geofence
-                item {
-                    val zoneCount = settings.getDangerZones().size
-                    TriggerSection(
-                        title = "Geofence (Danger Zones)",
-                        icon = Icons.Default.LocationOn,
-                        enabled = settings.geofenceTriggerEnabled,
-                        onEnabledChange = { scope.launch { nukeSettingsRepository.setGeofenceTriggerEnabled(it) } },
-                        expanded = expandedSection == "geofence",
-                        onExpandChange = { expandedSection = if (it) "geofence" else null },
-                        description = "Trigger when entering specific locations",
-                        whenEnabledText = "Data wiped when entering ${if (zoneCount > 0) "$zoneCount configured danger zone${if (zoneCount > 1) "s" else ""}" else "configured danger zones"}. Protects at known hostile locations.",
-                        whenDisabledText = "Location-based triggers disabled. Device can be taken anywhere without automatic wipe."
-                    ) {
-                        val dangerZones = settings.getDangerZones()
-
-                        SliderSetting(
-                            label = "Delay when entering zone",
-                            value = settings.geofenceTriggerDelaySeconds.toFloat(),
-                            onValueChange = { scope.launch { nukeSettingsRepository.setGeofenceTriggerDelaySeconds(it.toInt()) } },
-                            valueRange = 0f..300f,
-                            valueLabel = formatSeconds(settings.geofenceTriggerDelaySeconds)
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Text(
-                            text = "Danger Zones (${dangerZones.size})",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-
-                        dangerZones.forEach { zone ->
-                            DangerZoneItem(
-                                zone = zone,
-                                onRemove = {
-                                    scope.launch { nukeSettingsRepository.removeDangerZone(zone.id) }
-                                }
-                            )
-                        }
-
-                        TextButton(
-                            onClick = { showAddDangerZoneDialog = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Add Danger Zone")
-                        }
-                    }
-                }
-
-                // Duress PIN
-                item {
-                    TriggerSection(
-                        title = "Duress PIN",
-                        icon = Icons.Default.Warning,
-                        enabled = settings.duressPinEnabled,
-                        onEnabledChange = { scope.launch { nukeSettingsRepository.setDuressPinEnabled(it) } },
-                        expanded = expandedSection == "duress",
-                        onExpandChange = { expandedSection = if (it) "duress" else null },
-                        description = "Secondary PIN that wipes data instead of unlocking",
-                        whenEnabledText = "Entering duress PIN wipes all data and shows fake app. Use when forced to unlock under coercion.",
-                        whenDisabledText = "No duress mechanism available. No way to secretly wipe data when forced to unlock."
-                    ) {
-                        val isPinSet = settings.duressPinHash.isNotBlank()
-
-                        if (isPinSet) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Duress PIN is set")
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                        }
-
-                        Button(
-                            onClick = { showDuressPinDialog = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(if (isPinSet) "Change Duress PIN" else "Set Duress PIN")
-                        }
-
-                        if (isPinSet) {
-                            TextButton(
-                                onClick = { scope.launch { duressAuthenticator.removeDuressPin() } },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.textButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error
-                                )
-                            ) {
-                                Text("Remove Duress PIN")
-                            }
-                        }
-
-                        SwitchSetting(
-                            label = "Show fake empty app after duress",
-                            checked = settings.duressPinShowFakeApp,
-                            onCheckedChange = { scope.launch { nukeSettingsRepository.setDuressPinShowFakeApp(it) } }
-                        )
-                    }
-                }
-
-                // Wipe Options Section
-                item {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "WIPE OPTIONS",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                item {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            SwitchSetting(
-                                label = "Wipe detection database",
-                                checked = settings.wipeDatabase,
-                                onCheckedChange = { scope.launch { nukeSettingsRepository.setWipeDatabase(it) } }
-                            )
-                            SwitchSetting(
-                                label = "Wipe app settings",
-                                checked = settings.wipeSettings,
-                                onCheckedChange = { scope.launch { nukeSettingsRepository.setWipeSettings(it) } }
-                            )
-                            SwitchSetting(
-                                label = "Wipe cache",
-                                checked = settings.wipeCache,
-                                onCheckedChange = { scope.launch { nukeSettingsRepository.setWipeCache(it) } }
-                            )
-                            Divider(modifier = Modifier.padding(vertical = 8.dp))
-                            SwitchSetting(
-                                label = "Secure wipe (overwrite before delete)",
-                                checked = settings.secureWipe,
-                                onCheckedChange = { scope.launch { nukeSettingsRepository.setSecureWipe(it) } }
-                            )
-                            if (settings.secureWipe) {
-                                SliderSetting(
-                                    label = "Overwrite passes",
-                                    value = settings.secureWipePasses.toFloat(),
-                                    onValueChange = { scope.launch { nukeSettingsRepository.setSecureWipePasses(it.toInt()) } },
-                                    valueRange = 1f..7f,
-                                    valueLabel = "${settings.secureWipePasses} passes",
-                                    steps = 5,
-                                    minLabel = "1 pass",
-                                    maxLabel = "7 passes (DoD)"
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                FlashStorageLimitationNotice()
-                            }
-                        }
-                    }
-                }
-
-                item {
-                    Spacer(modifier = Modifier.height(32.dp))
-                }
+    val openZoneEditor: (String) -> Unit = { target ->
+        if (OemFeatureFlags.MAP_ENABLED) pickerTarget = target else coordinatesTarget = target
+    }
+    val saveZone: (DangerZone) -> Unit = { zone ->
+        val exists = zones.any { it.id == zone.id }
+        scope.launch {
+            if (exists) {
+                nukeSettingsRepository.setDangerZones(zones.map { if (it.id == zone.id) zone else it })
+            } else {
+                nukeSettingsRepository.addDangerZone(zone)
             }
         }
     }
 
-    // Confirmation before arming the master switch
-    if (showArmConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showArmConfirmDialog = false },
-            icon = { Icon(Icons.Default.Warning, contentDescription = null) },
-            title = { Text("Arm emergency wipe?") },
-            text = {
-                Text(
-                    "All triggers that are switched on below become active immediately, " +
-                        "including any you configured earlier. A triggered wipe permanently " +
-                        "deletes app data and cannot be undone."
-                )
+    val target = pickerTarget
+    if (target != null) {
+        DangerZonePicker(
+            zones = zones,
+            editing = zones.firstOrNull { it.id == target },
+            onSave = { zone ->
+                saveZone(zone)
+                pickerTarget = null
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showArmConfirmDialog = false
-                        scope.launch { nukeSettingsRepository.setNukeEnabled(true) }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error
+            onEditZone = { pickerTarget = it.id },
+            onRequestDelete = { zoneToDelete = it },
+            onClose = { pickerTarget = null }
+        )
+    } else {
+        Scaffold(
+            topBar = { FlockTopBar(title = "Emergency wipe", onBack = onNavigateBack) }
+        ) { paddingValues ->
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues),
+                contentPadding = PaddingValues(FlockTheme.spacing.lg),
+                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+            ) {
+                item(key = "arm", contentType = "arm") {
+                    ArmCard(
+                        armed = settings.nukeEnabled,
+                        enabledTriggers = enabledTriggers,
+                        incompleteTriggers = incompleteTriggers,
+                        blockedReason = NukeArmingPolicy.armBlockedReason(settings),
+                        onArm = { showArmConfirmDialog = true },
+                        onDisarm = { update { setNukeEnabled(false) } }
                     )
-                ) {
-                    Text("Arm")
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showArmConfirmDialog = false }) {
-                    Text("Cancel")
+                item(key = "banner", contentType = "banner") {
+                    StateBanner(armed = settings.nukeEnabled)
                 }
+                item(key = "usb", contentType = "trigger") { UsbTriggerSection(settings, update) }
+                item(key = "auth", contentType = "trigger") { FailedAuthTriggerSection(settings, update) }
+                item(key = "deadman", contentType = "trigger") { DeadManTriggerSection(settings, update) }
+                item(key = "network", contentType = "trigger") { NetworkIsolationTriggerSection(settings, update) }
+                item(key = "sim", contentType = "trigger") { SimRemovalTriggerSection(settings, update) }
+                item(key = "reboot", contentType = "trigger") { RapidRebootTriggerSection(settings, update) }
+                item(key = "geofence", contentType = "trigger") {
+                    GeofenceTriggerSection(
+                        settings = settings,
+                        zones = zones,
+                        update = update,
+                        onAddZone = { openZoneEditor(NEW_ZONE) },
+                        onEditZone = { openZoneEditor(it.id) },
+                        onDeleteZone = { zoneToDelete = it },
+                        onZoneEnabledChange = { zone, enabled ->
+                            update { setDangerZones(zones.map { if (it.id == zone.id) it.copy(enabled = enabled) else it }) }
+                        }
+                    )
+                }
+                item(key = "duress", contentType = "trigger") {
+                    DuressPinSection(
+                        settings = settings,
+                        update = update,
+                        onSetPin = { showDuressPinDialog = true },
+                        onRemovePin = { showRemoveDuressConfirm = true }
+                    )
+                }
+                item(key = "wipe", contentType = "wipe") { WipeOptionsSection(settings, update) }
+                item(key = "technical", contentType = "technical") { NukeTechnicalDetails(settings, zones) }
+                item(key = "bottom", contentType = "spacer") { Spacer(modifier = Modifier.height(FlockTheme.spacing.xxl)) }
             }
+        }
+    }
+
+    if (showArmConfirmDialog) {
+        ConfirmDialog(
+            title = "Arm emergency wipe?",
+            message = NukeArmingPolicy.armConfirmationMessage(settings),
+            confirmLabel = "Arm",
+            destructive = true,
+            icon = Icons.Filled.Warning,
+            confirmEnabled = NukeArmingPolicy.canArm(settings),
+            onConfirm = {
+                showArmConfirmDialog = false
+                if (NukeArmingPolicy.canArm(settings)) update { setNukeEnabled(true) }
+            },
+            onDismiss = { showArmConfirmDialog = false }
         )
     }
 
-    // Duress PIN Dialog
+    if (showRemoveDuressConfirm) {
+        ConfirmDialog(
+            title = "Remove the duress PIN?",
+            message = "Entering it will no longer wipe data, and the duress PIN trigger is switched off. You can " +
+                "set a new duress PIN later.",
+            confirmLabel = "Remove",
+            destructive = true,
+            icon = Icons.Filled.DeleteForever,
+            onConfirm = {
+                showRemoveDuressConfirm = false
+                scope.launch { duressAuthenticator.removeDuressPin() }
+            },
+            onDismiss = { showRemoveDuressConfirm = false }
+        )
+    }
+
+    zoneToDelete?.let { zone ->
+        ConfirmDialog(
+            title = "Delete this danger zone?",
+            message = "\"${zone.name}\" will no longer trigger a wipe. This cannot be undone.",
+            confirmLabel = "Delete",
+            destructive = true,
+            icon = Icons.Filled.DeleteForever,
+            onConfirm = {
+                zoneToDelete = null
+                if (pickerTarget == zone.id) pickerTarget = null
+                scope.launch { nukeSettingsRepository.removeDangerZone(zone.id) }
+            },
+            onDismiss = { zoneToDelete = null }
+        )
+    }
+
     if (showDuressPinDialog) {
         SetDuressPinDialog(
             appLockManager = appLockManager,
@@ -503,369 +251,159 @@ fun NukeSettingsScreen(
         )
     }
 
-    // Add Danger Zone Dialog
-    if (showAddDangerZoneDialog) {
-        AddDangerZoneDialog(
-            onDismiss = { showAddDangerZoneDialog = false },
-            onAdd = { zone ->
-                scope.launch {
-                    nukeSettingsRepository.addDangerZone(zone)
-                }
-                showAddDangerZoneDialog = false
+    coordinatesTarget?.let { coordTarget ->
+        DangerZoneCoordinatesDialog(
+            initial = zones.firstOrNull { it.id == coordTarget },
+            onDismiss = { coordinatesTarget = null },
+            onSave = { zone ->
+                saveZone(zone)
+                coordinatesTarget = null
             }
         )
     }
 }
 
+/** State of the wipe: ARMED / Not armed, the triggers that are on, and the arm / disarm action. */
 @Composable
-private fun MasterEnableCard(
-    enabled: Boolean,
-    onEnabledChange: (Boolean) -> Unit
+private fun ArmCard(
+    armed: Boolean,
+    enabledTriggers: List<String>,
+    incompleteTriggers: List<String>,
+    blockedReason: String?,
+    onArm: () -> Unit,
+    onDisarm: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
+        shape = FlockTheme.shapes.md,
         colors = CardDefaults.cardColors(
-            containerColor = if (enabled)
-                MaterialTheme.colorScheme.errorContainer
-            else
-                MaterialTheme.colorScheme.surfaceVariant
+            containerColor = if (armed) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surface
         )
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier.padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
-            Icon(
-                imageVector = if (enabled) Icons.Default.Warning else Icons.Default.Shield,
-                contentDescription = null,
-                tint = if (enabled)
-                    MaterialTheme.colorScheme.error
-                else
-                    MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(32.dp)
-            )
-            Spacer(modifier = Modifier.width(16.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Emergency Wipe System",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = if (enabled)
-                        "ARMED - Triggers are active"
-                    else
-                        "Disabled - No automatic wipe will occur",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (enabled)
-                        MaterialTheme.colorScheme.error
-                    else
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Switch(
-                checked = enabled,
-                onCheckedChange = onEnabledChange,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = MaterialTheme.colorScheme.error,
-                    checkedTrackColor = MaterialTheme.colorScheme.errorContainer
-                )
-            )
-        }
-    }
-}
-
-@Composable
-private fun WarningBanner() {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-        )
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                Icons.Default.Warning,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = "Warning: Enabled triggers can permanently destroy your data. Configure carefully to avoid accidental data loss.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer
-            )
-        }
-    }
-}
-
-@Composable
-private fun TriggerSection(
-    title: String,
-    icon: ImageVector,
-    enabled: Boolean,
-    onEnabledChange: (Boolean) -> Unit,
-    expanded: Boolean,
-    onExpandChange: (Boolean) -> Unit,
-    description: String,
-    whenEnabledText: String = "",
-    whenDisabledText: String = "",
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column {
+            // One heading node ("Emergency wipe, Triggers are active, ARMED"); polite live region so the
+            // arming / disarming result is announced.
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onExpandChange(!expanded) }
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.semantics(mergeDescendants = true) {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
             ) {
                 Icon(
-                    imageVector = icon,
+                    imageVector = if (armed) Icons.Filled.Warning else Icons.Filled.Shield,
                     contentDescription = null,
-                    tint = if (enabled)
-                        MaterialTheme.colorScheme.primary
-                    else
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = if (armed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(FlockTheme.sizes.iconLg)
                 )
-                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium
+                        text = "Emergency wipe",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = description,
+                        text = if (armed) "Triggers are active" else "No automatic wipe will occur",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = onEnabledChange
-                )
-                Icon(
-                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                if (armed) StatusChip("ARMED", StatusTone.ERROR) else StatusChip("Not armed", StatusTone.INACTIVE)
+            }
+
+            Text(
+                text = if (enabledTriggers.isEmpty()) "No trigger is configured" else "Triggers on",
+                modifier = Modifier.headingSemantics(),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold
+            )
+            enabledTriggers.forEach { label ->
+                Text(text = "- $label", style = MaterialTheme.typography.bodySmall)
+            }
+            incompleteTriggers.forEach { text ->
+                Text(
+                    text = "Not ready: $text",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FlockTheme.colors.statusWarning
                 )
             }
 
-            // State consequence descriptions
-            if (whenEnabledText.isNotEmpty() || whenDisabledText.isNotEmpty()) {
-                Divider()
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    // When enabled description
-                    if (whenEnabledText.isNotEmpty()) {
-                        Row(
-                            verticalAlignment = Alignment.Top,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = null,
-                                tint = if (enabled)
-                                    MaterialTheme.colorScheme.primary
-                                else
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = "When enabled:",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (enabled)
-                                        MaterialTheme.colorScheme.primary
-                                    else
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                )
-                                Text(
-                                    text = whenEnabledText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (enabled)
-                                        MaterialTheme.colorScheme.onSurface
-                                    else
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                )
-                            }
-                        }
-                    }
-
-                    // When disabled description
-                    if (whenDisabledText.isNotEmpty()) {
-                        Row(
-                            verticalAlignment = Alignment.Top,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Cancel,
-                                contentDescription = null,
-                                tint = if (!enabled)
-                                    MaterialTheme.colorScheme.error
-                                else
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = "When disabled:",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (!enabled)
-                                        MaterialTheme.colorScheme.error
-                                    else
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                )
-                                Text(
-                                    text = whenDisabledText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (!enabled)
-                                        MaterialTheme.colorScheme.onSurface
-                                    else
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                )
-                            }
-                        }
-                    }
+            if (armed) {
+                OutlinedButton(onClick = onDisarm, modifier = Modifier.fillMaxWidth()) { Text("Disarm") }
+            } else {
+                if (blockedReason != null) {
+                    Text(
+                        text = blockedReason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-            }
-
-            if (expanded && enabled) {
-                Divider()
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    content = content
-                )
+                Button(
+                    onClick = onArm,
+                    enabled = blockedReason == null,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) { Text("Arm") }
             }
         }
     }
 }
 
+/** While armed: the data-loss warning. While not armed: triggers do nothing until armed. */
 @Composable
-private fun SwitchSetting(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
+private fun StateBanner(armed: Boolean) {
+    val container = if (armed) {
+        MaterialTheme.colorScheme.errorContainer.copy(alpha = FlockTheme.opacity.scrim)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .background(container, FlockTheme.shapes.md)
+            .padding(FlockTheme.spacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
     ) {
+        Icon(
+            imageVector = if (armed) Icons.Filled.Warning else Icons.Filled.Info,
+            contentDescription = null,
+            tint = if (armed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+        )
         Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f)
+            text = if (armed) {
+                "Warning: Enabled triggers can permanently destroy your data. Configure carefully to avoid " +
+                    "accidental data loss."
+            } else {
+                "Not armed: the triggers below can be set up now but do nothing until you arm the emergency wipe."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (armed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
+/**
+ * Advanced mode only: every NukeSettings field. Secrets (duress PIN hash / salt) show as set / not set and the
+ * danger zones JSON is shown parsed (NukeArmingPolicy.technicalFields).
+ */
 @Composable
-private fun SliderSetting(
-    label: String,
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    valueRange: ClosedFloatingPointRange<Float>,
-    valueLabel: String,
-    steps: Int = 0,
-    minLabel: String? = null,
-    maxLabel: String? = null
-) {
-    Column(modifier = Modifier.padding(vertical = 4.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Text(
-                text = valueLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = valueRange,
-            steps = steps
-        )
-        if (minLabel != null || maxLabel != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = minLabel ?: "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = maxLabel ?: "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun DangerZoneItem(
-    zone: DangerZone,
-    onRemove: () -> Unit
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = zone.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "%.4f, %.4f (${zone.radiusMeters.toInt()}m)".format(zone.latitude, zone.longitude),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            IconButton(onClick = onRemove) {
-                Icon(
-                    Icons.Default.Delete,
-                    contentDescription = "Remove",
-                    tint = MaterialTheme.colorScheme.error
-                )
-            }
-        }
+private fun NukeTechnicalDetails(settings: NukeSettings, zones: List<DangerZone>) {
+    TechnicalDetailsSection(visibleInSimpleMode = false) {
+        KeyValueRow(label = "Armed (nukeEnabled)", value = settings.nukeEnabled.toString())
+        KeyValueRow(label = "Can arm", value = NukeArmingPolicy.canArm(settings).toString())
+        KeyValueRow(label = "Any trigger enabled", value = settings.hasAnyTriggerEnabled().toString())
+        KeyValueRow(label = "Danger zones", value = zones.size.toString())
+        KeyValueRow(label = "Duress PIN", value = if (settings.duressPinHash.isNotBlank()) "set" else "not set")
+        val fields = remember(settings) { NukeArmingPolicy.technicalFields(settings) }
+        RawFieldsSection(fields = fields, title = "All settings")
     }
 }
 
@@ -879,23 +417,25 @@ private fun SetDuressPinDialog(
     var pin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    var step by remember { mutableStateOf(1) }
+    var step by remember { mutableIntStateOf(1) }
     val scope = rememberCoroutineScope()
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-        title = { Text(if (step == 1) "Set Duress PIN" else "Confirm Duress PIN") },
+        icon = { Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+        title = { Text(if (step == 1) "Set duress PIN" else "Confirm duress PIN") },
         text = {
             Column {
                 Text(
-                    text = if (step == 1)
-                        "Enter a 4-8 digit PIN. This PIN will WIPE ALL DATA when used. Must be different from your unlock PIN."
-                    else
-                        "Re-enter the duress PIN to confirm",
+                    text = if (step == 1) {
+                        "Enter a 4-8 digit PIN. This PIN will WIPE ALL DATA when used. Must be different from your " +
+                            "unlock PIN."
+                    } else {
+                        "Re-enter the duress PIN to confirm"
+                    },
                     style = MaterialTheme.typography.bodyMedium
                 )
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(FlockTheme.spacing.lg))
                 OutlinedTextField(
                     value = if (step == 1) pin else confirmPin,
                     onValueChange = { value ->
@@ -917,43 +457,31 @@ private fun SetDuressPinDialog(
             Button(
                 onClick = {
                     if (step == 1) {
-                        if (pin.length < 4) {
-                            error = "PIN must be at least 4 digits"
-                        } else {
-                            step = 2
-                        }
+                        if (pin.length < 4) error = "PIN must be at least 4 digits" else step = 2
+                    } else if (confirmPin != pin) {
+                        error = "PINs don't match"
+                        confirmPin = ""
                     } else {
-                        if (confirmPin != pin) {
-                            error = "PINs don't match"
-                            confirmPin = ""
-                        } else {
-                            scope.launch {
-                                val success = try {
-                                    val (normalHash, normalSalt) = appLockManager.getStoredPinCredentials()
-                                    duressAuthenticator.setDuressPin(
-                                        pin = pin,
-                                        normalPinHash = normalHash,
-                                        normalPinSalt = normalSalt
-                                    )
-                                } catch (e: kotlinx.coroutines.CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    false
-                                }
-                                if (success) {
-                                    onPinSet()
-                                } else {
-                                    error = "Failed to set duress PIN"
-                                }
+                        scope.launch {
+                            val success = try {
+                                val (normalHash, normalSalt) = appLockManager.getStoredPinCredentials()
+                                duressAuthenticator.setDuressPin(
+                                    pin = pin,
+                                    normalPinHash = normalHash,
+                                    normalPinSalt = normalSalt
+                                )
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                false
                             }
+                            if (success) onPinSet() else error = "Failed to set duress PIN"
                         }
                     }
                 },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error
-                )
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
             ) {
-                Text(if (step == 1) "Next" else "Set Duress PIN")
+                Text(if (step == 1) "Next" else "Set duress PIN")
             }
         },
         dismissButton = {
@@ -972,162 +500,48 @@ private fun SetDuressPinDialog(
     )
 }
 
+// region Previews
+
 @Composable
-private fun AddDangerZoneDialog(
-    onDismiss: () -> Unit,
-    onAdd: (DangerZone) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var latitude by remember { mutableStateOf("") }
-    var longitude by remember { mutableStateOf("") }
-    var radius by remember { mutableStateOf("500") }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.LocationOn, contentDescription = null) },
-        title = { Text("Add Danger Zone") },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it; error = null },
-                    label = { Text("Zone Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = latitude,
-                        onValueChange = { latitude = it; error = null },
-                        label = { Text("Latitude") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = longitude,
-                        onValueChange = { longitude = it; error = null },
-                        label = { Text("Longitude") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = radius,
-                    onValueChange = { radius = it; error = null },
-                    label = { Text("Radius (meters)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                error?.let {
-                    Text(
-                        text = it,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val lat = latitude.toDoubleOrNull()
-                    val lon = longitude.toDoubleOrNull()
-                    val rad = radius.toFloatOrNull()
-
-                    when {
-                        name.isBlank() -> error = "Name is required"
-                        // "NaN"/"Infinity" parse successfully and pass plain range comparisons
-                        lat == null || !lat.isFinite() || lat < -90 || lat > 90 -> error = "Invalid latitude"
-                        lon == null || !lon.isFinite() || lon < -180 || lon > 180 -> error = "Invalid longitude"
-                        rad == null || !rad.isFinite() || rad < 10 || rad > 50000 -> error = "Radius must be 10-50000m"
-                        else -> {
-                            onAdd(
-                                DangerZone(
-                                    id = UUID.randomUUID().toString(),
-                                    name = name,
-                                    latitude = lat,
-                                    longitude = lon,
-                                    radiusMeters = rad
-                                )
-                            )
-                        }
-                    }
-                }
-            ) {
-                Text("Add Zone")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
-}
-
-/**
- * Notice explaining the limitations of secure wipe on flash storage.
- * Modern flash storage uses wear leveling and may retain old data
- * in unmapped blocks even after secure overwrite.
- */
-@Composable
-private fun FlashStorageLimitationNotice() {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        )
+private fun ArmCardPreviewContent() {
+    Column(
+        modifier = Modifier
+            .background(MaterialTheme.colorScheme.background)
+            .padding(FlockTheme.spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Icon(
-                Icons.Default.Info,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Column {
-                Text(
-                    text = "Flash Storage Limitations",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Modern flash storage (eMMC, UFS) uses wear leveling, which may retain old data in unmapped blocks even after secure overwrite. For maximum security, consider enabling full-disk encryption (which is standard on modern Android) and ensure your device uses hardware-backed encryption keys.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+        ArmCard(
+            armed = false,
+            enabledTriggers = emptyList(),
+            incompleteTriggers = listOf("Duress PIN: no PIN set"),
+            blockedReason = "Switch on and configure at least one trigger below before arming.",
+            onArm = {},
+            onDisarm = {}
+        )
+        StateBanner(armed = false)
+        ArmCard(
+            armed = true,
+            enabledTriggers = listOf(NukeArmingPolicy.LABEL_USB, NukeArmingPolicy.LABEL_DEAD_MAN),
+            incompleteTriggers = emptyList(),
+            blockedReason = null,
+            onArm = {},
+            onDisarm = {}
+        )
+        StateBanner(armed = true)
+        NukeTechnicalDetails(NukeSettings(duressPinHash = "secret"), emptyList())
     }
 }
 
-private fun formatHours(hours: Int): String {
-    return when {
-        hours < 24 -> "$hours hours"
-        hours == 24 -> "1 day"
-        hours % 24 == 0 -> "${hours / 24} days"
-        else -> "${hours / 24}d ${hours % 24}h"
-    }
+@Preview(name = "Emergency wipe arm card - dark", widthDp = 390, heightDp = 1400)
+@Composable
+private fun ArmCardDarkPreview() {
+    FlockYouTheme { ArmCardPreviewContent() }
 }
 
-private fun formatSeconds(seconds: Int): String {
-    return when {
-        seconds == 0 -> "Immediate"
-        seconds < 60 -> "$seconds seconds"
-        seconds == 60 -> "1 minute"
-        seconds % 60 == 0 -> "${seconds / 60} minutes"
-        else -> "${seconds / 60}m ${seconds % 60}s"
-    }
+@Preview(name = "Emergency wipe arm card - advanced, light", widthDp = 390, heightDp = 1400)
+@Composable
+private fun ArmCardAdvancedPreview() {
+    FlockYouTheme(darkTheme = false) { ProvideAdvancedMode(advancedMode = true) { ArmCardPreviewContent() } }
 }
+
+// endregion

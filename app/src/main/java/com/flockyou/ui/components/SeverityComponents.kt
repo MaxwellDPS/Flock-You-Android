@@ -1,18 +1,15 @@
 package com.flockyou.ui.components
 
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material3.Card
@@ -26,6 +23,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -33,23 +32,31 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 import com.flockyou.ui.theme.tintedContainer
 
-/** Meaning of a [StatusChip]. Each tone maps to one status colour token. */
-enum class StatusTone { ACTIVE, WARNING, ERROR, DISABLED, INACTIVE, INFO }
+/**
+ * Meaning of a [StatusChip]. Each tone maps to one status colour token.
+ *
+ * [PAUSED] is "working as designed but held back by the system" (e.g. Wi-Fi scans paused in
+ * device idle, `SubsystemStatus.Paused`). It shares the warning colour; the label ("Paused")
+ * carries the meaning, never the colour alone.
+ */
+enum class StatusTone { ACTIVE, WARNING, ERROR, DISABLED, INACTIVE, INFO, PAUSED }
 
 @Composable
-private fun StatusTone.color(): Color = when (this) {
+internal fun StatusTone.color(): Color = when (this) {
     StatusTone.ACTIVE -> FlockTheme.colors.statusActive
     StatusTone.WARNING -> FlockTheme.colors.statusWarning
     StatusTone.ERROR -> FlockTheme.colors.statusError
     StatusTone.DISABLED -> FlockTheme.colors.statusDisabled
     StatusTone.INACTIVE -> FlockTheme.colors.statusInactive
     StatusTone.INFO -> FlockTheme.colors.threatInfo.text
+    StatusTone.PAUSED -> FlockTheme.colors.statusWarning
 }
 
 /**
@@ -83,6 +90,8 @@ private fun SemanticChip(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null
 ) {
+    // Read as its label (the only text); the dot / icon are decorative and the colour only reinforces it. Not a
+    // merge boundary, so inside a clickable row or card it is read as part of that node.
     Surface(
         modifier = modifier,
         shape = FlockTheme.shapes.sm,
@@ -120,6 +129,16 @@ private fun SemanticChip(
 }
 
 /**
+ * Draws the severity stripe along the start edge and insets the content by its width.
+ *
+ * Replaces a stripe-Box + content Row sized by an intrinsic min height, which measured every row
+ * twice. The stripe is drawn behind the full height of the element in a single measure pass.
+ */
+fun Modifier.severityStripe(color: Color, width: Dp): Modifier = this
+    .drawBehind { drawRect(color = color, size = Size(width.toPx(), size.height)) }
+    .padding(start = width)
+
+/**
  * The standard "finding" container: severity stripe, severity-tinted icon tile, title, optional subtitle,
  * [ThreatBadge], and an optional body slot. Use it for anything that reports a result with a severity
  * (anomalies, audit findings, analysis results) so severity looks the same everywhere.
@@ -143,15 +162,19 @@ fun FindingCard(
 ) {
     val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     val body: @Composable ColumnScope.() -> Unit = {
-        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            Box(
-                modifier = Modifier
-                    .width(FlockTheme.sizes.severityStripe)
-                    .fillMaxHeight()
-                    .background(threatLevel.toColor())
-            )
-            Column(modifier = Modifier.weight(1f).padding(FlockTheme.spacing.md)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .severityStripe(threatLevel.toColor(), FlockTheme.sizes.severityStripe)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(FlockTheme.spacing.md)) {
+                // Header is one node: title, subtitle, "Threat level: High", meta. The stripe and the tinted tile
+                // are colour only; the badge speaks the level. A clickable card already merges, and a nested
+                // merge would split it into two focus stops, so the header merges only when the card is static.
+                Row(
+                    modifier = if (onClick == null) Modifier.semantics(mergeDescendants = true) { } else Modifier,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Box(
                         modifier = Modifier
                             .size(FlockTheme.sizes.avatar)
@@ -176,7 +199,8 @@ fun FindingCard(
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.headingSemantics()
                         )
                         if (subtitle != null) {
                             Text(
@@ -258,6 +282,11 @@ private fun SeverityGallery() {
             StatusChip("Degraded", StatusTone.WARNING)
             StatusChip("Failed", StatusTone.ERROR)
             StatusChip("Off", StatusTone.INACTIVE)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+            StatusChip("Paused", StatusTone.PAUSED)
+            StatusChip("Resumed", StatusTone.INFO)
+            StatusChip("Disabled", StatusTone.DISABLED)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
             ProtocolChip(DetectionProtocol.WIFI)

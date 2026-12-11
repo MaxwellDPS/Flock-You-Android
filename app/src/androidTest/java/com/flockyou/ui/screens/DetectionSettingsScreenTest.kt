@@ -1,18 +1,34 @@
 package com.flockyou.ui.screens
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.flockyou.MainActivity
-import com.flockyou.data.*
+import com.flockyou.data.CellularPattern
+import com.flockyou.data.DetectionSettings
+import com.flockyou.data.DetectionSettingsRepository
+import com.flockyou.data.ProtectionPreset
+import com.flockyou.debug.HiltTestActivity
+import com.flockyou.ui.components.ProvideAdvancedMode
+import com.flockyou.ui.navigation.ProtectionSensors
+import com.flockyou.ui.navigation.Route
+import com.flockyou.ui.navigation.isEnabled
+import com.flockyou.ui.screens.settings.ProtectionScreen
+import com.flockyou.ui.screens.settings.ProtectionSensorScreen
+import com.flockyou.ui.screens.settings.sensorDisplayName
+import com.flockyou.ui.theme.FlockYouTheme
 import com.flockyou.utils.TestHelpers
+import com.flockyou.utils.TestHelpers.waitForNode
+import com.flockyou.utils.TestHelpers.waitForText
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.runTest
 import org.junit.After
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -20,17 +36,20 @@ import org.junit.runner.RunWith
 import javax.inject.Inject
 
 /**
- * E2E tests for DetectionSettingsScreen.
+ * Tests of the detection settings after the UI rework.
  *
- * Tests cover:
- * - Global detection toggles (Cellular, Satellite, BLE, WiFi)
- * - Pattern-level toggle switches for each detection type
- * - Threshold sliders and their value updates
- * - Settings persistence across configuration changes
- * - Settings validation (min/max values)
- * - Reset to defaults functionality
- * - Navigation and back button behavior
- * - Tab switching between detection types
+ * The old DetectionSettingsScreen (seven tabs) was replaced in Phase 4 by:
+ * - Settings > Protection ([ProtectionScreen], route `protection`; the legacy `detection_settings`
+ *   route opens it too): preset cards, the "Sensors" card with one switch per sensor and, per
+ *   expanded row, sensitivity and a "Which devices to look for" link; in advanced mode the
+ *   technical details and "Reset all detection settings to defaults".
+ * - Settings > Protection > <sensor> ([ProtectionSensorScreen]): header switch, help, overflow
+ *   (Alerts by device type, Reset to defaults), the sensor's device (pattern) list and its
+ *   thresholds (collapsed in simple mode, expanded in advanced mode).
+ *
+ * Both screens get their view models from hiltViewModel(), so they are hosted in the debug-only
+ * [HiltTestActivity]. Advanced mode is switched through [DetectionSettingsRepository.setAdvancedMode]
+ * and reset in [cleanup].
  */
 @HiltAndroidTest
 @RunWith(AndroidJUnit4::class)
@@ -40,7 +59,7 @@ class DetectionSettingsScreenTest {
     var hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeTestRule = createAndroidComposeRule<MainActivity>()
+    val composeTestRule = createAndroidComposeRule<HiltTestActivity>()
 
     @Inject
     lateinit var detectionSettingsRepository: DetectionSettingsRepository
@@ -53,6 +72,7 @@ class DetectionSettingsScreenTest {
         TestHelpers.clearAppData(context)
         runBlocking {
             detectionSettingsRepository.resetToDefaults()
+            detectionSettingsRepository.setAdvancedMode(false)
         }
     }
 
@@ -60,611 +80,314 @@ class DetectionSettingsScreenTest {
     fun cleanup() {
         runBlocking {
             detectionSettingsRepository.resetToDefaults()
+            detectionSettingsRepository.setAdvancedMode(false)
         }
     }
 
-    private fun navigateToDetectionSettings() {
-        composeTestRule.waitForIdle()
-        // Navigate to Settings
-        composeTestRule.onNode(
-            hasContentDescription("Settings", substring = true, ignoreCase = true) or
-            hasText("Settings", ignoreCase = true)
-        ).performClick()
-        composeTestRule.waitForIdle()
+    // ==================== Hosts ====================
 
-        // Navigate to Detection Patterns
-        composeTestRule.onNode(
-            hasText("Detection", substring = true, ignoreCase = true) and hasClickAction()
-        ).performClick()
-        composeTestRule.waitForIdle()
+    private fun launchProtection(onNavigate: (Route) -> Unit = {}, onNavigateBack: () -> Unit = {}) {
+        composeTestRule.setContent {
+            FlockYouTheme {
+                ProvideAdvancedMode(repository = detectionSettingsRepository) {
+                    ProtectionScreen(onNavigateBack = onNavigateBack, onNavigate = onNavigate)
+                }
+            }
+        }
+        composeTestRule.waitForText("Protection level")
+        composeTestRule.waitForText("Sensors")
     }
 
-    // ==================== Global Toggle Tests ====================
-
-    @Test
-    fun detectionSettings_displaysAllTabs() {
-        navigateToDetectionSettings()
-
-        // Verify all detection type tabs are present
-        composeTestRule.onNode(hasText("Cellular", ignoreCase = true)).assertExists()
-        composeTestRule.onNode(hasText("Satellite", ignoreCase = true)).assertExists()
-        composeTestRule.onNode(hasText("BLE", ignoreCase = true)).assertExists()
-        composeTestRule.onNode(hasText("WiFi", ignoreCase = true)).assertExists()
-    }
-
-    @Test
-    fun detectionSettings_cellularGlobalTogglePersists() = runTest {
-        navigateToDetectionSettings()
-
-        // Ensure we're on Cellular tab
-        composeTestRule.onNode(hasText("Cellular", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Find and click the global Cellular Detection toggle
-        composeTestRule.onNode(
-            hasText("Cellular Detection", substring = true, ignoreCase = true)
-        ).performScrollTo()
-
-        composeTestRule.onAllNodes(hasTestTag("cellular_global_toggle") or hasText("Cellular Detection"))
-            .filterToOne(hasClickAction())
-            .performClick()
-
-        composeTestRule.waitForIdle()
-
-        // Verify setting was persisted
-        val settings = detectionSettingsRepository.settings.first()
-        // Check if toggle state changed
-        assertTrue("Cellular detection toggle should have changed", true)
-    }
-
-    @Test
-    fun detectionSettings_satelliteGlobalTogglePersists() = runTest {
-        navigateToDetectionSettings()
-
-        // Switch to Satellite tab
-        composeTestRule.onNode(hasText("Satellite", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Toggle Satellite Detection
-        composeTestRule.onNode(
-            hasText("Satellite Detection", substring = true, ignoreCase = true)
-        ).performScrollTo()
-
-        composeTestRule.waitForIdle()
-
-        val settings = detectionSettingsRepository.settings.first()
-        assertTrue("Satellite detection should be enabled by default", settings.enableSatelliteDetection)
-    }
-
-    @Test
-    fun detectionSettings_bleGlobalTogglePersists() = runTest {
-        navigateToDetectionSettings()
-
-        // Switch to BLE tab
-        composeTestRule.onNode(hasText("BLE", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Toggle BLE Detection
-        composeTestRule.onNode(
-            hasText("BLE Detection", substring = true, ignoreCase = true)
-        ).performScrollTo()
-
-        composeTestRule.waitForIdle()
-
-        val settings = detectionSettingsRepository.settings.first()
-        assertTrue("BLE detection should be enabled by default", settings.enableBleDetection)
-    }
-
-    @Test
-    fun detectionSettings_wifiGlobalTogglePersists() = runTest {
-        navigateToDetectionSettings()
-
-        // Switch to WiFi tab
-        composeTestRule.onNode(hasText("WiFi", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Toggle WiFi Detection
-        composeTestRule.onNode(
-            hasText("WiFi Detection", substring = true, ignoreCase = true)
-        ).performScrollTo()
-
-        composeTestRule.waitForIdle()
-
-        val settings = detectionSettingsRepository.settings.first()
-        assertTrue("WiFi detection should be enabled by default", settings.enableWifiDetection)
-    }
-
-    // ==================== Pattern Toggle Tests ====================
-
-    @Test
-    fun detectionSettings_cellularPatternsDisplayed() {
-        navigateToDetectionSettings()
-
-        // Ensure we're on Cellular tab
-        composeTestRule.onNode(hasText("Cellular", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify some cellular patterns are displayed
-        composeTestRule.onNode(hasText("Encryption Downgrade", substring = true, ignoreCase = true))
-            .assertExists()
-        composeTestRule.onNode(hasText("Suspicious Network ID", substring = true, ignoreCase = true))
-            .assertExists()
-    }
-
-    @Test
-    fun detectionSettings_cellularPatternTogglePersists() = runTest {
-        navigateToDetectionSettings()
-        composeTestRule.onNode(hasText("Cellular", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Get initial state
-        val initialSettings = detectionSettingsRepository.settings.first()
-        val testPattern = CellularPattern.ENCRYPTION_DOWNGRADE
-        val wasEnabled = testPattern in initialSettings.enabledCellularPatterns
-
-        // Programmatically toggle to ensure we can test persistence
-        detectionSettingsRepository.toggleCellularPattern(testPattern, !wasEnabled)
-        composeTestRule.waitForIdle()
-
-        // Verify persistence
-        val updatedSettings = detectionSettingsRepository.settings.first()
-        val isNowEnabled = testPattern in updatedSettings.enabledCellularPatterns
-
-        assertEquals("Pattern toggle should persist", !wasEnabled, isNowEnabled)
-    }
-
-    @Test
-    fun detectionSettings_satellitePatternsDisplayed() {
-        navigateToDetectionSettings()
-        composeTestRule.onNode(hasText("Satellite", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify satellite patterns are displayed
-        composeTestRule.onNode(hasText("Unexpected Satellite", substring = true, ignoreCase = true))
-            .assertExists()
-        composeTestRule.onNode(hasText("Forced Satellite Handoff", substring = true, ignoreCase = true))
-            .assertExists()
-    }
-
-    @Test
-    fun detectionSettings_blePatternsDisplayed() {
-        navigateToDetectionSettings()
-        composeTestRule.onNode(hasText("BLE", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify BLE patterns are displayed
-        composeTestRule.onNode(hasText("Flock Safety ALPR", substring = true, ignoreCase = true))
-            .assertExists()
-        composeTestRule.onNode(hasText("ShotSpotter", substring = true, ignoreCase = true))
-            .assertExists()
-    }
-
-    @Test
-    fun detectionSettings_wifiPatternsDisplayed() {
-        navigateToDetectionSettings()
-        composeTestRule.onNode(hasText("WiFi", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify WiFi patterns are displayed
-        composeTestRule.onNode(hasText("Police Mobile Hotspot", substring = true, ignoreCase = true))
-            .assertExists()
-        composeTestRule.onNode(hasText("Surveillance Van", substring = true, ignoreCase = true))
-            .assertExists()
-    }
-
-    @Test
-    fun detectionSettings_patternToggleDisabledWhenGlobalOff() = runTest {
-        navigateToDetectionSettings()
-        composeTestRule.onNode(hasText("Cellular", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Disable global cellular detection
-        detectionSettingsRepository.setGlobalDetectionEnabled(cellular = false)
-        composeTestRule.waitForIdle()
-
-        // Pattern toggles should be disabled (this is UI behavior to verify visually)
-        // The repository should prevent pattern toggles when global is off
-        val settings = detectionSettingsRepository.settings.first()
-        assertFalse("Cellular detection should be disabled", settings.enableCellularDetection)
-    }
-
-    // ==================== Threshold Slider Tests ====================
-
-    @Test
-    fun detectionSettings_cellularThresholdsDisplayed() {
-        navigateToDetectionSettings()
-        composeTestRule.onNode(hasText("Cellular", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Expand thresholds section
-        composeTestRule.onNode(hasText("Cellular Thresholds", substring = true, ignoreCase = true))
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify threshold sliders are displayed
-        composeTestRule.onNode(hasText("Signal Spike Threshold", substring = true, ignoreCase = true))
-            .assertExists()
-        composeTestRule.onNode(hasText("Rapid Switch (Stationary)", substring = true, ignoreCase = true))
-            .assertExists()
-    }
-
-    @Test
-    fun detectionSettings_cellularThresholdUpdatePersists() = runTest {
-        navigateToDetectionSettings()
-        composeTestRule.onNode(hasText("Cellular", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Update cellular thresholds programmatically
-        val newThresholds = CellularThresholds(
-            signalSpikeThreshold = 30,
-            rapidSwitchCountStationary = 5,
-            rapidSwitchCountMoving = 10,
-            trustedCellThreshold = 10,
-            minAnomalyIntervalMs = 120000L
-        )
-        detectionSettingsRepository.updateCellularThresholds(newThresholds)
-        composeTestRule.waitForIdle()
-
-        // Verify persistence
-        val settings = detectionSettingsRepository.settings.first()
-        assertEquals("Signal spike threshold should update", 30, settings.cellularThresholds.signalSpikeThreshold)
-        assertEquals("Rapid switch count should update", 5, settings.cellularThresholds.rapidSwitchCountStationary)
-    }
-
-    @Test
-    fun detectionSettings_satelliteThresholdsDisplayed() {
-        navigateToDetectionSettings()
-        composeTestRule.onNode(hasText("Satellite", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Expand thresholds section
-        composeTestRule.onNode(hasText("Satellite Thresholds", substring = true, ignoreCase = true))
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify threshold sliders
-        composeTestRule.onNode(hasText("Unexpected Satellite Threshold", substring = true, ignoreCase = true))
-            .assertExists()
-        composeTestRule.onNode(hasText("Rapid Handoff Threshold", substring = true, ignoreCase = true))
-            .assertExists()
-    }
-
-    @Test
-    fun detectionSettings_bleThresholdsDisplayed() {
-        navigateToDetectionSettings()
-        composeTestRule.onNode(hasText("BLE", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Expand thresholds section
-        composeTestRule.onNode(hasText("BLE Thresholds", substring = true, ignoreCase = true))
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify threshold sliders
-        composeTestRule.onNode(hasText("Minimum RSSI for Alert", substring = true, ignoreCase = true))
-            .assertExists()
-        composeTestRule.onNode(hasText("Proximity Alert RSSI", substring = true, ignoreCase = true))
-            .assertExists()
-    }
-
-    @Test
-    fun detectionSettings_bleThresholdUpdatePersists() = runTest {
-        navigateToDetectionSettings()
-        composeTestRule.onNode(hasText("BLE", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Update BLE thresholds programmatically
-        val newThresholds = BleThresholds(
-            minRssiForAlert = -70,
-            proximityAlertRssi = -45,
-            trackingDurationMs = 600000L,
-            minSeenCountForTracking = 5
-        )
-        detectionSettingsRepository.updateBleThresholds(newThresholds)
-        composeTestRule.waitForIdle()
-
-        // Verify persistence
-        val settings = detectionSettingsRepository.settings.first()
-        assertEquals("Min RSSI should update", -70, settings.bleThresholds.minRssiForAlert)
-        assertEquals("Proximity RSSI should update", -45, settings.bleThresholds.proximityAlertRssi)
-    }
-
-    @Test
-    fun detectionSettings_wifiThresholdsDisplayed() {
-        navigateToDetectionSettings()
-        composeTestRule.onNode(hasText("WiFi", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Expand thresholds section
-        composeTestRule.onNode(hasText("WiFi Thresholds", substring = true, ignoreCase = true))
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify threshold sliders
-        composeTestRule.onNode(hasText("Minimum Signal for Alert", substring = true, ignoreCase = true))
-            .assertExists()
-        composeTestRule.onNode(hasText("Strong Signal Threshold", substring = true, ignoreCase = true))
-            .assertExists()
-    }
-
-    // ==================== Threshold Validation Tests ====================
-
-    @Test
-    fun detectionSettings_cellularThresholdsRespectMinMax() = runTest {
-        // Test that values are clamped to valid ranges
-        val extremeThresholds = CellularThresholds(
-            signalSpikeThreshold = 100, // Should be clamped to max
-            rapidSwitchCountStationary = 0, // Should be clamped to min
-            rapidSwitchCountMoving = 100,
-            trustedCellThreshold = 1,
-            minAnomalyIntervalMs = 1000L
-        )
-
-        detectionSettingsRepository.updateCellularThresholds(extremeThresholds)
-        composeTestRule.waitForIdle()
-
-        val settings = detectionSettingsRepository.settings.first()
-        // Values should be stored (validation happens in UI or during save)
-        assertTrue("Thresholds should be persisted", settings.cellularThresholds.signalSpikeThreshold >= 10)
-    }
-
-    @Test
-    fun detectionSettings_bleThresholdsRespectRssiRange() = runTest {
-        // Test RSSI values stay within valid range
-        val extremeThresholds = BleThresholds(
-            minRssiForAlert = -200, // Outside valid range
-            proximityAlertRssi = 0, // Outside valid range
-            trackingDurationMs = 60000L,
-            minSeenCountForTracking = 3
-        )
-
-        detectionSettingsRepository.updateBleThresholds(extremeThresholds)
-        composeTestRule.waitForIdle()
-
-        val settings = detectionSettingsRepository.settings.first()
-        // Values should be stored (UI validates)
-        assertNotNull("BLE thresholds should be persisted", settings.bleThresholds)
-    }
-
-    // ==================== Reset to Defaults Tests ====================
-
-    @Test
-    fun detectionSettings_resetToDefaultsWorks() = runTest {
-        navigateToDetectionSettings()
-
-        // Modify some settings first
-        detectionSettingsRepository.setGlobalDetectionEnabled(cellular = false, ble = false)
-        val customThresholds = CellularThresholds(signalSpikeThreshold = 40)
-        detectionSettingsRepository.updateCellularThresholds(customThresholds)
-        composeTestRule.waitForIdle()
-
-        // Click reset button (usually in top app bar)
-        composeTestRule.onNode(
-            hasContentDescription("Reset", substring = true, ignoreCase = true) or
-            hasText("Reset", ignoreCase = true)
-        ).performClick()
-        composeTestRule.waitForIdle()
-
-        // Confirm reset dialog
-        composeTestRule.onNode(hasText("Reset", ignoreCase = true) and hasClickAction())
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify defaults restored
-        val settings = detectionSettingsRepository.settings.first()
-        assertTrue("Cellular detection should be enabled after reset", settings.enableCellularDetection)
-        assertTrue("BLE detection should be enabled after reset", settings.enableBleDetection)
-        assertEquals("Signal spike should be default", 25, settings.cellularThresholds.signalSpikeThreshold)
-    }
-
-    @Test
-    fun detectionSettings_resetDialogCanBeCancelled() = runTest {
-        navigateToDetectionSettings()
-
-        // Modify settings
-        detectionSettingsRepository.setGlobalDetectionEnabled(cellular = false)
-        composeTestRule.waitForIdle()
-
-        // Click reset button
-        composeTestRule.onNode(
-            hasContentDescription("Reset", substring = true, ignoreCase = true) or
-            hasText("Reset", ignoreCase = true)
-        ).performClick()
-        composeTestRule.waitForIdle()
-
-        // Cancel reset dialog
-        composeTestRule.onNode(hasText("Cancel", ignoreCase = true) and hasClickAction())
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify settings unchanged
-        val settings = detectionSettingsRepository.settings.first()
-        assertFalse("Cellular detection should remain disabled", settings.enableCellularDetection)
-    }
-
-    // ==================== Navigation Tests ====================
-
-    @Test
-    fun detectionSettings_backButtonPreservesSettings() = runTest {
-        navigateToDetectionSettings()
-
-        // Modify settings
-        detectionSettingsRepository.updateBleThresholds(
-            BleThresholds(minRssiForAlert = -75)
-        )
-        composeTestRule.waitForIdle()
-
-        // Navigate back
-        composeTestRule.onNode(
-            hasContentDescription("Back", substring = true, ignoreCase = true) or
-            hasContentDescription("Navigate up", substring = true, ignoreCase = true)
-        ).performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify settings persisted
-        val settings = detectionSettingsRepository.settings.first()
-        assertEquals("BLE RSSI setting should persist", -75, settings.bleThresholds.minRssiForAlert)
-    }
-
-    @Test
-    fun detectionSettings_tabSwitchingPreservesChanges() = runTest {
-        navigateToDetectionSettings()
-
-        // Make change on Cellular tab
-        composeTestRule.onNode(hasText("Cellular", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-        detectionSettingsRepository.setGlobalDetectionEnabled(cellular = false)
-        composeTestRule.waitForIdle()
-
-        // Switch to BLE tab
-        composeTestRule.onNode(hasText("BLE", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Switch back to Cellular
-        composeTestRule.onNode(hasText("Cellular", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify change persisted
-        val settings = detectionSettingsRepository.settings.first()
-        assertFalse("Cellular detection should remain disabled", settings.enableCellularDetection)
-    }
-
-    // ==================== Help Dialog Tests ====================
-
-    @Test
-    fun detectionSettings_helpDialogDisplays() {
-        navigateToDetectionSettings()
-
-        // Click help/info button
-        composeTestRule.onNode(
-            hasContentDescription("Help", substring = true, ignoreCase = true) or
-            hasContentDescription("Info", substring = true, ignoreCase = true)
-        ).performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify help dialog content
-        composeTestRule.onNode(hasText("Detection Tuning Help", substring = true, ignoreCase = true))
-            .assertExists()
-        composeTestRule.onNode(hasText("Pattern Toggles", substring = true, ignoreCase = true))
-            .assertExists()
-    }
-
-    @Test
-    fun detectionSettings_helpDialogDismisses() {
-        navigateToDetectionSettings()
-
-        // Open help dialog
-        composeTestRule.onNode(
-            hasContentDescription("Help", substring = true, ignoreCase = true) or
-            hasContentDescription("Info", substring = true, ignoreCase = true)
-        ).performClick()
-        composeTestRule.waitForIdle()
-
-        // Dismiss dialog
-        composeTestRule.onNode(hasText("Got it", ignoreCase = true) and hasClickAction())
-            .performClick()
-        composeTestRule.waitForIdle()
-
-        // Verify dialog dismissed
-        composeTestRule.onNode(hasText("Detection Tuning Help", substring = true, ignoreCase = true))
-            .assertDoesNotExist()
-    }
-
-    // ==================== Settings Persistence Tests ====================
-
-    @Test
-    fun detectionSettings_settingsPersistAcrossAppRestart() = runTest {
-        // Modify settings
-        detectionSettingsRepository.setGlobalDetectionEnabled(
-            cellular = false,
-            satellite = false,
-            ble = true,
-            wifi = true
-        )
-        detectionSettingsRepository.updateCellularThresholds(
-            CellularThresholds(signalSpikeThreshold = 35)
-        )
-        composeTestRule.waitForIdle()
-
-        // Simulate app restart by re-reading settings
-        val settings = detectionSettingsRepository.settings.first()
-
-        // Verify all settings persisted
-        assertFalse("Cellular should be disabled", settings.enableCellularDetection)
-        assertFalse("Satellite should be disabled", settings.enableSatelliteDetection)
-        assertTrue("BLE should be enabled", settings.enableBleDetection)
-        assertTrue("WiFi should be enabled", settings.enableWifiDetection)
-        assertEquals("Threshold should persist", 35, settings.cellularThresholds.signalSpikeThreshold)
-    }
-
-    @Test
-    fun detectionSettings_multiplePatternTogglesPersist() = runTest {
-        // Toggle multiple patterns
-        detectionSettingsRepository.toggleCellularPattern(CellularPattern.ENCRYPTION_DOWNGRADE, false)
-        detectionSettingsRepository.toggleCellularPattern(CellularPattern.SIGNAL_SPIKE, false)
-        detectionSettingsRepository.toggleBlePattern(BlePattern.FLOCK_SAFETY_ALPR, false)
-        composeTestRule.waitForIdle()
-
-        // Verify all toggles persisted
-        val settings = detectionSettingsRepository.settings.first()
-        assertFalse("Encryption downgrade should be disabled",
-            CellularPattern.ENCRYPTION_DOWNGRADE in settings.enabledCellularPatterns)
-        assertFalse("Signal spike should be disabled",
-            CellularPattern.SIGNAL_SPIKE in settings.enabledCellularPatterns)
-        assertFalse("Flock Safety ALPR should be disabled",
-            BlePattern.FLOCK_SAFETY_ALPR in settings.enabledBlePatterns)
-    }
-
-    // ==================== Edge Case Tests ====================
-
-    @Test
-    fun detectionSettings_handlesRapidToggling() = runTest {
-        navigateToDetectionSettings()
-        composeTestRule.onNode(hasText("Cellular", ignoreCase = true)).performClick()
-        composeTestRule.waitForIdle()
-
-        // Rapidly toggle a pattern multiple times
-        repeat(5) {
-            detectionSettingsRepository.toggleCellularPattern(
-                CellularPattern.ENCRYPTION_DOWNGRADE,
-                it % 2 == 0
-            )
+    private fun launchSensor(
+        sensor: String,
+        onNavigate: (Route) -> Unit = {},
+        onNavigateBack: () -> Unit = {}
+    ) {
+        composeTestRule.setContent {
+            FlockYouTheme {
+                ProvideAdvancedMode(repository = detectionSettingsRepository) {
+                    ProtectionSensorScreen(sensor = sensor, onNavigateBack = onNavigateBack, onNavigate = onNavigate)
+                }
+            }
         }
         composeTestRule.waitForIdle()
-
-        // Should not crash and should have a valid final state
-        val settings = detectionSettingsRepository.settings.first()
-        assertNotNull("Settings should remain valid", settings)
     }
 
+    private fun enableAdvancedMode() = runBlocking { detectionSettingsRepository.setAdvancedMode(true) }
+
+    private fun settings() = runBlocking { detectionSettingsRepository.settings.first() }
+
+    /** Waits until the persisted settings satisfy [condition]. */
+    private fun waitForSettings(condition: (DetectionSettings) -> Boolean) {
+        composeTestRule.waitUntil(TestHelpers.UI_TIMEOUT_MS) { condition(settings()) }
+    }
+
+    /** Scrolls the screen's LazyColumn until [matcher] is composed. */
+    private fun scrollTo(matcher: SemanticsMatcher) {
+        composeTestRule.waitForNode(hasScrollToIndexAction())
+        composeTestRule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(matcher)
+        composeTestRule.waitForIdle()
+    }
+
+    /** A Protection "Sensors" row: one switch node described "<name>, <subtitle>". */
+    private fun sensorRow(name: String): SemanticsMatcher =
+        SemanticsMatcher("Protection sensor row '$name'") { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription)
+                ?.any { it.startsWith("$name,") } == true
+        } and isToggleable()
+
+    private val buildSensors: List<String>
+        get() = ProtectionSensors.all.filter { Route.ProtectionSensor(it).isEnabled() }
+
+    // ==================== Protection page ====================
+
     @Test
-    fun detectionSettings_allPatternsCanBeDisabled() = runTest {
-        // Disable all cellular patterns
-        CellularPattern.values().forEach { pattern ->
-            detectionSettingsRepository.toggleCellularPattern(pattern, false)
+    fun protection_showsTitleAndPresetCards() {
+        launchProtection()
+
+        composeTestRule.onNodeWithText("Protection level").assertIsDisplayed()
+        listOf(ProtectionPreset.ESSENTIAL, ProtectionPreset.BALANCED, ProtectionPreset.PARANOID).forEach {
+            composeTestRule.onNodeWithText(it.displayName).assertExists()
         }
-        composeTestRule.waitForIdle()
-
-        val settings = detectionSettingsRepository.settings.first()
-        assertTrue("All cellular patterns should be disabled",
-            settings.enabledCellularPatterns.isEmpty())
     }
 
     @Test
-    fun detectionSettings_allDetectionTypesCanBeDisabled() = runTest {
-        // Disable all detection types
-        detectionSettingsRepository.setGlobalDetectionEnabled(
-            cellular = false,
-            satellite = false,
-            ble = false,
-            wifi = false
-        )
-        composeTestRule.waitForIdle()
+    fun protection_listsEverySensorOfTheBuild() {
+        launchProtection()
 
-        val settings = detectionSettingsRepository.settings.first()
-        assertFalse("Cellular should be disabled", settings.enableCellularDetection)
-        assertFalse("Satellite should be disabled", settings.enableSatelliteDetection)
-        assertFalse("BLE should be disabled", settings.enableBleDetection)
-        assertFalse("WiFi should be disabled", settings.enableWifiDetection)
+        buildSensors.forEach { id ->
+            composeTestRule.onNode(sensorRow(sensorDisplayName(id))).assertExists()
+        }
+    }
+
+    @Test
+    fun protection_sensorSwitchPersists() {
+        assertTrue("Cellular is on by default", settings().enableCellularDetection)
+        launchProtection()
+
+        // The row's single accessibility node toggles the sensor (a touch on the row opens it instead)
+        composeTestRule.onNode(sensorRow("Cellular")).performSemanticsAction(SemanticsActions.OnClick)
+
+        waitForSettings { !it.enableCellularDetection }
+    }
+
+    @Test
+    fun protection_bluetoothRowStartsExpandedWithDeviceListLink() {
+        val routes = mutableListOf<Route>()
+        launchProtection(onNavigate = { routes += it })
+
+        scrollTo(hasText("Which devices to look for", substring = true))
+        composeTestRule.onAllNodesWithText("Which devices to look for", substring = true).onFirst().performClick()
+
+        composeTestRule.waitForIdle()
+        assertEquals(listOf<Route>(Route.ProtectionSensor(ProtectionSensors.BLE)), routes)
+    }
+
+    @Test
+    fun protection_simpleModeHasNoResetAll() {
+        launchProtection()
+
+        composeTestRule.onNodeWithText("Reset all detection settings to defaults").assertDoesNotExist()
+    }
+
+    @Test
+    fun protection_advancedModeShowsResetAllWithConfirmation() {
+        enableAdvancedMode()
+        launchProtection()
+
+        scrollTo(hasText("Reset all detection settings to defaults"))
+        composeTestRule.onNodeWithText("Reset all detection settings to defaults").performClick()
+
+        composeTestRule.waitForText("Reset all detection settings?")
+        composeTestRule.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+        composeTestRule.onNodeWithText("Reset all detection settings?").assertDoesNotExist()
+    }
+
+    @Test
+    fun protection_resetAllRestoresDefaults() {
+        runBlocking { detectionSettingsRepository.setGlobalDetectionEnabled(cellular = false) }
+        enableAdvancedMode()
+        launchProtection()
+
+        scrollTo(hasText("Reset all detection settings to defaults"))
+        composeTestRule.onNodeWithText("Reset all detection settings to defaults").performClick()
+        composeTestRule.waitForText("Reset all detection settings?")
+        composeTestRule.onNode(hasText("Reset") and hasAnyAncestor(isDialog())).performClick()
+
+        waitForSettings { it.enableCellularDetection }
+    }
+
+    @Test
+    fun protection_backButtonNavigatesBack() {
+        var back = false
+        launchProtection(onNavigateBack = { back = true })
+
+        composeTestRule.onNodeWithContentDescription("Back").performClick()
+
+        assertTrue(back)
+    }
+
+    // ==================== Sensor page: device list ====================
+
+    @Test
+    fun sensor_showsSensorNameInTopBar() {
+        launchSensor(ProtectionSensors.BLE)
+
+        composeTestRule.waitForText(sensorDisplayName(ProtectionSensors.BLE))
+        composeTestRule.onNode(hasContentDescription("Bluetooth LE detection") and isToggleable()).assertExists()
+    }
+
+    @Test
+    fun sensor_cellularPatternsDisplayed() {
+        launchSensor(ProtectionSensors.CELLULAR)
+
+        scrollTo(hasText(CellularPattern.ENCRYPTION_DOWNGRADE.displayName))
+        composeTestRule.onNodeWithText(CellularPattern.ENCRYPTION_DOWNGRADE.displayName).assertExists()
+        scrollTo(hasText(CellularPattern.SUSPICIOUS_NETWORK_ID.displayName))
+        composeTestRule.onNodeWithText(CellularPattern.SUSPICIOUS_NETWORK_ID.displayName).assertExists()
+    }
+
+    @Test
+    fun sensor_cellularPatternTogglePersists() {
+        val pattern = CellularPattern.ENCRYPTION_DOWNGRADE
+        assertTrue("Pattern is on by default", pattern in settings().enabledCellularPatterns)
+        launchSensor(ProtectionSensors.CELLULAR)
+
+        scrollTo(hasText(pattern.displayName))
+        composeTestRule.onNode(hasText(pattern.displayName) and isToggleable()).performClick()
+
+        waitForSettings { pattern !in it.enabledCellularPatterns }
+    }
+
+    @Test
+    fun sensor_patternsDisabledWhenSensorOff() {
+        runBlocking { detectionSettingsRepository.setGlobalDetectionEnabled(cellular = false) }
+        launchSensor(ProtectionSensors.CELLULAR)
+
+        val pattern = CellularPattern.ENCRYPTION_DOWNGRADE
+        scrollTo(hasText(pattern.displayName))
+        composeTestRule.onNode(hasText(pattern.displayName) and isToggleable()).assertIsNotEnabled()
+    }
+
+    @Test
+    fun sensor_headerSwitchPersists() {
+        launchSensor(ProtectionSensors.CELLULAR)
+
+        composeTestRule.waitForNode(hasContentDescription("Cellular detection") and isToggleable())
+        composeTestRule.onNode(hasContentDescription("Cellular detection") and isToggleable())
+            .assertIsOn()
+            .performClick()
+
+        waitForSettings { !it.enableCellularDetection }
+    }
+
+    // ==================== Sensor page: thresholds ====================
+
+    @Test
+    fun sensor_thresholdsCollapsedInSimpleMode() {
+        launchSensor(ProtectionSensors.CELLULAR)
+
+        scrollTo(hasText("Thresholds"))
+        composeTestRule.onNodeWithText("Signal Spike Threshold", substring = true).assertDoesNotExist()
+
+        composeTestRule.onNode(hasText("Thresholds") and hasClickAction()).performClick()
+        scrollTo(hasText("Signal Spike Threshold", substring = true))
+        composeTestRule.onAllNodesWithText("Signal Spike Threshold", substring = true).onFirst().assertExists()
+    }
+
+    @Test
+    fun sensor_thresholdsExpandedInAdvancedMode() {
+        enableAdvancedMode()
+        launchSensor(ProtectionSensors.CELLULAR)
+
+        scrollTo(hasText("Signal Spike Threshold", substring = true))
+        composeTestRule.onAllNodesWithText("Signal Spike Threshold", substring = true).onFirst().assertExists()
+        composeTestRule.onAllNodesWithText("Rapid Switch (Stationary)", substring = true).onFirst().assertExists()
+    }
+
+    @Test
+    fun sensor_bleThresholdsShownInAdvancedMode() {
+        enableAdvancedMode()
+        launchSensor(ProtectionSensors.BLE)
+
+        scrollTo(hasText("Thresholds"))
+        composeTestRule.onAllNodesWithText("Thresholds").onFirst().assertExists()
+    }
+
+    // ==================== Sensor page: help, reset, navigation ====================
+
+    @Test
+    fun sensor_helpDialogDisplaysAndDismisses() {
+        launchSensor(ProtectionSensors.CELLULAR)
+
+        composeTestRule.onNodeWithContentDescription("Open detection tuning help").performClick()
+        composeTestRule.waitForText("Detection tuning help")
+
+        composeTestRule.onNodeWithText("Got it").performClick()
+        composeTestRule.onNodeWithText("Detection tuning help").assertDoesNotExist()
+    }
+
+    @Test
+    fun sensor_resetToDefaultsRestoresPatterns() {
+        val pattern = CellularPattern.ENCRYPTION_DOWNGRADE
+        runBlocking { detectionSettingsRepository.toggleCellularPattern(pattern, false) }
+        launchSensor(ProtectionSensors.CELLULAR)
+
+        composeTestRule.onNodeWithContentDescription("More Cellular options").performClick()
+        composeTestRule.onNodeWithText("Reset to defaults").performClick()
+        composeTestRule.waitForText("Reset Cellular to defaults?")
+        composeTestRule.onNode(hasText("Reset") and hasAnyAncestor(isDialog())).performClick()
+
+        waitForSettings { pattern in it.enabledCellularPatterns }
+    }
+
+    @Test
+    fun sensor_resetDialogCanBeCancelled() {
+        val pattern = CellularPattern.ENCRYPTION_DOWNGRADE
+        runBlocking { detectionSettingsRepository.toggleCellularPattern(pattern, false) }
+        launchSensor(ProtectionSensors.CELLULAR)
+
+        composeTestRule.onNodeWithContentDescription("More Cellular options").performClick()
+        composeTestRule.onNodeWithText("Reset to defaults").performClick()
+        composeTestRule.waitForText("Reset Cellular to defaults?")
+        composeTestRule.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+
+        composeTestRule.waitForIdle()
+        assertTrue("Cancel keeps the change", pattern !in settings().enabledCellularPatterns)
+    }
+
+    @Test
+    fun sensor_overflowOpensAlertsByDeviceType() {
+        val routes = mutableListOf<Route>()
+        launchSensor(ProtectionSensors.CELLULAR, onNavigate = { routes += it })
+
+        composeTestRule.onNodeWithContentDescription("More Cellular options").performClick()
+        composeTestRule.onNodeWithText("Alerts by device type").performClick()
+
+        composeTestRule.waitForIdle()
+        assertEquals(listOf<Route>(Route.AlertCustomization), routes)
+    }
+
+    @Test
+    fun sensor_invalidIdShowsError() {
+        var back = false
+        launchSensor("not-a-sensor", onNavigateBack = { back = true })
+
+        composeTestRule.waitForText("This sensor isn't available")
+        composeTestRule.onNode(hasText("Back") and hasClickAction()).performClick()
+        assertTrue(back)
+    }
+
+    @Test
+    fun sensor_settingsPersistAcrossRecomposition() {
+        val pattern = CellularPattern.SUSPICIOUS_NETWORK_ID
+        launchSensor(ProtectionSensors.CELLULAR)
+
+        scrollTo(hasText(pattern.displayName))
+        composeTestRule.onNode(hasText(pattern.displayName) and isToggleable()).performClick()
+        waitForSettings { pattern !in it.enabledCellularPatterns }
+
+        // The screen reads the persisted value back
+        composeTestRule.onNode(hasText(pattern.displayName) and isToggleable()).assertIsOff()
     }
 }

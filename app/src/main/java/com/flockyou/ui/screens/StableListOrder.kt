@@ -1,13 +1,13 @@
 package com.flockyou.ui.screens
 
 import com.flockyou.data.model.Detection
-import com.flockyou.ui.components.lastSeenAt
 import com.flockyou.ui.components.timeBucketRank
 
 // Keeping the history list still while it is on screen.
 //
-// The list is sorted by last-seen time (or score, signal, seen count), and all of those
-// change every few seconds while devices are in range, so a freshly sorted list swaps rows
+// The time orders use the first-seen time, which does not change, so re-sightings no longer
+// move rows. The other orders (score, signal, seen count) change every few seconds while
+// devices are in range, so a freshly sorted list swaps rows
 // under the finger: a tap aimed at one card lands on the card that just took its place.
 // Waiting for the touch to end does not help, because the swap happens between aiming and
 // touching.
@@ -49,10 +49,9 @@ internal fun reconcileOrder(
  * Whether the order on screen ([displayed]) has fallen behind the sorted order ([sorted])
  * enough to offer a re-sort.
  *
- * For the two time orders, rows that share a time group ("Just Now", "Last Hour", ...) may
- * sit in any order: two trackers in range overtake each other every second and that is not
- * news. It is stale once a row sits on the wrong side of a row from another group. For the
- * other orders any difference counts.
+ * For the two time orders (first seen), rows that share a time group ("Just Now", "Last Hour",
+ * ...) may sit in any order. It is stale once a row sits on the wrong side of a row from
+ * another first-seen group. For the other orders any difference counts.
  */
 internal fun orderIsStale(
     displayed: List<Detection>,
@@ -61,15 +60,15 @@ internal fun orderIsStale(
     now: Long
 ): Boolean = when (sortOrder) {
     SortOrder.NEWEST_FIRST ->
-        displayed.map { timeBucketRank(it.lastSeenAt(), now) }.zipWithNext().any { (a, b) -> a > b }
+        displayed.map { timeBucketRank(it.timestamp, now) }.zipWithNext().any { (a, b) -> a > b }
     SortOrder.OLDEST_FIRST ->
-        displayed.map { timeBucketRank(it.lastSeenAt(), now) }.zipWithNext().any { (a, b) -> a < b }
+        displayed.map { timeBucketRank(it.timestamp, now) }.zipWithNext().any { (a, b) -> a < b }
     else -> displayed.map { it.id } != sorted.map { it.id }
 }
 
 /**
  * Holds the order the history list is drawn in between updates. Not thread-safe; owned by
- * one composition (`remember { StableListOrder() }`).
+ * one collector (MainFeatureFlows.detectionList) or one composition.
  */
 internal class StableListOrder {
     private var displayedIds: List<String> = emptyList()
@@ -113,7 +112,7 @@ internal class StableListOrder {
  * for a different list, so the sorted order is applied at once.
  */
 internal fun MainUiState.listOrderSettings(): List<Any?> = listOf(
-    hideFalsePositives,
+    effectiveHideFalsePositives,
     fpFilterThreshold,
     hideBaseline,
     filterThreatLevel,
@@ -125,6 +124,8 @@ internal fun MainUiState.listOrderSettings(): List<Any?> = listOf(
     filterCustomEndTime,
     filterSignalStrength,
     filterActiveOnly,
+    filterNeedsReview,
+    filterMinThreatLevel,
     sortOrder,
     searchQuery
 )

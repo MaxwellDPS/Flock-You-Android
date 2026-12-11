@@ -1,0 +1,34 @@
+IBM Plex fonts bundled with this app
+====================================
+
+The app's UI type is IBM Plex Sans; identifiers and measurements use IBM Plex Mono.
+The font files ship inside the APK (res/font/). The app never downloads fonts.
+
+Copyright (c) 2017 IBM Corp. with Reserved Font Name "Plex".
+Licensed under the SIL Open Font License, Version 1.1 (see IBM-Plex-OFL.txt).
+
+Source
+------
+IBM Plex Sans
+  Release tag: @ibm/plex-sans@1.3.6
+  Source:      https://github.com/IBM/plex/releases/tag/%40ibm%2Fplex-sans%401.3.6
+  Files from:  ibm-plex-sans.zip, ibm-plex-sans/fonts/complete/ttf/ (static TTFs, font version 3.006)
+
+IBM Plex Mono
+  Release tag: @ibm/plex-mono@2.5.0
+  Source:      https://github.com/IBM/plex/releases/tag/%40ibm%2Fplex-mono%402.5.0
+  Files from:  ibm-plex-mono.zip, ibm-plex-mono/fonts/complete/ttf/ (static TTFs, font version 2.005)
+
+Project: https://github.com/IBM/plex
+
+Bundled files (renamed to Android resource names, contents unchanged)
+---------------------------------------------------------------------
+res/font file              Original file              Weight  SHA-256
+ibm_plex_sans_regular.ttf  IBMPlexSans-Regular.ttf    400     b47ebd72b5ce53b60f909033ff84d6fc12358cc147e2981f8c321ad3f36246b6
+ibm_plex_sans_medium.ttf   IBMPlexSans-Medium.ttf     500     a494d5a69fa094f7071a9ffbc98e86c85337d1a29f3fc1ff7c2e1c46161ddf27
+ibm_plex_sans_semibold.ttf IBMPlexSans-SemiBold.ttf   600     c51119b25f4a296da2b66edf3201b9aa1735091ed7efc1fca0313346f3851a4d
+ibm_plex_sans_bold.ttf     IBMPlexSans-Bold.ttf       700     22f59d358e8b9b9fb38ac6ee26a7ea7263ffa1c89a9056c101acff5add91f5d6
+ibm_plex_mono_regular.ttf  IBMPlexMono-Regular.ttf    400     7c6fbddca4b700be918f5f6183d9bd4464fa427fe435f0b480d77fe2bb8c5a43
+ibm_plex_mono_medium.ttf   IBMPlexMono-Medium.ttf     500     98fbd727aae340b236955879dabed4d991aac9e8e90b3b2a67ce4a59221cc97c
+ibm_plex_mono_semibold.ttf IBMPlexMono-SemiBold.ttf   600     f04d7c488ddf7d1fa99f2574efc3406ea4cbe17bb1af3a1ab960f84d0c96a172
+ibm_plex_mono_bold.ttf     IBMPlexMono-Bold.ttf       700     74e5eedcfa4596497d34e19023cabdabd3a8c852b903007a5654a59591a72ffb

@@ -52,8 +52,8 @@
   --fy-opacity-tint: 0.16;
   --fy-opacity-tint-strong: 0.24;
   --fy-opacity-scrim: 0.5;
-  --fy-font-default: Roboto, "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --fy-font-mono: "Roboto Mono", "Droid Sans Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --fy-font-default: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --fy-font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 :root, .theme-dark {
   --fy-primary: #00E676;
@@ -464,7 +464,7 @@ h1, h2, h3, p { margin: 0; }
 .fchip.selected { background: var(--fy-secondary-container); color: var(--fy-on-secondary-container); border-color: transparent; padding-left: var(--fy-space-sm); }
 .fchip.disabled { opacity: var(--fy-opacity-disabled); }
 
-/* Card + DetectionCard / SwipeableDetectionCard / FindingCard */
+/* Card + SwipeableDetectionCard / DetectionRow / FindingCard */
 .card { background: var(--fy-surface); color: var(--fy-on-surface); border-radius: var(--fy-radius-md); overflow: hidden; }
 .card.pad { padding: var(--fy-space-lg); }
 .card.variant { background: var(--fy-surface-variant); }
@@ -612,39 +612,40 @@ h1, h2, h3, p { margin: 0; }
 <header class="ds-head">
 <p class="ds-group">Components</p>
 <h1>Threat badge</h1>
-<p class="ds-desc">ThreatBadge(threatLevel, compact, showIcon) in ui/components/DetectionCard.kt. The only way severity is labelled.</p>
+<p class="ds-desc">ThreatBadge(threatLevel, compact, showIcon) in ui/components/ThreatBadge.kt. The only way severity is labelled.</p>
 </header>
 <main class="ds-pair">
 <section class="ds-panel theme-dark" aria-label="Dark theme">
 <h2 class="ds-mode">Dark (shipping theme)</h2>
-<p class="ds-label">Regular - one per level</p>
+<p class="ds-label">Regular - one per level (labelSmall, flat)</p>
 <div class="row wrap">
-  <span class="badge sev-critical"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15.73 3H8.27L3 8.27v7.46L8.27 21h7.46L21 15.73V8.27L15.73 3zM17 15.74 15.74 17 12 13.26 8.26 17 7 15.74 10.74 12 7 8.26 8.26 7 12 10.74 15.74 7 17 8.26 13.26 12 17 15.74z"/></svg>CRITICAL</span>
-  <span class="badge sev-high"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>HIGH</span>
-  <span class="badge sev-medium"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>MEDIUM</span>
-  <span class="badge sev-low"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>LOW</span>
-  <span class="badge sev-info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>INFO</span>
+  <span class="badge sev-critical" style="font-size:11px;line-height:16px;letter-spacing:0.5px;box-shadow:none;border-radius:var(--fy-radius-xs)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15.73 3H8.27L3 8.27v7.46L8.27 21h7.46L21 15.73V8.27L15.73 3zM17 15.74 15.74 17 12 13.26 8.26 17 7 15.74 10.74 12 7 8.26 8.26 7 12 10.74 15.74 7 17 8.26 13.26 12 17 15.74z"/></svg>CRITICAL</span>
+  <span class="badge sev-high" style="font-size:11px;line-height:16px;letter-spacing:0.5px;box-shadow:none;border-radius:var(--fy-radius-xs)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>HIGH</span>
+  <span class="badge sev-medium" style="font-size:11px;line-height:16px;letter-spacing:0.5px;box-shadow:none;border-radius:var(--fy-radius-xs)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>MEDIUM</span>
+  <span class="badge sev-low" style="font-size:11px;line-height:16px;letter-spacing:0.5px;box-shadow:none;border-radius:var(--fy-radius-xs)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>LOW</span>
+  <span class="badge sev-info" style="font-size:11px;line-height:16px;letter-spacing:0.5px;box-shadow:none;border-radius:var(--fy-radius-xs)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>INFO</span>
 </div>
 <p class="ds-label">Compact - dense rows, related detections, map callouts</p>
 <div class="row wrap">
-  <span class="badge compact sev-critical"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15.73 3H8.27L3 8.27v7.46L8.27 21h7.46L21 15.73V8.27L15.73 3zM17 15.74 15.74 17 12 13.26 8.26 17 7 15.74 10.74 12 7 8.26 8.26 7 12 10.74 15.74 7 17 8.26 13.26 12 17 15.74z"/></svg>CRITICAL</span>
-  <span class="badge compact sev-high"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>HIGH</span>
+  <span class="badge compact sev-critical" style="font-weight:700"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15.73 3H8.27L3 8.27v7.46L8.27 21h7.46L21 15.73V8.27L15.73 3zM17 15.74 15.74 17 12 13.26 8.26 17 7 15.74 10.74 12 7 8.26 8.26 7 12 10.74 15.74 7 17 8.26 13.26 12 17 15.74z"/></svg>CRITICAL</span>
+  <span class="badge compact sev-high" style="font-weight:700"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>HIGH</span>
   <span class="badge compact sev-medium"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>MEDIUM</span>
   <span class="badge compact sev-low"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>LOW</span>
   <span class="badge compact sev-info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>INFO</span>
 </div>
 <p class="ds-label">Without glyph (showIcon = false) - only next to a tile that already shows it</p>
 <div class="row wrap">
-  <span class="badge sev-high">HIGH</span>
-  <span class="badge sev-low">LOW</span>
+  <span class="badge sev-high" style="font-size:11px;line-height:16px;letter-spacing:0.5px;box-shadow:none;border-radius:var(--fy-radius-xs)">HIGH</span>
+  <span class="badge sev-low" style="font-size:11px;line-height:16px;letter-spacing:0.5px;box-shadow:none;border-radius:var(--fy-radius-xs)">LOW</span>
 </div>
 <h3 class="ds-sub">Anatomy</h3>
 <table class="tok compact"><tbody>
   <tr><td>Background</td><td><code>threat(level).container</code></td></tr>
   <tr><td>Glyph + text</td><td><code>threat(level).onContainer</code> (4.5:1)</td></tr>
   <tr><td>Glyph</td><td><code>ThreatLevel.toIcon()</code>: octagon, triangle, circle-!, filled i, outlined i</td></tr>
-  <tr><td>Shape / padding</td><td><code>shapes.sm</code>, <code>spacing.sm</code> x <code>spacing.xs</code> (compact: <code>shapes.xs</code>, <code>xs</code> x <code>xxs</code>)</td></tr>
-  <tr><td>Type</td><td><code>labelLarge</code> bold (compact: <code>labelSmall</code>); CRITICAL / HIGH extra-bold + <code>elevation.level1</code></td></tr>
+  <tr><td>Shape / padding</td><td><code>shapes.xs</code>, <code>spacing.sm</code> x <code>spacing.xs</code> (compact: <code>xs</code> x <code>xxs</code>)</td></tr>
+  <tr><td>Type</td><td><code>labelSmall</code> in both sizes; CRITICAL / HIGH bold, others semi-bold. Flat: <code>elevation.level0</code> at every level</td></tr>
+  <tr><td>Glyph size</td><td><code>iconSm</code> (compact: <code>iconXs</code>)</td></tr>
   <tr><td>Accessibility</td><td>state description "Critical severity"; text is the level name</td></tr>
 </tbody></table>
 <div class="do-dont" style="margin-top:var(--fy-space-md)">
@@ -655,34 +656,35 @@ h1, h2, h3, p { margin: 0; }
 </section>
 <section class="ds-panel theme-light" aria-label="Light theme">
 <h2 class="ds-mode">Light</h2>
-<p class="ds-label">Regular - one per level</p>
+<p class="ds-label">Regular - one per level (labelSmall, flat)</p>
 <div class="row wrap">
-  <span class="badge sev-critical"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15.73 3H8.27L3 8.27v7.46L8.27 21h7.46L21 15.73V8.27L15.73 3zM17 15.74 15.74 17 12 13.26 8.26 17 7 15.74 10.74 12 7 8.26 8.26 7 12 10.74 15.74 7 17 8.26 13.26 12 17 15.74z"/></svg>CRITICAL</span>
-  <span class="badge sev-high"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>HIGH</span>
-  <span class="badge sev-medium"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>MEDIUM</span>
-  <span class="badge sev-low"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>LOW</span>
-  <span class="badge sev-info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>INFO</span>
+  <span class="badge sev-critical" style="font-size:11px;line-height:16px;letter-spacing:0.5px;box-shadow:none;border-radius:var(--fy-radius-xs)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15.73 3H8.27L3 8.27v7.46L8.27 21h7.46L21 15.73V8.27L15.73 3zM17 15.74 15.74 17 12 13.26 8.26 17 7 15.74 10.74 12 7 8.26 8.26 7 12 10.74 15.74 7 17 8.26 13.26 12 17 15.74z"/></svg>CRITICAL</span>
+  <span class="badge sev-high" style="font-size:11px;line-height:16px;letter-spacing:0.5px;box-shadow:none;border-radius:var(--fy-radius-xs)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>HIGH</span>
+  <span class="badge sev-medium" style="font-size:11px;line-height:16px;letter-spacing:0.5px;box-shadow:none;border-radius:var(--fy-radius-xs)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>MEDIUM</span>
+  <span class="badge sev-low" style="font-size:11px;line-height:16px;letter-spacing:0.5px;box-shadow:none;border-radius:var(--fy-radius-xs)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>LOW</span>
+  <span class="badge sev-info" style="font-size:11px;line-height:16px;letter-spacing:0.5px;box-shadow:none;border-radius:var(--fy-radius-xs)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>INFO</span>
 </div>
 <p class="ds-label">Compact - dense rows, related detections, map callouts</p>
 <div class="row wrap">
-  <span class="badge compact sev-critical"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15.73 3H8.27L3 8.27v7.46L8.27 21h7.46L21 15.73V8.27L15.73 3zM17 15.74 15.74 17 12 13.26 8.26 17 7 15.74 10.74 12 7 8.26 8.26 7 12 10.74 15.74 7 17 8.26 13.26 12 17 15.74z"/></svg>CRITICAL</span>
-  <span class="badge compact sev-high"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>HIGH</span>
+  <span class="badge compact sev-critical" style="font-weight:700"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15.73 3H8.27L3 8.27v7.46L8.27 21h7.46L21 15.73V8.27L15.73 3zM17 15.74 15.74 17 12 13.26 8.26 17 7 15.74 10.74 12 7 8.26 8.26 7 12 10.74 15.74 7 17 8.26 13.26 12 17 15.74z"/></svg>CRITICAL</span>
+  <span class="badge compact sev-high" style="font-weight:700"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>HIGH</span>
   <span class="badge compact sev-medium"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>MEDIUM</span>
   <span class="badge compact sev-low"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>LOW</span>
   <span class="badge compact sev-info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>INFO</span>
 </div>
 <p class="ds-label">Without glyph (showIcon = false) - only next to a tile that already shows it</p>
 <div class="row wrap">
-  <span class="badge sev-high">HIGH</span>
-  <span class="badge sev-low">LOW</span>
+  <span class="badge sev-high" style="font-size:11px;line-height:16px;letter-spacing:0.5px;box-shadow:none;border-radius:var(--fy-radius-xs)">HIGH</span>
+  <span class="badge sev-low" style="font-size:11px;line-height:16px;letter-spacing:0.5px;box-shadow:none;border-radius:var(--fy-radius-xs)">LOW</span>
 </div>
 <h3 class="ds-sub">Anatomy</h3>
 <table class="tok compact"><tbody>
   <tr><td>Background</td><td><code>threat(level).container</code></td></tr>
   <tr><td>Glyph + text</td><td><code>threat(level).onContainer</code> (4.5:1)</td></tr>
   <tr><td>Glyph</td><td><code>ThreatLevel.toIcon()</code>: octagon, triangle, circle-!, filled i, outlined i</td></tr>
-  <tr><td>Shape / padding</td><td><code>shapes.sm</code>, <code>spacing.sm</code> x <code>spacing.xs</code> (compact: <code>shapes.xs</code>, <code>xs</code> x <code>xxs</code>)</td></tr>
-  <tr><td>Type</td><td><code>labelLarge</code> bold (compact: <code>labelSmall</code>); CRITICAL / HIGH extra-bold + <code>elevation.level1</code></td></tr>
+  <tr><td>Shape / padding</td><td><code>shapes.xs</code>, <code>spacing.sm</code> x <code>spacing.xs</code> (compact: <code>xs</code> x <code>xxs</code>)</td></tr>
+  <tr><td>Type</td><td><code>labelSmall</code> in both sizes; CRITICAL / HIGH bold, others semi-bold. Flat: <code>elevation.level0</code> at every level</td></tr>
+  <tr><td>Glyph size</td><td><code>iconSm</code> (compact: <code>iconXs</code>)</td></tr>
   <tr><td>Accessibility</td><td>state description "Critical severity"; text is the level name</td></tr>
 </tbody></table>
 <div class="do-dont" style="margin-top:var(--fy-space-md)">

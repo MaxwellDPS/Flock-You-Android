@@ -68,5 +68,9 @@ fun MainViewModel.toggleHideBaseline() {
 /** Detections the "hide baseline" filter hides (or would hide). */
 fun MainViewModel.getBaselineCount(): Int {
     val state = _uiState.value
-    return state.detections.count { state.placeTags[it.id]?.suppressible == true }
+    return countBaseline(state.detections, state.placeTags)
 }
+
+/** Detections whose notification may be lowered at a saved place (what "hide baseline" hides). Pure. */
+internal fun countBaseline(detections: List<Detection>, placeTags: Map<String, BaselineAssessment>): Int =
+    if (placeTags.isEmpty()) 0 else detections.count { placeTags[it.id]?.suppressible == true }

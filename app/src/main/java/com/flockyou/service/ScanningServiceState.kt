@@ -62,6 +62,8 @@ object ScanningServiceState {
     val seenCellTowers = MutableStateFlow<List<CellularMonitor.SeenCellTower>>(emptyList())
     val cellularAnomalies = MutableStateFlow<List<CellularMonitor.CellularAnomaly>>(emptyList())
     val cellularEvents = MutableStateFlow<List<CellularMonitor.CellularEvent>>(emptyList())
+    /** Per-SIM cell info report (serving + neighbour cells, NR-ARFCN analysis); null until first report. */
+    val cellInfoReport = MutableStateFlow<com.flockyou.service.cellinfo.CellInfoReport?>(null)
 
     // Satellite monitoring data
     val satelliteState = MutableStateFlow<com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState?>(null)
@@ -96,6 +98,8 @@ object ScanningServiceState {
         com.flockyou.shannon.ShannonStatusReport.initial(com.flockyou.config.OemFeatureFlags.SHANNON_DIAG_ENABLED)
     )
     val shannonAnomalies = MutableStateFlow<List<com.flockyou.shannon.ShannonAnomaly>>(emptyList())
+    /** Shannon SDM decoder counters; null while the monitor is not running. */
+    val shannonStatistics = MutableStateFlow<com.flockyou.shannon.ShannonDiagStatistics?>(null)
 
     // WiFi monitor-mode capture (OEM only): Idle = off, Active = capturing, Error = why not
     val wifiMonitorStatus = MutableStateFlow<SubsystemStatus>(SubsystemStatus.Idle)
@@ -240,6 +244,18 @@ object ScanningServiceState {
         seenCellTowers.value = emptyList()
         cellularAnomalies.value = emptyList()
         cellularEvents.value = emptyList()
+        clearCellularSnapshots()
+    }
+
+    /**
+     * Forget the live cellular snapshots that are not part of the tower history: the per-SIM
+     * cell info report and the Shannon SDM anomalies / counters. Used by every purge path
+     * (quick wipe, screen-lock purge, nuke). They refill from the monitors on the next change.
+     */
+    fun clearCellularSnapshots() {
+        cellInfoReport.value = null
+        shannonAnomalies.value = emptyList()
+        shannonStatistics.value = null
     }
 
     fun clearSatelliteHistory() {

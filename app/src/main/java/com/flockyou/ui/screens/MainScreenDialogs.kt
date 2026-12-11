@@ -1,12 +1,5 @@
 package com.flockyou.ui.screens
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,58 +11,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.flockyou.data.model.*
-import com.flockyou.ui.components.*
-
-@Composable
-fun SatelliteConnectionBanner(
-    satelliteState: com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState
-) {
-    val providerName = when (satelliteState.provider) {
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.STARLINK -> "Starlink"
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.SKYLO -> "Skylo"
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.GLOBALSTAR -> "Globalstar"
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.AST_SPACEMOBILE -> "AST SpaceMobile"
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.LYNK -> "Lynk"
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.IRIDIUM -> "Iridium"
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.INMARSAT -> "Inmarsat"
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider.UNKNOWN -> satelliteState.networkName ?: "Unknown"
-    }
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = com.flockyou.ui.theme.FlockTheme.colors.statusWarning,
-        contentColor = Color.Black
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.SatelliteAlt,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Connected to $providerName Satellite",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Not a terrestrial connection",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-        }
-    }
-}
+import com.flockyou.ui.components.MarkdownLiteText
+import com.flockyou.ui.components.headingSemantics
 
 @Composable
 fun AiAnalysisResultDialog(
@@ -89,7 +37,7 @@ fun AiAnalysisResultDialog(
         },
         title = {
             Column {
-                Text("AI Analysis")
+                Text("AI Analysis", modifier = Modifier.headingSemantics())
                 Text(
                     text = "Model: ${result.modelUsed} | ${result.processingTimeMs}ms",
                     style = MaterialTheme.typography.labelSmall,
@@ -120,7 +68,8 @@ fun AiAnalysisResultDialog(
                                     text = "Threat Assessment",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.error
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.headingSemantics()
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
@@ -137,12 +86,15 @@ fun AiAnalysisResultDialog(
                         Text(
                             text = "Recommendations",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.headingSemantics()
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         result.recommendations.forEach { rec ->
                             Row(
-                                modifier = Modifier.padding(vertical = 2.dp)
+                                modifier = Modifier
+                                    .padding(vertical = 2.dp)
+                                    .semantics(mergeDescendants = true) {}
                             ) {
                                 Text("• ", style = MaterialTheme.typography.bodySmall)
                                 Text(
@@ -156,7 +108,12 @@ fun AiAnalysisResultDialog(
                     // Confidence indicator
                     if (result.confidence > 0f) {
                         Spacer(modifier = Modifier.height(12.dp))
+                        val confidencePercent = (result.confidence * 100).toInt()
                         Row(
+                            // One node: "Confidence 85 percent"; the bar colour is not the only cue.
+                            modifier = Modifier.clearAndSetSemantics {
+                                contentDescription = "Confidence $confidencePercent percent"
+                            },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -199,50 +156,4 @@ fun AiAnalysisResultDialog(
             }
         }
     )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun LastDetectionAlert(
-    detection: Detection,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val threatColor = detection.threatLevel.toColor()
-
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = threatColor.copy(alpha = 0.1f)
-        ),
-        onClick = onClick
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Default.NotificationsActive,
-                contentDescription = null,
-                tint = threatColor,
-                modifier = Modifier.size(24.dp)
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "LATEST DETECTION",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = threatColor
-                )
-                Text(
-                    text = detection.deviceType.name.replace("_", " "),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            ThreatBadge(threatLevel = detection.threatLevel)
-        }
-    }
 }

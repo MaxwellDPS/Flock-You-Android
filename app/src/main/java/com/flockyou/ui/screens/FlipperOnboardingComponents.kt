@@ -2,7 +2,11 @@ package com.flockyou.ui.screens
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.semantics
+import com.flockyou.ui.components.accessibleClickable
+import com.flockyou.ui.components.expandableSemantics
+import com.flockyou.ui.components.headingSemantics
+import com.flockyou.ui.components.stateDescriptionSemantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,13 +62,13 @@ fun FlipperScanSchedulerCardWithTips(
                     text = "SCAN SCHEDULER",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).headingSemantics()
                 )
                 // Info button to show what each scan detects
                 if (showTips) {
                     IconButton(
                         onClick = { showWhatDoesThisDetect = !showWhatDoesThisDetect },
-                        modifier = Modifier.size(com.flockyou.ui.theme.FlockTheme.sizes.touchTarget)
+                        modifier = Modifier.size(com.flockyou.ui.theme.FlockTheme.sizes.touchTarget).expandableSemantics(showWhatDoesThisDetect)
                     ) {
                         Icon(
                             imageVector = if (showWhatDoesThisDetect) Icons.Default.ExpandLess else Icons.Default.Info,
@@ -179,6 +183,7 @@ fun FlipperScanSchedulerCardWithTips(
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = "What Does Each Scan Detect?",
+                        modifier = Modifier.headingSemantics(),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -233,6 +238,8 @@ private fun ScanLoopChipWithInfo(
     onInfoClick: () -> Unit
 ) {
     Surface(
+        modifier = (if (showInfo) Modifier.accessibleClickable(onClickLabel = "show what $label scanning detects", onClick = onInfoClick)
+            else Modifier.semantics(mergeDescendants = true) {}).stateDescriptionSemantics(if (isActive) "Active" else "Inactive"),
         shape = RoundedCornerShape(8.dp),
         color = if (isActive)
             MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
@@ -275,10 +282,8 @@ private fun ScanLoopChipWithInfo(
                 Spacer(modifier = Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.Default.HelpOutline,
-                    contentDescription = "Info about $label",
-                    modifier = Modifier
-                        .size(14.dp)
-                        .clickable { onInfoClick() },
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                 )
             }
@@ -294,6 +299,8 @@ private fun FeatureChipWithInfo(
     onInfoClick: () -> Unit
 ) {
     Surface(
+        modifier = (if (showInfo) Modifier.accessibleClickable(onClickLabel = "show what $label detects", onClick = onInfoClick)
+            else Modifier.semantics(mergeDescendants = true) {}).stateDescriptionSemantics(if (isEnabled) "Enabled" else "Disabled"),
         shape = RoundedCornerShape(8.dp),
         color = if (isEnabled)
             MaterialTheme.colorScheme.tertiary.copy(alpha = 0.1f)
@@ -326,10 +333,8 @@ private fun FeatureChipWithInfo(
                 Spacer(modifier = Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.Default.HelpOutline,
-                    contentDescription = "Info about $label",
-                    modifier = Modifier
-                        .size(12.dp)
-                        .clickable { onInfoClick() },
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                 )
             }
@@ -474,12 +479,7 @@ private fun ScanTypeInfoDialog(
                 tint = MaterialTheme.colorScheme.primary
             )
         },
-        title = {
-            Text(
-                text = info.title,
-                fontWeight = FontWeight.Bold
-            )
-        },
+        title = { Text(text = info.title, fontWeight = FontWeight.Bold) },
         text = {
             Column {
                 Text(
@@ -515,11 +515,7 @@ private fun ScanTypeInfoDialog(
                 }
             }
         },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Got it")
-            }
-        }
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Got it") } }
     )
 }
 
@@ -575,6 +571,7 @@ fun FlipperDisconnectedCardEnhanced(
 
                 Text(
                     text = if (hasEverConnected) "Flipper Zero Disconnected" else "Connect Your Flipper Zero",
+                    modifier = Modifier.headingSemantics(),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center

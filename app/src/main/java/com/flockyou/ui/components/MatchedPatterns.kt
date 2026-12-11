@@ -1,7 +1,6 @@
 package com.flockyou.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,10 +22,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -180,6 +176,7 @@ private inline fun scan(
 // =====================================================================================
 
 /** One line of the "matched patterns" block: an optional label and the text. */
+@Immutable
 data class MatchedPatternItem(val label: String?, val text: String) {
     val display: String get() = if (label != null) "$label: $text" else text
 }
@@ -188,6 +185,7 @@ data class MatchedPatternItem(val label: String?, val text: String) {
  * Matched patterns sorted into what a person reads ([findings]) and what belongs under
  * "Technical details" ([technical]: raw key/value pairs the detectors attach).
  */
+@Immutable
 data class MatchedPatternsDisplay(
     val findings: List<MatchedPatternItem>,
     val technical: List<MatchedPatternItem>
@@ -333,7 +331,7 @@ fun MatchedPatternsBlock(
                 text = title,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.semantics { heading() }
+                modifier = Modifier.headingSemantics()
             )
             display.findings.forEach { item -> PatternLine(item) }
         }
@@ -343,11 +341,10 @@ fun MatchedPatternsBlock(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = FlockTheme.sizes.touchTarget)
-                    .clickable(
-                        role = Role.Button,
+                    .accessibleClickable(
                         onClickLabel = if (expanded) "Hide technical details" else "Show technical details"
                     ) { expanded = !expanded }
-                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+                    .expandableSemantics(expanded),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {

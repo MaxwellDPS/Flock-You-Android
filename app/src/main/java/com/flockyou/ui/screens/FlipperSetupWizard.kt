@@ -20,7 +20,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.*
 import com.flockyou.R
+import com.flockyou.ui.components.accessibleToggleable
+import com.flockyou.ui.components.headingSemantics
 
 /**
  * Multi-step setup wizard for first-time Flipper Zero users.
@@ -38,26 +41,32 @@ fun FlipperSetupWizard(
 
     val totalPages = 4
 
+    // Shown inside the main Scaffold's Flipper tab, which already pads and consumes the system
+    // bar insets; safeDrawing here only adds what is left (display cutout in landscape, IME), so
+    // the pinned navigation buttons never sit under a cutout or the gesture bar.
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         // Progress indicator
         LinearProgressIndicator(
             progress = (currentPage + 1).toFloat() / totalPages,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .semantics { stateDescription = "Step ${currentPage + 1} of $totalPages"; liveRegion = LiveRegionMode.Polite },
             color = MaterialTheme.colorScheme.primary,
             trackColor = MaterialTheme.colorScheme.surfaceVariant
         )
 
-        // Page dots
+        // Page dots (decorative: the progress bar above speaks "Step n of m")
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp),
+                .padding(vertical = 8.dp)
+                .clearAndSetSemantics {},
             horizontalArrangement = Arrangement.Center
         ) {
             repeat(totalPages) { index ->
@@ -123,11 +132,7 @@ fun FlipperSetupWizard(
                 if (currentPage == 0) {
                     Text("Skip")
                 } else {
-                    Icon(
-                        imageVector = Icons.Default.ArrowBack,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(imageVector = Icons.Default.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Back")
                 }
@@ -138,11 +143,7 @@ fun FlipperSetupWizard(
                 Button(onClick = { currentPage++ }) {
                     Text("Next")
                     Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.Default.ArrowForward,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(imageVector = Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -180,9 +181,9 @@ private fun WhatIsFlipperPage() {
 
         Text(
             text = "What is Flipper Zero?",
+            modifier = Modifier.headingSemantics(),
             style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center
+            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -249,9 +250,9 @@ private fun ConnectionMethodsPage() {
 
         Text(
             text = "Connect via USB or Bluetooth",
+            modifier = Modifier.headingSemantics(),
             style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center
+            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center
         )
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -354,9 +355,9 @@ private fun InstallFlockBridgePage() {
 
         Text(
             text = "Install Flock Bridge App",
+            modifier = Modifier.headingSemantics(),
             style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center
+            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center
         )
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -382,6 +383,7 @@ private fun InstallFlockBridgePage() {
             ) {
                 Text(
                     text = "Installation Steps",
+                    modifier = Modifier.headingSemantics(),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -514,9 +516,9 @@ private fun ReadyToConnectPage(
 
         Text(
             text = "Ready to Connect!",
+            modifier = Modifier.headingSemantics(),
             style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center
+            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center
         )
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -582,13 +584,10 @@ private fun ReadyToConnectPage(
 
         // Don't show again checkbox
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().accessibleToggleable(checked = dontShowAgain, role = Role.Checkbox, onCheckedChange = onDontShowAgainChange),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Checkbox(
-                checked = dontShowAgain,
-                onCheckedChange = onDontShowAgainChange
-            )
+            Checkbox(checked = dontShowAgain, onCheckedChange = null)
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "Don't show this wizard again",

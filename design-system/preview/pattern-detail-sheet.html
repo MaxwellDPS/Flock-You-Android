@@ -5,7 +5,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Screen pattern: detection detail sheet - Flock-You design system</title>
+<title>Screen pattern: detection detail sheet (superseded) - Flock-You design system</title>
 <style>
 /* GENERATED FILE - DO NOT EDIT. Source: design-system/tokens/tokens.json */
 /* Regenerate: python3 scripts/design_tokens.py */
@@ -52,8 +52,8 @@
   --fy-opacity-tint: 0.16;
   --fy-opacity-tint-strong: 0.24;
   --fy-opacity-scrim: 0.5;
-  --fy-font-default: Roboto, "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --fy-font-mono: "Roboto Mono", "Droid Sans Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --fy-font-default: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --fy-font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 :root, .theme-dark {
   --fy-primary: #00E676;
@@ -464,7 +464,7 @@ h1, h2, h3, p { margin: 0; }
 .fchip.selected { background: var(--fy-secondary-container); color: var(--fy-on-secondary-container); border-color: transparent; padding-left: var(--fy-space-sm); }
 .fchip.disabled { opacity: var(--fy-opacity-disabled); }
 
-/* Card + DetectionCard / SwipeableDetectionCard / FindingCard */
+/* Card + SwipeableDetectionCard / DetectionRow / FindingCard */
 .card { background: var(--fy-surface); color: var(--fy-on-surface); border-radius: var(--fy-radius-md); overflow: hidden; }
 .card.pad { padding: var(--fy-space-lg); }
 .card.variant { background: var(--fy-surface-variant); }
@@ -611,12 +611,13 @@ h1, h2, h3, p { margin: 0; }
 <body>
 <header class="ds-head">
 <p class="ds-group">Patterns</p>
-<h1>Screen pattern: detection detail sheet</h1>
-<p class="ds-desc">DetectionDetailSheet (ui/screens/DetectionDetailSheet.kt): threat header, what it is, why it was flagged, technical data, sticky actions.</p>
+<h1>Screen pattern: detection detail sheet (superseded)</h1>
+<p class="ds-desc">Superseded in Phase 2 by the full-screen detail (Screen pattern: detection detail, pattern-detection-detail.html). Kept for reference: DetectionDetailSheet (ui/screens/DetectionDetailSheet.kt): threat header, what it is, why it was flagged, technical data, sticky actions.</p>
 </header>
 <main class="ds-pair">
 <section class="ds-panel theme-dark" aria-label="Dark theme">
 <h2 class="ds-mode">Dark (shipping theme)</h2>
+<p class="ds-note"><b>Superseded.</b> The bottom sheet was replaced by the full-screen <code>Route.DetectionDetail(id)</code>; see <b>Screen pattern: detection detail</b>. The detail opens on the first tap.</p>
 <div class="phone">
   <div class="sheet">
     <div class="handle"></div>
@@ -657,6 +658,7 @@ h1, h2, h3, p { margin: 0; }
 </section>
 <section class="ds-panel theme-light" aria-label="Light theme">
 <h2 class="ds-mode">Light</h2>
+<p class="ds-note"><b>Superseded.</b> The bottom sheet was replaced by the full-screen <code>Route.DetectionDetail(id)</code>; see <b>Screen pattern: detection detail</b>. The detail opens on the first tap.</p>
 <div class="phone">
   <div class="sheet">
     <div class="handle"></div>

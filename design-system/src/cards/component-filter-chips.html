@@ -1,0 +1,37 @@
+<!-- card
+group: Components
+title: Filter chips
+description: ToggleFilterChip(label, selected, onToggle) and DropdownFilterChip(label, selectedSummary, options, ...) in ui/components/FilterChipMenu.kt. The chip row of the Detections tab (DetectionsFilterBar.kt).
+height: 640
+-->
+<p class="ds-label">Detections chip row - toggles and dropdowns, nothing chosen</p>
+<div class="row" style="overflow:hidden">
+  <span class="fchip">Needs review</span>
+  <span class="fchip">MEDIUM and up</span>
+  <span class="fchip">Sensor {{icon:expand_more sm}}</span>
+  <span class="fchip">All time {{icon:expand_more sm}}</span>
+</div>
+<p class="ds-label">With choices - check mark on toggles, summary replaces the label on dropdowns</p>
+<div class="row wrap">
+  <span class="fchip selected">{{icon:check_circle}}Needs review</span>
+  <span class="fchip selected">{{icon:check_circle}}MEDIUM and up</span>
+  <span class="fchip selected">Bluetooth LE {{icon:expand_more sm}}</span>
+  <span class="fchip selected">Last 24 h {{icon:expand_more sm}}</span>
+  <span class="fchip">Hide false positives (3)</span>
+</div>
+<p class="ds-label">Open dropdown (multi select) - check per option, "Clear" last</p>
+<div class="card" style="max-width:240px;padding:var(--fy-space-sm) 0;box-shadow:var(--fy-elevation-level3)">
+  <div class="row t-body-large" style="min-height:var(--fy-size-touch-target);padding:0 var(--fy-space-md);gap:var(--fy-space-md)"><span class="row" style="color:var(--fy-primary)">{{icon:check_circle sm}}</span>Bluetooth LE</div>
+  <div class="row t-body-large" style="min-height:var(--fy-size-touch-target);padding:0 var(--fy-space-md);gap:var(--fy-space-md)"><span style="width:var(--fy-size-icon-sm)"></span>Wi-Fi</div>
+  <div class="row t-body-large" style="min-height:var(--fy-size-touch-target);padding:0 var(--fy-space-md);gap:var(--fy-space-md)"><span style="width:var(--fy-size-icon-sm)"></span>Cellular</div>
+  <div class="settings-divider"></div>
+  <div class="row t-body-large" style="min-height:var(--fy-size-touch-target);padding:0 var(--fy-space-md);gap:var(--fy-space-md)"><span class="row muted">{{icon:close sm}}</span>Clear</div>
+</div>
+<h3 class="ds-sub">Spec</h3>
+<table class="tok compact"><tbody>
+  <tr><td>ToggleFilterChip</td><td>M3 <code>FilterChip</code>; selected shows a check (or <code>leadingIcon</code>) on <code>secondaryContainer</code>; state never colour alone</td></tr>
+  <tr><td>DropdownFilterChip</td><td>"label &#9662;" with no choice; with one, <code>selectedSummary</code> ("Bluetooth LE", "2 sensors") in selected style. <code>multiSelect</code> keeps the menu open; <code>onClear</code> adds "Clear"</td></tr>
+  <tr><td>Spoken</td><td>"Sensor filter, Bluetooth LE" / "Sensor filter, any" (<code>dropdownFilterChipDescription</code>)</td></tr>
+  <tr><td>Size</td><td>chip 32dp inside a 48dp touch row; the row scrolls horizontally, labels are not truncated</td></tr>
+  <tr><td>Advanced</td><td>Detections adds device-type chips (raw enum words, "+N more") and "Match ALL / ANY"; the full sheet stays under overflow "All filters"</td></tr>
+</tbody></table>

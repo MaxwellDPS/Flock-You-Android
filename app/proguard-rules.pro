@@ -802,6 +802,24 @@
 -keep interface com.flockyou.service.telephony.OemSecuritySink { *; }
 
 # ============================================================
+# TYPE-SAFE NAVIGATION ROUTES (kotlinx.serialization)
+# ============================================================
+# navigation-compose 2.8 looks up each destination's serializer from the route class
+# (route::class.serializer()) and builds the route pattern from the serial names and
+# property names, which TrackerLocateViewModel reads back as SavedStateHandle keys.
+-keep class com.flockyou.ui.navigation.Route { *; }
+-keep class com.flockyou.ui.navigation.Route$* { *; }
+-keepclassmembers class com.flockyou.ui.navigation.Route$* {
+    public static ** Companion;
+    public static ** INSTANCE;
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclassmembers class com.flockyou.ui.navigation.Route$*$Companion {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepattributes RuntimeVisibleAnnotations,AnnotationDefault
+
+# ============================================================
 # STRIP VERBOSE / DEBUG / INFO LOGGING FROM RELEASE BUILDS
 # ============================================================
 # Debug-level logs print MAC addresses, SSIDs, hosts, locations and wipe activity. Release

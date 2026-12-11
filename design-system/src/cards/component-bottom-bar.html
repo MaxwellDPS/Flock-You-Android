@@ -1,0 +1,33 @@
+<!-- card
+group: Components
+title: Bottom bar
+description: FlockBottomBar(selected, onSelect, detectionsBadgeCount) in ui/navigation/FlockBottomBar.kt. The four top-level tabs of the Route.Main graph (Home, Detections, Nearby, Map); OEM flags remove tabs.
+height: 560
+-->
+<p class="ds-label">Home selected, Detections badged with the count that needs review</p>
+<div class="phone" style="border-radius:var(--fy-radius-md)">
+  <div class="row" role="navigation" aria-label="Main" style="background:var(--fy-surface);padding:var(--fy-space-sm) 0 var(--fy-space-md)">
+    <div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:var(--fy-space-xs);min-height:var(--fy-size-touch-target)"><span style="display:grid;place-items:center;width:64px;height:32px;border-radius:var(--fy-radius-full);background:var(--fy-primary-container);color:var(--fy-on-primary-container)">{{icon:shield}}</span><span class="t-label-medium" style="color:var(--fy-on-surface);font-weight:700">Home</span></div>
+    <div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:var(--fy-space-xs);min-height:var(--fy-size-touch-target)"><span style="position:relative;display:grid;place-items:center;width:64px;height:32px;color:var(--fy-on-surface-variant)">{{icon:history}}<span class="t-label-small" style="position:absolute;top:0;right:12px;min-width:16px;padding:0 var(--fy-space-xs);border-radius:var(--fy-radius-full);background:var(--fy-error);color:var(--fy-on-error);text-align:center">2</span></span><span class="t-label-medium muted">Detections</span></div>
+    <div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:var(--fy-space-xs);min-height:var(--fy-size-touch-target)"><span style="display:grid;place-items:center;width:64px;height:32px;color:var(--fy-on-surface-variant)">{{icon:radar}}</span><span class="t-label-medium muted">Nearby</span></div>
+    <div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:var(--fy-space-xs);min-height:var(--fy-size-touch-target)"><span style="display:grid;place-items:center;width:64px;height:32px;color:var(--fy-on-surface-variant)">{{icon:map}}</span><span class="t-label-medium muted">Map</span></div>
+  </div>
+</div>
+<p class="ds-label">Build without MAP_ENABLED - three tabs, no gap and no disabled item</p>
+<div class="phone" style="border-radius:var(--fy-radius-md)">
+  <div class="row" role="navigation" aria-label="Main" style="background:var(--fy-surface);padding:var(--fy-space-sm) 0 var(--fy-space-md)">
+    <div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:var(--fy-space-xs);min-height:var(--fy-size-touch-target)"><span style="display:grid;place-items:center;width:64px;height:32px;color:var(--fy-on-surface-variant)">{{icon:shield}}</span><span class="t-label-medium muted">Home</span></div>
+    <div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:var(--fy-space-xs);min-height:var(--fy-size-touch-target)"><span style="display:grid;place-items:center;width:64px;height:32px;border-radius:var(--fy-radius-full);background:var(--fy-primary-container);color:var(--fy-on-primary-container)">{{icon:history}}</span><span class="t-label-medium" style="color:var(--fy-on-surface);font-weight:700">Detections</span></div>
+    <div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:var(--fy-space-xs);min-height:var(--fy-size-touch-target)"><span style="display:grid;place-items:center;width:64px;height:32px;color:var(--fy-on-surface-variant)">{{icon:radar}}</span><span class="t-label-medium muted">Nearby</span></div>
+  </div>
+</div>
+<h3 class="ds-sub">Spec</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Container</td><td>M3 <code>NavigationBar</code> on <code>surface</code>, <code>elevation.level0</code>; drawn by the tab scaffold, never by a screen</td></tr>
+  <tr><td>Items</td><td>selected: <code>primaryContainer</code> indicator, icon <code>onPrimaryContainer</code>, label <code>onSurface</code>; unselected: <code>onSurfaceVariant</code>. Labels always shown</td></tr>
+  <tr><td>Icons</td><td>Material <code>Home</code>, <code>FormatListBulleted</code> (AutoMirrored), <code>Radar</code>, <code>Map</code>; filled when selected, outlined otherwise (the glyphs above are stand-ins)</td></tr>
+  <tr><td>Badge</td><td>Detections only, number of detections that need review, "99+" above 99; no badge at zero and no "all clear" badge. Spoken "Detections, 2 need review"</td></tr>
+  <tr><td>Tabs</td><td><code>enabledMainTabs()</code>: Map follows <code>MAP_ENABLED</code>; a disabled tab is removed</td></tr>
+  <tr><td>Taps</td><td><code>onSelect</code> fires for every tap, also on the current tab; the host decides (scroll to top / pop to the tab root)</td></tr>
+  <tr><td>Snackbar</td><td>the shared <code>LocalAppSnackbarHostState</code> host sits above the bar</td></tr>
+</tbody></table>

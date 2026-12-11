@@ -63,6 +63,32 @@ distributed under Google's terms. Anyone redistributing a build should check tho
 `-POEM_FEATURE_AI_ENABLED=false` switches the AI feature off in the OEM flavor only; the
 libraries stay declared as dependencies of every flavor in `app/build.gradle.kts`.
 
+## Bundled fonts
+
+The app's interface uses IBM Plex Sans and IBM Plex Mono, which ship inside the APK. The app
+never downloads fonts.
+
+Copyright (c) 2017 IBM Corp. with Reserved Font Name "Plex". Licensed under the SIL Open Font
+License, Version 1.1. The full licence text is in
+[`app/src/main/assets/licenses/IBM-Plex-OFL.txt`](app/src/main/assets/licenses/IBM-Plex-OFL.txt)
+and is shown in the app under Settings > About > Open source licenses; the source releases are
+listed in `app/src/main/assets/licenses/IBM-Plex-NOTICE.txt`.
+
+Font files, in `app/src/main/res/font/`:
+
+- `ibm_plex_mono_bold.ttf`
+- `ibm_plex_mono_medium.ttf`
+- `ibm_plex_mono_regular.ttf`
+- `ibm_plex_mono_semibold.ttf`
+- `ibm_plex_sans_bold.ttf`
+- `ibm_plex_sans_medium.ttf`
+- `ibm_plex_sans_regular.ttf`
+- `ibm_plex_sans_semibold.ttf`
+
+The SIL Open Font License permits bundling the fonts with any software, including a program
+distributed under the GNU General Public License version 3 or later. The fonts are not
+relicensed: they remain under the Open Font License, and the GPL covers the rest of the app.
+
 ## IP country database (not included)
 
 The Tor connection test can show the country of the exit address. It reads that from a

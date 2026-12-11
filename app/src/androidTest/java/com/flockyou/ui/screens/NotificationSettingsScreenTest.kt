@@ -10,6 +10,8 @@ import com.flockyou.data.NotificationSettingsRepository
 import com.flockyou.data.VibratePattern
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.utils.TestHelpers
+import com.flockyou.utils.TestHelpers.assumeMainShell
+import com.flockyou.utils.TestHelpers.openSettingsScreen
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import kotlinx.coroutines.flow.first
@@ -71,21 +73,28 @@ class NotificationSettingsScreenTest {
         }
     }
 
+    /**
+     * Home top bar "Settings" > hub group "Alerts" > "Notifications". Skips the test when
+     * MainActivity shows the permission wizard or lock screen instead of the main shell.
+     */
     private fun navigateToNotificationSettings() {
-        composeTestRule.waitForIdle()
-        // Navigate to Settings
-        composeTestRule.onNode(
-            hasContentDescription("Settings", substring = true, ignoreCase = true) or
-            hasText("Settings", ignoreCase = true)
-        ).performClick()
-        composeTestRule.waitForIdle()
-
-        // Navigate to Notification Settings
-        composeTestRule.onNode(
-            hasText("Notification", substring = true, ignoreCase = true) and hasClickAction()
-        ).performClick()
-        composeTestRule.waitForIdle()
+        composeTestRule.assumeMainShell()
+        composeTestRule.openSettingsScreen("Notifications")
     }
+
+    /**
+     * The node matching [matcher]. Settings screens are one LazyColumn, so a row below the fold
+     * is not composed: scroll the list to it first (no-op when it is already composed or absent).
+     */
+    private fun node(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+        if (composeTestRule.onAllNodes(matcher).fetchSemanticsNodes().isEmpty()) {
+            runCatching {
+                composeTestRule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(matcher)
+            }
+        }
+        return composeTestRule.onNode(matcher)
+    }
+
 
     // ==================== Master Toggle Tests ====================
 
@@ -94,7 +103,7 @@ class NotificationSettingsScreenTest {
         navigateToNotificationSettings()
 
         // Verify master toggle is visible
-        composeTestRule.onNode(hasText("Notifications", ignoreCase = true))
+        node(hasText("Notifications", ignoreCase = true))
             .assertExists()
     }
 
@@ -123,7 +132,7 @@ class NotificationSettingsScreenTest {
         notificationSettingsRepository.updateSettings { it.copy(enabled = true) }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNode(
+        node(
             hasText("Detection alerts are enabled", substring = true, ignoreCase = true)
         ).assertExists()
 
@@ -131,7 +140,7 @@ class NotificationSettingsScreenTest {
         notificationSettingsRepository.updateSettings { it.copy(enabled = false) }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNode(
+        node(
             hasText("All alerts are disabled", substring = true, ignoreCase = true)
         ).assertExists()
     }
@@ -143,11 +152,11 @@ class NotificationSettingsScreenTest {
         navigateToNotificationSettings()
 
         // Verify all threat level toggles are present
-        composeTestRule.onNode(hasText("CRITICAL", ignoreCase = true)).assertExists()
-        composeTestRule.onNode(hasText("HIGH", ignoreCase = true)).assertExists()
-        composeTestRule.onNode(hasText("MEDIUM", ignoreCase = true)).assertExists()
-        composeTestRule.onNode(hasText("LOW", ignoreCase = true)).assertExists()
-        composeTestRule.onNode(hasText("INFO", ignoreCase = true)).assertExists()
+        node(hasText("CRITICAL", ignoreCase = true)).assertExists()
+        node(hasText("HIGH", ignoreCase = true)).assertExists()
+        node(hasText("MEDIUM", ignoreCase = true)).assertExists()
+        node(hasText("LOW", ignoreCase = true)).assertExists()
+        node(hasText("INFO", ignoreCase = true)).assertExists()
     }
 
     @Test
@@ -213,11 +222,11 @@ class NotificationSettingsScreenTest {
         navigateToNotificationSettings()
 
         // Verify descriptions are shown for each threat level
-        composeTestRule.onNode(hasText("Audio surveillance, StingRay detected", substring = true, ignoreCase = true))
+        node(hasText("Audio surveillance, StingRay detected", substring = true, ignoreCase = true))
             .assertExists()
-        composeTestRule.onNode(hasText("Confirmed surveillance cameras", substring = true, ignoreCase = true))
+        node(hasText("Confirmed surveillance cameras", substring = true, ignoreCase = true))
             .assertExists()
-        composeTestRule.onNode(hasText("Likely surveillance equipment", substring = true, ignoreCase = true))
+        node(hasText("Likely surveillance equipment", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -227,7 +236,7 @@ class NotificationSettingsScreenTest {
     fun notificationSettings_soundToggleDisplayed() {
         navigateToNotificationSettings()
 
-        composeTestRule.onNode(hasText("Sound", ignoreCase = true) and hasClickAction())
+        node(hasText("Sound", ignoreCase = true) and hasClickAction())
             .assertExists()
     }
 
@@ -247,7 +256,7 @@ class NotificationSettingsScreenTest {
     fun notificationSettings_vibrationToggleDisplayed() {
         navigateToNotificationSettings()
 
-        composeTestRule.onNode(hasText("Vibration", ignoreCase = true) and hasClickAction())
+        node(hasText("Vibration", ignoreCase = true) and hasClickAction())
             .assertExists()
     }
 
@@ -272,7 +281,7 @@ class NotificationSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Vibration pattern option should be visible
-        composeTestRule.onNode(hasText("Vibration Pattern", substring = true, ignoreCase = true))
+        node(hasText("Vibration Pattern", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -285,7 +294,7 @@ class NotificationSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Vibration pattern option should not be visible
-        composeTestRule.onNode(hasText("Vibration Pattern", substring = true, ignoreCase = true))
+        node(hasText("Vibration Pattern", substring = true, ignoreCase = true))
             .assertDoesNotExist()
     }
 
@@ -298,16 +307,16 @@ class NotificationSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Click on vibration pattern card
-        composeTestRule.onNode(hasText("Vibration Pattern", substring = true, ignoreCase = true))
+        node(hasText("Vibration Pattern", substring = true, ignoreCase = true))
             .performClick()
         composeTestRule.waitForIdle()
 
         // Dialog should open with pattern options
-        composeTestRule.onNode(hasText("Default", ignoreCase = true)).assertExists()
-        composeTestRule.onNode(hasText("Urgent", ignoreCase = true)).assertExists()
-        composeTestRule.onNode(hasText("Gentle", ignoreCase = true)).assertExists()
-        composeTestRule.onNode(hasText("Long", ignoreCase = true)).assertExists()
-        composeTestRule.onNode(hasText("SOS", ignoreCase = true)).assertExists()
+        node(hasText("Default", ignoreCase = true)).assertExists()
+        node(hasText("Urgent", ignoreCase = true)).assertExists()
+        node(hasText("Gentle", ignoreCase = true)).assertExists()
+        node(hasText("Long", ignoreCase = true)).assertExists()
+        node(hasText("SOS", ignoreCase = true)).assertExists()
     }
 
     @Test
@@ -333,7 +342,7 @@ class NotificationSettingsScreenTest {
     fun notificationSettings_lockScreenToggleDisplayed() {
         navigateToNotificationSettings()
 
-        composeTestRule.onNode(hasText("Show on Lock Screen", substring = true, ignoreCase = true))
+        node(hasText("Show on Lock Screen", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -353,7 +362,7 @@ class NotificationSettingsScreenTest {
     fun notificationSettings_persistentNotificationToggleDisplayed() {
         navigateToNotificationSettings()
 
-        composeTestRule.onNode(hasText("Persistent Notification", substring = true, ignoreCase = true))
+        node(hasText("Persistent Notification", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -373,7 +382,7 @@ class NotificationSettingsScreenTest {
     fun notificationSettings_bypassDndToggleDisplayed() {
         navigateToNotificationSettings()
 
-        composeTestRule.onNode(hasText("Bypass Do Not Disturb", substring = true, ignoreCase = true))
+        node(hasText("Bypass Do Not Disturb", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -395,7 +404,7 @@ class NotificationSettingsScreenTest {
     fun notificationSettings_emergencyPopupToggleDisplayed() {
         navigateToNotificationSettings()
 
-        composeTestRule.onNode(hasText("Emergency Popup", substring = true, ignoreCase = true))
+        node(hasText("Emergency Popup", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -422,7 +431,7 @@ class NotificationSettingsScreenTest {
         // If overlay permission is not granted, warning should show
         val hasOverlayPermission = Settings.canDrawOverlays(context)
         if (!hasOverlayPermission) {
-            composeTestRule.onNode(hasText("Permission Required", substring = true, ignoreCase = true))
+            node(hasText("Permission Required", substring = true, ignoreCase = true))
                 .assertExists()
         }
     }
@@ -432,7 +441,7 @@ class NotificationSettingsScreenTest {
         navigateToNotificationSettings()
 
         // Verify description is shown
-        composeTestRule.onNode(
+        node(
             hasText("Full-screen CMAS/WEA-style alert", substring = true, ignoreCase = true)
         ).assertExists()
     }
@@ -443,7 +452,7 @@ class NotificationSettingsScreenTest {
     fun notificationSettings_quietHoursToggleDisplayed() {
         navigateToNotificationSettings()
 
-        composeTestRule.onNode(hasText("Quiet Hours", ignoreCase = true))
+        node(hasText("Quiet Hours", ignoreCase = true))
             .assertExists()
     }
 
@@ -468,7 +477,7 @@ class NotificationSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Schedule card should be visible
-        composeTestRule.onNode(hasText("Quiet Hours Schedule", substring = true, ignoreCase = true))
+        node(hasText("Quiet Hours Schedule", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -481,7 +490,7 @@ class NotificationSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Schedule card should not be visible
-        composeTestRule.onNode(hasText("Quiet Hours Schedule", substring = true, ignoreCase = true))
+        node(hasText("Quiet Hours Schedule", substring = true, ignoreCase = true))
             .assertDoesNotExist()
     }
 
@@ -494,14 +503,14 @@ class NotificationSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Click on quiet hours schedule
-        composeTestRule.onNode(hasText("Quiet Hours Schedule", substring = true, ignoreCase = true))
+        node(hasText("Quiet Hours Schedule", substring = true, ignoreCase = true))
             .performClick()
         composeTestRule.waitForIdle()
 
         // Dialog should open
-        composeTestRule.onNode(hasText("Start Time", substring = true, ignoreCase = true))
+        node(hasText("Start Time", substring = true, ignoreCase = true))
             .assertExists()
-        composeTestRule.onNode(hasText("End Time", substring = true, ignoreCase = true))
+        node(hasText("End Time", substring = true, ignoreCase = true))
             .assertExists()
     }
 
@@ -533,12 +542,12 @@ class NotificationSettingsScreenTest {
         notificationSettingsRepository.updateSettings { it.copy(quietHoursEnabled = true) }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNode(hasText("Quiet Hours Schedule", substring = true, ignoreCase = true))
+        node(hasText("Quiet Hours Schedule", substring = true, ignoreCase = true))
             .performClick()
         composeTestRule.waitForIdle()
 
         // Should mention critical alerts still come through
-        composeTestRule.onNode(
+        node(
             hasText("CRITICAL alerts still come through", substring = true, ignoreCase = true)
         ).assertExists()
     }
@@ -635,7 +644,7 @@ class NotificationSettingsScreenTest {
         composeTestRule.waitForIdle()
 
         // Navigate back
-        composeTestRule.onNode(
+        node(
             hasContentDescription("Back", substring = true, ignoreCase = true) or
             hasContentDescription("Navigate up", substring = true, ignoreCase = true)
         ).performClick()

@@ -1,0 +1,124 @@
+# Notices
+
+Flock You (Android)
+Copyright (C) 2026 MaxwellDPS and contributors
+
+This program is free software: you can redistribute it and/or modify it under the terms of
+the GNU General Public License as published by the Free Software Foundation, either version 3
+of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See
+the GNU General Public License in [LICENSE](LICENSE) for more details.
+
+This covers everything in this repository: the Android app (`app/`), the Flipper Zero
+application (`flipper_app/`), the ESP32 sniffer firmware (`esp32_sniffer/`), scripts and
+documentation, except where a file says otherwise.
+
+Versions of this repository published before this notice was added were offered under the MIT
+License, as the README then stated. That grant stands for those versions.
+
+## Upstream project
+
+This app is based on [colonelpanichacks/flock-you](https://github.com/colonelpanichacks/flock-you),
+which is distributed under the MIT License. Its notice is reproduced here as that license
+requires:
+
+```
+MIT License
+
+Copyright (c) 2026 colonelpanichacks
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Third-party libraries
+
+The app links libraries under their own licenses, among them: AndroidX, Jetpack Compose,
+Hilt, Room, OkHttp, Okio, Gson, Guava, kotlinx.coroutines, osmdroid, MediaPipe and LiteRT
+(Apache License 2.0); SQLCipher for
+Android (BSD-style license); usb-serial-for-android (MIT License). The Apache License 2.0 is
+compatible with version 3 of the GNU General Public License, not with version 2.
+
+Gemini Nano support uses Google's ML Kit GenAI / AICore client libraries, which are
+distributed under Google's own terms and are not free software. The app also links the Google
+Play services location client library (`play-services-location`), which is likewise
+distributed under Google's terms. Anyone redistributing a build should check those terms.
+`-POEM_FEATURE_AI_ENABLED=false` switches the AI feature off in the OEM flavor only; the
+libraries stay declared as dependencies of every flavor in `app/build.gradle.kts`.
+
+## Bundled fonts
+
+The app's interface uses IBM Plex Sans and IBM Plex Mono, which ship inside the APK. The app
+never downloads fonts.
+
+Copyright (c) 2017 IBM Corp. with Reserved Font Name "Plex". Licensed under the SIL Open Font
+License, Version 1.1. The full licence text is in
+[`app/src/main/assets/licenses/IBM-Plex-OFL.txt`](app/src/main/assets/licenses/IBM-Plex-OFL.txt)
+and is shown in the app under Settings > About > Open source licenses; the source releases are
+listed in `app/src/main/assets/licenses/IBM-Plex-NOTICE.txt`.
+
+Font files, in `app/src/main/res/font/`:
+
+- `ibm_plex_mono_bold.ttf`
+- `ibm_plex_mono_medium.ttf`
+- `ibm_plex_mono_regular.ttf`
+- `ibm_plex_mono_semibold.ttf`
+- `ibm_plex_sans_bold.ttf`
+- `ibm_plex_sans_medium.ttf`
+- `ibm_plex_sans_regular.ttf`
+- `ibm_plex_sans_semibold.ttf`
+
+The SIL Open Font License permits bundling the fonts with any software, including a program
+distributed under the GNU General Public License version 3 or later. The fonts are not
+relicensed: they remain under the Open Font License, and the GPL covers the rest of the app.
+
+## IP country database (not included)
+
+The Tor connection test can show the country of the exit address. It reads that from a
+database file the user imports; the app does not download or contain one. The file the feature
+is written for is IPinfo Lite (https://ipinfo.io/lite), which IPinfo publishes under the
+Creative Commons Attribution-ShareAlike 4.0 International license and which requires
+attribution to IPinfo. The app shows "IP address data powered by IPinfo" next to the import
+control when a database is installed. Anyone who distributes a build with such a file inside
+takes on those terms.
+
+## Firmware built from this repository
+
+For the ESP32 boards the repository and its releases contain *sources* only
+(`esp32_sniffer/`, `flipper_app/esp32_firmware/`), written for this project; no ESP32 firmware
+binary is shipped.
+
+The Flipper Zero application is the exception. No built package is tracked in the repository,
+but release APKs built by CI contain one, `assets/flipper/flock_bridge.fap`, for in-app
+installation: the release workflows build it with `ufbt` from `flipper_app/flock_bridge/` at
+the commit being released (Gradle task `bundleFlipperFap`) and fail if the APK does not
+contain that build. Only release variants run that task, and it is skipped when `ufbt` is not
+installed or `SKIP_FLIPPER_BUILD=true`: debug APKs built by CI and any APK built from a fresh
+checkout without `ufbt` contain no Flipper application. The task writes the package to
+`app/src/main/assets/flipper/` (ignored by git), so a later local build of any variant in that
+checkout packages the copy left there. The two ESP32 sketches are packaged next to it as source
+(`assets/flipper/esp32/*.ino`).
+
+A binary built from `esp32_sniffer/` links ESP-IDF and NimBLE (Apache License 2.0) and
+Espressif's WiFi, Bluetooth and 802.15.4 radio libraries, which are distributed in binary form
+under Espressif's terms and are not free software. The build tool fetches them; they are not
+part of this repository. Whether such a binary may be distributed under the GNU General Public
+License has not been settled for this project: check before attaching firmware binaries to a
+release or passing them on.

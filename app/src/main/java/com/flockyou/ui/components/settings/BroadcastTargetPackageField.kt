@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -18,7 +19,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.data.BroadcastSettings
 import kotlinx.coroutines.launch
 
@@ -50,7 +55,7 @@ fun BroadcastTargetPackageField(
             style = MaterialTheme.typography.bodySmall,
             color = if (restricted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = text,
@@ -61,13 +66,19 @@ fun BroadcastTargetPackageField(
                 label = { Text("Only send to (package name)") },
                 placeholder = { Text("net.dinglisch.android.taskerm") },
                 isError = error != null,
-                supportingText = error?.let { msg -> { Text(msg) } },
+                // The error appears after Save: announced once, politely.
+                supportingText = error?.let { msg ->
+                    { Text(msg, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+                },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
             TextButton(
                 enabled = text.trim() != currentTarget,
+                modifier = Modifier
+                    .heightIn(min = FlockTheme.sizes.touchTarget)
+                    .semantics { contentDescription = "Save receiving app" },
                 onClick = {
                     val value = text.trim()
                     if (value.isNotEmpty() && !BroadcastSettings.isValidPackageName(value)) {

@@ -4,6 +4,8 @@
 
 The `StateUpdateIntegrationTest.kt` file contains comprehensive E2E tests for state management and real-time updates in the Flock You Android app. These tests validate the entire data flow from the service layer through IPC to the ViewModel and UI.
 
+The class has 33 `@Test` methods (counted in the source). It renders no Compose UI itself: it uses `HiltAndroidRule`, launches `MainActivity` with `ActivityScenario` and takes the real `MainViewModel` from the activity's `ViewModelStore` (a `@HiltViewModel` cannot be field-injected). In the app the screens get `MainViewModel` from the `Route.Main` back-stack entry and collect feature slices of `uiState`; these tests observe `uiState` directly. Screen-level UI tests are listed in `app/src/androidTest/README.md` ("UI and screen tests").
+
 ## Architecture Tested
 
 ```
@@ -24,7 +26,7 @@ Tests that validate proper StateFlow emissions and state propagation:
 - **`stateFlow_multipleConcurrentUpdatesAreAtomic`**: Tests that concurrent state updates using `.update{}` are atomic and don't cause race conditions
 - **`stateFlow_filterUpdatesAreAtomic`**: Validates that filter state changes are atomic
 - **`stateFlow_detectionListUpdatesReflectRepositoryChanges`**: Tests Room Flow -> ViewModel propagation
-- **`stateFlow_tabSelectionUpdatesImmediately`**: Verifies immediate UI state updates
+- **`stateFlow_tabSelectionUpdatesImmediately`**: Verifies immediate updates of `MainUiState.selectedTab` through `MainViewModel.selectTab` (a state field; the bottom-bar tabs themselves are navigation destinations)
 - **`stateFlow_consolidatedIpcUpdatesAreAtomic`**: Tests the consolidated IPC pattern using `combine{}`
 
 ### 2. Service Connection Tests
@@ -157,17 +159,21 @@ Tests use appropriate delays for:
 
 ## Running the Tests
 
+Gradle's `--tests` filter does not apply to `connected*AndroidTest` tasks; select tests with instrumentation runner arguments. The debug app under test is `com.flockyou.debug`.
+
 ### Single Test
 ```bash
-./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.StateUpdateIntegrationTest#stateFlow_viewModelStateUpdatesPropagateToUI
+./gradlew connectedSideloadDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.StateUpdateIntegrationTest#stateFlow_viewModelStateUpdatesPropagateToUI
 ```
 
 ### All State Tests
 ```bash
-./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.StateUpdateIntegrationTest
+./gradlew connectedSideloadDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.StateUpdateIntegrationTest
 ```
 
-(`--tests` does not apply to connected Android tests; flavors are `sideload`, `system`, `oem`.)
+(Flavors are `sideload`, `system`, `oem`.)
 
 ### With Coverage
 Instrumented-test coverage is not enabled in `app/build.gradle.kts` (no `enableAndroidTestCoverage`), so there is no coverage report task for these tests.
@@ -190,7 +196,7 @@ Instrumented-test coverage is not enabled in `app/build.gradle.kts` (no `enableA
 ## Integration with Existing Tests
 
 These tests complement:
-- **MainScreenE2ETest**: UI interaction tests
+- **MainScreenE2ETest**: bottom bar (`FlockBottomBar`) tests; the app shell and screens are covered by the classes in `ui/screens/` (see `app/src/androidTest/README.md`)
 - **ScanningServiceE2ETest**: Service lifecycle tests
 - **DetectionSystemE2ETest**: Detection processing tests
 

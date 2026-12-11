@@ -16,3 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "FlockYou"
 include(":app")
+// Baseline Profile generator and Macrobenchmarks (sideload flavor only; needs a device to run)
+include(":baselineprofile")

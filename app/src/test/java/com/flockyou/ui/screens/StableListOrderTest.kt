@@ -20,9 +20,15 @@ class StableListOrderTest {
     }.timeInMillis
     private val minute = 60_000L
 
-    private fun detection(id: String, lastSeen: Long, score: Int = 50, rssi: Int = -60) = Detection(
+    private fun detection(
+        id: String,
+        firstSeen: Long,
+        lastSeen: Long = firstSeen,
+        score: Int = 50,
+        rssi: Int = -60
+    ) = Detection(
         id = id,
-        timestamp = now - 50 * minute,
+        timestamp = firstSeen,
         lastSeenTimestamp = lastSeen,
         protocol = DetectionProtocol.BLUETOOTH_LE,
         detectionMethod = DetectionMethod.BLE_DEVICE_NAME,
@@ -33,7 +39,9 @@ class StableListOrderTest {
         threatScore = score
     )
 
-    private fun newestFirst(rows: List<Detection>) = rows.sortedByDescending { it.lastSeenTimestamp }
+    /** The sort the history list uses for NEWEST_FIRST. */
+    private fun newestFirst(rows: List<Detection>) =
+        filterAndSortDetections(MainUiState(detections = rows, hideFalsePositives = false), now)
 
     @Test
     fun `reconcile keeps shown rows in place, adds new ones in front, drops gone ones`() {
@@ -44,28 +52,30 @@ class StableListOrderTest {
     }
 
     @Test
-    fun `re-sightings do not swap rows under the finger`() {
+    fun `re-sightings do not move rows`() {
         // Test drive: AirTag and Tile both in range, taking turns being the most recently seen
         val order = StableListOrder()
         val token = "settings"
-        var airtag = detection("airtag", now - 20_000)
-        var tile = detection("tile", now - 10_000)
+        var airtag = detection("airtag", firstSeen = now - 20_000)
+        var tile = detection("tile", firstSeen = now - 10_000)
         val first = order.arrange(newestFirst(listOf(airtag, tile)), token, SortOrder.NEWEST_FIRST, now)
         assertEquals(listOf("tile", "airtag"), first.items.map { it.id })
 
-        // The AirTag is seen again: the sorted order flips, the list on screen must not
+        // The AirTag is seen again: sorted by first seen, neither the sorted order nor the screen changes
         airtag = airtag.copy(lastSeenTimestamp = now - 1_000, rssi = -44, seenCount = 9)
-        val second = order.arrange(newestFirst(listOf(airtag, tile)), token, SortOrder.NEWEST_FIRST, now)
+        val sortedAgain = newestFirst(listOf(airtag, tile))
+        assertEquals(listOf("tile", "airtag"), sortedAgain.map { it.id })
+        val second = order.arrange(sortedAgain, token, SortOrder.NEWEST_FIRST, now)
         assertEquals(listOf("tile", "airtag"), second.items.map { it.id })
         // ...while the row's content is the fresh one
         assertEquals(-44, second.items.single { it.id == "airtag" }.rssi)
         assertEquals(9, second.items.single { it.id == "airtag" }.seenCount)
-        // Both rows are in the same time group, so there is nothing to offer
         assertFalse(second.reorderPending)
 
         tile = tile.copy(lastSeenTimestamp = now - 500)
         val third = order.arrange(newestFirst(listOf(airtag, tile)), token, SortOrder.NEWEST_FIRST, now)
         assertEquals(listOf("tile", "airtag"), third.items.map { it.id })
+        assertFalse(third.reorderPending)
     }
 
     @Test
@@ -81,14 +91,14 @@ class StableListOrderTest {
     }
 
     @Test
-    fun `a row that falls out of its time group makes the order stale, and the offer stays`() {
+    fun `a row whose first-seen time moves to another group makes the order stale, and the offer stays`() {
         val order = StableListOrder()
         val old = detection("old", now - 40 * minute)
         var quiet = detection("quiet", now - 50 * minute)
         order.arrange(listOf(old, quiet), "t", SortOrder.NEWEST_FIRST, now)
 
-        // "quiet" comes back into range: it now belongs above "old" (Just Now before Last Hour)
-        quiet = quiet.copy(lastSeenTimestamp = now - 1_000)
+        // The row is rewritten with a new first-seen time: it now belongs above "old"
+        quiet = quiet.copy(timestamp = now - 1_000)
         val stale = order.arrange(newestFirst(listOf(old, quiet)), "t", SortOrder.NEWEST_FIRST, now)
         assertEquals(listOf("old", "quiet"), stale.items.map { it.id })
         assertTrue(stale.reorderPending)
@@ -105,7 +115,7 @@ class StableListOrderTest {
         val old = detection("old", now - 40 * minute)
         val back = detection("back", now - 50 * minute)
         order.arrange(listOf(old, back), "t" to 0, SortOrder.NEWEST_FIRST, now)
-        val sorted = newestFirst(listOf(old, back.copy(lastSeenTimestamp = now)))
+        val sorted = newestFirst(listOf(old, back.copy(timestamp = now)))
         assertTrue(order.arrange(sorted, "t" to 0, SortOrder.NEWEST_FIRST, now).reorderPending)
 
         // "Update order", pull-to-refresh, a filter or sort change: all arrive as a new token
@@ -132,7 +142,7 @@ class StableListOrderTest {
     }
 
     @Test
-    fun `staleness for the time orders ignores order inside one group`() {
+    fun `staleness for the time orders uses first seen and ignores order inside one group`() {
         val a = detection("a", now - 1_000)
         val b = detection("b", now - 2 * minute)
         val c = detection("c", now - 30 * minute)
@@ -140,28 +150,10 @@ class StableListOrderTest {
         assertTrue(orderIsStale(listOf(c, a, b), listOf(a, b, c), SortOrder.NEWEST_FIRST, now))
         assertTrue(orderIsStale(listOf(a, b, c), listOf(c, b, a), SortOrder.OLDEST_FIRST, now))
         assertFalse(orderIsStale(listOf(c, b, a), listOf(c, b, a), SortOrder.OLDEST_FIRST, now))
-    }
 
-    // ---- grouping over the held order ----
-
-    @Test
-    fun `grouping keeps the given order and never puts a row under the wrong header`() {
-        val justNow = detection("j", now - 1_000)
-        val lastHour = detection("h", now - 30 * minute)
-        val backInRange = detection("b", now - 2_000)
-        // Held order after "b" came back into range: it stays third until the order is applied
-        val groups = groupDetectionsByTime(listOf(justNow, lastHour, backInRange), now)
-        assertEquals(listOf("Just Now", "Last Hour", "Just Now"), groups.map { it.first })
-        assertEquals(listOf("j", "h", "b"), groups.flatMap { it.second }.map { it.id })
-        // Header keys stay unique for LazyColumn
-        assertEquals(listOf("header_Just Now", "header_Last Hour", "header_Just Now_1"), timeGroupHeaderKeys(groups))
-    }
-
-    @Test
-    fun `a sorted list groups as before`() {
-        val rows = listOf(detection("a", now - 1_000), detection("b", now - 2 * minute), detection("c", now - 30 * minute))
-        val groups = groupDetectionsByTime(rows, now)
-        assertEquals(listOf("Just Now" to listOf("a", "b"), "Last Hour" to listOf("c")), groups.map { it.first to it.second.map { d -> d.id } })
-        assertTrue(groupDetectionsByTime(emptyList(), now).isEmpty())
+        // A row first seen long ago but seen just now still counts as long ago
+        val reSeen = detection("r", firstSeen = now - 30 * minute, lastSeen = now)
+        assertFalse(orderIsStale(listOf(a, reSeen), listOf(a, reSeen), SortOrder.NEWEST_FIRST, now))
+        assertTrue(orderIsStale(listOf(reSeen, a), listOf(a, reSeen), SortOrder.NEWEST_FIRST, now))
     }
 }

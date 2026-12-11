@@ -1,0 +1,85 @@
+<!-- card
+group: Patterns
+title: Screen pattern: sensor
+description: SensorScreen (ui/components/sensor/SensorScreen.kt), the one scaffold of every sensor screen: Cellular, Wi-Fi, Bluetooth LE, Satellite + GNSS, Ultrasonic and RF (with the Flipper Zero tab). Drawn here as the Cellular screen. Design docs/ui-rework/designs/Sensor.dc.html; per-sensor designs Wifi, Bluetooth, Satellite, Ultrasonic and Rf .dc.html.
+height: 1720
+-->
+<p class="ds-label">Simple mode - Cellular, as drawn in Sensor.dc.html</p>
+<div class="phone">
+  <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back">{{icon:arrow_back}}</span><span class="proto-cellular" style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><span class="grow ellipsis">Cellular</span><span class="chip tone-active"><span class="chip-dot"></span>Scanning</span><span class="switch on" role="switch" aria-checked="true" aria-label="Cellular sensor" style="margin:0 var(--fy-space-sm)"></span></div>
+  <div class="screen">
+    <div class="banner sev-high" style="border-radius:var(--fy-radius-lg)">{{icon:warning}}<div class="grow"><div class="title">HIGH &middot; 1 open</div><div class="text">Possible cell-site simulator 4 min ago. Your phone is still on 2G.</div><div class="t-label-large" style="margin-top:var(--fy-space-xs);color:var(--sev-on)">Open detection</div></div></div>
+    <div class="card pad stack">
+      <div class="t-label-medium muted">Connected now</div>
+      <div class="row" style="gap:var(--fy-space-md)"><span class="tone-error c t-headline-small" style="display:grid;place-items:center;width:56px;height:56px;border-radius:var(--fy-radius-md);border:2px solid currentColor;flex:none">2G</span><div class="grow" style="min-width:0"><div class="t-title-medium ellipsis">GSM &middot; T-Mobile</div><div class="t-body-small muted ellipsis">Was 5G 4 min ago</div></div></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;column-gap:var(--fy-space-lg)">
+        <div class="kv t-body-small"><span>Signal</span><span class="t-data-medium">-61 dBm</span></div>
+        <div class="kv t-body-small"><span>Tower</span><span class="t-data-medium">48211 &middot; new</span></div>
+        <div class="kv t-body-small"><span>MCC-MNC</span><span class="t-data-medium">310-260</span></div>
+        <div class="kv t-body-small"><span>Encryption</span><span class="t-data-medium">Weak (A5/1)</span></div>
+      </div>
+      <div class="t-body-small muted">Tap for Cell info: every serving and neighbour cell.</div>
+    </div>
+    <div class="card pad stack">
+      <div class="row between"><span class="t-title-small">Last 24 hours</span><span class="t-label-large" style="color:var(--fy-primary)">See all</span></div>
+      <div class="row" role="img" aria-label="Last 24 hours: 12 towers, 1 new; worst hour HIGH" style="align-items:flex-end;gap:var(--fy-space-xxs);height:44px"><span class="proto-cellular" style="flex:1;height:15px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:12px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="tone-inactive" style="flex:1;height:4px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--fy-outline)"></span><span class="tone-inactive" style="flex:1;height:4px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--fy-outline)"></span><span class="tone-inactive" style="flex:1;height:4px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--fy-outline)"></span><span class="proto-cellular" style="flex:1;height:12px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:17px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:20px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:25px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:22px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:20px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:17px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:15px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:20px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:22px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:17px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:15px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:25px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:32px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:20px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:17px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:22px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="proto-cellular" style="flex:1;height:27px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--c)"></span><span class="sev-high" style="flex:1;height:40px;border-radius:var(--fy-radius-xs) var(--fy-radius-xs) 0 0;background:var(--sev-accent)"></span></div>
+      <div class="row wrap t-label-small muted" style="gap:var(--fy-space-md)"><span class="row" style="gap:var(--fy-space-xs)"><span class="proto-cellular" style="width:8px;height:8px;border-radius:var(--fy-radius-full);background:var(--c)"></span>5G / 4G</span><span class="row sev-high" style="gap:var(--fy-space-xs)"><span style="width:8px;height:8px;border-radius:var(--fy-radius-full);background:var(--sev-accent)"></span>2G</span><span>12 towers &middot; 1 new</span></div>
+    </div>
+    <div class="settings-group"><div class="settings-row">{{icon:history}}<div class="grow"><div class="title">Tower timeline and map</div><div class="subtitle">Search, filter, see where each tower was seen</div></div><span class="trail">{{icon:chevron_right}}</span></div></div>
+    <div class="card pad stack">
+      <div class="t-title-small">What this sensor watches</div>
+      <div class="t-body-medium">Fake cell towers (cell-site simulators) often push phones down to 2G, where calls and texts are easier to intercept. Flock You flags downgrades, unknown towers and sudden signal jumps while you are not moving.</div>
+    </div>
+    <div class="card"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:tune}}</span><div class="grow t-title-small">Technical details</div><span class="muted row">{{icon:expand_more}}</span></div></div>
+  </div>
+</div>
+<p class="ds-label">Advanced mode - Technical details expanded by default, Sensor diagnostics added</p>
+<div class="phone">
+  <div class="screen">
+    <div class="card"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:tune}}</span><div class="grow t-title-small">Technical details</div><span class="t-label-small muted" style="background:var(--fy-surface-variant);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">ADVANCED</span><span class="muted row" style="transform:rotate(180deg)">{{icon:expand_more}}</span></div>
+      <div style="padding:0 var(--fy-space-lg) var(--fy-space-md)">
+        <div class="kv t-body-small"><span>Serving cell</span><span class="t-data-medium">GSM 1900 &middot; ARFCN 661 &middot; BSIC 23</span></div>
+        <div class="kv t-body-small"><span>Neighbours</span><span class="t-data-medium">4 &middot; strongest LTE B66 PCI 211 -92 dBm</span></div>
+        <div class="kv t-body-small"><span>Timing advance</span><span class="t-data-medium">1 (&asymp;550 m)</span></div>
+        <div class="kv t-body-small"><span>Cipher</span><span class="t-data-medium">A5/1 (was 128-NEA2)</span></div>
+        <div class="kv t-body-small"><span>Trust DB</span><span class="t-data-medium">211 towers &middot; 1 new today</span></div>
+        <div class="kv t-body-small"><span>Modem diag (Shannon)</span><span class="t-data-medium">NAS read-only &middot; retry 10 min</span></div>
+        <div class="kv t-body-small"><span>SIM</span><span class="t-data-medium">1 of 2 &middot; T-Mobile &middot; not roaming</span></div>
+        <div class="kv t-body-small"><span>Last poll</span><span class="t-data-medium">2 s ago &middot; 5 s interval</span></div>
+        <div class="kv t-body-small"><span>Other fields</span><span class="t-data-medium">RawFieldsSection &hellip;</span></div>
+      </div>
+    </div>
+    <div class="card"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:refresh}}</span><div class="grow t-title-small">Sensor diagnostics</div><span class="muted row" style="transform:rotate(180deg)">{{icon:expand_more}}</span></div>
+      <div style="padding:0 var(--fy-space-lg) var(--fy-space-md)">
+        <div class="kv t-body-small"><span>Detector</span><span class="t-data-medium tone-active c">Running</span></div>
+        <div class="kv t-body-small"><span>Last scan</span><span class="t-data-medium">14:02:11</span></div>
+        <div class="kv t-body-small"><span>Success rate</span><span class="t-data-medium">97.5%</span></div>
+        <div class="kv t-body-small"><span>Thread avg / max</span><span class="t-data-medium">12.3 ms / 88.0 ms</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="ds-label">Tabs - sensors with more than one view use SensorTab (each tab keeps its own scroll)</p>
+<div class="phone">
+  <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back">{{icon:arrow_back}}</span><span class="proto-satellite" style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-xs);background:var(--c);flex:none"></span><span class="grow ellipsis">Satellite and GNSS</span><span class="chip tone-inactive"><span class="chip-dot"></span>Terrestrial</span></div>
+  <div class="tabs" role="tablist"><span class="tab selected" role="tab" aria-selected="true">{{icon:satellite}}Connection</span><span class="tab" role="tab" aria-selected="false">{{icon:gps}}GNSS</span><span class="tab" role="tab" aria-selected="false">{{icon:warning}}Anomalies</span><span class="tab" role="tab" aria-selected="false">{{icon:map}}Coverage &amp; rules</span></div>
+</div>
+<h3 class="ds-sub">Sensor screens on this scaffold</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Cellular</td><td><code>Route.Cellular</code>, <code>CellularSensorScreen</code>: Connected now (opens <code>Route.CellInfo</code>), 24 h strip, recent towers (each opens <code>Route.CellTower</code>), "Tower timeline and map" (<code>Route.CellTimeline</code>), anomalies, explainer; Technical details incl. the Shannon modem diag status</td></tr>
+  <tr><td>Wi-Fi</td><td><code>Route.WifiSecurity</code>, <code>WifiSecurityScreen</code>: tabs Now (environment hero, Paused in device idle, throttle status, 24 h strip), Threats (evil twin, deauth, hidden camera, surveillance van, rogue AP, following, karma), Networks, Events</td></tr>
+  <tr><td>Bluetooth LE</td><td><code>Route.Bluetooth</code>, <code>BluetoothSensorScreen</code>: hero, 24 h detections, nearby devices preview ("See all in Nearby"), read-only scan settings</td></tr>
+  <tr><td>Satellite + GNSS</td><td><code>Route.SatelliteDetection</code> / <code>Route.Gnss</code> (opens on GNSS): tabs Connection, GNSS, Anomalies, Coverage &amp; rules; NR-ARFCN, raw API state, per-satellite C/N0 in Technical details</td></tr>
+  <tr><td>Ultrasonic</td><td><code>Route.UltrasonicDetection</code> (<code>ULTRASONIC_DETECTION_ENABLED</code>): microphone refused / not scanning banners, hero, 18&ndash;22 kHz band card, 24 h strip, beacons, anomalies, events (the old Nearby Audio segment)</td></tr>
+  <tr><td>RF</td><td><code>Route.RfDetection</code>: tabs RF analysis (risk hero, jammer banner, 24 h strip, events, anomalies, drones) and Flipper Zero (connection, status, scans, TPMS) (<code>FLIPPER_ZERO_ENABLED</code>); <code>Route.Flipper</code> opens the RF screen on its Flipper tab</td></tr>
+</tbody></table>
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>One scaffold</td><td>every sensor screen is a <code>SensorScreen</code>; no screen builds its own Scaffold, top bar or tab row</td></tr>
+  <tr><td>Header</td><td><code>FlockTopBar</code>: back, title, protocol hue square, <code>SensorHeaderStatus</code> chip (word + tone, Paused kept), On/Off switch when the sensor can be toggled</td></tr>
+  <tr><td>Order</td><td>alert banner, Connected now hero, Last 24 hours, links, lists / anomalies, explainer, Technical details, Sensor diagnostics (advanced only)</td></tr>
+  <tr><td>List</td><td>one <code>LazyColumn</code> built with <code>sensorSection(key, contentType)</code> / <code>sensorSectionHeader</code>; stable keys and content types on every item</td></tr>
+  <tr><td>Advanced</td><td>Technical details expanded by default; each ends with <code>RawFieldsSection</code> so no field is dropped; diagnostics collect the 1 Hz health flow only while composed</td></tr>
+  <tr><td>Icons</td><td>Material icons from <code>SensorIcons.kt</code> (event / anomaly type &rarr; icon); no emoji anywhere</td></tr>
+  <tr><td>Type</td><td>UI text in IBM Plex Sans; identifiers and measurements (cell id, MAC, ARFCN, dBm) in IBM Plex Mono data styles</td></tr>
+</tbody></table>

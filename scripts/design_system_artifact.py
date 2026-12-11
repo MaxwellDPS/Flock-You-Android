@@ -47,6 +47,21 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 HEX_RE = re.compile(r"^#[0-9a-f]{6}$")
 COMPONENT_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
 FORBIDDEN_TAGS = re.compile(r"<\s*(iframe|frame|object|embed|portal|noscript)\b", re.I)
+# The app bundles IBM Plex Sans (UI text) and IBM Plex Mono (data styles) under the SIL OFL 1.1: each stack
+# must lead with its family, followed only by system fallbacks. Any other family (the platform stacks the app
+# used before, a web font) is refused.
+FONT_FAMILIES = {"default": "IBM Plex Sans", "mono": "IBM Plex Mono"}
+FONT_FALLBACKS = {"system-ui", "-apple-system", "Segoe UI", "sans-serif", "ui-monospace", "SF Mono", "Menlo",
+                  "Consolas", "monospace"}
+
+# Cards built from design-system/src/cards (enumerated by glob) that the page must always carry: the screen
+# patterns of the reworked app and the shared sensor and settings components. A missing one fails the build
+# instead of silently dropping a screen from the page. Settings / Protection: Phase 4 (pattern-settings.html,
+# pattern-protection.html, component-settings-rows-v2.html). Onboarding / Alert / Lock: Phase 5
+# (pattern-onboarding.html, pattern-alert.html, pattern-lock.html).
+REQUIRED_COMPONENTS = ("Home", "Nearby", "DetectionDetail", "Sensor", "SensorAnomalyCard", "CellTimeline",
+                       "SensorTile", "ExpandableSection", "RawFields", "Settings", "Protection", "SettingsRowsV2",
+                       "Onboarding", "Alert", "Lock")
 
 SURFACES = "`fy-surface`, `fy-surface-variant` and `fy-background`"
 
@@ -391,6 +406,12 @@ def build_index(at: str, created_at: str, by: str, note: str) -> dict:
 
 # --------------------------------------------------------------------------- validation
 
+def font_stack_allowed(key: str, stack: str) -> bool:
+    names = [name.strip().strip('"') for name in stack.split(",")]
+    return (key in FONT_FAMILIES and names[0] == FONT_FAMILIES[key]
+            and stack.startswith(f'"{FONT_FAMILIES[key]}",') and all(n in FONT_FALLBACKS for n in names[1:]))
+
+
 def validate(files: dict) -> list:
     problems = []
     listed = json.loads(files["tokens.json"])
@@ -429,8 +450,9 @@ def validate(files: dict) -> list:
         if not NAME_RE.match(name) or style_names.count(name) > 1:
             problems.append(f"type style name '{name}' is bad or repeated")
     for key, stack in listed["type"]["families"].items():
-        if len(stack) > 200 or re.search(r"[;{}<>\\()]", stack) or stack.count('"') % 2:
-            problems.append(f"font stack '{key}' is not allowed")
+        if (len(stack) > 200 or re.search(r"[;{}<>\\()]", stack) or stack.count('"') % 2
+                or not font_stack_allowed(key, stack)):
+            problems.append(f"font stack '{key}' is not allowed: {stack}")
 
     declared = set(re.findall(r"--([A-Za-z0-9_.-]+)\s*:", files["tokens.css"] + files["components/bundle.css"]))
     for path, text in files.items():
@@ -448,6 +470,9 @@ def validate(files: dict) -> list:
                 local = re.search(rf"--{re.escape(used)}\s*:", text)
                 if used not in declared and not local:
                     problems.append(f"{path}: var(--{used}) is declared nowhere")
+    for name in REQUIRED_COMPONENTS:
+        if f"components/{name}/preview.html" not in files:
+            problems.append(f"components/{name}: required card missing from design-system/src/cards")
     if "components/Cover/README.md" in files:
         problems.append("components/Cover must hold preview.html only")
     for path in files:

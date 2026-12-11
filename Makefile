@@ -4,7 +4,8 @@
 .PHONY: help build build-debug build-release clean test lint \
         sideload sideload-release install uninstall \
         system-debug system-release oem-debug oem-release \
-        logcat devices update-oui flipper-fap design-tokens design-check design-artifact
+        logcat devices update-oui flipper-fap design-tokens design-check design-artifact \
+        baseline-profile benchmark compose-reports
 
 # Default target
 .DEFAULT_GOAL := help
@@ -58,8 +59,13 @@ help:
 	@echo "  make design-tokens    Regenerate Kotlin/CSS/preview cards from design-system/tokens/tokens.json"
 	@echo "  make design-check     Fail if the design system has drifted from tokens.json"
 	@echo "  make design-artifact  Build the claude.ai Design System page files into build/design-system-artifact"
+	@echo "  make compose-reports  Compose compiler stability reports/metrics into app/build/compose_compiler"
 	@echo "  make logcat           Show app logs (filtered)"
 	@echo "  make devices          List connected ADB devices"
+	@echo ""
+	@echo "Performance (need a connected device or emulator, API 28+):"
+	@echo "  make baseline-profile Generate the Baseline Profile into app/src/main/generated/baselineProfiles"
+	@echo "  make benchmark        Run the Macrobenchmarks (cold start, Detections scroll, Map pan)"
 	@echo ""
 	@echo "Utilities:"
 	@echo "  make update-oui       Update IEEE OUI database"
@@ -146,6 +152,27 @@ design-check:
 # File tree of the Design System page on claude.ai (see design-system/README.md, "Publishing to Claude")
 design-artifact:
 	python3 scripts/design_system_artifact.py --out build/design-system-artifact
+
+# ============================================================================
+# Performance: Baseline Profile, Macrobenchmarks, Compose compiler reports
+# ============================================================================
+
+# Needs a device/emulator (API 28+). Benchmarks the sideload flavor's nonMinifiedRelease build
+# and writes app/src/main/generated/baselineProfiles (used by all flavors); review and commit it.
+baseline-profile:
+	$(GRADLE) :app:generateBaselineProfile
+
+# Needs a device (frame timing targets, under 5% janky frames, are only meaningful on a physical
+# device). Runs only the Macrobenchmark tests, not the profile generator. Results land in
+# baselineprofile/build/outputs/connected_android_test_additional_output/.
+benchmark:
+	$(GRADLE) :baselineprofile:connectedBenchmarkReleaseAndroidTest \
+		-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark
+
+# No device needed. Release variant: debug reports are misleading.
+compose-reports:
+	$(GRADLE) :app:compileSideloadReleaseKotlin -PcomposeCompilerReports=true
+	@echo "Reports: app/build/compose_compiler/"
 
 # ============================================================================
 # Cleanup

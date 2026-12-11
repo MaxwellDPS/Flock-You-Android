@@ -3,13 +3,15 @@ package com.flockyou.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PauseCircle
-import androidx.compose.material3.Divider
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,17 +20,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import com.flockyou.service.ScanStatistics
 import com.flockyou.service.WifiIdleStatusText
+import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.color
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.delay
 
@@ -51,37 +54,71 @@ internal fun wifiScanIntervalLabel(intervalMs: Long): String = when {
 }
 
 /**
- * WiFi scan throttle details for the Service Health "Live Scan Activity" card:
- * throttle state, bypass, pacing interval, and throttled / failed scan counts.
+ * WiFi scan throttle details: throttle state, bypass, pacing interval, requested / throttled / failed /
+ * idle-skipped scan counts, and the device-idle notice ([WifiIdleNotice]).
+ *
+ * Used by the Service Health "Live Scan Activity" card (with its leading divider) and the Wi-Fi sensor screen's
+ * scan health card ([showDivider] = false, which draws its own heading).
  */
 @Composable
-internal fun WifiThrottleStatusSection(scanStats: ScanStatistics) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Spacer(modifier = Modifier.height(12.dp))
-        Divider(color = MaterialTheme.colorScheme.outlineVariant)
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "WiFi Scan Throttle",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold
+internal fun WifiThrottleStatusSection(scanStats: ScanStatistics, showDivider: Boolean = true) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
+    ) {
+        if (showDivider) {
+            HorizontalDivider(
+                modifier = Modifier.padding(top = FlockTheme.spacing.md, bottom = FlockTheme.spacing.sm),
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Speed,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                )
+                Text(
+                    text = "Wi-Fi scan throttle",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() }
+                )
+            }
+        }
+        val throttle = wifiThrottleLabel(scanStats.wifiScanThrottleEnabled, scanStats.wifiThrottleBypassActive)
+        KeyValueRow(
+            label = "System throttle",
+            value = throttle,
+            emphasis = if (scanStats.wifiScanThrottleEnabled == true && !scanStats.wifiThrottleBypassActive) {
+                StatusTone.WARNING.color()
+            } else {
+                null
+            }
         )
-        Spacer(modifier = Modifier.height(4.dp))
-        ThrottleRow(
-            "System throttle",
-            wifiThrottleLabel(scanStats.wifiScanThrottleEnabled, scanStats.wifiThrottleBypassActive)
+        KeyValueRow(label = "Scan interval", value = wifiScanIntervalLabel(scanStats.wifiScanIntervalMs))
+        KeyValueRow(label = "Requested scans", value = scanStats.totalWifiScans.toString())
+        KeyValueRow(
+            label = "Throttled scans",
+            value = scanStats.throttledWifiScans.toString(),
+            emphasis = if (scanStats.throttledWifiScans > 0) StatusTone.WARNING.color() else null
         )
-        ThrottleRow("Scan interval", wifiScanIntervalLabel(scanStats.wifiScanIntervalMs))
-        ThrottleRow("Requested scans", scanStats.totalWifiScans.toString())
-        ThrottleRow("Throttled scans", scanStats.throttledWifiScans.toString())
-        ThrottleRow("Failed scans", scanStats.failedWifiScans.toString())
-        ThrottleRow("Not made (device idle)", scanStats.wifiIdleSkippedScans.toString())
+        KeyValueRow(
+            label = "Failed scans",
+            value = scanStats.failedWifiScans.toString(),
+            emphasis = if (scanStats.failedWifiScans > 0) StatusTone.ERROR.color() else null
+        )
+        KeyValueRow(label = "Not made (device idle)", value = scanStats.wifiIdleSkippedScans.toString())
         WifiIdleNotice(scanStats = scanStats)
     }
 }
 
 /**
  * Device-idle (deep doze) state of WiFi scanning. The system refuses WiFi scans from every
- * app while the device is idle; that is a pause, not an error, so it is shown in the caution
+ * app while the device is idle; that is a pause, not an error, so it is shown in the paused
  * tone with the time since the last successful scan. Once idle has ended (the usual moment
  * anyone can look at this screen) it says how long scanning was paused.
  */
@@ -110,49 +147,37 @@ internal fun WifiIdleNotice(scanStats: ScanStatistics) {
         nowMs = nowMs
     ) ?: return
 
+    // TalkBack: the state chip and title are one node with a polite live region, so a change of state (Paused in
+    // device idle, scanning on the privileged path, resumed) is announced. The detail line carries the elapsed time
+    // and updates every second, so it is kept out of the live region.
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .semantics { liveRegion = LiveRegionMode.Polite },
+            .padding(top = FlockTheme.spacing.sm),
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
     ) {
-        Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
-        when (notice.kind) {
-            WifiIdleStatusText.NoticeKind.PAUSED ->
-                StatusChip(label = "Paused", tone = StatusTone.DISABLED, icon = Icons.Default.PauseCircle)
-            WifiIdleStatusText.NoticeKind.SCANNING_PRIVILEGED ->
-                StatusChip(label = "Scanning", tone = StatusTone.ACTIVE, icon = Icons.Default.CheckCircle)
-            WifiIdleStatusText.NoticeKind.RESUMED ->
-                StatusChip(label = "Resumed", tone = StatusTone.INFO, icon = Icons.Default.CheckCircle)
+        Column(
+            modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
+        ) {
+            when (notice.kind) {
+                WifiIdleStatusText.NoticeKind.PAUSED ->
+                    StatusChip(label = "Paused", tone = StatusTone.PAUSED, icon = Icons.Filled.PauseCircle)
+                WifiIdleStatusText.NoticeKind.SCANNING_PRIVILEGED ->
+                    StatusChip(label = "Scanning", tone = StatusTone.ACTIVE, icon = Icons.Filled.CheckCircle)
+                WifiIdleStatusText.NoticeKind.RESUMED ->
+                    StatusChip(label = "Resumed", tone = StatusTone.INFO, icon = Icons.Filled.CheckCircle)
+            }
+            Text(
+                text = notice.title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
-        Text(
-            text = notice.title,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
         Text(
             text = notice.detail,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
-private fun ThrottleRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace
         )
     }
 }

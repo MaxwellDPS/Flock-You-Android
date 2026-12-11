@@ -1,104 +1,251 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.flockyou.ui.screens
 
-import com.flockyou.ui.theme.FlockTheme
-import androidx.compose.animation.*
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SatelliteAlt
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.flockyou.monitoring.GnssSatelliteMonitor
-import com.flockyou.monitoring.GnssSatelliteMonitor.*
-import com.flockyou.service.CellularMonitor
-import com.flockyou.service.UltrasonicDetector
-import com.flockyou.service.UltrasonicDetector.*
-import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.flockyou.config.OemFeatureFlags
+import com.flockyou.locate.LocateTarget
+import com.flockyou.ui.components.ConfirmDialog
+import com.flockyou.ui.components.CountSegment
+import com.flockyou.ui.components.CountSegmentedRow
+import com.flockyou.ui.components.FlockTopBar
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.OuiLookupViewModel
+import com.flockyou.ui.components.QuietTrackersHiddenRow
+import com.flockyou.ui.components.StatusChip
+import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.countContentDescription
+import com.flockyou.ui.navigation.Route
+import com.flockyou.ui.theme.FlockTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
+private const val SEG_BLE = "ble"
+private const val SEG_WIFI = "wifi"
+private const val SEG_CELL = "cell"
+private const val SEG_ZIGBEE = "zigbee"
+
+/** Alpha of a quieted tracker row drawn while "Show" is on (advanced mode). */
+private const val QUIETED_ROW_ALPHA = 0.6f
+
+/**
+ * Spoken state of the "Hold list" switch: "Off, list is live", "On, list is held" or
+ * "On, list is held, 3 new rows". Pure.
+ */
+internal fun holdListStateText(held: Boolean, newCount: Int): String = when {
+    !held -> "Off, list is live"
+    newCount > 0 -> "On, list is held, ${countContentDescription(newCount, "new row", "new rows")}"
+    else -> "On, list is held"
+}
+
+/** Spoken label of the "N new" chip that resumes the live list: "Resume live list, 3 new rows". Pure. */
+internal fun nearbyNewRowsDescription(newCount: Int): String =
+    "Resume live list, ${countContentDescription(newCount, "new row", "new rows")}"
+
+/**
+ * Nearby (bottom-bar tab; design docs/ui-rework/designs/Nearby.dc.html): live Bluetooth / Wi-Fi /
+ * Cell lists in first-seen order with a "Hold list" freeze. The GNSS, Audio and Sat segments moved
+ * to the Satellite and Ultrasonic sensor screens; in advanced mode a link row above the list points
+ * there.
+ *
+ * Quiet trackers: rows of a brand switched to quiet are hidden unless a detection of the same address
+ * keeps them loud (see [nearbyQuietResult]); the affected list starts with a [QuietTrackersHiddenRow]
+ * (count + Show). With ESP32 sniffer support a "Zigbee / Thread" segment lists the 802.15.4 devices
+ * heard ([ZigbeeDeviceList]).
+ *
+ * @param onNavigateBack shows a back arrow when not null (null as a tab)
+ * @param onNavigate opens another destination (the sensor screens the old segments moved to)
+ */
 @Composable
 fun NearbyDevicesScreen(
     viewModel: MainViewModel = hiltViewModel(),
-    onNavigateBack: () -> Unit,
-    onLocateTracker: (com.flockyou.locate.LocateTarget) -> Unit = {}
+    onNavigateBack: (() -> Unit)? = null,
+    onLocateTracker: (LocateTarget) -> Unit = {},
+    modifier: Modifier = Modifier,
+    onNavigate: (Route) -> Unit = {}
 ) {
-    // Collect UI state from ViewModel (data comes via IPC from service process)
-    val uiState by viewModel.uiState.collectAsState()
+    // Only the Nearby slice, sampled to 1 Hz by the ViewModel, and the own-device keys for "Yours".
+    val state by viewModel.nearbyState.collectAsStateWithLifecycle()
+    val ownKeys by viewModel.ownDeviceKeys.collectAsStateWithLifecycle()
+    val advanced = LocalAdvancedMode.current
 
-    // Extract values from UI state
-    val seenBleDevices = uiState.seenBleDevices
-    val seenWifiNetworks = uiState.seenWifiNetworks
-    val cellStatus = uiState.cellStatus
-    val cellularStatus = uiState.cellularStatus
-    val seenCellTowers = uiState.seenCellTowers
-    val cellularAnomalies = viewModel.getFilteredCellularAnomalies()
-    val isScanning = uiState.isScanning
+    // One OUI view model per screen (never per row); rows read the results lazily.
+    val ouiViewModel = hiltViewModel<OuiLookupViewModel>()
+    val ouiResults = ouiViewModel.lookupResults.collectAsStateWithLifecycle()
+    val requestOui: (String) -> Unit = remember(ouiViewModel) { { id -> ouiViewModel.lookupManufacturer(id) } }
 
-    // Satellite state
-    val satelliteState = uiState.satelliteState
-    val satelliteAnomalies = viewModel.getFilteredSatelliteAnomalies()
-    val satelliteStatus = uiState.satelliteStatus
-    
-    // GNSS satellite monitoring data
-    val gnssStatus = uiState.gnssStatus
-    val gnssSatellites = uiState.gnssSatellites
-    val gnssAnomalies = viewModel.getFilteredGnssAnomalies()
+    // Ordering, keying, tags and counts, derived off the main thread (Dispatchers.Default) once
+    // per 1 Hz tick, never in composition. The first frame is derived once synchronously so rows
+    // and counts are never blank on entry.
+    val initialRows = remember { state.toNearbyRows(ownKeys) }
+    val snapshot = state
+    val keys = ownKeys
+    val liveRows by produceState(initialValue = initialRows, snapshot, keys) {
+        value = withContext(Dispatchers.Default) { snapshot.toNearbyRows(keys) }
+    }
 
-    // Ultrasonic detection data
-    val ultrasonicStatus = uiState.ultrasonicStatus
-    val ultrasonicAnomalies = viewModel.getFilteredUltrasonicAnomalies()
-    val ultrasonicBeacons = uiState.ultrasonicBeacons
+    // Arrival time of the last nearbyState change, for "updated X s ago".
+    val lastUpdate = remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(snapshot) { lastUpdate.longValue = System.currentTimeMillis() }
 
-    val tabs = listOf("BLE", "WiFi", "Cell", "GNSS", "Audio", "Sat")
+    // Hold list: a frozen snapshot of the rows; the live rows keep updating underneath.
+    var held by rememberSaveable { mutableStateOf(false) }
+    var heldRows by remember { mutableStateOf<NearbyRows?>(null) }
+    LaunchedEffect(held) {
+        // Re-take the snapshot after recreation (the flag is saved, the rows are not)
+        if (held && heldRows == null) heldRows = liveRows
+        if (!held) heldRows = null
+    }
+    val rows = heldOrLive(held, heldRows, liveRows)
+    val frozen = heldRows
+    val live = liveRows
 
-    // Pager state for swipe navigation between tabs
-    val pagerState = rememberPagerState(
-        initialPage = 0,
-        pageCount = { tabs.size }
-    )
-    val coroutineScope = rememberCoroutineScope()
-    
+    // Quiet trackers (QuietTrackerPolicy via MainViewModelQuietTrackers.kt): quieted tracker rows
+    // are removed (or marked, while shown) off the main thread; the hidden row offers "Show".
+    val quietInputsFlow = remember(viewModel) { viewModel.nearbyQuietInputsFlow() }
+    val initialQuietInputs = remember(viewModel) { viewModel.uiState.value.nearbyQuietInputs() }
+    val quietInputs by quietInputsFlow.collectAsStateWithLifecycle(initialValue = initialQuietInputs)
+
+    // "N new" counts only rows the list would show (hidden quiet trackers are not new rows)
+    val newCount by produceState(0, frozen, live, quietInputs) {
+        value = if (frozen == null) {
+            0
+        } else {
+            withContext(Dispatchers.Default) {
+                countNewRows(frozen.withoutQuietedTrackers(quietInputs), live.withoutQuietedTrackers(quietInputs))
+            }
+        }
+    }
+    val initialQuietView = remember { nearbyQuietView(rows, initialQuietInputs) }
+    val quietView by produceState(initialValue = initialQuietView, rows, quietInputs) {
+        value = withContext(Dispatchers.Default) { nearbyQuietView(rows, quietInputs) }
+    }
+    val toggleQuiet: () -> Unit = remember(viewModel) { { viewModel.toggleShowQuietedTrackers() } }
+
+    // Zigbee / Thread devices from the ESP32 sniffer (only collected in builds that have it)
+    val zigbee = rememberZigbeeSnapshot(viewModel)
+
+    // Expanded state of each device row, by stable row key; survives scrolling and segment switches.
+    val expandedDevices = remember { mutableStateMapOf<String, Boolean>() }
+    var showClearConfirm by remember { mutableStateOf(false) }
+
+    val segments = buildList {
+        add(CountSegment(SEG_BLE, "Bluetooth", quietView.ble.rows.size, countSingular = "device", countPlural = "devices"))
+        add(CountSegment(SEG_WIFI, "Wi-Fi", quietView.wifi.rows.size, countSingular = "network", countPlural = "networks"))
+        add(CountSegment(SEG_CELL, "Cell", state.seenCellTowers.size, countSingular = "tower", countPlural = "towers"))
+        if (OemFeatureFlags.ESP32_SNIFFER_ENABLED && zigbee.offered) {
+            add(CountSegment(SEG_ZIGBEE, "Zigbee / Thread", maxOf(zigbee.totalCount, zigbee.keys.size), countSingular = "device", countPlural = "devices"))
+        }
+    }
+    var selectedSegment by rememberSaveable { mutableStateOf(SEG_BLE) }
+    // A key saved before the GNSS / Audio / Sat segments moved to the sensor screens (or any key that
+    // is no longer offered) falls back to Bluetooth.
+    val segment = if (segments.any { it.key == selectedSegment }) selectedSegment else SEG_BLE
+
     Scaffold(
+        modifier = modifier,
         topBar = {
-            TopAppBar(
-                title = { 
-                    Column {
-                        Text("Nearby Devices")
-                        Text(
-                            text = "All detected wireless activity",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
-                    }
+            FlockTopBar(
+                title = "Nearby",
+                onBack = onNavigateBack,
+                subtitle = {
+                    NearbyLiveSubtitle(
+                        isScanning = state.isScanning,
+                        held = held,
+                        // Quieted trackers that are hidden are not counted (their row says how many)
+                        deviceCount = quietView.ble.rows.size + quietView.wifi.rows.size + rows.cellTowerCount,
+                        lastUpdate = lastUpdate
+                    )
                 },
                 actions = {
-                    IconButton(onClick = { viewModel.clearSeenDevices() }) {
-                        Icon(Icons.Default.DeleteSweep, contentDescription = "Clear")
+                    val holdState = holdListStateText(held, newCount)
+                    FilterChip(
+                        selected = held,
+                        onClick = {
+                            if (!held) heldRows = liveRows
+                            held = !held
+                        },
+                        // Spoken as a switch with its state and the new-row count; outer semantics
+                        // win over the chip's own role.
+                        modifier = Modifier.semantics {
+                            role = Role.Switch
+                            toggleableState = ToggleableState(held)
+                            stateDescription = holdState
+                        },
+                        label = { Text("Hold list") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (held) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(FlockTheme.sizes.iconXs)
+                            )
+                        }
+                    )
+                    IconButton(onClick = { showClearConfirm = true }) {
+                        Icon(Icons.Default.DeleteSweep, contentDescription = "Clear nearby devices")
                     }
                 }
             )
@@ -109,1202 +256,317 @@ fun NearbyDevicesScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            // Tab row - scrollable to fit all tabs with swipe support
-            ScrollableTabRow(
-                selectedTabIndex = pagerState.currentPage,
-                edgePadding = 8.dp
-            ) {
-                tabs.forEachIndexed { index, title ->
-                    Tab(
-                        selected = pagerState.currentPage == index,
-                        onClick = {
-                            if (pagerState.currentPage != index && !pagerState.isScrollInProgress) {
-                                coroutineScope.launch {
-                                    pagerState.animateScrollToPage(index)
-                                }
-                            }
-                        },
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.wrapContentWidth()
-                            ) {
-                                Icon(
-                                    imageVector = when (index) {
-                                        0 -> Icons.Default.Bluetooth
-                                        1 -> Icons.Default.Wifi
-                                        2 -> Icons.Default.CellTower
-                                        3 -> Icons.Default.GpsFixed
-                                        4 -> Icons.Default.Mic
-                                        else -> Icons.Default.SatelliteAlt
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = title,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                                when (index) {
-                                    0 -> if (seenBleDevices.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Badge { Text(seenBleDevices.size.toString()) }
-                                    }
-                                    1 -> if (seenWifiNetworks.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Badge { Text(seenWifiNetworks.size.toString()) }
-                                    }
-                                    3 -> if (gnssSatellites.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Badge { Text(gnssSatellites.size.toString()) }
-                                    }
-                                    4 -> if (ultrasonicBeacons.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Badge(
-                                            containerColor = MaterialTheme.colorScheme.error
-                                        ) { Text(ultrasonicBeacons.size.toString()) }
-                                    }
-                                    5 -> if (satelliteAnomalies.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Badge(
-                                            containerColor = MaterialTheme.colorScheme.error
-                                        ) { Text(satelliteAnomalies.size.toString()) }
-                                    }
-                                }
-                            }
-                        }
-                    )
-                }
-            }
-            
-            // Scanning status banner
-            if (!isScanning) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.tertiaryContainer
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Start scanning to discover nearby devices",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                    }
-                }
-            }
-            
-            // Swipeable HorizontalPager for tab content
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize()
-            ) { page ->
-                when (page) {
-                    0, 1 -> {
-                        // BLE and WiFi tabs
-                        val devices = if (page == 0) seenBleDevices else seenWifiNetworks
-
-                        if (devices.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(32.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(
-                                        imageVector = if (page == 0) Icons.Default.Bluetooth else Icons.Default.Wifi,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(64.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                    )
-                                    Spacer(modifier = Modifier.height(16.dp))
-                                    Text(
-                                        text = if (isScanning) "Scanning..." else "No devices seen yet",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "Devices that don't match surveillance patterns will appear here",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                                    )
-                                }
-                            }
-                        } else {
-                            LazyColumn(
-                                contentPadding = PaddingValues(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                // Summary card
-                                item {
-                                    Card(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                        )
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(16.dp),
-                                            horizontalArrangement = Arrangement.SpaceEvenly
-                                        ) {
-                                            StatBox(
-                                                label = "Total Seen",
-                                                value = devices.size.toString()
-                                            )
-                                            StatBox(
-                                                label = "With Names",
-                                                value = devices.count { !it.name.isNullOrEmpty() }.toString()
-                                            )
-                                            StatBox(
-                                                label = "Known Mfr",
-                                                value = devices.count { it.manufacturer != null }.toString()
-                                            )
-                                        }
-                                    }
-                                }
-
-                                items(
-                                    items = devices.sortedByDescending { it.lastSeen },
-                                    key = { it.id }
-                                ) { device ->
-                                    val locateTarget = if (page == 0) {
-                                        remember(device.id, device.manufacturerData, device.serviceUuids, device.name) {
-                                            com.flockyou.locate.TrackerLocate.targetFor(device)
-                                        }
-                                    } else null
-                                    SeenDeviceCard(
-                                        device = device,
-                                        isBle = page == 0,
-                                        onLocate = locateTarget?.let { target -> { onLocateTracker(target) } }
-                                    )
-                                }
-
-                                item {
-                                    Spacer(modifier = Modifier.height(16.dp))
-                                }
-                            }
-                        }
-                    }
-                    2 -> {
-                        // Cellular tab
-                        CellularStatusContent(
-                            cellStatus = cellStatus,
-                            cellularStatus = cellularStatus,
-                            seenCellTowers = seenCellTowers,
-                            cellularAnomalies = cellularAnomalies,
-                            isScanning = isScanning,
-                            onClearCellularHistory = { viewModel.clearCellularHistory() }
-                        )
-                    }
-                    3 -> {
-                        // GNSS tab
-                        GnssStatusContent(
-                            gnssStatus = gnssStatus,
-                            gnssSatellites = gnssSatellites,
-                            gnssAnomalies = gnssAnomalies,
-                            isScanning = isScanning
-                        )
-                    }
-                    4 -> {
-                        // Ultrasonic tab
-                        UltrasonicStatusContent(
-                            ultrasonicStatus = ultrasonicStatus,
-                            ultrasonicBeacons = ultrasonicBeacons,
-                            ultrasonicAnomalies = ultrasonicAnomalies,
-                            isScanning = isScanning
-                        )
-                    }
-                    5 -> {
-                        // Satellite tab
-                        SatelliteStatusContent(
-                            satelliteState = satelliteState,
-                            satelliteStatus = satelliteStatus,
-                            satelliteAnomalies = satelliteAnomalies,
-                            isScanning = isScanning,
-                            onClearSatelliteHistory = { viewModel.clearSatelliteHistory() }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun UltrasonicStatusContent(
-    ultrasonicStatus: UltrasonicStatus?,
-    ultrasonicBeacons: List<BeaconDetection>,
-    ultrasonicAnomalies: List<UltrasonicAnomaly>,
-    isScanning: Boolean
-) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-    val isActive = ultrasonicStatus?.isScanning == true
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Main status card
-        item {
-            val threatColor = when (val level = ultrasonicStatus?.threatLevel) {
-                null, com.flockyou.data.model.ThreatLevel.INFO -> FlockTheme.colors.statusActive
-                else -> FlockTheme.colors.threat(level).accent
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isActive) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    }
-                )
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.Mic,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(40.dp),
-                                    tint = if (isActive) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                isActive -> FlockTheme.colors.statusActive
-                                                isScanning -> FlockTheme.colors.statusDisabled
-                                                else -> FlockTheme.colors.statusInactive
-                                            }
-                                        )
-                                )
-                            }
-
-                            Column {
-                                Text(
-                                    text = if (isActive) "Ultrasonic Detection Active" else "Ultrasonic Detection",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = when {
-                                        isActive -> "Monitoring 18-22 kHz frequencies"
-                                        isScanning -> "Starting audio monitoring..."
-                                        else -> "Audio monitoring inactive"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        // Threat level indicator
-                        if (ultrasonicStatus != null) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = threatColor.copy(alpha = 0.2f)
-                            ) {
-                                Text(
-                                    text = ultrasonicStatus.threatLevel.displayName,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = threatColor,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-
-                    if (ultrasonicStatus != null) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Divider()
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            UltrasonicMetricItem(
-                                label = "Noise Floor",
-                                value = "${String.format("%.1f", ultrasonicStatus.noiseFloorDb)} dB"
-                            )
-                            UltrasonicMetricItem(
-                                label = "Active Beacons",
-                                value = "${ultrasonicStatus.activeBeaconCount}"
-                            )
-                            ultrasonicStatus.peakFrequency?.let { freq ->
-                                UltrasonicMetricItem(
-                                    label = "Peak Freq",
-                                    value = "${freq} Hz"
-                                )
-                            } ?: UltrasonicMetricItem(
-                                label = "Peak Freq",
-                                value = "-"
-                            )
-                            ultrasonicStatus.peakAmplitudeDb?.let { amp ->
-                                UltrasonicMetricItem(
-                                    label = "Peak Amp",
-                                    value = "${String.format("%.1f", amp)} dB"
-                                )
-                            } ?: UltrasonicMetricItem(
-                                label = "Peak Amp",
-                                value = "-"
-                            )
-                        }
-
-                        // Last scan time
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Last scan: ${dateFormat.format(Date(ultrasonicStatus.lastScanTime))}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        // Active beacons section
-        if (ultrasonicBeacons.isNotEmpty()) {
-            item {
-                Text(
-                    text = "ACTIVE BEACONS (${ultrasonicBeacons.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-
-            items(
-                items = ultrasonicBeacons.sortedByDescending { it.lastDetected },
-                key = { it.frequency }
-            ) { beacon ->
-                UltrasonicBeaconCard(beacon = beacon, dateFormat = dateFormat)
-            }
-        }
-
-        // Anomalies section
-        if (ultrasonicAnomalies.isNotEmpty()) {
-            item {
-                Text(
-                    text = "DETECTED ANOMALIES (${ultrasonicAnomalies.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-
-            items(
-                items = ultrasonicAnomalies.sortedByDescending { it.timestamp },
-                key = { it.id }
-            ) { anomaly ->
-                UltrasonicAnomalyCard(anomaly = anomaly, dateFormat = dateFormat)
-            }
-        }
-
-        // Info card
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-                )
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "About Ultrasonic Detection",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Detects inaudible ultrasonic tones (18-22 kHz) used for:\n" +
-                            "• Cross-device tracking (SilverPush, Alphonso)\n" +
-                            "• TV ad tracking beacons\n" +
-                            "• Retail location tracking\n" +
-                            "• Audio fingerprinting\n\n" +
-                            "Audio is analyzed in real-time and never stored.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        // Empty state
-        if (!isScanning && ultrasonicBeacons.isEmpty() && ultrasonicAnomalies.isEmpty()) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.Mic,
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "No ultrasonic activity",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "Start scanning to detect audio beacons",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-    }
-}
-
-@Composable
-private fun UltrasonicMetricItem(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace
-        )
-    }
-}
-
-@Composable
-private fun UltrasonicBeaconCard(
-    beacon: BeaconDetection,
-    dateFormat: SimpleDateFormat
-) {
-    val sourceColor = when {
-        beacon.possibleSource.contains("SilverPush") || beacon.possibleSource.contains("Alphonso") ->
-            FlockTheme.colors.statusError
-        beacon.possibleSource.contains("Retail") -> FlockTheme.colors.statusWarning
-        beacon.possibleSource.contains("Cross-Device") -> Color(0xFFE91E63)
-        else -> FlockTheme.colors.statusDisabled
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = sourceColor.copy(alpha = 0.1f)
-        )
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg),
+                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "📢",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = "${beacon.frequency} Hz",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace
-                        )
-                        Text(
-                            text = beacon.possibleSource,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = sourceColor
+                    if (held && newCount > 0) {
+                        AssistChip(
+                            onClick = { held = false },
+                            label = { Text("$newCount new") },
+                            modifier = Modifier.semantics { contentDescription = nearbyNewRowsDescription(newCount) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(FlockTheme.sizes.iconXs)
+                                )
+                            }
                         )
                     }
                 }
+                CountSegmentedRow(
+                    segments = segments,
+                    selectedKey = segment,
+                    onSelect = { selectedSegment = it }
+                )
+            }
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
 
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "${String.format("%.1f", beacon.peakAmplitudeDb)} dB",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    Text(
-                        text = "${beacon.detectionCount}x detected",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            if (!state.isScanning) NotScanningBanner()
+
+            if (advanced) {
+                MovedSegmentLinks(onNavigate = onNavigate)
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "First: ${dateFormat.format(Date(beacon.firstDetected))}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            when (segment) {
+                SEG_BLE, SEG_WIFI -> {
+                    val isBle = segment == SEG_BLE
+                    DeviceList(
+                        isBle = isBle,
+                        quiet = if (isBle) quietView.ble else quietView.wifi,
+                        quietShowing = quietView.showing,
+                        onToggleQuiet = toggleQuiet,
+                        namedCount = if (isBle) rows.bleNamedCount else rows.wifiNamedCount,
+                        knownMfrCount = if (isBle) rows.bleKnownMfrCount else rows.wifiKnownMfrCount,
+                        isScanning = state.isScanning,
+                        expandedDevices = expandedDevices,
+                        onLocateTracker = onLocateTracker,
+                        ouiResults = ouiResults,
+                        onRequestOui = requestOui
+                    )
+                }
+                SEG_CELL -> CellularStatusContent(
+                    cellStatus = state.cellStatus,
+                    cellularStatus = state.cellularStatus,
+                    seenCellTowers = state.seenCellTowers,
+                    cellularAnomalies = state.cellularAnomalies,
+                    isScanning = state.isScanning,
+                    onClearCellularHistory = { viewModel.clearCellularHistory() },
+                    onNavigate = onNavigate
                 )
-                Text(
-                    text = "Last: ${dateFormat.format(Date(beacon.lastDetected))}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                SEG_ZIGBEE -> ZigbeeDeviceList(snapshot = zigbee)
             }
         }
     }
+
+    if (showClearConfirm) {
+        ConfirmDialog(
+            title = "Clear nearby devices?",
+            message = "This clears the Bluetooth and Wi-Fi devices seen so far. They reappear when they are scanned again.",
+            confirmLabel = "Clear",
+            onConfirm = {
+                showClearConfirm = false
+                viewModel.clearSeenDevices()
+            },
+            onDismiss = { showClearConfirm = false },
+            destructive = true,
+            icon = Icons.Default.DeleteSweep
+        )
+    }
 }
 
+/**
+ * "Live · 67 devices · updated 2 s ago". Only this text reads the clock: it ticks once per second
+ * while the screen is at least STARTED, without recomposing the rows.
+ */
 @Composable
-private fun UltrasonicAnomalyCard(
-    anomaly: UltrasonicAnomaly,
-    dateFormat: SimpleDateFormat
+private fun NearbyLiveSubtitle(
+    isScanning: Boolean,
+    held: Boolean,
+    deviceCount: Int,
+    lastUpdate: State<Long>,
+    modifier: Modifier = Modifier
 ) {
-    val severityColor = FlockTheme.colors.threat(anomaly.severity).accent
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = severityColor.copy(alpha = 0.1f)
-        )
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = anomaly.type.emoji,
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = anomaly.type.displayName,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = dateFormat.format(Date(anomaly.timestamp)),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    anomaly.frequency?.let { freq ->
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = "${freq}Hz",
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = severityColor.copy(alpha = 0.2f)
-                    ) {
-                        Text(
-                            text = anomaly.confidence.displayName.split(" ").first(),
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = severityColor
-                        )
-                    }
-                }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val now by produceState(System.currentTimeMillis(), lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = System.currentTimeMillis()
+                delay(1_000)
             }
+        }
+    }
+    val ago = ((now - lastUpdate.value) / 1_000).coerceAtLeast(0)
+    val status = when {
+        held -> "Held"
+        isScanning -> "Live"
+        else -> "Not scanning"
+    }
+    val devices = if (deviceCount == 1) "1 device" else "$deviceCount devices"
+    Text(
+        text = "$status · $devices · updated $ago s ago",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier
+    )
+}
 
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = anomaly.description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+/**
+ * Advanced mode: one link row per segment that moved off Nearby. Ultrasonic is offered only when
+ * the build includes it (OEM feature flag).
+ */
+@Composable
+private fun MovedSegmentLinks(onNavigate: (Route) -> Unit) {
+    Column(modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg)) {
+        MovedSegmentLink(
+            icon = Icons.Default.SatelliteAlt,
+            text = "GNSS and satellite moved to the Satellite sensor",
+            onClick = { onNavigate(Route.SatelliteDetection) }
+        )
+        if (OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED) {
+            MovedSegmentLink(
+                icon = Icons.Default.GraphicEq,
+                text = "Ultrasonic moved to the Ultrasonic sensor",
+                onClick = { onNavigate(Route.UltrasonicDetection) }
             )
         }
     }
 }
 
 @Composable
-private fun GnssStatusContent(
-    gnssStatus: GnssEnvironmentStatus?,
-    gnssSatellites: List<SatelliteInfo>,
-    gnssAnomalies: List<GnssAnomaly>,
-    isScanning: Boolean
-) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-    val hasFix = gnssStatus?.hasFix == true
-    val spoofingRisk = gnssStatus?.spoofingRiskLevel ?: SpoofingRiskLevel.UNKNOWN
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+private fun MovedSegmentLink(icon: ImageVector, text: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = FlockTheme.sizes.touchTarget)
+            .clickable(role = Role.Button, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
     ) {
-        // Main GNSS status card
-        item {
-            val riskColor = when (spoofingRisk) {
-                SpoofingRiskLevel.NONE -> FlockTheme.colors.statusActive
-                SpoofingRiskLevel.LOW -> Color(0xFF8BC34A)
-                SpoofingRiskLevel.MEDIUM -> FlockTheme.colors.statusWarning
-                SpoofingRiskLevel.HIGH -> FlockTheme.colors.statusError
-                SpoofingRiskLevel.CRITICAL -> FlockTheme.colors.statusError
-                SpoofingRiskLevel.UNKNOWN -> FlockTheme.colors.statusInactive
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (hasFix) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    }
-                )
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.GpsFixed,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(40.dp),
-                                    tint = if (hasFix) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                hasFix -> FlockTheme.colors.statusActive
-                                                isScanning -> FlockTheme.colors.statusDisabled
-                                                else -> FlockTheme.colors.statusInactive
-                                            }
-                                        )
-                                )
-                            }
-
-                            Column {
-                                Text(
-                                    text = if (hasFix) "GNSS Fix Active" else "No GNSS Fix",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = when {
-                                        hasFix -> "${gnssStatus?.satellitesUsedInFix ?: 0} satellites in fix"
-                                        isScanning -> "Acquiring satellites..."
-                                        else -> "GNSS monitoring inactive"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        // Spoofing risk indicator
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = riskColor.copy(alpha = 0.2f)
-                            ) {
-                                Text(
-                                    text = spoofingRisk.displayName,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = riskColor,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            if (gnssStatus?.jammingDetected == true) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = FlockTheme.colors.statusError.copy(alpha = 0.2f)
-                                ) {
-                                    Text(
-                                        text = "JAMMING",
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = FlockTheme.colors.statusError,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (gnssStatus != null) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Divider()
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            GnssMetricItem(label = "Satellites", value = "${gnssStatus.totalSatellites}")
-                            GnssMetricItem(label = "In Fix", value = "${gnssStatus.satellitesUsedInFix}")
-                            GnssMetricItem(label = "Avg C/N0", value = "${String.format("%.1f", gnssStatus.averageCn0DbHz)} dB")
-                            GnssMetricItem(label = "Raw Data", value = if (gnssStatus.hasRawMeasurements) "Yes" else "No")
-                        }
-                    }
-                }
-            }
-        }
-
-        // Constellation breakdown
-        if (gnssStatus != null && gnssStatus.constellationCounts.isNotEmpty()) {
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "Constellations",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            gnssStatus.constellationCounts.forEach { (constellation, count) ->
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = constellation.code,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            fontFamily = FontFamily.Monospace
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "$count",
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Visible satellites
-        if (gnssSatellites.isNotEmpty()) {
-            item {
-                Text(
-                    text = "VISIBLE SATELLITES (${gnssSatellites.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-
-            itemsIndexed(
-                items = gnssSatellites.sortedByDescending { it.cn0DbHz },
-                key = { index, satellite -> "${satellite.constellation.code}${satellite.svid}_$index" }
-            ) { _, satellite ->
-                GnssSatelliteListCard(satellite = satellite)
-            }
-        }
-
-        // GNSS anomalies
-        if (gnssAnomalies.isNotEmpty()) {
-            item {
-                Text(
-                    text = "GNSS ANOMALIES (${gnssAnomalies.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-
-            items(
-                items = gnssAnomalies.sortedByDescending { it.timestamp },
-                key = { it.id }
-            ) { anomaly ->
-                GnssAnomalyListCard(anomaly = anomaly, dateFormat = dateFormat)
-            }
-        }
-
-        // Empty state
-        if (!isScanning && gnssSatellites.isEmpty()) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.GpsFixed,
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "No GNSS data",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "Start scanning to monitor GNSS satellites",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-    }
-}
-
-@Composable
-private fun SatelliteStatusContent(
-    satelliteState: com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState?,
-    satelliteStatus: com.flockyou.service.SubsystemStatus,
-    satelliteAnomalies: List<com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly>,
-    isScanning: Boolean,
-    onClearSatelliteHistory: () -> Unit
-) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-    
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Status card
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = when {
-                        satelliteState?.isConnected == true -> MaterialTheme.colorScheme.primaryContainer
-                        satelliteStatus is com.flockyou.service.SubsystemStatus.Active -> MaterialTheme.colorScheme.surfaceVariant
-                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                    }
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.SatelliteAlt,
-                                contentDescription = null,
-                                tint = when {
-                                    satelliteState?.isConnected == true -> MaterialTheme.colorScheme.primary
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = "Satellite Monitor",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = when {
-                                        satelliteState?.isConnected == true -> "🛰️ Connected to ${satelliteState.connectionType.name.replace("_", " ")}"
-                                        isScanning -> "Monitoring for satellite connections"
-                                        else -> "Not monitoring"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        
-                        // Connection indicator
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    when {
-                                        satelliteState?.isConnected == true -> FlockTheme.colors.statusActive
-                                        isScanning -> FlockTheme.colors.statusDisabled
-                                        else -> Color.Gray
-                                    }
-                                )
-                        )
-                    }
-                    
-                    // Connection details when connected
-                    if (satelliteState?.isConnected == true) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Divider()
-                        Spacer(modifier = Modifier.height(12.dp))
-                        
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            SatelliteInfoItem(
-                                label = "Provider",
-                                value = satelliteState.provider.name
-                            )
-                            SatelliteInfoItem(
-                                label = "Network",
-                                value = satelliteState.networkName ?: "Unknown"
-                            )
-                            SatelliteInfoItem(
-                                label = "Signal",
-                                value = satelliteState.signalStrength?.toString() ?: "N/A"
-                            )
-                        }
-                        
-                        if (satelliteState.frequency != null) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                SatelliteInfoItem(
-                                    label = "Frequency",
-                                    value = "${satelliteState.frequency} MHz"
-                                )
-                                SatelliteInfoItem(
-                                    label = "NTN Band",
-                                    value = if (satelliteState.isNTNBand) "✓ Valid" else "⚠ Unknown"
-                                )
-                                SatelliteInfoItem(
-                                    label = "Radio Tech",
-                                    value = when (satelliteState.radioTechnology) {
-                                        1 -> "NB-IoT NTN"
-                                        2 -> "NR-NTN"
-                                        3 -> "eMTC NTN"
-                                        4 -> "Proprietary"
-                                        else -> "Unknown"
-                                    }
-                                )
-                            }
-                        }
-                        
-                        // Capabilities
-                        val caps = satelliteState.capabilities
-                        if (caps.supportsSMS || caps.supportsVoice || caps.supportsData || caps.supportsEmergency) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (caps.supportsSMS) CapabilityChip("SMS")
-                                if (caps.supportsVoice) CapabilityChip("Voice")
-                                if (caps.supportsData) CapabilityChip("Data")
-                                if (caps.supportsEmergency) CapabilityChip("SOS")
-                                if (caps.supportsLocationSharing) CapabilityChip("Location")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        
-        // Anomalies section
-        if (satelliteAnomalies.isNotEmpty()) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Satellite Anomalies (${satelliteAnomalies.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                    TextButton(onClick = onClearSatelliteHistory) {
-                        Text("Clear")
-                    }
-                }
-            }
-            
-            // Two anomalies of one type can share a millisecond timestamp, and a duplicate
-            // LazyColumn key crashes the list: include the position in the key.
-            itemsIndexed(
-                items = satelliteAnomalies.take(20),
-                key = { index, anomaly -> "sat-${anomaly.type}-${anomaly.timestamp}-$index" }
-            ) { _, anomaly ->
-                SatelliteAnomalyListCard(anomaly = anomaly, dateFormat = dateFormat)
-            }
-        }
-        
-        // Info card
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-                )
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "🛰️ About Satellite Monitoring",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Monitors for satellite connectivity anomalies:\n" +
-                            "• T-Mobile Starlink Direct to Cell (3GPP NTN)\n" +
-                            "• Skylo NTN (Pixel 9/10 Satellite SOS)\n" +
-                            "• Unexpected satellite connections in covered areas\n" +
-                            "• Forced handoffs from terrestrial to satellite\n" +
-                            "• Suspicious NTN parameters suggesting spoofing",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-        
-        // Empty state when no activity
-        if (!isScanning && satelliteState?.isConnected != true && satelliteAnomalies.isEmpty()) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.SatelliteAlt,
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "No satellite activity",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "Start scanning to monitor for satellite connections",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        )
-                    }
-                }
-            }
-        }
-        
-        item {
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-    }
-}
-
-@Composable
-private fun CapabilityChip(label: String) {
-    Surface(
-        shape = RoundedCornerShape(4.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer
-    ) {
-        Text(
-            text = label,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSecondaryContainer
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(FlockTheme.sizes.iconSm)
         )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(FlockTheme.sizes.iconSm)
+        )
+    }
+}
+
+@Composable
+private fun NotScanningBanner() {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.tertiaryContainer
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(FlockTheme.spacing.md)
+                .semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Default.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.size(FlockTheme.sizes.iconSm)
+            )
+            Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
+            Text(
+                text = "Start scanning to discover nearby devices",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeviceList(
+    isBle: Boolean,
+    quiet: NearbyQuietResult,
+    quietShowing: Boolean,
+    onToggleQuiet: () -> Unit,
+    namedCount: Int,
+    knownMfrCount: Int,
+    isScanning: Boolean,
+    expandedDevices: MutableMap<String, Boolean>,
+    onLocateTracker: (LocateTarget) -> Unit,
+    ouiResults: State<Map<String, String?>>,
+    onRequestOui: (String) -> Unit
+) {
+    val deviceRows = quiet.rows
+    val advanced = LocalAdvancedMode.current
+    // Rows hidden by the quiet-tracker switches keep the list (and its "Show" row) on screen
+    if (deviceRows.isEmpty() && quiet.hiddenCount == 0) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(FlockTheme.spacing.xxl),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    imageVector = if (isBle) Icons.Default.Bluetooth else Icons.Default.Wifi,
+                    contentDescription = null,
+                    modifier = Modifier.size(FlockTheme.sizes.iconXl),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(FlockTheme.spacing.lg))
+                Text(
+                    text = if (isScanning) "Scanning..." else "No devices seen yet",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Devices that don't match surveillance patterns will appear here",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        return
+    }
+
+    val keyPrefix = if (isBle) "ble:" else "wifi:"
+    LazyColumn(
+        contentPadding = PaddingValues(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+    ) {
+        if (quiet.hiddenCount > 0) {
+            item(key = "quiet_trackers", contentType = "quiet_trackers") {
+                QuietTrackersHiddenRow(
+                    count = quiet.hiddenCount,
+                    showing = quietShowing,
+                    onToggle = onToggleQuiet,
+                    // "Double-tap to show quiet trackers" rather than the generic wording
+                    modifier = Modifier.semantics {
+                        onClick(label = if (quietShowing) "hide quiet trackers" else "show quiet trackers") {
+                            onToggleQuiet()
+                            true
+                        }
+                    }
+                )
+            }
+        }
+
+        item(key = "summary", contentType = "summary") {
+            Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)) {
+                val quietedPart = if (advanced && quiet.hiddenCount > 0) " · Quieted ${quiet.hiddenCount}" else ""
+                Text(
+                    text = "Total seen ${deviceRows.size} · With names $namedCount · Known mfr $knownMfrCount$quietedPart",
+                    style = FlockTheme.typography.dataSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Listed in the order they appeared, newest first, so rows stay put while you read.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        items(
+            items = deviceRows,
+            key = { keyPrefix + it.key },
+            contentType = { "nearby_device" }
+        ) { row ->
+            val rowKey = keyPrefix + row.key
+            // Advanced mode: a quieted tracker that is shown (Show on) is dimmed and tagged
+            val quietedShown = advanced && row.key in quiet.quietedKeys
+            Column(
+                modifier = if (quietedShown) Modifier.graphicsLayer { alpha = QUIETED_ROW_ALPHA } else Modifier,
+                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
+            ) {
+                if (quietedShown) {
+                    StatusChip(label = "Quieted", tone = StatusTone.INACTIVE, icon = Icons.Default.VisibilityOff)
+                }
+                NearbyDeviceRow(
+                    row = row,
+                    expanded = expandedDevices[rowKey] == true,
+                    onToggleExpanded = { expandedDevices[rowKey] = expandedDevices[rowKey] != true },
+                    onLocate = onLocateTracker,
+                    ouiResults = ouiResults,
+                    onRequestOui = onRequestOui
+                )
+            }
+        }
+
+        item(key = "bottom_spacer", contentType = "spacer") {
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.lg))
+        }
     }
 }

@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import com.flockyou.ui.components.headingSemantics
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.ArrowBack
@@ -36,7 +38,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.baseline.BaselineAlertMode
 import com.flockyou.baseline.DwellCandidate
 import com.flockyou.baseline.PlaceBaselinePolicy
@@ -68,11 +70,11 @@ fun PlacesScreen(
     onNavigateBack: () -> Unit,
     viewModel: PlacesViewModel = hiltViewModel()
 ) {
-    val snapshot by viewModel.snapshot.collectAsState()
-    val suggestions by viewModel.suggestions.collectAsState()
-    val autoPurge by viewModel.autoPurgeOnScreenLock.collectAsState()
-    val locationState by viewModel.location.collectAsState()
-    val message by viewModel.message.collectAsState()
+    val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
+    val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
+    val autoPurge by viewModel.autoPurgeOnScreenLock.collectAsStateWithLifecycle()
+    val locationState by viewModel.location.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(message) {
@@ -107,7 +109,7 @@ fun PlacesScreen(
             contentPadding = PaddingValues(FlockTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
         ) {
-            item(key = "intro") {
+            item(key = "intro", contentType = "intro") {
                 Text(
                     text = "Save the places where you spend time. While you are there the app learns " +
                         "which devices are always around (after ${PlaceBaselinePolicy.MIN_DAYS_SEEN} days " +
@@ -121,7 +123,7 @@ fun PlacesScreen(
             }
 
             if (autoPurge) {
-                item(key = "auto_purge_warning") {
+                item(key = "auto_purge_warning", contentType = "auto_purge_warning") {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = FlockTheme.shapes.md,
@@ -152,14 +154,14 @@ fun PlacesScreen(
                 }
             }
 
-            item(key = "alert_mode") {
+            item(key = "alert_mode", contentType = "alert_mode") {
                 AlertBehaviourCard(
                     selected = snapshot.settings.alertMode,
                     onSelect = viewModel::setAlertMode
                 )
             }
 
-            item(key = "add_place") {
+            item(key = "add_place", contentType = "add_place") {
                 val atLimit = snapshot.places.size >= PlaceBaselineRepository.MAX_PLACES
                 Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)) {
                     Button(
@@ -191,7 +193,7 @@ fun PlacesScreen(
             }
 
             if (snapshot.places.isEmpty()) {
-                item(key = "empty") {
+                item(key = "empty", contentType = "empty") {
                     EmptyStateView(
                         icon = Icons.Default.Place,
                         title = "No places yet",
@@ -201,7 +203,7 @@ fun PlacesScreen(
                 }
             }
 
-            items(snapshot.places, key = { it.id }) { place ->
+            items(snapshot.places, key = { it.id }, contentType = { "place" }) { place ->
                 PlaceCard(
                     place = place,
                     baseline = snapshot.baselineOf(place.id),
@@ -215,7 +217,7 @@ fun PlacesScreen(
                 )
             }
 
-            item(key = "suggest_toggle") {
+            item(key = "suggest_toggle", contentType = "suggest_toggle") {
                 SettingsGroup {
                     SettingsSwitchRow(
                         title = "Suggest places",
@@ -230,7 +232,7 @@ fun PlacesScreen(
                 }
             }
 
-            items(suggestions, key = { "suggestion_${it.id}" }) { candidate ->
+            items(suggestions, key = { "suggestion_${it.id}" }, contentType = { "suggestion" }) { candidate ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = FlockTheme.shapes.md,
@@ -251,7 +253,7 @@ fun PlacesScreen(
                                 text = "You spend a lot of time at one spot",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f).headingSemantics()
                             )
                         }
                         Text(
@@ -267,7 +269,7 @@ fun PlacesScreen(
                 }
             }
 
-            item(key = "bottom_spacer") { Spacer(Modifier.height(FlockTheme.spacing.xl)) }
+            item(key = "bottom_spacer", contentType = "bottom_spacer") { Spacer(Modifier.height(FlockTheme.spacing.xl)) }
         }
     }
 
@@ -312,9 +314,10 @@ private fun AlertBehaviourCard(
         shape = FlockTheme.shapes.md,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(modifier = Modifier.padding(FlockTheme.spacing.md)) {
+        Column(modifier = Modifier.padding(FlockTheme.spacing.md).selectableGroup()) {
             Text(
                 text = "Alerts for the normal environment",
+                modifier = Modifier.headingSemantics(),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )

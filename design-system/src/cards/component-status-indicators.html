@@ -1,7 +1,7 @@
 <!-- card
 group: Components
 title: Status indicators
-description: StatusChip, SubsystemIndicator, ScanningRadar, SignalIndicator and StatItem (ui/components/SeverityComponents.kt, StatusComponents.kt, DetectionCard.kt).
+description: StatusChip with StatusTone (incl. PAUSED), SubsystemIndicator, ScanningRadar, SignalIndicator and StatItem (ui/components/SeverityComponents.kt, StatusComponents.kt, SignalIndicator.kt, SubsystemStatusPresentation.kt).
 height: 520
 -->
 <p class="ds-label">StatusChip(label, tone) - dot or icon plus a word</p>
@@ -12,6 +12,11 @@ height: 520
   <span class="chip tone-disabled"><span class="chip-dot"></span>Disabled</span>
   <span class="chip tone-inactive"><span class="chip-dot"></span>Off</span>
   <span class="chip tone-info">{{icon:info_outline}}Learning</span>
+  <span class="chip tone-warning"><span class="chip-dot"></span>Paused</span>
+</div>
+<p class="ds-label">StatusTone.PAUSED - held back by the system (SubsystemStatus.Paused); warning colour, the word carries the meaning, the reason is always shown</p>
+<div class="row wrap" style="gap:var(--fy-space-sm)">
+  <span class="chip tone-warning"><span class="chip-dot"></span>Paused</span><span class="t-body-small muted">Wi-Fi &middot; device idle</span>
 </div>
 <p class="ds-label">SubsystemIndicator - one per scanner</p>
 <div class="subsystems">
@@ -20,6 +25,7 @@ height: 520
   <div class="subsystem tone-warning">{{icon:cell_tower}}Cellular<small>Limited</small></div>
   <div class="subsystem tone-error">{{icon:gps}}GNSS<small>No permission</small></div>
   <div class="subsystem tone-inactive">{{icon:antenna}}RF<small>Off</small></div>
+  <div class="subsystem tone-warning">{{icon:wifi}}Wi-Fi<small>Paused</small></div>
 </div>
 <p class="ds-label">StatusCard - scanning and idle</p>
 <div class="stack">
@@ -43,3 +49,11 @@ height: 520
   <span class="signal sig-very-weak">{{icon:signal xs}}Weak</span>
   <span class="signal tone-inactive">{{icon:signal xs}}Unknown</span>
 </div>
+<h3 class="ds-sub">StatusTone</h3>
+<table class="tok compact"><tbody>
+  <tr><td>ACTIVE / WARNING / ERROR</td><td><code>statusActive</code> / <code>statusWarning</code> / <code>statusError</code></td></tr>
+  <tr><td>DISABLED / INACTIVE</td><td><code>statusDisabled</code> / <code>statusInactive</code></td></tr>
+  <tr><td>INFO</td><td><code>threatInfo.text</code></td></tr>
+  <tr><td>PAUSED</td><td><code>statusWarning</code>; label "Paused" plus the reason from <code>SubsystemStatus.Paused</code> (<code>presentation().oneLine()</code>)</td></tr>
+  <tr><td>Chip</td><td>tone colour on <code>color.tintedContainer()</code> (tone at <code>opacity.tint</code> over surface), 4.5:1 checked by ComponentContrastTest</td></tr>
+</tbody></table>

@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -14,6 +15,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -31,6 +36,7 @@ import java.util.*
  * @param signalStrength Optional RSSI value in dBm (typically -30 to -100)
  * @param isActive Whether this event represents an active/current detection
  */
+@Immutable
 data class TimelineEvent(
     val timestamp: Long,
     val signalStrength: Int? = null,
@@ -63,6 +69,8 @@ fun DetectionTimeline(
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
     val primaryColor = MaterialTheme.colorScheme.primary
+    // Sheen on the end dots: the near-white neutral of the current theme (onSurface in dark, surface in light).
+    val highlightColor = if (FlockTheme.colors.isDark) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surface
     val outlineColor = MaterialTheme.colorScheme.outline
     val surfaceVariantColor = MaterialTheme.colorScheme.surfaceVariant
 
@@ -90,7 +98,8 @@ fun DetectionTimeline(
                 .height(48.dp)
                 .padding(horizontal = 16.dp)
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            // The line and dots are decorative: TalkBack reads the events below (one node each) and the labels row.
+            Canvas(modifier = Modifier.fillMaxSize().clearAndSetSemantics { }) {
                 val canvasWidth = size.width
                 val canvasHeight = size.height
                 val centerY = canvasHeight / 2
@@ -131,7 +140,7 @@ fun DetectionTimeline(
 
                     // Inner highlight
                     drawCircle(
-                        color = Color.White.copy(alpha = 0.3f),
+                        color = highlightColor.copy(alpha = 0.3f),
                         radius = dotRadius * 0.4f,
                         center = Offset(centerX - 2.dp.toPx(), lineY - 2.dp.toPx())
                     )
@@ -200,11 +209,22 @@ fun DetectionTimeline(
 
                     // Inner highlight on last dot
                     drawCircle(
-                        color = Color.White.copy(alpha = 0.3f),
+                        color = highlightColor.copy(alpha = 0.3f),
                         radius = lastDotRadius * 0.4f,
                         center = Offset(endX - 2.dp.toPx(), lineY - 2.dp.toPx())
                     )
                 }
+            }
+            // One invisible node per intermediate event, placed over its dot ("Seen 14:02, -71 dBm"), so the
+            // colour/size-only signal of each dot is spoken and explore-by-touch finds it where it is drawn.
+            if (!isSingleDetection && hasMultipleEvents) {
+                TimelineEventNodes(
+                    events = sortedEvents,
+                    firstSeen = firstSeen,
+                    timeRange = effectiveLastSeen - firstSeen,
+                    dateFormat = dateFormat,
+                    timeFormat = timeFormat
+                )
             }
         }
 
@@ -217,7 +237,10 @@ fun DetectionTimeline(
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    modifier = Modifier.semantics(mergeDescendants = true) { },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Text(
                         text = "Detected",
                         style = MaterialTheme.typography.labelSmall,
@@ -239,7 +262,10 @@ fun DetectionTimeline(
                     .padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(horizontalAlignment = Alignment.Start) {
+                Column(
+                    modifier = Modifier.semantics(mergeDescendants = true) { },
+                    horizontalAlignment = Alignment.Start
+                ) {
                     Text(
                         text = "First seen",
                         style = MaterialTheme.typography.labelSmall,
@@ -264,7 +290,10 @@ fun DetectionTimeline(
                     }
                 }
 
-                Column(horizontalAlignment = Alignment.End) {
+                Column(
+                    modifier = Modifier.semantics(mergeDescendants = true) { },
+                    horizontalAlignment = Alignment.End
+                ) {
                     Text(
                         text = "Last seen",
                         style = MaterialTheme.typography.labelSmall,
@@ -280,6 +309,57 @@ fun DetectionTimeline(
             }
         }
     }
+}
+
+/**
+ * Invisible accessibility nodes, one per event, laid over the timeline canvas at the event's x position
+ * (same geometry as the canvas: 24px inset at both ends). Draws nothing.
+ */
+@Composable
+private fun TimelineEventNodes(
+    events: List<TimelineEvent>,
+    firstSeen: Long,
+    timeRange: Long,
+    dateFormat: SimpleDateFormat,
+    timeFormat: SimpleDateFormat
+) {
+    val density = LocalDensity.current
+    val nodeWidth = 24.dp
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val widthPx = constraints.maxWidth.toFloat()
+        val startX = 24f
+        val lineWidth = (widthPx - 48f).coerceAtLeast(0f)
+        events.forEachIndexed { index, event ->
+            val progress = if (timeRange > 0) {
+                ((event.timestamp - firstSeen).toFloat() / timeRange).coerceIn(0f, 1f)
+            } else 0.5f
+            val x = with(density) { (startX + lineWidth * progress).toDp() } - nodeWidth / 2
+            val description = timelineEventDescription(
+                index = index,
+                total = events.size,
+                time = formatTimestamp(event.timestamp, dateFormat, timeFormat),
+                rssi = event.signalStrength,
+                isActive = event.isActive
+            )
+            Box(
+                modifier = Modifier
+                    .offset(x = x)
+                    .width(nodeWidth)
+                    .fillMaxHeight()
+                    .semantics { contentDescription = description }
+            )
+        }
+    }
+}
+
+/**
+ * Spoken form of one timeline event: "Event 2 of 5: seen 14:02, -71 dBm, Good", with ", still active"
+ * when the event is the current one. Pure.
+ */
+internal fun timelineEventDescription(index: Int, total: Int, time: String, rssi: Int?, isActive: Boolean): String {
+    val signal = rssi?.let { ", $it dBm, ${rssiToSignalStrength(it).displayName}" } ?: ", no signal reading"
+    val active = if (isActive) ", still active" else ""
+    return "Event ${index + 1} of $total: seen $time$signal$active"
 }
 
 /**

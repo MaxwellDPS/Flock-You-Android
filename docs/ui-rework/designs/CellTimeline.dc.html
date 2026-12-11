@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cell tower timeline</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0d1117}
+a{color:#00e676;text-decoration:none}a:hover{color:#6aff94}
+svg{flex-shrink:0}
+.card{background:#161b22;border-radius:12px}
+.row{display:flex;align-items:center;gap:12px;padding:10px 16px;min-height:56px;box-sizing:border-box;border-bottom:1px solid #30363d;color:#e1e3e1}
+.h2{margin:0;font-size:14px;font-weight:500}
+.sub{font-size:12px;color:#c0c8c4}
+.mono{font-family:'IBM Plex Mono',monospace;font-size:13px}
+.badge{border-radius:4px;padding:2px 6px;font-size:11px;font-weight:600;white-space:nowrap}
+.kv{display:flex;justify-content:space-between;gap:16px;font-size:14px;min-height:24px;align-items:center}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0d1117; color: #e1e3e1; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+<header style="height: 64px; padding: 0 16px 0 4px; display: flex; align-items: center; gap: 4px; flex-shrink: 0">
+<a href="Sensor.dc.html" aria-label="Back" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #e1e3e1"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg></a>
+<span style="width: 10px; height: 10px; border-radius: 3px; background: #ffb74d"></span>
+<h1 style="flex: 1; margin: 0 0 0 6px; font-size: 22px; font-weight: 500">Tower timeline</h1>
+
+</header>
+<div style="padding: 0 16px 8px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0">
+<label style="height: 44px; border-radius: 999px; background: #1f2937; display: flex; align-items: center; gap: 10px; padding: 0 16px; color: #c0c8c4"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg><input type="search" value="310-260" aria-label="Search towers" placeholder="Operator, cell ID, MCC-MNC, TAC, band" style="flex: 1; min-width: 0; background: transparent; border: 0; color: #e1e3e1; font: 400 15px 'IBM Plex Sans', sans-serif; outline: none"></label>
+<div style="display: flex; gap: 8px; overflow-x: auto">
+<span style="height: 32px; padding: 0 12px; border-radius: 8px; background: #5e4100; color: #ffddb6; font-size: 13px; font-weight: 500; display: flex; align-items: center; white-space: nowrap">Last 24 h ▾</span>
+<span style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #8a938e; box-sizing: border-box; font-size: 13px; font-weight: 500; display: flex; align-items: center; white-space: nowrap">2G · 4G · 5G ▾</span>
+<span style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #8a938e; box-sizing: border-box; font-size: 13px; font-weight: 500; display: flex; align-items: center; white-space: nowrap">New towers</span>
+<span style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #8a938e; box-sizing: border-box; font-size: 13px; font-weight: 500; display: flex; align-items: center; white-space: nowrap">Anomalies</span>
+<span style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #8a938e; box-sizing: border-box; font-size: 13px; font-weight: 500; display: flex; align-items: center; white-space: nowrap">SIM 1 ▾</span>
+</div>
+</div>
+<div role="img" aria-label="Map of where your phone saw 12 towers today, one new tower highlighted" style="position: relative; height: 230px; flex-shrink: 0; overflow: hidden">
+<div style="position: absolute; inset: 0; background: #1a2230"></div>
+<svg style="position: absolute; inset: 0" width="100%" height="100%" aria-hidden="true"><path d="M0 70 L390 40 M0 190 L390 230 M120 0 L90 400 M280 0 L320 400 M0 300 Q200 260 390 320" stroke="#2a3446" stroke-width="10" fill="none"></path><path d="M0 130 L390 120 M200 0 L215 400" stroke="#2a3446" stroke-width="4" fill="none"></path></svg>
+<svg style="position: absolute; inset: 0" width="100%" height="100%" aria-hidden="true"><path d="M30 200 C90 170 140 150 190 120 S300 70 360 50" stroke="#82c4f8" stroke-width="2" stroke-dasharray="4 4" fill="none"></path></svg>
+<span style="position: absolute; left: 52px; top: 178px; width: 14px; height: 14px; border-radius: 999px; background: #4caf50; border: 2px solid #fff"></span>
+<span style="position: absolute; left: 120px; top: 150px; width: 14px; height: 14px; border-radius: 999px; background: #42a5f5; border: 2px solid #fff"></span>
+<span style="position: absolute; left: 178px; top: 112px; width: 22px; height: 22px; border-radius: 999px; background: #ff5722; border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(255,87,34,.3)"></span>
+<span style="position: absolute; left: 260px; top: 78px; width: 14px; height: 14px; border-radius: 999px; background: #42a5f5; border: 2px solid #fff"></span>
+<span style="position: absolute; left: 330px; top: 46px; width: 14px; height: 14px; border-radius: 999px; background: #42a5f5; border: 2px solid #fff"></span>
+<span style="position: absolute; left: 12px; bottom: 10px; background: rgba(13,17,23,.85); border-radius: 8px; padding: 4px 8px; font-size: 11px; color: #c0c8c4">Where your phone saw each tower · map tiles stored on device</span>
+</div>
+<main style="flex: 1; overflow-y: auto; padding: 8px 16px 24px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; align-items: center"><h2 class="h2" style="font-size: 12px; letter-spacing: .5px; color: #c0c8c4">TODAY · 6 OF 41 EVENTS MATCH</h2></div>
+<div class="card" style="overflow: hidden">
+<a href="Detail.dc.html" class="row" style="border-left: 4px solid #ff5722; background: #1f2937"><span class="mono" style="width: 44px; color: #c0c8c4">14:02</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px; font-weight: 500">5G → 2G on a new tower</span><span class="sub mono" style="font-size: 12px">310-260 · LAC 7731 · CID 48211</span></span><span class="badge" style="background: #4e2922; color: #ffab91">▲ HIGH</span></a>
+<a href="Sensor.dc.html" class="row"><span class="mono" style="width: 44px; color: #c0c8c4">13:58</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">New tower first seen</span><span class="sub mono" style="font-size: 12px">310-260 · CID 48211 · GSM 1900</span></span><span class="badge" style="background: #1f2937; color: #c0c8c4">NEW</span></a>
+<a href="Sensor.dc.html" class="row"><span class="mono" style="width: 44px; color: #c0c8c4">13:41</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Handover</span><span class="sub mono" style="font-size: 12px">NR n41 · PCI 211 → 389 · -88 dBm</span></span><span class="badge" style="background: #1f2937; color: #c0c8c4">TRUSTED</span></a>
+<a href="Sensor.dc.html" class="row"><span class="mono" style="width: 44px; color: #c0c8c4">12:15</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Signal jump +27 dB</span><span class="sub mono" style="font-size: 12px">LTE B66 · TAC 30211 · CID 1029384</span></span><span class="badge" style="background: #4e3f1a; color: #ffd166">● MEDIUM</span></a>
+<a href="Sensor.dc.html" class="row" style="border-bottom: 0"><span class="mono" style="width: 44px; color: #c0c8c4">09:03</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Tracking area changed</span><span class="sub mono" style="font-size: 12px">TAC 30210 → 30211 · moving</span></span><span class="badge" style="background: #1f2937; color: #c0c8c4">KNOWN</span></a>
+</div>
+<h2 class="h2" style="font-size: 12px; letter-spacing: .5px; color: #c0c8c4; margin-top: 8px">TOWERS IN VIEW</h2>
+<div class="card" style="overflow: hidden">
+<a href="Sensor.dc.html" class="row"><span style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">CID 48211 · GSM</span><span class="sub">Seen 3× today · first 13:58 · never before</span></span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#c0c8c4" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></a>
+<a href="Sensor.dc.html" class="row" style="border-bottom: 0"><span style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">PCI 389 · NR n41</span><span class="sub">Seen 212× · trusted since 3 Nov</span></span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#c0c8c4" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></a>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 390, "height": 844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const adv = this.props.advanced ?? false;
+    return { advanced: adv, simple: !adv };
+  }
+}
+</script>
+</body>
+</html>

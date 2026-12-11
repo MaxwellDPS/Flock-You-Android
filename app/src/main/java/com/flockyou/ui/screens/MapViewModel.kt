@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flockyou.data.model.Detection
@@ -9,13 +10,20 @@ import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.data.PrivacySettingsRepository
+import com.flockyou.data.DetectionSettingsRepository
+import com.flockyou.data.QuietTrackerPolicy
+import com.flockyou.data.quietedTrackerTypes
 import com.flockyou.service.ScanningServiceConnection
 import dagger.hilt.android.lifecycle.HiltViewModel
+import com.flockyou.detection.remoteid.RemoteIdSnapshot
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+@Immutable
 data class MapUiState(
     val allDetectionsWithLocation: List<Detection> = emptyList(),
     val showHeatmap: Boolean = false,
@@ -31,27 +39,268 @@ data class MapUiState(
     val filterActiveOnly: Boolean = false
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
+/** GPS status chip on the map. */
+enum class MapGpsStatus {
+    ACTIVE, SEARCHING, DISABLED
+}
+
+/**
+ * Everything the map chrome (status chip, count, empty states) needs, computed
+ * off the main thread so the screen does no list work in composition.
+ */
+@Immutable
+data class MapLocationSummary(
+    /** Filtered detections (with or without a position). */
+    val filteredCount: Int = 0,
+    /** Filtered detections that have a position ("N locations"). */
+    val locationCount: Int = 0,
+    /** Detections before filtering; non-zero with [filteredCount] 0 means filters hide all. */
+    val unfilteredCount: Int = 0,
+    val gpsStatus: MapGpsStatus = MapGpsStatus.SEARCHING,
+    /** Position of the most recent filtered detection. */
+    val latestLatitude: Double? = null,
+    val latestLongitude: Double? = null,
+    // map-accuracy fix: no accuracy figure. It used to be derived from the detected device's signal strength,
+    // which says nothing about this phone's position fix, and Detection stores no fix accuracy.
+    /** Most severe threat level among the placed detections (bottom sheet badge). */
+    val highestThreat: ThreatLevel? = null,
+    /** Most severe placed detection, latest first among equals (bottom sheet row). */
+    val topDetection: Detection? = null
+) {
+    val hasLocationData: Boolean get() = locationCount > 0
+}
+
+/** Sheet order: most severe first (by [ThreatLevel.severity]), then latest first. */
+internal val mapSheetOrder: Comparator<Detection> =
+    compareByDescending<Detection> { it.threatLevel.severity }.thenByDescending { it.timestamp }
+
+/**
+ * Quiet trackers on the map (rule: [QuietTrackerPolicy]).
+ *
+ * @property hiddenCount detections the switches quiet among the filtered ones (the same whether
+ *   they are shown or not); the map overlay shows a "Show" row while it is above 0
+ * @property showing the user tapped "Show": quieted trackers are on the map
+ * @property quietedShownIds ids of quieted detections drawn while [showing]; their sheet is
+ *   marked "Quieted" in advanced mode
+ */
+@Immutable
+data class MapQuietState(
+    val hiddenCount: Int = 0,
+    val showing: Boolean = false,
+    val quietedShownIds: Set<String> = emptySet()
+)
+
+/** The filtered detections split by the quiet-tracker switches. */
+internal data class MapQuietSplit(
+    val visible: List<Detection>,
+    val state: MapQuietState
+)
+
+/**
+ * Applies the quiet-tracker switches to the map's filtered detections: quieted trackers are
+ * removed unless [showHidden]; order is kept. Pure, runs on Dispatchers.Default.
+ */
+internal fun mapQuietSplit(
+    detections: List<Detection>,
+    quietedTypes: Set<DeviceType>,
+    correlatedIds: Set<String>,
+    showHidden: Boolean
+): MapQuietSplit {
+    if (quietedTypes.isEmpty()) return MapQuietSplit(detections, MapQuietState(showing = showHidden))
+    val quieted = HashSet<String>()
+    for (d in detections) if (QuietTrackerPolicy.isQuietedTracker(d, quietedTypes, correlatedIds)) quieted.add(d.id)
+    if (quieted.isEmpty()) return MapQuietSplit(detections, MapQuietState(showing = showHidden))
+    return if (showHidden) {
+        MapQuietSplit(detections, MapQuietState(quieted.size, true, quieted))
+    } else {
+        MapQuietSplit(detections.filterNot { it.id in quieted }, MapQuietState(quieted.size, false))
+    }
+}
+
+/** Initial map zoom (the whole USA); also the "not yet fitted" marker for the first auto-fit. */
+internal const val MAP_INITIAL_ZOOM = 4.0
+
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
 class MapViewModel @Inject constructor(
     private val repository: DetectionRepository,
     private val privacySettingsRepository: PrivacySettingsRepository,
-    private val serviceConnection: ScanningServiceConnection
+    private val serviceConnection: ScanningServiceConnection,
+    // Quiet-tracker switches; nullable with a default so callers that build the view model by hand
+    // (instrumented tests) keep compiling: null = no tracker is quieted
+    private val detectionSettingsRepository: DetectionSettingsRepository? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MapUiState())
     val uiState: StateFlow<MapUiState> = _uiState.asStateFlow()
 
-    /**
-     * Flow of filtered detections with location
-     */
-    val detectionsWithLocation: StateFlow<List<Detection>> = _uiState
+    /** Detections that pass the user's filters, before the quiet-tracker switches. */
+    private val userFilteredDetections: Flow<List<Detection>> = _uiState
         .map { state -> getFilteredDetections(state) }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+
+    /** "Show" on the quiet-tracker row. UI state only: hidden again when the map is reopened. */
+    private val showQuietedTrackers = MutableStateFlow(false)
+
+    /** The brands switched to quiet and the ids a correlation keeps loud. */
+    private val quietRules: Flow<Pair<Set<DeviceType>, Set<String>>> = combine(
+        detectionSettingsRepository?.settings
+            ?.map { it.quietedTrackerTypes() }
+            ?.distinctUntilChanged()
+            ?: flowOf(emptySet()),
+        serviceConnection.correlatedThreats
+            .map { QuietTrackerPolicy.correlatedIds(it) }
+            .distinctUntilChanged()
+    ) { types, correlated -> types to correlated }
+
+    private val quietSplit: StateFlow<MapQuietSplit> = combine(
+        userFilteredDetections,
+        quietRules,
+        showQuietedTrackers
+    ) { detections, (types, correlated), show ->
+        mapQuietSplit(detections, types, correlated, show)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = MapQuietSplit(emptyList(), MapQuietState())
+        )
+
+    /**
+     * Flow of filtered detections with location: the user's filters, then the quiet-tracker
+     * switches (quieted trackers are left out unless shown).
+     */
+    val detectionsWithLocation: StateFlow<List<Detection>> = quietSplit
+        .map { it.visible }
+        .distinctUntilChanged()
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = emptyList()
         )
+
+    /** Quiet-tracker row of the map overlay and the "Quieted" mark of the sheet. */
+    val quietState: StateFlow<MapQuietState> = quietSplit
+        .map { it.state }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MapQuietState())
+
+    /** Show / hide the quieted trackers on the map. */
+    fun toggleShowQuietedTrackers() {
+        showQuietedTrackers.update { !it }
+    }
+
+    /** True when [id] is a quieted tracker drawn because "Show" is on (sheet "Quieted" mark). */
+    fun isQuietedShown(id: String): Boolean = id in quietState.value.quietedShownIds
+
+    /** Map zoom quantised to whole levels; written by the map listener, never Compose state. */
+    private val zoomLevel = MutableStateFlow(MAP_INITIAL_ZOOM.toInt())
+
+    /** Called by the MapView zoom listener (any thread, any frequency). */
+    fun onZoomChanged(zoom: Double) {
+        zoomLevel.value = kotlin.math.floor(zoom).toInt()
+    }
+
+    /**
+     * Detection markers, clustered for the current zoom on [Dispatchers.Default]. Zoom changes
+     * are debounced (a pinch emits many) and collapsed to the side of the clustering threshold,
+     * because the grid does not change size with zoom.
+     */
+    val clusters: StateFlow<List<MapCluster>> = combine(
+        detectionsWithLocation,
+        zoomLevel
+            .debounce(ZOOM_DEBOUNCE_MS)
+            .map { effectiveClusterZoom(it) }
+            .distinctUntilChanged()
+    ) { detections, zoom ->
+        clusterMarkers(detections.mapNotNull { it.toMapPoint() }, zoom)
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    /**
+     * TalkBack description of the map container: detections and markers on the map, groups among
+     * them, quieted trackers hidden ([mapViewContentDescription]). Built here on
+     * [Dispatchers.Default] and changed only when the markers or the quiet state change, never per
+     * pan frame.
+     */
+    val mapContentDescription: StateFlow<String> = combine(clusters, quietState) { markers, quiet ->
+        mapViewContentDescription(markers, quiet.hiddenCount, quiet.showing)
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = MAP_VIEW_NAME
+        )
+
+    /** Status chip, count and empty states inputs. */
+    val locationSummary: StateFlow<MapLocationSummary> = combine(
+        detectionsWithLocation,
+        _uiState.map { it.allDetectionsWithLocation.size }.distinctUntilChanged()
+    ) { filtered, unfilteredCount ->
+        summarise(filtered, unfilteredCount)
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = MapLocationSummary()
+        )
+
+    /**
+     * Filtered detections that carry a Remote ID snapshot (drone / operator overlays). Parsed on
+     * [Dispatchers.Default] so the map only touches its Remote ID overlays when these change.
+     */
+    val remoteIdDetections: StateFlow<List<Detection>> = detectionsWithLocation
+        .map { list -> list.filter { RemoteIdSnapshot.fromRawData(it.rawData) != null } }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    /** Selected time range (the floating title "Map · last 24h"). */
+    val timeRange: StateFlow<TimeRange> = _uiState
+        .map { it.filterTimeRange }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TimeRange.ALL_TIME)
+
+    /** Number of active filters (top bar badge). */
+    val activeFilterCount: StateFlow<Int> = _uiState
+        .map { countActiveFilters(it) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    /** The detection behind a tapped marker (searched on tap only). */
+    fun findDetection(id: String): Detection? =
+        detectionsWithLocation.value.firstOrNull { it.id == id }
+            ?: _uiState.value.allDetectionsWithLocation.firstOrNull { it.id == id }
+
+    /**
+     * The detections behind a tapped cluster, most severe first and latest first among equals.
+     * One pass over the list, on tap only.
+     */
+    fun findDetections(ids: Collection<String>): List<Detection> {
+        val wanted = ids.toHashSet()
+        val found = LinkedHashMap<String, Detection>(wanted.size)
+        for (d in detectionsWithLocation.value) if (d.id in wanted) found[d.id] = d
+        if (found.size < wanted.size) {
+            for (d in _uiState.value.allDetectionsWithLocation) if (d.id in wanted) found.putIfAbsent(d.id, d)
+        }
+        return found.values.sortedWith(mapSheetOrder)
+    }
 
     init {
         viewModelScope.launch {
@@ -234,8 +483,9 @@ class MapViewModel @Inject constructor(
         }
     }
 
-    fun getActiveFilterCount(): Int {
-        val state = _uiState.value
+    fun getActiveFilterCount(): Int = countActiveFilters(_uiState.value)
+
+    private fun countActiveFilters(state: MapUiState): Int {
         var count = 0
         if (state.filterThreatLevel != null) count++
         if (state.filterDeviceTypes.isNotEmpty()) count += state.filterDeviceTypes.size
@@ -244,5 +494,37 @@ class MapViewModel @Inject constructor(
         if (state.filterSignalStrength.isNotEmpty()) count += state.filterSignalStrength.size
         if (state.filterActiveOnly) count++
         return count
+    }
+
+    private fun summarise(filtered: List<Detection>, unfilteredCount: Int): MapLocationSummary {
+        var locationCount = 0
+        var latest: Detection? = null
+        var top: Detection? = null
+        for (d in filtered) {
+            if (d.latitude != null && d.longitude != null) {
+                locationCount++
+                if (latest == null || d.timestamp > latest.timestamp) latest = d
+                if (top == null || mapSheetOrder.compare(d, top) < 0) top = d
+            }
+        }
+        val status = when {
+            locationCount > 0 -> MapGpsStatus.ACTIVE
+            filtered.isEmpty() -> MapGpsStatus.SEARCHING
+            else -> MapGpsStatus.DISABLED
+        }
+        return MapLocationSummary(
+            filteredCount = filtered.size,
+            locationCount = locationCount,
+            unfilteredCount = unfilteredCount,
+            gpsStatus = status,
+            latestLatitude = latest?.latitude,
+            latestLongitude = latest?.longitude,
+            highestThreat = top?.threatLevel,
+            topDetection = top
+        )
+    }
+
+    private companion object {
+        const val ZOOM_DEBOUNCE_MS = 100L
     }
 }
