@@ -56,13 +56,45 @@ class DatabaseMigrationCoverageTest {
     @Test
     fun `every version that shipped in the encrypted database has a real migration path`() {
         // 5 is the version at which the encrypted database file was introduced; 9, 10 and 11
-        // are the versions of the tagged releases. None of these may ever be destructive.
+        // are the versions of the tagged releases, 12 added the drone flights. None of these may ever be destructive.
         for (version in 5 until FlockYouDatabase.SCHEMA_VERSION) {
             assertFalse("version $version must not be destructive", version in destructive)
             assertTrue(
                 "no migration path from $version",
                 hasUpgradePath(registered, version, FlockYouDatabase.SCHEMA_VERSION)
             )
+        }
+    }
+
+    @Test
+    fun `12 to 13 only creates the cell sightings table and its indices`() {
+        val statements = mutableListOf<String>()
+        val db = io.mockk.mockk<SupportSQLiteDatabase>(relaxed = true)
+        io.mockk.every { db.execSQL(capture(statements)) } returns Unit
+        registered.single { it.startVersion == 12 && it.endVersion == 13 }.migrate(db)
+
+        val normalised = statements.map { it.trim().replace(Regex("\\s+"), " ") }
+        assertEquals(3, normalised.size)
+        assertTrue(normalised[0].startsWith("CREATE TABLE IF NOT EXISTS cell_sightings ("))
+        assertTrue(normalised[0].contains("id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL"))
+        assertEquals(
+            "CREATE INDEX IF NOT EXISTS index_cell_sightings_cellId_timestamp ON cell_sightings(cellId, timestamp)",
+            normalised[1]
+        )
+        assertEquals(
+            "CREATE INDEX IF NOT EXISTS index_cell_sightings_timestamp ON cell_sightings(timestamp)",
+            normalised[2]
+        )
+        // Nothing but additive statements: no existing table is altered, dropped or rewritten
+        assertTrue(normalised.all { it.startsWith("CREATE TABLE IF NOT EXISTS ") || it.startsWith("CREATE INDEX IF NOT EXISTS ") })
+        assertTrue(normalised.none { Regex("\\b(DROP|ALTER|DELETE|UPDATE|INSERT)\\b").containsMatchIn(it) })
+        // Every column of the entity is created
+        for (column in listOf(
+            "cellId TEXT NOT NULL", "timestamp INTEGER NOT NULL", "latitude REAL", "longitude REAL", "accuracyM REAL",
+            "dbm INTEGER NOT NULL", "rsrp INTEGER", "rsrq INTEGER", "sinr INTEGER", "timingAdvance INTEGER",
+            "networkType TEXT NOT NULL", "networkGeneration TEXT NOT NULL", "simSlot INTEGER", "pci INTEGER", "arfcn INTEGER"
+        )) {
+            assertTrue("missing column: $column", normalised[0].contains(column))
         }
     }
 

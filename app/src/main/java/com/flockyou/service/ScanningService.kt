@@ -252,6 +252,10 @@ class ScanningService : Service() {
     lateinit var droneFlightRepository: com.flockyou.data.repository.DroneFlightRepository
     internal val droneFlightRecorder = com.flockyou.detection.remoteid.DroneFlightRecorder()
 
+    // Stored cell sighting history; deleted here when no cellular monitor runs (ServiceDataPurge.kt)
+    @Inject
+    lateinit var cellSightingRepository: com.flockyou.data.repository.CellSightingRepository
+
     @Volatile
     internal var droneFlightFlushJob: kotlinx.coroutines.Job? = null
     internal val droneFlightFlushLock = Any()
@@ -604,6 +608,7 @@ class ScanningService : Service() {
                         // clearHistory() also dropped the monitor's location: hand it back
                         locationFanout.replay(LocationFanout.KEY_CELLULAR)
                         clearCellularHistory()
+                        clearStoredCellSightings()
                         broadcastCellularData()
                     }
                     ScanningServiceIpc.MSG_CLEAR_SATELLITE_HISTORY -> {

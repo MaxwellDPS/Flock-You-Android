@@ -13,6 +13,7 @@ import com.flockyou.service.CellularMonitor.CellularEvent
 import com.flockyou.service.CellularMonitor.CellularEventType
 import com.flockyou.service.CellularMonitor.Companion.TAG
 import com.flockyou.service.CellularMonitor.Companion.UNAVAILABLE_INT
+import kotlinx.coroutines.launch
 
 // Serving-cell radio details, event context, generation / location-area transition events and
 // the per-cell sighting history of CellularMonitor. Nothing here changes anomaly scoring.
@@ -286,6 +287,8 @@ internal fun CellularMonitor.recordSightingIfDue(snapshot: CellSnapshot) {
 
     // Without a fix now, keep the last known position so the 200 m rule still has a reference
     lastSightings[cellId] = LastSighting(now, lat ?: last?.latitude, lon ?: last?.longitude)
+    // Ephemeral mode: the sighting is not even built, so there is nothing that could be
+    // written later. Leaving the mode must never flush sightings observed during it.
     if (ephemeralModeEnabled) return
 
     val radio = radioFor(snapshot)
@@ -311,22 +314,24 @@ internal fun CellularMonitor.recordSightingIfDue(snapshot: CellSnapshot) {
     )
 }
 
-/** Sightings kept per cell in the database. */
-internal const val MAX_SIGHTINGS_PER_CELL = 500
-
 /**
- * Store a sighting. The Room table (CellTowerSightingEntity, cellularDao.insertSighting /
- * trimSightingsForCell(cellId, MAX_SIGHTINGS_PER_CELL)) is not in the schema yet, so the row is
- * not written; the decision, ephemeral handling and record above are complete and only this
- * mapping remains once the entity exists.
+ * Store a sighting in the `cell_sightings` table (bounded per cell and overall by
+ * CellSightingRepository). Nothing is written in ephemeral mode, and a sighting observed
+ * before the history was cleared is dropped (CellSightingWriter). The cell is not logged.
  */
 internal fun CellularMonitor.persistCellSighting(sighting: CellSighting) {
     if (ephemeralModeEnabled) return
-    Log.v(TAG, "Cell sighting ${sighting.cellId} (${sighting.networkGeneration}, ${sighting.dbm} dBm)")
+    val ticket = sightingWriter.ticket()
+    persistenceScope.launch {
+        try {
+            sightingWriter.write(sighting, ticket) { ephemeralModeEnabled }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to persist cell sighting", e)
+        }
+    }
 }
 
 /** Delete every stored sighting (clear history, clear persisted data). See [persistCellSighting]. */
-@Suppress("RedundantSuspendModifier", "UnusedReceiverParameter")
 internal suspend fun CellularMonitor.deletePersistedSightings() {
-    // No sighting table in the schema yet: nothing on disk to delete
+    sightingWriter.deleteAll()
 }

@@ -120,9 +120,16 @@ object AppModule {
     fun provideDetectionRepository(
         detectionDao: DetectionDao,
         deduplicator: DetectionDeduplicator,
-        droneFlightDao: com.flockyou.data.repository.DroneFlightDao
+        droneFlightDao: com.flockyou.data.repository.DroneFlightDao,
+        cellSightingDao: com.flockyou.data.repository.CellSightingDao
     ): DetectionRepository {
-        return DetectionRepository(detectionDao, deduplicator, droneFlightDao)
+        return DetectionRepository(detectionDao, deduplicator, droneFlightDao, cellSightingDao)
+    }
+
+    @Provides
+    @Singleton
+    fun provideCellSightingDao(database: FlockYouDatabase): com.flockyou.data.repository.CellSightingDao {
+        return database.cellSightingDao()
     }
 
     @Provides
