@@ -317,14 +317,15 @@ internal fun CellularMonitor.recordSightingIfDue(snapshot: CellSnapshot) {
 /**
  * Store a sighting in the `cell_sightings` table (bounded per cell and overall by
  * CellSightingRepository). Nothing is written in ephemeral mode, and a sighting observed
- * before the history was cleared is dropped (CellSightingWriter). The cell is not logged.
+ * before the history was cleared is dropped (CellSightingWriter). The user's position is stored
+ * only while [CellularMonitor.storeSightingLocation] is set. The cell is not logged.
  */
 internal fun CellularMonitor.persistCellSighting(sighting: CellSighting) {
     if (ephemeralModeEnabled) return
     val ticket = sightingWriter.ticket()
     persistenceScope.launch {
         try {
-            sightingWriter.write(sighting, ticket) { ephemeralModeEnabled }
+            sightingWriter.write(sighting, ticket, { ephemeralModeEnabled }, { storeSightingLocation })
         } catch (e: Exception) {
             Log.e(TAG, "Failed to persist cell sighting", e)
         }

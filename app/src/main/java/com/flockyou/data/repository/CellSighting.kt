@@ -25,6 +25,9 @@ import javax.inject.Singleton
  * change, 15 minutes on the same cell, or 200 m moved), and [CellSightingRepository] bounds
  * the table.
  *
+ * The position columns are null when the user's "store location with detections" setting is
+ * off (CellSightingWriter.write).
+ *
  * Cell identity and location are sensitive: the rows exist only in the encrypted database,
  * are not written in ephemeral mode, are not part of any export, and are deleted with the
  * detection history (clear, retention, quick wipe, screen-lock purge) and with the cellular
@@ -172,6 +175,9 @@ class CellSightingRepository @Inject constructor(private val dao: CellSightingDa
     }
 }
 
+/** The sighting without the user's position: latitude, longitude and accuracy removed. */
+fun CellSighting.withoutLocation(): CellSighting = copy(latitude = null, longitude = null, accuracyM = null)
+
 /**
  * Serialises the scanning service's sighting writes with "delete everything".
  *
@@ -191,11 +197,19 @@ class CellSightingWriter(repository: () -> CellSightingRepository) {
 
     /**
      * @param ephemeral read at write time: ephemeral mode may have been switched on since
+     * @param storeLocation the user's "store location with detections" setting, read at write
+     *   time. When false the sighting is stored without the user's position (cell, time and
+     *   signal only), like a detection stored with that setting off.
      * @return false when nothing was written (history cleared since [ticket], or ephemeral mode)
      */
-    suspend fun write(sighting: CellSighting, ticket: Int, ephemeral: () -> Boolean): Boolean = mutex.withLock {
+    suspend fun write(
+        sighting: CellSighting,
+        ticket: Int,
+        ephemeral: () -> Boolean,
+        storeLocation: () -> Boolean
+    ): Boolean = mutex.withLock {
         if (ticket != epoch.get()) return@withLock false
-        repository.record(sighting, ephemeral())
+        repository.record(if (storeLocation()) sighting else sighting.withoutLocation(), ephemeral())
     }
 
     suspend fun deleteAll() = mutex.withLock {

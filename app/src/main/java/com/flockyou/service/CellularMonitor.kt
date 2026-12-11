@@ -315,6 +315,8 @@ class CellularMonitor(
     @Volatile internal var lastSightingCellId: String? = null
     // Writes the sighting history to the database (cell_sightings); opened on first use
     internal val sightingWriter = CellSightingWriter { CellSightingRepository(database.cellSightingDao()) }
+    // PrivacySettings.storeLocationWithDetections; off until the stored setting has been read
+    @Volatile internal var storeSightingLocation = false
     
     private val detectedAnomalies = java.util.concurrent.CopyOnWriteArrayList<CellularAnomaly>()
     private val anomalyListLock = Any()

@@ -180,7 +180,7 @@ class CellSightingStoreTest {
     fun `the writer stores a sighting`() = runTest {
         val dao = FakeDao()
         val writer = CellSightingWriter { CellSightingRepository(dao) }
-        assertTrue(writer.write(sighting(), writer.ticket()) { false })
+        assertTrue(writer.write(sighting(), writer.ticket(), { false }, { true }))
         assertEquals(1, dao.rows.size)
     }
 
@@ -190,10 +190,10 @@ class CellSightingStoreTest {
         val writer = CellSightingWriter { CellSightingRepository(dao) }
         val ticket = writer.ticket()
         writer.deleteAll()
-        assertFalse(writer.write(sighting(), ticket) { false })
+        assertFalse(writer.write(sighting(), ticket, { false }, { true }))
         assertTrue(dao.rows.isEmpty())
         // Sightings observed after the clear are stored again
-        assertTrue(writer.write(sighting(), writer.ticket()) { false })
+        assertTrue(writer.write(sighting(), writer.ticket(), { false }, { true }))
         assertEquals(1, dao.rows.size)
     }
 
@@ -201,7 +201,7 @@ class CellSightingStoreTest {
     fun `the writer rechecks ephemeral mode at write time`() = runTest {
         val dao = FakeDao()
         val writer = CellSightingWriter { CellSightingRepository(dao) }
-        assertFalse(writer.write(sighting(), writer.ticket()) { true })
+        assertFalse(writer.write(sighting(), writer.ticket(), { true }, { true }))
         assertEquals(0, dao.inserts)
     }
 
@@ -210,8 +210,8 @@ class CellSightingStoreTest {
         // The path of CellularMonitor.clearPersistedData() / clearHistory() (deletePersistedSightings)
         val dao = FakeDao()
         val writer = CellSightingWriter { CellSightingRepository(dao) }
-        writer.write(sighting(timestamp = 1_000L), writer.ticket()) { false }
-        writer.write(sighting(cellId = "00101-2", timestamp = 2_000L), writer.ticket()) { false }
+        writer.write(sighting(timestamp = 1_000L), writer.ticket(), { false }, { true })
+        writer.write(sighting(cellId = "00101-2", timestamp = 2_000L), writer.ticket(), { false }, { true })
         writer.deleteAll()
         assertTrue(dao.rows.isEmpty())
     }
@@ -223,14 +223,14 @@ class CellSightingStoreTest {
         var ephemeral = true
         // Entering ephemeral mode clears the persisted data
         writer.deleteAll()
-        repeat(3) { i -> assertFalse(writer.write(sighting(timestamp = 1_000L + i), writer.ticket()) { ephemeral }) }
+        repeat(3) { i -> assertFalse(writer.write(sighting(timestamp = 1_000L + i), writer.ticket(), { ephemeral }, { true })) }
 
         ephemeral = false
         // Nothing was held back: leaving the mode writes nothing by itself
         assertEquals(0, dao.inserts)
         assertTrue(dao.rows.isEmpty())
         // Only what is observed from now on is stored
-        assertTrue(writer.write(sighting(timestamp = 9_000L), writer.ticket()) { ephemeral })
+        assertTrue(writer.write(sighting(timestamp = 9_000L), writer.ticket(), { ephemeral }, { true }))
         assertEquals(listOf(9_000L), dao.rows.map { it.timestamp })
     }
 
@@ -245,8 +245,59 @@ class CellSightingStoreTest {
         writer.deleteAll()
         // Even if the mode is already off again when the queued write finally runs
         ephemeral = false
-        assertFalse(writer.write(sighting(), queued) { ephemeral })
+        assertFalse(writer.write(sighting(), queued, { ephemeral }, { true }))
         assertTrue(dao.rows.isEmpty())
+    }
+
+    // ==================== Store location with detections ====================
+
+    @Test
+    fun `with location storage off a sighting is stored without the position`() = runTest {
+        val dao = FakeDao()
+        val writer = CellSightingWriter { CellSightingRepository(dao) }
+        assertTrue(writer.write(sighting(timestamp = 4_000L), writer.ticket(), { false }, { false }))
+        val row = dao.rows.single()
+        assertEquals(null, row.latitude)
+        assertEquals(null, row.longitude)
+        assertEquals(null, row.accuracyM)
+        // Cell, time and signal are kept
+        assertEquals("00101-1", row.cellId)
+        assertEquals(4_000L, row.timestamp)
+        assertEquals(-95, row.dbm)
+        assertEquals(-100, row.rsrp)
+        assertEquals(3, row.timingAdvance)
+        assertEquals(101, row.pci)
+    }
+
+    @Test
+    fun `with location storage on the position is stored`() = runTest {
+        val dao = FakeDao()
+        val writer = CellSightingWriter { CellSightingRepository(dao) }
+        writer.write(sighting(), writer.ticket(), { false }, { true })
+        val row = dao.rows.single()
+        assertEquals(10.0, row.latitude!!, 0.0)
+        assertEquals(20.0, row.longitude!!, 0.0)
+        assertEquals(12.5f, row.accuracyM)
+    }
+
+    @Test
+    fun `the location setting is read when the row is written`() = runTest {
+        val dao = FakeDao()
+        val writer = CellSightingWriter { CellSightingRepository(dao) }
+        var storeLocation = true
+        val ticket = writer.ticket()
+        // Switched off between the observation and the write
+        storeLocation = false
+        writer.write(sighting(), ticket, { false }, { storeLocation })
+        assertEquals(null, dao.rows.single().latitude)
+    }
+
+    @Test
+    fun `withoutLocation removes only the position`() {
+        val original = sighting()
+        val stripped = original.withoutLocation()
+        assertEquals(original.copy(latitude = null, longitude = null, accuracyM = null), stripped)
+        assertEquals(stripped, stripped.withoutLocation())
     }
 
     @Test

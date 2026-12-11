@@ -76,6 +76,7 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
 
             // Update cellular monitor ephemeral mode
             cellularMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
+            cellularMonitor?.storeSightingLocation = settings.storeLocationWithDetections // stored sightings keep the position only then
             joinedNetworkMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
 
             // Handle ultrasonic detection opt-in/opt-out changes
