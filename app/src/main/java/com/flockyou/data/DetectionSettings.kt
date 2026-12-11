@@ -197,7 +197,7 @@ data class GnssThresholds(
  */
 data class RfThresholds(
     val hiddenNetworkThreshold: Int = 5,             // Number of hidden networks to trigger alert
-    val jammerDetectionThreshold: Int = 30,           // dB signal drop for jammer detection
+    val jammerDetectionThreshold: Int = 30,           // Slider value; the default 30 maps onto the detector's built-in 25 dB drop (ThresholdMapping.rf)
     val subGhzFrequencies: String = "315,433,868,915" // Sub-GHz frequencies to monitor (MHz)
 )
 
