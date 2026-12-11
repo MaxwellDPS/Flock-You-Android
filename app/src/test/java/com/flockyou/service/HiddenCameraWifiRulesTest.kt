@@ -118,4 +118,31 @@ class HiddenCameraWifiRulesTest {
             assertTrue("$path still uses 60:C7:98: $uses", uses.isEmpty())
         }
     }
+
+    @Test
+    fun `a generic setup-mode or smart-home name alone is LOW`() {
+        for (name in listOf("setup-1a2b", "tuya_plug", "smartlife-0f3c", "Ring-1a2b", "Nest", "usb-12ab")) {
+            val v = HiddenCameraWifiRules.verdict(name, otherMac)!!
+            assertTrue(name, v.genericNameOnly)
+            assertFalse(name, v.ssidMatch)
+            assertEquals(name, com.flockyou.data.model.ThreatLevel.LOW, v.threatLevel)
+            assertEquals(name, HiddenCameraWifiRules.OUI_ONLY_SCORE, v.threatScore)
+        }
+    }
+
+    @Test
+    fun `a generic name on a camera maker address counts as a camera name`() {
+        val v = HiddenCameraWifiRules.verdict("setup-1a2b", reolinkMac)!!
+        assertFalse(v.genericNameOnly)
+        assertTrue(v.ssidMatch)
+        assertEquals(com.flockyou.data.model.ThreatLevel.MEDIUM, v.threatLevel)
+    }
+
+    @Test
+    fun `every generic pattern is also in the hidden camera table`() {
+        // Samples, one per generic pattern, must match the monitor's table too
+        for (name in listOf("ring", "setup-1a", "config-1a", "direct-1a", "iot-setup", "smartlife-1a", "tuya", "hub-1a", "p2p-1a")) {
+            assertTrue(name, HiddenCameraWifiRules.isCameraSsid(name))
+        }
+    }
 }

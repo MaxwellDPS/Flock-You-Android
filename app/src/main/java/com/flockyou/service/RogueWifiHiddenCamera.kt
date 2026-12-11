@@ -14,9 +14,12 @@ import com.flockyou.service.RogueWifiMonitor.Companion.HIDDEN_CAMERA_SSID_PATTER
  * ## Rating
  * - **OUI only**: weak. The maker also sells recorders, doorbells and plain consumer cameras,
  *   and the access point may be any of them. LOW, score [OUI_ONLY_SCORE].
- * - **SSID pattern**: stronger, the device names itself a camera (or is a camera in setup
- *   mode), but several patterns are consumer brands. MEDIUM, score [SSID_SCORE].
- * - **Both**: MEDIUM, score [SSID_AND_OUI_SCORE].
+ * - **Camera name**: stronger, the device names itself a camera or carries a camera maker's
+ *   default name. MEDIUM, score [SSID_SCORE]; with the OUI, [SSID_AND_OUI_SCORE].
+ * - **Generic name only** ([GENERIC_SSID_PATTERNS]: "setup-1a2b", "tuya...", "smartlife-...",
+ *   "usb-...", doorbell and thermostat brands): any smart plug, bulb, printer or doorbell in
+ *   setup mode is named like this. Weak, rated like a maker-only match: LOW, score
+ *   [OUI_ONLY_SCORE]. With a camera-maker OUI it counts as a camera name.
  *
  * Never HIGH: a camera access point nearby is not evidence that someone is being recorded,
  * and the scanning service only notifies for HIGH and CRITICAL WiFi anomalies. The finding is
@@ -45,11 +48,31 @@ internal object HiddenCameraWifiRules {
      */
     const val REPORT_COOLDOWN_MS = 30 * 60_000L
 
+    /**
+     * The entries of the hidden-camera SSID table that do not name a camera: setup-mode and
+     * smart-home platform names shared by plugs, bulbs and printers, and consumer brands whose
+     * best-known products are doorbells and thermostats. A match on one of these alone is weak.
+     */
+    internal val GENERIC_SSID_PATTERNS = listOf(
+        Regex("(?i)^(ring|nest)([-_ ].*)?$"),
+        Regex("(?i)^setup[-_]?[0-9a-f]+$"),
+        Regex("(?i)^config[-_]?[0-9a-f]+$"),
+        Regex("(?i)^direct[-_]?[0-9a-f]*$"),
+        Regex("(?i)^(device|iot)[-_]?setup.*"),
+        Regex("(?i)^smartlife[-_]?[0-9a-f]+$"),
+        Regex("(?i)^tuya[-_]?.*"),
+        Regex("(?i)^(usb|adapter|hub)[-_]?[0-9a-f]+$"),
+        Regex("(?i)^p2p[-_]?[0-9a-f]*$")
+    )
+
     data class Verdict(
+        /** The SSID names a camera; a generic name counts only together with the maker. */
         val ssidMatch: Boolean,
         val ouiMatch: Boolean,
         /** The signature database matches this network: `WifiDetectionHandler` reports it. */
-        val coveredBySignature: Boolean
+        val coveredBySignature: Boolean,
+        /** Only a generic setup-mode / smart-home name matched ([GENERIC_SSID_PATTERNS]). */
+        val genericNameOnly: Boolean = false
     ) {
         val confidence: AnomalyConfidence
             get() = if (ssidMatch) AnomalyConfidence.MEDIUM else AnomalyConfidence.LOW
@@ -74,16 +97,20 @@ internal object HiddenCameraWifiRules {
     /** Null when neither the OUI nor the SSID is in the hidden-camera tables. */
     fun verdict(ssid: String, bssid: String): Verdict? {
         val ouiMatch = isCameraOui(bssid)
-        val ssidMatch = isCameraSsid(ssid)
-        if (!ouiMatch && !ssidMatch) return null
+        val anySsidMatch = isCameraSsid(ssid)
+        if (!ouiMatch && !anySsidMatch) return null
+        val generic = anySsidMatch && GENERIC_SSID_PATTERNS.any { it.matches(ssid) }
+        // A generic name is believed to be a camera only on a camera maker's address
+        val ssidMatch = anySsidMatch && (!generic || ouiMatch)
         val covered = (ssid.isNotEmpty() && DetectionPatterns.matchSsidPattern(ssid) != null) ||
             DetectionPatterns.matchMacPrefix(bssid) != null
-        return Verdict(ssidMatch, ouiMatch, covered)
+        return Verdict(ssidMatch, ouiMatch, covered, genericNameOnly = generic && !ouiMatch)
     }
 
     fun description(verdict: Verdict): String = when {
         verdict.ssidMatch && verdict.ouiMatch -> "Network name and maker match a WiFi camera"
         verdict.ssidMatch -> "Network name matches a WiFi camera"
+        verdict.genericNameOnly -> "Network name used by smart devices in setup mode, cameras among them"
         else -> "Access point made by a camera maker (maker only)"
     }
 
@@ -94,7 +121,10 @@ internal object HiddenCameraWifiRules {
         if (verdict.ouiMatch) {
             append("The access point's address is registered to $manufacturer, a maker of cameras. ")
         }
-        if (!verdict.ssidMatch) {
+        if (verdict.genericNameOnly) {
+            append("SSID '$ssid' is a setup-mode or smart-home name that plugs, bulbs, doorbells and " +
+                "printers use as well as cameras, so it is recorded at low priority. ")
+        } else if (!verdict.ssidMatch) {
             append("Nothing else supports it: the same maker sells recorders, doorbells and ordinary " +
                 "home cameras, so it is recorded at low priority. ")
         }
@@ -105,6 +135,7 @@ internal object HiddenCameraWifiRules {
     fun factors(verdict: Verdict, manufacturer: String): List<String> = buildList {
         if (verdict.ssidMatch) add("SSID matches camera naming")
         if (verdict.ouiMatch) add("Camera maker MAC ($manufacturer)")
-        if (!verdict.ssidMatch) add("Maker only: not every device of this maker is a camera")
+        if (verdict.genericNameOnly) add("Generic setup-mode name: most devices named like this are not cameras")
+        else if (!verdict.ssidMatch) add("Maker only: not every device of this maker is a camera")
     }
 }

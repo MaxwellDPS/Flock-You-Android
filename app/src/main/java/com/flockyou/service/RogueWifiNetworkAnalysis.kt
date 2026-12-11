@@ -36,6 +36,8 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
         val manufacturer = getManufacturerFromOui(oui)
         suspicionReason = if (camera.ssidMatch) {
             "Hidden camera SSID pattern: $ssid"
+        } else if (camera.genericNameOnly) {
+            "Smart device setup-mode name (may be a camera): $ssid"
         } else {
             "Known hidden camera manufacturer ($manufacturer)"
         }
