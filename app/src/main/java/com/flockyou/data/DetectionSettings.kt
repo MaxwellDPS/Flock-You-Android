@@ -366,6 +366,8 @@ class DetectionSettingsRepository @Inject constructor(
 
         // One-time migration marker (single source of truth for the ultrasonic switch)
         val ULTRASONIC_SOURCE_MIGRATED = booleanPreferencesKey("migration_ultrasonic_single_source_v1")
+        // One-time migration marker (ESSENTIAL preset gained the live satellite patterns)
+        val ESSENTIAL_SATELLITE_MIGRATED = booleanPreferencesKey("migration_essential_satellite_patterns_v1")
 
         // Cellular thresholds
         val CELL_SIGNAL_SPIKE_THRESHOLD = intPreferencesKey("cell_signal_spike_threshold")
@@ -543,11 +545,15 @@ class DetectionSettingsRepository @Inject constructor(
      * Idempotent one-time migrations. Run by the scanning service before it reads any setting
      * that starts a sensor, and by the settings screens.
      *  - stamps a schema marker on pattern lists written by older versions
+     *  - gives a stored, unmodified ESSENTIAL preset the satellite patterns it gained
      *  - single source of truth for the ultrasonic switch: if the old Detection-screen flag
      *    said off, the Privacy opt-in (the switch the service obeys) is turned off too
      */
     suspend fun runMigrations() {
-        context.detectionDataStore.edit { prefs -> allSpecs.forEach { it.stampKnownIfLegacy(prefs) } }
+        context.detectionDataStore.edit { prefs ->
+            allSpecs.forEach { it.stampKnownIfLegacy(prefs) }
+            migrateEssentialSatellitePatterns(prefs)
+        }
 
         val prefs = context.detectionDataStore.data.first()
         if (prefs[Keys.ULTRASONIC_SOURCE_MIGRATED] == true) return
@@ -910,6 +916,24 @@ class DetectionSettingsRepository @Inject constructor(
             prefs[Keys.CURRENT_PRESET]?.let {
                 try { ProtectionPreset.valueOf(it) } catch (e: Exception) { null }
             } ?: ProtectionPreset.BALANCED
+
+        /** ESSENTIAL's satellite patterns before it gained the ones the monitor can raise. */
+        private val LEGACY_ESSENTIAL_SATELLITE =
+            setOf(SatellitePattern.FORCED_HANDOFF, SatellitePattern.DOWNGRADE_TO_SATELLITE)
+
+        /**
+         * One-time: a store still on the ESSENTIAL preset with exactly its old satellite
+         * choice (two patterns nothing raises, so no satellite anomaly was ever reported) gets
+         * the preset's current satellite patterns. A hand-edited selection is left alone.
+         */
+        internal fun migrateEssentialSatellitePatterns(prefs: MutablePreferences) {
+            if (prefs[Keys.ESSENTIAL_SATELLITE_MIGRATED] == true) return
+            prefs[Keys.ESSENTIAL_SATELLITE_MIGRATED] = true
+            if (parsePreset(prefs) != ProtectionPreset.ESSENTIAL) return
+            if (prefs[Keys.DISABLED_SATELLITE_PATTERNS] == null) return
+            if (satelliteSpec.resolve(prefs, ProtectionPreset.ESSENTIAL) != LEGACY_ESSENTIAL_SATELLITE) return
+            satelliteSpec.write(prefs, ProtectionPreset.ESSENTIAL.getEnabledSatellitePatterns())
+        }
 
         /** Writes the quiet switch of one tracker brand; a type without a switch is ignored. */
         internal fun applyQuietTracker(prefs: MutablePreferences, type: DeviceType, enabled: Boolean) {
