@@ -267,7 +267,7 @@ fun WifiSecurityScreen(
             val environment = remember(env) { wifiEnvironmentSummary(env) }
             val monitorStatus by if (OemFeatureFlags.WIFI_MONITOR_ENABLED) {
                 monitorStatusFlow.collectAsStateWithLifecycle(
-                    initialValue = viewModel.hardwareState.value.wifiMonitorStatus
+                    initialValue = remember(viewModel) { viewModel.hardwareState.value.wifiMonitorStatus }
                 )
             } else {
                 remember { mutableStateOf<SubsystemStatus>(SubsystemStatus.Idle) }
