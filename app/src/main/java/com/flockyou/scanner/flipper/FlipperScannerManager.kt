@@ -35,6 +35,10 @@ class FlipperScannerManager @Inject constructor(
 
         // How long to let an in-progress reconnect (incl. FAP launch) settle
         private const val RECONNECT_SETTLE_TIMEOUT_MS = 45_000L
+
+        // How long after a manual scan request its results are still accepted for a scan
+        // type that is switched off (the Flipper answers within a few seconds)
+        private const val MANUAL_SCAN_RESULT_WINDOW_MS = 60_000L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -91,7 +95,12 @@ class FlipperScannerManager @Inject constructor(
     val recentDevices: Flow<List<RecentFlipperDevice>> = settingsRepository.recentDevices
 
     // Current settings cache
-    private var currentSettings = FlipperSettings()
+    @Volatile private var currentSettings = FlipperSettings()
+    @Volatile private var settingsLoaded = false
+
+    // A manual scan stores its results even when that scan type is switched off in the
+    // settings; this is until when (per type, wall-clock ms).
+    private val manualScanResultsUntil = java.util.concurrent.ConcurrentHashMap<FlipperScanType, Long>()
     private var surveillancePatterns = emptyList<SurveillancePattern>()
 
     // Auto-reconnect job
@@ -147,6 +156,9 @@ class FlipperScannerManager @Inject constructor(
         scope.launch {
             settingsRepository.settings.collect { settings ->
                 currentSettings = settings
+                settingsLoaded = true
+                // Plugging a Flipper in only connects when the settings say so
+                flipperClient?.setUsbAutoConnectOnAttach(settings.allowsUsbAutoConnect())
                 if (_isRunning.value) {
                     restartScanLoops()
                 }
@@ -248,7 +260,17 @@ class FlipperScannerManager @Inject constructor(
                 client.connectionState.collect { state ->
                     _connectionState.update { state }
                     if (state == FlipperConnectionState.ERROR) {
-                        _lastError.update { "Connection error" }
+                        // The transport's own reason when it has one (e.g. "open Flock Bridge")
+                        _lastError.update { client.lastError.value ?: "Connection error" }
+                    }
+                }
+            }
+
+            // The reason can arrive just after the ERROR state
+            scope.launch {
+                client.lastError.collect { error ->
+                    if (error != null && _connectionState.value == FlipperConnectionState.ERROR) {
+                        _lastError.update { error }
                     }
                 }
             }
@@ -282,6 +304,9 @@ class FlipperScannerManager @Inject constructor(
                 }
             }
         }
+
+            // Until the stored settings have loaded this is "off" (the default)
+            flipperClient?.setUsbAutoConnectOnAttach(settingsLoaded && currentSettings.allowsUsbAutoConnect())
 
             Log.i(TAG, "FlipperScannerManager initialized")
         } catch (e: Exception) {
@@ -384,14 +409,34 @@ class FlipperScannerManager @Inject constructor(
     }
 
     /**
-     * Start the manager (auto-connect if settings allow)
+     * Start the manager: auto-connect as far as the settings allow. Nothing is tried while
+     * the integration switch is off, and each transport follows its own "Auto-connect"
+     * switch and the connection preference.
      */
     fun start() {
         initialize()
         scope.launch {
             val settings = settingsRepository.settings.first()
-            if (settings.autoConnectUsb || settings.autoConnectBluetooth) {
-                connect()
+            flipperClient?.setUsbAutoConnectOnAttach(settings.allowsUsbAutoConnect())
+            if (_connectionState.value != FlipperConnectionState.DISCONNECTED &&
+                _connectionState.value != FlipperConnectionState.ERROR
+            ) return@launch
+            val hasBluetoothPermission = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S ||
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    context, android.Manifest.permission.BLUETOOTH_CONNECT
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            for (transport in settings.autoConnectOrder(hasBluetoothPermission)) {
+                val started = when (transport) {
+                    // connectUsb() returns false when no Flipper is plugged in
+                    FlipperClient.ConnectionType.USB -> connectUsb()
+                    FlipperClient.ConnectionType.BLUETOOTH -> {
+                        val address = settings.savedBluetoothAddress ?: continue
+                        connectBluetooth(address)
+                        true
+                    }
+                    FlipperClient.ConnectionType.NONE -> false
+                }
+                if (started) break
             }
         }
     }
@@ -622,6 +667,7 @@ class FlipperScannerManager @Inject constructor(
 
         when (message) {
             is FlipperMessage.WifiScanResult -> {
+                if (!acceptsResults(FlipperScanType.WIFI)) return
                 message.result.networks.forEach { network ->
                     val detection = detectionAdapter.wifiNetworkToDetection(
                         network, timestamp, currentLatitude, currentLongitude, surveillancePatterns
@@ -631,6 +677,7 @@ class FlipperScannerManager @Inject constructor(
             }
 
             is FlipperMessage.SubGhzScanResult -> {
+                if (!acceptsResults(FlipperScanType.SUB_GHZ)) return
                 message.result.detections.forEach { subGhzDetection ->
                     val detection = detectionAdapter.subGhzDetectionToDetection(
                         subGhzDetection, timestamp, currentLatitude, currentLongitude
@@ -647,6 +694,7 @@ class FlipperScannerManager @Inject constructor(
             is FlipperMessage.SubGhzDecoded -> {
                 // Decoder text of a frame: tyre pressure sensors are tracked by their ID.
                 // Most frames produce no detection (own vehicle, or already counted).
+                if (!acceptsResults(FlipperScanType.SUB_GHZ)) return
                 tpmsMonitor.onDecodedFrame(message.frame, timestamp).forEach { output ->
                     val stored = saveDetection(output.detection)
                     if (stored != null && output.analysis != null) {
@@ -656,6 +704,7 @@ class FlipperScannerManager @Inject constructor(
             }
 
             is FlipperMessage.BleScanResult -> {
+                if (!acceptsResults(FlipperScanType.BLE)) return
                 message.result.devices.forEach { bleDevice ->
                     val detection = detectionAdapter.bleDeviceToDetection(
                         bleDevice, timestamp, currentLatitude, currentLongitude
@@ -665,6 +714,7 @@ class FlipperScannerManager @Inject constructor(
             }
 
             is FlipperMessage.IrScanResult -> {
+                if (!acceptsResults(FlipperScanType.IR)) return
                 message.result.detections.forEach { irDetection ->
                     val detection = detectionAdapter.irDetectionToDetection(
                         irDetection, timestamp, currentLatitude, currentLongitude
@@ -687,6 +737,10 @@ class FlipperScannerManager @Inject constructor(
                 _flipperStatus.update { message.status }
             }
 
+            is FlipperMessage.ProbeDone -> {
+                // Consumed by ActiveProbesViewModel, which is waiting for it
+            }
+
             is FlipperMessage.Error -> {
                 // A "probes not armed" refusal is shown as an instruction to arm them on the Flipper
                 _lastError.update { FlipperProtocol.describeError(message) }
@@ -702,6 +756,16 @@ class FlipperScannerManager @Inject constructor(
             }
         }
     }
+
+    /**
+     * Whether results of [type] are stored: the scan type is switched on in the settings, or
+     * the user just asked for that scan by hand. The Flipper also reports on its own, so
+     * without this a scan type the user switched off kept producing detections.
+     */
+    private fun acceptsResults(type: FlipperScanType): Boolean =
+        flipperScanResultsAccepted(
+            type, currentSettings, manualScanResultsUntil[type] ?: 0L, System.currentTimeMillis()
+        )
 
     private suspend fun handleWipsEvent(event: FlipperWipsEvent) {
         if (!currentSettings.wipsEnabled) return
@@ -881,6 +945,8 @@ class FlipperScannerManager @Inject constructor(
             Log.d(TAG, "Manual scan on cooldown for $scanType")
             return false
         }
+
+        manualScanResultsUntil[scanType] = now + MANUAL_SCAN_RESULT_WINDOW_MS
 
         // Set scanning flag and cooldown
         when (scanType) {
@@ -1201,19 +1267,43 @@ enum class FlipperScanType {
 }
 
 /**
+ * Whether scan results of [type] are stored: its scan is enabled in [settings], or a manual
+ * scan of that type is still waiting for its results ([manualUntil] > [now]). WiFi, Sub-GHz
+ * and BLE follow the phone's switches (all on by default); IR and NFC are always stored.
+ */
+internal fun flipperScanResultsAccepted(
+    type: FlipperScanType,
+    settings: FlipperSettings,
+    manualUntil: Long,
+    now: Long
+): Boolean {
+    val enabled = when (type) {
+        FlipperScanType.WIFI -> settings.enableWifiScanning
+        FlipperScanType.SUB_GHZ -> settings.enableSubGhzScanning
+        FlipperScanType.BLE -> settings.enableBleScanning
+        // IR and NFC are off by default on the phone AND on the Flipper, and the phone's
+        // switch is never pushed to the firmware. A result of these types therefore means
+        // the user switched the scanner on at the Flipper itself; dropping it because the
+        // phone's default is "off" would discard detections they asked for.
+        FlipperScanType.IR, FlipperScanType.NFC -> true
+    }
+    return enabled || now < manualUntil
+}
+
+/**
  * Status of the Flipper scan scheduler showing which scan loops are active
  */
 data class ScanSchedulerStatus(
     val wifiScanActive: Boolean = false,
-    val wifiScanIntervalSeconds: Int = 30,
+    val wifiScanIntervalSeconds: Int = FlipperSettings.DEFAULT_WIFI_SCAN_INTERVAL_SECONDS,
     val subGhzScanActive: Boolean = false,
-    val subGhzScanIntervalSeconds: Int = 15,
+    val subGhzScanIntervalSeconds: Int = FlipperSettings.DEFAULT_SUBGHZ_SCAN_INTERVAL_SECONDS,
     val subGhzFrequencyStart: Long = 300_000_000L,
     val subGhzFrequencyEnd: Long = 928_000_000L,
     val bleScanActive: Boolean = false,
-    val bleScanIntervalSeconds: Int = 20,
+    val bleScanIntervalSeconds: Int = FlipperSettings.DEFAULT_BLE_SCAN_INTERVAL_SECONDS,
     val heartbeatActive: Boolean = false,
-    val heartbeatIntervalSeconds: Int = 5,
+    val heartbeatIntervalSeconds: Int = FlipperSettings.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
     val irScanEnabled: Boolean = false,
     val nfcScanEnabled: Boolean = false,
     val wipsEnabled: Boolean = true,

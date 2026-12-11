@@ -36,10 +36,9 @@ class FlipperSettingsViewModel @Inject constructor(
         private const val TAG = "FlipperSettingsVM"
         private const val FAP_ASSET_PATH = "flipper/flock_bridge.fap"
         private const val FAP_DEST_PATH = "/ext/apps/Tools/flock_bridge.fap"
-        // Nordic UART Service UUID - used by Flipper's BLE serial profile when FAP is running
-        private const val NUS_SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
-        // Flipper CLI Service UUID - advertised when FAP is NOT running (base Flipper serial)
-        private const val FLIPPER_CLI_SERVICE_UUID = "8fe5b3d5-2e7f-4a98-2a48-7acc60fe0000"
+        // Flipper serial service: the same service whether the Flock Bridge FAP or the
+        // Flipper's own desktop is running (see FlipperBluetoothClient)
+        private val FLIPPER_SERIAL_SERVICE_UUID = FlipperBluetoothClient.SERVICE_UUID.toString()
     }
 
     private val bluetoothManager = appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
@@ -90,27 +89,20 @@ class FlipperSettingsViewModel @Inject constructor(
             val name = device.name
             val scanRecord = result.scanRecord
 
-            // Check if device has the NUS service UUID (Flipper with FAP running)
-            val hasNusService = scanRecord?.serviceUuids?.any {
-                it.uuid.toString().equals(NUS_SERVICE_UUID, ignoreCase = true)
-            } == true
-
-            // Check if device has the Flipper CLI service UUID (Flipper without FAP running)
-            val hasCliService = scanRecord?.serviceUuids?.any {
-                it.uuid.toString().equals(FLIPPER_CLI_SERVICE_UUID, ignoreCase = true)
+            // Check if the advertisement lists the Flipper serial service
+            val hasSerialService = scanRecord?.serviceUuids?.any {
+                it.uuid.toString().equals(FLIPPER_SERIAL_SERVICE_UUID, ignoreCase = true)
             } == true
 
             // Debug: Log interesting devices
-            if (name != null || hasNusService || hasCliService) {
-                Log.d(TAG, "BLE device: name='$name' address=${device.address} rssi=${result.rssi} hasNUS=$hasNusService hasCLI=$hasCliService")
+            if (name != null || hasSerialService) {
+                Log.d(TAG, "BLE device: name='$name' address=${device.address} rssi=${result.rssi} hasSerial=$hasSerialService")
             }
 
-            // Include device if: name starts with "Flipper" OR has NUS service OR has CLI service
-            // Also include ALL named devices so user can select non-standard Flipper names
+            // Likely a Flipper: name starts with "Flipper" OR advertises the serial service.
+            // ALL named devices are listed so the user can select a non-standard Flipper name.
             val isFlipperByName = name?.startsWith("Flipper", ignoreCase = true) == true
-            val isFlipperByNus = hasNusService && name != null
-            val isFlipperByCli = hasCliService && name != null
-            val isLikelyFlipper = isFlipperByName || isFlipperByNus || isFlipperByCli
+            val isLikelyFlipper = isFlipperByName || (hasSerialService && name != null)
 
             // Always show devices with names (user may have custom Flipper name like "Ruciro")
             if (name == null) return
@@ -300,7 +292,7 @@ class FlipperSettingsViewModel @Inject constructor(
             _isScanning.value = false
             return
         }
-        Log.i(TAG, "Started BLE scan for Flipper devices (also checking for NUS service UUID)")
+        Log.i(TAG, "Started BLE scan for Flipper devices")
 
         // Auto-stop after 30 seconds (tracked, so a restarted scan is not cut short)
         bleScanTimeoutJob = viewModelScope.launch {

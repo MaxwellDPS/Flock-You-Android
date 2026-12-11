@@ -4,10 +4,11 @@ import android.annotation.SuppressLint
 import android.bluetooth.*
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
-import androidx.annotation.RequiresApi
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import java.util.*
 
@@ -23,8 +24,14 @@ data class DiscoveredFlipperDevice(
 
 /**
  * Bluetooth LE client for communicating with Flipper Zero.
- * Uses BLE Serial protocol over custom service UUID.
- * Automatically launches the Flock Bridge FAP if not running.
+ *
+ * The Flock Bridge FAP starts the Flipper's stock serial profile (`ble_profile_serial`,
+ * flipper_app/flock_bridge/helpers/bt_serial.c), so the framed Flock protocol runs over the
+ * Flipper serial service. The same service is present while the Flipper desktop is running
+ * (it then carries the protobuf RPC), so finding the service does not mean the FAP is up:
+ * after subscribing, the client asks for a status frame and only reports READY once a
+ * framed reply arrives. Over Bluetooth the FAP cannot be started from the phone (the serial
+ * service is not a text CLI); the user has to open Flock Bridge on the Flipper.
  */
 @SuppressLint("MissingPermission")
 class FlipperBluetoothClient(private val context: Context) {
@@ -32,31 +39,40 @@ class FlipperBluetoothClient(private val context: Context) {
     companion object {
         private const val TAG = "FlipperBleClient"
 
-        // Flipper Zero BLE Serial Service UUIDs
-        // Uses Nordic UART Service (NUS) - this is what Flipper's ble_profile_serial uses when FAP is running
-        val SERVICE_UUID: UUID = UUID.fromString("6e400001-b5a3-f393-e0a9-e50e24dcca9e")
-        // TX from Android perspective = RX on Flipper (we write to this)
-        private val TX_CHAR_UUID = UUID.fromString("6e400002-b5a3-f393-e0a9-e50e24dcca9e")
-        // RX from Android perspective = TX on Flipper (we receive notifications from this)
-        private val RX_CHAR_UUID = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e")
+        // Flipper Zero serial service. UUIDs and properties are from the official firmware,
+        // flipperzero-firmware 1.5.1: targets/f7/ble_glue/services/serial_service_uuid.inc and
+        // ble_svc_serial_chars[] in serial_service.c, and match the little-endian byte arrays
+        // in the firmware.elf of the SDK this FAP is built with (ufbt release 1.5.1).
+        //   service                 8fe5b3d5-2e7f-4a98-2a48-7acc60fe0000
+        //   "RX"   ...62fe0000  write | write without response | read   (phone -> Flipper)
+        //   "TX"   ...61fe0000  read | indicate                         (Flipper -> phone)
+        //   flow control ...63fe0000 (read | notify) and RPC status ...64fe0000: not used.
+        //     The firmware only logs when the flow-control budget is exceeded; the bytes
+        //     are still handed to the FAP.
+        // There is no Nordic UART service anywhere in the firmware or the FAP.
+        val SERVICE_UUID: UUID = UUID.fromString("8fe5b3d5-2e7f-4a98-2a48-7acc60fe0000")
+        /** Firmware "RX" characteristic: the phone writes to it. */
+        private val TX_CHAR_UUID = UUID.fromString("19ed82ae-ed21-4c9d-4145-228e62fe0000")
+        /** Firmware "TX" characteristic: the Flipper sends on it, by indication (it has no notify property). */
+        private val RX_CHAR_UUID = UUID.fromString("19ed82ae-ed21-4c9d-4145-228e61fe0000")
         private val CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
-        // Flipper Zero default serial service UUIDs (CLI access when FAP is not running)
-        private val FLIPPER_SERIAL_SERVICE_UUID = UUID.fromString("8fe5b3d5-2e7f-4a98-2a48-7acc60fe0000")
-        private val FLIPPER_SERIAL_TX_UUID = UUID.fromString("19ed82ae-ed21-4c9d-4145-228e62fe0000") // Phone writes
-        private val FLIPPER_SERIAL_RX_UUID = UUID.fromString("19ed82ae-ed21-4c9d-4145-228e61fe0000") // Phone reads
+        /** Shown when the serial service is there but nothing answers the Flock protocol. */
+        const val FAP_NOT_RUNNING_MESSAGE =
+            "The Flock Bridge app is not answering. Open Flock Bridge on the Flipper " +
+                "(Apps > Tools > Flock Bridge), then connect again."
 
-        // FAP path
-        private const val FAP_PATH = "/ext/apps/Tools/flock_bridge.fap"
-        private const val FAP_LAUNCH_COMMAND = "loader open $FAP_PATH\r\n"
-        private const val FAP_LAUNCH_INITIAL_DELAY_MS = 4000L  // Initial wait for FAP to start BLE serial
-
+        // Requested before subscribing. The FAP sizes its indications for this value
+        // (BT_SERIAL_TX_PACKET_SIZE = 244 - 3 in flipper_app/flock_bridge/helpers/bt_serial.c):
+        // an indication carries at most MTU - 3 bytes and anything longer is cut off on the
+        // air, so do not lower this without lowering that.
         private const val MAX_MTU = 244
         private const val DEFAULT_ATT_MTU = 23
         private const val ATT_WRITE_OVERHEAD = 3
 
         // Receive reassembly: largest frame the protocol allows is well under this
         private const val MAX_RECEIVE_BUFFER_BYTES = 32 * 1024
+        private const val MESSAGE_QUEUE_CAPACITY = 256
 
         // Write queue limits
         private const val MAX_WRITE_QUEUE_CHUNKS = 512
@@ -64,7 +80,18 @@ class FlipperBluetoothClient(private val context: Context) {
         private const val MAX_WRITE_START_RETRIES = 5
         private const val WRITE_RETRY_DELAY_MS = 50L
         private const val CONNECTION_TIMEOUT_MS = 15_000L
+        /** Extra time while Android is pairing: the user has to type the PIN the Flipper shows. */
+        private const val PAIRING_TIMEOUT_MS = 60_000L
         private const val SCAN_TIMEOUT_MS = 10_000L
+
+        // "Is the FAP running" check: status requests sent after subscribing
+        private const val FAP_PROBE_ATTEMPTS = 3
+        private const val FAP_PROBE_INTERVAL_MS = 1_500L
+        private const val PAIRING_POLL_MS = 500L
+
+        // GATT status codes not named by the SDK on every API level
+        private const val GATT_STATUS_INSUFFICIENT_AUTHENTICATION = 0x05
+        private const val GATT_STATUS_INSUFFICIENT_ENCRYPTION = 0x0F
 
         // Flipper device name patterns
         private val FLIPPER_NAME_PATTERNS = listOf("Flipper", "flipper", "FLIPPER")
@@ -73,19 +100,27 @@ class FlipperBluetoothClient(private val context: Context) {
     private val bluetoothManager: BluetoothManager? = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
     private val bluetoothAdapter: BluetoothAdapter? = bluetoothManager?.adapter
 
-    private var gatt: BluetoothGatt? = null
-    private var txCharacteristic: BluetoothGattCharacteristic? = null
-    private var rxCharacteristic: BluetoothGattCharacteristic? = null
+    // Connection bookkeeping, guarded by connectLock. Every connect() and disconnect() takes a
+    // new generation; an attempt that is no longer the current one must not touch the GATT.
+    private val connectLock = Any()
+    @Volatile private var connectGeneration = 0L
+    @Volatile private var gatt: BluetoothGatt? = null
+    @Volatile private var txCharacteristic: BluetoothGattCharacteristic? = null
+    @Volatile private var rxCharacteristic: BluetoothGattCharacteristic? = null
 
-    // CLI characteristics for launching FAP when not running
-    private var cliTxCharacteristic: BluetoothGattCharacteristic? = null
-    private var cliRxCharacteristic: BluetoothGattCharacteristic? = null
-    private var isLaunchingFap = false
-    private var fapLaunchAttempts = 0
-    private var pendingDeviceAddress: String? = null
+    // FAP presence check (see class comment)
+    private var fapProbeJob: Job? = null
+    private val fapAnswered = MutableStateFlow(false)
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val receiveBuffer = mutableListOf<Byte>()
+
+    // Parsed frames in arrival order. One coroutine drains it, so subscribers see messages
+    // in the order the Flipper sent them (a coroutine per message did not guarantee that).
+    private val incomingMessages = Channel<FlipperMessage>(
+        capacity = MESSAGE_QUEUE_CAPACITY,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
 
     // Outgoing write queue. Android allows one GATT write at a time; a second
     // writeCharacteristic() before onCharacteristicWrite() is rejected as busy.
@@ -133,31 +168,44 @@ class FlipperBluetoothClient(private val context: Context) {
 
     private var bleScanner: android.bluetooth.le.BluetoothLeScanner? = null
     private var scanCallback: android.bluetooth.le.ScanCallback? = null
+    private var scanTimeoutJob: Job? = null
     private var rssiReadJob: Job? = null
     private var servicesDiscoveryStarted = false  // Guard against duplicate discoverServices calls
 
+    init {
+        scope.launch {
+            for (message in incomingMessages) {
+                _messages.emit(message)
+                handleMessage(message)
+            }
+        }
+    }
+
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-            // A callback from a GATT we already let go of (FAP-launch reconnect, retry) must
-            // not touch the current connection: its cleanup() used to wipe the address and
-            // attempt counters the pending reconnect needs.
-            if (isStaleGatt(gatt)) {
-                Log.d(TAG, "Ignoring connection state $newState from a previous GATT")
-                if (newState == BluetoothProfile.STATE_DISCONNECTED) gatt.close()
-                return
-            }
-            when (newState) {
-                BluetoothProfile.STATE_CONNECTED -> {
-                    Log.i(TAG, "Connected to Flipper GATT server")
-                    _connectionState.value = FlipperConnectionState.CONNECTED
-                    _connectedDevice.value = gatt.device.address
-                    gatt.requestMtu(MAX_MTU)
+            synchronized(connectLock) {
+                // A callback from a GATT we already let go of (superseded attempt, disconnect)
+                // must not touch the current connection.
+                if (isStaleGatt(gatt)) {
+                    Log.d(TAG, "Ignoring connection state $newState from a previous GATT")
+                    if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                        try { gatt.close() } catch (e: Exception) { Log.w(TAG, "GATT close failed: ${e.message}") }
+                    }
+                    return
                 }
-                BluetoothProfile.STATE_DISCONNECTED -> {
-                    Log.i(TAG, "Disconnected from Flipper")
-                    cleanup()
-                    _connectionState.value = FlipperConnectionState.DISCONNECTED
-                    _connectedDevice.value = null
+                when (newState) {
+                    BluetoothProfile.STATE_CONNECTED -> {
+                        Log.i(TAG, "Connected to Flipper GATT server")
+                        _connectionState.value = FlipperConnectionState.CONNECTED
+                        _connectedDevice.value = gatt.device.address
+                        gatt.requestMtu(MAX_MTU)
+                    }
+                    BluetoothProfile.STATE_DISCONNECTED -> {
+                        Log.i(TAG, "Disconnected from Flipper (status $status)")
+                        cleanup()
+                        _connectionState.value = FlipperConnectionState.DISCONNECTED
+                        _connectedDevice.value = null
+                    }
                 }
             }
         }
@@ -185,8 +233,7 @@ class FlipperBluetoothClient(private val context: Context) {
                 setupCharacteristics(gatt)
             } else {
                 Log.e(TAG, "Service discovery failed: $status")
-                _lastError.value = "Service discovery failed"
-                _connectionState.value = FlipperConnectionState.ERROR
+                failAttempt(gatt, "Service discovery failed")
             }
         }
 
@@ -195,6 +242,7 @@ class FlipperBluetoothClient(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
+            if (isStaleGatt(gatt)) return
             if (characteristic.uuid == RX_CHAR_UUID) {
                 handleReceivedData(value)
             }
@@ -206,8 +254,9 @@ class FlipperBluetoothClient(private val context: Context) {
             gatt: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic
         ) {
+            if (isStaleGatt(gatt)) return
             if (characteristic.uuid == RX_CHAR_UUID) {
-                handleReceivedData(characteristic.value)
+                characteristic.value?.let { handleReceivedData(it) }
             }
         }
 
@@ -216,6 +265,7 @@ class FlipperBluetoothClient(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             status: Int
         ) {
+            if (isStaleGatt(gatt)) return
             if (characteristic.uuid != TX_CHAR_UUID) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 Log.w(TAG, "Characteristic write failed: status $status")
@@ -229,6 +279,7 @@ class FlipperBluetoothClient(private val context: Context) {
         }
 
         override fun onReadRemoteRssi(gatt: BluetoothGatt, rssi: Int, status: Int) {
+            if (isStaleGatt(gatt)) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 _currentRssi.value = rssi
                 Log.d(TAG, "RSSI read: $rssi dBm")
@@ -237,17 +288,22 @@ class FlipperBluetoothClient(private val context: Context) {
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             if (isStaleGatt(gatt)) return
-            if (descriptor.uuid == CCCD_UUID) {
-                if (status == BluetoothGatt.GATT_SUCCESS) {
-                    Log.i(TAG, "Notifications enabled successfully - connection ready")
-                    isLaunchingFap = false
-                    fapLaunchAttempts = 0
-                    _connectionState.value = FlipperConnectionState.READY
-                } else {
-                    Log.e(TAG, "Failed to enable notifications: status $status")
-                    _lastError.value = "Failed to enable notifications"
-                    _connectionState.value = FlipperConnectionState.ERROR
-                }
+            if (descriptor.uuid != CCCD_UUID) return
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                Log.i(TAG, "Subscribed to the Flipper serial characteristic, checking for Flock Bridge")
+                startFapProbe(gatt)
+            } else {
+                Log.e(TAG, "Failed to subscribe to the serial characteristic: status $status")
+                val pairingProblem = status == GATT_STATUS_INSUFFICIENT_AUTHENTICATION ||
+                    status == GATT_STATUS_INSUFFICIENT_ENCRYPTION
+                failAttempt(
+                    gatt,
+                    if (pairingProblem) {
+                        "Pairing with the Flipper failed. Pair again and enter the PIN shown on the Flipper."
+                    } else {
+                        "Failed to subscribe to the Flipper serial service (status $status)"
+                    }
+                )
             }
         }
     }
@@ -257,105 +313,134 @@ class FlipperBluetoothClient(private val context: Context) {
     /** True when [g] is not the GATT this client currently uses. */
     private fun isStaleGatt(g: BluetoothGatt): Boolean = g !== gatt
 
-    /**
-     * Let go of [old] for a reconnect without the full cleanup(): the FAP-launch address,
-     * the launching flag and the attempt counter are kept. Once detached, callbacks from
-     * [old] are ignored (see [isStaleGatt]), and the next connection discovers services again.
-     */
-    private fun detachGatt(old: BluetoothGatt) {
-        if (gatt === old) {
-            gatt = null
-            txCharacteristic = null
-            rxCharacteristic = null
+    /** Report [message] as the failure of the attempt that owns [g]; connect() then releases the GATT. */
+    private fun failAttempt(g: BluetoothGatt, message: String) {
+        synchronized(connectLock) {
+            if (isStaleGatt(g)) return
+            _lastError.value = message
+            _connectionState.value = FlipperConnectionState.ERROR
         }
-        servicesDiscoveryStarted = false
-        negotiatedMtu = DEFAULT_ATT_MTU
-        try { old.disconnect() } catch (e: Exception) { Log.w(TAG, "GATT disconnect failed: ${e.message}") }
-        try { old.close() } catch (e: Exception) { Log.w(TAG, "GATT close failed: ${e.message}") }
     }
 
+    /**
+     * Connect to the Flipper at [deviceAddress] and suspend until the attempt has finished.
+     *
+     * A newer connect() or a disconnect() supersedes an attempt that is still waiting: the
+     * older call then returns false without touching the newer attempt's GATT (its timeout
+     * used to close it).
+     *
+     * @return true if this attempt reached READY.
+     */
     suspend fun connect(deviceAddress: String): Boolean {
         if (!isBluetoothAvailable()) {
             _lastError.value = "Bluetooth not available"
             return false
         }
 
-        // Only tear down if not already launching FAP (reconnect scenario)
-        if (!isLaunchingFap) {
-            gatt?.disconnect()
-            cleanup()
-        } else {
-            // Clear previous gatt without full cleanup
-            gatt?.close()
-            gatt = null
-            txCharacteristic = null
-            rxCharacteristic = null
+        val generation = beginAttempt(deviceAddress) ?: return false
+        val reached = awaitAttemptOutcome(generation)
+
+        synchronized(connectLock) {
+            if (generation != connectGeneration) {
+                Log.d(TAG, "Connection attempt $generation was superseded")
+                return false
+            }
+            when (reached) {
+                FlipperConnectionState.READY -> return true
+                FlipperConnectionState.ERROR -> {
+                    // Failed: release the GATT but keep the ERROR state and its message for the UI
+                    closeCurrentGatt()
+                    _connectedDevice.value = null
+                }
+                FlipperConnectionState.DISCONNECTED -> {
+                    // The link dropped before it was usable; the callback already cleaned up
+                    if (_lastError.value == null) _lastError.value = "Could not connect to the Flipper"
+                }
+                else -> {
+                    // Timed out: do not leave a half-open GATT behind
+                    Log.w(TAG, "Connection attempt timed out (state=${_connectionState.value}), closing GATT")
+                    _lastError.value = "Connection timed out"
+                    closeCurrentGatt()
+                    _connectedDevice.value = null
+                    _connectionState.value = FlipperConnectionState.DISCONNECTED
+                }
+            }
+            return false
         }
+    }
 
-        // Store address for potential FAP launch reconnection. Must come after the
-        // teardown above, because cleanup() clears it.
-        pendingDeviceAddress = deviceAddress
-
+    /**
+     * Tear down whatever is connected and open a GATT to [deviceAddress].
+     * @return the generation of the new attempt, or null if it could not be started.
+     */
+    private fun beginAttempt(deviceAddress: String): Long? = synchronized(connectLock) {
+        val generation = ++connectGeneration
+        closeCurrentGatt()
+        _connectedDevice.value = null
+        _lastError.value = null
         _connectionState.value = FlipperConnectionState.CONNECTING
-
-        return try {
+        try {
             val device = bluetoothAdapter?.getRemoteDevice(deviceAddress)
             if (device == null) {
                 _lastError.value = "Device not found"
                 _connectionState.value = FlipperConnectionState.ERROR
-                return false
+                return@synchronized null
             }
-
-            Log.i(TAG, "Connecting to Flipper at $deviceAddress${if (isLaunchingFap) " (reconnect after FAP launch)" else ""}")
-
-            gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-
-            // Wait for connection - use longer timeout if launching FAP
-            val timeout = if (isLaunchingFap) CONNECTION_TIMEOUT_MS * 2 else CONNECTION_TIMEOUT_MS
-            val reached = withTimeoutOrNull(timeout) {
-                _connectionState.first {
-                    it == FlipperConnectionState.READY ||
-                    it == FlipperConnectionState.ERROR ||
-                    it == FlipperConnectionState.LAUNCHING_FAP  // Will reconnect after FAP launches
-                }
+            Log.i(TAG, "Connecting to Flipper at $deviceAddress")
+            val newGatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            if (newGatt == null) {
+                _lastError.value = "Could not open a Bluetooth connection"
+                _connectionState.value = FlipperConnectionState.ERROR
+                return@synchronized null
             }
-
-            if (reached == null) {
-                // Timed out: do not leave a half-open GATT behind
-                Log.w(TAG, "Connection attempt timed out (state=${_connectionState.value}), closing GATT")
-                _lastError.value = "Connection timed out"
-                gatt?.disconnect()
-                cleanup()
-                _connectedDevice.value = null
-                _connectionState.value = FlipperConnectionState.DISCONNECTED
-            } else if (reached == FlipperConnectionState.ERROR) {
-                // Failed: release the GATT but keep the ERROR state for the UI
-                gatt?.disconnect()
-                cleanup()
-                _connectedDevice.value = null
-            }
-
-            _connectionState.value == FlipperConnectionState.READY
-        } catch (e: CancellationException) {
-            throw e
+            gatt = newGatt
+            generation
         } catch (e: Exception) {
             Log.e(TAG, "Connection failed", e)
-            _lastError.value = e.message
+            _lastError.value = e.message ?: "Connection failed"
             _connectionState.value = FlipperConnectionState.ERROR
-            isLaunchingFap = false
-            false
+            null
         }
     }
 
+    /**
+     * Wait until attempt [generation] is READY, failed, dropped or superseded.
+     * @return the state reached, or null on timeout.
+     */
+    private suspend fun awaitAttemptOutcome(generation: Long): FlipperConnectionState? {
+        suspend fun await(timeoutMs: Long) = withTimeoutOrNull(timeoutMs) {
+            _connectionState.first {
+                generation != connectGeneration ||
+                    it == FlipperConnectionState.READY ||
+                    it == FlipperConnectionState.ERROR ||
+                    it == FlipperConnectionState.DISCONNECTED
+            }
+        }
+        val reached = await(CONNECTION_TIMEOUT_MS)
+        if (reached != null || generation != connectGeneration || !isBonding()) return reached
+        // First connection: Android is showing the pairing dialog. Do not cut the user off.
+        Log.i(TAG, "Pairing in progress, waiting for the user to enter the PIN")
+        return await(PAIRING_TIMEOUT_MS)
+    }
+
+    private fun isBonding(): Boolean = try {
+        gatt?.device?.bondState == BluetoothDevice.BOND_BONDING
+    } catch (e: SecurityException) {
+        false
+    }
+
     fun disconnect() {
-        gatt?.disconnect()
-        cleanup()
-        // cleanup() closes the GATT, so onConnectionStateChange will not fire
-        rssiReadJob?.cancel()
-        rssiReadJob = null
-        _currentRssi.value = null
-        _connectedDevice.value = null
-        _connectionState.value = FlipperConnectionState.DISCONNECTED
+        synchronized(connectLock) {
+            // Supersedes any attempt still in progress, so it cannot bring the link back
+            connectGeneration++
+            closeCurrentGatt()
+            // The GATT is closed, so onConnectionStateChange will not fire
+            rssiReadJob?.cancel()
+            rssiReadJob = null
+            _currentRssi.value = null
+            _connectedDevice.value = null
+            _connectionState.value = FlipperConnectionState.DISCONNECTED
+        }
     }
 
     /**
@@ -363,20 +448,25 @@ class FlipperBluetoothClient(private val context: Context) {
      * Call this when the client is no longer needed.
      */
     fun destroy() {
+        stopDeviceScan()
         disconnect()
+        incomingMessages.close()
         scope.cancel()
     }
 
+    /** Disconnect and close the current GATT, then reset the per-connection state. Call under connectLock. */
+    private fun closeCurrentGatt() {
+        try { gatt?.disconnect() } catch (e: Exception) { Log.w(TAG, "GATT disconnect failed: ${e.message}") }
+        cleanup()
+    }
+
     private fun cleanup() {
-        gatt?.close()
+        fapProbeJob?.cancel()
+        fapProbeJob = null
+        try { gatt?.close() } catch (e: Exception) { Log.w(TAG, "GATT close failed: ${e.message}") }
         gatt = null
         txCharacteristic = null
         rxCharacteristic = null
-        cliTxCharacteristic = null
-        cliRxCharacteristic = null
-        isLaunchingFap = false
-        fapLaunchAttempts = 0
-        pendingDeviceAddress = null
         servicesDiscoveryStarted = false
         negotiatedMtu = DEFAULT_ATT_MTU
         synchronized(receiveBuffer) { receiveBuffer.clear() }
@@ -389,198 +479,106 @@ class FlipperBluetoothClient(private val context: Context) {
     }
 
     private fun setupCharacteristics(gatt: BluetoothGatt) {
-        // First try to find the FAP's NUS service (FAP is running)
-        val nusService = gatt.getService(SERVICE_UUID)
-        if (nusService != null) {
-            Log.i(TAG, "Found NUS service - FAP is running")
-            txCharacteristic = nusService.getCharacteristic(TX_CHAR_UUID)
-            rxCharacteristic = nusService.getCharacteristic(RX_CHAR_UUID)
+        val service = gatt.getService(SERVICE_UUID)
+        if (service == null) {
+            Log.e(TAG, "Flipper serial service not found")
+            failAttempt(gatt, "Flipper serial service not found. Is this a Flipper Zero?")
+            return
+        }
+        val tx = service.getCharacteristic(TX_CHAR_UUID)
+        val rx = service.getCharacteristic(RX_CHAR_UUID)
+        if (tx == null || rx == null) {
+            Log.e(TAG, "Flipper serial characteristics not found")
+            failAttempt(gatt, "Flipper serial characteristics not found")
+            return
+        }
+        txCharacteristic = tx
+        rxCharacteristic = rx
 
-            if (txCharacteristic == null || rxCharacteristic == null) {
-                Log.e(TAG, "Required NUS characteristics not found")
-                _lastError.value = "NUS characteristics not found"
-                _connectionState.value = FlipperConnectionState.ERROR
+        // The Flipper sends by indication; a subscription for notifications alone delivers
+        // nothing. Follow the properties the characteristic declares.
+        val cccdValue = when {
+            rx.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0 ->
+                BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+            rx.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 ->
+                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            else -> {
+                failAttempt(gatt, "Flipper serial characteristic cannot notify")
                 return
             }
-
-            // Enable notifications on RX characteristic
-            // State will be set to READY in onDescriptorWrite callback
-            gatt.setCharacteristicNotification(rxCharacteristic, true)
-            val descriptor = rxCharacteristic?.getDescriptor(CCCD_UUID)
-            if (descriptor != null) {
-                Log.i(TAG, "Enabling notifications on RX characteristic...")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
-                } else {
-                    @Suppress("DEPRECATION")
-                    descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                    @Suppress("DEPRECATION")
-                    gatt.writeDescriptor(descriptor)
-                }
-            } else {
-                // No CCCD descriptor - mark ready anyway (some devices don't require it)
-                Log.w(TAG, "No CCCD descriptor found, marking ready anyway")
-                isLaunchingFap = false
-                fapLaunchAttempts = 0
-                _connectionState.value = FlipperConnectionState.READY
-            }
+        }
+        val descriptor = rx.getDescriptor(CCCD_UUID)
+        if (descriptor == null) {
+            failAttempt(gatt, "Flipper serial characteristic has no subscription descriptor")
             return
         }
 
-        // NUS service not found - try Flipper CLI service to launch FAP
-        val cliService = gatt.getService(FLIPPER_SERIAL_SERVICE_UUID)
-        if (cliService != null) {
-            // If we were launching FAP and still see CLI, the FAP didn't start yet
-            // Try waiting longer and reconnecting
-            if (isLaunchingFap) {
-                fapLaunchAttempts++
-                if (fapLaunchAttempts >= 3) {
-                    Log.e(TAG, "Still found CLI service after $fapLaunchAttempts reconnect attempts - FAP did not start")
-                    _lastError.value = "FAP did not start. Check if flock_bridge.fap exists on Flipper."
-                    _connectionState.value = FlipperConnectionState.ERROR
-                    isLaunchingFap = false
-                    fapLaunchAttempts = 0
-                    return
-                }
-
-                // Wait longer and try again - BLE stack restart can take time
-                val delayMs = 3000L * fapLaunchAttempts  // 3s, 6s, etc.
-                Log.w(TAG, "Still found CLI service after FAP launch (attempt $fapLaunchAttempts), waiting ${delayMs}ms and retrying...")
-                _connectionState.value = FlipperConnectionState.LAUNCHING_FAP
-
-                // Snapshot the address before letting go of this GATT, then close it so its
-                // disconnect callback cannot run cleanup() and wipe the address / counters.
-                val address = pendingDeviceAddress
-                detachGatt(gatt)
-                scope.launch {
-                    delay(delayMs)
-                    if (address != null) {
-                        connect(address)
-                    } else {
-                        _lastError.value = "Lost device address"
-                        _connectionState.value = FlipperConnectionState.ERROR
-                        isLaunchingFap = false
-                    }
-                }
-                return
-            }
-
-            // First time seeing CLI - launch the FAP
-            Log.i(TAG, "Found CLI service - FAP not running, will launch it")
-            cliTxCharacteristic = cliService.getCharacteristic(FLIPPER_SERIAL_TX_UUID)
-            cliRxCharacteristic = cliService.getCharacteristic(FLIPPER_SERIAL_RX_UUID)
-
-            if (cliTxCharacteristic == null) {
-                Log.e(TAG, "CLI TX characteristic not found")
-                _lastError.value = "CLI characteristic not found"
-                _connectionState.value = FlipperConnectionState.ERROR
-                return
-            }
-
-            // Launch the FAP
-            fapLaunchAttempts = 1
-            launchFapViaCli(gatt)
-            return
-        }
-
-        // Neither service found
-        Log.e(TAG, "Neither NUS nor CLI service found - incompatible Flipper firmware?")
-        _lastError.value = "Flipper services not found"
-        _connectionState.value = FlipperConnectionState.ERROR
-    }
-
-    private fun launchFapViaCli(gatt: BluetoothGatt) {
-        // Prevent multiple concurrent FAP launch attempts
-        if (isLaunchingFap) {
-            Log.d(TAG, "FAP launch already in progress, skipping")
-            return
-        }
-        isLaunchingFap = true
-        _connectionState.value = FlipperConnectionState.LAUNCHING_FAP
-        Log.i(TAG, "Launching FAP via CLI: $FAP_LAUNCH_COMMAND")
-
-        scope.launch {
-            try {
-                // Send the loader command
-                val data = FAP_LAUNCH_COMMAND.toByteArray(Charsets.UTF_8)
-                val tx = cliTxCharacteristic ?: return@launch
-                val deviceAddress = pendingDeviceAddress
-
-                val success = sendCliCommand(gatt, tx, data)
-
-                if (success) {
-                    Log.i(TAG, "FAP launch command sent, waiting for FAP to start...")
-                } else {
-                    Log.e(TAG, "Failed to send FAP launch command")
-                    _lastError.value = "Failed to send FAP launch command"
-                    _connectionState.value = FlipperConnectionState.ERROR
-                    return@launch
-                }
-
-                // Disconnect immediately so Flipper can restart BLE stack. Detach (not
-                // cleanup) so the reconnect keeps the address and the launch state.
-                Log.i(TAG, "Disconnecting to allow Flipper to restart BLE stack...")
-                detachGatt(gatt)
-
-                if (deviceAddress == null) {
-                    _lastError.value = "Lost device address"
-                    _connectionState.value = FlipperConnectionState.ERROR
-                    return@launch
-                }
-
-                // Wait for FAP to start and initialize its BLE serial profile
-                // The Flipper doesn't advertise service UUIDs, so we can't scan for NUS.
-                // Instead, we wait and then reconnect to check services via GATT.
-                Log.i(TAG, "Waiting ${FAP_LAUNCH_INITIAL_DELAY_MS}ms for FAP to initialize BLE serial...")
-                delay(FAP_LAUNCH_INITIAL_DELAY_MS)
-
-                // Reconnect - setupCharacteristics will check for NUS service
-                Log.i(TAG, "Reconnecting to check if FAP started...")
-                connect(deviceAddress)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error launching FAP", e)
-                _lastError.value = "Failed to launch FAP: ${e.message}"
-                _connectionState.value = FlipperConnectionState.ERROR
-                isLaunchingFap = false
-            }
-        }
-    }
-
-    private fun sendCliCommand(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, data: ByteArray): Boolean {
-        return try {
-            Log.d(TAG, "Sending CLI command: ${String(data).trim()}, char properties: ${characteristic.properties}")
+        gatt.setCharacteristicNotification(rx, true)
+        Log.i(TAG, "Subscribing to the Flipper serial characteristic...")
+        // The result arrives in onDescriptorWrite. The characteristics need an authenticated
+        // link, so on a first connection Android pairs here (PIN shown on the Flipper).
+        val started = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                sendCliCommandApi33(gatt, characteristic, data)
+                gatt.writeDescriptor(descriptor, cccdValue) == BluetoothStatusCodes.SUCCESS
             } else {
-                // For older APIs, set write type based on characteristic properties
-                val writeType = if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) {
-                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                } else {
-                    BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                }
-                characteristic.writeType = writeType
                 @Suppress("DEPRECATION")
-                characteristic.value = data
+                descriptor.value = cccdValue
                 @Suppress("DEPRECATION")
-                gatt.writeCharacteristic(characteristic)
+                gatt.writeDescriptor(descriptor)
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error sending CLI command", e)
+            Log.e(TAG, "Descriptor write failed", e)
             false
         }
+        if (!started) failAttempt(gatt, "Failed to subscribe to the Flipper serial service")
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    private fun sendCliCommandApi33(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, data: ByteArray): Boolean {
-        // Try WRITE_TYPE_NO_RESPONSE first (Flipper CLI serial typically uses this)
-        var result = gatt.writeCharacteristic(characteristic, data, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
-        if (result == BluetoothStatusCodes.SUCCESS) {
-            return true
+    /**
+     * Ask the FAP for a status frame and report READY when any valid frame comes back.
+     * Without an answer the serial service belongs to the Flipper's own RPC (the FAP is not
+     * open), which is reported as an error the user can act on.
+     */
+    private fun startFapProbe(g: BluetoothGatt) {
+        synchronized(connectLock) {
+            if (isStaleGatt(g)) return
+            fapProbeJob?.cancel()
+            fapAnswered.value = false
+            fapProbeJob = scope.launch {
+                var answered = false
+                var attempt = 1
+                // The Flipper asks for pairing on every connection and its RX characteristic
+                // needs an authenticated link, so on a first connection the probe write cannot
+                // complete until the user has entered the PIN. Time spent pairing is not counted
+                // against the probe (bounded by PAIRING_TIMEOUT_MS).
+                val pairingDeadline = SystemClock.elapsedRealtime() + PAIRING_TIMEOUT_MS
+                fun pairing() = isBonding() && SystemClock.elapsedRealtime() < pairingDeadline
+                while (attempt <= FAP_PROBE_ATTEMPTS) {
+                    if (isStaleGatt(g)) return@launch
+                    if (pairing()) {
+                        delay(PAIRING_POLL_MS)
+                        continue
+                    }
+                    send(FlipperProtocol.createStatusRequest())
+                    answered = withTimeoutOrNull(FAP_PROBE_INTERVAL_MS) { fapAnswered.first { it } } == true
+                    if (answered) break
+                    // Pairing started while waiting: this attempt says nothing about the FAP
+                    if (pairing()) continue
+                    Log.d(TAG, "No Flock protocol reply yet (attempt $attempt/$FAP_PROBE_ATTEMPTS)")
+                    attempt++
+                }
+                synchronized(connectLock) {
+                    if (isStaleGatt(g) || !isActive) return@launch
+                    if (answered) {
+                        Log.i(TAG, "Flock Bridge answered - connection ready")
+                        _connectionState.value = FlipperConnectionState.READY
+                    } else {
+                        Log.e(TAG, "No Flock protocol reply: Flock Bridge is not running on the Flipper")
+                        _lastError.value = FAP_NOT_RUNNING_MESSAGE
+                        _connectionState.value = FlipperConnectionState.ERROR
+                    }
+                }
+            }
         }
-        Log.d(TAG, "WRITE_TYPE_NO_RESPONSE failed ($result), trying WRITE_TYPE_DEFAULT")
-        // Fallback to default write type
-        result = gatt.writeCharacteristic(characteristic, data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
-        return result == BluetoothStatusCodes.SUCCESS
     }
 
     private fun handleReceivedData(data: ByteArray) {
@@ -596,7 +594,7 @@ class FlipperBluetoothClient(private val context: Context) {
             val expectedSize = FlipperProtocol.getExpectedMessageSize(headerBytes)
 
             if (expectedSize <= 0) {
-                // Invalid header (bad version byte or impossible length): drop one
+                // Invalid header (bad version or type byte, impossible length): drop one
                 // byte and resynchronise instead of stalling on it forever.
                 receiveBuffer.removeAt(0)
                 continue
@@ -609,10 +607,10 @@ class FlipperBluetoothClient(private val context: Context) {
             val message = FlipperProtocol.parseMessage(messageData)
             if (message != null) {
                 Log.d(TAG, "Parsed message: ${message::class.simpleName}")
-                scope.launch {
-                    _messages.emit(message)
-                    handleMessage(message)
-                }
+                // Negative error codes are this parser rejecting a frame, not a reply
+                if (message !is FlipperMessage.Error || message.code >= 0) fapAnswered.value = true
+                // Never blocks: the queue drops its oldest entry when full
+                incomingMessages.trySend(message)
             } else {
                 Log.w(TAG, "Failed to parse message of size $expectedSize")
             }
@@ -630,7 +628,7 @@ class FlipperBluetoothClient(private val context: Context) {
             is FlipperMessage.StatusResponse -> _flipperStatus.value = message.status
             is FlipperMessage.WipsAlert -> {
                 val event = FlipperWipsEvent(
-                    type = mapAlertType(message.alert.alertType),
+                    type = message.alert.alertType.toWipsEventType(),
                     ssid = message.alert.ssid,
                     bssid = message.alert.bssids.firstOrNull() ?: "",
                     description = message.alert.description,
@@ -641,18 +639,6 @@ class FlipperBluetoothClient(private val context: Context) {
             }
             else -> {}
         }
-    }
-
-    private fun mapAlertType(type: WipsAlertType): FlipperWipsEventType = when (type) {
-        WipsAlertType.EVIL_TWIN -> FlipperWipsEventType.EVIL_TWIN_DETECTED
-        WipsAlertType.DEAUTH_ATTACK -> FlipperWipsEventType.DEAUTH_DETECTED
-        WipsAlertType.KARMA_ATTACK -> FlipperWipsEventType.KARMA_DETECTED
-        WipsAlertType.HIDDEN_NETWORK_STRONG -> FlipperWipsEventType.HIDDEN_NETWORK_STRONG
-        WipsAlertType.SUSPICIOUS_OPEN_NETWORK -> FlipperWipsEventType.SUSPICIOUS_OPEN_NETWORK
-        WipsAlertType.WEAK_ENCRYPTION -> FlipperWipsEventType.WEAK_ENCRYPTION
-        WipsAlertType.MAC_SPOOFING -> FlipperWipsEventType.MAC_SPOOFING
-        WipsAlertType.ROGUE_AP -> FlipperWipsEventType.ROGUE_AP
-        else -> FlipperWipsEventType.DEAUTH_DETECTED
     }
 
     /**
@@ -810,19 +796,15 @@ class FlipperBluetoothClient(private val context: Context) {
             override fun onScanResult(callbackType: Int, result: android.bluetooth.le.ScanResult) {
                 val device = result.device
                 val name = scanResultName(result)
-                val hasNus = hasNusService(result)
-                val hasCli = hasFlipperCliService(result)
+                val hasSerial = hasFlipperSerialService(result)
 
-                // Debug: log devices with names or Flipper services
-                if (name != null || hasNus || hasCli) {
-                    Log.d(TAG, "BLE scan found: '$name' (${device.address}) RSSI: ${result.rssi} hasNUS: $hasNus hasCLI: $hasCli")
+                // Debug: log devices with names or the Flipper serial service
+                if (name != null || hasSerial) {
+                    Log.d(TAG, "BLE scan found: '$name' (${device.address}) RSSI: ${result.rssi} hasSerial: $hasSerial")
                 }
 
-                // Accept device if: has Flipper name pattern OR has NUS service (FAP running) OR has CLI service (FAP not running)
-                val isFlipperByName = isFlipperDevice(name)
-                val isFlipperByNus = hasNus && name != null
-                val isFlipperByCli = hasCli && name != null  // CLI service means it's a Flipper even without FAP
-                val isLikelyFlipper = isFlipperByName || isFlipperByNus || isFlipperByCli
+                // Likely a Flipper: Flipper name pattern, or the Flipper serial service in the advertisement
+                val isLikelyFlipper = isFlipperDevice(name) || (hasSerial && name != null)
 
                 // Always show devices with names (user may have custom Flipper name like "Ruciro")
                 if (name == null) return
@@ -870,8 +852,9 @@ class FlipperBluetoothClient(private val context: Context) {
             bleScanner?.startScan(null, scanSettings, scanCallback)
             Log.i(TAG, "Started BLE device scan")
 
-            // Auto-stop after timeout
-            scope.launch {
+            // Auto-stop after timeout. Tracked, so the timer of an earlier scan cannot stop this one.
+            scanTimeoutJob?.cancel()
+            scanTimeoutJob = scope.launch {
                 delay(timeoutMs)
                 stopDeviceScan()
             }
@@ -905,6 +888,9 @@ class FlipperBluetoothClient(private val context: Context) {
      * Stop scanning for Bluetooth devices.
      */
     fun stopDeviceScan() {
+        // Also when called from the timer itself: the rest of this function does not suspend
+        scanTimeoutJob?.cancel()
+        scanTimeoutJob = null
         if (!_isScanning.value) return
 
         try {
@@ -929,20 +915,12 @@ class FlipperBluetoothClient(private val context: Context) {
     }
 
     /**
-     * Check if a device has the Nordic UART Service UUID (indicates Flipper FAP serial profile).
+     * True when the advertisement lists the Flipper serial service. (The Flipper normally
+     * advertises a 16-bit service UUID, so the name is the usual way to recognise it.)
      */
-    private fun hasNusService(result: android.bluetooth.le.ScanResult): Boolean {
+    private fun hasFlipperSerialService(result: android.bluetooth.le.ScanResult): Boolean {
         val serviceUuids = result.scanRecord?.serviceUuids ?: return false
         return serviceUuids.any { it.uuid == SERVICE_UUID }
-    }
-
-    /**
-     * Check if a device has the Flipper CLI Service UUID (indicates Flipper without FAP running).
-     * This allows detecting Flipper even when Flock Bridge FAP is not running.
-     */
-    private fun hasFlipperCliService(result: android.bluetooth.le.ScanResult): Boolean {
-        val serviceUuids = result.scanRecord?.serviceUuids ?: return false
-        return serviceUuids.any { it.uuid == FLIPPER_SERIAL_SERVICE_UUID }
     }
 
     /**
@@ -1015,7 +993,32 @@ enum class FlipperWipsEventType {
     SUSPICIOUS_OPEN_NETWORK,
     WEAK_ENCRYPTION,
     MAC_SPOOFING,
-    ROGUE_AP
+    ROGUE_AP,
+    CHANNEL_INTERFERENCE,
+    SIGNAL_ANOMALY,
+    BEACON_FLOOD,
+    /** An alert type this app does not know. Never reported as a specific attack. */
+    UNKNOWN_ANOMALY
+}
+
+/**
+ * The app-side event for a WIPS alert type. Every firmware type has its own event; a type
+ * the app does not know becomes [FlipperWipsEventType.UNKNOWN_ANOMALY] (it used to be
+ * reported as a deauth attack).
+ */
+fun WipsAlertType.toWipsEventType(): FlipperWipsEventType = when (this) {
+    WipsAlertType.EVIL_TWIN -> FlipperWipsEventType.EVIL_TWIN_DETECTED
+    WipsAlertType.DEAUTH_ATTACK -> FlipperWipsEventType.DEAUTH_DETECTED
+    WipsAlertType.KARMA_ATTACK -> FlipperWipsEventType.KARMA_DETECTED
+    WipsAlertType.HIDDEN_NETWORK_STRONG -> FlipperWipsEventType.HIDDEN_NETWORK_STRONG
+    WipsAlertType.SUSPICIOUS_OPEN_NETWORK -> FlipperWipsEventType.SUSPICIOUS_OPEN_NETWORK
+    WipsAlertType.WEAK_ENCRYPTION -> FlipperWipsEventType.WEAK_ENCRYPTION
+    WipsAlertType.CHANNEL_INTERFERENCE -> FlipperWipsEventType.CHANNEL_INTERFERENCE
+    WipsAlertType.MAC_SPOOFING -> FlipperWipsEventType.MAC_SPOOFING
+    WipsAlertType.ROGUE_AP -> FlipperWipsEventType.ROGUE_AP
+    WipsAlertType.SIGNAL_ANOMALY -> FlipperWipsEventType.SIGNAL_ANOMALY
+    WipsAlertType.BEACON_FLOOD -> FlipperWipsEventType.BEACON_FLOOD
+    WipsAlertType.UNKNOWN -> FlipperWipsEventType.UNKNOWN_ANOMALY
 }
 
 data class FlipperWipsEvent(

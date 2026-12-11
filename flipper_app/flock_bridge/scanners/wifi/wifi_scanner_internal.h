@@ -21,6 +21,15 @@
 #define MAX_PROBES 32
 #define NETWORK_TIMEOUT_MS 30000  // Remove networks not seen in 30 seconds
 
+// The ESP32 scans on its own once started and reports a scan-done every few
+// seconds (firmware: a 2-5 s pause between scans plus the scan itself). If
+// nothing WiFi-related arrives for this long while the link is up, the ESP32
+// has most likely reset (it boots with scanning off but still answers
+// heartbeats): send the start command again.
+#define WIFI_REARM_TIMEOUT_MS 20000
+// Retry interval while the start command has not been acknowledged
+#define WIFI_START_RETRY_MS 2000
+
 // Note: External radio protocol commands and structures are defined in
 // ../../helpers/external_radio.h (included via wifi_scanner.h)
 
@@ -38,6 +47,8 @@ struct WifiScanner {
     // State
     bool running;
     uint8_t current_channel;
+    // Tick of the last WiFi frame from the ESP32 (guarded by mutex)
+    uint32_t last_result_tick;
 
     // Network list
     WifiNetworkExtended networks[MAX_NETWORKS];

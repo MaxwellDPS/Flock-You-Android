@@ -6,10 +6,21 @@
 
 #include "sched_internal.h"
 #include "../../helpers/external_radio.h"
+#include <string.h>
 
 #define TAG "SchedCallbacks"
 
 // These callbacks are internal - forward to user-provided callbacks
+//
+// NOTE (verdicts are not forwarded yet): the scanners classify what they see,
+// but the wire structs (FlockSubGhzDetection, FlockBleDevice, FlockIrDetection)
+// have no field for it, so the user callbacks below only receive the base
+// record. Available here and currently dropped:
+//   Sub-GHz: signal_type (SubGhzSignalType: replay, jamming, ...)
+//   BLE:     device->tracker_type, device->spam_type, device->is_following
+//   IR:      signal_type (IrSignalType: repeat, brute force, replay)
+// Forwarding them needs protocol fields (protocol/flock_protocol.h) and wider
+// callback signatures in detection_scheduler.h.
 
 void scheduler_subghz_callback_impl(
     const FlockSubGhzDetection* detection,
@@ -156,6 +167,67 @@ void scheduler_nfc_callback_impl(
 // detection_scheduler_set_external_radio() and is invoked from the external
 // radio worker thread (never from the UART ISR), so taking mutexes is safe.
 
+// External CC1101 capture (ExtRadioRespSubGhzSignal, 0x20).
+// Payload = ExtSubGhzSignal (packed, little-endian, 10 bytes: frequency u32,
+// rssi i8, modulation u8, duration_ms u16, data_len u16) followed by data_len
+// raw FIFO bytes. The ESP32 does not decode protocols, so this becomes an
+// undecoded detection ("EXT RAW", protocol_id 0) delivered through the same
+// callback the internal scanner uses. The raw bytes are not forwarded (the
+// wire struct has no room for them).
+static void scheduler_handle_ext_subghz_signal(
+    DetectionScheduler* scheduler,
+    const uint8_t* data,
+    size_t len) {
+
+    if (!data || len < sizeof(ExtSubGhzSignal)) {
+        FURI_LOG_W(TAG, "External Sub-GHz signal too short: %u bytes", (unsigned)len);
+        return;
+    }
+
+    ExtSubGhzSignal sig;
+    memcpy(&sig, data, sizeof(sig));
+
+    if ((size_t)sig.data_len > len - sizeof(ExtSubGhzSignal)) {
+        FURI_LOG_W(TAG, "External Sub-GHz signal truncated: data_len=%u, available=%u",
+            sig.data_len, (unsigned)(len - sizeof(ExtSubGhzSignal)));
+        // The header is intact; still a detection
+    }
+
+    // Frames that arrive while Sub-GHz is paused / switched off, or while the
+    // source is Internal, are stale: the ESP32 was told to stop.
+    furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
+    bool off = scheduler->subghz_paused || scheduler->user_disabled_subghz ||
+               scheduler->config.radio_sources.subghz_source == RadioSourceInternal;
+    furi_mutex_release(scheduler->mutex);
+    if (off || !scheduler->config.enable_subghz) return;
+
+    // A busy channel refills the CC1101 FIFO continuously: forward at most one
+    // capture per frequency every EXT_SUBGHZ_REPORT_MIN_INTERVAL_MS.
+    // (Only this thread - the external radio worker - touches these fields.)
+    uint32_t now = furi_get_tick();
+    if (sig.frequency == scheduler->ext_subghz_last_report_freq &&
+        scheduler->ext_subghz_last_report_time != 0 &&
+        (now - scheduler->ext_subghz_last_report_time) <
+            furi_ms_to_ticks(EXT_SUBGHZ_REPORT_MIN_INTERVAL_MS)) {
+        return;
+    }
+    scheduler->ext_subghz_last_report_freq = sig.frequency;
+    scheduler->ext_subghz_last_report_time = now ? now : 1;
+
+    FlockSubGhzDetection detection = {
+        .frequency = sig.frequency,
+        .rssi = sig.rssi,
+        // Passed through when it is a known SubGhzModulation value
+        .modulation = (sig.modulation <= ModulationGFSK) ? sig.modulation : ModulationUnknown,
+        .duration_ms = sig.duration_ms,
+        .bandwidth = 0,
+        .protocol_id = 0,  // not decoded
+    };
+    strncpy(detection.protocol_name, "EXT RAW", sizeof(detection.protocol_name) - 1);
+
+    scheduler_subghz_callback_impl(&detection, SubGhzSignalUnknown, scheduler);
+}
+
 void scheduler_external_radio_callback(
     uint8_t cmd,
     const uint8_t* data,
@@ -192,6 +264,21 @@ void scheduler_external_radio_callback(
         }
         break;
     }
+
+    case ExtRadioRespSubGhzSignal:
+        scheduler_handle_ext_subghz_signal(scheduler, data, len);
+        break;
+
+    case ExtRadioRespNrf24Packet:
+        // Sniffed nRF24 payloads have no consumer: there is no wire message
+        // for them and no scanner analyses them. Logged, not forwarded.
+        FURI_LOG_D(TAG, "nRF24 packet from external radio (%u bytes) - no consumer", (unsigned)len);
+        break;
+
+    case ExtRadioRespAck:
+    case ExtRadioRespNack:
+        // Replies to fire-and-forget commands (heartbeat, retune): nothing to do
+        break;
 
     default:
         // Unknown or unhandled response - might be for another module

@@ -5,31 +5,40 @@
 // Alert Emission
 // ============================================================================
 
-bool wips_emit_alert(
+// Emit an alert, deduplicated per (type, dedupe_key). dedupe_key is 6 bytes;
+// NULL = the first BSSID of the alert.
+static bool wips_emit_alert_keyed(
     FlockWipsEngine* engine,
     WipsAlertType type,
     WipsSeverity severity,
     const char* ssid,
     const uint8_t bssids[][6],
     uint8_t bssid_count,
-    const char* description) {
+    const char* description,
+    const uint8_t* dedupe_key) {
 
     uint32_t now = furi_get_tick();
     static const uint8_t no_bssid[6] = {0};
-    const uint8_t* key_bssid = (bssid_count > 0) ? bssids[0] : no_bssid;
+    const uint8_t* key_bssid =
+        dedupe_key ? dedupe_key : ((bssid_count > 0) ? bssids[0] : no_bssid);
 
-    // Suppress repeats of the same alert within the dedupe window
+    // Suppress repeats of the same alert within the dedupe window - unless
+    // this one is more severe than what was reported (escalation gets through)
     for (uint8_t i = 0; i < MAX_ALERT_RECORDS; i++) {
         WipsAlertRecord* r = &engine->alert_records[i];
         if (r->valid && r->type == (uint8_t)type && mac_equals(r->bssid, key_bssid)) {
-            if ((now - r->last_emitted) < furi_ms_to_ticks(WIPS_ALERT_DEDUPE_MS)) {
+            // WipsSeverity counts down: Critical = 0 ... Info = 4, so "not
+            // more severe than last time" is a numerically greater-or-equal value
+            if ((now - r->last_emitted) < furi_ms_to_ticks(WIPS_ALERT_DEDUPE_MS) &&
+                (uint8_t)severity >= r->severity) {
                 return false;
             }
-            r->valid = false;  // expired; re-recorded below
+            r->valid = false;  // expired or escalated; re-recorded below
         }
     }
     WipsAlertRecord* rec = &engine->alert_records[engine->alert_record_head];
     rec->type = (uint8_t)type;
+    rec->severity = (uint8_t)severity;
     memcpy(rec->bssid, key_bssid, 6);
     rec->last_emitted = now;
     rec->valid = true;
@@ -61,6 +70,18 @@ bool wips_emit_alert(
     return true;
 }
 
+bool wips_emit_alert(
+    FlockWipsEngine* engine,
+    WipsAlertType type,
+    WipsSeverity severity,
+    const char* ssid,
+    const uint8_t bssids[][6],
+    uint8_t bssid_count,
+    const char* description) {
+    return wips_emit_alert_keyed(
+        engine, type, severity, ssid, bssids, bssid_count, description, NULL);
+}
+
 // ============================================================================
 // Engine Lifecycle
 // ============================================================================
@@ -81,7 +102,13 @@ FlockWipsEngine* flock_wips_engine_alloc(void) {
     engine->config.detect_suspicious_open = true;
     engine->config.hidden_strong_rssi_threshold = -55;
     engine->config.deauth_detection_window_ms = 5000;
-    engine->config.deauth_threshold_count = 10;
+    // Frames OBSERVED per window for the Critical "flood" alert. The ESP32
+    // monitor hops 13 channels and pauses for scans, so it hears one channel
+    // for well under a tenth of the window: 5 observed frames correspond to a
+    // sustained flood of tens of frames on air. (10 was only reachable by
+    // floods above ~35 frames/s.) Lowering this makes the detector more
+    // sensitive, never less; sub-threshold deauths alert at High regardless.
+    engine->config.deauth_threshold_count = 5;
 
     engine->mutex = furi_mutex_alloc(FuriMutexTypeNormal);
 
@@ -158,6 +185,9 @@ uint8_t flock_wips_engine_analyze(
         alert_count += wips_detect_weak_encryption(engine, net);
         alert_count += wips_detect_suspicious_open(engine, net);
 
+        // Karma: one BSSID advertising / answering for several SSIDs
+        wips_record_bssid_ssid(engine, net->bssid, net->ssid);
+
         // Update known networks database
         wips_update_known_networks(engine, net, furi_get_tick());
     }
@@ -181,6 +211,9 @@ uint8_t flock_wips_engine_analyze_network(
         alert_count += wips_detect_evil_twin(engine, network);
         alert_count += wips_detect_weak_encryption(engine, network);
         alert_count += wips_detect_suspicious_open(engine, network);
+        // Karma: one BSSID advertising / answering for several SSIDs. The
+        // caller must deliver a known BSSID again when it shows a new SSID.
+        wips_record_bssid_ssid(engine, network->bssid, network->ssid);
         wips_update_known_networks(engine, network, furi_get_tick());
     }
 
@@ -195,9 +228,11 @@ uint8_t flock_wips_engine_analyze_network(
 void flock_wips_engine_record_deauth(
     FlockWipsEngine* engine,
     const uint8_t* bssid,
-    const uint8_t* client_mac) {
+    const uint8_t* client_mac,
+    uint32_t frame_count) {
 
     if (!engine || !bssid) return;
+    if (frame_count == 0) frame_count = 1;
 
     furi_mutex_acquire(engine->mutex, FuriWaitForever);
 
@@ -210,12 +245,42 @@ void flock_wips_engine_record_deauth(
         memset(record->client_mac, 0, 6);
     }
     record->timestamp = furi_get_tick();
+    record->count = (frame_count > UINT16_MAX) ? UINT16_MAX : (uint16_t)frame_count;
     record->valid = true;
 
     engine->deauth_record_head = (engine->deauth_record_head + 1) % MAX_DEAUTH_RECORDS;
 
-    // Check for deauth attack
-    wips_check_deauth_attack(engine, bssid);
+    // Flood? (Critical alert)
+    bool flood = wips_check_deauth_attack(engine, bssid);
+
+    // Below the flood threshold the deauth is still reported at High, as every
+    // deauth report was before the flood detector existed: a handful of
+    // targeted deauths is exactly what a handshake capture or a forced
+    // reconnect to a rogue AP looks like, and the monitor only sits on a given
+    // channel for a fraction of the time, so "few observed" does not mean "few
+    // sent". Repeats are suppressed per (AP, victim) pair for the dedupe
+    // window, so a second victim of the same AP still alerts.
+    if (!flood && engine->config.detect_deauth) {
+        static const uint8_t broadcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+        bool is_broadcast = client_mac && mac_equals(client_mac, broadcast);
+
+        uint8_t bssids[2][6];
+        memcpy(bssids[0], bssid, 6);
+        uint8_t n = 1;
+        uint8_t pair_key[6];
+        memcpy(pair_key, bssid, 6);
+        if (client_mac) {
+            memcpy(bssids[1], client_mac, 6);
+            n = 2;
+            for (uint8_t i = 0; i < 6; i++) pair_key[i] ^= client_mac[i];
+        }
+
+        char desc[64];
+        snprintf(desc, sizeof(desc), "Deauth frames observed (%lu)%s",
+            (unsigned long)frame_count, is_broadcast ? ", broadcast" : "");
+        wips_emit_alert_keyed(engine, WipsAlertDeauthAttack, WipsSeverityHigh,
+            NULL, bssids, n, desc, pair_key);
+    }
 
     furi_mutex_release(engine->mutex);
 }
@@ -228,20 +293,7 @@ void flock_wips_engine_record_probe_response(
     if (!engine || !bssid || !ssid) return;
 
     furi_mutex_acquire(engine->mutex, FuriWaitForever);
-
-    // Check for karma attack before recording
-    wips_check_karma_attack(engine, bssid, ssid);
-
-    // Store probe response in circular buffer
-    ProbeResponseRecord* record = &engine->probe_responses[engine->probe_response_head];
-    memcpy(record->bssid, bssid, 6);
-    strncpy(record->ssid, ssid, sizeof(record->ssid) - 1);
-    record->ssid[sizeof(record->ssid) - 1] = '\0';
-    record->timestamp = furi_get_tick();
-    record->valid = true;
-
-    engine->probe_response_head = (engine->probe_response_head + 1) % MAX_PROBE_RESPONSES;
-
+    wips_record_bssid_ssid(engine, bssid, ssid);
     furi_mutex_release(engine->mutex);
 }
 

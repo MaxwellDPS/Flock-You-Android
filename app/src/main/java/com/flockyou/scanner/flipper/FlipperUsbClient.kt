@@ -16,6 +16,8 @@ import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import com.hoho.android.usbserial.util.SerialInputOutputManager
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import java.util.concurrent.Executors
 
@@ -42,18 +44,30 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
         private const val FAP_REENUMERATE_DELAY_MS = 1_500L
         /** Port of the Flock protocol: the second CDC interface (port 0 is the Flipper CLI). */
         private const val FLOCK_PORT_INDEX = 1
+        private const val MESSAGE_QUEUE_CAPACITY = 256
     }
 
     private val usbManager: UsbManager? = context.getSystemService(Context.USB_SERVICE) as? UsbManager
 
     private var usbConnection: UsbDeviceConnection? = null
-    private var serialPort: UsbSerialPort? = null
-    private var ioManager: SerialInputOutputManager? = null
+    @Volatile private var serialPort: UsbSerialPort? = null
+    @Volatile private var ioManager: SerialInputOutputManager? = null
 
-    // FAP launch tracking
-    @Volatile private var isLaunchingFap = false
-    @Volatile private var fapReenumerateAttempts = 0
-    private var pendingDevice: UsbDevice? = null
+    // The one connection attempt in progress (open, FAP launch, re-enumeration waits).
+    // connectJob and the three fields above are guarded by connectLock.
+    private val connectLock = Any()
+    private var connectJob: Job? = null
+
+    // True while runConnect waits for the Flipper to come back after a FAP launch; the
+    // detach broadcast of that re-enumeration must not cancel the connect.
+    @Volatile private var expectingReenumeration = false
+
+    /**
+     * Whether plugging a Flipper in connects to it. Off until the owner says otherwise: the
+     * attach broadcast arrives whatever the Flipper settings are, so the manager sets this
+     * from them (integration switch, "Auto-connect USB", connection preference).
+     */
+    @Volatile var autoConnectOnAttach: Boolean = false
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val executor = Executors.newSingleThreadExecutor()
@@ -63,6 +77,13 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
 
     private val _messages = MutableSharedFlow<FlipperMessage>(extraBufferCapacity = 64)
     val messages: SharedFlow<FlipperMessage> = _messages.asSharedFlow()
+
+    // Parsed frames in arrival order. One coroutine drains it, so subscribers see messages
+    // in the order the Flipper sent them (a coroutine per message did not guarantee that).
+    private val incomingMessages = Channel<FlipperMessage>(
+        capacity = MESSAGE_QUEUE_CAPACITY,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
 
     // Dynamic receive buffer with max size limit to handle large messages
     private val maxBufferSize = 65536 // 64KB max
@@ -88,7 +109,12 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
                         device?.let { connectToDevice(it) }
                     } else {
                         Log.w(TAG, "USB permission denied")
-                        _connectionState.value = FlipperConnectionState.ERROR
+                        synchronized(connectLock) {
+                            // Not while a link is up: a late denial must not mark it broken
+                            if (serialPort == null && connectJob?.isActive != true) {
+                                _connectionState.value = FlipperConnectionState.ERROR
+                            }
+                        }
                     }
                 }
             }
@@ -106,8 +132,12 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
                         intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
                     }
                     if (isFlipperDevice(device)) {
-                        Log.i(TAG, "Flipper Zero attached via USB")
-                        device?.let { connect(it) }
+                        if (autoConnectOnAttach) {
+                            Log.i(TAG, "Flipper Zero attached via USB")
+                            device?.let { connect(it) }
+                        } else {
+                            Log.i(TAG, "Flipper Zero attached via USB; auto-connect is off")
+                        }
                     }
                 }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
@@ -118,8 +148,16 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
                         intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
                     }
                     if (isFlipperDevice(device)) {
-                        Log.i(TAG, "Flipper Zero detached")
-                        disconnect()
+                        if (expectingReenumeration) {
+                            // Starting the FAP switches the Flipper to dual CDC, which drops it
+                            // off the bus for a moment. That detach is part of the launch:
+                            // cancelling the connect here would leave the first connect
+                            // DISCONNECTED every time.
+                            Log.i(TAG, "Flipper Zero re-enumerating after FAP launch")
+                        } else {
+                            Log.i(TAG, "Flipper Zero detached")
+                            disconnect()
+                        }
                     }
                 }
             }
@@ -133,6 +171,11 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
         // Delay receiver registration to avoid race conditions
         // Receivers will be registered on first use
         isInitialized = true
+        scope.launch {
+            for (message in incomingMessages) {
+                _messages.emit(message)
+            }
+        }
     }
 
     /**
@@ -183,213 +226,266 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
 
     fun connect(device: UsbDevice) {
         ensureReceiversRegistered()
-        try {
-            val manager = usbManager
-            if (manager == null) {
-                Log.e(TAG, "USB Manager not available")
-                _connectionState.value = FlipperConnectionState.ERROR
+        synchronized(connectLock) {
+            // One attempt at a time. The attach receiver, the reconnect loop and a manual
+            // connect can all ask at once (a FAP launch re-enumerates the device, which looks
+            // like a new attach); a second attempt used to overwrite the first one's
+            // connection without closing it.
+            if (connectJob?.isActive == true) {
+                Log.d(TAG, "USB connection attempt already in progress, ignoring another request")
                 return
             }
-
-            Log.i(TAG, "Connecting to Flipper Zero: ${device.deviceName}")
-            _connectionState.value = FlipperConnectionState.CONNECTING
-
-            if (!manager.hasPermission(device)) {
-                Log.i(TAG, "Requesting USB permission")
-                // Create explicit intent with package to satisfy Android 14+ requirements
-                val intent = Intent(ACTION_USB_PERMISSION).apply {
-                    setPackage(context.packageName)
-                }
-                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    PendingIntent.FLAG_MUTABLE
-                } else {
-                    0
-                }
-                val permissionIntent = PendingIntent.getBroadcast(context, 0, intent, flags)
-                manager.requestPermission(device, permissionIntent)
+            if (serialPort != null && _connectionState.value == FlipperConnectionState.READY) {
+                Log.d(TAG, "Already connected via USB, ignoring another request")
                 return
             }
-
-            connectToDevice(device)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error connecting to device", e)
-            _connectionState.value = FlipperConnectionState.ERROR
-        }
-    }
-
-    private fun connectToDevice(device: UsbDevice) {
-        // Store device for potential FAP launch reconnection
-        pendingDevice = device
-
-        scope.launch {
             try {
                 val manager = usbManager
                 if (manager == null) {
                     Log.e(TAG, "USB Manager not available")
                     _connectionState.value = FlipperConnectionState.ERROR
-                    return@launch
+                    return
                 }
 
-                val driver = findDriver(device)
-                if (driver == null) {
-                    Log.e(TAG, "No driver found for device")
-                    _connectionState.value = FlipperConnectionState.ERROR
-                    return@launch
+                Log.i(TAG, "Connecting to Flipper Zero: ${device.deviceName}")
+                _connectionState.value = FlipperConnectionState.CONNECTING
+
+                if (!manager.hasPermission(device)) {
+                    requestPermission(manager, device)
+                    return
                 }
 
-                val connection = manager.openDevice(device)
-                if (connection == null) {
-                    Log.e(TAG, "Failed to open USB connection")
-                    _connectionState.value = FlipperConnectionState.ERROR
-                    return@launch
-                }
-
-                usbConnection = connection
-
-                // Check if driver has any ports
-                if (driver.ports.isEmpty()) {
-                    Log.e(TAG, "No serial ports found for device")
-                    closeUsbConnectionQuietly(connection)
-                    _connectionState.value = FlipperConnectionState.ERROR
-                    return@launch
-                }
-
-                val portCount = driver.ports.size
-                Log.i(TAG, "Found $portCount CDC port(s)")
-
-                // Single CDC port means FAP is not running - launch it via CLI
-                if (portCount == 1 && !isLaunchingFap) {
-                    Log.i(TAG, "Single CDC port detected - FAP not running, launching it")
-                    launchFapViaCli(device, driver, connection)
-                    return@launch
-                }
-
-                // The Flock protocol runs on the second CDC interface. With only one
-                // interface (after a FAP launch the device may not have re-enumerated yet, or
-                // the FAP did not start) port 0 is the Flipper CLI: frames sent there would go
-                // to the Flipper shell. Re-enumerate a few times, then fail clearly.
-                if (portCount <= FLOCK_PORT_INDEX) {
-                    closeUsbConnectionQuietly(connection)
-                    if (fapReenumerateAttempts < FAP_REENUMERATE_ATTEMPTS) {
-                        fapReenumerateAttempts++
-                        Log.w(TAG, "Only $portCount CDC port(s) after FAP launch, re-enumerating " +
-                            "(attempt $fapReenumerateAttempts/$FAP_REENUMERATE_ATTEMPTS)")
-                        delay(FAP_REENUMERATE_DELAY_MS)
-                        connect(findFlipperDevices().firstOrNull() ?: device)
-                        return@launch
-                    }
-                    Log.e(TAG, "Flock Bridge FAP did not start: the Flipper still exposes only the CLI port. " +
-                        "Check that $FAP_PATH exists on the Flipper.")
-                    isLaunchingFap = false
-                    fapReenumerateAttempts = 0
-                    _connectionState.value = FlipperConnectionState.ERROR
-                    return@launch
-                }
-                val portIndex = FLOCK_PORT_INDEX
-                Log.i(TAG, "Using port $portIndex")
-
-                // Reset FAP launch state
-                isLaunchingFap = false
-                fapReenumerateAttempts = 0
-
-                val port = driver.ports[portIndex]
-                port.open(connection)
-                port.setParameters(BAUD_RATE, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-                port.dtr = true
-                port.rts = true
-
-                serialPort = port
-
-                val listener = object : SerialInputOutputManager.Listener {
-                    override fun onNewData(data: ByteArray) {
-                        handleReceivedData(data)
-                    }
-
-                    override fun onRunError(e: Exception) {
-                        Log.e(TAG, "USB I/O error", e)
-                        scope.launch {
-                            disconnect()
-                            _connectionState.value = FlipperConnectionState.ERROR
-                        }
-                    }
-                }
-
-                ioManager = SerialInputOutputManager(port, listener).also {
-                    executor.submit(it)
-                }
-
-                _connectionState.value = FlipperConnectionState.READY
-                Log.i(TAG, "Connected to Flipper Zero via USB on port $portIndex of $portCount")
-
-            } catch (e: CancellationException) {
-                throw e
+                startConnectJobLocked(device)
             } catch (e: Exception) {
-                Log.e(TAG, "Connection failed", e)
-                // Do not leak the device connection if the port never became usable
-                if (serialPort == null) {
-                    usbConnection?.let { closeUsbConnectionQuietly(it) }
-                }
+                Log.e(TAG, "Error connecting to device", e)
                 _connectionState.value = FlipperConnectionState.ERROR
-                isLaunchingFap = false
             }
         }
     }
 
-    private fun closeUsbConnectionQuietly(connection: UsbDeviceConnection) {
+    private fun requestPermission(manager: UsbManager, device: UsbDevice) {
+        Log.i(TAG, "Requesting USB permission")
+        // Create explicit intent with package to satisfy Android 14+ requirements
+        val intent = Intent(ACTION_USB_PERMISSION).apply {
+            setPackage(context.packageName)
+        }
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PendingIntent.FLAG_MUTABLE
+        } else {
+            0
+        }
+        val permissionIntent = PendingIntent.getBroadcast(context, 0, intent, flags)
+        manager.requestPermission(device, permissionIntent)
+    }
+
+    /** Permission was granted for [device]: carry on with the connection. */
+    private fun connectToDevice(device: UsbDevice) {
+        synchronized(connectLock) {
+            if (connectJob?.isActive == true) return
+            if (serialPort != null && _connectionState.value == FlipperConnectionState.READY) return
+            startConnectJobLocked(device)
+        }
+    }
+
+    /** Start the single connection job. Call with connectLock held and no job active. */
+    private fun startConnectJobLocked(device: UsbDevice) {
+        connectJob = scope.launch { runConnect(device) }
+    }
+
+    /**
+     * One whole connection attempt, including the FAP launch and the waits for the device to
+     * re-enumerate. It runs in [connectJob], so disconnect() cancels every pending step, and
+     * every connection it opens is closed again unless it became the live link.
+     */
+    private suspend fun runConnect(initialDevice: UsbDevice) {
+        val job = currentCoroutineContext()[Job]
+        var device = initialDevice
+        var fapLaunched = false
+        var reenumerateAttempts = 0
+        try {
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val manager = usbManager
+                if (manager == null) {
+                    Log.e(TAG, "USB Manager not available")
+                    failAttempt(job)
+                    return
+                }
+                if (!manager.hasPermission(device)) {
+                    // After a re-enumeration the device can need permission again. The
+                    // permission receiver starts a new attempt when it is granted.
+                    requestPermission(manager, device)
+                    return
+                }
+                val driver = findDriver(device)
+                if (driver == null) {
+                    Log.e(TAG, "No driver found for device")
+                    failAttempt(job)
+                    return
+                }
+                val connection = manager.openDevice(device)
+                if (connection == null) {
+                    Log.e(TAG, "Failed to open USB connection")
+                    failAttempt(job)
+                    return
+                }
+
+                var handedOver = false
+                try {
+                    val portCount = driver.ports.size
+                    Log.i(TAG, "Found $portCount CDC port(s)")
+                    if (portCount == 0) {
+                        Log.e(TAG, "No serial ports found for device")
+                        failAttempt(job)
+                        return
+                    }
+
+                    if (portCount > FLOCK_PORT_INDEX) {
+                        handedOver = openFlockPort(job, driver, connection, portCount)
+                        return
+                    }
+
+                    // The Flock protocol runs on the second CDC interface. With only one
+                    // interface, port 0 is the Flipper CLI: frames sent there would go to the
+                    // Flipper shell. Launch the FAP once, then wait for the device to
+                    // re-enumerate with both interfaces.
+                    if (!fapLaunched) {
+                        Log.i(TAG, "Single CDC port detected - FAP not running, launching it")
+                        publishIfCurrent(job, FlipperConnectionState.LAUNCHING_FAP)
+                        sendFapLaunchCommand(driver, connection)
+                        fapLaunched = true
+                    } else if (reenumerateAttempts < FAP_REENUMERATE_ATTEMPTS) {
+                        reenumerateAttempts++
+                        Log.w(TAG, "Only $portCount CDC port(s) after FAP launch, re-enumerating " +
+                            "(attempt $reenumerateAttempts/$FAP_REENUMERATE_ATTEMPTS)")
+                    } else {
+                        Log.e(TAG, "Flock Bridge FAP did not start: the Flipper still exposes only the CLI port. " +
+                            "Check that $FAP_PATH exists on the Flipper.")
+                        failAttempt(job)
+                        return
+                    }
+                } finally {
+                    if (!handedOver) closeQuietly(connection)
+                }
+
+                // Cancelled by disconnect(): the wait ends here and nothing reconnects.
+                expectingReenumeration = true
+                try {
+                    delay(if (reenumerateAttempts == 0) FAP_LAUNCH_DELAY_MS + FAP_RECONNECT_DELAY_MS else FAP_REENUMERATE_DELAY_MS)
+                } finally {
+                    expectingReenumeration = false
+                }
+
+                // The device re-enumerates when the FAP switches to dual CDC, so look it up
+                // again: the old UsbDevice still describes the single-interface configuration.
+                device = findFlipperDevices().firstOrNull() ?: device
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Connection failed", e)
+            failAttempt(job)
+        }
+    }
+
+    /** Publish ERROR for the attempt running in [job], unless it was cancelled meanwhile. */
+    private fun failAttempt(job: Job?) = publishIfCurrent(job, FlipperConnectionState.ERROR)
+
+    private fun publishIfCurrent(job: Job?, state: FlipperConnectionState) {
+        synchronized(connectLock) {
+            if (job?.isActive == true && connectJob === job) _connectionState.value = state
+        }
+    }
+
+    /**
+     * Open the Flock protocol port on [connection] and make it the live link.
+     * @return true if [connection] now belongs to the live link; false if it must be closed.
+     */
+    private fun openFlockPort(
+        job: Job?,
+        driver: com.hoho.android.usbserial.driver.UsbSerialDriver,
+        connection: UsbDeviceConnection,
+        portCount: Int
+    ): Boolean {
+        val port = driver.ports[FLOCK_PORT_INDEX]
+        Log.i(TAG, "Using port $FLOCK_PORT_INDEX")
+        try {
+            port.open(connection)
+            port.setParameters(BAUD_RATE, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+            port.dtr = true
+            port.rts = true
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not open the Flock serial port", e)
+            try { port.close() } catch (_: Exception) {}
+            failAttempt(job)
+            return false
+        }
+
+        synchronized(connectLock) {
+            if (job?.isActive != true || connectJob !== job) {
+                // disconnect() ran while the port was being opened
+                try { port.close() } catch (_: Exception) {}
+                return false
+            }
+            // Nothing should be live here; close it rather than leak it if something is.
+            closeLinkLocked()
+
+            lateinit var manager: SerialInputOutputManager
+            val listener = object : SerialInputOutputManager.Listener {
+                override fun onNewData(data: ByteArray) {
+                    if (ioManager === manager) handleReceivedData(data)
+                }
+
+                override fun onRunError(e: Exception) {
+                    Log.e(TAG, "USB I/O error", e)
+                    scope.launch {
+                        // Only the live link may report its failure: an old reader that
+                        // stops late must not tear down a newer connection.
+                        synchronized(connectLock) {
+                            if (ioManager !== manager) return@launch
+                            closeLinkLocked()
+                            _connectionState.value = FlipperConnectionState.ERROR
+                        }
+                    }
+                }
+            }
+            manager = SerialInputOutputManager(port, listener)
+            usbConnection = connection
+            serialPort = port
+            ioManager = manager
+            synchronized(receiveLock) { receiveBufferPosition = 0 }
+            executor.submit(manager)
+
+            _connectionState.value = FlipperConnectionState.READY
+            Log.i(TAG, "Connected to Flipper Zero via USB on port $FLOCK_PORT_INDEX of $portCount")
+            return true
+        }
+    }
+
+    private fun closeQuietly(connection: UsbDeviceConnection) {
         try {
             connection.close()
         } catch (e: Exception) {
             Log.w(TAG, "Error closing USB connection", e)
         }
-        if (usbConnection === connection) {
-            usbConnection = null
-        }
     }
 
-    private suspend fun launchFapViaCli(
-        device: UsbDevice,
+    /** Ask the Flipper CLI (port 0) to start the FAP. The caller closes [connection]. */
+    private fun sendFapLaunchCommand(
         driver: com.hoho.android.usbserial.driver.UsbSerialDriver,
         connection: UsbDeviceConnection
     ) {
-        isLaunchingFap = true
-        _connectionState.value = FlipperConnectionState.LAUNCHING_FAP
         Log.i(TAG, "Launching FAP via CLI: $FAP_LAUNCH_COMMAND")
-
+        val cliPort = driver.ports[0]
         try {
-            // Open CLI port (port 0)
-            val cliPort = driver.ports[0]
             cliPort.open(connection)
             cliPort.setParameters(BAUD_RATE, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
             cliPort.dtr = true
             cliPort.rts = true
-
-            // Send the loader command
-            val data = FAP_LAUNCH_COMMAND.toByteArray(Charsets.UTF_8)
-            cliPort.write(data, 1000)
+            cliPort.write(FAP_LAUNCH_COMMAND.toByteArray(Charsets.UTF_8), 1000)
             Log.i(TAG, "FAP launch command sent, waiting for FAP to start...")
-
-            // Close CLI port
-            cliPort.close()
-            connection.close()
-            usbConnection = null
-
-            // Wait for FAP to start and initialize dual CDC mode
-            delay(FAP_LAUNCH_DELAY_MS)
-
-            // Small delay before reconnecting
-            delay(FAP_RECONNECT_DELAY_MS)
-
-            // Reconnect - FAP should now be running with dual CDC mode. The device
-            // re-enumerates when the FAP switches to dual CDC, so look it up again: the old
-            // UsbDevice still describes the single-interface configuration.
-            Log.i(TAG, "Reconnecting to device to connect to FAP on port 1...")
-            fapReenumerateAttempts = 0
-            connect(findFlipperDevices().firstOrNull() ?: device)
-
-        } catch (e: Exception) {
-            Log.e(TAG, "Error launching FAP via CLI", e)
-            _connectionState.value = FlipperConnectionState.ERROR
-            isLaunchingFap = false
+        } finally {
+            try { cliPort.close() } catch (_: Exception) {}
         }
     }
 
@@ -479,7 +575,8 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
             receiveBufferPosition -= expectedSize
 
             if (message != null) {
-                scope.launch { _messages.emit(message) }
+                // Never blocks: the queue drops its oldest entry when full
+                incomingMessages.trySend(message)
             }
         }
     }
@@ -523,9 +620,21 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
 
     fun disconnect() {
         Log.i(TAG, "Disconnecting from Flipper Zero USB")
+        synchronized(connectLock) {
+            // Cancels a pending FAP launch / re-enumeration wait too, so nothing reconnects later
+            connectJob?.cancel()
+            connectJob = null
+            closeLinkLocked()
+            _connectionState.value = FlipperConnectionState.DISCONNECTED
+        }
+    }
 
-        ioManager?.listener = null
-        ioManager?.stop()
+    /** Close the live link, if any. Call with connectLock held. */
+    private fun closeLinkLocked() {
+        ioManager?.let {
+            it.listener = null
+            try { it.stop() } catch (_: Exception) {}
+        }
         ioManager = null
 
         try { serialPort?.close() } catch (_: Exception) {}
@@ -535,10 +644,6 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
         usbConnection = null
 
         synchronized(receiveLock) { receiveBufferPosition = 0 }
-        isLaunchingFap = false
-        fapReenumerateAttempts = 0
-        pendingDevice = null
-        _connectionState.value = FlipperConnectionState.DISCONNECTED
     }
 
     fun destroy() {
@@ -552,6 +657,7 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
             receiversRegistered = false
         }
 
+        incomingMessages.close()
         scope.cancel()
         executor.shutdown()
     }

@@ -42,7 +42,8 @@ DetectionScheduler* detection_scheduler_alloc(void) {
     scheduler->config.wifi_monitor_probes = true;
     scheduler->config.wifi_detect_deauths = true;
 
-    // Default radio sources: Auto (prefer external if available)
+    // Default radio sources: Auto (Sub-GHz: internal, plus external when
+    // available; BLE: external, the only source there is)
     scheduler->config.radio_sources.subghz_source = RadioSourceAuto;
     scheduler->config.radio_sources.ble_source = RadioSourceAuto;
     scheduler->config.radio_sources.wifi_source = RadioSourceExternal;
@@ -159,7 +160,7 @@ static void allocate_scanners_on_demand(DetectionScheduler* scheduler) {
                 .callback_context = scheduler,
             };
             ble_scanner_configure(scheduler->ble_internal, &ble_config);
-            FURI_LOG_I(TAG, "BLE scanner allocated (on-demand)");
+            FURI_LOG_I(TAG, "BLE advertisement analyser allocated (fed by the external radio)");
         } else {
             FURI_LOG_E(TAG, "Failed to allocate BLE scanner");
         }
@@ -223,7 +224,7 @@ bool detection_scheduler_start(DetectionScheduler* scheduler) {
     scheduler->subghz_frequency_index = 0;
 
     scheduler->scheduler_thread = furi_thread_alloc_ex(
-        "DetectionScheduler", 2048, scheduler_thread_func, scheduler);  // Reduced from 4096
+        "DetectionScheduler", 3072, scheduler_thread_func, scheduler);  // NFC card reads and their report chain run on this thread
     furi_thread_start(scheduler->scheduler_thread);
 
     furi_mutex_release(scheduler->mutex);
@@ -349,10 +350,14 @@ void detection_scheduler_pause_subghz(DetectionScheduler* scheduler, bool pause)
                 scheduler->subghz_stopped_by_pause = true;
             }
         }
-        if (scheduler->external_radio && external_radio_is_connected(scheduler->external_radio)) {
-            external_radio_send_command(scheduler->external_radio, ExtRadioCmdSubGhzRxStop, NULL, 0);
+        // Park the external CC1101 only if the scheduler put it into RX
+        if (scheduler->ext_subghz_rx_active) {
+            if (scheduler->external_radio && external_radio_is_connected(scheduler->external_radio)) {
+                external_radio_send_command(scheduler->external_radio, ExtRadioCmdSubGhzRxStop, NULL, 0);
+            }
+            scheduler->ext_subghz_rx_active = false;
         }
-    } else if (was_paused) {
+    } else if (was_paused && !scheduler->should_stop) {
         furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
         bool user_disabled = scheduler->user_disabled_subghz;
         furi_mutex_release(scheduler->mutex);
@@ -363,9 +368,26 @@ void detection_scheduler_pause_subghz(DetectionScheduler* scheduler, bool pause)
             subghz_scanner_start(scheduler->subghz_internal, freq);
         }
         scheduler->subghz_stopped_by_pause = false;
-        if (scheduler->external_radio && external_radio_is_connected(scheduler->external_radio)) {
-            external_radio_send_command(scheduler->external_radio, ExtRadioCmdSubGhzRxStart, NULL, 0);
+
+        // Resume external RX only when the external source is in use (never
+        // when the source is Internal). The scheduler thread would do this
+        // within a second anyway; doing it here avoids the gap.
+        if (scheduler->ext_subghz_selected && !user_disabled && !scheduler->ext_subghz_rx_active &&
+            scheduler->external_radio && external_radio_is_connected(scheduler->external_radio)) {
+            uint32_t freq = SUBGHZ_FREQUENCIES[scheduler->subghz_frequency_index];
+            uint8_t freq_cmd[4] = {
+                (freq >> 24) & 0xFF, (freq >> 16) & 0xFF, (freq >> 8) & 0xFF, freq & 0xFF};
+            external_radio_send_command(
+                scheduler->external_radio, ExtRadioCmdSubGhzSetFreq, freq_cmd, 4);
+            if (external_radio_send_command(
+                    scheduler->external_radio, ExtRadioCmdSubGhzRxStart, NULL, 0)) {
+                scheduler->ext_subghz_rx_active = true;
+                scheduler->ext_subghz_rx_started_at = furi_get_tick();
+            }
         }
+    } else if (was_paused) {
+        // Scheduler is shutting down: nothing is restarted
+        scheduler->subghz_stopped_by_pause = false;
     }
 
     furi_mutex_release(scheduler->radio_ctl_mutex);
@@ -380,10 +402,8 @@ void detection_scheduler_pause_ble(DetectionScheduler* scheduler, bool pause) {
     scheduler->ble_paused = pause;
     furi_mutex_release(scheduler->mutex);
 
+    // There is no internal BLE scan to stop (see ble_scanner.c)
     if (pause) {
-        if (scheduler->ble_internal && ble_scanner_is_running(scheduler->ble_internal)) {
-            ble_scanner_stop(scheduler->ble_internal);
-        }
         if (scheduler->external_radio && external_radio_is_connected(scheduler->external_radio)) {
             external_radio_send_command(scheduler->external_radio, ExtRadioCmdBleScanStop, NULL, 0);
         }
@@ -449,9 +469,6 @@ void detection_scheduler_set_user_enabled(
     if (!subghz && scheduler->subghz_internal && subghz_scanner_is_running(scheduler->subghz_internal)) {
         subghz_scanner_stop(scheduler->subghz_internal);
     }
-    if (!ble && scheduler->ble_internal && ble_scanner_is_running(scheduler->ble_internal)) {
-        ble_scanner_stop(scheduler->ble_internal);
-    }
     if (!wifi && scheduler->wifi && wifi_scanner_is_running(scheduler->wifi)) {
         wifi_scanner_stop(scheduler->wifi);
     }
@@ -511,63 +528,23 @@ void detection_scheduler_set_bt_serial(
     DetectionScheduler* scheduler,
     FlockBtSerial* bt_serial) {
 
-    if (!scheduler) return;
-
-    furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
-    scheduler->bt_serial = bt_serial;
-    furi_mutex_release(scheduler->mutex);
-
-    if (bt_serial) {
-        FURI_LOG_I(TAG, "BT serial set - time-multiplexed BLE scanning enabled");
-    } else {
-        FURI_LOG_I(TAG, "BT serial cleared - time-multiplexed BLE scanning disabled");
-    }
+    // Kept for callers; intentionally does nothing. The scheduler used to
+    // pause BT Serial (dropping the phone link) around an internal BLE scan.
+    // That scan cannot receive advertisements (see ble_scanner.c), so the
+    // scheduler never touches the phone link any more.
+    UNUSED(scheduler);
+    UNUSED(bt_serial);
 }
 
 bool detection_scheduler_can_ble_scan(DetectionScheduler* scheduler) {
     if (!scheduler) return false;
 
+    // BLE advertisements can only come from an external radio that reports
+    // EXT_RADIO_CAP_BLE_SCAN; the Flipper's own radio cannot scan.
     bool ext_available = scheduler->external_radio &&
                          external_radio_is_connected(scheduler->external_radio);
     uint32_t ext_caps = ext_available ?
         external_radio_get_capabilities(scheduler->external_radio) : 0;
-    bool ext_ble_available = (ext_caps & EXT_RADIO_CAP_BLE_SCAN) != 0;
 
-    if (ext_ble_available) return true;
-    if (scheduler->ble_internal && scheduler->bt_serial) return true;
-
-    return false;
-}
-
-// ============================================================================
-// USB CDC Integration (for time-multiplexed IR scanning)
-// ============================================================================
-
-void detection_scheduler_set_usb_cdc(
-    DetectionScheduler* scheduler,
-    FlockUsbCdc* usb_cdc) {
-
-    if (!scheduler) return;
-
-    furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
-    scheduler->usb_cdc = usb_cdc;
-    furi_mutex_release(scheduler->mutex);
-
-    if (usb_cdc) {
-        FURI_LOG_I(TAG, "USB CDC set - time-multiplexed IR scanning enabled");
-        FURI_LOG_I(TAG, "IR will use burst mode: %d ms every %d ms",
-            IR_SCAN_DURATION_MS, IR_SCAN_INTERVAL_MS);
-    } else {
-        FURI_LOG_I(TAG, "USB CDC cleared - IR scanning will run continuously");
-    }
-}
-
-bool detection_scheduler_can_ir_scan(DetectionScheduler* scheduler) {
-    if (!scheduler) return false;
-
-    // IR scanning is always possible:
-    // - If USB CDC is not active, IR runs continuously
-    // - If USB CDC is active, IR uses time-multiplexed burst mode
-    // The only case where it wouldn't work is if the IR scanner itself failed to allocate
-    return scheduler->ir != NULL;
+    return (ext_caps & EXT_RADIO_CAP_BLE_SCAN) != 0;
 }

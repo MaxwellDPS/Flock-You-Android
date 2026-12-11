@@ -26,19 +26,27 @@ void handle_gpio_pulse_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t len
     FURI_LOG_I(TAG, "GPIO Pulse TX: %lu Hz, %u ms, %u pulses",
         gpio_payload.frequency_hz, gpio_payload.duration_ms, gpio_payload.pulse_count);
 
-    // Validate parameters for safety
+    // Validate parameters for safety. pulse_count: 0 = pulse for the whole
+    // duration; 1-20 = at most that many pulses (a short burst).
     if (gpio_payload.frequency_hz < 1 || gpio_payload.frequency_hz > 500000 ||
         gpio_payload.duration_ms < 10 || gpio_payload.duration_ms > FLOCK_PROBE_MAX_AIRTIME_MS ||
-        gpio_payload.pulse_count < 1 || gpio_payload.pulse_count > 20) {
+        gpio_payload.pulse_count > 20) {
         flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "GPIO pulse params out of range");
         return;
     }
 
-    // Calculate pulse timing
+    // Calculate pulse timing (64-bit: 5000 ms x 500 kHz overflows 32 bits)
     uint32_t half_period_us = 500000 / gpio_payload.frequency_hz;
-    uint32_t total_pulses = (gpio_payload.duration_ms * gpio_payload.frequency_hz) / 1000;
-    if (total_pulses > gpio_payload.pulse_count && gpio_payload.pulse_count > 0) {
+    uint32_t total_pulses =
+        (uint32_t)(((uint64_t)gpio_payload.duration_ms * gpio_payload.frequency_hz) / 1000);
+    if (gpio_payload.pulse_count > 0 && total_pulses > gpio_payload.pulse_count) {
         total_pulses = gpio_payload.pulse_count;
+    }
+    if (total_pulses == 0) {
+        // e.g. 10 ms at 50 Hz: nothing would be emitted, so do not answer OK
+        flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM,
+            "GPIO pulse: duration shorter than one period");
+        return;
     }
 
     // Configure GPIO pin C3 as output
@@ -47,11 +55,14 @@ void handle_gpio_pulse_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t len
     FURI_LOG_I(TAG, "GPIO Pulse: generating %lu pulses at %lu Hz", total_pulses, gpio_payload.frequency_hz);
 
     // Generate pulse train
+    // Slow trains sleep (other threads run); fast ones need the busy-wait's
+    // microsecond timing.
+    bool slow = half_period_us >= 2000;
     for (uint32_t i = 0; i < total_pulses; i++) {
         furi_hal_gpio_write(&gpio_ext_pc3, true);
-        furi_delay_us(half_period_us);
+        if (slow) furi_delay_ms(half_period_us / 1000); else furi_delay_us(half_period_us);
         furi_hal_gpio_write(&gpio_ext_pc3, false);
-        furi_delay_us(half_period_us);
+        if (slow) furi_delay_ms(half_period_us / 1000); else furi_delay_us(half_period_us);
     }
 
     // Reset GPIO to input (high-impedance)

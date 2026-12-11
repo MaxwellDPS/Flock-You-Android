@@ -52,6 +52,33 @@ void wifi_scanner_handle_network(
         net->base.channel = ext_net->channel;
         net->last_seen = now;
         net->beacon_count += ext_net->frame_count;
+
+        // An access point can change what it advertises under the same BSSID
+        // (renamed, security downgraded, SSID revealed). Keep the entry
+        // current and report the change. A record without an SSID does not
+        // erase a name already learned.
+        bool changed = false;
+        if (net->base.security != ext_net->security) {
+            net->base.security = ext_net->security;
+            changed = true;
+        }
+        if (ext_net->ssid[0] != '\0') {
+            if (strncmp(net->base.ssid, ext_net->ssid, 32) != 0) {
+                strncpy(net->base.ssid, ext_net->ssid, 32);
+                net->base.ssid[32] = '\0';
+                changed = true;
+            }
+            net->base.hidden = ext_net->hidden;
+            net->is_hidden = ext_net->hidden;
+        }
+        if (changed) {
+            FURI_LOG_I(TAG, "WiFi changed: %s (ch %d, sec %d)",
+                net->base.ssid[0] ? net->base.ssid : "<hidden>",
+                net->base.channel, net->base.security);
+            if (scanner->config.network_callback) {
+                scanner->config.network_callback(net, scanner->config.callback_context);
+            }
+        }
     } else if (scanner->network_count < MAX_NETWORKS) {
         // Add new network
         WifiNetworkExtended* net = &scanner->networks[scanner->network_count];
@@ -242,16 +269,20 @@ const char* wifi_scanner_get_security_name(WifiSecurityType type) {
 }
 
 WifiSecurityType wifi_scanner_parse_security(uint8_t auth_mode) {
-    // ESP32 wifi_auth_mode_t values
+    // `auth_mode` is the security byte of ExtWifiNetwork. The ESP32 firmware
+    // (convert_auth_mode() in flock_wifi_scanner.ino / flock_multiboard.ino)
+    // already translates wifi_auth_mode_t to WifiSecurityType before sending:
+    // 0 Open, 1 WEP, 2 WPA, 3 WPA2 (also WPA/WPA2 mixed), 4 WPA3 (also
+    // WPA2/WPA3 transition), 5 WPA2-Enterprise, 255 anything else. It never
+    // sends 6 today; it is accepted for a firmware that learns to.
     switch (auth_mode) {
     case 0: return WifiSecurityOpen;
     case 1: return WifiSecurityWEP;
     case 2: return WifiSecurityWPA;
     case 3: return WifiSecurityWPA2;
-    case 4: return WifiSecurityWPA2Enterprise;
-    case 5: return WifiSecurityWPA3;
-    case 6: return WifiSecurityWPA2;  // WPA2_WPA3_PSK mapped to WPA2
-    case 7: return WifiSecurityWPA3Enterprise;
+    case 4: return WifiSecurityWPA3;
+    case 5: return WifiSecurityWPA2Enterprise;
+    case 6: return WifiSecurityWPA3Enterprise;
     default: return WifiSecurityUnknown;
     }
 }

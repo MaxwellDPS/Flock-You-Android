@@ -105,7 +105,12 @@ bool subghz_decoder_check_replay_attack(SubGhzScanner* scanner, uint32_t hash) {
                 return false;
             }
             if (age < REPLAY_SAME_TX_MS) {
-                // Repeat frame of the same transmission - not a new occurrence
+                // Repeat frame of the same transmission - not a new
+                // occurrence. Anchor the window to this (latest) frame: a
+                // transmission ends REPLAY_SAME_TX_MS after its LAST frame,
+                // so one long button hold is not counted again every
+                // REPLAY_SAME_TX_MS.
+                entry->timestamp = now;
                 return false;
             }
             entry->timestamp = now;
@@ -130,43 +135,123 @@ bool subghz_decoder_check_replay_attack(SubGhzScanner* scanner, uint32_t hash) {
 }
 
 // ============================================================================
-// Jamming Detection
+// Jamming Detection + mid-frame tracking (worker thread, every ~50 ms)
 // ============================================================================
+// Jamming = a strong carrier (RSSI above SUBGHZ_JAM_RSSI_DBM) for longer than
+// SUBGHZ_JAM_CONFIRM_MS with no valid decode in that time.
+//
+// The scheduler's dwell per frequency can be as short as the confirmation
+// time, so the streak could never complete by itself. While a streak is
+// running the scanner therefore asks the scheduler to stay on the frequency
+// (subghz_scanner_hop_hold_requested()); the request is bounded by
+// SUBGHZ_JAM_HOLD_MAX_MS per visit so a strong legitimate transmitter cannot
+// pin the scanner to one frequency.
+//
+// A valid decode restarts the streak (subghz_decoder_receiver_callback), so
+// time during which frames are being decoded is never counted, and a hop
+// clears the whole state (subghz_decoder_reset_signal_state), so a reading
+// cannot carry over to another frequency.
 
-void subghz_decoder_check_jamming(SubGhzScanner* scanner, int8_t rssi) {
-    if (!scanner->config.detect_jamming) return;
+void subghz_decoder_check_jamming(SubGhzScanner* scanner) {
+    if (!scanner) return;
 
-    // Jamming = sustained high RSSI without valid signals
-    if (rssi > -50) {  // Very strong signal
-        if (scanner->high_rssi_start == 0) {
-            scanner->high_rssi_start = furi_get_tick();
-        } else if ((furi_get_tick() - scanner->high_rssi_start) > 1000) {
-            // High RSSI for > 1 second without valid decode = jamming
-            if (!scanner->jamming_detected) {
+    bool report = false;
+    FlockSubGhzDetection detection = {0};
+    SubGhzScanCallback callback = NULL;
+    void* callback_context = NULL;
+
+    furi_mutex_acquire(scanner->mutex, FuriWaitForever);
+
+    // RSSI is read under the mutex so it is never sampled in the middle of a
+    // retune (subghz_scanner_set_frequency holds the same mutex).
+    int8_t rssi = subghz_scanner_get_rssi(scanner);
+    uint32_t now = furi_get_tick();
+
+    // --- Mid-frame tracking (hop deferral) ---
+    // "A frame is being received" = pulses arrived since the last check AND
+    // the RSSI is above the reporting threshold. Pulses alone are not enough:
+    // the async OOK output toggles on noise all the time.
+    uint32_t pulses = scanner->pulses_since_check;
+    scanner->pulses_since_check = 0;
+    if (pulses > 0 && rssi >= scanner->config.rssi_threshold && !scanner->decode_defer_exhausted) {
+        if (scanner->decode_start_time == 0) {
+            // First signal of this visit: the deferral budget starts here
+            scanner->decode_start_time = now ? now : 1;
+        }
+        scanner->last_signal_time = now;
+        scanner->decode_in_progress = true;
+    }
+
+    // --- Jamming ---
+    if (scanner->config.detect_jamming) {
+        if (rssi > SUBGHZ_JAM_RSSI_DBM) {
+            if (scanner->high_rssi_first == 0) {
+                scanner->high_rssi_first = now ? now : 1;
+            }
+            if (scanner->high_rssi_start == 0) {
+                scanner->high_rssi_start = now ? now : 1;
+            } else if ((now - scanner->high_rssi_start) > furi_ms_to_ticks(SUBGHZ_JAM_CONFIRM_MS) &&
+                       !scanner->jamming_detected) {
                 scanner->jamming_detected = true;
                 FURI_LOG_W(TAG, "Jamming detected at %lu Hz", scanner->current_frequency);
 
-                // Create jamming detection
                 if (scanner->config.callback) {
-                    FlockSubGhzDetection detection = {
-                        .frequency = scanner->current_frequency,
-                        .rssi = rssi,
-                        .modulation = ModulationUnknown,
-                        .duration_ms = (uint16_t)((furi_get_tick() - scanner->high_rssi_start)),
-                        .bandwidth = 0,
-                        .protocol_id = 0,
-                    };
+                    uint32_t duration = now - scanner->high_rssi_start;
+                    detection.frequency = scanner->current_frequency;
+                    detection.rssi = rssi;
+                    detection.modulation = ModulationUnknown;
+                    detection.duration_ms = (uint16_t)(duration > UINT16_MAX ? UINT16_MAX : duration);
+                    detection.bandwidth = 0;
+                    detection.protocol_id = 0;
                     strncpy(detection.protocol_name, "JAMMING", sizeof(detection.protocol_name) - 1);
-
-                    scanner->config.callback(&detection, SubGhzSignalJamming,
-                        scanner->config.callback_context);
+                    callback = scanner->config.callback;
+                    callback_context = scanner->config.callback_context;
+                    report = true;
                 }
             }
+        } else {
+            scanner->high_rssi_start = 0;
+            scanner->high_rssi_first = 0;
+            scanner->jamming_detected = false;
         }
-    } else {
-        scanner->high_rssi_start = 0;
-        scanner->jamming_detected = false;
     }
+
+    furi_mutex_release(scanner->mutex);
+
+    // Callback outside the mutex (it takes the scheduler's and the app's locks)
+    if (report && callback) {
+        callback(&detection, SubGhzSignalJamming, callback_context);
+    }
+}
+
+bool subghz_scanner_hop_hold_requested(SubGhzScanner* scanner) {
+    if (!scanner || !scanner->running) return false;
+
+    // A strong-carrier streak is running and not yet confirmed: stay until it
+    // is confirmed or the carrier goes away, but never longer than
+    // SUBGHZ_JAM_HOLD_MAX_MS after the carrier first appeared on this visit.
+    uint32_t first = scanner->high_rssi_first;
+    if (first == 0 || scanner->high_rssi_start == 0 || scanner->jamming_detected) return false;
+    return (furi_get_tick() - first) <= furi_ms_to_ticks(SUBGHZ_JAM_HOLD_MAX_MS);
+}
+
+bool subghz_scanner_is_jamming(SubGhzScanner* scanner) {
+    if (!scanner || !scanner->running) return false;
+    return scanner->jamming_detected;
+}
+
+void subghz_decoder_reset_signal_state(SubGhzScanner* scanner) {
+    // Caller holds scanner->mutex (or the worker is not running).
+    scanner->high_rssi_start = 0;
+    scanner->high_rssi_first = 0;
+    scanner->jamming_detected = false;
+
+    scanner->last_pulse_time = 0;
+    scanner->pulses_since_check = 0;
+    scanner->last_signal_time = 0;
+    scanner->decode_in_progress = false;
+    scanner->decode_start_time = 0;
+    scanner->decode_defer_exhausted = false;
 }
 
 // ============================================================================
@@ -255,6 +340,12 @@ void subghz_decoder_receiver_callback(
     // This allows frequency hopping to proceed
     subghz_decoder_mark_complete(scanner);
 
+    // A valid frame was just decoded: whatever is strong on this frequency
+    // is a working transmitter, not a jammer. Restart the jamming streak so
+    // time with valid decodes is never counted towards it.
+    scanner->high_rssi_start = 0;
+    scanner->jamming_detected = false;
+
     // Copy callback info before releasing mutex to avoid deadlock
     // (user callback might call back into scanner API)
     SubGhzScanCallback callback = scanner->config.callback;
@@ -286,46 +377,42 @@ void subghz_decoder_receiver_callback(
 // Decode State Management
 // ============================================================================
 
+// decode_in_progress is set by the worker (subghz_decoder_check_jamming) while
+// a signal is on the air: pulses arriving with RSSI above the reporting
+// threshold. It is cleared when
+//  - a frame was decoded (subghz_decoder_mark_complete),
+//  - the signal has been gone for SUBGHZ_DECODE_COOLDOWN_MS, or
+//  - SUBGHZ_DECODE_MAX_DEFER_MS have passed since the first signal of this
+//    visit. After that it cannot be set again until the next hop, so a busy
+//    frequency delays a hop by a bounded time, once per visit, and can never
+//    stick.
 bool subghz_decoder_is_active(SubGhzScanner* scanner) {
     if (!scanner) return false;
+    if (!scanner->decode_in_progress) return false;
 
     uint32_t now = furi_get_tick();
+    uint32_t start = scanner->decode_start_time;
 
-    // Hard timeout: force clear after 3 seconds regardless of pulse activity
-    // This prevents getting stuck on noisy frequencies like 433.92 MHz
-    if (scanner->decode_in_progress) {
-        uint32_t decode_duration = now - scanner->decode_start_time;
-        if (decode_duration > 3000) {
-            FURI_LOG_W(TAG, "Decode timeout after %lu ms - forcing clear", decode_duration);
-            scanner->decode_in_progress = false;
-            scanner->decode_start_time = 0;
-            scanner->last_pulse_time = 0;
-            return false;
-        }
-    }
-
-    // Check if we've received pulses recently (within cooldown period)
-    // Only apply if decode was in progress (prevents noise from starting decode)
-    if (scanner->decode_in_progress && scanner->last_pulse_time > 0) {
-        uint32_t time_since_pulse = now - scanner->last_pulse_time;
-        if (time_since_pulse < SUBGHZ_DECODE_COOLDOWN_MS) {
-            return true;
-        }
-        // No recent pulses - decode likely complete
+    if (start != 0 && (now - start) > furi_ms_to_ticks(SUBGHZ_DECODE_MAX_DEFER_MS)) {
+        scanner->decode_defer_exhausted = true;
         scanner->decode_in_progress = false;
-        scanner->decode_start_time = 0;
         return false;
     }
 
-    return scanner->decode_in_progress;
+    if ((now - scanner->last_signal_time) >= furi_ms_to_ticks(SUBGHZ_DECODE_COOLDOWN_MS)) {
+        // Signal ended without a decode
+        scanner->decode_in_progress = false;
+        return false;
+    }
+
+    return true;
 }
 
 void subghz_decoder_mark_complete(SubGhzScanner* scanner) {
     if (!scanner) return;
 
+    // decode_start_time is kept: the deferral budget is per visit
     scanner->decode_in_progress = false;
-    scanner->decode_start_time = 0;
-    // Keep last_pulse_time for cooldown period
     FURI_LOG_D(TAG, "Decode marked complete");
 }
 
@@ -395,10 +482,12 @@ void subghz_decoder_process_pulses(SubGhzScanner* scanner, uint32_t timeout_ms) 
                 scanner->pulse_log_count, duration, scanner->current_frequency);
         }
 
-        // Track pulse activity - but don't set decode_in_progress here
-        // (RF noise was causing permanent "decode in progress" blocking frequency hops)
+        // Track pulse activity. decode_in_progress is not set here: pulses
+        // alone are mostly noise. The worker's periodic check combines this
+        // count with the RSSI (see subghz_decoder_check_jamming).
         if (duration > 100 && duration < 10000) {
             scanner->last_pulse_time = furi_get_tick();
+            scanner->pulses_since_check++;
         }
 
         // Decode in thread context. On a successful decode this synchronously

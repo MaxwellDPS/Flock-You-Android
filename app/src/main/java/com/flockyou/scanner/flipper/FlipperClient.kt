@@ -43,8 +43,17 @@ class FlipperClient(private val context: Context) {
     private val _connectionRssi = MutableStateFlow<Int?>(null)
     val connectionRssi: StateFlow<Int?> = _connectionRssi.asStateFlow()
 
+    // Why the last connection attempt failed, when the transport can say (null otherwise)
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
     init {
         initializeClients()
+    }
+
+    /** Whether plugging a Flipper in over USB connects to it (see [FlipperUsbClient.autoConnectOnAttach]). */
+    fun setUsbAutoConnectOnAttach(enabled: Boolean) {
+        usbClient?.autoConnectOnAttach = enabled
     }
 
     private fun initializeClients() {
@@ -67,6 +76,11 @@ class FlipperClient(private val context: Context) {
                 scope.launch {
                     client.currentRssi.collect { rssi ->
                         _connectionRssi.value = rssi
+                    }
+                }
+                scope.launch {
+                    client.lastError.collect { error ->
+                        if (_connectionType.value == ConnectionType.BLUETOOTH) _lastError.value = error
                     }
                 }
                 // Note: WIPS events are handled in handleMessage() via WipsAlert messages.
@@ -118,17 +132,7 @@ class FlipperClient(private val context: Context) {
             }
             is FlipperMessage.WipsAlert -> {
                 val event = FlipperWipsEvent(
-                    type = when (message.alert.alertType) {
-                        WipsAlertType.EVIL_TWIN -> FlipperWipsEventType.EVIL_TWIN_DETECTED
-                        WipsAlertType.DEAUTH_ATTACK -> FlipperWipsEventType.DEAUTH_DETECTED
-                        WipsAlertType.KARMA_ATTACK -> FlipperWipsEventType.KARMA_DETECTED
-                        WipsAlertType.HIDDEN_NETWORK_STRONG -> FlipperWipsEventType.HIDDEN_NETWORK_STRONG
-                        WipsAlertType.SUSPICIOUS_OPEN_NETWORK -> FlipperWipsEventType.SUSPICIOUS_OPEN_NETWORK
-                        WipsAlertType.WEAK_ENCRYPTION -> FlipperWipsEventType.WEAK_ENCRYPTION
-                        WipsAlertType.MAC_SPOOFING -> FlipperWipsEventType.MAC_SPOOFING
-                        WipsAlertType.ROGUE_AP -> FlipperWipsEventType.ROGUE_AP
-                        else -> FlipperWipsEventType.DEAUTH_DETECTED
-                    },
+                    type = message.alert.alertType.toWipsEventType(),
                     ssid = message.alert.ssid,
                     bssid = message.alert.bssids.firstOrNull() ?: "",
                     description = message.alert.description,
@@ -183,6 +187,7 @@ class FlipperClient(private val context: Context) {
             _connectionType.value = ConnectionType.NONE
             bleClient?.disconnect()
         }
+        _lastError.value = null
         _connectionType.value = ConnectionType.USB
         usbClient?.connect(device)
     }
@@ -200,12 +205,12 @@ class FlipperClient(private val context: Context) {
     fun findUsbDevices(): List<UsbDevice> = usbClient?.findFlipperDevices() ?: emptyList()
 
     fun disconnect() {
-        when (_connectionType.value) {
-            ConnectionType.BLUETOOTH -> bleClient?.disconnect()
-            ConnectionType.USB -> usbClient?.disconnect()
-            ConnectionType.NONE -> {}
-        }
+        // Both transports, whatever the current type: a USB attempt started by the attach
+        // receiver (or still launching the FAP) runs before the type becomes USB, and it
+        // must not complete after the user disconnected.
         _connectionType.value = ConnectionType.NONE
+        bleClient?.disconnect()
+        usbClient?.disconnect()
         _connectionState.value = FlipperConnectionState.DISCONNECTED
     }
 
@@ -339,7 +344,9 @@ class FlipperClient(private val context: Context) {
      * @param durationMs Pulse duration
      * @param pulseCount Number of pulses to simulate vehicle presence
      */
-    fun sendInductiveLoopPulse(frequencyHz: Int, durationMs: Int = 500, pulseCount: Int = 3): Boolean {
+    // pulseCount 0 = pulse for the whole duration. (The old default of 3 capped the
+    // train at three pulses, about 75 microseconds at 40 kHz, whatever the duration.)
+    fun sendInductiveLoopPulse(frequencyHz: Int, durationMs: Int = 500, pulseCount: Int = 0): Boolean {
         val cmd = FlipperProtocol.createGpioLoopPulseRequest(frequencyHz, durationMs, pulseCount)
         return when (_connectionType.value) {
             ConnectionType.BLUETOOTH -> bleClient?.send(cmd) ?: false

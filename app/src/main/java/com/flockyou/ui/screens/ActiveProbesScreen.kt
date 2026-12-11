@@ -46,12 +46,22 @@ fun ActiveProbesScreen(
     val flipperState by viewModel.flipperConnectionState.collectAsStateWithLifecycle()
     val executionState by viewModel.probeExecutionState.collectAsStateWithLifecycle()
     val showAuthDialog by viewModel.showAuthorizationDialog.collectAsStateWithLifecycle()
+    val pendingProbe by viewModel.pendingProbeConfirmation.collectAsStateWithLifecycle()
 
     // Toast messages
     LaunchedEffect(Unit) {
         viewModel.toastMessage.collectLatest { message ->
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
+    }
+
+    // Every transmitting probe is confirmed before it is sent
+    pendingProbe?.let { probe ->
+        ProbeConfirmationDialog(
+            probe = probe,
+            onConfirm = { viewModel.confirmProbeExecution() },
+            onDismiss = { viewModel.dismissProbeConfirmation() }
+        )
     }
 
     // Global Authorization Dialog
@@ -807,6 +817,50 @@ private fun ClearAuthorizationCard(
             }
         )
     }
+}
+
+@Composable
+private fun ProbeConfirmationDialog(
+    probe: ProbeDefinition,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Default.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = { Text("Send ${probe.name}?") },
+        text = {
+            Column {
+                Text(
+                    text = "This transmits. Target: ${probe.targetSystem}.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(text = probe.mechanism, style = MaterialTheme.typography.bodySmall)
+                probe.consentWarning?.let { warning ->
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = warning,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "It is sent only if active probes are also armed on the Flipper.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Send") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable

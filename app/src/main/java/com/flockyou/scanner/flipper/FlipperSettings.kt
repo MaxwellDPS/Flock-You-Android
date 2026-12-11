@@ -74,10 +74,10 @@ data class FlipperSettings(
     val wipsRogueApDetection: Boolean = true,
 
     // Timing settings
-    val wifiScanIntervalSeconds: Int = 30,
-    val subGhzScanIntervalSeconds: Int = 15,
-    val bleScanIntervalSeconds: Int = 20,
-    val heartbeatIntervalSeconds: Int = 5,
+    val wifiScanIntervalSeconds: Int = DEFAULT_WIFI_SCAN_INTERVAL_SECONDS,
+    val subGhzScanIntervalSeconds: Int = DEFAULT_SUBGHZ_SCAN_INTERVAL_SECONDS,
+    val bleScanIntervalSeconds: Int = DEFAULT_BLE_SCAN_INTERVAL_SECONDS,
+    val heartbeatIntervalSeconds: Int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
 
     // Threat assessment thresholds
     val strongSignalThresholdDbm: Int = -50,
@@ -104,7 +104,53 @@ data class FlipperSettings(
     val notificationsEnabled: Boolean = true,
     val showQuickActions: Boolean = true,
     val groupNotifications: Boolean = true
-)
+) {
+    companion object {
+        // The one place the scan timing defaults live. These are the values the repository
+        // has always returned when nothing is stored, so nobody's timing changes; the data
+        // class used to carry different numbers (30/15/20) that were only ever visible
+        // before the stored settings had loaded.
+        const val DEFAULT_WIFI_SCAN_INTERVAL_SECONDS = 20
+        const val DEFAULT_SUBGHZ_SCAN_INTERVAL_SECONDS = 10
+        const val DEFAULT_BLE_SCAN_INTERVAL_SECONDS = 15
+        const val DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 5
+    }
+}
+
+/**
+ * Whether the app may open a USB connection on its own (at startup, or when a Flipper is
+ * plugged in). Needs the integration switch, the "Auto-connect USB" switch, and a
+ * connection preference that does not rule USB out.
+ */
+fun FlipperSettings.allowsUsbAutoConnect(): Boolean =
+    flipperEnabled && autoConnectUsb && preferredConnection != FlipperConnectionPreference.BLUETOOTH_ONLY
+
+/**
+ * Whether the app may open a Bluetooth connection on its own. Needs the integration switch,
+ * the "Auto-connect Bluetooth" switch, a saved device, and a connection preference that does
+ * not rule Bluetooth out. The runtime Bluetooth permission is checked by the caller.
+ */
+fun FlipperSettings.allowsBluetoothAutoConnect(): Boolean =
+    flipperEnabled && autoConnectBluetooth &&
+        preferredConnection != FlipperConnectionPreference.USB_ONLY &&
+        !savedBluetoothAddress.isNullOrBlank()
+
+/**
+ * The transports an automatic connect should try, preferred one first. Empty when the
+ * Flipper integration is switched off.
+ */
+fun FlipperSettings.autoConnectOrder(hasBluetoothPermission: Boolean): List<FlipperClient.ConnectionType> {
+    val usb = allowsUsbAutoConnect()
+    val bluetooth = allowsBluetoothAutoConnect() && hasBluetoothPermission
+    val bluetoothFirst = preferredConnection == FlipperConnectionPreference.BLUETOOTH_PREFERRED ||
+        preferredConnection == FlipperConnectionPreference.BLUETOOTH_ONLY
+    val ordered = if (bluetoothFirst) {
+        listOf(FlipperClient.ConnectionType.BLUETOOTH to bluetooth, FlipperClient.ConnectionType.USB to usb)
+    } else {
+        listOf(FlipperClient.ConnectionType.USB to usb, FlipperClient.ConnectionType.BLUETOOTH to bluetooth)
+    }
+    return ordered.filter { it.second }.map { it.first }
+}
 
 enum class FlipperConnectionPreference {
     USB_PREFERRED,
@@ -229,10 +275,10 @@ class FlipperSettingsRepository @Inject constructor(
             wipsKarmaDetection = preferences[PreferencesKeys.WIPS_KARMA] ?: true,
             wipsRogueApDetection = preferences[PreferencesKeys.WIPS_ROGUE_AP] ?: true,
 
-            wifiScanIntervalSeconds = preferences[PreferencesKeys.WIFI_SCAN_INTERVAL] ?: 20,
-            subGhzScanIntervalSeconds = preferences[PreferencesKeys.SUBGHZ_SCAN_INTERVAL] ?: 10,
-            bleScanIntervalSeconds = preferences[PreferencesKeys.BLE_SCAN_INTERVAL] ?: 15,
-            heartbeatIntervalSeconds = preferences[PreferencesKeys.HEARTBEAT_INTERVAL] ?: 5,
+            wifiScanIntervalSeconds = preferences[PreferencesKeys.WIFI_SCAN_INTERVAL] ?: FlipperSettings.DEFAULT_WIFI_SCAN_INTERVAL_SECONDS,
+            subGhzScanIntervalSeconds = preferences[PreferencesKeys.SUBGHZ_SCAN_INTERVAL] ?: FlipperSettings.DEFAULT_SUBGHZ_SCAN_INTERVAL_SECONDS,
+            bleScanIntervalSeconds = preferences[PreferencesKeys.BLE_SCAN_INTERVAL] ?: FlipperSettings.DEFAULT_BLE_SCAN_INTERVAL_SECONDS,
+            heartbeatIntervalSeconds = preferences[PreferencesKeys.HEARTBEAT_INTERVAL] ?: FlipperSettings.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
 
             strongSignalThresholdDbm = preferences[PreferencesKeys.STRONG_SIGNAL_THRESHOLD] ?: -50,
             trackerFrequencyToleranceHz = preferences[PreferencesKeys.TRACKER_FREQ_TOLERANCE] ?: 1_000_000L,

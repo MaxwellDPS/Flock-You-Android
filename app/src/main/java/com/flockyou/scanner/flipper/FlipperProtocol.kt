@@ -57,6 +57,7 @@ object FlipperProtocol {
     // Scanner Status/Metadata Messages
     const val MSG_SUBGHZ_SCAN_STATUS = 0x40   // Sub-GHz scanner status/metadata
     const val MSG_SUBGHZ_DECODED = 0x41       // Decoded Sub-GHz frame: decoder name + decoder text
+    const val MSG_PROBE_DONE = 0x42           // Active probe completed: payload = probe message type
 
     const val MSG_ERROR = 0xFF
 
@@ -210,11 +211,12 @@ object FlipperProtocol {
      * @param durationMs Pulse duration
      * @param pulseCount Number of pulses to simulate vehicle presence
      */
-    fun createGpioLoopPulseRequest(frequencyHz: Int, durationMs: Int = 500, pulseCount: Int = 3): ByteArray {
+    fun createGpioLoopPulseRequest(frequencyHz: Int, durationMs: Int = 500, pulseCount: Int = 0): ByteArray {
         val payload = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
         payload.putInt(frequencyHz.coerceIn(1000, 200000))
         payload.putShort(durationMs.coerceIn(50, 5000).toShort())
-        payload.putShort(pulseCount.coerceIn(1, 20).toShort())
+        // 0 = pulse for the whole duration; 1-20 = at most that many pulses
+        payload.putShort(pulseCount.coerceIn(0, 20).toShort())
         return createHeader(MSG_GPIO_PULSE_TX, 8) + payload.array()
     }
 
@@ -378,6 +380,9 @@ object FlipperProtocol {
             MSG_BLE_SCAN_RESULT -> parseBleScanResult(buffer, payloadLength)
             MSG_IR_SCAN_RESULT -> parseIrScanResult(buffer, payloadLength)
             MSG_NFC_SCAN_RESULT -> parseNfcScanResult(buffer, payloadLength)
+            MSG_PROBE_DONE ->
+                if (payloadLength < 1) FlipperMessage.Error(-13, "Probe result too short")
+                else FlipperMessage.ProbeDone(buffer.get().toInt() and 0xFF)
             MSG_ERROR -> parseError(buffer)
             else -> FlipperMessage.Error(-2, "Unknown message type: $type")
         }
@@ -773,11 +778,19 @@ object FlipperProtocol {
         if (isProbesNotArmedError(error)) PROBES_NOT_ARMED_MESSAGE
         else "Flipper error ${error.code}: ${error.message}"
 
-    private fun formatUuid(bytes: ByteArray): String {
+    /**
+     * Canonical text of a 128-bit service UUID as the Flipper reports it.
+     *
+     * The firmware copies the 16 bytes straight out of the advertisement
+     * (scanners/ble/ble_tracker_detect.c, AD types 0x06/0x07), and Bluetooth sends 128-bit
+     * UUIDs least significant byte first (Core Specification Supplement, Part A, 1.1), so
+     * the bytes are reversed here to get the usual most-significant-first text.
+     */
+    internal fun formatUuid(bytes: ByteArray): String {
         if (bytes.size != 16) return bytes.joinToString("") { "%02X".format(it) }
         return buildString {
             for (i in bytes.indices) {
-                append("%02x".format(bytes[i]))
+                append("%02x".format(bytes[bytes.size - 1 - i]))
                 if (i == 3 || i == 5 || i == 7 || i == 9) append("-")
             }
         }
@@ -803,7 +816,14 @@ object FlipperProtocol {
             return -1
         }
 
-        buffer.position(2)
+        // A frame starts with the version byte 0x01, which is also a common data byte. Only
+        // accept it as a header when the type byte is one the protocol defines; otherwise a
+        // stray 0x01 would make the reader wait for (and swallow) up to 504 bytes.
+        val type = buffer.get().toInt() and 0xFF
+        if (!isKnownMessageType(type)) {
+            return -1
+        }
+
         val payloadLength = buffer.short.toInt() and 0xFFFF
 
         // The firmware never sends more than FLOCK_MAX_PAYLOAD_SIZE; anything larger is a
@@ -815,8 +835,18 @@ object FlipperProtocol {
         return HEADER_SIZE + payloadLength
     }
 
+    /** True for every message type of the protocol (FlockMessageType in flock_protocol.h). */
+    fun isKnownMessageType(type: Int): Boolean =
+        type in MSG_HEARTBEAT..MSG_NRF24_INJECT_TX ||
+            type in MSG_SUBGHZ_CONFIG..MSG_NRF24_CONFIG ||
+            type == MSG_SUBGHZ_SCAN_STATUS ||
+            type == MSG_SUBGHZ_DECODED ||
+            type == MSG_PROBE_DONE ||
+            type == MSG_ERROR
+
     fun hasCompleteMessage(data: ByteArray): Boolean {
         if (data.size < HEADER_SIZE) return false
-        return data.size >= getExpectedMessageSize(data)
+        val expected = getExpectedMessageSize(data)
+        return expected > 0 && data.size >= expected
     }
 }

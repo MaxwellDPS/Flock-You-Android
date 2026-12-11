@@ -11,48 +11,56 @@
 #define TAG "ProbeBLE"
 
 void handle_ble_active_scan(FlockBridgeApp* app, const uint8_t* buffer, size_t length) {
-    // Authorisation gate: refuse before parsing unless armed on the Flipper
-    if (!flock_probe_check_armed(app)) return;
-
-    notification_message(app->notifications, &sequence_blink_magenta_10);
-    notification_message(app->notifications, &sequence_blink_magenta_10);
-
     FlockBleActiveScanPayload ble_payload;
     if (!flock_protocol_parse_ble_active_scan(buffer, length, &ble_payload)) {
         flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "Invalid BLE scan parameters");
         return;
     }
 
-    FURI_LOG_I(TAG, "BLE Active Scan: %s",
-        ble_payload.active_mode ? "enabled" : "disabled");
+    bool ext_ble = app->external_radio && external_radio_is_connected(app->external_radio) &&
+                   (external_radio_get_capabilities(app->external_radio) & EXT_RADIO_CAP_BLE_SCAN);
 
-    // Try external radio first (ESP32/nRF with full BLE stack)
-    if (app->external_radio && external_radio_is_connected(app->external_radio)) {
-        uint32_t caps = external_radio_get_capabilities(app->external_radio);
-        if (caps & EXT_RADIO_CAP_BLE_SCAN) {
-            uint8_t cmd_data[1] = { ble_payload.active_mode };
-            // Report the radio's actual ACK/NACK rather than "bytes queued"
-            if (flock_probe_ext_command(app,
-                    ble_payload.active_mode ? ExtRadioCmdBleScanStart : ExtRadioCmdBleScanStop,
+    if (!ble_payload.active_mode) {
+        // Back to passive. This only ever stops transmissions (scan requests),
+        // so it is honoured without the arm switch: it must stay possible to
+        // switch active scanning off after the arm window has run out.
+        // Passive scanning itself keeps running; BleScanStart with [0] tells
+        // the radio "scan, but passively" (a scan-stop would switch BLE
+        // detection off in answer to a "passive" request).
+        if (ext_ble) {
+            uint8_t cmd_data[1] = {0};
+            if (!flock_probe_ext_command(app, ExtRadioCmdBleScanStart,
                     cmd_data, 1, FLOCK_PROBE_EXT_ACK_TIMEOUT_MS)) {
-                FURI_LOG_I(TAG, "BLE Active Scan: configured via external radio");
-                notification_message(app->notifications, &sequence_blink_blue_100);
-                flock_probe_send_ok(app);
+                return;  // error reply already sent
             }
-            return;
         }
-    }
-
-    // The internal radio cannot scan actively (the BT stack serves BT Serial),
-    // so without an external radio nothing active can happen. Say so instead of
-    // answering OK, and leave the passive scanner as the user configured it.
-    if (ble_payload.active_mode) {
-        FURI_LOG_W(TAG, "BLE Active Scan: needs an external radio");
-        flock_probe_send_error(app, FLOCK_ERR_NOT_IMPLEMENTED,
-            "Active BLE scan needs an external radio");
+        FURI_LOG_I(TAG, "BLE scan: passive");
+        flock_probe_send_ok(app);
         return;
     }
 
-    // Passive was asked for and nothing active is running: nothing to do
-    flock_probe_send_ok(app);
+    // Active scanning transmits SCAN_REQ: authorisation gate
+    if (!flock_probe_check_armed(app)) return;
+
+    notification_message(app->notifications, &sequence_blink_magenta_10);
+    notification_message(app->notifications, &sequence_blink_magenta_10);
+
+    if (!ext_ble) {
+        // The internal radio cannot scan actively (the BT stack serves BT
+        // Serial). Say so instead of answering OK.
+        FURI_LOG_W(TAG, "BLE Active Scan: needs an external radio with BLE");
+        flock_probe_send_error(app, FLOCK_ERR_NOT_IMPLEMENTED,
+            "Active BLE scan needs an external radio with BLE");
+        return;
+    }
+
+    // The radio reverts to passive by itself after a bounded time, so a lost
+    // "passive" command cannot leave it sending scan requests.
+    uint8_t cmd_data[1] = {1};
+    if (flock_probe_ext_command(app, ExtRadioCmdBleScanStart,
+            cmd_data, 1, FLOCK_PROBE_EXT_ACK_TIMEOUT_MS)) {
+        FURI_LOG_I(TAG, "BLE Active Scan: enabled on external radio");
+        notification_message(app->notifications, &sequence_blink_blue_100);
+        flock_probe_send_ok(app);
+    }
 }

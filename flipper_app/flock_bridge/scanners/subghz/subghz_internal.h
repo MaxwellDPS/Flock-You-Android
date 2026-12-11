@@ -27,9 +27,28 @@
 // Most protocols need 100-500ms to decode, give 2500ms margin for repeated transmissions
 #define SUBGHZ_MIN_DECODE_TIME_MS 2500
 
-// Time after last pulse activity to consider decoding complete
-// Protects against mid-decode frequency switches
+// Time after the last sign of a signal (pulses with RSSI above the reporting
+// threshold) to consider the frame over. Protects against mid-frame hops.
 #define SUBGHZ_DECODE_COOLDOWN_MS 300
+
+// Longest a frequency hop may be deferred for a frame in progress, counted
+// from the first signal of the current visit to a frequency. Once used up the
+// deferral is not granted again until the next hop.
+#define SUBGHZ_DECODE_MAX_DEFER_MS 1500
+
+// ============================================================================
+// Jamming Detection Constants
+// ============================================================================
+
+// RSSI above this is a "very strong" carrier (unchanged threshold)
+#define SUBGHZ_JAM_RSSI_DBM (-50)
+// A strong carrier must persist this long, without a valid decode, to be
+// reported as jamming (unchanged requirement)
+#define SUBGHZ_JAM_CONFIRM_MS 1000
+// While a strong-carrier streak is unconfirmed the scheduler is asked not to
+// hop, at most this long after the carrier first appeared on this visit.
+// Must exceed SUBGHZ_JAM_CONFIRM_MS plus the 50 ms sampling period.
+#define SUBGHZ_JAM_HOLD_MAX_MS 2500
 
 // ============================================================================
 // Replay Detection Constants
@@ -91,10 +110,14 @@ struct SubGhzScanner {
     SubGhzPresetType current_preset;
     bool multi_preset_mode;           // Cycle through presets automatically
 
-    // Decode protection - prevent frequency hop during active decode
+    // Decode protection - prevent frequency hop during active decode.
+    // Written by the worker thread, read (and cleared) by the scheduler.
     uint32_t last_pulse_time;         // Last time we received a pulse
-    bool decode_in_progress;          // Flag indicating active decoding
-    uint32_t decode_start_time;       // When decoding started
+    uint32_t pulses_since_check;      // Plausible pulses since the last 50 ms check (worker only)
+    volatile uint32_t last_signal_time;     // Last check that saw pulses with RSSI above threshold
+    volatile bool decode_in_progress;       // A frame appears to be on the air
+    volatile uint32_t decode_start_time;    // First signal of this visit (0 = none); deferral budget start
+    volatile bool decode_defer_exhausted;   // Budget used up; no more deferral until the next hop
 
     // Protocol registry status
     bool protocol_registry_loaded;
@@ -106,8 +129,9 @@ struct SubGhzScanner {
 
     // Jamming detection
     int8_t rssi_baseline;
-    uint32_t high_rssi_start;
-    bool jamming_detected;
+    volatile uint32_t high_rssi_start;   // Start of the current strong-carrier streak (restarts on a valid decode)
+    volatile uint32_t high_rssi_first;   // When the carrier first appeared on this visit (bounds the hop hold)
+    volatile bool jamming_detected;
 
     // Thread
     FuriThread* worker_thread;
@@ -162,10 +186,18 @@ void subghz_decoder_process_pulses(SubGhzScanner* scanner, uint32_t timeout_ms);
 bool subghz_decoder_check_replay_attack(SubGhzScanner* scanner, uint32_t hash);
 
 /**
- * Check for jamming based on RSSI.
- * Will invoke callback if jamming is detected.
+ * Periodic signal check, worker thread only (~every 50 ms): samples the RSSI,
+ * updates the mid-frame state and the jamming streak, and invokes the
+ * callback (outside scanner->mutex) when jamming is confirmed.
  */
-void subghz_decoder_check_jamming(SubGhzScanner* scanner, int8_t rssi);
+void subghz_decoder_check_jamming(SubGhzScanner* scanner);
+
+/**
+ * Clear the per-frequency signal state (jamming streak, mid-frame tracking,
+ * hop-deferral budget). Call on every retune, with scanner->mutex held or
+ * while the worker is not running.
+ */
+void subghz_decoder_reset_signal_state(SubGhzScanner* scanner);
 
 /**
  * Receiver callback - called when protocol is decoded.
