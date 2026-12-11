@@ -17,7 +17,13 @@ private val Context.detectionDataStore: DataStore<Preferences> by multiProcessPr
 // ==================== Detection Pattern Settings ====================
 
 /**
- * Cellular detection pattern identifiers
+ * Cellular detection pattern identifiers.
+ *
+ * A pattern is listed (here and in the other pattern enums) only when a live check is
+ * controlled by it; a switch with nothing behind it is not offered. Removed for that reason:
+ * cellular ROAMING_ANOMALY, GNSS CONSTELLATION_CROSSCHECK and POSITION_JUMP, ultrasonic
+ * TV_ATTRIBUTION and LOCATION_VERIFICATION. Stored lists that still name them load fine
+ * (PatternStateCodec ignores unknown names).
  */
 enum class CellularPattern(val displayName: String, val description: String, val defaultEnabled: Boolean = true) {
     ENCRYPTION_DOWNGRADE("Encryption Downgrade", "Detects forced downgrade from 4G/5G to 2G", true),
@@ -27,7 +33,6 @@ enum class CellularPattern(val displayName: String, val description: String, val
     LAC_TAC_ANOMALY("LAC/TAC Anomaly", "Detects location area changes without cell change", true),
     UNKNOWN_CELL_TOWER("Unknown Cell Tower", "Alerts on connection to untrusted cell towers", true),
     CELL_ID_CHANGE("Cell ID Change", "Logs all cell tower changes", false),
-    ROAMING_ANOMALY("Roaming Anomaly", "Detects unexpected roaming state changes", true),
     NEIGHBOUR_LIST_COLLAPSE("Neighbour Cells Disappeared", "Phone normally sees nearby cells but now reports none while its cell is strong. Weak hint; can be normal next to a tower or indoors", true),
     TIMING_ADVANCE_NEAR_ZERO("Cell Unusually Close", "Strong 4G cell this phone does not know reports a distance near zero. Weak hint; can be normal indoors or with a small cell nearby", true),
     // Shannon SDM modem-level patterns (OEM only, requires /dev/umts_dm0 access)
@@ -104,9 +109,7 @@ enum class GnssPattern(val displayName: String, val description: String, val def
     SIGNAL_ANOMALY("Signal Anomaly", "Detects unusual C/N0 deviations", true),
     GEOMETRY_ANOMALY("Geometry Anomaly", "Detects abnormal satellite geometry", true),
     CLOCK_ANOMALY("Clock Anomaly", "Detects suspicious clock drift", true),
-    MULTIPATH("Multipath Detection", "Detects multipath signal interference", false),
-    CONSTELLATION_CROSSCHECK("Constellation Cross-Check", "Cross-validates between GPS/GLONASS/Galileo/BeiDou", false),
-    POSITION_JUMP("Position Jump", "Detects impossible position jumps", true)
+    MULTIPATH("Multipath Detection", "Detects multipath signal interference", false)
 }
 
 /**
@@ -127,11 +130,11 @@ enum class RfPattern(val displayName: String, val description: String, val defau
  * Ultrasonic/audio detection pattern identifiers
  */
 enum class UltrasonicPattern(val displayName: String, val description: String, val defaultEnabled: Boolean = true) {
-    AD_TRACKING("Ad Tracking Beacons", "Detects ultrasonic ad tracking signals", true),
-    TV_ATTRIBUTION("TV Attribution", "Detects TV content attribution beacons", true),
+    // TV attribution / smart-TV beacons (Alphonso, Zapr, Samba TV, TVision) are reported as
+    // advertising beacons, so this is the switch that controls them
+    AD_TRACKING("Ad Tracking Beacons", "Detects ultrasonic ad tracking and TV attribution signals", true),
     RETAIL_ANALYTICS("Retail Analytics", "Detects in-store tracking beacons", true),
     CROSS_DEVICE_LINKING("Cross-Device Linking", "Detects cross-device tracking beacons", true),
-    LOCATION_VERIFICATION("Location Verification", "Detects ultrasonic location verification", false),
     CONTINUOUS_MONITORING("Continuous Monitoring", "Persistent ultrasonic monitoring detection", false)
 }
 

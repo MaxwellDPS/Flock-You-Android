@@ -13,6 +13,7 @@ import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.rssiToSignalStrength
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -64,6 +65,21 @@ class DetectionSettingsGateTest {
         val cell = detection(DetectionProtocol.CELLULAR, DetectionMethod.CELL_ENCRYPTION_DOWNGRADE, DeviceType.STINGRAY_IMSI)
         assertTrue(DetectionSettingsGate.allows(cell, none))
         assertTrue(DetectionSettingsGate.isPatternEnabled(DetectionSettingsGate.gnssAnomalyPattern("CONSTELLATION_DROPOUT"), none))
+    }
+
+    @Test
+    fun `ultrasonic anomalies without a toggle stay reported with every pattern off`() {
+        val none = all.copy(enabledUltrasonicPatterns = emptySet())
+        for (type in listOf("TRACKING_BEACON", "UNKNOWN_ULTRASONIC")) {
+            assertNull(type, DetectionSettingsGate.ultrasonicAnomalyPattern(type))
+            assertTrue(type, DetectionSettingsGate.isPatternEnabled(DetectionSettingsGate.ultrasonicAnomalyPattern(type), none))
+        }
+        for (method in listOf(DetectionMethod.ULTRASONIC_TRACKING_BEACON, DetectionMethod.ULTRASONIC_UNKNOWN)) {
+            val d = detection(DetectionProtocol.AUDIO, method, DeviceType.ULTRASONIC_BEACON)
+            assertTrue(method.name, DetectionSettingsGate.allows(d, none))
+        }
+        // The mapped categories are still switched off by their toggles
+        assertFalse(DetectionSettingsGate.isPatternEnabled(DetectionSettingsGate.ultrasonicAnomalyPattern("ADVERTISING_BEACON"), none))
     }
 
     @Test
