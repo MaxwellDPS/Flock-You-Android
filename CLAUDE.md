@@ -186,6 +186,7 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `service/DetectionProcessor.kt` | 1,036 | Detection result handling: database storage, privacy filtering, alerts, automation broadcasts |
 | `service/ScanningServiceState.kt` | 308 | Shared state flows for cross-process communication (process-local, synced via IPC) |
 | `service/ScanningServiceModels.kt` | 205 | Data classes: ScanConfig, SeenDevice, ScanStatus (extracted for testability) |
+| `service/LocationFanout.kt` | ~95 | Hands each location fix from `onLocationUpdated()` to the running monitors; a monitor registers on start (last fix replayed) and unregisters on stop. Replay after any `clearHistory()` that drops a monitor's location |
 | `service/CellularMonitor.kt` | 1,298 | Cell tower monitoring core; anomaly analysis, IMSI-catcher scoring, wording, persistence and snapshots are in `CellularMonitor*.kt`
 | `service/CellularNeighbourWatch.kt` | ~320 | Pure rules: neighbour-list collapse and LTE timing advance near zero, plus `RadioWatchScoring` (weak signals, capped at MEDIUM alone) |
 | `service/CellularMonitorRadioWatch.kt` | ~220 | CellInfo inputs (neighbour count, timing advance, info age), service-state reset and glue between `CellularMonitor` and the rules |
