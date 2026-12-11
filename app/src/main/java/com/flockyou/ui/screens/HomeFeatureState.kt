@@ -16,7 +16,7 @@ import com.flockyou.ui.components.DetectionRowModel
 // Built by the pure buildHomeUiState (HomeFeatureFlows.kt) on Dispatchers.Default, at most
 // once per second. Every field has a default so HomeUiState() is a valid initial value.
 
-/** One row of the "Needs attention" list: the row model to draw and the detection to open. */
+/** One row of the Detections "Needs attention" tab: the row model to draw and the detection to open. */
 @Immutable
 data class HomeAttentionItem(
     val model: DetectionRowModel,
@@ -63,7 +63,7 @@ data class HomeUiState(
     val lastPassAt: Long? = null,
 
     // ---- Needs attention ----
-    /** At most [HOME_ATTENTION_CAP] items, severity desc then last seen desc. */
+    /** Every needs-attention item (Detections "Needs attention" tab), severity desc then last seen desc. */
     val needsAttention: List<HomeAttentionItem> = emptyList(),
     /** Size of the full needs-attention set (also the Detections nav badge). */
     val needsAttentionTotal: Int = 0,
@@ -101,9 +101,6 @@ data class HomeUiState(
     /** The mode the state was built for (FP hiding default depends on it). */
     val advancedMode: Boolean = false
 )
-
-/** Most needs-attention items carried in [HomeUiState.needsAttention]. */
-const val HOME_ATTENTION_CAP = 5
 
 /** Needs-attention window: detections last seen longer ago than this are left out. */
 const val HOME_ATTENTION_WINDOW_MS = 24L * 60 * 60 * 1000

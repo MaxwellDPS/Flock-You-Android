@@ -31,7 +31,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarResult
@@ -88,6 +90,8 @@ fun DetectionsScreen(
     val filters by viewModel.detectionFilterState.collectAsStateWithLifecycle()
     // The pull-to-refresh spinner must reflect the real refresh.
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val selectedTab by viewModel.detectionsTab.collectAsStateWithLifecycle()
+    val attentionTotal by viewModel.detectionsBadgeCount.collectAsStateWithLifecycle()
 
     val snackbarHostState = rememberAppSnackbarHostState()
     val ownsSnackbarHost = LocalAppSnackbarHostState.current == null
@@ -193,6 +197,28 @@ fun DetectionsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
+                Tab(
+                    selected = selectedTab == DetectionsTab.ALL,
+                    onClick = { viewModel.selectDetectionsTab(DetectionsTab.ALL) },
+                    text = { Text("All") }
+                )
+                Tab(
+                    selected = selectedTab == DetectionsTab.NEEDS_ATTENTION,
+                    onClick = { viewModel.selectDetectionsTab(DetectionsTab.NEEDS_ATTENTION) },
+                    text = { Text(needsAttentionTabLabel(attentionTotal)) }
+                )
+            }
+            if (selectedTab == DetectionsTab.NEEDS_ATTENTION) {
+                DetectionsAttentionTab(
+                    viewModel = viewModel,
+                    onOpenDetection = onOpenDetection,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+                return@Column
+            }
             DetectionsFilterBar(
                 filters = filters,
                 falsePositiveCount = listState.falsePositiveCount,
