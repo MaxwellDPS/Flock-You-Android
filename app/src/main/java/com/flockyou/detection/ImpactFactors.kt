@@ -5,7 +5,10 @@ import com.flockyou.data.model.DeviceType
 /**
  * Single authoritative source of impact factors for all device types.
  *
- * Used by both ThreatScoring.calculateThreat() and Detection.calculateThreatLevel().
+ * Live uses: the quiet/loud alert decision (service/AlertPrecisionPolicy.kt) and the score
+ * breakdown shown in the UI. It does NOT enter any stored threat score: the two calculators
+ * that multiply by it (ThreatScoring.calculateThreat() and the top-level calculateThreatLevel()
+ * in Detection.kt) have no production caller.
  * Every DeviceType enum value MUST have an explicit entry here - enforced by ImpactFactorsTest.
  *
  * Scale:

@@ -283,7 +283,8 @@ internal val detectionPatternsDroneProfiles = listOf(
         remoteIdBroadcast = RemoteIdBroadcastType.WIFI_BEACON,
         wifiPatterns = listOf("(?i)^mavic[-_]?(pro|air|mini|[0-9]).*"),
         blePatterns = listOf("(?i)^(mavic|dji)[-_]?.*"),
-        ouiPrefixes = listOf("60:60:1F", "34:D2:62", "48:1C:B9", "60:C7:98"),
+        // IEEE registry (assets/oui.csv): SZ DJI Technology. 60:C7:98 was removed: Verifone, Inc.
+        ouiPrefixes = listOf("60:60:1F", "34:D2:62", "48:1C:B9"),
         typicalRange = "Up to 10km (OcuSync 3.0)",
         suspiciousIndicators = listOf(
             "Hovering over private property",
@@ -311,7 +312,8 @@ internal val detectionPatternsDroneProfiles = listOf(
         remoteIdBroadcast = RemoteIdBroadcastType.WIFI_BEACON,
         wifiPatterns = listOf("(?i)^phantom[-_]?[0-9].*"),
         blePatterns = listOf("(?i)^phantom.*"),
-        ouiPrefixes = listOf("60:60:1F", "60:C7:98"),
+        // IEEE registry (assets/oui.csv): SZ DJI Technology. 60:C7:98 was removed: Verifone, Inc.
+        ouiPrefixes = listOf("60:60:1F"),
         typicalRange = "Up to 7km",
         suspiciousIndicators = listOf(
             "Large drone near residence",

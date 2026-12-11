@@ -192,6 +192,11 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     MITM_DETECTED("MITM Attack", "Potential man-in-the-middle attack detected"),
     PACKET_CAPTURE("Packet Capture", "Network packet capture device detected"),
     // Flipper Zero and hacking tool detection methods
+    // FLIPPER_ZERO_DETECTED, HACKING_TOOL_DETECTED, KARMA_ATTACK_DETECTED and PINEAPPLE_DETECTED
+    // (above) are assigned by no detector: a Flipper / hacking tool / Pineapple found by its
+    // signature is stored with the method that matched (BLE_DEVICE_NAME, MAC_PREFIX,
+    // SSID_PATTERN) and a karma attack as WIFI_KARMA_ATTACK. The values stay because methods
+    // are persisted and exported by name.
     FLIPPER_ZERO_DETECTED("Flipper Zero", "Flipper Zero multi-tool hacking device detected via BLE"),
     FLIPPER_BLE_SPAM("Flipper BLE Spam", "Flipper Zero BLE spam attack detected (popup flood)"),
     FLIPPER_FAST_PAIR_SPAM("Fast Pair Spam", "Android Fast Pair spam attack detected"),
@@ -376,9 +381,9 @@ fun cellularDbmToSignalStrength(dbm: Int): SignalStrength = when {
 /**
  * Converts threat score to ThreatLevel.
  *
- * IMPORTANT: This is a LEGACY function for backward compatibility.
- * For proper threat assessment, use ThreatScoring.calculateThreat() which
- * considers likelihood, impact factor, and confidence.
+ * This is the mapping the live detectors use (BLE / WiFi signature matches derive the
+ * level from the pattern's score with it). ThreatScoring.calculateThreat() (likelihood,
+ * impact factor, confidence) has no production caller.
  *
  * Thresholds are calibrated to ensure severity matches actual threat probability:
  * - CRITICAL (90-100): Confirmed active threat, immediate action needed
@@ -406,8 +411,8 @@ fun scoreToThreatLevel(score: Int): ThreatLevel = when {
 /**
  * Calculate proper threat level from likelihood and device type.
  *
- * This is the PREFERRED method for determining threat level as it uses
- * the proper formula: threat_score = likelihood * impact_factor * confidence
+ * NOT CALLED by any production code. It uses the formula
+ * threat_score = likelihood * impact_factor * confidence
  *
  * This ensures:
  * - 20% IMSI likelihood -> LOW/INFO severity, not HIGH

@@ -178,16 +178,10 @@ android {
         // Network Check URLs
         buildConfigField("String", "URL_TOR_CHECK",
             "\"${project.findProperty("URL_TOR_CHECK") ?: "https://check.torproject.org/api/ip"}\"")
+        // The default is plain http, which TorAwareHttpClient.getIpCountry() refuses, so the
+        // exit-country lookup only runs when a build overrides this with an https URL.
         buildConfigField("String", "URL_IP_LOOKUP",
             "\"${project.findProperty("URL_IP_LOOKUP") ?: "http://ip-api.com/json"}\"")
-
-        // DNS Check URLs (for network RTT measurement)
-        buildConfigField("String", "URL_DNS_CHECK_CLOUDFLARE",
-            "\"${project.findProperty("URL_DNS_CHECK_CLOUDFLARE") ?: "https://1.1.1.1"}\"")
-        buildConfigField("String", "URL_DNS_CHECK_GOOGLE",
-            "\"${project.findProperty("URL_DNS_CHECK_GOOGLE") ?: "https://dns.google"}\"")
-        buildConfigField("String", "URL_DNS_CHECK_OPENDNS",
-            "\"${project.findProperty("URL_DNS_CHECK_OPENDNS") ?: "https://208.67.222.222"}\"")
 
         // Data Source URLs
         buildConfigField("String", "URL_OUI_DATABASE",
@@ -647,18 +641,18 @@ tasks.register("buildFlipperFap") {
     doLast {
         // Create build directory
         flipperBuildDir.mkdirs()
+        // A stale file in dist/ must not be taken for this build's output
+        delete(file("${flipperAppDir}/dist"))
 
         println("Building Flock Bridge FAP...")
         println("Source: ${flipperAppDir.absolutePath}")
 
         exec {
             workingDir = flipperAppDir
-            commandLine(
-                "ufbt",
-                "fap_flock_bridge",
-                "COMPACT=1",
-                "DEBUG=0"
-            )
+            // Plain "ufbt" builds the app and puts the .fap in dist/, as the Flipper CI
+            // workflow does. The "fap_flock_bridge" target used here before built it in
+            // ~/.ufbt/build only, so the copy below found nothing.
+            commandLine("ufbt")
         }
 
         // Copy the built FAP to our build directory

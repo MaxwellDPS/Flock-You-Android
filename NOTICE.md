@@ -69,10 +69,12 @@ For the ESP32 boards the repository and its releases contain *sources* only
 (`esp32_sniffer/`, `flipper_app/esp32_firmware/`), written for this project; no ESP32 firmware
 binary is shipped.
 
-The Flipper Zero application is the exception: besides its sources (`flipper_app/flock_bridge/`),
-a prebuilt package, `app/src/main/assets/flipper/flock_bridge.fap`, is tracked in the
-repository and packaged in the assets of every APK for in-app installation (Gradle task
-`bundleFlipperFap`). The two ESP32 sketches are packaged next to it as source
+The Flipper Zero application is the exception. No built package is tracked in the repository,
+but release APKs built by CI contain one, `assets/flipper/flock_bridge.fap`, for in-app
+installation: the release workflows build it with `ufbt` from `flipper_app/flock_bridge/` at
+the commit being released (Gradle task `bundleFlipperFap`) and fail if the APK does not
+contain that build. Debug APKs and local builds on a machine without `ufbt` contain no Flipper
+application. The two ESP32 sketches are packaged next to it as source
 (`assets/flipper/esp32/*.ino`).
 
 A binary built from `esp32_sniffer/` links ESP-IDF and NimBLE (Apache License 2.0) and

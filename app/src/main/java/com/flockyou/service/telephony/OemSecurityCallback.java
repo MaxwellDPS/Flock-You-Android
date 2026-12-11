@@ -31,10 +31,19 @@ import androidx.annotation.RequiresApi;
  *   TelephonyCallback.SecurityAlgorithmsListener#onSecurityAlgorithmsChanged(SecurityAlgorithmUpdate)
  *   TelephonyCallback.CellularIdentifierDisclosedListener#onCellularIdentifierDisclosedChanged(CellularIdentifierDisclosure)
  * </pre>
- * If the names are wrong on a given release the outcome is benign: either the interface does
- * not exist on the boot class path (the stub is used, the framework never matches it, no
- * events arrive) or the method differs (the framework's call raises AbstractMethodError inside
- * the executor passed at registration, which {@code OemTelephonyMonitor} wraps in a catch-all).
+ * If the names are wrong on a given release nothing crashes, but the feature does not work:
+ * <ul>
+ *   <li>the interface does not exist on the boot class path: the stub is used, the framework
+ *       never matches it, {@code OemTelephonyMonitor} sees no platform listener and reports
+ *       "not offered by this Android version";</li>
+ *   <li>the interface exists but its method differs: {@code OemTelephonyMonitor} compares this
+ *       class with the platform interface before registering ({@code ListenerSignatureCheck}),
+ *       logs a warning and says so in the status; it still registers, because another method
+ *       may match. Where the platform hides the interface's methods from reflection that check
+ *       sees nothing. A call to a method this class lacks raises AbstractMethodError inside the
+ *       executor passed at registration, which is wrapped in a catch-all that logs a warning
+ *       per lost event.</li>
+ * </ul>
  *
  * <p>Instantiated reflectively from Kotlin so the Kotlin compiler never has to resolve the
  * {@code $}-named supertypes. Keep the class and constructor: see {@code @Keep}.

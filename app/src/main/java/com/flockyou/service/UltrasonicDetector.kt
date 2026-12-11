@@ -430,7 +430,15 @@ class UltrasonicDetector(
         LOW("Low - Possibly Normal"),
         MEDIUM("Medium - Suspicious"),
         HIGH("High - Likely Tracking"),
-        CRITICAL("Critical - Confirmed Beacon")
+        CRITICAL("Critical - Confirmed Beacon");
+
+        /** The level an anomaly of this confidence is stored and listed with (one mapping for both). */
+        fun toThreatLevel(): ThreatLevel = when (this) {
+            CRITICAL -> ThreatLevel.CRITICAL
+            HIGH -> ThreatLevel.HIGH
+            MEDIUM -> ThreatLevel.MEDIUM
+            LOW -> ThreatLevel.LOW
+        }
     }
 
     enum class UltrasonicAnomalyType(
@@ -821,12 +829,7 @@ class UltrasonicDetector(
         }
         lastAnomalyTimes[type] = now
 
-        val severity = when (confidence) {
-            AnomalyConfidence.CRITICAL -> ThreatLevel.CRITICAL
-            AnomalyConfidence.HIGH -> ThreatLevel.HIGH
-            AnomalyConfidence.MEDIUM -> ThreatLevel.MEDIUM
-            AnomalyConfidence.LOW -> ThreatLevel.LOW
-        }
+        val severity = confidence.toThreatLevel()
 
         val anomaly = UltrasonicAnomaly(
             type = type,
