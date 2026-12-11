@@ -102,9 +102,10 @@ bool flock_protocol_parse_zigbee_beacon(
 
     payload->channel = buffer[HEADER_SIZE];
 
-    // Validate channel: 0 = hop, or 11-26 for specific Zigbee channels
+    // 0 = hop, or 11-26 for a specific channel. Anything else is refused: the
+    // request must not be turned into a different one (it used to become 0).
     if (payload->channel != 0 && (payload->channel < 11 || payload->channel > 26)) {
-        payload->channel = 0; // Default to channel hopping if invalid
+        return false;
     }
 
     return true;
@@ -319,8 +320,10 @@ bool flock_protocol_parse_nrf24_inject(
     memcpy(payload->address, p, 5);
     payload->keystroke_len = p[5];
 
+    // Over-long input is refused, not truncated: a cut keystroke sequence is a
+    // different command from the one that was authorised.
     if (payload->keystroke_len > MAX_KEYSTROKE_SIZE) {
-        payload->keystroke_len = MAX_KEYSTROKE_SIZE;
+        return false;
     }
 
     if (length < (size_t)(HEADER_SIZE + 6 + payload->keystroke_len)) {

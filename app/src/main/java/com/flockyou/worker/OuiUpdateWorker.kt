@@ -4,13 +4,16 @@ import android.content.Context
 import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.*
+import com.flockyou.data.OuiSettings
 import com.flockyou.data.OuiSettingsRepository
+import com.flockyou.data.OuiUpdatePolicy
 import com.flockyou.data.oui.OuiDownloadResult
 import com.flockyou.data.oui.OuiDownloader
 import com.flockyou.data.repository.OuiRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
@@ -29,11 +32,56 @@ class OuiUpdateWorker @AssistedInject constructor(
         const val TAG = "OuiUpdateWorker"
         const val WORK_NAME_PERIODIC = "oui_periodic_update"
         const val WORK_NAME_ONETIME = "oui_onetime_update"
+        const val WORK_NAME_BUNDLED_SEED = "oui_bundled_seed"
+
+        /** Input flag: the user pressed "Update now". Such a run may always download. */
+        const val KEY_USER_INITIATED = "user_initiated"
+
+        /** Input flag: only load the bundled list into an empty table; never use the network. */
+        const val KEY_BUNDLED_ONLY = "bundled_only"
         private const val BATCH_INSERT_SIZE = 1000
         private const val NETWORK_TIMEOUT_MS = 60_000L // 60 second timeout for network operations
 
         /**
-         * Schedule periodic OUI updates.
+         * Bring the periodic job in line with the settings: scheduled while automatic updates
+         * are on (opt-in, off by default), cancelled otherwise. Called on app start and after
+         * every change of an OUI setting.
+         */
+        fun applyAutoUpdateSetting(context: Context, settings: OuiSettings) {
+            when (val action = OuiUpdatePolicy.periodicAction(settings)) {
+                is OuiUpdatePolicy.PeriodicAction.Schedule ->
+                    schedulePeriodicUpdate(context, action.intervalHours, action.wifiOnly)
+                OuiUpdatePolicy.PeriodicAction.Cancel -> cancelPeriodicUpdate(context)
+            }
+        }
+
+        /** Cancel the periodic job. A manual "Update now" run in progress is left alone. */
+        fun cancelPeriodicUpdate(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME_PERIODIC)
+            Log.d(TAG, "Cancelled periodic OUI updates")
+        }
+
+        /**
+         * Load the bundled assets/oui.csv into an empty table. No network constraint and no
+         * network use: the run is flagged [KEY_BUNDLED_ONLY].
+         */
+        fun seedFromBundledAssets(context: Context) {
+            val workRequest = OneTimeWorkRequestBuilder<OuiUpdateWorker>()
+                .setInputData(workDataOf(KEY_BUNDLED_ONLY to true))
+                .addTag(TAG)
+                .build()
+
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                WORK_NAME_BUNDLED_SEED,
+                ExistingWorkPolicy.KEEP,
+                workRequest
+            )
+            Log.d(TAG, "Enqueued bundled OUI load (no network)")
+        }
+
+        /**
+         * Schedule periodic OUI updates. Callers go through [applyAutoUpdateSetting] so the
+         * opt-in setting is honoured.
          */
         fun schedulePeriodicUpdate(context: Context, intervalHours: Int, wifiOnly: Boolean) {
             if (intervalHours <= 0) {
@@ -73,7 +121,9 @@ class OuiUpdateWorker @AssistedInject constructor(
         }
 
         /**
-         * Trigger immediate one-time update.
+         * Trigger an immediate one-time download. Only for the user's "Update now" action:
+         * the run is flagged [KEY_USER_INITIATED] and downloads whatever the automatic-update
+         * setting is.
          */
         fun triggerImmediateUpdate(context: Context): java.util.UUID {
             val constraints = Constraints.Builder()
@@ -82,6 +132,7 @@ class OuiUpdateWorker @AssistedInject constructor(
 
             val workRequest = OneTimeWorkRequestBuilder<OuiUpdateWorker>()
                 .setConstraints(constraints)
+                .setInputData(workDataOf(KEY_USER_INITIATED to true))
                 .addTag(TAG)
                 .build()
 
@@ -110,9 +161,22 @@ class OuiUpdateWorker @AssistedInject constructor(
         try {
             // Check if database is empty - if so, try to load from bundled assets first
             val hasExistingData = ouiRepository.hasData()
+            var seedResult: Result? = null
             if (!hasExistingData && ouiDownloader.hasBundledAssets()) {
                 Log.d(TAG, "Database empty, loading bundled OUI data first")
-                loadBundledData()
+                seedResult = loadBundledData()
+            }
+
+            // NETWORK GATE: automatic updates are opt-in. Only a run the user started, or the
+            // periodic job while the setting is on, goes past this point.
+            val mayDownload = OuiUpdatePolicy.mayDownload(
+                userInitiated = inputData.getBoolean(KEY_USER_INITIATED, false),
+                bundledOnly = inputData.getBoolean(KEY_BUNDLED_ONLY, false),
+                autoUpdateEnabled = ouiSettingsRepository.settings.first().autoUpdateEnabled
+            )
+            if (!mayDownload) {
+                Log.d(TAG, "No OUI download: automatic updates are off and this run is not user initiated")
+                return@withContext seedResult ?: Result.success()
             }
 
             // Try to download fresh data from IEEE with timeout

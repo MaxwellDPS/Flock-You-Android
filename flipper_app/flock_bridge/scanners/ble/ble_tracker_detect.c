@@ -11,12 +11,9 @@
 // - Advertisement data parsing from external hardware
 //
 // IMPORTANT: This module provides the analysis functions that work with
-// advertisement data. Since the Flipper Zero cannot natively scan BLE,
-// data must come from:
-// 1. External hardware (ESP32/nRF) via ble_scanner_process_advertisement()
-// 2. RF test mode provides only activity detection (no advertisement parsing)
-//
-// For full tracker detection (AirTags, Tiles, etc.), external hardware is required.
+// advertisement data. The Flipper Zero cannot natively scan BLE, so the data
+// must come from external hardware (ESP32/nRF) via
+// ble_scanner_process_advertisement().
 
 // ============================================================================
 // Service UUIDs for Tracker Detection
@@ -171,20 +168,47 @@ static bool ble_scanner_spam_rate_exceeded(
 // Following Detection
 // ============================================================================
 
+// Most recent sighting of a history entry (the slot written last).
+static uint32_t following_last_seen(const DeviceHistoryEntry* entry) {
+    uint8_t newest = (entry->timestamp_head + FOLLOWING_TIMESTAMPS - 1) % FOLLOWING_TIMESTAMPS;
+    return entry->timestamps[newest];
+}
+
+// NOTE on what this rule means: FOLLOWING_THRESHOLD_COUNT sightings within
+// FOLLOWING_TIME_WINDOW_MS. The Flipper has no position source, so a device
+// that simply sits next to a stationary user also meets it. That is left as
+// it is on purpose: telling "follows me" from "is near me" needs the user's
+// movement, which only the phone has, and making the rule stricter here could
+// only hide real followers.
 bool ble_scanner_check_device_following(BleScanner* scanner, const uint8_t* mac) {
     if (!scanner->config.detect_following) return false;
 
     uint32_t now = furi_get_tick();
+    uint32_t window = furi_ms_to_ticks(FOLLOWING_TIME_WINDOW_MS);
 
-    // Find or create history entry
+    // Find the entry for this MAC. While searching, expire entries not seen
+    // within the window (their sightings can no longer count) and remember a
+    // free slot and the least recently seen entry.
     DeviceHistoryEntry* entry = NULL;
     int free_slot = -1;
+    int oldest_slot = -1;
+    uint32_t oldest_age = 0;
 
     for (int i = 0; i < MAX_DEVICE_HISTORY; i++) {
-        if (scanner->device_history[i].valid) {
-            if (memcmp(scanner->device_history[i].mac, mac, 6) == 0) {
-                entry = &scanner->device_history[i];
+        DeviceHistoryEntry* e = &scanner->device_history[i];
+        if (e->valid) {
+            if (memcmp(e->mac, mac, 6) == 0) {
+                entry = e;
                 break;
+            }
+            uint32_t age = now - following_last_seen(e);
+            if (age > window) {
+                e->valid = false;
+                if (scanner->history_count > 0) scanner->history_count--;
+                if (free_slot < 0) free_slot = i;
+            } else if (oldest_slot < 0 || age > oldest_age) {
+                oldest_slot = i;
+                oldest_age = age;
             }
         } else if (free_slot < 0) {
             free_slot = i;
@@ -192,37 +216,38 @@ bool ble_scanner_check_device_following(BleScanner* scanner, const uint8_t* mac)
     }
 
     if (!entry) {
+        bool reuse = false;
         if (free_slot < 0) {
-            // History full, overwrite oldest
-            free_slot = 0;
+            // Table full of live entries: replace the least recently seen one
+            free_slot = (oldest_slot >= 0) ? oldest_slot : 0;
+            reuse = true;
         }
         entry = &scanner->device_history[free_slot];
         memcpy(entry->mac, mac, 6);
         entry->timestamp_count = 0;
         entry->timestamp_head = 0;
         entry->valid = true;
-        // Only increment count if we're using a new slot, not overwriting
-        if (scanner->history_count < MAX_DEVICE_HISTORY) {
+        if (!reuse && scanner->history_count < MAX_DEVICE_HISTORY) {
             scanner->history_count++;
         }
     }
 
     // Add timestamp
     entry->timestamps[entry->timestamp_head] = now;
-    entry->timestamp_head = (entry->timestamp_head + 1) % 8;
-    if (entry->timestamp_count < 8) {
+    entry->timestamp_head = (entry->timestamp_head + 1) % FOLLOWING_TIMESTAMPS;
+    if (entry->timestamp_count < FOLLOWING_TIMESTAMPS) {
         entry->timestamp_count++;
     }
 
-    // Check if device has been seen multiple times in time window
-    if (entry->timestamp_count >= FOLLOWING_THRESHOLD_COUNT) {
-        uint32_t oldest = entry->timestamps[(entry->timestamp_head + 8 - entry->timestamp_count) % 8];
-        if ((now - oldest) <= FOLLOWING_TIME_WINDOW_MS) {
-            return true;  // Device is following
-        }
+    // Count the stored sightings that fall inside the window (not just the
+    // oldest stored one: a stale sighting must not hide recent ones)
+    uint8_t recent = 0;
+    for (uint8_t i = 0; i < entry->timestamp_count; i++) {
+        uint8_t idx = (entry->timestamp_head + FOLLOWING_TIMESTAMPS - 1 - i) % FOLLOWING_TIMESTAMPS;
+        if ((now - entry->timestamps[idx]) <= window) recent++;
     }
 
-    return false;
+    return recent >= FOLLOWING_THRESHOLD_COUNT;
 }
 
 // ============================================================================

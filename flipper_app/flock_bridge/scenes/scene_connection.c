@@ -5,15 +5,17 @@
 // ============================================================================
 // Connection Scene
 // ============================================================================
+// usb_connected / bt_connected / connection_mode are maintained by the
+// transport state callbacks in flock_bridge.c; this screen only displays them
+// (single-word reads) and picks up changes on the periodic refresh.
 
-void flock_bridge_scene_connection_on_enter(void* context) {
-    FlockBridgeApp* app = context;
+static void flock_bridge_connection_draw(FlockBridgeApp* app) {
     char buf[48];
 
     widget_reset(app->widget_main);
 
     // Title with active mode
-    const char* mode_str = "None";
+    const char* mode_str = "--";
     switch (app->connection_mode) {
     case FlockConnectionBluetooth:
         mode_str = "BT";
@@ -22,7 +24,6 @@ void flock_bridge_scene_connection_on_enter(void* context) {
         mode_str = "USB";
         break;
     default:
-        mode_str = "--";
         break;
     }
     snprintf(buf, sizeof(buf), "Connection [%s]", mode_str);
@@ -40,13 +41,21 @@ void flock_bridge_scene_connection_on_enter(void* context) {
 
     // External radio status
     snprintf(buf, sizeof(buf), "Ext Radio: %s",
-        app->external_radio_connected ? "CONNECTED" : "None");
+        flock_scene_ext_radio_connected(app) ? "CONNECTED" : "None");
     widget_add_string_element(app->widget_main, 64, 38, AlignCenter, AlignTop, FontSecondary, buf);
 
     // Message throughput
     snprintf(buf, sizeof(buf), "TX:%lu  RX:%lu msgs",
-        app->messages_sent, app->messages_received);
+        (unsigned long)app->messages_sent, (unsigned long)app->messages_received);
     widget_add_string_element(app->widget_main, 64, 50, AlignCenter, AlignTop, FontSecondary, buf);
+}
+
+void flock_bridge_scene_connection_on_enter(void* context) {
+    FlockBridgeApp* app = context;
+
+    flock_bridge_connection_draw(app);
+    // Counters change while the screen is open: redraw periodically
+    flock_bridge_scene_refresh_timer_start(app);
 
     view_dispatcher_switch_to_view(app->view_dispatcher, FlockBridgeViewMain);
 }
@@ -56,17 +65,9 @@ bool flock_bridge_scene_connection_on_event(void* context, SceneManagerEvent eve
     bool consumed = false;
 
     if (event.type == SceneManagerEventTypeCustom) {
-        switch (event.event) {
-        case FlockBridgeEventUsbConnected:
-        case FlockBridgeEventUsbDisconnected:
-        case FlockBridgeEventBtConnected:
-        case FlockBridgeEventBtDisconnected:
-            // Refresh display on connection change
-            flock_bridge_scene_connection_on_enter(app);
+        if (event.event == FlockBridgeEventRefreshStatus) {
+            flock_bridge_connection_draw(app);
             consumed = true;
-            break;
-        default:
-            break;
         }
     }
 
@@ -75,5 +76,6 @@ bool flock_bridge_scene_connection_on_event(void* context, SceneManagerEvent eve
 
 void flock_bridge_scene_connection_on_exit(void* context) {
     FlockBridgeApp* app = context;
+    flock_bridge_scene_refresh_timer_stop(app);
     widget_reset(app->widget_main);
 }

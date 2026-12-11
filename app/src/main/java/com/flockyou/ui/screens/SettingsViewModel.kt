@@ -262,40 +262,28 @@ class SettingsViewModel @Inject constructor(
 
     // ========== OUI database ==========
 
+    // Each setter re-applies the opt-in rule (OuiUpdatePolicy): the periodic job exists only
+    // while automatic updates are on. The store is read back because ouiSettings is
+    // WhileSubscribed and may still hold defaults.
+
     fun setOuiAutoUpdate(enabled: Boolean) {
         viewModelScope.launch {
             ouiSettingsRepository.setAutoUpdateEnabled(enabled)
-            if (enabled) {
-                // Read the store: ouiSettings is WhileSubscribed and may still hold defaults
-                val settings = ouiSettingsRepository.settings.first()
-                OuiUpdateWorker.schedulePeriodicUpdate(
-                    application,
-                    settings.updateIntervalHours,
-                    settings.useWifiOnly
-                )
-            } else {
-                OuiUpdateWorker.cancelAll(application)
-            }
+            OuiUpdateWorker.applyAutoUpdateSetting(application, ouiSettingsRepository.settings.first())
         }
     }
 
     fun setOuiUpdateInterval(hours: Int) {
         viewModelScope.launch {
             ouiSettingsRepository.setUpdateInterval(hours)
-            val settings = ouiSettingsRepository.settings.first()
-            if (settings.autoUpdateEnabled) {
-                OuiUpdateWorker.schedulePeriodicUpdate(application, hours, settings.useWifiOnly)
-            }
+            OuiUpdateWorker.applyAutoUpdateSetting(application, ouiSettingsRepository.settings.first())
         }
     }
 
     fun setOuiWifiOnly(wifiOnly: Boolean) {
         viewModelScope.launch {
             ouiSettingsRepository.setUseWifiOnly(wifiOnly)
-            val settings = ouiSettingsRepository.settings.first()
-            if (settings.autoUpdateEnabled) {
-                OuiUpdateWorker.schedulePeriodicUpdate(application, settings.updateIntervalHours, wifiOnly)
-            }
+            OuiUpdateWorker.applyAutoUpdateSetting(application, ouiSettingsRepository.settings.first())
         }
     }
 

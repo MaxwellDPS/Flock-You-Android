@@ -79,9 +79,19 @@ static void sched_eval_sources(DetectionScheduler* scheduler, SchedSources* src)
     RadioSourceSettings sources = scheduler->config.radio_sources;
     furi_mutex_release(scheduler->mutex);
 
-    src->use_internal_subghz = should_use_internal(sources.subghz_source, ext_subghz_available);
-    src->use_external_subghz = should_use_external(sources.subghz_source, ext_subghz_available);
-    src->use_internal_ble = should_use_internal(sources.ble_source, ext_ble_available);
+    // Sub-GHz: the internal scanner decodes protocols, detects replays and
+    // jamming; the external CC1101 only delivers undecoded captures. So the
+    // internal scanner keeps running unless the user explicitly chose
+    // "External" - in Auto the external radio is used in addition, never
+    // instead (losing the decoder silently is the dangerous direction).
+    src->use_internal_subghz = (sources.subghz_source != RadioSourceExternal);
+    src->use_external_subghz = ext_subghz_available &&
+                               (sources.subghz_source != RadioSourceInternal);
+
+    // BLE: the Flipper's own radio cannot receive advertisements (see
+    // ble_scanner.c), so there is no internal source whatever the setting.
+    src->use_internal_ble = ble_scanner_internal_supported() &&
+                            should_use_internal(sources.ble_source, ext_ble_available);
     src->use_external_ble = should_use_external(sources.ble_source, ext_ble_available);
     src->use_wifi = ext_wifi_available && (sources.wifi_source != RadioSourceInternal);
 
@@ -148,6 +158,69 @@ static void sched_update_wifi(DetectionScheduler* scheduler, const SchedSources*
 }
 
 // ============================================================================
+// External Sub-GHz (ESP32 + CC1101) receive control
+// ============================================================================
+
+static void sched_ext_subghz_send_freq(DetectionScheduler* scheduler, uint32_t freq) {
+    uint8_t freq_cmd[4];
+    freq_cmd[0] = (freq >> 24) & 0xFF;
+    freq_cmd[1] = (freq >> 16) & 0xFF;
+    freq_cmd[2] = (freq >> 8) & 0xFF;
+    freq_cmd[3] = freq & 0xFF;
+    external_radio_send_command(
+        scheduler->external_radio, ExtRadioCmdSubGhzSetFreq, freq_cmd, 4);
+}
+
+// Start RX on the external CC1101 when the external source comes into use
+// (scheduler start, source switch, reconnect, resume after pause) and stop it
+// when it goes out of use. RX start/stop is only ever sent to the ESP32 for
+// the external source. Called from the scheduler thread only.
+static void sched_update_ext_subghz(DetectionScheduler* scheduler, const SchedSources* src) {
+    if (!scheduler->external_radio) return;
+
+    furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
+
+    furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
+    bool paused = scheduler->subghz_paused || scheduler->user_disabled_subghz;
+    furi_mutex_release(scheduler->mutex);
+
+    bool selected = scheduler->config.enable_subghz && src->use_external_subghz;
+    scheduler->ext_subghz_selected = selected;
+
+    if (!src->ext_available) {
+        // Link down: whatever the ESP32 was doing is unknown now. Forget the
+        // RX state so RX is started again once it reconnects.
+        scheduler->ext_subghz_rx_active = false;
+    } else if (selected && !paused) {
+        uint32_t now = furi_get_tick();
+        bool reassert = scheduler->ext_subghz_rx_active &&
+            (now - scheduler->ext_subghz_rx_started_at) >=
+                furi_ms_to_ticks(EXT_SUBGHZ_RX_REASSERT_MS);
+
+        if (!scheduler->ext_subghz_rx_active || reassert) {
+            uint32_t freq = SUBGHZ_FREQUENCIES[scheduler->subghz_frequency_index];
+            if (!scheduler->ext_subghz_rx_active) {
+                FURI_LOG_I(TAG, "Starting external Sub-GHz RX at %lu Hz", freq);
+            }
+            // Set-frequency leaves the CC1101 idle; RX start follows it
+            sched_ext_subghz_send_freq(scheduler, freq);
+            if (external_radio_send_command(
+                    scheduler->external_radio, ExtRadioCmdSubGhzRxStart, NULL, 0)) {
+                scheduler->ext_subghz_rx_active = true;
+                scheduler->ext_subghz_rx_started_at = now;
+            }
+        }
+    } else if (scheduler->ext_subghz_rx_active) {
+        FURI_LOG_I(TAG, "Stopping external Sub-GHz RX (source no longer in use)");
+        external_radio_send_command(
+            scheduler->external_radio, ExtRadioCmdSubGhzRxStop, NULL, 0);
+        scheduler->ext_subghz_rx_active = false;
+    }
+
+    furi_mutex_release(scheduler->radio_ctl_mutex);
+}
+
+// ============================================================================
 // Scheduler Thread - Main Loop
 // ============================================================================
 
@@ -159,7 +232,6 @@ int32_t scheduler_thread_func(void* context) {
     uint32_t last_frequency_hop = 0;
     uint32_t last_ble_scan = 0;
     uint32_t last_wifi_scan = 0;
-    uint32_t last_ir_scan = 0;
     uint32_t last_memory_cleanup = 0;
     uint32_t last_status_log = 0;
     uint32_t last_scan_status_send = 0;
@@ -197,24 +269,15 @@ int32_t scheduler_thread_func(void* context) {
     furi_mutex_release(scheduler->mutex);
 
     // IR Scanner Initialization
-    // IR scanning conflicts with USB CDC dual mode due to DMA/timer resource sharing.
-    // If USB CDC is active, IR runs in time-multiplexed burst mode (pause USB, scan, resume).
-    // If USB CDC is not active (or we're on BT only), IR can run continuously.
+    // IR reception runs continuously. It does not conflict with USB CDC: the
+    // IR receiver uses a TIM2 input-capture interrupt (no DMA), USB CDC uses
+    // only the USB peripheral - the firmware's own "ir rx" CLI command runs
+    // over USB CDC. (An earlier pause-USB/scan/resume-USB scheme was removed.)
     if (scheduler->config.enable_ir && scheduler->ir && !init_ir_paused) {
-        bool usb_active = scheduler->usb_cdc && flock_usb_cdc_is_running(scheduler->usb_cdc);
-
-        if (!usb_active) {
-            // No USB CDC conflict - start IR scanner continuously
-            if (ir_scanner_start(scheduler->ir)) {
-                FURI_LOG_I(TAG, "IR scanner started (continuous mode - no USB CDC conflict)");
-            } else {
-                FURI_LOG_E(TAG, "Failed to start IR scanner");
-            }
+        if (ir_scanner_start(scheduler->ir)) {
+            FURI_LOG_I(TAG, "IR scanner started (continuous)");
         } else {
-            // USB CDC is active - IR will run in time-multiplexed burst mode
-            FURI_LOG_I(TAG, "IR scanner will use time-multiplexed mode (USB CDC active)");
-            FURI_LOG_I(TAG, "IR burst scan every %d ms for %d ms",
-                IR_SCAN_INTERVAL_MS, IR_SCAN_DURATION_MS);
+            FURI_LOG_E(TAG, "Failed to start IR scanner");
         }
     }
 
@@ -245,9 +308,10 @@ int32_t scheduler_thread_func(void* context) {
     }
     furi_mutex_release(scheduler->radio_ctl_mutex);
 
-    // Start WiFi scanner if available (normally the ESP32 is still connecting
-    // here; sched_update_wifi runs again from the loop once it connects)
+    // Start WiFi scanner / external Sub-GHz RX if available (normally the ESP32
+    // is still connecting here; both run again from the loop once it connects)
     sched_update_wifi(scheduler, &src);
+    sched_update_ext_subghz(scheduler, &src);
 
     while (!scheduler->should_stop) {
         uint32_t now = furi_get_tick();
@@ -266,8 +330,8 @@ int32_t scheduler_thread_func(void* context) {
                     src.use_internal_subghz, src.use_external_subghz,
                     src.use_internal_ble, src.use_external_ble, src.use_wifi);
 
-                // Internal Sub-GHz no longer selected (e.g. Auto mode and the
-                // external radio took over): release the CC1101.
+                // Internal Sub-GHz no longer selected (the user chose
+                // "External"): release the CC1101.
                 if (use_internal_subghz && !src.use_internal_subghz && scheduler->subghz_internal) {
                     furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
                     if (subghz_scanner_is_running(scheduler->subghz_internal)) {
@@ -284,6 +348,7 @@ int32_t scheduler_thread_func(void* context) {
             }
 
             sched_update_wifi(scheduler, &src);
+            sched_update_ext_subghz(scheduler, &src);
         }
 
         // Snapshot pause flags under the mutex
@@ -295,8 +360,8 @@ int32_t scheduler_thread_func(void* context) {
         furi_mutex_release(scheduler->mutex);
 
         // Sub-GHz Frequency Hopping with Decode Protection
-        // The hop interval is now 2500ms (was 500ms) to allow complete signal decoding.
-        // We also check if a decode is in progress and defer hopping if so.
+        // A hop is deferred (bounded) while the internal scanner is receiving
+        // a frame or timing a strong carrier for jamming detection.
         if (scheduler->config.enable_subghz &&
             !subghz_paused &&
             scheduler->config.subghz_continuous &&
@@ -315,13 +380,24 @@ int32_t scheduler_thread_func(void* context) {
             if (!subghz_paused) {
                 bool can_hop = true;
 
-                // Check if internal scanner is actively decoding - don't interrupt!
-                if (use_internal_subghz && scheduler->subghz_internal) {
-                    if (subghz_decoder_is_active(scheduler->subghz_internal)) {
-                        // Active decode in progress - defer the hop
-                        FURI_LOG_D(TAG, "Deferring frequency hop - decode in progress at %lu Hz",
-                            subghz_scanner_get_frequency(scheduler->subghz_internal));
-                        can_hop = false;
+                // Internal scanner busy on this frequency? Both conditions
+                // are bounded by the scanner; on top of that the scheduler
+                // never waits longer than SUBGHZ_MAX_HOP_DEFER_MS past the
+                // hop interval.
+                if (use_internal_subghz && scheduler->subghz_internal &&
+                    subghz_scanner_is_running(scheduler->subghz_internal)) {
+                    bool overdue = (now - last_frequency_hop) >=
+                        (scheduler->config.subghz_hop_interval_ms + SUBGHZ_MAX_HOP_DEFER_MS);
+                    if (!overdue) {
+                        if (subghz_decoder_is_active(scheduler->subghz_internal)) {
+                            FURI_LOG_D(TAG, "Deferring frequency hop - frame in progress at %lu Hz",
+                                subghz_scanner_get_frequency(scheduler->subghz_internal));
+                            can_hop = false;
+                        } else if (subghz_scanner_hop_hold_requested(scheduler->subghz_internal)) {
+                            FURI_LOG_D(TAG, "Deferring frequency hop - timing strong carrier at %lu Hz",
+                                subghz_scanner_get_frequency(scheduler->subghz_internal));
+                            can_hop = false;
+                        }
                     }
                 }
 
@@ -365,23 +441,17 @@ int32_t scheduler_thread_func(void* context) {
                     }
 
                     if (!found_valid) {
-                        FURI_LOG_E(TAG, "No valid frequencies found in hop cycle!");
+                        // Nothing was retuned (no allowed frequency, or the
+                        // scanner deferred the change): not a hop. Retried on
+                        // the next tick.
+                        FURI_LOG_W(TAG, "Frequency hop not performed (no valid frequency or deferred)");
                         scheduler->subghz_frequency_index = start_index;
+                    } else if (scheduler->ext_subghz_rx_active && scheduler->external_radio) {
+                        // External CC1101 follows the same hop sequence
+                        sched_ext_subghz_send_freq(scheduler, new_freq);
                     }
 
-                    if (use_external_subghz && scheduler->external_radio) {
-                        uint8_t freq_cmd[4];
-                        freq_cmd[0] = (new_freq >> 24) & 0xFF;
-                        freq_cmd[1] = (new_freq >> 16) & 0xFF;
-                        freq_cmd[2] = (new_freq >> 8) & 0xFF;
-                        freq_cmd[3] = new_freq & 0xFF;
-                        external_radio_send_command(
-                            scheduler->external_radio,
-                            ExtRadioCmdSubGhzSetFreq,
-                            freq_cmd, 4);
-                    }
-
-                    hopped = true;
+                    hopped = found_valid;
                 }
             }
             furi_mutex_release(scheduler->radio_ctl_mutex);
@@ -409,7 +479,8 @@ int32_t scheduler_thread_func(void* context) {
                         .scan_active = 1,
                         .decode_in_progress = scheduler->subghz_internal ?
                             subghz_decoder_is_active(scheduler->subghz_internal) : 0,
-                        .jamming_detected = 0,  // TODO: track from scanner
+                        .jamming_detected = scheduler->subghz_internal ?
+                            subghz_scanner_is_jamming(scheduler->subghz_internal) : 0,
                         .current_rssi = scheduler->subghz_internal ?
                             subghz_scanner_get_rssi(scheduler->subghz_internal) : -127,
                         .reserved = 0,
@@ -424,10 +495,13 @@ int32_t scheduler_thread_func(void* context) {
             }
         }
 
-        // BLE Burst Scanning - Time-multiplexed with BT serial
+        // BLE Burst Scanning (external radio only)
+        // The Flipper's own radio cannot receive advertisements, so there is
+        // no internal burst and the phone's BT Serial link is never paused
+        // for scanning (it used to be dropped before every burst for a scan
+        // that could not detect anything).
         if (scheduler->config.enable_ble && !ble_paused) {
             if ((now - last_ble_scan) >= scheduler->config.ble_scan_interval_ms) {
-
                 if (use_external_ble && scheduler->external_radio) {
                     FURI_LOG_I(TAG, "Starting external BLE burst scan");
                     external_radio_send_command(
@@ -435,76 +509,8 @@ int32_t scheduler_thread_func(void* context) {
                         ExtRadioCmdBleScanStart,
                         NULL, 0);
                 }
-
-                if (use_internal_ble && scheduler->ble_internal &&
-                    !ble_scanner_is_running(scheduler->ble_internal) &&
-                    !scheduler->ble_scan_in_progress) {
-
-                    bool can_scan = true;
-
-                    // Not under radio_ctl_mutex: pausing BT serial waits on the BT
-                    // service, whose thread may be running a probe handler that
-                    // itself needs radio_ctl_mutex.
-                    if (scheduler->bt_serial &&
-                        flock_bt_serial_is_running(scheduler->bt_serial)) {
-
-                        FURI_LOG_I(TAG, "Pausing BT serial for BLE scan");
-                        if (!flock_bt_serial_pause(scheduler->bt_serial)) {
-                            FURI_LOG_W(TAG, "Failed to pause BT serial, skipping BLE scan");
-                            can_scan = false;
-                        }
-                    }
-
-                    if (can_scan) {
-                        bool started = false;
-
-                        furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
-                        furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
-                        ble_paused = scheduler->ble_paused || scheduler->user_disabled_ble;
-                        furi_mutex_release(scheduler->mutex);
-
-                        if (!ble_paused) {
-                            FURI_LOG_I(TAG, "Starting internal BLE burst scan (time-multiplexed)");
-                            scheduler->ble_scan_in_progress = true;
-                            started = ble_scanner_start(scheduler->ble_internal);
-                            if (!started) {
-                                FURI_LOG_E(TAG, "Failed to start BLE scan");
-                                scheduler->ble_scan_in_progress = false;
-                            }
-                        }
-                        furi_mutex_release(scheduler->radio_ctl_mutex);
-
-                        if (!started && scheduler->bt_serial &&
-                            flock_bt_serial_is_paused(scheduler->bt_serial)) {
-                            flock_bt_serial_resume(scheduler->bt_serial);
-                        }
-                    }
-                }
-
                 last_ble_scan = now;
             }
-        }
-
-        // Resume BT serial as soon as the internal BLE burst has finished.
-        // Checked on every iteration (not only when the next burst is due),
-        // otherwise the phone link stays paused for most of each interval.
-        if (scheduler->ble_scan_in_progress &&
-            scheduler->ble_internal &&
-            !ble_scanner_is_running(scheduler->ble_internal)) {
-
-            scheduler->ble_scan_in_progress = false;
-
-            if (scheduler->bt_serial &&
-                flock_bt_serial_is_paused(scheduler->bt_serial)) {
-                FURI_LOG_I(TAG, "Resuming BT serial after BLE scan");
-                if (!flock_bt_serial_resume(scheduler->bt_serial)) {
-                    FURI_LOG_E(TAG, "Failed to resume BT serial!");
-                }
-            }
-
-            furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
-            scheduler->stats.ble_scans_completed++;
-            furi_mutex_release(scheduler->mutex);
         }
 
         // WiFi Scanning (via external ESP32)
@@ -522,91 +528,19 @@ int32_t scheduler_thread_func(void* context) {
             }
         }
 
-        // IR Burst Scanning - Time-multiplexed with USB CDC
-        // Only needed when USB CDC is active; if not, IR runs continuously
-        // radio_ctl_mutex is held only around IR scanner start/stop, never
-        // across USB CDC pause/resume: pausing USB joins the CDC RX thread, which
-        // may be running a probe handler that needs radio_ctl_mutex.
-        if (scheduler->config.enable_ir && scheduler->ir) {
-            bool usb_active = scheduler->usb_cdc && flock_usb_cdc_is_running(scheduler->usb_cdc);
-            bool usb_paused = scheduler->usb_cdc && flock_usb_cdc_is_paused(scheduler->usb_cdc);
-
-            // Case 1: IR scan is in progress - check if it should complete
-            if (scheduler->ir_scan_in_progress) {
-                uint32_t scan_elapsed = now - scheduler->ir_scan_start_time;
-
-                if (scan_elapsed >= IR_SCAN_DURATION_MS) {
-                    // IR scan burst complete - stop IR and resume USB
-                    FURI_LOG_I(TAG, "IR burst scan complete, stopping IR scanner");
-                    furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
-                    ir_scanner_stop(scheduler->ir);
-                    furi_mutex_release(scheduler->radio_ctl_mutex);
-                    scheduler->ir_scan_in_progress = false;
-
-                    // Resume USB CDC if we paused it
-                    if (usb_paused) {
-                        FURI_LOG_I(TAG, "Resuming USB CDC after IR scan");
-                        if (!flock_usb_cdc_resume(scheduler->usb_cdc)) {
-                            FURI_LOG_E(TAG, "Failed to resume USB CDC!");
-                        }
-                    }
-
-                    furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
-                    scheduler->stats.ir_signals_captured++;  // Count scan bursts
-                    furi_mutex_release(scheduler->mutex);
-                }
+        // IR runs continuously (started above). Restart it here after a
+        // probe's pause or a user re-enable.
+        if (scheduler->config.enable_ir && scheduler->ir && !ir_paused &&
+            !ir_scanner_is_running(scheduler->ir)) {
+            furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
+            furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
+            ir_paused = scheduler->ir_paused || scheduler->user_disabled_ir;
+            furi_mutex_release(scheduler->mutex);
+            if (!ir_paused && !ir_scanner_is_running(scheduler->ir)) {
+                FURI_LOG_I(TAG, "Restarting IR scanner");
+                ir_scanner_start(scheduler->ir);
             }
-            // Case 2: USB CDC is active and we need to do time-multiplexed scanning
-            else if (usb_active && !scheduler->ir_scan_in_progress && !ir_paused) {
-                if ((now - last_ir_scan) >= IR_SCAN_INTERVAL_MS) {
-                    last_ir_scan = now;
-
-                    FURI_LOG_I(TAG, "Starting IR burst scan (time-multiplexed)");
-
-                    // Pause USB CDC to free DMA/timer resources
-                    if (flock_usb_cdc_pause(scheduler->usb_cdc)) {
-                        bool started = false;
-                        furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
-                        furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
-                        ir_paused = scheduler->ir_paused || scheduler->user_disabled_ir;
-                        furi_mutex_release(scheduler->mutex);
-                        if (!ir_paused) {
-                            started = ir_scanner_start(scheduler->ir);
-                        }
-                        furi_mutex_release(scheduler->radio_ctl_mutex);
-
-                        if (started) {
-                            scheduler->ir_scan_in_progress = true;
-                            scheduler->ir_scan_start_time = now;
-                            FURI_LOG_I(TAG, "IR scanner started for burst scan");
-                        } else {
-                            FURI_LOG_E(TAG, "IR scanner not started, resuming USB");
-                            flock_usb_cdc_resume(scheduler->usb_cdc);
-                        }
-                    } else {
-                        FURI_LOG_W(TAG, "Failed to pause USB CDC, skipping IR scan");
-                    }
-                }
-            }
-            // Case 3: USB is paused by us and IR is done - shouldn't happen but handle it
-            else if (usb_paused && !scheduler->ir_scan_in_progress && !ir_scanner_is_running(scheduler->ir)) {
-                FURI_LOG_W(TAG, "USB paused but IR not running - resuming USB");
-                flock_usb_cdc_resume(scheduler->usb_cdc);
-            }
-            // Case 4: No USB CDC active - IR should be running continuously (started at init)
-            // If it stopped for some reason, restart it
-            else if (!usb_active && !usb_paused && !ir_paused &&
-                     !ir_scanner_is_running(scheduler->ir)) {
-                furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
-                furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
-                ir_paused = scheduler->ir_paused || scheduler->user_disabled_ir;
-                furi_mutex_release(scheduler->mutex);
-                if (!ir_paused && !ir_scanner_is_running(scheduler->ir)) {
-                    FURI_LOG_I(TAG, "Restarting continuous IR scanner (no USB conflict)");
-                    ir_scanner_start(scheduler->ir);
-                }
-                furi_mutex_release(scheduler->radio_ctl_mutex);
-            }
+            furi_mutex_release(scheduler->radio_ctl_mutex);
         }
 
         // Periodic Memory Cleanup (now every 60s instead of 10s)
@@ -688,7 +622,8 @@ int32_t scheduler_thread_func(void* context) {
                     subghz_scanner_is_running(scheduler->subghz_internal) : 0,
                 .decode_in_progress = scheduler->subghz_internal ?
                     subghz_decoder_is_active(scheduler->subghz_internal) : 0,
-                .jamming_detected = 0,
+                .jamming_detected = scheduler->subghz_internal ?
+                    subghz_scanner_is_jamming(scheduler->subghz_internal) : 0,
                 .current_rssi = scheduler->subghz_internal ?
                     subghz_scanner_get_rssi(scheduler->subghz_internal) : -127,
                 .reserved = 0,
@@ -705,41 +640,43 @@ int32_t scheduler_thread_func(void* context) {
     }
 
     // Cleanup - Stop all scanners
+    // Under radio_ctl_mutex, like the pause_* API: a probe pausing a scanner at
+    // the same moment would otherwise stop (join and free the worker of) the
+    // same scanner concurrently. detection_scheduler_stop() has already set
+    // should_stop, which keeps the pause API from restarting anything.
     FURI_LOG_I(TAG, "Stopping all scanners");
+
+    furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
 
     if (scheduler->subghz_internal && subghz_scanner_is_running(scheduler->subghz_internal)) {
         subghz_scanner_stop(scheduler->subghz_internal);
     }
-    if (scheduler->ble_internal && ble_scanner_is_running(scheduler->ble_internal)) {
-        ble_scanner_stop(scheduler->ble_internal);
-    }
+    scheduler->subghz_stopped_by_pause = false;
     if (scheduler->wifi && wifi_scanner_is_running(scheduler->wifi)) {
         wifi_scanner_stop(scheduler->wifi);
     }
     if (scheduler->ir && ir_scanner_is_running(scheduler->ir)) {
         ir_scanner_stop(scheduler->ir);
     }
-    if (scheduler->nfc && flock_nfc_scanner_is_running(scheduler->nfc)) {
-        flock_nfc_scanner_stop(scheduler->nfc);
-    }
-
-    // Resume USB CDC if we paused it for IR scanning
-    if (scheduler->usb_cdc && flock_usb_cdc_is_paused(scheduler->usb_cdc)) {
-        FURI_LOG_I(TAG, "Resuming USB CDC (was paused for IR)");
-        flock_usb_cdc_resume(scheduler->usb_cdc);
-    }
-
-    // Resume BT serial if we paused it for BLE scanning
-    if (scheduler->bt_serial && flock_bt_serial_is_paused(scheduler->bt_serial)) {
-        FURI_LOG_I(TAG, "Resuming BT serial (was paused for BLE)");
-        flock_bt_serial_resume(scheduler->bt_serial);
-    }
 
     // Stop external radio scans
     if (scheduler->external_radio && external_radio_is_connected(scheduler->external_radio)) {
-        external_radio_send_command(scheduler->external_radio, ExtRadioCmdSubGhzRxStop, NULL, 0);
-        external_radio_send_command(scheduler->external_radio, ExtRadioCmdBleScanStop, NULL, 0);
+        if (scheduler->ext_subghz_rx_active) {
+            external_radio_send_command(scheduler->external_radio, ExtRadioCmdSubGhzRxStop, NULL, 0);
+        }
+        if (use_external_ble) {
+            external_radio_send_command(scheduler->external_radio, ExtRadioCmdBleScanStop, NULL, 0);
+        }
         external_radio_send_command(scheduler->external_radio, ExtRadioCmdWifiScanStop, NULL, 0);
+    }
+    scheduler->ext_subghz_rx_active = false;
+    scheduler->ext_subghz_selected = false;
+
+    furi_mutex_release(scheduler->radio_ctl_mutex);
+
+    // NFC is started/stopped by this thread only (no pause API)
+    if (scheduler->nfc && flock_nfc_scanner_is_running(scheduler->nfc)) {
+        flock_nfc_scanner_stop(scheduler->nfc);
     }
 
     FURI_LOG_I(TAG, "Detection scheduler stopped");

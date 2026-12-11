@@ -82,7 +82,7 @@ object ActiveConfirmGate {
         ProbeCategory.DIGITAL -> settings.digitalProbesEnabled
     }
 
-    private const val CLOCK_SLACK_MS = 5 * 60_000L
+    private const val CLOCK_SLACK_MS = AUTHORIZATION_CLOCK_SLACK_MS
 }
 
 /**

@@ -130,6 +130,16 @@ void on_wifi_deauth(const uint8_t* bssid, const uint8_t* target, uint8_t reason,
     FlockBridgeApp* app = context;
     if (!app || !bssid || !target) return;
 
+    // The WIPS engine decides what a deauth report means (flood -> Critical,
+    // a few frames -> one lower-severity alert per BSSID per 5 minutes) and
+    // raises the alert through on_wips_alert. Called without app->mutex: the
+    // alert callback takes it (lock order: engine -> app).
+    if (app->wips_engine) {
+        flock_wips_engine_record_deauth(app->wips_engine, bssid, target, count);
+        return;
+    }
+
+    // No engine: report every deauth record directly, as before.
     furi_mutex_acquire(app->mutex, FuriWaitForever);
 
     // FlockWipsAlert is ~150 bytes, acceptable on stack

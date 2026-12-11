@@ -37,6 +37,7 @@ typedef struct {
 
 typedef struct {
     uint8_t type;       // WipsAlertType
+    uint8_t severity;   // WipsSeverity of the alert last emitted
     uint8_t bssid[6];
     uint32_t last_emitted;
     bool valid;
@@ -46,6 +47,7 @@ typedef struct {
     uint8_t bssid[6];
     uint8_t client_mac[6];
     uint32_t timestamp;
+    uint16_t count;     // Frames this record stands for (reports are aggregated by the radio)
     bool valid;
 } DeauthRecord;
 
@@ -88,7 +90,10 @@ static inline bool mac_equals(const uint8_t* mac1, const uint8_t* mac2) {
 
 /**
  * Emit a WIPS alert through the configured callback, unless the same alert
- * (type + first BSSID) was emitted within WIPS_ALERT_DEDUPE_MS.
+ * (type + first BSSID) was emitted within WIPS_ALERT_DEDUPE_MS at the same or
+ * a higher severity. An alert of higher severity than the one last emitted is
+ * never suppressed (a deauth flood must get through after a single-deauth
+ * notice for the same AP).
  * Returns true if the alert was emitted.
  */
 bool wips_emit_alert(
@@ -146,18 +151,30 @@ uint8_t wips_detect_hidden_strong(
     const FlockWifiNetwork* network);
 
 /**
- * Check for deauth attack based on recorded frames.
- * Called after recording a new deauth frame.
+ * Check for a deauth flood on `bssid` based on the recorded frames.
+ * Called after recording a deauth report. Returns true if the flood threshold
+ * was reached (whether or not the alert was suppressed as a repeat).
  */
-void wips_check_deauth_attack(
+bool wips_check_deauth_attack(
     FlockWipsEngine* engine,
     const uint8_t* bssid);
 
 /**
- * Check for karma attack based on probe responses.
- * Called after recording a new probe response.
+ * Check for a karma attack: `bssid` answering for `ssid` in addition to the
+ * SSIDs already recorded for it. Called BEFORE the (bssid, ssid) pair is
+ * recorded.
  */
 void wips_check_karma_attack(
+    FlockWipsEngine* engine,
+    const uint8_t* bssid,
+    const char* ssid);
+
+/**
+ * Check for karma, then remember that `bssid` advertised / answered for
+ * `ssid`. Empty SSIDs are ignored; a pair already known is refreshed, not
+ * stored twice. Caller holds engine->mutex.
+ */
+void wips_record_bssid_ssid(
     FlockWipsEngine* engine,
     const uint8_t* bssid,
     const char* ssid);

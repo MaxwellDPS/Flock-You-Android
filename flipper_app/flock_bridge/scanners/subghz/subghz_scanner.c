@@ -25,8 +25,7 @@ static int32_t subghz_scanner_worker(void* context) {
         uint32_t now = furi_get_tick();
         if (now - last_rssi_check >= 50) {
             last_rssi_check = now;
-            int8_t rssi = subghz_scanner_get_rssi(scanner);
-            subghz_decoder_check_jamming(scanner, rssi);
+            subghz_decoder_check_jamming(scanner);
         }
     }
 
@@ -186,10 +185,8 @@ bool subghz_scanner_start(SubGhzScanner* scanner, uint32_t frequency) {
 
     scanner->current_frequency = frequency;
 
-    // Reset decode protection state
-    scanner->last_pulse_time = 0;
-    scanner->decode_in_progress = false;
-    scanner->decode_start_time = 0;
+    // Reset per-frequency signal state (decode protection, jamming streak)
+    subghz_decoder_reset_signal_state(scanner);
 
     // Deferred allocation: allocate environment and receiver BEFORE device access
     // This ensures we have all resources ready before touching hardware
@@ -366,9 +363,10 @@ bool subghz_scanner_set_frequency(SubGhzScanner* scanner, uint32_t frequency) {
     if (subghz_decoder_is_active(scanner)) {
         FURI_LOG_D(TAG, "Decode in progress - deferring frequency change from %lu to %lu Hz",
             scanner->current_frequency, frequency);
-        // Return true but don't actually change - caller should retry
-        // This prevents breaking mid-decode signals
-        return true;
+        // Not retuned: report that, so the caller does not count a hop that
+        // did not happen. The deferral is bounded (SUBGHZ_DECODE_MAX_DEFER_MS
+        // per visit), so a retry succeeds soon.
+        return false;
     }
 
     furi_mutex_acquire(scanner->mutex, FuriWaitForever);
@@ -381,10 +379,9 @@ bool subghz_scanner_set_frequency(SubGhzScanner* scanner, uint32_t frequency) {
         scanner->current_frequency = frequency;
         subghz_devices_set_frequency(scanner->device, frequency);
 
-        // Reset decode state for new frequency
-        scanner->last_pulse_time = 0;
-        scanner->decode_in_progress = false;
-        scanner->decode_start_time = 0;
+        // New frequency: nothing measured on the old one may carry over
+        // (jamming streak, mid-frame state, deferral budget)
+        subghz_decoder_reset_signal_state(scanner);
 
         // Receiver reset is performed by the worker thread (it owns decoding)
         scanner->reset_requested = true;
@@ -442,14 +439,8 @@ void subghz_scanner_reset_decoder(SubGhzScanner* scanner) {
     memset(scanner->signal_history, 0, sizeof(scanner->signal_history));
     scanner->history_head = 0;
 
-    // Reset jamming detection state
-    scanner->high_rssi_start = 0;
-    scanner->jamming_detected = false;
-
-    // Reset decode protection state
-    scanner->last_pulse_time = 0;
-    scanner->decode_in_progress = false;
-    scanner->decode_start_time = 0;
+    // Reset jamming detection and decode protection state
+    subghz_decoder_reset_signal_state(scanner);
 
     FURI_LOG_D(TAG, "Decoder state reset (memory cleanup)");
 
@@ -480,6 +471,9 @@ bool subghz_scanner_set_preset(SubGhzScanner* scanner, SubGhzPresetType preset) 
 
         FuriHalSubGhzPreset furi_preset = subghz_get_furi_preset(preset);
         subghz_devices_load_preset(scanner->device, furi_preset, NULL);
+
+        // RSSI and pulses of the old preset say nothing about the new one
+        subghz_decoder_reset_signal_state(scanner);
 
         // Receiver reset is performed by the worker thread (it owns decoding)
         scanner->reset_requested = true;
@@ -537,8 +531,7 @@ void subghz_scanner_recreate_receiver(SubGhzScanner* scanner) {
     // Clear history
     memset(scanner->signal_history, 0, sizeof(scanner->signal_history));
     scanner->history_head = 0;
-    scanner->high_rssi_start = 0;
-    scanner->jamming_detected = false;
+    subghz_decoder_reset_signal_state(scanner);
 
     furi_mutex_release(scanner->mutex);
 

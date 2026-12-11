@@ -12,7 +12,8 @@ import javax.inject.Singleton
 private val Context.ouiDataStore: DataStore<Preferences> by multiProcessPreferencesDataStore(name = "oui_settings")
 
 data class OuiSettings(
-    val autoUpdateEnabled: Boolean = true,
+    // Opt-in: the app does not fetch the list from the network unless the user turns this on
+    val autoUpdateEnabled: Boolean = false,
     val updateIntervalHours: Int = 168, // 7 days default
     val lastUpdateTimestamp: Long = 0L,
     val lastUpdateSuccess: Boolean = true,
@@ -47,7 +48,7 @@ class OuiSettingsRepository @Inject constructor(
 
     val settings: Flow<OuiSettings> = context.ouiDataStore.data.map { prefs ->
         OuiSettings(
-            autoUpdateEnabled = prefs[PreferencesKeys.AUTO_UPDATE_ENABLED] ?: true,
+            autoUpdateEnabled = OuiUpdatePolicy.autoUpdateFromStored(prefs[PreferencesKeys.AUTO_UPDATE_ENABLED]),
             updateIntervalHours = prefs[PreferencesKeys.UPDATE_INTERVAL_HOURS] ?: 168,
             lastUpdateTimestamp = prefs[PreferencesKeys.LAST_UPDATE_TIMESTAMP] ?: 0L,
             lastUpdateSuccess = prefs[PreferencesKeys.LAST_UPDATE_SUCCESS] ?: true,

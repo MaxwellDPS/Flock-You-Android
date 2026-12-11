@@ -293,27 +293,16 @@ class FlockYouApplication : Application(), Configuration.Provider {
     private suspend fun initializeOuiUpdates() {
         val settings = ouiSettingsRepository.settings.first()
 
-        // NETWORK: both branches below lead to OuiUpdateWorker, which downloads the IEEE OUI
-        // list (NetworkConfig.OUI_DATABASE_URL) through TorAwareHttpClient: over Tor when the
-        // user has enabled it, otherwise directly. This runs from Application.onCreate, i.e. on
-        // first launch before any settings screen has been shown.
+        // NETWORK: automatic OUI updates are opt-in (off by default). Nothing here touches the
+        // network unless the user turned them on: with the setting off the periodic job is
+        // cancelled (also one left over from a version where it defaulted to on). When on,
+        // OuiUpdateWorker downloads NetworkConfig.OUI_DATABASE_URL through TorAwareHttpClient.
+        OuiUpdateWorker.applyAutoUpdateSetting(this, settings)
 
-        // Schedule periodic updates based on settings (auto-update defaults to ON, weekly,
-        // unmetered network only)
-        if (settings.autoUpdateEnabled && settings.updateIntervalHours > 0) {
-            OuiUpdateWorker.schedulePeriodicUpdate(
-                context = this,
-                intervalHours = settings.updateIntervalHours,
-                wifiOnly = settings.useWifiOnly
-            )
-        }
-
-        // If the table is empty (first launch, or after the database was reset), run the
-        // worker once now. It loads the bundled assets/oui.csv first and then also downloads
-        // the current list. This one-off run does not check autoUpdateEnabled or the
-        // WiFi-only setting: it needs any connected network.
+        // If the table is empty (first launch, or after the database was reset), load the
+        // bundled assets/oui.csv. This run never downloads.
         if (!ouiRepository.hasData()) {
-            OuiUpdateWorker.triggerImmediateUpdate(this)
+            OuiUpdateWorker.seedFromBundledAssets(this)
         }
     }
 

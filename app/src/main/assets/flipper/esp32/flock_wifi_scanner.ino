@@ -2,7 +2,8 @@
  * Flock WiFi Scanner - ESP32 Firmware
  *
  * This firmware runs on an ESP32 connected to a Flipper Zero via UART.
- * It provides WiFi scanning capabilities that the Flipper Zero lacks.
+ * It provides the WiFi scanning / monitoring and BLE advertisement scanning
+ * that the Flipper Zero lacks.
  *
  * Connections:
  *   ESP32 TX (GPIO 17) -> Flipper RX (Pin 14)
@@ -12,6 +13,15 @@
  *
  * Protocol: Binary protocol matching external_radio.h
  *   [0xAA][LEN_H][LEN_L][CMD][PAYLOAD...][CRC8]
+ *
+ * Files (keep them together; the Arduino build needs the sketch in a folder
+ * named flock_wifi_scanner with the three headers beside it):
+ *   flock_esp32_common.h   UART protocol, command / response IDs, rate limiter
+ *   flock_wifi_monitor.h   WiFi scan, probe/deauth monitor, probe-request TX
+ *   flock_ble_scan.h       BLE scanning on the ESP32's own controller
+ *
+ * Build: arduino-esp32 core 3.3.7, board "ESP32 Dev Module", default partition
+ * scheme (fits the 1.2 MB app slot).
  */
 
 #include <WiFi.h>
@@ -24,281 +34,69 @@
 #define SERIAL_BAUD 115200
 #define FLIPPER_SERIAL Serial2  // GPIO 16/17
 #define DEBUG_SERIAL Serial     // USB for debugging
+#define PIN_FLIPPER_RX 16
+#define PIN_FLIPPER_TX 17
 
+// 1.2.0: protocol version 1 (see flock_esp32_common.h)
 #define FIRMWARE_VERSION_MAJOR 1
-#define FIRMWARE_VERSION_MINOR 0
+#define FIRMWARE_VERSION_MINOR 2
 #define FIRMWARE_VERSION_PATCH 0
+#define FIRMWARE_NAME "FlockESP32"
 
-// Packet protocol
-#define START_BYTE 0xAA
-#define MAX_PAYLOAD 512
+// Pause between the end of one network scan and the start of the next.
+// Probe/deauth monitoring runs in this gap.
+#define WIFI_SCAN_INTERVAL_MS ((uint32_t)scan_params.dwell_time_ms + 2000)
 
-// Commands (Flipper -> ESP32)
-enum Command {
-    CMD_PING = 0x01,
-    CMD_GET_INFO = 0x02,
-    CMD_RESET = 0x03,
-
-    CMD_WIFI_SCAN_START = 0x10,
-    CMD_WIFI_SCAN_STOP = 0x11,
-    CMD_WIFI_SET_CHANNEL = 0x12,
-    CMD_WIFI_SET_MODE = 0x13,
-    CMD_WIFI_DEAUTH = 0x14,
-    CMD_WIFI_PROBE = 0x15,
-};
-
-// Responses (ESP32 -> Flipper)
-enum Response {
-    RESP_ACK = 0x01,
-    RESP_NACK = 0x02,
-    RESP_INFO = 0x03,
-
-    RESP_WIFI_NETWORK = 0x10,
-    RESP_WIFI_SCAN_DONE = 0x11,
-    RESP_WIFI_PROBE = 0x12,
-    RESP_WIFI_DEAUTH = 0x13,
-    RESP_WIFI_RAW = 0x14,
-};
-
-// Radio types
-enum RadioType {
-    RADIO_NONE = 0,
-    RADIO_ESP32 = 1,
-    RADIO_ESP8266 = 2,
-};
-
-// Capability flags
-#define CAP_WIFI_SCAN      (1 << 0)
-#define CAP_WIFI_MONITOR   (1 << 1)
-#define CAP_WIFI_DEAUTH    (1 << 2)
-#define CAP_WIFI_INJECT    (1 << 3)
+#include "flock_esp32_common.h"
+#include "flock_wifi_monitor.h"
+#include "flock_ble_scan.h"
 
 // ============================================================================
-// Data Structures
+// Info Response
 // ============================================================================
-
-// Matches ExtRadioInfo in external_radio.h
-struct __attribute__((packed)) RadioInfo {
-    uint8_t type;
-    uint8_t version_major;
-    uint8_t version_minor;
-    uint8_t version_patch;
-    char name[16];
-    uint32_t capabilities;
-};
-
-// Matches ExtWifiNetwork in external_radio.h
-struct __attribute__((packed)) WifiNetwork {
-    char ssid[33];
-    uint8_t bssid[6];
-    int8_t rssi;
-    uint8_t channel;
-    uint8_t security;
-    uint8_t hidden;
-    uint16_t frame_count;
-};
-
-// Matches ExtWifiProbe in external_radio.h
-struct __attribute__((packed)) WifiProbe {
-    uint8_t sta_mac[6];
-    char ssid[33];
-    int8_t rssi;
-    uint8_t channel;
-    uint32_t timestamp;
-};
-
-// Matches ExtWifiDeauth in external_radio.h
-struct __attribute__((packed)) WifiDeauth {
-    uint8_t bssid[6];
-    uint8_t target_mac[6];
-    uint8_t reason;
-    int8_t rssi;
-    uint32_t count;
-};
-
-// Scan parameters from Flipper
-struct ScanParams {
-    uint8_t mode;           // 0=passive, 1=active, 2=monitor
-    uint8_t channel;        // 0=hop, 1-14=fixed
-    uint16_t dwell_time_ms;
-    bool detect_hidden;
-    bool monitor_probes;
-    bool detect_deauths;
-    int8_t rssi_threshold;
-};
-
-// ============================================================================
-// Global State
-// ============================================================================
-
-bool scanning = false;
-bool monitor_mode = false;
-ScanParams scan_params;
-uint8_t current_channel = 1;
-
-// Packet receive state machine
-enum RxState {
-    RX_WAIT_START,
-    RX_LEN_HIGH,
-    RX_LEN_LOW,
-    RX_CMD,
-    RX_PAYLOAD,
-    RX_CRC
-};
-
-RxState rx_state = RX_WAIT_START;
-uint16_t rx_payload_len = 0;
-uint16_t rx_payload_idx = 0;
-uint8_t rx_cmd = 0;
-uint8_t rx_buffer[MAX_PAYLOAD];
-uint8_t rx_crc = 0;
-
-// ============================================================================
-// Packet Helpers
-// ============================================================================
-
-uint8_t calc_crc8(const uint8_t* data, size_t len) {
-    uint8_t crc = 0;
-    for (size_t i = 0; i < len; i++) {
-        crc ^= data[i];
-    }
-    return crc;
-}
-
-void send_packet(uint8_t cmd, const uint8_t* payload, size_t payload_len) {
-    uint8_t header[4];
-    header[0] = START_BYTE;
-    header[1] = (payload_len >> 8) & 0xFF;
-    header[2] = payload_len & 0xFF;
-    header[3] = cmd;
-
-    uint8_t crc = header[1] ^ header[2] ^ header[3];
-    for (size_t i = 0; i < payload_len; i++) {
-        crc ^= payload[i];
-    }
-
-    FLIPPER_SERIAL.write(header, 4);
-    if (payload && payload_len > 0) {
-        FLIPPER_SERIAL.write(payload, payload_len);
-    }
-    FLIPPER_SERIAL.write(crc);
-}
-
-void send_ack() {
-    send_packet(RESP_ACK, nullptr, 0);
-}
-
-void send_nack() {
-    send_packet(RESP_NACK, nullptr, 0);
-}
 
 void send_info() {
-    RadioInfo info;
-    memset(&info, 0, sizeof(info));
-    info.type = RADIO_ESP32;
-    info.version_major = FIRMWARE_VERSION_MAJOR;
-    info.version_minor = FIRMWARE_VERSION_MINOR;
-    info.version_patch = FIRMWARE_VERSION_PATCH;
-    strncpy(info.name, "FlockESP32", sizeof(info.name) - 1);
-    info.capabilities = CAP_WIFI_SCAN | CAP_WIFI_MONITOR;
-
-    send_packet(RESP_INFO, (uint8_t*)&info, sizeof(info));
+    // CAP_WIFI_MONITOR: probe-request and deauth/disassoc monitoring between
+    // scans (see wifi_service()). CAP_BLE_SCAN only when the Bluetooth
+    // controller actually started. No Zigbee: the ESP32 has no 802.15.4 radio.
+    uint32_t caps = CAP_WIFI_SCAN | CAP_WIFI_MONITOR;
+    if (ble_available) caps |= CAP_BLE_SCAN;
+    send_radio_info(RADIO_ESP32, FIRMWARE_NAME, FIRMWARE_VERSION_MAJOR,
+        FIRMWARE_VERSION_MINOR, FIRMWARE_VERSION_PATCH, caps);
 }
 
 // ============================================================================
-// WiFi Scanning
+// Command Handler
 // ============================================================================
-
-uint8_t convert_auth_mode(wifi_auth_mode_t auth) {
-    switch (auth) {
-        case WIFI_AUTH_OPEN: return 0;
-        case WIFI_AUTH_WEP: return 1;
-        case WIFI_AUTH_WPA_PSK: return 2;
-        case WIFI_AUTH_WPA2_PSK: return 3;
-        case WIFI_AUTH_WPA_WPA2_PSK: return 3;
-        // Values must match WifiSecurityType in flock_bridge/protocol/flock_protocol.h
-        // (0=Open 1=WEP 2=WPA 3=WPA2 4=WPA3 5=WPA2-Enterprise 6=WPA3-Enterprise)
-        case WIFI_AUTH_WPA2_ENTERPRISE: return 5;
-        case WIFI_AUTH_WPA3_PSK: return 4;
-        case WIFI_AUTH_WPA2_WPA3_PSK: return 4;  // WPA2/WPA3 transition mode
-        default: return 255;
-    }
-}
-
-void do_wifi_scan() {
-    DEBUG_SERIAL.println("Starting WiFi scan...");
-
-    int n = WiFi.scanNetworks(false, scan_params.detect_hidden);
-
-    DEBUG_SERIAL.printf("Found %d networks\n", n);
-
-    for (int i = 0; i < n; i++) {
-        // Filter by RSSI threshold
-        if (WiFi.RSSI(i) < scan_params.rssi_threshold) {
-            continue;
-        }
-
-        WifiNetwork network;
-        memset(&network, 0, sizeof(network));
-
-        // Copy SSID
-        String ssid = WiFi.SSID(i);
-        strncpy(network.ssid, ssid.c_str(), 32);
-        network.ssid[32] = '\0';
-
-        // Copy BSSID
-        uint8_t* bssid = WiFi.BSSID(i);
-        memcpy(network.bssid, bssid, 6);
-
-        // Fill in details
-        network.rssi = WiFi.RSSI(i);
-        network.channel = WiFi.channel(i);
-        network.security = convert_auth_mode(WiFi.encryptionType(i));
-        network.hidden = (ssid.length() == 0) ? 1 : 0;
-        network.frame_count = 1;
-
-        // Send to Flipper
-        send_packet(RESP_WIFI_NETWORK, (uint8_t*)&network, sizeof(network));
-
-        DEBUG_SERIAL.printf("  %s (%d dBm, ch %d)\n",
-            network.ssid[0] ? network.ssid : "<hidden>",
-            network.rssi, network.channel);
-    }
-
-    // Send scan complete
-    send_packet(RESP_WIFI_SCAN_DONE, nullptr, 0);
-
-    DEBUG_SERIAL.println("Scan complete");
-}
-
-void start_scanning() {
-    if (scanning) return;
-
-    scanning = true;
-
-    // Set WiFi mode to station for basic scanning
-    WiFi.mode(WIFI_STA);
-    WiFi.disconnect();
-
-    DEBUG_SERIAL.printf("Scanning started (mode=%d, ch=%d, hidden=%d)\n",
-        scan_params.mode, scan_params.channel, scan_params.detect_hidden);
-}
-
-void stop_scanning() {
-    scanning = false;
-    DEBUG_SERIAL.println("Scanning stopped");
-}
-
-// ============================================================================
-// Command Handlers
-// ============================================================================
+// Every command gets exactly one reply: RESP_INFO for CMD_GET_INFO, otherwise
+// ACK or NACK carrying the command ID (NACK adds a NackReason byte).
+//
+// Commands that make the board transmit, and the bounds this firmware
+// enforces on them regardless of what the Flipper sends:
+//
+//   CMD_WIFI_SCAN_START  mode 1 (active) lets the WiFi driver send its normal
+//                        probe requests during network scans, one scan per
+//                        WIFI_SCAN_INTERVAL_MS at most. Modes 0 / 2 scan
+//                        passively.
+//   CMD_WIFI_PROBE       one probe request per command; SSID <= 32 bytes;
+//                        <= 2 per second and <= 20 per minute; held for at
+//                        most 700 ms while a scan is in progress, then
+//                        NACK_BUSY (flock_wifi_monitor.h).
+//   CMD_BLE_SCAN_START   scan requests only with payload [1], for at most 30 s
+//                        after the last such command; an empty payload is
+//                        always passive; each scan burst ends after 8 s
+//                        (flock_ble_scan.h).
+//
+// Nothing else transmits. CMD_WIFI_DEAUTH, CMD_WIFI_SET_MODE, the Sub-GHz,
+// nRF24 and Zigbee (0x50-0x53) commands are not implemented here and get
+// NACK_UNSUPPORTED.
 
 void handle_command(uint8_t cmd, const uint8_t* payload, size_t len) {
-    DEBUG_SERIAL.printf("Received cmd: 0x%02X, len: %d\n", cmd, len);
+    DEBUG_SERIAL.printf("Received cmd: 0x%02X, len: %d\n", cmd, (int)len);
 
     switch (cmd) {
         case CMD_PING:
-            send_ack();
+            send_ack(cmd);
             break;
 
         case CMD_GET_INFO:
@@ -306,113 +104,49 @@ void handle_command(uint8_t cmd, const uint8_t* payload, size_t len) {
             break;
 
         case CMD_RESET:
-            send_ack();
+            send_ack(cmd);
+            FLIPPER_SERIAL.flush();
             ESP.restart();
             break;
 
         case CMD_WIFI_SCAN_START:
-            if (len >= 8) {
-                scan_params.mode = payload[0];
-                scan_params.channel = payload[1];
-                scan_params.dwell_time_ms = (payload[2] << 8) | payload[3];
-                scan_params.detect_hidden = payload[4] != 0;
-                scan_params.monitor_probes = payload[5] != 0;
-                scan_params.detect_deauths = payload[6] != 0;
-                scan_params.rssi_threshold = (int8_t)payload[7];
-            } else {
-                // Default parameters
-                scan_params.mode = 1;  // Active
-                scan_params.channel = 0;
-                scan_params.dwell_time_ms = 100;
-                scan_params.detect_hidden = true;
-                scan_params.monitor_probes = false;
-                scan_params.detect_deauths = false;
-                scan_params.rssi_threshold = -90;
-            }
-            start_scanning();
-            send_ack();
+            // The scan itself runs from loop() (wifi_service())
+            wifi_start_scanning(payload, len);
+            send_ack(cmd);
             break;
 
         case CMD_WIFI_SCAN_STOP:
-            stop_scanning();
-            send_ack();
+            wifi_stop_scanning();
+            send_ack(cmd);
             break;
 
         case CMD_WIFI_SET_CHANNEL:
-            if (len >= 1) {
-                current_channel = payload[0];
-                if (current_channel >= 1 && current_channel <= 14) {
-                    esp_wifi_set_channel(current_channel, WIFI_SECOND_CHAN_NONE);
-                    DEBUG_SERIAL.printf("Channel set to %d\n", current_channel);
-                }
+            // Monitor channel: 1-13 = stay on that channel, 0 = hop.
+            // Network scans always cover all channels.
+            if (len >= 1 && payload[0] <= WIFI_MON_LAST_CHANNEL) {
+                scan_params.channel = payload[0];
+                DEBUG_SERIAL.printf("Monitor channel set to %d\n", scan_params.channel);
+                send_ack(cmd);
+            } else {
+                send_nack(cmd, NACK_INVALID_PARAM);
             }
-            send_ack();
+            break;
+
+        case CMD_WIFI_PROBE:
+            wifi_handle_probe_command(payload, len);
+            break;
+
+        case CMD_BLE_SCAN_START:
+            ble_handle_scan_start(payload, len);
+            break;
+
+        case CMD_BLE_SCAN_STOP:
+            ble_handle_scan_stop();
             break;
 
         default:
-            DEBUG_SERIAL.printf("Unknown command: 0x%02X\n", cmd);
-            send_nack();
-            break;
-    }
-}
-
-// ============================================================================
-// Packet Receive State Machine
-// ============================================================================
-
-void process_serial_byte(uint8_t byte) {
-    switch (rx_state) {
-        case RX_WAIT_START:
-            if (byte == START_BYTE) {
-                rx_state = RX_LEN_HIGH;
-                rx_crc = 0;
-            }
-            break;
-
-        case RX_LEN_HIGH:
-            rx_payload_len = (uint16_t)byte << 8;
-            rx_crc ^= byte;
-            rx_state = RX_LEN_LOW;
-            break;
-
-        case RX_LEN_LOW:
-            rx_payload_len |= byte;
-            rx_crc ^= byte;
-            if (rx_payload_len > MAX_PAYLOAD) {
-                DEBUG_SERIAL.printf("Payload too large: %d\n", rx_payload_len);
-                rx_state = RX_WAIT_START;
-            } else {
-                rx_state = RX_CMD;
-            }
-            break;
-
-        case RX_CMD:
-            rx_cmd = byte;
-            rx_crc ^= byte;
-            rx_payload_idx = 0;
-            if (rx_payload_len > 0) {
-                rx_state = RX_PAYLOAD;
-            } else {
-                rx_state = RX_CRC;
-            }
-            break;
-
-        case RX_PAYLOAD:
-            rx_buffer[rx_payload_idx++] = byte;
-            rx_crc ^= byte;
-            if (rx_payload_idx >= rx_payload_len) {
-                rx_state = RX_CRC;
-            }
-            break;
-
-        case RX_CRC:
-            if (byte == rx_crc) {
-                handle_command(rx_cmd, rx_buffer, rx_payload_len);
-            } else {
-                DEBUG_SERIAL.printf("CRC mismatch: got 0x%02X, expected 0x%02X\n",
-                    byte, rx_crc);
-            }
-            rx_state = RX_WAIT_START;
+            DEBUG_SERIAL.printf("Unsupported command: 0x%02X\n", cmd);
+            send_nack(cmd, NACK_UNSUPPORTED);
             break;
     }
 }
@@ -426,58 +160,33 @@ void setup() {
     DEBUG_SERIAL.begin(115200);
     DEBUG_SERIAL.println();
     DEBUG_SERIAL.println("=== Flock WiFi Scanner ESP32 ===");
-    DEBUG_SERIAL.printf("Firmware v%d.%d.%d\n",
-        FIRMWARE_VERSION_MAJOR, FIRMWARE_VERSION_MINOR, FIRMWARE_VERSION_PATCH);
+    DEBUG_SERIAL.printf("Firmware v%d.%d.%d, protocol version %d\n",
+        FIRMWARE_VERSION_MAJOR, FIRMWARE_VERSION_MINOR, FIRMWARE_VERSION_PATCH,
+        FLOCK_PROTOCOL_VERSION);
 
     // Flipper serial (GPIO 16/17)
-    FLIPPER_SERIAL.begin(SERIAL_BAUD, SERIAL_8N1, 16, 17);
+    FLIPPER_SERIAL.setTxBufferSize(FLIPPER_TX_BUFFER);
+    FLIPPER_SERIAL.begin(SERIAL_BAUD, SERIAL_8N1, PIN_FLIPPER_RX, PIN_FLIPPER_TX);
     DEBUG_SERIAL.println("UART initialized (GPIO 16/17)");
 
-    // Initialize WiFi
-    WiFi.mode(WIFI_STA);
-    WiFi.disconnect();
+    wifi_setup();
     DEBUG_SERIAL.println("WiFi initialized");
 
-    // Default scan parameters
-    scan_params.mode = 1;  // Active
-    scan_params.channel = 0;  // Hop
-    scan_params.dwell_time_ms = 100;
-    scan_params.detect_hidden = true;
-    scan_params.monitor_probes = false;
-    scan_params.detect_deauths = false;
-    scan_params.rssi_threshold = -90;
+    // BLE after WiFi, so the coexistence layer sees both
+    DEBUG_SERIAL.printf("BLE: %s\n", ble_setup() ? "READY" : "NOT AVAILABLE");
 
     DEBUG_SERIAL.println("Ready for Flipper connection...");
 }
 
 void loop() {
-    // Process incoming serial data
-    while (FLIPPER_SERIAL.available()) {
-        uint8_t byte = FLIPPER_SERIAL.read();
-        process_serial_byte(byte);
-    }
+    // Commands from the Flipper
+    flipper_rx_service();
 
-    // Continuous scanning if enabled
-    static unsigned long last_scan = 0;
-    if (scanning) {
-        unsigned long now = millis();
+    // Network scans and probe/deauth monitoring (non-blocking)
+    wifi_service();
 
-        // Scan at configured interval
-        if (now - last_scan >= scan_params.dwell_time_ms + 2000) {
-            do_wifi_scan();
-            last_scan = now;
-        }
-
-        // Channel hopping
-        if (scan_params.channel == 0) {
-            static unsigned long last_hop = 0;
-            if (now - last_hop >= scan_params.dwell_time_ms) {
-                current_channel = (current_channel % 14) + 1;
-                esp_wifi_set_channel(current_channel, WIFI_SECOND_CHAN_NONE);
-                last_hop = now;
-            }
-        }
-    }
+    // BLE scan bursts and queued advertising reports
+    ble_service();
 
     // Small delay to prevent tight loop
     delay(1);
