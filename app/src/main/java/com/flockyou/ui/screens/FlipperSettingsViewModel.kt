@@ -176,14 +176,23 @@ class FlipperSettingsViewModel @Inject constructor(
     }
 
     // Connection methods
+
+    // A connect the user asked for switches the Flipper integration on: with it off,
+    // the scanning service would neither keep nor use the link.
+    private suspend fun enableForManualConnect() {
+        if (!settings.value.flipperEnabled) settingsRepository.setFlipperEnabled(true)
+    }
+
     fun connect() {
         viewModelScope.launch {
+            enableForManualConnect()
             flipperScannerManager.connect()
         }
     }
 
     fun connectViaUsb() {
         viewModelScope.launch {
+            enableForManualConnect()
             val success = flipperScannerManager.connectUsb()
             if (!success) {
                 // Check if any USB devices are available
@@ -328,6 +337,7 @@ class FlipperSettingsViewModel @Inject constructor(
             Log.i(TAG, "Saved Flipper Bluetooth address: ${device.address}")
 
             // Connect to the selected device
+            enableForManualConnect()
             flipperScannerManager.connectBluetooth(device.address)
         }
     }
@@ -336,6 +346,7 @@ class FlipperSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val savedAddress = settings.value.savedBluetoothAddress
             if (savedAddress != null) {
+                enableForManualConnect()
                 flipperScannerManager.connectBluetooth(savedAddress)
             } else {
                 // No saved device, show picker
