@@ -246,6 +246,7 @@ internal fun DetectionRemoteIdSection(snapshot: RemoteIdSnapshot, modifier: Modi
         TechnicalDetailsSection(
             title = "Remote ID technical details",
             visibleInSimpleMode = false,
+            initiallyExpanded = false,
             modifier = Modifier.padding(top = FlockTheme.spacing.sm)
         ) {
             KeyValueRow(label = "Addresses", value = snapshot.addresses.joinToString("\n").ifEmpty { "[]" })
