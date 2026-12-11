@@ -46,8 +46,9 @@ class MainTabsSemanticsTest {
     }
 
     @Test
-    fun `see all is labelled with the total`() {
-        assertEquals("See all 7 detections that need attention", homeSeeAllDescription(7))
+    fun `needs attention tab is labelled with the total`() {
+        assertEquals("Needs attention (7)", needsAttentionTabLabel(7))
+        assertEquals("Needs attention", needsAttentionTabLabel(0))
     }
 
     // ---- Detections ----

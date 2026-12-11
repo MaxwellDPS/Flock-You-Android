@@ -143,7 +143,7 @@ fun buildHomeUiState(
         sensorsOn = sensorsOn,
         sensorsTotal = sensorsTotal,
         lastPassAt = lastPass,
-        needsAttention = attention.take(HOME_ATTENTION_CAP).map { d ->
+        needsAttention = attention.map { d ->
             HomeAttentionItem(
                 model = buildDetectionRowModel(
                     detection = d,
