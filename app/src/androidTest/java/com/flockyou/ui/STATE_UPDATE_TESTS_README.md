@@ -159,18 +159,18 @@ Tests use appropriate delays for:
 
 ### Single Test
 ```bash
-./gradlew connectedAndroidTest --tests StateUpdateIntegrationTest.stateFlow_viewModelStateUpdatesPropagateToUI
+./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.StateUpdateIntegrationTest#stateFlow_viewModelStateUpdatesPropagateToUI
 ```
 
 ### All State Tests
 ```bash
-./gradlew connectedAndroidTest --tests StateUpdateIntegrationTest
+./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.StateUpdateIntegrationTest
 ```
 
+(`--tests` does not apply to connected Android tests; flavors are `sideload`, `system`, `oem`.)
+
 ### With Coverage
-```bash
-./gradlew createDebugCoverageReport
-```
+Instrumented-test coverage is not enabled in `app/build.gradle.kts` (no `enableAndroidTestCoverage`), so there is no coverage report task for these tests.
 
 ## Dependencies
 

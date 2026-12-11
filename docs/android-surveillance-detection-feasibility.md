@@ -2,6 +2,8 @@
 
 A deep technical analysis of using Android devices -- from stock sideloaded apps to custom AOSP forks -- to detect surveillance equipment, cyber attacks, and privacy threats. What actually works, what doesn't, and what becomes possible when you control the entire OS stack.
 
+> **Status (2026-12-11):** Some capabilities this note treats as custom-OS-only or not yet available now exist in the app as OEM-flavor features: Samsung Shannon modem diagnostics (`shannon/ShannonDiagMonitor.kt`, `FEATURE_SHANNON_DIAG_ENABLED`), WiFi monitor-mode capture (`FEATURE_WIFI_MONITOR_ENABLED`) and an external ESP32 sniffer (`service/EspSnifferSubsystem.kt`, `esp32_sniffer/`). Pre-unlock (direct boot) scanning exists only as a disabled skeleton (`app/src/oem/java/com/flockyou/directboot/DirectBootReceiver.kt`). The rest of this note is background research and was not re-checked.
+
 ---
 
 ## Table of Contents
@@ -151,7 +153,7 @@ BLE advertisement data is the single richest data source available to a surveill
 **Pattern-based device identification** is highly reliable. Surveillance equipment, police body cameras, trackers, and hacking tools all broadcast identifiable BLE signatures:
 
 - **Body cameras**: Axon body cameras use Nordic Semiconductor BLE (manufacturer ID 0x0059). When activated (recording starts), the Axon Signal system spikes from ~1 advertisement per second to 20-50+ per second -- a dramatic and detectable behavioral change. This is a genuinely novel detection method based on real device behavior.
-- **Trackers**: AirTag (Apple Find My UUID), Tile (Tile service UUID + manufacturer 0x00C7), Samsung SmartTag (Samsung Find My UUID) are identifiable by their service UUIDs.
+- **Trackers**: AirTag (Apple Find My UUID), Tile (Tile service UUID + manufacturer 0x067C), Samsung SmartTag (Samsung Find My UUID) are identifiable by their service UUIDs.
 - **Gunshot detectors**: ShotSpotter/Raven devices expose 7 specific BLE service UUIDs documented by GainSec security research (Device Info 0x180a, GPS 0x3100, Power 0x3200, Network 0x3300, Upload Stats 0x3400, Diagnostics 0x3500).
 - **Hacking tools**: Flipper Zero (all firmware variants: unleashed, roguemaster, xtreme, momentum), Hak5 tools (Bash Bunny, LAN Turtle, USB Rubber Ducky, Key Croc, Shark Jack, Screen Crab), SDR tools (HackRF, PortaPack), RFID tools (Proxmark, ChameleonMini) all have known BLE name patterns.
 
@@ -436,7 +438,7 @@ GNSS spoofing detection via C/N0 uniformity analysis is academically sound and v
 
 #### How It Works
 
-Android's `AudioRecord` API provides full microphone access at up to 48 kHz sample rate. At the standard 44,100 Hz, the Nyquist frequency is 22,050 Hz, covering the target detection range of 18,000-22,000 Hz. The detection uses the Goertzel algorithm (more efficient than FFT for targeting specific frequencies) at 100 Hz steps across the near-ultrasonic range, with a threshold of 30 dB above the noise floor and a persistence requirement of 5 consecutive detections before alerting.
+Android's `AudioRecord` API provides full microphone access at up to 48 kHz sample rate. At the standard 44,100 Hz, the Nyquist frequency is 22,050 Hz, covering the target detection range of 18,000-22,000 Hz. The detection uses the Goertzel algorithm (more efficient than FFT for targeting specific frequencies) at 100 Hz steps across the near-ultrasonic range, with a threshold of 20 dB above the noise floor and a persistence requirement of 5 consecutive detections before alerting.
 
 #### Hardware Reality
 

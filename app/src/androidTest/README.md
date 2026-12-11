@@ -19,21 +19,54 @@ The test suite validates all critical functionality required for production depl
 ```
 androidTest/
 ├── java/com/flockyou/
+│   ├── HiltTestRunner.kt                  # Instrumentation runner (HiltTestApplication)
 │   ├── oem/
-│   │   └── OemReadinessE2ETest.kt         # OEM features & white-labeling
+│   │   ├── OemReadinessE2ETest.kt         # OEM features & white-labeling
+│   │   ├── OemBrandingE2ETest.kt          # See oem/README.md
+│   │   ├── OemBuildVariantsE2ETest.kt
+│   │   ├── OemConfigurationE2ETest.kt
+│   │   ├── OemFeatureTogglesE2ETest.kt
+│   │   └── OemResourceIsolationE2ETest.kt
 │   ├── security/
-│   │   └── SecurityFeaturesE2ETest.kt     # Nuke, duress PIN, secure memory
+│   │   ├── SecurityFeaturesE2ETest.kt     # Nuke, duress PIN, secure memory
+│   │   ├── AppLockE2ETest.kt
+│   │   └── FailedAuthE2ETest.kt
 │   ├── privacy/
 │   │   └── PrivacyFeaturesE2ETest.kt      # Ephemeral mode, retention, consent
 │   ├── detection/
-│   │   └── DetectionSystemE2ETest.kt      # All detection protocols & methods
+│   │   └── DetectionSystemE2ETest.kt      # Detection protocols & methods
 │   ├── data/
 │   │   └── DataManagementE2ETest.kt       # Database, export, repositories
+│   ├── ai/
+│   │   └── LlmE2ETest.kt
+│   ├── edge/
+│   │   └── ErrorHandlingE2ETest.kt
+│   ├── integration/
+│   │   ├── DetectionFlowE2ETest.kt
+│   │   └── SecurityFlowE2ETest.kt
+│   ├── nuke/
+│   │   └── NukeTriggersE2ETest.kt
+│   ├── service/
+│   │   ├── QuickWipeE2ETest.kt
+│   │   └── ScanningServiceE2ETest.kt
+│   ├── worker/
+│   │   ├── DataRetentionWorkerE2ETest.kt
+│   │   └── DeadManSwitchWorkerE2ETest.kt
+│   ├── ui/
+│   │   ├── LockScreenE2ETest.kt
+│   │   ├── MainScreenE2ETest.kt
+│   │   ├── NavigationE2ETest.kt
+│   │   ├── SettingsScreenE2ETest.kt
+│   │   ├── StateUpdateIntegrationTest.kt  # See ui/STATE_UPDATE_TESTS_README.md
+│   │   └── screens/                       # Compose screen tests (*ScreenTest.kt), see the READMEs there
 │   └── utils/
 │       ├── TestDataFactory.kt             # Test data generation
-│       └── TestHelpers.kt                 # Common test utilities
+│       ├── TestHelpers.kt                 # Common test utilities
+│       └── MockNukeRule.kt                # JUnit rule for nuke tests
 └── README.md (this file)
 ```
+
+The instrumentation runner is `com.flockyou.HiltTestRunner` (set in `app/build.gradle.kts`).
 
 ## Running Tests
 
@@ -73,6 +106,8 @@ androidTest/
 ```
 
 ## Test Coverage
+
+The sections below cover five of the suites (`OemReadinessE2ETest`, `SecurityFeaturesE2ETest`, `PrivacyFeaturesE2ETest`, `DetectionSystemE2ETest`, `DataManagementE2ETest`). The other test classes listed under Test Structure are not described here.
 
 ### 1. OEM Readiness Tests (OemReadinessE2ETest)
 
@@ -336,11 +371,13 @@ TestHelpers.generateRandomSsid()
 
 The test suite uses:
 
-- **AndroidX Test** - Core instrumentation testing
+- **AndroidX Test** - Core instrumentation testing (runner, rules, Espresso)
 - **JUnit 4** - Test framework
-- **Hilt** - Dependency injection for tests
+- **Hilt** - Dependency injection for tests (`HiltTestRunner`)
+- **Compose UI Test** (`ui-test-junit4`) - Screen tests
 - **Kotlinx Coroutines Test** - Coroutine testing utilities
-- **MockK** (optional) - Mocking framework
+- **MockK** (`mockk-android`) - Mocking framework
+- **Turbine** - Flow testing
 
 ## Best Practices
 
@@ -368,7 +405,7 @@ When validating for OEM deployment, ensure:
 
 ## Continuous Integration
 
-These tests should be run:
+The GitHub Actions workflow (`.github/workflows/android-ci.yml`) runs unit tests only; these instrumented tests need a device or emulator and are not run in CI. They should be run:
 
 - On every pull request
 - Before releases

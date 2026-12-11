@@ -98,9 +98,18 @@ The system detects the following categories of WiFi-based threats:
 
 ### Implementation Files
 
-- `WifiDetectionHandler.kt` - Main detection handler and pattern matching
-- `RogueWifiMonitor.kt` - Advanced anomaly detection (evil twins, following networks)
-- `DetectionPatterns.kt` - SSID patterns and MAC OUI database
+All paths are relative to `app/src/main/java/com/flockyou/`.
+
+- `detection/handler/WifiDetectionHandler.kt` - SSID pattern and MAC prefix matching, hands scan results to `RogueWifiMonitor`
+- `service/RogueWifiMonitor.kt` - Anomaly detection state, constants and tables (evil twins, following networks, disconnect counting)
+- `service/RogueWifiEvilTwinDetection.kt`, `service/RogueWifiBssidSiblings.kt` - Evil twin evaluation, same-radio BSSID grouping, mesh exclusion
+- `service/RogueWifiNetworkAnalysis.kt`, `service/WifiFollowingScorer.kt` - Per-network checks, following-network analysis and reporting rule
+- `service/RogueWifiVehicleRules.kt` - Fleet / surveillance vehicle SSID and OUI rules (`VehicleWifiRules`)
+- `service/WifiRawFrameDetections.kt`, `service/WifiRawFrameReports.kt`, `scanner/monitor/` - Detectors that work on raw 802.11 frames (see [Raw-Frame Detections](#raw-frame-detections))
+- `service/JoinedNetwork*.kt` - Checks on the network the phone is connected to
+- `data/model/SsidPatterns.kt` - SSID patterns
+- `data/model/DetectionPatterns.kt` and its `DetectionPatterns*.kt` table files - MAC OUI database and lookup
+- `detection/config/DetectionConstants.kt`, `detection/config/ThresholdMapping.kt` - Thresholds and the mapping of the WiFi sliders
 
 ---
 
@@ -143,9 +152,9 @@ sequenceDiagram
 #### SSID Patterns Detected
 
 ```kotlin
-// From DetectionPatterns.kt
+// From SsidPatterns.kt
 "(?i)^flock[_-]?.*"      // Primary Flock pattern
-"(?i)^fs[_-].*"          // FS prefix variant
+"(?i)^fs[_-](?=.*\\d).+" // FS prefix variant (must contain a digit)
 "(?i)^falcon[_-]?.*"     // Falcon camera model
 "(?i)^sparrow[_-]?.*"    // Sparrow compact model
 "(?i)^condor[_-]?.*"     // Condor multi-lane model
@@ -217,12 +226,20 @@ Motorola's ALPR platform competes with Flock Safety.
 
 Leonardo (formerly Finmeccanica) ALPR systems used primarily by law enforcement.
 
+```kotlin
+"(?i)^elsag([ _-].*)?$"  // ELSAG as a whole token
+"(?i)^rekor([ _-].*)?$"  // Rekor ALPR
+```
+
 #### Genetec AutoVu
 
 ```kotlin
-"(?i)^genetec[_-]?.*"    // Genetec Security Center
-"(?i)^autovu[_-]?.*"     // AutoVu ALPR
+"(?i)^(genetec[ _-]?)?(autovu|sharpv)([ _-].*)?$"  // AutoVu / SharpV (license plate reader)
+"(?i)^genetec[_-]?.*"    // Genetec Security Center (generic surveillance)
+"(?i)^autovu[_-]?.*"     // AutoVu (generic surveillance)
 ```
+
+The first matching pattern in the list wins, so an AutoVu / SharpV name is reported as a license plate reader.
 
 Enterprise video management with ALPR capabilities.
 
@@ -245,7 +262,7 @@ Motorola Solutions is the dominant provider of public safety communications equi
 
 ```kotlin
 "(?i)^apx[_-]?.*"        // APX Radio System
-"(?i)^astro[_-]?.*"      // ASTRO Radio System
+"(?i)^astro([_ -]?(25|p25|apx|radio|site|trunk).*|[_-][0-9a-f]{4,})"  // ASTRO Radio System (needs a radio keyword or hex suffix)
 ```
 
 **Models**: APX 6000, APX 7000, APX 8000, APX NEXT
@@ -281,7 +298,7 @@ Axon Enterprise (formerly TASER International) dominates the body camera market.
 
 ```kotlin
 "(?i)^axon[_-]?.*"                         // General Axon equipment
-"(?i)^(axon[_-]?)?(body|flex)[_-]?[234]?.*" // Body 2/3/4, Flex
+"(?i)^(axon[_-]?(body|flex)|(body|flex)[_-]?[234](?![0-9])).*" // Axon Body/Flex, Body 2/3/4, Flex 2
 "(?i)^taser[_-]?.*"                         // TASER devices
 ```
 
@@ -560,24 +577,28 @@ sequenceDiagram
 
 ```kotlin
 // From RogueWifiMonitor.kt
-private const val EVIL_TWIN_SIGNAL_DIFF_THRESHOLD = 15 // dBm
+internal const val EVIL_TWIN_SIGNAL_DIFF_THRESHOLD = 15 // dBm
+internal const val EVIL_TWIN_NEW_AP_AGE_MS = 15 * 60_000L
 ```
 
-The detector:
+The detector (`evaluateEvilTwin` in `RogueWifiEvilTwinDetection.kt`):
 1. Tracks SSID to BSSID mappings
-2. Groups BSSIDs by device (handles dual-band/mesh routers)
-3. Calculates signal strength variance
-4. Filters out common legitimate networks
-5. Reports when signal difference exceeds threshold
+2. Skips common legitimate SSIDs and neighbourhood-common names (ISP and router defaults)
+3. Merges the virtual BSSIDs of one radio, and groups BSSIDs by device (dual-band/tri-band routers)
+4. Skips sets where all access points share one OUI, sets with many different vendors (more than 70% distinct OUIs and at least 3 vendors), likely mesh networks, and sets of 3 or more access points each seen at most twice
+5. Compares the strongest and weakest measured signal: the difference must exceed the base threshold plus 5 (20 dB), or plus 15 (30 dB) when there are 3 or more device groups
+6. Reports only when one of the access points is a newcomer: no history, seen fewer than 5 times, or first seen within the last 15 minutes while another access point with the same name is at least 15 minutes older
+
+The report is MEDIUM confidence and names the most recently first-seen access point as the suspect. A copied BSSID showing a security downgrade, or a channel mismatch together with a late appearance, is reported from the same-radio grouping step.
 
 #### Detection Criteria
 
 | Indicator | What It Means |
 |-----------|---------------|
 | Same SSID, different BSSID | Multiple APs with same name |
-| Signal strength variance > 15-30 dBm | Different physical locations |
+| Signal strength difference > 20 dB (30 dB with 3+ device groups) | Different physical locations |
 | New/rarely-seen BSSID | Unknown AP impersonating known network |
-| Open network mimicking secured | Missing WPA/WPA2 security |
+| Same BSSID with weaker security | Copied address offering an open or downgraded copy |
 
 #### False Positive Reduction
 
@@ -597,10 +618,11 @@ The system accounts for:
 WifiAnomalyType.KARMA_ATTACK  // Detection type
 ```
 
-Karma attacks are detected when:
-- An AP responds to networks it shouldn't know about
-- Same AP advertises multiple unrelated SSIDs
-- Network appears with names matching user's saved networks
+The platform WiFi scan cannot see probe responses, so karma detection needs a raw-frame source (see [Raw-Frame Detections](#raw-frame-detections)) or a connected Flipper Zero reporting it. From raw frames (`KarmaResponderDetector`), a karma responder is reported when:
+- One BSSID sends probe responses for 3 or more different network names within 60 seconds (`KARMA_MIN_SSIDS`, `KARMA_WINDOW_MS`): MEDIUM confidence
+- The same with 8 or more names (`KARMA_HIGH_SSIDS`): HIGH confidence
+
+The app does not compare the names against the user's saved networks.
 
 #### WiFi Pineapple Detection
 
@@ -626,8 +648,22 @@ private const val DEAUTH_THRESHOLD = 5        // 5 disconnects triggers alert
 
 1. Monitors WiFi disconnect events
 2. Tracks disconnection timestamps
-3. Alerts when 5+ disconnects occur within 1 minute
+3. Alerts when 5+ disconnects occur within 1 minute (MEDIUM confidence)
 4. Often indicates attacker forcing you onto rogue AP
+
+This path infers an attack from the phone's own disconnects; it never sees the deauthentication frames.
+
+#### Counting Real Deauthentication Frames
+
+With a raw-frame source (see [Raw-Frame Detections](#raw-frame-detections)) the frames themselves are counted (`DeauthFloodDetector` in `scanner/monitor/MonitorObservations.kt`):
+
+```kotlin
+const val WINDOW_MS = 10_000L
+const val MIN_FRAMES = 10   // reported
+const val HIGH_FRAMES = 64  // high confidence
+```
+
+10 or more deauthentication frames for one BSSID within 10 seconds are reported as a deauth flood (MEDIUM confidence), 64 or more as HIGH confidence. Retransmissions are not counted. The report lists how many frames were addressed to every device, how many devices were targeted individually, and the reason codes.
 
 #### Attack Pattern
 
@@ -701,21 +737,22 @@ flowchart TD
 
 // Dahua (second largest, Chinese state-linked)
 "E0:50:8B", "3C:EF:8C", "4C:11:BF", "A0:BD:1D",
-"90:02:A9", "B0:A7:32"
+"90:02:A9"
 
 // Known spy/covert camera manufacturers
 "00:18:AE"  // Shenzhen TVT
 "7C:DD:90"  // Shenzhen Ogemray (spy cameras)
-"D4:D2:52"  // Shenzhen Bilian (mini/pinhole cameras)
 "E8:AB:FA"  // Shenzhen Reecam (nanny cams)
 
 // Espressif (ESP8266/ESP32 - common in cheap cameras)
-"5C:CF:7F", "60:01:94", "A4:7B:9D", "24:0A:C4", "84:F3:EB"
+"5C:CF:7F", "60:01:94", "A4:7B:9D", "24:0A:C4", "84:F3:EB", "B0:A7:32"
 
 // Consumer brands often found in unauthorized placement
 "2C:AA:8E", "D0:3F:27"  // Wyze
 "78:8B:2A", "64:09:80"  // Xiaomi/YI
 ```
+
+This is an excerpt; the full set is `HIDDEN_CAMERA_OUIS` in `RogueWifiMonitor.kt`. `D4:D2:52` was removed from the set because the IEEE registry assigns it to Intel (laptop WiFi cards).
 
 ### SSID Patterns
 
@@ -727,9 +764,9 @@ flowchart TD
 "(?i)^(spy|nanny|hidden|covert|mini|pinhole)[-_]?cam.*"
 
 // Brand-specific defaults
-"(?i)^(yi|wyze|blink|ring|arlo|nest|eufy)[-_]?.*"
+"(?i)^(yi|wyze|blink|ring|arlo|nest|eufy)([-_ ].*)?$"   // brand as a whole token
 "(?i)^(ezviz|hikvision|hik)[-_]?.*"
-"(?i)^(dahua|dh|ipc)[-_]?.*"
+"(?i)^(dahua.*|(dh|ipc)([-_ ].*|[0-9].*)?)$"
 
 // Common default SSID formats
 "(?i)^ipc[-_]?[0-9a-f]{6,}$"       // IPCamera defaults
@@ -737,7 +774,17 @@ flowchart TD
 "(?i)^wificam[-_]?[0-9a-f]*$"      // WiFi camera defaults
 
 // Disguised camera SSIDs
-"(?i)^(clock|smoke|outlet|charger|usb)[-_]?cam.*"
+"(?i)^(clock|smoke|outlet|charger)[-_]?cam.*"
+```
+
+This is an excerpt of `HIDDEN_CAMERA_SSID_PATTERNS`. A match on these tables or on `HIDDEN_CAMERA_OUIS` puts the network on the monitor's suspicious-networks list at MEDIUM; it is not stored as a detection by itself. Stored hidden-camera detections come from the SSID patterns in `SsidPatterns.kt` (device type `HIDDEN_CAMERA`, method `SSID_PATTERN`):
+
+```kotlin
+"(?i)^(ipc|ipcam|ip[_-]?cam(era)?)[_-]?[0-9a-f]*$"       // score 70
+"(?i)^(wifi[_-]?cam|wificam)[_-]?[0-9a-f]*$"             // score 70
+"(?i)^p2p[_-]?[0-9a-f]+$"                                // score 65
+"(?i)^(spy|nanny|hidden|covert|pinhole)[_-]?cam.*"       // score 85
+"(?i)^(clock|smoke|outlet|charger|usb)[_-]?cam.*"        // score 80
 ```
 
 ### Airbnb/Hotel Context
@@ -764,13 +811,26 @@ The system tracks networks that appear at multiple of YOUR locations.
 #### Detection Algorithm
 
 ```kotlin
+// From ThresholdMapping.kt (built-in values, moved by the WiFi sliders)
+const val WIFI_BUILTIN_TRACKING_DURATION_MS = 300_000L  // 5 minutes
+const val WIFI_BUILTIN_MIN_SIGHTINGS = 3
+
 // From RogueWifiMonitor.kt
-private const val TRACKING_DURATION_MS = 300_000L  // 5 minutes
 private const val FOLLOWING_LOCATION_THRESHOLD = 0.001  // ~100m
 
 // Minimum distance before reporting (configurable)
 var minTrackingDistanceMeters: Double = 1609.0  // 1 mile default
 ```
+
+A network is analysed once it has the minimum number of sightings. It is reported (`WifiFollowingScorer.shouldReport`) only when all of these hold:
+- the user travelled at least `minTrackingDistanceMeters` while it was seen
+- following confidence is at least 60
+- it was seen at 3 or more distinct locations
+- false-positive likelihood is not above 70 while confidence is below 80
+
+The reported confidence level follows the following-confidence score: 85+ CRITICAL, 70+ HIGH, 55+ MEDIUM, otherwise LOW.
+
+The WiFi threshold sliders (`WifiThresholds` in `data/DetectionSettings.kt`) default to: minimum signal for alert -70 dBm, strong signal -50 dBm, tracking duration 5 minutes, minimum sightings 3, minimum tracking distance 1609 m. `ThresholdMapping.wifi` moves the built-in values by the same amount (signal) or proportion (duration, sightings) as the slider is moved from its default, so default sliders reproduce the built-in constants.
 
 #### Following Network Analysis
 
@@ -790,21 +850,29 @@ The `FollowingNetworkAnalysis` data class computes:
 ### SSID Characteristics
 
 ```kotlin
-// From RogueWifiMonitor.kt - SURVEILLANCE_VAN_PATTERNS
+// From RogueWifiVehicleRules.kt (VehicleWifiRules); SURVEILLANCE_VAN_PATTERNS is both lists
 
-// Fleet vehicle patterns (real surveillance uses bland names!)
-"(?i)^(van|unit|car|truck)[-_]?[0-9]{1,4}$"
-"(?i)^(vehicle|veh|fleet)[-_]?[0-9]{1,4}$"
-"(?i)^mp70[-_]?[0-9a-f]+$"              // Sierra Wireless
-"(?i)^ibr[-_]?[0-9]+.*"                  // Cradlepoint
-"(?i)^airlink[-_]?.*"                    // Sierra AirLink
+// Fleet-router vendor default SSIDs: strong on their own
+"(?i)^mp70[-_]?[0-9a-f]+$"              // Sierra Wireless MP70
+"(?i)^ibr[-_]?[0-9]+.*"                  // Cradlepoint IBR series
+"(?i)^airlink[-_]?[0-9a-f]+$"           // Sierra Wireless AirLink
+"(?i)^cradlepoint[-_]?[0-9a-f]+$"       // Cradlepoint default SSID
+"(?i)^rv50[-_]?[0-9a-f]+$"              // Sierra Wireless RV50
+"(?i)^es450[-_]?[0-9a-f]+$"             // Cradlepoint ES450
 
-// Suspiciously generic hotspot names
-"(?i)^(work|service|utility|maint)[-_]?(van|truck|vehicle)[0-9]*$"
-"(?i)^(plumber|electric|cable|repair)[-_]?[0-9]+$"
+// Bland numbered vehicle / unit names: weak on their own
+"(?i)^(van|unit|car|truck)[-_]?[0-9]{2,4}$"
+"(?i)^(vehicle|veh)[-_]?[0-9]{2,4}$"
+"(?i)^fleet[-_]?[0-9]{1,4}$"
+"(?i)^mobile[-_]?(command|unit)[-_]?[0-9]+$"
+"(?i)^field[-_]?unit[-_]?[0-9]+$"
+"(?i)^(service|utility|maint)[-_]?[0-9]{3,5}$"
+"(?i)^tech[-_]?[0-9]{3,5}$"
 ```
 
-**Important**: Real surveillance operations use **bland, generic names** - NOT "FBI_Van"!
+**Important**: Real surveillance operations use **bland, generic names** - NOT "FBI_Van"! Joke names ("FBI Van", "Surveillance Van" and similar, `JOKE_SURVEILLANCE_SSID_PATTERNS`) are skipped.
+
+A vendor default SSID is reported on its own (MEDIUM confidence). A bland numbered name, or a fleet-router vendor OUI, is a weak indicator on its own because car hotspots, kiosks and buses use the same names and routers. It keeps the higher level only when corroborated: the other weak indicator is also present, or the access point was seen at points at least 1000 m apart (`MOBILE_MIN_SPREAD_M`), meaning it travels with the user. Uncorroborated matches are still recorded, at LOW: score 35 for a name only (30 on a randomized MAC), 40 for a fleet-router OUI only.
 
 ### Signal Mapping
 
@@ -827,42 +895,33 @@ To locate the source of a suspicious network:
 
 ```mermaid
 flowchart TD
-    SCAN["WiFi Network Detected"]
+    SCAN["WiFi Network in Scan"]
 
-    SCAN --> SSID_CHECK{"Check SSID<br/>Patterns"}
+    SCAN --> RSSI{"Measured signal below<br/>RSSI threshold?"}
+    RSSI -->|"Yes"| DROP["Ignored"]
+    RSSI -->|"No / signal unknown"| RATE{"Same BSSID reported<br/>within rate limit?"}
+    RATE -->|"Yes"| DROP
+    RATE -->|"No"| SSID_CHECK{"SSID matches<br/>a pattern?"}
 
-    SSID_CHECK -->|"Match Found"| SSID_SCORE["Add SSID Score<br/>(+20 to +50)"]
-    SSID_CHECK -->|"No Match"| OUI_CHECK
+    SSID_CHECK -->|"Yes"| SSID_SCORE["Score = pattern threatScore<br/>Method SSID_PATTERN"]
+    SSID_CHECK -->|"No"| OUI_CHECK{"MAC OUI in<br/>database?"}
 
-    SSID_SCORE --> OUI_CHECK{"Check MAC OUI"}
+    OUI_CHECK -->|"Yes"| OUI_SCORE["Score = OUI threatScore<br/>(fleet-router OUI alone: 40)<br/>Method MAC_PREFIX"]
+    OUI_CHECK -->|"No"| NONE["No pattern detection"]
 
-    OUI_CHECK -->|"Known Surveillance"| OUI_SCORE["Add OUI Score<br/>(+30 to +50)"]
-    OUI_CHECK -->|"Unknown OUI"| SIGNAL_CHECK
+    SSID_SCORE --> LEVEL
+    OUI_SCORE --> LEVEL
 
-    OUI_SCORE --> SIGNAL_CHECK{"Check Signal<br/>Strength"}
+    SCAN --> ROGUE["RogueWifiMonitor<br/>(evil twin, following,<br/>surveillance van)"]
+    ROGUE --> ANOM["Anomaly: level from<br/>anomaly confidence"]
 
-    SIGNAL_CHECK -->|"> -40 dBm<br/>(Very Close)"| SIG_HIGH["Add Proximity<br/>Bonus (+10)"]
-    SIGNAL_CHECK -->|"-40 to -70 dBm"| SIG_MED["Normal Range"]
-    SIGNAL_CHECK -->|"< -70 dBm<br/>(Far)"| SIG_LOW["Reduce Score<br/>(-5)"]
+    LEVEL{"Score to<br/>Threat Level"}
 
-    SIG_HIGH --> MULTI_CHECK
-    SIG_MED --> MULTI_CHECK
-    SIG_LOW --> MULTI_CHECK
-
-    MULTI_CHECK{"Multiple<br/>Indicators?"}
-
-    MULTI_CHECK -->|"2+ matches"| MULTI_BONUS["Correlation Bonus<br/>(+15)"]
-    MULTI_CHECK -->|"Single match"| CALCULATE
-
-    MULTI_BONUS --> CALCULATE["Calculate Final<br/>Threat Score"]
-
-    CALCULATE --> LEVEL{"Determine<br/>Threat Level"}
-
-    LEVEL -->|"90-100"| CRITICAL["CRITICAL<br/>Immediate Alert"]
-    LEVEL -->|"75-89"| HIGH["HIGH<br/>Priority Alert"]
-    LEVEL -->|"50-74"| MEDIUM["MEDIUM<br/>Warning"]
-    LEVEL -->|"25-49"| LOW["LOW<br/>Info Only"]
-    LEVEL -->|"0-24"| INFO["INFO<br/>Log Only"]
+    LEVEL -->|"90-100"| CRITICAL["CRITICAL"]
+    LEVEL -->|"70-89"| HIGH["HIGH"]
+    LEVEL -->|"50-69"| MEDIUM["MEDIUM"]
+    LEVEL -->|"30-49"| LOW["LOW"]
+    LEVEL -->|"0-29"| INFO["INFO"]
 
     style CRITICAL fill:#ff0000,color:#fff
     style HIGH fill:#ff6b6b,color:#000
@@ -871,16 +930,18 @@ flowchart TD
     style INFO fill:#74c0fc,color:#000
 ```
 
+The first matching SSID pattern decides the score; SSID and OUI scores are not added together, and signal strength does not change the score. Whether and how a stored detection alerts is decided afterwards by the alert policy (see [Threat Scoring Framework](THREAT_SCORING_FRAMEWORK.md)).
+
 ### How WiFi Threats Are Scored
 
-Each detection pattern has a base threat score (0-100).
+Each detection pattern has a base threat score (0-100). A pattern match takes that score unchanged, and the threat level is derived from it by `scoreToThreatLevel` (`data/model/Detection.kt`).
 
 ```kotlin
-// Example from DetectionPatterns.kt
+// Example from SsidPatterns.kt
 DetectionPattern(
     pattern = "(?i)^flock[_-]?.*",
     deviceType = DeviceType.FLOCK_SAFETY_CAMERA,
-    threatScore = 95,  // High threat score
+    threatScore = 95,  // CRITICAL
     ...
 )
 ```
@@ -889,26 +950,30 @@ DetectionPattern(
 
 | Score Range | Threat Level | Examples |
 |-------------|--------------|----------|
-| 90-100 | CRITICAL | StingRay, Cellebrite, GrayKey, Following Networks |
-| 75-89 | HIGH | Flock cameras, Axon equipment, Evil Twin |
-| 50-74 | MEDIUM | Hidden cameras, Generic ALPR, Body cameras |
-| 25-49 | LOW | Smart home cameras, Retail beacons |
-| 0-24 | INFO | Common legitimate networks |
+| 90-100 | CRITICAL | StingRay (100), Cellebrite / GrayKey (95), Flock (95), WiFi Pineapple (90) |
+| 70-89 | HIGH | Axon equipment (85), Vigilant (85), generic ALPR (80), body cameras (80), spy / disguised camera names (80-85) |
+| 50-69 | MEDIUM | Generic IP camera names (65-70), retail analytics (50) |
+| 30-49 | LOW | Smart home cameras (35-40), uncorroborated vehicle names or fleet-router OUIs (30-40) |
+| 0-29 | INFO | Devices probing for a surveillance network name (20) |
+
+Anomalies from `RogueWifiMonitor` (evil twin, following network, deauth, karma, surveillance van) take their level from the anomaly's confidence (LOW / MEDIUM / HIGH / CRITICAL map to the same threat levels), not from a pattern score.
 
 ### Pattern Matching Confidence
 
-Base confidence is adjusted by:
+The base confidence is 0.85 for an SSID pattern match and 0.70 for a MAC prefix match. It is adjusted by:
 
 ```kotlin
 // From WifiDetectionHandler.kt
 private fun calculateConfidence(context: WifiDetectionContext, baseConfidence: Float): Float {
     var confidence = baseConfidence
 
-    // Signal strength adjustments
+    // Signal strength adjustments (only a real measurement; unknown adds nothing)
+    val rssi = WifiRssi.measuredOrNull(context.rssi)
     when {
-        context.rssi > IMMEDIATE_PROXIMITY_RSSI -> confidence += 0.05f  // Very close
-        context.rssi > STRONG_SIGNAL_RSSI -> confidence += 0.02f        // Close
-        context.rssi < -80 -> confidence -= 0.05f                        // Far
+        rssi == null -> Unit
+        rssi > IMMEDIATE_PROXIMITY_RSSI -> confidence += 0.05f              // Very close (> -40 dBm)
+        rssi > effectiveThresholds.strongSignalRssi -> confidence += 0.02f  // Close (slider, default -50 dBm)
+        rssi < -80 -> confidence -= 0.05f                                    // Far
     }
 
     // Hidden SSID = less certainty
@@ -926,11 +991,36 @@ private fun calculateConfidence(context: WifiDetectionContext, baseConfidence: F
 
 ### Multiple Indicator Correlation
 
-Higher confidence is assigned when:
-- SSID pattern match + suspicious OUI
-- Strong signal + unusual location
-- Network follows across multiple locations
-- Multiple anomaly types from same network
+Indicators are combined in these places:
+- Fleet-router OUI together with a vehicle-style SSID, or either one with observed movement (see Surveillance Van Detection)
+- A network seen at 3 or more distinct locations while the user travels (following network)
+- Joined-network checks, where the score is the sum of the indicator types active at the same time
+
+An SSID pattern match and a MAC prefix match on the same access point are not added together: the SSID match is used.
+
+### Raw-Frame Detections
+
+The platform WiFi scan only lists access points. When raw 802.11 frames are available, from the monitor-mode capture daemon (see `docs/WIFI_MONITOR_DAEMON.md`) or an ESP32 USB sniffer board (see `docs/ESP32_SNIFFER_PROTOCOL.md`), these detectors in `scanner/monitor/` also run. They are receive-only. Thresholds are in `DetectionConstants.Wifi`.
+
+| Detection | Rule | Result |
+|-----------|------|--------|
+| Karma responder | One BSSID answers probe requests for 3+ names in 60 s (8+ high) | `WIFI_KARMA_ATTACK`, MEDIUM / HIGH |
+| Inconsistent access point | One BSSID advertised with two security settings, two names or on two channels, each heard more than once at overlapping times within 120 s | `WIFI_EVIL_TWIN`; HIGH for the security conflict, MEDIUM for two names or two channels |
+| Deauth flood | 10+ deauthentication frames for one BSSID in 10 s (64+ high) | `WIFI_DEAUTH_ATTACK`, MEDIUM / HIGH |
+| Long RTS/CTS reservations | 20+ RTS/CTS frames on one channel in 10 s that each reserve 30 ms or more (100+ high) | `WIFI_CHANNEL_RESERVATION_FLOOD`, MEDIUM (score 60) "Long channel reservations" / HIGH (score 80) "WiFi channel jamming" |
+| Probe-request match | A nearby device asks by name for a network matching a surveillance SSID pattern | `WIFI_PROBE_REQUEST_MATCH`, one row per kind of equipment; LOW (35) when the pattern score is 85+, otherwise INFO (20) |
+| Hidden-name reveal | The name of a hidden network is filled in from captured frames | The ordinary SSID rules then apply to it |
+| Drone Remote ID | Remote ID in beacons and NAN frames | Handled as drone Remote ID detections |
+
+The asking device's address is not stored for probe-request matches. At most 4 new kinds are reported within 10 minutes and an existing row is refreshed at most once per 60 s. The RTS/CTS and probe-request detections have their own toggles (`WifiPattern.CHANNEL_RESERVATION_FLOOD`, `WifiPattern.PROBE_REQUEST_MATCH`).
+
+### Joined-Network Checks
+
+`JoinedNetworkAnalyzer` watches the network the phone is connected to (toggle `WifiPattern.JOINED_NETWORK_MITM`) and reports `WIFI_NETWORK_MITM`, `WIFI_GATEWAY_CHANGE`, `WIFI_DNS_TAMPERING`, `WIFI_SECURITY_DOWNGRADE` and `WIFI_LINK_STATE_ANOMALY`. The first sight of a network is never an alert; a later difference from the remembered network is. A single category of evidence cannot reach CRITICAL.
+
+### Your Own Networks
+
+A WiFi detection marked as your own device is matched by BSSID, or by exact SSID only when the detection has no usable address. Another access point using the same name is therefore not treated as yours. Behavioural detections (evil twin, deauth, karma, rogue AP, following, surveillance van, channel reservation flood and the joined-network findings) are never suppressed by the own-device mark (`OwnDeviceMatcher` in `data/repository/OwnDevice.kt`).
 
 ---
 
@@ -1097,7 +1187,7 @@ Higher confidence is assigned when:
 
 ### Scan Frequency
 
-- Android limits WiFi scans (throttled to ~4/minute)
+- Android limits WiFi scans (4 scans per 2 minutes on Android 9+ for sideload installs; system/OEM builds can bypass the throttle)
 - Battery optimization may delay scans
 - Moving quickly may miss some networks
 
@@ -1221,7 +1311,16 @@ flowchart TD
 | Following | `WIFI_FOLLOWING` | Network at multiple user locations |
 | Surveillance Van | `WIFI_SURVEILLANCE_VAN` | Mobile surveillance patterns |
 | Karma Attack | `WIFI_KARMA_ATTACK` | AP responding to all probes |
+| Channel Reservation Flood | `WIFI_CHANNEL_RESERVATION_FLOOD` | Long RTS/CTS reservations (raw frames) |
+| Probe Request Match | `WIFI_PROBE_REQUEST_MATCH` | Device asking for a surveillance network name (raw frames) |
+| Joined-Network Interception | `WIFI_NETWORK_MITM` | Interception indicators on the connected network |
+| Gateway Change | `WIFI_GATEWAY_CHANGE` | Gateway identity change on the connected network |
+| DNS Change | `WIFI_DNS_TAMPERING` | DNS change on the connected network |
+| Security Downgrade | `WIFI_SECURITY_DOWNGRADE` | Connected network's security weakened |
+| Link State Anomaly | `WIFI_LINK_STATE_ANOMALY` | Connectivity state anomaly on the connected network |
+
+`WIFI_HIDDEN_CAMERA`, `WIFI_ROGUE_AP` and `WIFI_SIGNAL_ANOMALY` exist as enum values, but no code path on this branch reports an anomaly of those kinds from the platform scan; hidden cameras are stored as `SSID_PATTERN` matches.
 
 ---
 
-*Documentation generated from Flock You Android codebase - WifiDetectionHandler.kt, RogueWifiMonitor.kt, DetectionPatterns.kt*
+*Documentation generated from Flock You Android codebase - WifiDetectionHandler.kt, RogueWifiMonitor.kt and its split files, SsidPatterns.kt, DetectionPatterns.kt*

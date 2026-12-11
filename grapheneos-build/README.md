@@ -31,7 +31,7 @@ docker compose exec grapheneos-builder bash
 # 6. Inside container - sync sources
 /scripts/sync.sh
 
-# 7. Build Flock-You APK (optional - if not using prebuilt)
+# 7. Build the Flock-You OEM APK (or provide a prebuilt one, see below)
 /scripts/build-oem-apk.sh
 
 # 8. Build GrapheneOS with OEM integration
@@ -45,6 +45,18 @@ docker compose exec grapheneos-signer /scripts/generate-keys.sh   # first time o
 # 10. Sign the build
 docker compose exec grapheneos-signer /scripts/sign.sh
 ```
+
+`build.sh` runs `oem-setup.sh`, which stops with an error unless `./oem-apps/flock-you.apk`
+exists. `build-oem-apk.sh` creates it: it copies the app source (mounted read-only at
+`/flockyou-src`) to `/tmp/flockyou-build`, runs
+`./gradlew assembleOemRelease generateOemSystemFiles` and writes the unsigned APK to
+`./oem-apps/flock-you.apk` and the integration files (`Android.bp`, the generated
+permission / sysconfig XML files, the optional sepolicy) to `./oem-apps/flockyou-system/`.
+It needs an Android SDK in the container (`ANDROID_HOME` or `ANDROID_SDK_ROOT`, or one of
+`/opt/android-sdk`, `/usr/lib/android-sdk`, `~/Android/Sdk`); `install-deps.sh` does not
+install one. Set `OEM_PACKAGE_NAME` in the container to build with a custom package name.
+To skip step 7, put an APK you built elsewhere at `./oem-apps/flock-you.apk`; the
+integration files are then taken from the app source's `system/` directory.
 
 `build.sh` and `sign.sh` share the lunch combo from `scripts/common.sh`
 (`LUNCH_TARGET`, default `<device>-cur-<build type>`, e.g. `husky-cur-user`; override it for
@@ -63,28 +75,47 @@ target-files zip with the keys in `/keys/<device>` (the only key location).
 | cheetah | Pixel 7 Pro |
 | panther | Pixel 7 |
 
+These are the codenames `scripts/oem-setup.sh` maps to a device tree directory under
+`device/google/` (it also maps `bluejay`, `oriole` and `raven`; any other codename is used
+as the directory name as is). If the device makefile is not found the script prints a
+warning and `vendor/flockyou/flockyou.mk` has to be included by hand.
+
 ## OEM Integration
 
-The build automatically integrates Flock-You as a privileged system app with:
+`oem-setup.sh` installs Flock-You into `vendor/flockyou/` as a privileged, platform-signed
+system app (`certificate: "platform"` in `Android.bp`, so the ROM build signs the APK) with:
 
-- Pre-granted privacy permissions
-- Privileged app whitelist
-- SELinux policy
-- Auto-start on boot
-- Battery optimization exemption
+- Privileged app whitelist (`privapp-permissions-flockyou.xml`)
+- Pre-granted runtime permissions (`default-permissions-flockyou.xml`)
+- Doze / App Standby exemption (`sysconfig-flockyou.xml`)
+- An `inherit-product-if-exists` line for `vendor/flockyou/flockyou.mk` appended to the
+  device makefile
+
+No SELinux policy is installed: the app runs in the stock `platform_app` domain. The
+optional Shannon modem-diagnostic policy (`oem/sepolicy/*.te`) is copied to
+`vendor/flockyou/sepolicy-optional/` for reference and is not wired into the build; see
+`oem/SHANNON_INTEGRATION.md`. The WiFi monitor-mode sniffer daemon
+(`docs/WIFI_MONITOR_DAEMON.md`) is not part of this build either.
+
+The generated `flockyou.mk` also sets `PRODUCT_BRAND := FlockYou`, appends
+" Security Edition" to `PRODUCT_MODEL` and sets the properties `ro.flockyou.enabled`,
+`ro.flockyou.version` and `persist.flockyou.auto_scan`. The brand and model change applies
+to the whole device image, not only the app.
 
 ### Customizing OEM Integration
 
-Edit `scripts/oem-setup.sh` to customize:
-- Additional permissions
-- Default settings
-- Branding
+- Permissions: edit the XML files in the app repository's `system/` directory (they are the
+  templates for the generated files), not `oem-setup.sh`
+- Device branding and system properties: edit the `flockyou.mk` block in
+  `scripts/oem-setup.sh`
+- App branding and feature flags: see `app/src/oem/README.md` and `OEM_INTEGRATION.md`
 
 ## DGX Spark Optimizations
 
 This compose is tuned for DGX Spark:
 
-- 64 parallel build jobs
+- 64 CPUs and `MAKEFLAGS=-j64` for the builder container (`build.sh` itself runs
+  `m -j$(nproc)`)
 - 256GB memory limit
 - 100GB ccache
 - 32GB tmpfs for intermediates
@@ -162,16 +193,25 @@ Lost keys = cannot push OTA updates to existing devices.
 ## Troubleshooting
 
 ### Out of memory during build
-Reduce parallel jobs in `.env`:
-```
-MAKEFLAGS=-j32
-```
+`build.sh` passes `-j$(nproc)` to `m`, and `MAKEFLAGS=-j64` is written in
+`docker-compose.yml`; neither is read from `.env`. To reduce parallel jobs, change the
+`-j` argument in `scripts/build.sh` (and `MAKEFLAGS` in `docker-compose.yml`).
 
 ### Repo sync failures
-Reduce sync parallelism:
+Reduce sync parallelism. `REPO_JOBS` is fixed to 16 in `docker-compose.yml` (the value in
+`.env` is not passed to the container), so override it when calling the script:
+```bash
+REPO_JOBS=8 /scripts/sync.sh
 ```
-REPO_JOBS=8
-```
+
+### Which `.env` values are used
+`docker-compose.yml` reads `DEVICE`, `BUILD_NUMBER`, `GRAPHENEOS_VERSION`,
+`GRAPHENEOS_BRANCH`, `GRAPHENEOS_SRC_PATH`, `GRAPHENEOS_OUT_PATH`,
+`GRAPHENEOS_CCACHE_PATH`, `FLOCKYOU_SRC_PATH` and, for the signer service only,
+`BUILD_TYPE`, `LUNCH_TARGET`, `USE_YUBIKEY`, `STEP_CA_URL` and `STEP_CA_FINGERPRINT`.
+`REPO_JOBS`, `JAVA_HEAP` and `CCACHE_SIZE` from `.env.example` are not read. `BUILD_TYPE`
+and `LUNCH_TARGET` are not passed to the builder service: export them in the builder shell
+before `/scripts/build.sh` if they differ from the defaults.
 
 ### Build errors
 Clean and retry:

@@ -33,8 +33,11 @@ python run_tests.py unit
 3. Run the tests:
 
 ```bash
-python run_tests.py e2e --flipper-required
+python run_tests.py e2e
 ```
+
+The runner passes `--flipper-required` to pytest itself; giving it to `run_tests.py` is an
+argument error. With plain `pytest`, add `--flipper-required` or the E2E tests are skipped.
 
 ### Detect Flipper
 
@@ -56,15 +59,16 @@ tests/
 ├── README.md               # This file
 ├── flock_protocol.py       # Python protocol implementation
 ├── flipper_connection.py   # USB CDC connection handler
+├── test_dual_cdc.py        # Standalone USB CDC check (not collected by pytest; `make test-cdc`)
 ├── fixtures/
-│   ├── __init__.py
 │   └── sample_data.py      # Sample test data
 ├── unit/
 │   ├── __init__.py
 │   └── test_protocol.py    # Protocol unit tests
 └── e2e/
     ├── __init__.py
-    └── test_fap_communication.py  # E2E communication tests
+    ├── test_fap_communication.py  # E2E communication tests
+    └── test_subghz_ble.py         # E2E Sub-GHz and BLE scanner tests
 ```
 
 ## Running Tests
@@ -72,7 +76,7 @@ tests/
 ### Using pytest directly
 
 ```bash
-# Run all tests
+# Run all tests (E2E tests are skipped unless --flipper-required is given)
 pytest
 
 # Run unit tests only
@@ -108,7 +112,14 @@ python run_tests.py all --coverage
 
 # Run specific test file
 python run_tests.py file unit/test_protocol.py
+
+# Install the dependencies in requirements.txt
+python run_tests.py install
 ```
+
+The same tests can be run from `flipper_app/flock_bridge/` with `make test` (unit),
+`make test-e2e`, `make test-all`, `make test-protocol`, `make test-cdc`,
+`make test-subghz-ble`, `make test-subghz`, `make test-ble` and `make test-coverage`.
 
 ## Test Categories
 
@@ -121,7 +132,11 @@ Protocol tests that verify encoding/decoding without hardware:
 - `TestFlockStatusResponse`: Status response handling
 - `TestFlockWifiNetwork`: WiFi data structures
 - `TestFlockSubGhzDetection`: Sub-GHz data structures
+- `TestFlockSubGhzDecoded`: Decoded Sub-GHz frame message (0x41)
+- `TestFlockNfcDetection`: NFC data structures
 - `TestFlockMessageBuffer`: Stream buffer processing
+- `TestFlockWipsAlert`: WIPS alert structure
+- `TestParseResults`: Result message parsing
 
 ### E2E Tests (`tests/e2e/`)
 
@@ -136,6 +151,10 @@ Full communication tests with real Flipper:
 - `TestStress`: Load testing
 - `TestMessageOrdering`: Sequencing
 - `TestProtocolCompliance`: Protocol compliance
+- `TestDetectionCollection`: Collecting detections from a running FAP
+
+`e2e/test_subghz_ble.py`: `TestSubGhzScanner`, `TestBleScanner`, `TestCombinedScanning`,
+`TestScannerStress`.
 
 ## Writing New Tests
 
@@ -176,6 +195,7 @@ Available pytest fixtures:
 
 - `@pytest.mark.flipper_required`: Test requires connected Flipper
 - `@pytest.mark.slow`: Slow running test
+- `@pytest.mark.integration`: Integration test
 - `@pytest.mark.timeout(seconds)`: Test timeout
 
 ## Troubleshooting
@@ -201,7 +221,7 @@ Available pytest fixtures:
 
 ## CI/CD Integration
 
-Example GitHub Actions workflow:
+`.github/workflows/flipper-fap-ci.yml` builds the FAP with ufbt and runs the unit tests (`python -m pytest unit/`) on changes under `flipper_app/`. E2E tests need a Flipper and do not run in CI. A minimal workflow of the same kind:
 
 ```yaml
 name: Test FAP Protocol
@@ -225,7 +245,7 @@ jobs:
 
 ## Protocol Reference
 
-The Python protocol implementation in `flock_protocol.py` mirrors the C implementation and can be used as a reference:
+The Python protocol implementation in `flock_protocol.py` mirrors the C implementation (`../protocol/flock_protocol.h`; header and payload integers are little-endian) and can be used as a reference:
 
 - Message types: `FlockMessageType` enum
 - Error codes: `FlockErrorCode` enum

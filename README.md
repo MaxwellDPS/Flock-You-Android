@@ -8,7 +8,7 @@
 
 > **"Watch the Watchers"** - Know when surveillance equipment is nearby so you can protect your privacy, document police presence, or simply understand the surveillance landscape around you.
 
-Flock-You is a privacy-first surveillance detection application that empowers individuals to identify surveillance devices, trackers, IMSI catchers, and other monitoring equipment in their environment. All processing happens **entirely on-device** with zero cloud connectivity.
+Flock-You is a privacy-first surveillance detection application that empowers individuals to identify surveillance devices, trackers, IMSI catchers, and other monitoring equipment in their environment. All detection and analysis happens **entirely on-device**; no detection data is sent anywhere (see [Privacy Architecture](#privacy-architecture) for the few downloads the app makes).
 
 ---
 
@@ -32,13 +32,13 @@ Flock-You is a privacy-first surveillance detection application that empowers in
 
 ### Multi-Spectrum Detection
 - **7 Detection Protocols**: BLE, WiFi, Cellular, GNSS, Ultrasonic, RF, and Satellite
-- **75+ Device Signatures**: From AirTags to IMSI catchers to Flock Safety cameras
+- **75 Device Types**: From AirTags to IMSI catchers to Flock Safety cameras, matched by 130+ WiFi and Bluetooth name patterns plus OUI, service-UUID and company-ID tables
 - **Real-Time Alerts**: Configurable notifications with threat severity levels
 - **Stalking Detection**: Behavioral analysis to identify trackers following you
 
 ### Privacy-First Design
 - **100% On-Device Processing**: No cloud, no telemetry, no analytics
-- **Encrypted Database**: SQLCipher AES-256-GCM encryption
+- **Encrypted Database**: SQLCipher (AES-256); the database key is wrapped by an AES-256-GCM key in the Android Keystore
 - **Ephemeral Mode**: Optional RAM-only storage that leaves no trace
 - **Configurable Retention**: Control how long detection history is kept
 
@@ -52,6 +52,27 @@ Flock-You is a privacy-first surveillance detection application that empowers in
 - **Flipper Zero**: Extended scanning via Flock Bridge FAP
 - **External Radios**: ESP32, CC1101, nRF24L01+ support
 - **Multi-Board Support**: GINTBN and similar expansion modules
+- **ESP32 USB Sniffer**: An ESP32 board plugged into the phone's USB port (no Flipper needed) supplies raw WiFi frames, BLE advertisements, 802.15.4 frames and RF levels. Receive-only; firmware source in [`esp32_sniffer/`](esp32_sniffer/README.md), protocol in [docs/ESP32_SNIFFER_PROTOCOL.md](docs/ESP32_SNIFFER_PROTOCOL.md). Off by default
+- **WiFi Monitor Mode (OEM images)**: Raw 802.11 frame capture from an OS-side sniffer daemon ([docs/WIFI_MONITOR_DAEMON.md](docs/WIFI_MONITOR_DAEMON.md)). Off by default; the phone's WiFi connection is paused while it captures
+- **Shannon Modem Diagnostics (OEM images)**: Reads NAS/RRC signalling from Samsung Shannon modems for IMSI-catcher evidence ([oem/SHANNON_INTEGRATION.md](oem/SHANNON_INTEGRATION.md))
+
+### More Tools
+- **Drone Remote ID**: Decodes ASTM F3411 broadcasts (Bluetooth, WiFi beacon, opt-in WiFi Aware), keeps a flight track, shows a live drone map and alerts on approach, circling and following
+- **Raw-Frame WiFi Detectors** (need the ESP32 sniffer or monitor mode): karma responder, beacon inconsistency, RTS/CTS flood, deauth flood, probe requests for surveillance equipment, Remote ID in raw frames
+- **WiFi Presence Check**: The one case in which the phone's WiFi transmits: a single frame to a WiFi detection you picked, to see whether the device answers. Needs monitor mode (OEM images) and the active-probe authorization
+- **Quiet Trackers**: Per-brand switches (AirTag / Tile / SmartTag, off by default) that hold back the alert and hide the History row of ordinary nearby trackers; trackers that follow you, are rated HIGH or above, or that you confirmed stay visible
+- **Tracker Locate**: Signal gauge to find a tracker, with play-sound for supported tags
+- **TPMS Vehicle Tail**: Flags a vehicle that keeps reappearing by its tyre-pressure sensor IDs (needs a Flipper Zero with TPMS decoders)
+- **Known Cameras**: Import a camera dataset (GeoJSON / Overpass / CSV) for a map layer and proximity advisories
+- **Place Baselines**: Learns what is normal at a place and silences notifications for it (never for critical, cellular or behavioural detections)
+- **Device Integrity**: Monitoring-app (stalkerware) audit, microphone/camera in-use monitor, USB findings, 2G exposure
+- **Bug Sweep**: Magnetometer sweep and camera IR-LED spotter
+- **Signature Packs**: Signed, user-imported pattern packs ([docs/SIGNATURE_PACKS.md](docs/SIGNATURE_PACKS.md))
+- **Exports**: Route sweep report, GPX / GeoJSON / WiGLE CSV, passphrase-encrypted evidence bundle ([docs/EVIDENCE_BUNDLE_FORMAT.md](docs/EVIDENCE_BUNDLE_FORMAT.md))
+- **Scan Capture & Replay**: Record raw scanner input and replay it through the detection pipeline ([docs/SCAN_CAPTURE_FORMAT.md](docs/SCAN_CAPTURE_FORMAT.md))
+- **Glanceable Surfaces**: Home-screen widget, Quick Settings tiles, Android Auto screen
+
+The release notes state which of these have run on real hardware. As of v0.0.14 the ESP32 sniffer, raw-frame detectors, presence check, drone map and WiFi monitor mode have not, and Shannon diagnostics deliver no data yet.
 
 ---
 
@@ -62,13 +83,13 @@ Flock-You is a privacy-first surveillance detection application that empowers in
 | Device | Detection Method | Stalking Analysis |
 |--------|------------------|-------------------|
 | **Apple AirTag** | Manufacturer data + Find My UUID | Multi-location tracking, possession signal |
-| **Tile** (Pro/Mate/Slim/Sticker) | Manufacturer ID 0x00C7 | Duration analysis, RSSI variance |
-| **Samsung SmartTag** | Service UUID 0xFD5A | Following pattern detection |
+| **Tile** (Pro/Mate/Slim/Sticker) | Company ID 0x067C, Tile service UUID 0xFEED | Duration analysis, RSSI variance |
+| **Samsung SmartTag** | Service UUID 0xFD5A (company ID 0x0075 alone is not enough) | Following pattern detection |
 | **Generic Trackers** | Heuristic patterns | Behavioral correlation |
 
 **Anti-Stalking Features:**
 - Detects trackers appearing at 3+ distinct locations
-- "Possession signal" when tracker has strong, consistent RSSI (-40 to -55 dBm)
+- "Possession signal" when tracker has strong, consistent RSSI (average above -55 dBm with low variance)
 - Duration-based scoring for extended tracking periods
 - Guidance for physical search and evidence preservation
 
@@ -80,9 +101,9 @@ Flock-You is a privacy-first surveillance detection application that empowers in
 | **License Plate Readers** | MAC OUI + SSID patterns |
 | **Surveillance Vans** | Mobile hotspot patterns |
 | **Hidden Cameras** | Manufacturer data analysis |
-| **Rogue Access Points** | Evil twin detection, karma attack detection |
+| **Rogue Access Points** | Evil twin detection; karma responder detection with raw-frame capture (ESP32 sniffer or monitor mode) |
 | **WiFi Pineapple** | Hak5 signature patterns |
-| **Drones** | DJI, Parrot, Skydio WiFi signatures |
+| **Drones** | DJI, Parrot, Skydio WiFi signatures (OUI / SSID); Remote ID broadcasts |
 
 **Advanced Detection:**
 - Following network detection (vehicle-mounted APs tracking movement)
@@ -205,8 +226,8 @@ Flock-You is a privacy-first surveillance detection application that empowers in
 |---------|----------------|
 | **No Cloud Processing** | All algorithms run locally |
 | **No Telemetry** | Zero analytics or crash reporting |
-| **No Network Calls** | App functions fully offline |
-| **Encrypted Storage** | SQLCipher AES-256-GCM |
+| **No Detection Data Leaves the Device** | Detection works fully offline. The only network requests are downloads: the IEEE OUI list (automatic by default, weekly on WiFi; can be set to manual), OpenStreetMap map tiles when the map is open, the AI model when you download one, and a Tor connection check when Tor routing is on. Downloads can be routed through Tor (Orbot) |
+| **Encrypted Storage** | SQLCipher (AES-256); key wrapped with AES-256-GCM |
 | **Key Protection** | Android Keystore (hardware-backed when available) |
 | **Open Source** | Full code transparency |
 
@@ -214,6 +235,7 @@ Flock-You is a privacy-first surveillance detection application that empowers in
 
 | Setting | Description |
 |---------|-------------|
+| **4 Hours** | Shortest retention |
 | **1 Day** | Minimal history (recommended for high-risk users) |
 | **3 Days** | Default setting |
 | **7 Days** | Extended analysis period |
@@ -282,16 +304,18 @@ See [Flock Bridge README](flipper_app/flock_bridge/README.md) for complete docum
 
 ### From Release
 
-1. Download the latest APK from [Releases](https://github.com/FlockYou/Flock-You-Android/releases)
+1. Download the latest APK from [Releases](https://github.com/MaxwellDPS/Flock-You-Android/releases)
 2. Enable "Install from unknown sources" if needed
 3. Install the APK
 4. Grant requested permissions
+
+Releases made with the manual workflow have three APKs: `FlockYou-sideload-v<version>.apk` (normal install), `FlockYou-system-v<version>.apk` and `FlockYou-oem-v<version>.apk` (for ROM builders). When the repository has no signing keystore configured, a release is signed with a one-off key: it cannot be installed over another release without uninstalling first. The release notes say which key was used.
 
 ### From Source
 
 ```bash
 # Clone the repository
-git clone https://github.com/FlockYou/Flock-You-Android.git
+git clone https://github.com/MaxwellDPS/Flock-You-Android.git
 cd Flock-You-Android
 
 # Build debug APK
@@ -335,6 +359,11 @@ Flock-You supports three build flavors for different deployment scenarios:
 | Real MAC addresses | Randomized | Available | Available |
 | IMEI/IMSI access | No | No | Yes |
 | Background persistence | Limited | Enhanced | Maximum |
+| WiFi monitor-mode capture, presence check | No | No | Yes, if the image ships the sniffer daemon |
+| Shannon modem diagnostics | No | No | Yes, if the image grants access to the modem node |
+| ESP32 USB sniffer | Yes | Yes | Yes |
+
+OEM builds can switch individual features off at build time (`OEM_FEATURE_*` in `gradle.properties`).
 
 ---
 
@@ -357,8 +386,10 @@ Flock-You is designed for OEM white-labeling and custom ROM integration.
 1. Copy integration files:
 ```bash
 mkdir -p ~/grapheneos/vendor/flockyou
-cp system/Android.bp ~/grapheneos/vendor/flockyou/
-cp system/privapp-permissions-flockyou.xml ~/grapheneos/vendor/flockyou/
+cp system/Android.bp system/flockyou.mk ~/grapheneos/vendor/flockyou/
+cp system/privapp-permissions-flockyou.xml system/default-permissions-flockyou.xml \
+   system/sysconfig-flockyou.xml ~/grapheneos/vendor/flockyou/
+# plus the release APK as ~/grapheneos/vendor/flockyou/FlockYou.apk
 ```
 
 2. Add to `device.mk`:
@@ -399,8 +430,8 @@ We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guid
 ### Running Tests
 
 ```bash
-# Unit tests
-./gradlew testDebugUnitTest
+# Unit tests (one flavor; `./gradlew test` runs all)
+./gradlew testSideloadDebugUnitTest
 
 # Instrumentation tests
 ./gradlew connectedAndroidTest
@@ -451,11 +482,11 @@ If your device is seized, this data reveals your location history and movement p
 ### Verifying Builds
 
 ```bash
-# Check APK signature
-apksigner verify --print-certs app-release.apk
+# Check APK signature (compare with the certificate table in the release notes)
+apksigner verify --print-certs FlockYou-sideload-v<version>.apk
 
 # Verify GitHub attestation
-gh attestation verify app-release.apk --owner FlockYou
+gh attestation verify FlockYou-sideload-v<version>.apk --owner MaxwellDPS
 ```
 
 ---
@@ -492,6 +523,14 @@ gh attestation verify app-release.apk --owner FlockYou
 | [Satellite Monitoring](docs/SATELLITE_MONITORING.md) | NTN/satellite detection |
 | [Flock Bridge](flipper_app/flock_bridge/README.md) | Flipper Zero integration |
 | [OEM Integration](OEM_INTEGRATION.md) | ROM builder guide |
+| [WiFi Monitor Daemon](docs/WIFI_MONITOR_DAEMON.md) | Contract for the OS-side sniffer daemon (OEM images) |
+| [ESP32 Sniffer Protocol](docs/ESP32_SNIFFER_PROTOCOL.md) | USB protocol of the ESP32 sniffer boards |
+| [ESP32 Sniffer Firmware](esp32_sniffer/README.md) | Building and flashing the board firmware |
+| [Shannon Integration](oem/SHANNON_INTEGRATION.md) | Modem diagnostics on OEM images |
+| [Signature Packs](docs/SIGNATURE_PACKS.md) | Signed pattern pack format and tool |
+| [Evidence Bundle Format](docs/EVIDENCE_BUNDLE_FORMAT.md) | Encrypted evidence export |
+| [Scan Capture Format](docs/SCAN_CAPTURE_FORMAT.md) | Capture and replay file format |
+| [Play Flavor Plan](docs/play-flavor-plan.md) | Draft plan for a Google Play flavor (not built yet) |
 
 ---
 
@@ -525,7 +564,7 @@ threat_score = base_likelihood × impact_factor × confidence
 This software is intended for **authorized security research, personal privacy protection, and educational purposes**.
 
 - Only use detection features passively
-- Active probing features (Flipper Zero) require authorization
+- Active probing features (Flipper Zero, WiFi presence check) require authorization
 - Radio transmission may be regulated in your jurisdiction
 - The authors are not responsible for misuse
 
@@ -551,9 +590,9 @@ GNU General Public License, version 3 or (at your option) any later version. See
   <br/>
   <i>Privacy-first surveillance detection for Android</i>
   <br/><br/>
-  <a href="https://github.com/FlockYou/Flock-You-Android/issues">Report Bug</a>
+  <a href="https://github.com/MaxwellDPS/Flock-You-Android/issues">Report Bug</a>
   ·
-  <a href="https://github.com/FlockYou/Flock-You-Android/issues">Request Feature</a>
+  <a href="https://github.com/MaxwellDPS/Flock-You-Android/issues">Request Feature</a>
   ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>

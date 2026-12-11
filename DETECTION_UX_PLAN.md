@@ -1,5 +1,7 @@
 # Detection Info Page UX Improvement Plan
 
+> **Status (v0.0.14): partly done.** In code: `CollapsibleSection`, `ThreatHeader`, `DetectionTimeline`, `DetectionActionBar`, `RelatedDetections` (all in `ui/components/`, used by `ui/screens/DetectionDetailSheet.kt`), user notes (`Detection.userNote`), `getDetectionsByMac` / `getDetectionsNearLocation`. Not in code: `SignalStrengthChart`, `ActivityHeatmap`, the full-screen `DetectionDetailScreen` (4.1), `getDetectionsInTimeRange`, swipe navigation between detections (3.2), URI deep links (4.2; only notification extras are handled, `DeepLink.kt`), removal of the simple/advanced mode split (6.3; `advancedMode` is still used). File names below predate the file splits (`Components.kt` no longer exists; the detail sheet moved out of `MainScreen.kt`).
+
 ## Overview
 Comprehensive UX improvements for the Flock-You detection info page to enhance usability, information hierarchy, and user engagement.
 

@@ -54,6 +54,22 @@ The Flock-You threat scoring framework follows these principles:
 
 4. **Extensible**: New detection types and protocols can be added without modifying the core scoring logic.
 
+### What the App Uses Today
+
+Not every part of this framework is on the live detection path. As of v0.0.14:
+
+| Part | Where | Used by the running app |
+|------|-------|-------------------------|
+| Severity bands (score to level) | `ThreatScoring.scoreToSeverity()`, `scoreToThreatLevel()` in `data/model/Detection.kt` | Yes. Pattern matches take the `threatScore` of the matched pattern (pattern tables in `data/model/`) and derive the level from it (for example `BleDetectionHandler`, `WifiDetectionHandler`, `CustomRuleMatcher`). |
+| Level / score consistency | `ThreatScoring.scoreBand()`, `alignScore()`, `reconcile()` | Yes. Applied by the repositories on every write and by the alert path (see [Section 6](#6-severity-level-mapping)). |
+| Impact factors | `detection/ImpactFactors.kt` | Yes. Used by `calculateThreatLevel()` in `Detection.kt` and by `AlertPrecisionPolicy` (loud vs. quiet alerts). |
+| `calculateThreatLevel(baseLikelihood, deviceType, ...)` | `data/model/Detection.kt` | Yes, by `BleAddressTracker`. Same formula, with a shorter list of confidence adjustments. |
+| Full formula `ThreatScoring.calculateThreat(ThreatInput)` | `detection/ThreatScoring.kt` | No caller in the app code; exercised by `ThreatScoringTest`. |
+| `BaseDetectionHandler.calculateProperThreatScore()` | `detection/handler/DetectionHandler.kt` | No caller in the app code. |
+| Aggregate threat (`ThreatScoring.calculateAggregateThreat`, `DetectionRegistry.calculateAggregateThreat`) | `detection/` | No caller in the app code. |
+
+The protocol handlers and monitors (cellular, GNSS, satellite, ultrasonic, RF, rogue WiFi, tracker analysis) compute their own scores and levels; those are described in the per-protocol documents. Sections 2 to 5 and 7 below describe what the `ThreatScoring` code computes when it is called.
+
 ---
 
 ## 2. Core Scoring Formula
@@ -133,22 +149,24 @@ flowchart TD
 
 ### Example Calculations
 
+The confidence values in Examples 2 and 3 are illustrative inputs. Section 4 lists the adjustments `calculateThreat()` actually applies.
+
 **Example 1: Likely false positive**
 ```
 Scenario: Single cell tower change while stationary
 - base_likelihood: 25% (normal network optimization is common)
 - impact_factor: 2.0 (IMSI catchers intercept communications)
-- confidence: 0.2 (single indicator, brief detection)
+- confidence: 0.1 (0.5 - 0.3 single indicator - 0.2 brief detection = 0.0, clamped to the 0.1 minimum)
 
-Score = 25 x 2.0 x 0.2 = 10 (INFO)
+Score = 25 x 2.0 x 0.1 = 5 (INFO)
 ```
 
 ```mermaid
 flowchart LR
     L1["25%"] --> M1["x"]
     I1["2.0"] --> M1
-    C1["0.2"] --> M1
-    M1 --> S1["= 10"]
+    C1["0.1"] --> M1
+    M1 --> S1["= 5"]
     S1 --> SEV1["INFO"]
 
     style S1 fill:#e3f2fd
@@ -206,6 +224,8 @@ flowchart LR
 
 Impact factors represent the **potential harm** if a detected threat is real. Higher impact means more severe consequences.
 
+The single source of the values is `detection/ImpactFactors.kt` (`ImpactFactors.get(deviceType)`); `ThreatScoring.getImpactFactor()` delegates to it. Every `DeviceType` must have an entry (enforced by `ImpactFactorsTest`); a type without one would get 1.0.
+
 ### Impact Factor Hierarchy
 
 ```mermaid
@@ -218,8 +238,12 @@ graph TD
         HIGH["GPS Spoofer/Jammer<br/>RF Jammer<br/>WiFi Pineapple<br/>Rogue AP"]
     end
 
+    subgraph "Hacking Tools (1.5-1.9)"
+        HACK["Flipper Zero (1.5)<br/>Flipper BLE Spam (1.9)<br/>Hak5 tools, HackRF, Proxmark"]
+    end
+
     subgraph "Significant Impact (1.4-1.5)"
-        SIG["AirTag/Tile/SmartTag<br/>Surveillance Van<br/>Drone"]
+        SIG["AirTag/Tile/SmartTag<br/>Surveillance Van<br/>Vehicle TPMS<br/>Drone"]
     end
 
     subgraph "Moderate Impact (1.2-1.3)"
@@ -238,10 +262,11 @@ graph TD
         MIN["Speed Camera<br/>Toll Reader<br/>Traffic Sensor"]
     end
 
-    MAX --> HIGH --> SIG --> MOD --> STD --> LOW --> MIN
+    MAX --> HIGH --> HACK --> SIG --> MOD --> STD --> LOW --> MIN
 
     style MAX fill:#d32f2f,color:#fff
     style HIGH fill:#f57c00,color:#fff
+    style HACK fill:#fb8c00,color:#fff
     style SIG fill:#fbc02d
     style MOD fill:#ffeb3b
     style STD fill:#cddc39
@@ -254,9 +279,10 @@ graph TD
 | Factor | Meaning | Examples |
 |--------|---------|----------|
 | 2.0 | Maximum impact - intercepts all communications, can cause physical harm | IMSI catcher, forensics device, MitM |
-| 1.8 | High impact - can cause physical harm via misdirection or denial | GPS spoofer/jammer, RF jammer, WiFi Pineapple |
-| 1.5 | Significant impact - stalking/tracking concern | AirTag, Tile, SmartTag, surveillance van |
-| 1.2-1.3 | Moderate impact - privacy violations | Hidden camera, LPR, facial recognition |
+| 1.7-1.8 | High impact - can cause physical harm via misdirection or denial, active attack tools | GPS spoofer/jammer, RF jammer, WiFi Pineapple, rogue AP |
+| 1.5-1.9 | Hacking tools - context-dependent | Flipper Zero (1.5), Flipper in BLE spam mode (1.9), Hak5 tools, HackRF, Proxmark |
+| 1.4-1.5 | Significant impact - stalking/tracking concern | AirTag, Tile, SmartTag, surveillance van, vehicle TPMS, drone |
+| 1.2-1.3 | Moderate impact - privacy violations | Hidden camera, smart glasses, LPR, facial recognition |
 | 1.0 | Standard impact - surveillance but known type | Body camera, CCTV, police equipment |
 | 0.7-0.8 | Lower impact - consumer IoT devices | Ring doorbell, Nest camera, Sidewalk |
 | 0.5-0.6 | Minimal impact - traffic/infrastructure | Speed camera, toll reader, traffic sensor |
@@ -280,6 +306,21 @@ graph TD
 | `WIFI_PINEAPPLE` | 1.8 | Network attack platform |
 | `ROGUE_AP` | 1.7 | Credential theft capability |
 
+#### Hacking Tools (1.5-1.9)
+| Device Type | Impact | Reason |
+|-------------|--------|--------|
+| `FLIPPER_ZERO_SPAM` | 1.9 | Flipper Zero in active BLE spam mode |
+| `USB_RUBBER_DUCKY` | 1.8 | Keystroke injection |
+| `BASH_BUNNY` | 1.8 | Multi-function attack platform |
+| `KEYCROC` | 1.8 | Keylogger |
+| `PROXMARK` | 1.7 | RFID cloning and analysis |
+| `LAN_TURTLE` | 1.7 | Covert network access |
+| `SHARK_JACK` | 1.7 | Network attack tool |
+| `HACKRF_SDR` | 1.6 | Software-defined radio |
+| `SCREEN_CRAB` | 1.6 | HDMI capture |
+| `FLIPPER_ZERO` | 1.5 | Multi-tool, context-dependent |
+| `GENERIC_HACKING_TOOL` | 1.5 | Unclassified hacking tool |
+
 #### Significant Impact (1.4-1.5)
 | Device Type | Impact | Reason |
 |-------------|--------|--------|
@@ -289,12 +330,14 @@ graph TD
 | `GENERIC_BLE_TRACKER` | 1.5 | Stalking/tracking concern |
 | `TRACKING_DEVICE` | 1.5 | General tracking concern |
 | `SURVEILLANCE_VAN` | 1.5 | Mobile surveillance platform |
+| `VEHICLE_TPMS` | 1.5 | Vehicle that keeps reappearing along the user's route (physical following) |
 | `DRONE` | 1.4 | Aerial surveillance capability |
 
 #### Moderate Impact (1.2-1.3)
 | Device Type | Impact | Reason |
 |-------------|--------|--------|
 | `HIDDEN_CAMERA` | 1.3 | Covert video recording |
+| `SMART_GLASSES` | 1.3 | Wearable camera that can record bystanders |
 | `HIDDEN_TRANSMITTER` | 1.3 | Covert audio/data transmission |
 | `PACKET_SNIFFER` | 1.3 | Network traffic capture |
 | `FLOCK_SAFETY_CAMERA` | 1.2 | ALPR/vehicle tracking |
@@ -320,6 +363,9 @@ graph TD
 | `NIGHT_VISION` | 1.0 | Specialized imaging |
 | `ULTRASONIC_BEACON` | 1.0 | Cross-device tracking |
 | `SATELLITE_NTN` | 1.0 | Satellite communications |
+| `UNKNOWN_SURVEILLANCE` | 1.0 | Unclassified surveillance device |
+| `PENGUIN_SURVEILLANCE` | 1.0 | Known surveillance vendor |
+| `PIGVISION_SYSTEM` | 1.0 | Known surveillance vendor |
 
 #### Lower Impact (0.7-0.8)
 | Device Type | Impact | Reason |
@@ -412,10 +458,12 @@ flowchart TD
 | Multiple confirming indicators | +0.2 | More than one pattern matched |
 | High signal strength | +0.1 | RSSI > -50 dBm |
 | Good signal strength | +0.05 | RSSI > -60 dBm |
-| Persistence over time | +0.2 | Seen 3+ times or detected for 5+ minutes |
+| Persistence over time | +0.2 | Seen more than 3 times or detected for more than 5 minutes |
 | Cross-protocol correlation | +0.3 | Same threat seen on multiple protocols (strongest indicator) |
-| Known threat pattern | +0.15 | Exact match to known threat signature |
-| Behavioral match | +0.1 | Behavior matches threat profile |
+| Known threat pattern | +0.15 | Constant `KNOWN_THREAT_PATTERN`; not applied by `calculateThreat()`, which uses the `EXACT` match quality bonus below instead |
+| Behavioral match | +0.1 | Constant `BEHAVIORAL_MATCH`; defined but not applied by `calculateThreat()` |
+
+The signal strength adjustments (positive and negative) are applied only to a measured RSSI. An RSSI of 0 means "unknown" (subsystem and anomaly detections) and gets no signal adjustment.
 
 ### Negative Adjustments (Decrease Confidence)
 
@@ -428,7 +476,9 @@ flowchart TD
 | Common consumer device | -0.2 | Known consumer IoT device type |
 | Stationary in known area | -0.15 | Device is stationary in a known safe area |
 | Brief detection | -0.2 | Seen only once briefly (< 30 seconds) |
-| Multipath likely | -0.3 | GNSS detection in urban canyon or indoor |
+| Multipath likely | -0.3 | `GNSS_SPOOFER` or `GNSS_JAMMER` detection while the environment is flagged urban or indoor |
+
+Either the "multiple confirming indicators" bonus or the "single weak indicator" penalty is always applied: `calculateThreat()` adds +0.2 when `hasMultipleIndicators` is set and -0.3 otherwise.
 
 ### Match Quality Bonuses
 
@@ -454,6 +504,15 @@ Detection: AirTag seen 5 times over 10 minutes, RSSI -55 dBm
 
 Final confidence: 0.5 + 0.05 + 0.2 - 0.3 = 0.45
 ```
+
+### Final Score Adjustments
+
+After `likelihood x impact x confidence` is capped to 0-100 (`rawScore`), `calculateThreat()` applies two edge-case adjustments to get `adjustedScore`, which is the score mapped to a severity:
+
+| Condition | Effect |
+|-----------|--------|
+| Multiple indicators AND cross-protocol correlation AND confidence > 0.7 | Score x 1.1 (capped at 100) |
+| Seen once AND RSSI < -80 dBm AND no multiple indicators | Score x 0.7 |
 
 ```mermaid
 flowchart LR
@@ -571,6 +630,20 @@ stateDiagram-v2
 | LOW | 30-49 | Log and watch |
 | INFO | 0-29 | Notable but not threatening |
 
+### Level and Score Are Kept Consistent
+
+A detection's threat **level** is authoritative, and its stored score is kept inside the band of that level:
+
+- `ThreatScoring.scoreBand(level)` returns the range from the table above.
+- `ThreatScoring.alignScore(score, level)` clamps a score into that range.
+- `ThreatScoring.reconcile(detection)` returns the detection with its score moved into its level's band. The repositories apply it on every write (insert, escalation, update) and the alert path applies it before alerting, so a stored or alerted detection never shows a score from another level's band.
+
+The level wins because every alert decision is made on it (notification settings, subsystem "alert on HIGH/CRITICAL", popups, automation minimum level), and several sources set it deliberately below what a raw type score says. For example `RogueWifiMonitor` derives the level from its confidence in the evidence while the score is the anomaly type's base score. Clamping the score changes no alert and no level.
+
+### Comparing Threat Levels in Code
+
+The `ThreatLevel` enum is declared most severe first (`CRITICAL, HIGH, MEDIUM, LOW, INFO`), so `ordinal` and `compareTo` run backwards. Code compares and sorts on `ThreatLevel.severity` (INFO = 0 ... CRITICAL = 4), for example `level.severity >= ThreatLevel.HIGH.severity`.
+
 ### Severity Level Visual Scale
 
 ```mermaid
@@ -667,7 +740,9 @@ graph LR
 
 ## 7. Aggregate Threat Calculation
 
-When multiple detections occur, the system calculates an **aggregate threat level** that is smarter than simply taking the maximum or counting HIGH threats.
+When multiple detections occur, the framework can calculate an **aggregate threat level** that is smarter than simply taking the maximum or counting HIGH threats.
+
+There are two implementations of the same algorithm: `DetectionRegistry.calculateAggregateThreat(detections, timeWindowMs)` works on stored `Detection` rows and returns `AggregateThreatResult` (described below), and `ThreatScoring.calculateAggregateThreat(AggregateInput)` works on `ThreatResult` summaries and returns `AggregateResult`. Neither is called by the app code in v0.0.14. Cross-detection correlation shown in the app comes from `ai/correlation/CrossDomainAnalyzer.kt`.
 
 ### Aggregate Threat Calculation Flow
 
@@ -702,7 +777,7 @@ flowchart TD
 ### Aggregation Algorithm
 
 ```kotlin
-fun calculateAggregateThreat(detections: List<Detection>, timeWindowMs: Long): AggregateThreatResult
+fun calculateAggregateThreat(detections: List<Detection>, timeWindowMs: Long = 30 * 60 * 1000L): AggregateThreatResult
 ```
 
 #### Step 1: Filter Recent Detections
@@ -712,14 +787,14 @@ Only detections within the specified time window (default 30 minutes) are consid
 #### Step 2: Group Into Incidents
 
 Detections are grouped into "incidents" based on spatial and temporal proximity:
-- **Same incident**: Within 5 minutes AND within ~50 meters
+- **Same incident**: Within 5 minutes of the previous detection AND within ~50 meters (latitude and longitude each differ by less than 0.0005 degrees); detections without a location count as the same place
 - This prevents a single surveillance device seen multiple times from artificially inflating the threat level
 
 #### Step 3: Pattern Detection
 
 The system looks for concerning patterns:
 - **Recurring types**: Same device type seen 3+ times (suggestive of targeted surveillance)
-- **Cross-protocol correlation**: Same threat detected on multiple protocols (strong confirmation)
+- **Cross-protocol correlation**: The recent detections come from more than one protocol
 
 #### Step 4: Calculate Aggregate Score
 
@@ -807,6 +882,11 @@ flowchart LR
 
 The detection system uses a handler-based architecture where each protocol has a dedicated handler.
 
+Two sets of classes exist, and they are easy to confuse:
+
+- **Protocol handlers** do the detection work: `BleDetectionHandler`, `WifiDetectionHandler`, `CellularDetectionHandler`, `GnssDetectionHandler`, `UltrasonicDetectionHandler`, `RfDetectionHandler`, `SatelliteDetectionHandler` (all in `detection/handler/`). They are called by the scanning service and its monitors, use their own context types (`BleDetectionContext`, `WifiDetectionContext`, ...) and do **not** implement the `DetectionHandler<T>` interface.
+- **Registry adapters** implement `DetectionHandler<T>` by extending `BaseDetectionHandler<T>`: `BleRegistryHandler`, `WifiRegistryHandler`, `CellularRegistryHandler`, `SatelliteRegistryHandler`, `UltrasonicRegistryHandler`, `GnssRegistryHandler`, `RfRegistryHandler` (`detection/handler/RegistryHandlerAdapters.kt`). They give the `DetectionRegistry` a uniform view (protocol, device types, device profiles) and wrap the protocol handler where one is injected. `BleRegistryHandler.analyze()` returns null: BLE analysis is done by the scanning service through `BleDetectionHandler`.
+
 ### Detection Handler Class Diagram
 
 ```mermaid
@@ -824,70 +904,70 @@ classDiagram
         +getThresholds(): DetectionThresholds
         +matchesPattern(scanResult: Any): PatternMatch?
         +canHandle(context: DetectionContext): Boolean
+        +cleanup()
         +startMonitoring()
         +stopMonitoring()
         +updateLocation(latitude: Double, longitude: Double)
         +destroy()
+        +getProfile(deviceType: DeviceType): DeviceTypeProfile?
     }
 
     class BaseDetectionHandler~T~ {
         <<abstract>>
-        #thresholds: DetectionThresholds
-        #deviceProfiles: Map~DeviceType, DeviceTypeProfile~
-        +calculateProperThreatScore(): ThreatResult
-        +calculateConfidence(): Float
-        #registerDeviceProfile(profile: DeviceTypeProfile)
+        #deviceProfiles: MutableMap~DeviceType, DeviceTypeProfile~
+        +updateThresholds(newThresholds: DetectionThresholds)
+        #registerProfile(profile: DeviceTypeProfile)
+        #registerProfiles(profiles: DeviceTypeProfile...)
+        #createResult(): DetectionResult
+        #calculateAggregateConfidence(matches): Float
+        #calculateAggregateThreatScore(matches): Int
+        #calculateProperThreatScore(): ThreatCalculationResult
     }
 
-    class BleDetectionHandler {
-        +protocol: BLE
+    class BleRegistryHandler {
+        +protocol: BLUETOOTH_LE
         +analyze(context: BluetoothLe): DetectionResult?
-        -detectAirTag(context: BluetoothLe): Detection?
-        -detectTile(context: BluetoothLe): Detection?
-        -detectSmartTag(context: BluetoothLe): Detection?
     }
 
-    class WifiDetectionHandler {
+    class WifiRegistryHandler {
         +protocol: WIFI
         +analyze(context: WiFi): DetectionResult?
-        -detectRogueAP(context: WiFi): Detection?
-        -detectPineapple(context: WiFi): Detection?
+        +getHandler(): WifiDetectionHandler
     }
 
-    class CellularDetectionHandler {
+    class CellularRegistryHandler {
         +protocol: CELLULAR
-        +analyze(context: Cellular): DetectionResult?
-        -detectIMSICatcher(context: Cellular): Detection?
-        -detectEncryptionDowngrade(context: Cellular): Detection?
+        +getHandler(): CellularDetectionHandler
     }
 
-    class GnssDetectionHandler {
+    class GnssRegistryHandler {
         +protocol: GNSS
-        +analyze(context: Gnss): DetectionResult?
-        -detectSpoofing(context: Gnss): Detection?
-        -detectJamming(context: Gnss): Detection?
+        +getHandler(): GnssDetectionHandler
     }
 
-    class AudioDetectionHandler {
+    class UltrasonicRegistryHandler {
         +protocol: AUDIO
-        +analyze(context: Audio): DetectionResult?
-        -detectUltrasonic(context: Audio): Detection?
+        +getHandler(): UltrasonicDetectionHandler
     }
 
-    class RfSpectrumHandler {
-        +protocol: RF_SPECTRUM
-        +analyze(context: RfSpectrum): DetectionResult?
-        -detectJammer(context: RfSpectrum): Detection?
-        -detectAnomaly(context: RfSpectrum): Detection?
+    class RfRegistryHandler {
+        +protocol: RF
+        +getHandler(): RfDetectionHandler
+    }
+
+    class SatelliteRegistryHandler {
+        +protocol: SATELLITE
+        +getHandler(): SatelliteDetectionHandler
     }
 
     DetectionHandler <|.. BaseDetectionHandler
-    BaseDetectionHandler <|-- BleDetectionHandler
-    BaseDetectionHandler <|-- WifiDetectionHandler
-    BaseDetectionHandler <|-- CellularDetectionHandler
-    BaseDetectionHandler <|-- GnssDetectionHandler
-    BaseDetectionHandler <|-- AudioDetectionHandler
-    BaseDetectionHandler <|-- RfSpectrumHandler
+    BaseDetectionHandler <|-- BleRegistryHandler
+    BaseDetectionHandler <|-- WifiRegistryHandler
+    BaseDetectionHandler <|-- CellularRegistryHandler
+    BaseDetectionHandler <|-- GnssRegistryHandler
+    BaseDetectionHandler <|-- UltrasonicRegistryHandler
+    BaseDetectionHandler <|-- RfRegistryHandler
+    BaseDetectionHandler <|-- SatelliteRegistryHandler
 ```
 
 ### Base Handler Interface
@@ -897,21 +977,24 @@ interface DetectionHandler<T : DetectionContext> {
     val protocol: DetectionProtocol
     val supportedDeviceTypes: Set<DeviceType>
     val supportedMethods: Set<DetectionMethod>
-    val handlerId: String
-    val displayName: String
+    val handlerId: String        // default: "${protocol.name}_handler"
+    val displayName: String      // default: "${protocol.displayName} Detection Handler"
 
     fun analyze(context: T): DetectionResult?
     fun getDeviceProfile(deviceType: DeviceType): DeviceTypeProfile?
-    fun generatePrompt(detection: Detection, enrichedData: Any?): String
+    fun generatePrompt(detection: Detection, enrichedData: Any? = null): String
     fun getThresholds(): DetectionThresholds
     fun matchesPattern(scanResult: Any): PatternMatch?
-    fun canHandle(context: DetectionContext): Boolean
+    fun canHandle(context: DetectionContext): Boolean   // default: context type matches protocol
 
-    // Lifecycle methods
+    // Lifecycle methods (default: no-op)
+    fun cleanup()
     fun startMonitoring()
     fun stopMonitoring()
     fun updateLocation(latitude: Double, longitude: Double)
     fun destroy()
+
+    fun getProfile(deviceType: DeviceType): DeviceTypeProfile?   // delegates to getDeviceProfile
 }
 ```
 
@@ -921,73 +1004,93 @@ Each protocol has a specific context type containing protocol-appropriate data:
 
 | Context Type | Protocol | Key Fields |
 |--------------|----------|------------|
-| `BluetoothLe` | BLE | macAddress, serviceUuids, manufacturerData, isConnectable |
-| `WiFi` | WiFi | ssid, bssid, channel, frequency, capabilities |
-| `Cellular` | Cellular | mcc, mnc, lac, cid, networkType, previousCellInfo |
-| `Gnss` | GNSS/GPS | satellites, hdop, pdop, fixType, cn0DbHz, agcLevel |
-| `Audio` | Audio/Ultrasonic | frequencyHz, amplitudeDb, duration, isUltrasonic |
-| `RfSpectrum` | RF | frequencyHz, bandwidthHz, powerDbm, modulationType |
-| `Satellite` | Satellite | satelliteId, orbitType, elevation, expectedTiming |
+| `BluetoothLe` | BLUETOOTH_LE | deviceName, macAddress, serviceUuids, manufacturerData, advertisementData, isConnectable, txPowerLevel |
+| `WiFi` | WIFI | ssid, bssid, channel, frequency, capabilities, isHidden, seenCount |
+| `Cellular` | CELLULAR | mcc, mnc, lac, cid, psc, arfcn, networkType, isRoaming, previousCellInfo |
+| `Gnss` | GNSS | satellites, hdop, pdop, fixType, cn0DbHz, agcLevel |
+| `Audio` | AUDIO | frequencyHz, amplitudeDb, duration, spectralPeaks, modulationType, isUltrasonic |
+| `RfSpectrum` | RF | frequencyHz, bandwidthHz, powerDbm, modulationType, signalType, isAnomaly |
+| `Satellite` | SATELLITE | satelliteId, orbitType, elevation, azimuth, expectedTiming, actualTiming, handoffReason |
+
+These are the subclasses of the sealed class `DetectionContext` in `DetectionHandler.kt`. Every context also carries `timestamp`, `rssi`, `latitude` and `longitude`.
 
 ```mermaid
 classDiagram
     class DetectionContext {
         <<sealed>>
         +timestamp: Long
-        +location: Location?
+        +rssi: Int
+        +latitude: Double?
+        +longitude: Double?
     }
 
     class BluetoothLe {
-        +macAddress: String
         +deviceName: String?
-        +rssi: Int
-        +serviceUuids: List~UUID~
+        +macAddress: String
+        +serviceUuids: List~String~
         +manufacturerData: Map~Int, ByteArray~
+        +advertisementData: ByteArray?
         +isConnectable: Boolean
+        +txPowerLevel: Int?
     }
 
     class WiFi {
         +ssid: String
         +bssid: String
-        +rssi: Int
         +channel: Int
         +frequency: Int
         +capabilities: String
-        +isOpenNetwork: Boolean
+        +isHidden: Boolean
+        +seenCount: Int
     }
 
     class Cellular {
         +mcc: Int
         +mnc: Int
         +lac: Int
-        +cid: Int
+        +cid: Long
+        +psc: Int?
+        +arfcn: Int?
         +networkType: String
-        +signalStrength: Int
-        +previousCellInfo: CellInfo?
+        +isRoaming: Boolean
+        +previousCellInfo: CellSnapshot?
     }
 
     class Gnss {
         +satellites: List~SatelliteInfo~
-        +hdop: Float
-        +pdop: Float
-        +fixType: Int
-        +cn0DbHz: Float
+        +hdop: Float?
+        +pdop: Float?
+        +fixType: GnssFixType
+        +cn0DbHz: Float?
         +agcLevel: Float?
     }
 
     class Audio {
-        +frequencyHz: Float
-        +amplitudeDb: Float
+        +frequencyHz: Int
+        +amplitudeDb: Double
         +duration: Long
+        +spectralPeaks: List~Int~
+        +modulationType: String?
         +isUltrasonic: Boolean
-        +waveformData: FloatArray?
     }
 
     class RfSpectrum {
         +frequencyHz: Long
-        +bandwidthHz: Int
-        +powerDbm: Float
+        +bandwidthHz: Long
+        +powerDbm: Double
         +modulationType: String?
+        +signalType: String?
+        +isAnomaly: Boolean
+    }
+
+    class Satellite {
+        +satelliteId: String
+        +orbitType: String
+        +elevation: Float
+        +azimuth: Float
+        +expectedTiming: Long?
+        +actualTiming: Long?
+        +handoffReason: String?
     }
 
     DetectionContext <|-- BluetoothLe
@@ -996,24 +1099,26 @@ classDiagram
     DetectionContext <|-- Gnss
     DetectionContext <|-- Audio
     DetectionContext <|-- RfSpectrum
+    DetectionContext <|-- Satellite
 ```
 
 ### Base Detection Handler
 
 The `BaseDetectionHandler<T>` abstract class provides common functionality:
 
-- Threshold management with configurable sensitivity levels
-- Device profile registration and lookup
-- AI prompt generation for LLM analysis
-- Aggregate confidence and threat score calculation
-- Proper threat calculation using the formula
+- Threshold storage (`getThresholds()`, `updateThresholds()`; starts with `DefaultDetectionThresholds`)
+- Device profile registration and lookup (`registerProfile()`, `registerProfiles()`)
+- A default AI prompt for LLM analysis (`generatePrompt()`)
+- Aggregate confidence and threat score calculation over pattern matches
+- Threat calculation using the formula (`calculateProperThreatScore()`, returns `ThreatCalculationResult`)
+
+`calculateProperThreatScore()` has its own private impact table that lists fewer device types than `ImpactFactors.kt` (types it does not list, including all hacking tools, get 1.0), and it has no caller in the app code.
 
 ### Handler Registration
 
-Handlers register themselves with the `DetectionRegistry` on initialization, specifying:
-- Which protocol they handle
-- Which device types they can detect
-- Which detection methods they implement
+The registry adapters are provided into a Hilt multibinding set (`@IntoSet` in `di/DetectionModule.kt`) and injected into the `DetectionRegistry` constructor as `Set<DetectionHandler<*>>`. The registry indexes each one by:
+- Which protocol it handles (one handler per protocol; a later one replaces the earlier)
+- Which device types it lists in `supportedDeviceTypes`
 
 ---
 
@@ -1021,32 +1126,26 @@ Handlers register themselves with the `DetectionRegistry` on initialization, spe
 
 The `DetectionRegistry` is the central coordination point for all detection handlers.
 
-### Registry Coordination Flow
+The registry is a lookup service. It is **not** on the path of a detection: scan results go from the scanning service to the protocol handlers directly, and stored detections go through `DetectionProcessor` and the repositories. In v0.0.14 the registry is used by the AI analysis code (`ai/DetectionAnalyzer.kt`, `ai/PatternAnalyzer.kt`, `ai/AnalysisHelpers.kt`), which reads device profiles from it with `getProfile(deviceType)`.
+
+### Detection Flow
 
 ```mermaid
 sequenceDiagram
-    participant Scanner as Protocol Scanner
-    participant Registry as DetectionRegistry
-    participant Handler as DetectionHandler
-    participant Scoring as ThreatScoring
-    participant Aggregator as AggregateCalculator
+    participant Scanner as Protocol Scanner / Monitor
+    participant Service as ScanningService
+    participant Handler as Protocol handler (e.g. BleDetectionHandler)
+    participant Processor as DetectionProcessor
+    participant Repo as Detection repository
     participant UI as Alert System
 
-    Scanner->>Registry: Detection event received
-    Registry->>Registry: Route to appropriate handler
-    Registry->>Handler: analyze(context)
-    Handler->>Handler: Match patterns
-    Handler->>Handler: Calculate base likelihood
-    Handler->>Scoring: calculateThreatScore(input)
-    Scoring-->>Handler: ThreatResult
-    Handler-->>Registry: DetectionResult
-    Registry->>Aggregator: Add to recent detections
-    Aggregator->>Aggregator: Group into incidents
-    Aggregator->>Aggregator: Detect patterns
-    Aggregator->>Aggregator: Apply boosts
-    Aggregator-->>Registry: AggregateThreatResult
-    Registry->>UI: Generate alert if needed
-    UI-->>Scanner: Display to user
+    Scanner->>Service: Scan result / anomaly
+    Service->>Handler: Analyze
+    Handler->>Handler: Match patterns, set score and level
+    Handler-->>Service: Detection
+    Service->>Processor: Handle detection
+    Processor->>Repo: Store (ThreatScoring.reconcile on every write)
+    Processor->>UI: Alert if the alert policies allow it
 ```
 
 ### Responsibilities
@@ -1069,8 +1168,11 @@ fun getHandlerForDeviceType(deviceType: DeviceType): DetectionHandler<*>?
 // Register custom handler at runtime
 fun registerCustomHandler(handler: DetectionHandler<*>)
 
+// Get the profile for a device type from the handler mapped to it
+fun getProfile(deviceType: DeviceType): DeviceTypeProfile?
+
 // Calculate aggregate threat
-fun calculateAggregateThreat(detections: List<Detection>, timeWindowMs: Long): AggregateThreatResult
+fun calculateAggregateThreat(detections: List<Detection>, timeWindowMs: Long = 30 * 60 * 1000L): AggregateThreatResult
 
 // Get threat statistics
 fun getThreatStatistics(detections: List<Detection>): ThreatStatistics
@@ -1088,7 +1190,7 @@ The system supports runtime registration of custom handlers for extensibility:
 registry.registerCustomHandler(myCustomBleHandler)
 ```
 
-This allows users or plugins to add new detection capabilities without modifying core app code.
+A custom handler replaces the registered handler for the same protocol. Nothing in the app calls `registerCustomHandler()` in v0.0.14; there is no plugin mechanism that uses it.
 
 ---
 
@@ -1120,6 +1222,8 @@ flowchart TD
     style J fill:#c8e6c9
 ```
 
+The loop above describes how the project tunes its constants between releases; it is not an in-app learning mechanism. Marking a detection as a false positive or confirming it as a threat in the app updates that stored detection only. The likelihood, impact and confidence values are compile-time constants.
+
 ### How Thresholds Were Determined
 
 The threat scoring thresholds are based on:
@@ -1140,7 +1244,7 @@ Calibration involved:
 
 ### Sensitivity Presets
 
-The system provides three sensitivity presets for different user needs:
+`DetectionHandler.kt` defines three `DetectionThresholds` presets. `BaseDetectionHandler` starts with `DefaultDetectionThresholds`; nothing in the app selects the other two in v0.0.14 (`updateThresholds()` has no caller). The sensitivity the user chooses in the app is a **protection preset** (`ESSENTIAL`, `BALANCED`, `PARANOID`, `CUSTOM` in `data/ProtectionPreset.kt`) plus the per-protocol threshold sliders in Detection Settings, which reach the detectors through `detection/config/ThresholdMapping.kt`.
 
 ```mermaid
 graph LR
@@ -1164,6 +1268,7 @@ minConfidence = 0.3f
 minThreatScore = 20
 cacheExpiryMs = 30 minutes
 minSightingsRequired = 1
+sightingWindowMs = 1 minute
 reportLowConfidence = true
 ```
 
@@ -1174,6 +1279,7 @@ minConfidence = 0.15f
 minThreatScore = 10
 cacheExpiryMs = 60 minutes
 minSightingsRequired = 1
+sightingWindowMs = 2 minutes
 reportLowConfidence = true
 ```
 **Tradeoff**: More detections, more false positives
@@ -1185,6 +1291,7 @@ minConfidence = 0.6f
 minThreatScore = 50
 cacheExpiryMs = 15 minutes
 minSightingsRequired = 2
+sightingWindowMs = 30 seconds
 reportLowConfidence = false
 ```
 **Tradeoff**: Fewer false positives, may miss some real threats
@@ -1210,29 +1317,25 @@ classDiagram
     class ThreatCalculationResult {
         +rawScore: Int
         +severity: ThreatLevel
-        +severityDisplay: String
-        +likelihoodPercent: Int
+        +likelihood: Int
         +impactFactor: Double
-        +confidencePercent: Int
+        +confidence: Double
         +confidenceFactors: List~String~
         +reasoning: String
         +isSignificantThreat: Boolean
         +isLikelyFalsePositive: Boolean
-        +formula: String
         +toDebugMap(): Map~String, Any~
     }
 
     class ThreatResult {
-        +score: Int
+        +rawScore: Int
         +adjustedScore: Int
         +severity: ThreatLevel
-        +severityDisplay: String
         +likelihood: Int
-        +impact: Double
-        +confidence: Int
-        +factors: List~String~
+        +impactFactor: Double
+        +confidence: Double
+        +confidenceFactors: List~String~
         +reasoning: String
-        +generateDebugExport(): Map~String, Any~
     }
 
     class AggregateThreatResult {
@@ -1245,12 +1348,13 @@ classDiagram
         +hasCorrelation: Boolean
         +hasRecurringPattern: Boolean
         +reasoning: String
+        +requiresImmediateAction: Boolean
+        +requiresMonitoring: Boolean
         +toDebugMap(): Map~String, Any~
     }
-
-    ThreatCalculationResult --> ThreatResult : "produces"
-    ThreatResult --> AggregateThreatResult : "aggregates to"
 ```
+
+`ThreatResult` is returned by `ThreatScoring.calculateThreat()` and exported with `ThreatScoring.generateDebugExport(result)`. `ThreatCalculationResult` is returned by `BaseDetectionHandler.calculateProperThreatScore()`. `AggregateThreatResult` is returned by `DetectionRegistry.calculateAggregateThreat()`. The three are independent types.
 
 ### ThreatResult Debug Export
 
@@ -1292,7 +1396,7 @@ Returns:
 | `confidence_factors` | List<String> | Applied adjustments |
 | `reasoning` | String | Full explanation |
 | `is_significant_threat` | Boolean | MEDIUM or higher |
-| `is_likely_false_positive` | Boolean | Low score + low confidence |
+| `is_likely_false_positive` | Boolean | Score below 30 and confidence below 0.4 |
 | `formula` | String | Calculation formula |
 
 ### Debug Data Flow
@@ -1349,7 +1453,7 @@ Returns:
 | `has_recurring_pattern` | Boolean | Same type recurring |
 | `requires_immediate_action` | Boolean | HIGH/CRITICAL |
 | `requires_monitoring` | Boolean | MEDIUM |
-| `highest_threat_device` | String | Top threat device name |
+| `highest_threat_device` | String | Top threat device name ("none" if there is none) |
 | `highest_threat_score` | Int | Top threat score |
 | `reasoning` | String | Full breakdown |
 
@@ -1375,7 +1479,7 @@ The current calibration prioritizes **reducing false positives** at the cost of 
 - Users can increase sensitivity if they prefer more alerts
 - Most users are not under active targeted surveillance
 
-**If you are a high-risk individual**, consider using HIGH sensitivity mode and accepting more false positives.
+**If you are a high-risk individual**, consider the Paranoid protection preset (all patterns enabled, more sensitive thresholds) and accepting more false positives.
 
 ### Environmental Sensitivity
 
@@ -1414,7 +1518,7 @@ The system uses conservative thresholds that work across devices, but optimal ca
 To add a new device type:
 
 1. Add the type to `DeviceType` enum in `Detection.kt`
-2. Add impact factor in `ThreatScoring.kt` impactFactors map
+2. Add impact factor in `detection/ImpactFactors.kt` (`ImpactFactorsTest` fails for a `DeviceType` without an entry)
 3. Add detection method to `DetectionMethod` enum if needed
 4. Update relevant handler to detect the new type
 
@@ -1422,10 +1526,10 @@ To add a new device type:
 
 To add a handler for a new protocol:
 
-1. Create a context class extending `DetectionContext`
+1. Create a context class extending `DetectionContext` (a sealed class in `DetectionHandler.kt`; also add the new case to `DetectionHandler.canHandle()`)
 2. Implement `DetectionHandler<YourContext>`
 3. Extend `BaseDetectionHandler` for common functionality
-4. Register with dependency injection (Dagger/Hilt)
+4. Register with dependency injection: add an `@IntoSet` provider in `di/DetectionModule.kt`
 
 ```kotlin
 @Singleton
@@ -1437,7 +1541,7 @@ class MyProtocolHandler @Inject constructor() : BaseDetectionHandler<DetectionCo
 
     override fun analyze(context: DetectionContext.MyProtocol): DetectionResult? {
         // Your detection logic here
-        val threatResult = calculateProperThreatScore(
+        val threatResult = calculateProperThreatScore(   // returns ThreatCalculationResult
             baseLikelihood = 50,
             deviceType = DeviceType.MY_DEVICE,
             rssi = context.rssi,
@@ -1489,10 +1593,15 @@ When developing new detection heuristics:
 
 | File | Description |
 |------|-------------|
-| `ThreatScoring.kt` | Core threat calculation logic |
-| `DetectionHandler.kt` | Handler interface and base class |
-| `DetectionRegistry.kt` | Central handler coordination |
-| `Detection.kt` | Data models and enums |
+| `detection/ThreatScoring.kt` | Core threat calculation logic, severity bands, level/score consistency |
+| `detection/ImpactFactors.kt` | Impact factor per device type |
+| `detection/handler/DetectionHandler.kt` | Handler interface, base class, contexts, threshold presets |
+| `detection/handler/RegistryHandlerAdapters.kt` | Registry adapters (the `DetectionHandler<T>` implementations) |
+| `detection/DetectionRegistry.kt` | Central handler lookup, aggregate threat |
+| `data/model/Detection.kt` | Data models and enums, `scoreToThreatLevel()`, `calculateThreatLevel()` |
+| `service/AlertPrecisionPolicy.kt` | Which alerts are delivered loud or quiet (uses impact factors) |
+
+All paths are relative to `app/src/main/java/com/flockyou/`.
 
 ### Key Classes
 
@@ -1501,6 +1610,8 @@ When developing new detection heuristics:
 | `ThreatScoring` | Singleton with all scoring logic |
 | `ThreatInput` | Input data for threat calculation |
 | `ThreatResult` | Complete calculation result |
+| `ThreatCalculationResult` | Result of `BaseDetectionHandler.calculateProperThreatScore()` |
+| `ImpactFactors` | Singleton with the impact factor table |
 | `DetectionHandler<T>` | Protocol handler interface |
 | `BaseDetectionHandler<T>` | Common handler functionality |
 | `DetectionRegistry` | Handler coordination |
