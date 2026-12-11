@@ -480,11 +480,14 @@ internal fun simIndexOf(sim: CellProps, position: Int): Int = simSlotOf(sim) ?: 
 
 /**
  * Presentation of the Shannon modem diag status. Idle on a non-OEM build reads "Not available on this build" (the
- * diag session only exists on OEM builds); every other status keeps its payload (error, permission, pause reason).
+ * diag session only exists on OEM builds). Disabled is the user's own "Modem diagnostics" switch (the service
+ * reports it for nothing else) and says so. Every other status keeps its payload (error, permission, pause reason).
  */
 internal fun shannonStatusPresentation(status: SubsystemStatus, isOemBuild: Boolean): SubsystemStatusPresentation =
     if (status is SubsystemStatus.Idle && !isOemBuild) {
         SubsystemStatusPresentation("Not available on this build", null, StatusTone.DISABLED)
+    } else if (status is SubsystemStatus.Disabled) {
+        SubsystemStatusPresentation("Off", "Turned off in settings", StatusTone.DISABLED)
     } else {
         status.presentation()
     }

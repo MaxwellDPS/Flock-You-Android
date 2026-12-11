@@ -179,6 +179,14 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 stopGnssMonitoring()
                 startGnssMonitoring() // sets Disabled status itself when off
             }
+            // Modem diagnostics (Shannon) follows its own switch while cellular stays on. Also
+            // applied whenever the service has not seen the switch yet (the monitor is not
+            // started on a guess; see ShannonSwitchPolicy). Recorded before the cellular switch is
+            // applied, which starts the monitor too and must see the current value.
+            if (isFirstEmission || ScanningServiceState.shannonUserEnabled == null ||
+                previous.enableShannonDiagnostics != settings.enableShannonDiagnostics) {
+                applyShannonUserSwitch(settings.enableShannonDiagnostics)
+            }
             // The cellular master switch is persisted here (DetectionSettings); the scan
             // config's enableCellular is not stored and defaulted to true after every
             // service restart, restarting cellular monitoring the user had switched off.
