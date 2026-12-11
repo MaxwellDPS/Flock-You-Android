@@ -8,7 +8,6 @@ import com.flockyou.testmode.scanner.MockWifiNetwork
 import com.flockyou.testmode.scanner.MockWifiScanner
 import io.mockk.every
 import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -49,7 +48,11 @@ class MockScannerSignalVariationTest {
     @After
     fun tearDown() {
         stoppers.forEach { it() }
-        unmockkStatic(Log::class)
+        // android.util.Log stays mocked on purpose. The mock scanners emit on
+        // Dispatchers.Default; an iteration already running when stop() cancels it can
+        // still log after this method returns, and with Log unmocked that throws in a
+        // coroutine nobody awaits, which kotlinx-coroutines-test then reports against
+        // whichever runTest starts next in the same JVM.
     }
 
     // ---- BLE ----
