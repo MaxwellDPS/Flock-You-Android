@@ -341,24 +341,24 @@ The `Detection` Room entity stores every detection with: `id` (UUID), `protocol`
 
 Each protocol has a `DetectionHandler<T : DetectionContext>` with methods: `analyze(context)`, `matchesPattern(scanResult)`, `generatePrompt(detection)`, `getDeviceProfile(deviceType)`, `getThresholds()`.
 
-**1. BLUETOOTH_LE** (`BleDetectionHandler` - 2,934 lines)
+**1. BLUETOOTH_LE** (`BleDetectionHandler` plus its `Ble*.kt` split files)
 - **Context**: `DetectionContext.BluetoothLe` - deviceName, macAddress, serviceUuids, manufacturerData, advertisementData, isConnectable, txPowerLevel
 - **Pattern matching**: BLE name regex, service UUID lookup, manufacturer ID (Apple 0x004C, Samsung 0x0075, Tile 0x067C, Google 0x00E0, Nordic 0x0059; Tile also by SIG member UUIDs 0xFEED/0xFEEC/0xFD84/0xFD83), Raven gunshot detector UUIDs
 - **Behavioral detection**: Advertising rate spikes (Axon Signal: 20+ pps), BLE spam (Flipper: 30+ Apple devices in 20s), tracker following (sighting history across locations), RSSI history for proximity
 - **Thresholds**: RSSI min -90, proximity alert -50, immediate proximity -40, rate limit 30s
 - **Detects**: AirTag, Tile, SmartTag, Flipper Zero (all firmware variants), body cameras (Axon, Motorola), Raven gunshot detectors, police radios, Hak5 tools, Proxmark, HackRF, smart home IoT
 
-**2. WIFI** (`WifiDetectionHandler` - 1,244 lines)
+**2. WIFI** (`WifiDetectionHandler`)
 - **Context**: `DetectionContext.WiFi` - ssid, bssid, channel, frequency, capabilities, isHidden, seenCount
 - **Pattern matching**: SSID regex patterns, MAC OUI prefix lookup
 - **Behavioral detection**: Evil twin (same SSID, different BSSID), deauth attack rate, hidden camera patterns, following network (same AP at multiple user locations), surveillance van signatures
 - **Detects**: Flock Safety ALPR, Cellebrite UFED, GrayKey, police tech WiFi hotspots, WiFi Pineapple, rogue APs, hidden cameras, retail analytics
 
-**3. CELLULAR** (`CellularDetectionHandler` - 1,254 lines)
+**3. CELLULAR** (`CellularDetectionHandler`; monitoring in `service/CellularMonitor*.kt`)
 - **Context**: `DetectionContext.Cellular` - mcc, mnc, lac, cid, psc, arfcn, networkType, isRoaming, previousCellInfo
 - **Detection methods**: Encryption downgrade (5G/4G→2G), suspicious MCC-MNC (001-01, 999-99), rapid cell switching, signal spike (>25 dBm change), LAC/TAC anomaly, unknown cell tower
 - **State tracking**: Cell tower trust database (trusted after 5 sightings), signal strength baseline, movement detection (stationary vs moving)
-- **Thresholds**: Signal spike 25 dBm, rapid switch 3/min stationary or 8/min moving
+- **Thresholds** (`CellularMonitor` companion): Signal spike 25 dBm within 5 s, rapid switch 5/min stationary (or movement unknown) or 12/min moving
 
 **4. GNSS** (`GnssDetectionHandler`)
 - **Context**: `DetectionContext.Gnss` - satellites (list of SatelliteInfo), hdop, pdop, fixType, cn0DbHz, agcLevel
@@ -368,9 +368,10 @@ Each protocol has a `DetectionHandler<T : DetectionContext>` with methods: `anal
 
 **5. AUDIO** (`UltrasonicDetectionHandler`)
 - **Context**: `DetectionContext.Audio` - frequencyHz, amplitudeDb, duration, spectralPeaks, modulationType, isUltrasonic
-- **Detection range**: 18,000-22,000 Hz via AudioRecord + FFT (4096 window, 44100 sample rate)
+- **Detection range**: 17,500-22,000 Hz via AudioRecord + FFT (4096 window, 44100 sample rate)
 - **Detection methods**: Ad tracking beacons (SilverPush, Alphonso), TV attribution, retail beacons (Shopkick), cross-device linking, continuous monitoring
 - **Thresholds**: Min amplitude -35.0 dB
+- **Note**: Disabled by default (`enableUltrasonicDetection = false`); needs the microphone consent acknowledgement.
 
 **6. RF** (`RfDetectionHandler`)
 - **Context**: `DetectionContext.RfSpectrum` - frequencyHz, bandwidthHz, powerDbm, modulationType, signalType, isAnomaly
@@ -393,21 +394,24 @@ The pattern database has been split across four files for maintainability:
 - **`data/model/DeviceTypeInfoEntries.kt`** - Per-device-type descriptions, capabilities, privacy concerns, recommendations, and source URLs. Used by LLM prompts and rule-based analysis.
 
 Additional pattern types in `DetectionPatterns.kt`:
-- **Raven service UUIDs**: 7 BLE service UUIDs for ShotSpotter/Raven gunshot detectors (based on GainSec research): Device Info (0x180a), GPS (0x3100), Power (0x3200), Network (0x3300), Upload Stats (0x3400), Diagnostics (0x3500).
+- **Raven service UUIDs** (table in `DetectionPatternsIdentityTables.kt`): 8 BLE service UUIDs for ShotSpotter/Raven gunshot detectors (based on GainSec research): Device Info (0x180a), GPS (0x3100), Power (0x3200), Network (0x3300), Upload Stats (0x3400), Diagnostics (0x3500), and the legacy Health Thermometer (0x1809) and Location/Navigation (0x1819). The standard SIG services are not Raven-specific on their own (`ravenStandardSigServiceUuids`).
 - **Tracker specifications**: Detailed profiles for AirTag (Apple, HIGH stalking risk, auto-alerts 8-24h), Tile (Life360, CRITICAL stalking risk - NO auto-alerts), SmartTag (Samsung, MEDIUM risk), generic BLE trackers (Chipolo, Eufy, Pebblebee).
 
-### Threat Scoring (`detection/ThreatScoring.kt` - 658 lines)
+### Threat Scoring (`detection/ThreatScoring.kt`, `detection/ImpactFactors.kt`)
 
 **Formula**: `threat_score = base_likelihood × impact_factor × confidence`
 
-**Impact factors by device type** (0.5-2.0):
+**Impact factors by device type** (0.5-2.0, the table is `ImpactFactors.kt`):
 - 2.0: STINGRAY_IMSI, CELLEBRITE_FORENSICS, GRAYKEY_DEVICE, MAN_IN_MIDDLE
-- 1.8: GNSS_SPOOFER, GNSS_JAMMER, RF_JAMMER, WIFI_PINEAPPLE, ROGUE_AP
-- 1.5: All trackers (AIRTAG, TILE, SMARTTAG), SURVEILLANCE_VAN, DRONE
-- 1.2-1.3: FLOCK_SAFETY_CAMERA, HIDDEN_CAMERA, LICENSE_PLATE_READER, FACIAL_RECOGNITION
-- 1.0: BODY_CAMERA, police equipment, CCTV, ULTRASONIC_BEACON
-- 0.8: Consumer IoT (Ring, Nest, Wyze, etc.)
-- 0.5-0.6: TRAFFIC_SENSOR, TOLL_READER, RF_INTERFERENCE
+- 1.8: GNSS_SPOOFER, GNSS_JAMMER, RF_JAMMER, WIFI_PINEAPPLE
+- 1.5-1.9: Hacking tools (FLIPPER_ZERO 1.5, FLIPPER_ZERO_SPAM 1.9, Hak5 tools 1.6-1.8, PROXMARK 1.7); ROGUE_AP 1.7
+- 1.5: All trackers (AIRTAG, TILE_TRACKER, SAMSUNG_SMARTTAG, GENERIC_BLE_TRACKER), SURVEILLANCE_VAN, VEHICLE_TPMS
+- 1.4: DRONE
+- 1.3: HIDDEN_CAMERA, SMART_GLASSES, HIDDEN_TRANSMITTER, PACKET_SNIFFER
+- 1.2: FLOCK_SAFETY_CAMERA, LICENSE_PLATE_READER, FACIAL_RECOGNITION, RAVEN_GUNSHOT_DETECTOR, SHOTSPOTTER
+- 1.0: BODY_CAMERA, police equipment, CCTV, ULTRASONIC_BEACON, SATELLITE_NTN
+- 0.7-0.8: Consumer IoT (Ring, Nest, Wyze, etc. 0.8; AMAZON_SIDEWALK, BLUETOOTH_BEACON, RETAIL_TRACKER 0.7)
+- 0.5-0.6: TRAFFIC_SENSOR, TOLL_READER, SPEED_CAMERA, FLEET_VEHICLE, RF_INTERFERENCE
 
 **Confidence adjustments**: +0.3 cross-protocol correlation, +0.2 persistence/multiple indicators, +0.1 high RSSI, -0.5 known false positive, -0.3 single weak indicator, -0.2 common consumer device, -0.3 multipath likely.
 
@@ -466,22 +470,23 @@ Additional pattern types in `DetectionPatterns.kt`:
 
 **Enriched heuristics**: Handlers provide structured data to LLM prompts via `EnrichedDetectorData` (e.g., IMSI catcher score, encryption downgrade chain, C/N0 uniformity analysis, tracker sighting history). Cached with detection ID in `EnrichedDataCache`.
 
-**False positive analysis** (`FalsePositiveAnalyzer`): Multi-layer FP detection using location patterns (home/work/safe areas), time-of-day context, and LLM-enhanced compact prompts. Batch-processed via `BackgroundAnalysisWorker` (hourly, 50 detections per batch).
+**False positive analysis** (`FalsePositiveAnalyzer`): Multi-layer FP detection using location patterns (home/work/safe areas), time-of-day context, and LLM-enhanced compact prompts. Batch-processed via `BackgroundAnalysisWorker` (periodic, every 45 minutes; default batch 15 detections, 5-25).
 
 **Cross-domain correlation** (`CrossDomainAnalyzer`):
 - IMSI Catcher Combo (CRITICAL): Cell anomaly + GNSS spoofing within 5 min → 2.5x multiplier
 - Following Pattern (HIGH): Same device at 3+ locations → 1.5x
 - Coordinated Surveillance (CRITICAL/HIGH): Multiple protocols within 100m and 10 min → 2.0x
 - Tracker Network (HIGH): Multiple trackers from same manufacturer → 1.8x
+- Timing Correlation → 1.4x
 - Spatial Clustering (HIGH): 3+ devices within 200m → 1.3x
 
-**Prompt system** (4 files): `PromptTemplates` (single-detection full prompts + data classes), `EnrichedPromptTemplates` (detector-specific enriched prompts), `BatchPromptTemplates` (multi-detection pattern/summary prompts), `CompactPromptTemplates` (50-70% smaller for smaller models). `DescriptionGenerator` provides rule-based fallback descriptions. Input sanitization strips prompt injection markers like `<start_of_turn>`, `[INST]`.
+**Prompt system** (4 template files, chosen by `PromptSelector`): `PromptTemplates` (single-detection full prompts + data classes), `EnrichedPromptTemplates` (detector-specific enriched prompts), `BatchPromptTemplates` (multi-detection pattern/summary prompts), `CompactPromptTemplates` (50-70% smaller for smaller models). `DescriptionGenerator` provides rule-based fallback descriptions. Input sanitization strips prompt injection markers like `<start_of_turn>`, `[INST]`.
 
 ### Debug & Test Mode (`testmode/`)
 
-**TestModeOrchestrator**: Manages test scenarios, coordinates mock scanners, injects test data into the real detection pipeline.
+**TestModeOrchestrator**: Manages test scenarios and writes their mock detections to the repository (see "How scenarios run"; it does not drive the real detection pipeline).
 
-**Test scenarios**: Tracker Following, Cell Site Simulator (StingRay), GNSS Spoofing, Surveillance Camera, Ultrasonic Beacon, High Threat Environment, Normal Environment (for FP testing), Drone Surveillance.
+**Test scenarios** (`testmode/TestScenario.kt`): Tracker Following, Cell Site Simulator (StingRay), GPS Spoofing, Surveillance Camera Network, Ultrasonic Tracking Beacon, High Threat Environment, Normal Environment (for FP testing), Drone Surveillance, Camera Glasses & Other ALPR, Vehicle Tail (TPMS).
 
 **How scenarios run**: `TestModeOrchestrator` runs in the UI process and writes detections for the scenario's mock devices straight to the repository; `testmode/TestModeClassifier.kt` types each mock with the real signature database. It does not go through `ScanningService` or the handlers. Rows carry `[TEST_MODE` at the start of `matchedPatterns`. Config: `TestModeConfig(enabled, activeScenarioId, dataEmissionIntervalMs=3000)`.
 
@@ -681,4 +686,4 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 ## Project Setup
 
 - Android Studio Ladybug (2024.2.1)+, JDK 17, Android SDK 34
-- CI: GitHub Actions (`.github/workflows/android-ci.yml`), uses `SKIP_FLIPPER_BUILD=true` in CI
+- CI: GitHub Actions (`.github/workflows/android-ci.yml`: build and unit tests per flavor, lint, manual release; `release-on-tag.yml`; `design-tokens.yml`; `esp32-sniffer-tests.yml`; `flipper-fap-ci.yml`), uses `SKIP_FLIPPER_BUILD=true` in CI

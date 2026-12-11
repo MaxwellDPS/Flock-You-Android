@@ -33,22 +33,39 @@ It does not:
 
 ### How "receive only" is enforced
 
-- `tools/check_rx_only.py` scans the firmware's own source for transmit, connect, advertise
-  and active-scan calls and fails if it finds one. It runs with the host tests and in CI.
+- `tools/check_rx_only.py` searches the firmware's own source (`.c`, `.h`, `.cpp`, `.S` under
+  `main/` and `components/`) for a fixed list of identifiers: transmit, connect, advertise,
+  active-scan and networking calls (`FORBIDDEN_SOURCE` in the script). It fails if one
+  appears, or if `main/cap_ble.c` does not contain `.passive = 1` three times (one for each
+  scan parameter block). It runs with the host tests and in CI. It is a text search: it
+  catches the listed names, not a transmit path written some other way.
 - After every firmware link, PlatformIO runs the same script on the linked image
-  (`tools/pio_rx_only.py`). It fails the build if any of the transmit entry points
+  (`tools/pio_rx_only.py`). It fails the build if any of 13 transmit entry points
   (`esp_wifi_80211_tx`, `esp_wifi_connect`, `esp_wifi_scan_start`, `esp_ieee802154_transmit`,
-  `ble_gap_adv_start`, `ble_gap_connect`, ...) is present. The linker removes functions that
-  nothing refers to, so a symbol that is present means something can call it.
+  `ble_gap_adv_start`, `ble_gap_connect`, ...; `FORBIDDEN_SYMBOLS` in the script) is a
+  defined symbol. The linker removes functions that nothing refers to, so a symbol that is
+  present means something can call it. This check runs only in a PlatformIO build; CI runs
+  the host tests and the source check and does not build the firmware.
+- BLE scanning is passive: every scan parameter block in `main/cap_ble.c` sets
+  `.passive = 1`, so the controller is not asked to send scan requests.
 - The BLE stack is built with the observer role only (`sdkconfig.defaults`), so the host has no
   advertising or connection code at all.
 - The WiFi driver is started with no interface (`WIFI_MODE_NULL`).
 - 802.15.4 promiscuous mode switches automatic acknowledgements off inside the ESP-IDF driver.
 - The CC1101 transmit strobe and the nRF24 transmit commands are not defined in the code.
+- HELLO_RSP always ends in `tx=0`, and the app refuses a board whose HELLO_RSP does not say
+  exactly that (`EspSnifferSession.handshake`). This is the firmware's own statement; the
+  app cannot check what a board does with its radio.
 
-One honest limit: Espressif's WiFi and Bluetooth libraries are closed binaries and contain
-their own transmit code internally. The checks above prove that this firmware never asks them
-to transmit; they cannot prove the libraries are incapable of it.
+The limits of this: the checks are a source search and a symbol list, not a proof. They
+show that this firmware's source does not name the listed transmit calls and that the
+listed entry points are not linked. Espressif's WiFi and Bluetooth libraries are closed
+binaries and contain their own transmit code internally; nothing here shows the libraries
+are incapable of transmitting.
+
+This applies to the firmware in this directory only. `flipper_app/esp32_firmware/` is a
+different firmware, for the ESP32 board attached to a Flipper Zero; it runs WiFi in station
+mode with ordinary scans and has nRF24 transmit code, and none of the checks above cover it.
 
 ## Supported boards
 
@@ -94,7 +111,8 @@ nRF24 IRQ) are not used.
 Plus 3.3 V and ground to each module. The numbers are GPIO numbers. They are defaults chosen
 from Espressif's dev-board pinouts and have not been tried on hardware: check them against
 your board. To change them, edit `main/board_pins.h` or add e.g.
-`build_flags = -DPIN_CC1101_CS=21` to the environment in `platformio.ini`. The original ESP32
+`build_flags = -DPIN_CC1101_CS=21` to the environment in `platformio.ini`. Setting
+`PIN_CC1101_CS` or `PIN_NRF24_CS` to `-1` disables that module. The original ESP32
 uses the same pins as the older Flipper multi-board firmware in `flipper_app/esp32_firmware/`.
 
 ## Build and flash
@@ -128,7 +146,9 @@ thinning, the queue) has no ESP-IDF dependency and is tested on the build machin
 make -C esp32_sniffer/test test
 ```
 
-This also checks that `test/vectors.txt` is current and runs the receive-only source check.
+This needs a C compiler and `python3`. It also checks that `test/vectors.txt` is current and
+runs the receive-only source check. `make -C esp32_sniffer/test SAN=1 test` builds with the
+address and undefined-behaviour sanitizers, as CI does.
 `test/vectors.txt` holds one encoded packet of every kind with its field values written
 next to it; the Android side tests against the same bytes. Regenerate it with
 `make -C esp32_sniffer/test vectors` after a protocol change.
@@ -156,8 +176,8 @@ next to it; the Android side tests against the same bytes. Regenerate it with
 - **Channel hopping misses things.** With 13 channels and the default 250 ms dwell, each
   channel is heard about 8 % of the time; on an ESP32-C5 hopping all 41 channels, about 2.4 %.
 - **USB is slower than a busy band.** When the queue fills, the newest ordinary records are
-  dropped and counted in STATS. Deauthentication and disassociation frames, ACKs and STATS are
-  kept ahead of everything else.
+  dropped and counted in STATS. Deauthentication and disassociation frames, HELLO_RSP, ACKs
+  and STATS are kept ahead of everything else.
 - **20 MHz channels only.** Frames sent on the secondary part of a 40/80 MHz channel, and
   802.11ac/ax data frames the chip cannot demodulate, are not seen. Management frames are
   normally sent in a form every chip can hear.

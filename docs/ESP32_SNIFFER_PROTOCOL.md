@@ -70,26 +70,28 @@ they know, and unknown `key=value` tokens in text payloads.
 | 0x82 | STOP | none |
 | 0x83 | PING | none |
 
-Every host packet of a known type is answered with ACK; an unknown type is dropped silently. The device stops capturing by itself when it has
-received no packet for 15 seconds (the host sends PING every 5 seconds), and on USB
-disconnect. START while capturing replaces the configuration.
+Every host packet of a known type is answered with ACK; an unknown type is dropped silently
+(and does not count as a packet for the 15-second timeout), as is a HELLO with no payload.
+The device stops capturing by itself when it has received no packet for 15 seconds (the host
+sends PING every 5 seconds), and on USB disconnect where the port can tell (a UART bridge
+cannot). START while capturing replaces the configuration.
 
 START payload, space-separated `key=value`, all optional:
 
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `wifi` | `0` | `1`: capture 802.11 frames |
-| `channels` | empty | Comma-separated centre frequencies in MHz to hop over; empty = all channels the chip supports |
+| `channels` | empty | Comma-separated centre frequencies in MHz to hop over. Empty = the firmware's default list: 2.4 GHz channels 1 to 13, plus 28 5 GHz channels (36 to 177) on a dual-band chip. Channel 14 (2484) is hopped only when listed |
 | `dwell_ms` | `250` | Time on each WiFi channel (50..5000); also the time on each 802.15.4 channel |
 | `snaplen` | `256` | Bytes kept of management frames (64..512) |
-| `beacon_thin_ms` | `1000` | Forward at most one beacon per BSSID per interval; `0` = all |
+| `beacon_thin_ms` | `1000` | Forward at most one beacon per BSSID per interval; `0` = all. The firmware accepts up to 3600000, for all three `*_thin_ms` keys |
 | `data_thin_ms` | `1000` | Forward at most one data frame header per (transmitter, receiver) pair per interval; `0` = all |
 | `ble` | `0` | `1`: passive BLE scan |
 | `ble_ext` | `1` | Also scan extended and long-range (coded PHY) advertising when the chip can |
-| `ble_window_pct` | `30` with WiFi, `100` without | Share of each scan interval the radio spends on BLE |
+| `ble_window_pct` | `30` with WiFi, `100` without | Share of each scan interval (100 ms in the firmware) the radio spends on BLE (1..100) |
 | `ble_thin_ms` | `500` | Forward at most one identical advertisement (address + payload) per interval; `0` = all |
 | `ieee154` | `0` | `1`: capture 802.15.4 frames, hopping channels 11..26 |
-| `subghz` | empty | Comma-separated frequencies in Hz for the CC1101 to measure in turn |
+| `subghz` | empty | Comma-separated frequencies in Hz for the CC1101 to measure in turn; each must lie in a CC1101 band (300-348, 387-464 or 779-928 MHz) |
 | `nrf24` | `0` | `1`: nRF24 carrier-detect sweep of channels 0..125 |
 
 An option the board cannot do makes the ACK status `unsupported`, and a value out of range
@@ -97,8 +99,13 @@ makes it `bad argument` with the key name as detail (values are refused, not cla
 both cases a capture that is already running continues unchanged. The app only asks for what
 HELLO reported. START with `ble=1` in the first moments after boot can return `busy` while
 the Bluetooth stack starts; the host retries. `channels` holds at most 64 entries, `subghz`
-at most 32. The sub-GHz dwell (50 ms per frequency) and the nRF24 series (16 sweeps per
-record) are fixed.
+at most 32; a longer list is `bad argument`. A `channels` entry that is not a WiFi centre
+frequency (2412..2472 in 5 MHz steps, 2484, 5160..5885 in 5 MHz steps) is `bad argument`;
+one that is, but that the chip cannot tune to (5 GHz on a 2.4 GHz chip, or a 5 GHz channel
+outside the firmware's list), is `unsupported` with detail `channels`. Boolean keys take `0`
+or `1` only. A key given twice: the last one wins. If a radio fails to start after the
+request was accepted, the ACK is `internal error` and all capture is stopped. The sub-GHz
+dwell (50 ms per frequency) and the nRF24 series (16 sweeps per record) are fixed.
 
 ### Device to host
 
@@ -115,8 +122,14 @@ record) are fixed.
 | 0x1F | STATS | see below, once per second while capturing |
 
 `caps` is a comma-separated list of: `wifi`, `ble`, `ble_ext`, `ieee154`, `subghz`, `nrf24`.
+The firmware always lists `wifi` and `ble`; `subghz` and `nrf24` only when the module answered
+at start-up. `fw` is at most 24 characters and `chip` at most 16 (the firmware sends its
+version, currently `0.1.0`, and the ESP-IDF target name such as `esp32c5`). The app refuses a
+board whose HELLO_RSP has no `proto`, a `proto` other than 1, or anything but an explicit
+`tx=0` (a missing `tx` counts as "may transmit").
 
-ACK status: `0` ok, `1` bad argument, `2` unsupported, `3` busy, `4` internal error.
+ACK status: `0` ok, `1` bad argument, `2` unsupported, `3` busy, `4` internal error. The
+detail is at most 64 bytes.
 
 A device answers HELLO with HELLO_RSP followed by ACK. A protocol version it does not speak
 gets ACK status `2` and no HELLO_RSP.
@@ -139,13 +152,15 @@ queue and USB losses.
 | 4 | u16 | channel centre frequency, MHz |
 | 6 | i8 | RSSI, dBm |
 | 7 | i8 | noise floor, dBm (0 = unknown) |
-| 8 | u8 | flags: bit 0 frame bytes end with the FCS, bit 1 FCS was bad, bit 2 frame truncated. The ESP32 firmware strips the FCS and never receives bad-FCS frames, so it sends bits 0 and 1 as 0 |
+| 8 | u8 | flags: bit 0 frame bytes end with the FCS, bit 1 FCS was bad, bit 2 frame truncated (fewer bytes follow than were on air without the FCS: a management frame cut to `snaplen`, a data frame cut to its header, or an RTS/CTS with trailing bytes). The ESP32 firmware strips the FCS and never receives bad-FCS frames, so it sends bits 0 and 1 as 0 |
 | 9 | u8 | frames like this one that thinning held back since the last one forwarded (same BSSID for beacons, same transmitter and receiver for data), stopping at 255 |
 | 10 | u16 | length of the frame on air, FCS included |
 | 12 | bytes | 802.11 frame from the frame control field |
 
-Forwarded: all management frames (beacons thinned), RTS and CTS control frames, and data
-frames cut to their 802.11 header. Deauthentication and disassociation frames are never
+Forwarded: all management frames (beacons thinned), RTS and CTS control frames (16 and 10
+bytes), and data frames cut to their 802.11 header (24 bytes, +6 with four addresses, +2 for
+QoS, +4 for HT Control). Frames shorter than 10 bytes or with an 802.11 protocol version
+other than 0 are not forwarded. Deauthentication and disassociation frames are never
 thinned or dropped in favour of other frames.
 
 **BLE_ADV (0x11)**
@@ -161,7 +176,7 @@ thinned or dropped in favour of other frames.
 | 14 | u8 | primary PHY: 1 = 1M, 3 = coded |
 | 15 | u8 | secondary PHY: 0 none, 1 = 1M, 2 = 2M, 3 = coded |
 | 16 | u8 | advertising set id (255 = none) |
-| 17 | u16 | data length |
+| 17 | u16 | data length (the firmware sends at most 255 bytes per record) |
 | 19 | u8 | identical advertisements that thinning held back since the last one forwarded, stopping at 255 |
 | 20 | bytes | advertising data (AD structures) |
 
@@ -173,7 +188,7 @@ thinned or dropped in favour of other frames.
 | 4 | u8 | channel (11..26) |
 | 5 | i8 | RSSI, dBm |
 | 6 | u8 | link quality |
-| 7 | u8 | frame length |
+| 7 | u8 | length of the frame bytes that follow (0..125) |
 | 8 | bytes | 802.15.4 MAC frame without the FCS |
 
 **SUBGHZ_LEVEL (0x13)**: one per frequency per pass.
@@ -191,8 +206,8 @@ thinned or dropped in favour of other frames.
 | Offset | Type | Field |
 |--------|------|-------|
 | 0 | u32 | ts_ms |
-| 4 | u8 | first channel (channel n = 2400 + n MHz) |
-| 5 | u8 | number of channels |
+| 4 | u8 | first channel (channel n = 2400 + n MHz); the firmware always sends 0 |
+| 5 | u8 | number of channels; the firmware always sends 126 |
 | 6 | u8 | sweeps in this series |
 | 7 | bytes | per channel: number of sweeps in which carrier was detected |
 
@@ -226,7 +241,18 @@ anything else can be): deauthentication, disassociation, ACK, HELLO_RSP, STATS.
   checks. The app cannot verify what a board does with its radio.
 - A board is an untrusted input, like the air: whatever answers HELLO can make the app show
   detections. Rows that come from a board alone say so ("Heard by the USB sniffer board").
-- One board: WiFi and BLE share it. Two boards: the one with the most WiFi bands does WiFi,
-  the other does BLE and 802.15.4.
+- One board: WiFi and BLE share it, and 802.15.4 is not captured. Two boards: the one with
+  the most WiFi bands does WiFi, the other does BLE and 802.15.4; further boards idle. CC1101
+  and nRF24 modules run on whichever board has them (`EspBoardRoles`).
+- What the app puts in START (`EspCaptureConfig`, `EspBoardRoles`): `snaplen=512` always
+  (not the firmware default 256); `dwell_ms=200` on a WiFi-only board, `250` otherwise; an
+  explicit `channels` list (2412, 2437, 2462 and nine 5 GHz channels) only on a dual-band
+  board that also does BLE; `ble_window_pct=30` with WiFi, `70` with 802.15.4;
+  `subghz=315000000,433920000,868350000,915000000`. It never sends the `*_thin_ms` keys. It
+  clamps its own values (`dwell_ms` 50..5000, `snaplen` 64..512, `ble_window_pct` 5..100) and
+  sends at most 16 `subghz` entries, fewer than the firmware's 32.
+- Timing (`EspSnifferSession`): HELLO is repeated every 750 ms for up to 6 s; an ACK is
+  awaited for 3 s; a capturing board that sends no valid packet for 10 s is treated as
+  stalled and the session is restarted.
 - A board that stops answering is retried with bounded backoff; the app never gives up while
   the setting is on.

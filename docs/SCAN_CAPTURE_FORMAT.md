@@ -20,8 +20,10 @@ Everything stays on the device. A capture leaves it only when the user shares or
 1. Settings > Test Mode > **Scan Capture & Replay**.
 2. Choose the options:
    - **Redact identifiers** (on by default), see [Redaction](#redaction).
-   - **Location**: not recorded (default), coarse (rounded to 0.01 degrees, about 1 km) or exact.
-   - **Stop after** (2 to 60 minutes) and **Size limit** (2 to 32 MB, uncompressed).
+   - **Location**: not recorded (default), coarse (rounded to 0.01 degrees, about 1 km, and
+     without the accuracy value) or exact.
+   - **Stop after** (2, 10, 30 or 60 minutes; default 10) and **Size limit** (2, 8 or 32 MB,
+     uncompressed; default 8).
 3. **Start recording**. Scanning must be running; if it is not, the request waits (at most
    five minutes) and the screen says so.
 4. While recording, the screen shows a red "Recording" card and the scanning service posts an
@@ -42,7 +44,8 @@ identifies every device and network around you, including your own.
 
 1. Get the capture onto the device: it is already there if you recorded it, otherwise
    **Import capture** (system file picker; gzip or plain JSONL, up to 64 MB).
-2. Pick a speed (1x, 5x, 20x, Max) and press **Replay** on the capture.
+2. Pick a speed (1x, 5x, 20x, Max) and press **Replay** on the capture. A recording must
+   not be running. A gap between two events is replayed as at most 30 s, at any speed.
 
 What a replay does:
 
@@ -202,7 +205,8 @@ peaks (diagnostic, not replayed; no audio is ever recorded)
 {"type":"end","t":5200,"events":10,"reason":"user"}
 ```
 
-`reason`: `user`, `size_cap`, `duration_cap`, `service_stopped`.
+`reason`: `user`, `size_cap`, `duration_cap`, `service_stopped`, or `error` (writing an event
+failed). A recording whose file was wiped gets no `end` record.
 
 Not captured: Flipper Zero RF events and satellite (NTN) state. Neither has a single point
 where the raw input passes as plain data; adding them means a new event type, which older
@@ -220,6 +224,9 @@ A reader must:
 - ignore fields it does not know,
 - treat event times as non-decreasing (a smaller `t` is raised to the previous one),
 - accept a file that ends without an `end` record or with a truncated gzip stream.
+
+`CaptureCodec.read` also stops after 500,000 events and reports the capture as truncated,
+rejects a header `version` below 1, and counts a second header line as malformed.
 
 Adding an optional field or a new event type does not change `version`. Changing the meaning
 of an existing field does.

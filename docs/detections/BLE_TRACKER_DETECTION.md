@@ -106,8 +106,8 @@ This system detects two primary categories of BLE-based threats:
 
 **Service UUID**: `7DFC9000-7D1C-4951-86AA-8D9728F8D66C` (Apple Find My)
 
-**Detection Signatures**:
-- Manufacturer data starting with `0x12` or `0x07` (Find My beacon type)
+**Detection Signatures** (what the app matches):
+- Apple manufacturer data (`0x004C`) that starts with the Find My "offline finding" type `0x12` followed by length `0x19` (separated from owner) or `0x02` (near owner). Type `0x07` (AirPods-style proximity pairing) is not treated as a tracker.
 - Service UUID matching Apple Find My network
 - Device name patterns: `(?i)^(airtag|find[_-]?my).*`
 
@@ -153,9 +153,9 @@ This system detects two primary categories of BLE-based threats:
 
 ### Tile (All Models)
 
-**Manufacturer ID**: `0x00C7` (Tile)
+**Manufacturer ID**: `0x067C` (Tile, Inc., Bluetooth SIG company identifier; the value `0x00C7` used by earlier versions is assigned to Quuppa Oy, not Tile)
 
-**Service UUID**: `FEED0001-0000-1000-8000-00805F9B34FB`
+**Service UUID**: `0000FEED-0000-1000-8000-00805F9B34FB` (Tile's 16-bit member UUID `0xFEED`)
 
 **Models Detected**:
 
@@ -167,8 +167,8 @@ This system detects two primary categories of BLE-based threats:
 | Tile Sticker | 150ft | Quietest | Non-replaceable, ~3 years | 27mm x 7.3mm |
 
 **Detection Signatures**:
-- Manufacturer ID `0x00C7` in advertising data
-- Service UUID `FEED0001-...`
+- Manufacturer ID `0x067C` in advertising data
+- Service UUID `0000FEED-...`
 - Device name patterns: `(?i)^tile[_-]?(mate|pro|slim|sticker)?.*`
 
 **CRITICAL: WEAKER Anti-Stalking Features**:
@@ -212,11 +212,11 @@ This system detects two primary categories of BLE-based threats:
 |-------|-------|-------|-----|--------------|
 | SmartTag | 390ft | 89dB | No | ~300 days |
 | SmartTag+ | 390ft + UWB | 89dB | Yes | ~165 days |
-| SmartTag2 | 390ft | Medium | No | ~500 days |
+| SmartTag2 | 390ft + UWB | Medium | Yes | ~500 days |
 
 **Detection Signatures**:
-- Manufacturer ID `0x0075` in advertising data
 - Service UUID `0000FD5A-...`
+- Manufacturer ID `0x0075` in advertising data, only together with the `FD5A` service or a name containing "smarttag" / "smart tag" (every Galaxy phone, watch, earbud and TV carries `0x0075`, so the company ID alone is not a match)
 - Device name patterns: `(?i)^(smart[_-]?tag|galaxy[_-]?tag).*`
 
 **LIMITATION: Galaxy-Only Alerts**:
@@ -362,9 +362,16 @@ const val NORMAL_ADVERTISING_RATE = 1f            // packets per second
 const val RATE_CALCULATION_WINDOW_MS = 5000L      // 5 second window
 ```
 
+These constants live in `detection/config/DetectionConstants.kt` (`DetectionConstants.Ble`).
+
 **Manufacturer IDs Checked**:
 - `0x0059` - Nordic Semiconductor (common in Axon devices)
 - `0x004C` - Apple (BLE wrapper)
+
+**Additional conditions** (`checkAdvertisingRateSpike` in `BleSignatureChecks.kt`):
+- The advert must carry Nordic or Apple manufacturer data; other devices with a high advertising rate are ignored.
+- Names that look like consumer devices are skipped (for example names containing "sensor", "temp", "beacon", "tile", "fitbit", "garmin", "watch", "band", "buds", "pixel", "airpods", "tuya", "smart", "bulb", "plug", "switch").
+- A device with only Apple manufacturer data must also have a non-empty Axon-like name ("axon", "signal", "fleet", "body", `ab2`/`ab3`/`ab4`, "flex", or a hex-only name). An unnamed device is accepted only with Nordic manufacturer data.
 
 **Privacy Implications**:
 When Signal activates, it triggers ALL nearby Axon body cameras to start recording automatically. This means:
@@ -374,7 +381,7 @@ When Signal activates, it triggers ALL nearby Axon body cameras to start recordi
 - Footage is stored on Axon's Evidence.com cloud platform
 - Retention period varies by department (typically 60-180 days)
 
-**Threat Score**: 85-95 (CRITICAL when activated)
+**Threat Score**: 95 base, adjusted to 80-100 (see below); the threat level is always CRITICAL
 
 ### Axon Signal Activation Sequence
 
@@ -416,9 +423,10 @@ sequenceDiagram
 ```
 
 **Adjusted Scoring Based on Patterns**:
-- Recurring location + 2+ previous activations: Score reduced to 85 (likely patrol route)
-- 5+ activations in 24h: Score reduced to 80 (likely equipment testing)
-- Late night (00:00-06:00) + high rate: Score 100 (critical)
+- Recurring location (an activation of the same address within 50 m at least 5 minutes earlier) + 2+ previous activations in 24h: Score reduced to 85 (likely patrol route)
+- 5+ previous activations in 24h: Score reduced to 80 (likely equipment testing)
+- Late night (00:00-06:00) + rate above 30 packets/second: Score 100 (critical)
+- Otherwise: 95
 
 ---
 
@@ -455,6 +463,8 @@ Raven devices expose sensitive data via Bluetooth without authentication:
 - System diagnostics and errors
 
 This vulnerability allows mapping of the surveillance network.
+
+**Matching rule** (`DetectionPatterns.isRavenDevice`): at least two of the UUIDs above must be advertised. Device Information (`0x180A`), Health Thermometer (`0x1809`) and Location/Navigation (`0x1819`) are standard Bluetooth SIG services that ordinary thermometers and bike computers also advertise, so they count only alongside at least one Raven custom service (`0x3100`-`0x3500`), or when all three appear together (the legacy 1.1.x profile).
 
 **Firmware Version Detection**:
 ```kotlin
@@ -493,7 +503,7 @@ fun estimateRavenFirmwareVersion(serviceUuids: List<UUID>): String {
 **BLE-Enabled Models Detected**:
 
 #### Axon Body Cameras
-- Detection patterns: `(?i)^axon[_-]?.*`, `(?i)^(body|flex)[_-]?[234]?[_-]?.*`, `(?i)^ab[234][_-]?.*`
+- Detection patterns: `(?i)^axon[_-]?.*`, `(?i)^(body|flex)[_ -]?[234](?![0-9]).*`, `(?i)^ab[234][_-]?.*`
 - Manufacturer: Axon Enterprise
 - Threat Score: 80
 
@@ -503,7 +513,7 @@ fun estimateRavenFirmwareVersion(serviceUuids: List<UUID>): String {
 - Threat Score: 80
 
 #### Digital Ally Body Cameras
-- Detection patterns: `(?i)^(da|firstvu)[_-]?.*`
+- Detection patterns: `(?i)^(da[_-]|digital[_ -]?ally|firstvu).*`
 - Manufacturer: Digital Ally
 - Threat Score: 75
 
@@ -531,25 +541,29 @@ The system uses multiple behavioral heuristics to determine if a tracker is bein
 
 ```mermaid
 flowchart TD
-    START([Tracker Detected]) --> TRACK[Track across locations]
-    TRACK --> LOC{3+ distinct<br/>locations?}
+    START([Tracker Detected]) --> TRACK[Record sighting<br/>in tracker ledger]
+    TRACK --> LOC{Distinct<br/>locations?}
 
-    LOC -->|No| MONITOR[Continue monitoring]
-    MONITOR --> TRACK
+    LOC -->|3 or more| LOC3[Add +40<br/>marked as FOLLOWING]
+    LOC -->|2| LOC2[Add +20]
+    LOC -->|0-1| DUR
 
-    LOC -->|Yes| DUR{Duration<br/>> 30 min?}
+    LOC3 --> DUR
+    LOC2 --> DUR
 
-    DUR -->|No| LOW_SCORE[Add +20 to score]
+    DUR{Continuous<br/>presence?}
+
+    DUR -->|30+ min| MED_SCORE[Add +25]
+    DUR -->|15-29 min| LOW_SCORE[Add +10]
+    DUR -->|Under 15 min| RSSI_CHECK
     LOW_SCORE --> RSSI_CHECK
-
-    DUR -->|Yes| MED_SCORE[Add +40 to score<br/>Add +25 duration bonus]
     MED_SCORE --> RSSI_CHECK
 
-    RSSI_CHECK{RSSI<br/>consistent?<br/>-40 to -55 dBm}
+    RSSI_CHECK{Average RSSI<br/>last 30 min}
 
-    RSSI_CHECK -->|Yes - Strong & Consistent| POSS[+"30 Possession Signal"<br/>Tracker ON YOUR PERSON]
-    RSSI_CHECK -->|No - Weak & Variable| PASS[Score x 0.3<br/>Likely passing by]
-    RSSI_CHECK -->|Strong but Variable| INVEST[+"15 Following pattern"]
+    RSSI_CHECK -->|"Above -55 dBm and variance below 10"| POSS[+"30 Possession Signal"<br/>Tracker ON YOUR PERSON]
+    RSSI_CHECK -->|"Below -75 dBm or variance above 20, and fewer than 2 locations"| PASS[Score x 0.3<br/>Likely passing by]
+    RSSI_CHECK -->|"Above -60 dBm otherwise"| INVEST[+"15 Close proximity"]
 
     POSS --> CALC[Calculate Final<br/>Suspicion Score]
     PASS --> CALC
@@ -577,14 +591,16 @@ flowchart TD
 
 **Thresholds** (from code):
 ```kotlin
-val MIN_LOCATIONS_FOR_FOLLOWING = 3
+val MIN_LOCATIONS_FOR_FOLLOWING = 3        // default; follows the "sightings" slider
 val SAME_LOCATION_RADIUS_METERS = 50.0
 val MIN_TIME_BETWEEN_LOCATIONS_MINUTES = 5
 ```
 
+A sighting counts as a new location when it is more than 50 m from every location already counted and at least 5 minutes after the last counted one (`DistinctPlaces` in `detection/framework/TrackerFollowingLedger.kt`). The ledger keeps sightings for 24 hours.
+
 **Interpretation**: Tracker is FOLLOWING you - not a coincidence
 
-**Suspicion Score Contribution**: +40 points
+**Suspicion Score Contribution**: +40 points (+20 points at 2 distinct locations). At 3+ locations the detection method becomes `TRACKER_FOLLOWING`.
 
 **What It Means**:
 - The tracker is moving WITH you
@@ -595,11 +611,11 @@ val MIN_TIME_BETWEEN_LOCATIONS_MINUTES = 5
 
 ### Heuristic 2: Extended Duration (HIGH)
 
-**Condition**: Same tracker present for 30+ minutes while you are moving
+**Condition**: Same tracker continuously present for 30+ minutes. The app measures presence only; it does not check whether you are moving. A gap of 20 minutes without sightings restarts the presence clock.
 
 **Threshold** (from code):
 ```kotlin
-val SUSPICIOUS_DURATION_MINUTES = 30
+val SUSPICIOUS_DURATION_MINUTES = 30       // default; follows the "tracking duration" slider
 ```
 
 **Interpretation**: Tracker is moving with you, likely hidden in your belongings
@@ -622,9 +638,9 @@ stateDiagram-v2
         [*] --> CheckStrength
 
         state CheckStrength <<choice>>
-        CheckStrength --> StrongConsistent: RSSI -40 to -55 dBm<br/>Low variance
-        CheckStrength --> WeakVariable: RSSI -80+ dBm<br/>High variance
-        CheckStrength --> StrongVariable: RSSI -40 to -60 dBm<br/>High variance
+        CheckStrength --> StrongConsistent: Average RSSI above -55 dBm<br/>Variance below 10
+        CheckStrength --> WeakVariable: Average RSSI below -75 dBm<br/>or variance above 20
+        CheckStrength --> StrongVariable: Average RSSI above -60 dBm<br/>not consistent
 
         state "STRONG_CONSISTENT" as StrongConsistent
         state "WEAK_VARIABLE" as WeakVariable
@@ -662,11 +678,11 @@ stateDiagram-v2
     end note
 ```
 
-**Condition**: Strong signal (-40 to -60 dBm) with low variance
+**Condition**: Average RSSI of the last 30 minutes above -55 dBm with a variance below 10
 
 **Thresholds** (from code):
 ```kotlin
-val TRACKER_POSSESSION_RSSI = -55
+val TRACKER_POSSESSION_RSSI = -55          // default; follows the "proximity RSSI" slider
 val LOW_RSSI_VARIANCE_THRESHOLD = 10.0
 ```
 
@@ -692,13 +708,15 @@ val LOW_RSSI_VARIANCE_THRESHOLD = 10.0
 
 ### Heuristic 4: Weak Fluctuating Signal (MINIMAL)
 
-**Condition**: Weak signal with high variance
+**Condition**: Average RSSI below -75 dBm, or RSSI variance above 20
 
 **Interpretation**: Passing tracker, not targeting you
 
-**Score Adjustment**: Multiply score by 0.3 (70% reduction)
+**Score Adjustment**: Multiply score by 0.3 (70% reduction), only while the tracker has been seen at fewer than 2 distinct locations
 
 ---
+
+> Heuristics 5 and 6 are guidance entries (`DetectionPatterns.stalkingHeuristics`). The app does not compute them and they do not change the suspicion score; they describe patterns to watch for yourself.
 
 ### Heuristic 5: Home Departure Pattern (CRITICAL)
 
@@ -728,7 +746,7 @@ val LOW_RSSI_VARIANCE_THRESHOLD = 10.0
 
 ### Suspicion Score Calculation
 
-The system calculates a suspicion score (0-100) using the following formula:
+The system calculates a suspicion score (0-100) using the following formula (`analyzeTracker` in `detection/handler/BleTrackerAnalysis.kt`):
 
 ```kotlin
 var suspicionScore = 0
@@ -750,6 +768,21 @@ if (isPassingBy && distinctLocations < 2) {
     suspicionScore = (suspicionScore * 0.3).toInt()
 }
 ```
+
+Where `isPossessionSignal = avgRssi > -55 && rssiVariance < 10.0` and `isPassingBy = avgRssi < -75 || rssiVariance > 20.0`, both over the readings of the last 30 minutes.
+
+### User-Adjustable Thresholds
+
+The BLE sliders in Detection Settings change three of these thresholds through `detection/config/ThresholdMapping.kt`. With the sliders at their defaults the built-in values above apply unchanged.
+
+| Slider (`BleThresholds`) | Slider default | Detector threshold | Built-in value |
+|--------------------------|----------------|--------------------|----------------|
+| `minRssiForAlert` | -80 dBm | Minimum RSSI considered at all | -90 dBm |
+| `proximityAlertRssi` | -50 dBm | Possession RSSI (and the "strong signal" level) | -55 dBm (-50 dBm) |
+| `trackingDurationMs` | 5 min | Suspicious duration | 30 min |
+| `minSeenCountForTracking` | 3 | Distinct locations for "following" | 3 |
+
+RSSI sliders shift the threshold by the same number of dB as the slider is moved from its default; duration and count sliders scale it proportionally.
 
 ---
 
@@ -781,6 +814,8 @@ val adjustedThreatScore = when {
 }
 ```
 
+The threat level is derived from the adjusted score with the standard bands (CRITICAL 90+, HIGH 70+, MEDIUM 50+, LOW 30+, INFO below 30).
+
 ### Suspicion Levels and Actions
 
 | Score Range | Level | Color | Action |
@@ -802,6 +837,25 @@ enum class TrackerRecommendation {
     IGNORE                // Score < 20
 }
 ```
+
+---
+
+### How Tracker Detections Are Listed and Alerted
+
+**Address rotation.** Sightings are kept per device in `TrackerFollowingLedger`. A new address is linked to a known tracker only on evidence of a hand-over: same device type and advert format, the old address last heard at most 2 minutes before the new one appeared and silent for at least 90 seconds since, and a first RSSI within 12 dB of the old address's last RSSI. If more than one device fits, or the old address is heard again, the addresses stay separate devices. The "distinct locations" count on a tracker row and on the Following Pattern card come from this ledger.
+
+**Quiet trackers.** Detection Settings has one switch per brand (AirTag, Tile, SmartTag), all off by default (`quietAirTags`, `quietTiles`, `quietSmartTags`; rule in `data/QuietTrackerPolicy.kt`). With a brand's switch on, an ordinary tracker of that brand raises no notification, vibration, popup or watch alert and is hidden from the history list until you choose to show hidden ones. It is still detected, stored, re-sighted, fed to the following ledger and correlation, and exported. A switch never applies when any of these holds:
+
+- the detection is behavioural (for example `TRACKER_FOLLOWING`)
+- its threat level is HIGH or CRITICAL
+- it is part of a cross-domain correlation that says something about it (a "Tracker Network", "Spatial Clustering" or timing correlation made up only of ordinary quietable trackers does not count)
+- you confirmed it as a threat
+
+Generic and unknown trackers (`GENERIC_BLE_TRACKER`, `TRACKING_DEVICE`) cannot be quieted. "Tracker Network" and "Spatial Clustering" pattern cards whose members are all quieted ordinary trackers are hidden with them. A quieted tracker that later escalates alerts as it would with the switch off.
+
+**Your own devices.** A tracker you marked as yours ("This is mine") is still recorded and shown, but its tracker and following alerts are not raised. This applies only to the exact address you marked (`OwnDeviceMatcher` in `data/repository/OwnDevice.kt`): a tracker that rotates its address (AirTag, SmartTag) is "mine" only until it rotates.
+
+**Place baselines.** A device that is regularly seen at one of your saved places can have its notification lowered there (`baseline/PlaceBaselinePolicy.kt`). This never changes what is detected, stored or scored, and it never applies to a CRITICAL or confirmed detection, to a behavioural detection, or to a tracker that was also seen away from the place.
 
 ---
 
@@ -1207,12 +1261,12 @@ Despite MAC randomization, detection remains effective through:
 
 1. **Manufacturer Data Patterns**
    - Apple devices include manufacturer ID `0x004C`
-   - Tile includes manufacturer ID `0x00C7`
+   - Tile includes manufacturer ID `0x067C`
    - Samsung includes manufacturer ID `0x0075`
 
 2. **Service UUIDs**
    - Find My: `7DFC9000-7D1C-4951-86AA-8D9728F8D66C`
-   - Tile: `FEED0001-0000-1000-8000-00805F9B34FB`
+   - Tile: `0000FEED-0000-1000-8000-00805F9B34FB`
    - SmartTag: `0000FD5A-0000-1000-8000-00805F9B34FB`
 
 3. **Payload Patterns**
@@ -1229,11 +1283,12 @@ Despite MAC randomization, detection remains effective through:
 The system identifies trackers by their "signature" rather than MAC address:
 
 ```kotlin
-private fun isLikelyAirTag(manufacturerData: String): Boolean {
+internal fun isLikelyAirTag(manufacturerData: String): Boolean {
     if (manufacturerData.length < 4) return false
-    val typeBytes = manufacturerData.take(4)
-    return typeBytes.startsWith("12") || typeBytes.startsWith("07") ||
-            typeBytes.startsWith("1207") || typeBytes.startsWith("0712")
+    // Find My "offline finding": type 0x12 + length 0x19 (separated) or 0x02 (near owner).
+    // Type 0x07 is AirPods-style proximity pairing, not a tracker, and is not matched.
+    val typeBytes = manufacturerData.take(4).uppercase()
+    return typeBytes == "1219" || typeBytes == "1202"
 }
 ```
 
@@ -1263,7 +1318,7 @@ private fun isLikelyAirTag(manufacturerData: String): Boolean {
 ### Time Delays in Detection
 
 1. **Rate Limiting**
-   - Same device: 30-second cooldown between detections
+   - Same device (address): 30-second cooldown between detections
    - Prevents alert fatigue but may delay detection
 
 2. **Stalking Pattern Detection**
@@ -1293,13 +1348,16 @@ private fun isLikelyAirTag(manufacturerData: String): Boolean {
 
 ### Detection Confidence Levels
 
-| Detection Method | Confidence | Notes |
-|------------------|------------|-------|
-| Service UUID Match | HIGH (85%+) | Strong identifier |
-| Manufacturer ID Match | MEDIUM-HIGH (75%) | Could be legitimate device |
-| Device Name Match | MEDIUM (70%) | Names can be spoofed |
-| MAC Prefix (OUI) | LOWER (60-70%) | Many devices share OUI |
-| Advertising Rate Spike | HIGH (95%) | Strong indicator for Axon |
+Base confidence values the BLE handler assigns (before small adjustments for signal strength, number of service UUIDs and name presence):
+
+| Detection Method | Base Confidence | Notes |
+|------------------|-----------------|-------|
+| Raven service UUIDs | 1.00 | Requires the UUID combination described above |
+| Advertising Rate Spike | 0.95 | Axon Signal |
+| Device Name Match | 0.85 | Names can be spoofed |
+| Vendor signature (SIG company ID / member UUID) | 0.75, or 0.85 when the signature requires both | See `BleVendorSignatureChecks.kt` |
+| MAC Prefix (OUI) | 0.70 | Many devices share an OUI |
+| Consumer tracker (service UUID or manufacturer data) | 0.75 + suspicion score / 200 | Rises with the stalking analysis |
 
 ### False Positive Scenarios
 
@@ -1340,18 +1398,21 @@ val LOW_RSSI_VARIANCE_THRESHOLD = 10.0
 const val MANUFACTURER_ID_APPLE = 0x004C
 const val MANUFACTURER_ID_NORDIC = 0x0059
 const val MANUFACTURER_ID_SAMSUNG = 0x0075
-const val MANUFACTURER_ID_TILE = 0x00C7
+const val MANUFACTURER_ID_TILE = 0x067C
 const val MANUFACTURER_ID_GOOGLE = 0x00E0
 
 // BLE Spam Detection (Flipper Zero)
-const val BLE_SPAM_DETECTION_WINDOW_MS = 10000L
-const val APPLE_SPAM_THRESHOLD = 15
-const val FAST_PAIR_SPAM_THRESHOLD = 10
-const val DEVICE_NAME_CHANGE_THRESHOLD = 8
+const val BLE_SPAM_DETECTION_WINDOW_MS = 20_000L
+const val APPLE_SPAM_THRESHOLD = 30
+const val FAST_PAIR_SPAM_THRESHOLD = 25
+const val DEVICE_NAME_CHANGE_THRESHOLD = 12
+const val SPAM_THREAT_SCORE_THRESHOLD = 70
 ```
+
+The `const val` entries are defined in `detection/config/DetectionConstants.kt` (`Common` and `Ble`) and re-exported by `BleDetectionHandler`. The stalking detection values are properties of `BleDetectionHandler`; `MIN_LOCATIONS_FOR_FOLLOWING`, `TRACKER_POSSESSION_RSSI` and `SUSPICIOUS_DURATION_MINUTES` follow the user's sliders and show their built-in defaults here.
 
 ---
 
 **Document Version**: 1.0
-**Based on Code Version**: BleDetectionHandler.kt, DetectionPatterns.kt
+**Based on Code Version**: `detection/handler/BleDetectionHandler.kt` and its split files (`BleDetectionModels.kt`, `BleTrackerAnalysis.kt`, `BleSignatureChecks.kt`, `BleVendorSignatureChecks.kt`, `BleSpamDetection.kt`, `BleSpamAttribution.kt`), `detection/framework/TrackerFollowingLedger.kt`, `data/model/DetectionPatterns.kt`, `DetectionPatternsIdentityTables.kt`, `BleNamePatterns.kt`
 **Last Updated**: See git history

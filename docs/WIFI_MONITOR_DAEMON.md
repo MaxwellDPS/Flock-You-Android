@@ -97,6 +97,16 @@ C: LOCK freq=<MHz>                      stay on one channel
 C: STOP                                 same as closing the connection
 ```
 
+The app sends none of these today: it never sends `HOP` or `LOCK`, and it stops a capture
+by closing the socket (`MonitorDaemonProtocol.stop()` exists but the scanner does not call
+it). A daemon must therefore treat a closed connection as `STOP`.
+
+App-side timing (`WifiMonitorModeScanner`, `MonitorReconnectTracker`): if no frame arrives
+on the capture socket for 30 s the app treats the connection as failed and reconnects,
+with a backoff from 2 s doubling to 5 minutes that resets once frames arrive. A missing
+daemon, a permission denial, `ERR unsupported` and a protocol version mismatch are reported
+once and re-checked every 30 minutes; `ERR busy` every 60 s.
+
 ## Stop and fail-safe
 
 When the client sends `STOP`, closes the socket or dies, and when the daemon itself is
@@ -115,7 +125,8 @@ adb shell am broadcast -a com.flockyou.SET_WIFI_MONITOR --ez enabled true -p com
 The receiver (`WifiMonitorShellReceiver`, OEM flavor only) requires the sender to hold
 `android.permission.DUMP`, which the shell and the system have and no installed app can
 get. It writes the `enableWifiMonitorMode` setting and nothing else; scanning must be
-running for capture to start. `--ez enabled false` switches it off again.
+running and WiFi scanning must be enabled in the app for capture to start
+(`service/WifiMonitorSubsystem.kt`, `updateWifiMonitorCapture`). `--ez enabled false` switches it off again.
 
 ## ACTION (transmits)
 

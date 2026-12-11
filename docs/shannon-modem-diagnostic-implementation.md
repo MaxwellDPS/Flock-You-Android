@@ -2,6 +2,27 @@
 
 An implementation plan for adding Samsung Shannon/Exynos modem diagnostic capabilities to Flock-You, enabling IMSI catcher detection on Pixel 6-9 and Samsung Exynos devices.
 
+> **This is the original research and plan, written before the code.** Read the next section for what was built; where the plan below differs, the code and `oem/SHANNON_INTEGRATION.md` are authoritative.
+
+## Implementation Status
+
+What exists in the app (`app/src/main/java/com/flockyou/shannon/`, OEM flavor only, flag `OEM_FEATURE_SHANNON_DIAG_ENABLED`):
+
+| Plan item | Status |
+|---|---|
+| Phase 2/3 capture of `/dev/umts_dm0` | Implemented inside the app's scanning service in Kotlin (`ShannonDiagMonitor.kt`). There is no native daemon, no JNI bridge, no init service, no GSMTAP output and no Unix socket |
+| SCAT parser port (2.1) | Partly: SDM framing (`sdm/SdmFrameParser.kt`), session commands (`sdm/SdmCommands.kt`), signalling records (`sdm/SdmSignaling.kt`), and a NAS decoder limited to the messages below (`sdm/NasMessageParser.kt`, `sdm/NasPduLocator.kt`). No PHY, RRC, PDCP or L2 parsing |
+| Events decoded | Identity Request (IMSI), Security Mode Command with a null cipher, Authentication Request with malformed RAND/AUTN (LTE EMM, 5G NAS, GSM MM / RR ciphering mode command), silent SMS (Type 0) in LTE Downlink NAS Transport, attach / TAU / registration reject (parsed, not reported as anomalies) |
+| RRC events, forced-2G redirect | Not implemented: RRC records are not requested and not decoded |
+| AT interface `/dev/umts_router` (2.4) | Not implemented |
+| SIPC interception, RIL shim (3.3) | Not implemented |
+| SELinux for a `shannon_diag` daemon domain (3.1), init service (3.2) | Not applicable to what was built. The app itself needs read and write access to the node; an example rule is in `oem/sepolicy/flockyou_shannon.te` (read-only as shipped) |
+| Phase 4 listeners | `service/telephony/OemSecurityCallback.java` registers for security-algorithm and identifier-disclosure callbacks on privileged installs; the framework API names are assumed and not verified against SDK stubs (see the class comment) |
+
+How the reader works: it opens the node read-write, writes an SDM start sequence that selects only NAS signalling items, waits with `poll()`, treats an empty read as "no data yet", restarts a session that stayed silent for 10 minutes, and retries faults with backoff for as long as it runs. If only read access is available it listens read-only and reports "no write access".
+
+Device status: on a Pixel 9 Pro XL the node has to be world-readable/writable with its own SELinux type, and while the vendor DM daemon (`dmd`) runs the app has so far received zero bytes. That is unresolved.
+
 ---
 
 ## Table of Contents
@@ -145,6 +166,8 @@ Samsung Shannon modems on both Samsung Galaxy and Google Pixel devices expose th
 | Pixel 8/8 Pro/8a | Tensor G3 (Zuma) | Exynos Modem 5300 | g5300b | `drivers/soc/google/cpif/` |
 | Pixel 9/9 Pro | Tensor G4 | Exynos Modem 5400 | - | `drivers/soc/google/cpif/` |
 
+Note: the app does not use the codenames in this table. `ShannonCapabilityDetector` matches `ro.hardware.chipname` against `s5123ap`, `s5300ap`, `s5400`, `s6000` (commented there as Pixel 6, 7, 8 and 9), then falls back to `ro.board.platform` starting with `exynos` or `ro.soc.model` containing `Tensor`. That list and this table do not agree on the Pixel 8 and 9 modems; neither has been checked against devices here.
+
 Google uses the **exact same CPIF driver and device node naming** as Samsung. The RIL library is also Samsung's `libsec-ril.so`. The kernel modules loaded at boot are `cpif.ko`, `cpif_page.ko`, and `shm_ipc.ko`.
 
 ---
@@ -155,7 +178,7 @@ Google uses the **exact same CPIF driver and device node naming** as Samsung. Th
 |---|---|---|
 | **Device node** | `/dev/diag` | `/dev/umts_dm0` |
 | **Protocol** | HDLC-like framing with CRC | Proprietary Samsung framing |
-| **Authentication** | None (open once SELinux allows) | **Requires magic number** to start diagnostic session over USB |
+| **Authentication** | None (open once SELinux allows) | A session must be started by writing a control start packet that carries a magic value |
 | **USB access** | Standard `qcserial`/`option` kernel module | No standard module -- Samsung CPIF driver |
 | **Log format** | QMDL files | SDM files (`.sdm` extension) |
 | **Vendor tool** | QXDM (Qualcomm) | ShannonDM (Samsung, not publicly distributed) |
@@ -166,7 +189,7 @@ Google uses the **exact same CPIF driver and device node naming** as Samsung. Th
 | **Autodetection** | USB VID/PID | SCAT 1.2+ autodetects Shannon baseband type |
 | **5G support** | Mature | Partial (SCAT HandyMenny fork improving) |
 
-**Key difference**: Qualcomm DIAG is essentially open once SELinux permits access -- no authentication required. Samsung SDM requires a **device-specific magic number** to initiate diagnostic sessions over USB. The magic numbers are not publicly documented.
+**Key difference**: Qualcomm DIAG is essentially open once SELinux permits access. Samsung SDM sends nothing until a client starts a diagnostic session with a control packet carrying a magic value; see [The Magic Number Problem](#the-magic-number-problem) for what the code does.
 
 ---
 
@@ -214,7 +237,7 @@ Google uses the **exact same CPIF driver and device node naming** as Samsung. Th
 
 **Goal**: On rooted devices, capture Shannon diagnostic data via `/dev/umts_dm0` for definitive IMSI catcher detection.
 
-**Architecture:**
+**Architecture (as planned; not what was built, see [Implementation Status](#implementation-status)):**
 
 ```
 ┌─────────────────────────────────────────────────┐
@@ -257,31 +280,33 @@ Google uses the **exact same CPIF driver and device node naming** as Samsung. Th
 SCAT (Python) parses Samsung SDM diagnostic messages. Port the relevant parsing code to a native library callable from Flock-You:
 
 ```
-scat/parsers/samsung/
-  sdmcmd.py          -- SDM command definitions
-  sdmhdr.py          -- SDM header parsing
-  sdmltephy.py       -- LTE physical layer messages
-  sdmlterrc.py       -- LTE RRC messages
-  sdmltepdcp.py      -- LTE PDCP layer
-  sdmltenas.py       -- LTE NAS messages  ← CRITICAL: cipher mode, auth, identity
-  sdm5grrc.py        -- 5G NR RRC messages
-  sdm5gnas.py        -- 5G NAS messages   ← CRITICAL: 5G security mode
-  sdmcommonl2dl.py   -- Common L2 downlink
-  sdmedge.py         -- 2G/EDGE messages
-  sdmhspa.py         -- 3G HSPA messages
+src/scat/parsers/samsung/        (file names as in fgsect/scat)
+  samsungparser.py      -- session start/stop (init_diag / stop_diag), read loop
+  sdmcmd.py             -- SDM packet layout, command groups and numbers, item selection
+  sdmcontrolparser.py   -- control messages
+  sdmcommonparser.py    -- common records: 2G/3G signalling, 5G NAS signalling  ← used
+  sdmlteparser.py       -- LTE records, including LTE NAS EMM                  ← used
+  sdmedgeparser.py      -- 2G/EDGE records
+  sdmhspaparser.py      -- 3G HSPA records
+  sdmipparser.py        -- IP dump
+  sdmtraceparser.py     -- traces
 ```
 
-**Priority files to port**: `sdmltephy.py`, `sdmlterrc.py`, `sdmltenas.py`, `sdm5grrc.py`, `sdm5gnas.py`. These contain the signaling message parsers that expose cipher mode selection and authentication events.
+(The one-line descriptions of the files the app does not use are inferred from their names.)
 
-**Language choice**: C/C++ native library with JNI bridge, or Kotlin/Native. The parsing is byte-level protocol decoding -- well-suited to native code for performance.
+**What was ported**: the packet layout and control commands from `sdmcmd.py`, the start/stop sequence from `samsungparser.py`, and the NAS / layer-3 signalling record layouts from `sdmlteparser.py` and `sdmcommonparser.py`. The NAS messages themselves are decoded by the app's own parser (SCAT hands them to Wireshark).
+
+**Language choice**: the port is plain Kotlin in `shannon/sdm/` (no native code, no JNI).
 
 #### 2.2: Implement SDM Capture Daemon
 
-A native daemon that:
-1. Opens `/dev/umts_dm0` for reading (requires root or custom SELinux policy)
+As planned, a native daemon (as built, the Kotlin class `ShannonDiagMonitor` in the scanning service) that:
+1. Opens `/dev/umts_dm0` (requires root or custom SELinux policy). Reading alone is not enough: the node must be opened read-write so the session start commands can be written
 2. Parses SDM framing (proprietary Samsung header format)
 3. Extracts control plane messages (NAS, RRC)
 4. Generates structured events for the detection pipeline
+
+The pseudo-code below is the pre-implementation sketch. The real types are `NasSignalingEvent`, `ShannonAnomaly` and `ShannonAnomalyType` in `shannon/`, and the detection methods are `SDM_NULL_CIPHER_DETECTED`, `SDM_IMSI_PAGING_DETECTED`, `SDM_SILENT_SMS_DETECTED`, `SDM_FORCED_2G_DETECTED` and `SDM_AUTHENTICATION_ANOMALY` (confidence 1.0 for a null cipher, 0.85 for an IMSI request and a silent SMS, 0.6 for an authentication anomaly).
 
 ```kotlin
 // Pseudo-code for the Shannon diagnostic interface
@@ -368,6 +393,8 @@ ls -la /dev/umts_dm0
 cat /dev/umts_dm0 | hexdump -C | head
 ```
 
+A plain read like this shows data only while some client has a diagnostic session running: the modem sends nothing until the session start commands have been written, and a `read()` on the node returns 0 bytes when no frame is queued.
+
 #### 2.4: AT Command Interface for NV Items
 
 On Pixel devices, Shannon modem NV items can be queried via `/dev/umts_router`:
@@ -398,7 +425,7 @@ cat /dev/umts_router
 
 #### 3.1: SELinux Policy for `/dev/umts_dm0`
 
-Create a custom SELinux domain for the Shannon diagnostic daemon:
+Create a custom SELinux domain for the Shannon diagnostic daemon (plan only: no such daemon exists; the app reads the node itself, and the policy it needs is described in `oem/SHANNON_INTEGRATION.md`):
 
 ```
 # file: sepolicy/shannon_diag.te
@@ -438,7 +465,7 @@ Device node labeling:
 
 #### 3.2: System Service for Continuous Shannon Monitoring
 
-Register the Shannon diagnostic capture as a native system service started by init:
+Register the Shannon diagnostic capture as a native system service started by init (plan only: not built, and the app does not read `persist.flockyou.shannon_diag`):
 
 ```
 # file: init.shannon_diag.rc
@@ -547,6 +574,8 @@ Android 14+ defined but does not yet have hardware support for:
 | `setCellularIdentifierTransparencyEnabled` | IMSI/IMEI disclosure notifications | IRadio 3.0 | **Added to Android 15, then removed from UI** -- no hardware support |
 | `cellularIdentifierDisclosed` | Notification when network requests identity | IRadio 3.0 | **Expected on Pixel 10 (2026)** |
 
+**Status in code**: `service/telephony/OemTelephonyMonitor.kt` and `OemSecurityCallback.java` register for these callbacks on privileged installs (they need `READ_PRIVILEGED_PHONE_STATE`), with every failure treated as "feature unavailable". The interface names are assumed for the Android 16 line and are not verified against SDK stubs. There is no cross-validation with SDM data (task 3).
+
 **Implementation tasks:**
 
 1. **Runtime capability detection**: Check for IRadio 3.0 support at startup:
@@ -588,21 +617,14 @@ val hasCipherNotifications = try {
 
 ## The Magic Number Problem
 
-Samsung's SDM diagnostic protocol over USB requires a **device-specific magic number** to initiate the diagnostic session. This is a form of authentication that prevents casual access.
+Samsung's SDM diagnostic protocol needs a session to be started before the modem sends anything, and the start packet carries a magic value.
 
-**What is known:**
-- The magic number is sent as part of the initial USB diagnostic session handshake
-- SCAT handles magic numbers internally but does not publicly document them
-- Different Shannon modem generations may use different magic numbers
-- The magic numbers may be derived from device-specific identifiers
+**What the code does** (`shannon/sdm/SdmCommands.kt`, from SCAT's `sdmcmd.py` and `samsungparser.py` `init_diag`):
+- The control start packet carries the fixed value `0x41414141` (taken from SCAT's `start_magic`), sent big-endian. In this app it is a constant, not derived from the device
+- The same start sequence is needed for on-device access. The original plan assumed that reading `/dev/umts_dm0` directly needed no session start; that was wrong: the modem sends nothing on the node until a client writes the start commands
+- Consequence: read access is not enough. The node has to be writable for the app (see `oem/SHANNON_INTEGRATION.md`)
 
-**For on-device access** (reading `/dev/umts_dm0` directly from a root shell or system service), the magic number is **not required**. The magic number authentication only applies to the USB diagnostic path. This means:
-
-- **Phase 2 (rooted device)**: Read `/dev/umts_dm0` directly -- no magic number needed
-- **Phase 3 (custom OS)**: System service reads `/dev/umts_dm0` directly -- no magic number needed
-- **USB debugging/development**: Use SCAT with its built-in magic number handling
-
-This is a significant advantage of on-device capture over USB-tethered analysis.
+Whether some modem generations or the USB path need a different value has not been checked here.
 
 ---
 
@@ -615,14 +637,13 @@ SCAT is the most mature open-source tool for Shannon diagnostic parsing. The int
 **Pros**: No Python dependency, better performance, tighter integration
 **Cons**: Significant development effort, must track SCAT updates manually
 
-Port priority:
-1. `sdmhdr.py` → `sdm_header.c` (SDM framing/header parsing)
-2. `sdmcmd.py` → `sdm_commands.c` (SDM command definitions)
-3. `sdmltephy.py` → `sdm_lte_phy.c` (LTE physical layer)
-4. `sdmlterrc.py` → `sdm_lte_rrc.c` (LTE RRC signaling)
-5. `sdmltenas.py` → `sdm_lte_nas.c` (LTE NAS -- **cipher mode, authentication**)
-6. `sdm5grrc.py` → `sdm_5g_rrc.c` (5G NR RRC)
-7. `sdm5gnas.py` → `sdm_5g_nas.c` (5G NAS -- **5G security mode**)
+This is the option that was taken, in Kotlin rather than C and for the NAS signalling records only:
+1. `sdmcmd.py` (packet layout, header, commands) → `shannon/sdm/SdmFrameParser.kt`, `SdmCommands.kt`
+2. `samsungparser.py` (`init_diag` / `stop_diag`) → `SdmCommands.startSequence()` / `stopSequence()`
+3. `sdmlteparser.py` (LTE NAS EMM record) and `sdmcommonparser.py` (2G/3G and 5G NAS signalling records) → `shannon/sdm/SdmSignaling.kt`
+4. NAS message decoding → `shannon/sdm/NasMessageParser.kt`, `NasPduLocator.kt` (not from SCAT)
+
+Not ported: PHY, RRC, PDCP, EDGE, HSPA, IP and trace parsers.
 
 ### Option B: Embed SCAT via Chaquopy or Subprocess
 
@@ -638,7 +659,7 @@ Port priority:
 SCAT (Python) → GSMTAP (UDP :4729) → Flock-You GSMTAP Listener → Detection Pipeline
 ```
 
-**Recommendation**: **Option A** (native port) for production. Use **Option C** (GSMTAP bridge) for development and validation. The GSMTAP format is well-defined and Wireshark-compatible, making it ideal for debugging. The native port ensures production performance and eliminates the Python dependency.
+**Recommendation**: **Option A** (native port) for production. Use **Option C** (GSMTAP bridge) for development and validation (Option C was not built; the app has no GSMTAP listener). The GSMTAP format is well-defined and Wireshark-compatible, making it ideal for debugging. The native port ensures production performance and eliminates the Python dependency.
 
 ---
 
@@ -687,9 +708,9 @@ Shannon modem diagnostic access exposes sensitive cellular signaling data. On a 
 
 1. **All captured data stays on-device.** No diagnostic data should ever leave the device. This is consistent with Flock-You's zero-cloud architecture.
 
-2. **Minimize captured data.** Only parse and retain signaling events relevant to surveillance detection. Discard raw SDM frames after analysis. Do not log full NAS messages that may contain user plane data.
+2. **Minimize captured data.** Only parse and retain signaling events relevant to surveillance detection. Discard raw SDM frames after analysis. Do not log full NAS messages that may contain user plane data. (As built: only NAS signalling items are selected, the TCP/IP dump is switched off, SIP records are dropped unread, and raw frames are not stored.)
 
-3. **Protect the diagnostic daemon.** The `shannon_diag` SELinux domain should be tightly constrained (see Phase 3). Access to `/dev/umts_dm0` should not grant broader system access.
+3. **Protect the diagnostic daemon.** The `shannon_diag` SELinux domain should be tightly constrained (see Phase 3). Access to `/dev/umts_dm0` should not grant broader system access. (As built there is no daemon: the app's own domain gets the access. The example rule for `platform_app` covers every platform-signed app; `oem/sepolicy/flockyou_shannon.te` describes a dedicated-domain alternative.)
 
 4. **User transparency.** If Shannon diagnostic capture is enabled, the user should be informed that baseband signaling is being monitored for security purposes.
 

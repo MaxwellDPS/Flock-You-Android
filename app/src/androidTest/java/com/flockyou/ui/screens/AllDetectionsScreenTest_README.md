@@ -35,7 +35,7 @@ Tests scanner type filtering (WiFi, Bluetooth, Cellular, etc.):
 - `allDetectionsScreen_scannerTypeFilterToggles` - Filter can be toggled on/off
 - `allDetectionsScreen_multipleScannerTypeFiltersNotAllowed` - Only one scanner type can be selected
 
-### 5. Custom Rules Tab Tests (14 tests)
+### 5. Custom Rules Tab Tests (12 tests)
 Comprehensive testing of custom pattern rules:
 - `customRulesTab_displaysEmptyStateWhenNoRules` - Empty state shown when no rules exist
 - `customRulesTab_showsAddButtonInTopBar` - Add button visible in app bar
@@ -49,10 +49,12 @@ Comprehensive testing of custom pattern rules:
 - `customRulesTab_filtersBySearchQuery` - Search filters custom rules
 - `customRulesTab_filtersByScannerType` - Scanner type filter works on custom rules
 - `customRulesTab_showsEmptyStateAfterFiltering` - Empty state after filtering with no matches
-- `customRulesTab_ruleCardExpandsToShowFullPattern` - Cards expand to show complete details
 
 ### 6. Heuristic Rules Tab Tests (3 tests)
 Tests for behavioral/heuristic detection rules:
+
+> **Stale against the current screen.** The Heuristic Rules tab now renders `HeuristicRulesUnavailableNotice` ("Heuristic rules are not available", `ui/components/settings/RuleSupportNotices.kt`) instead of the rule list, and the top bar has an add button only on the Custom Rules tab (`AllDetectionsScreen.kt`). These three tests still assert the old empty state, add button and rule cards and are expected to fail until they are rewritten.
+
 - `heuristicRulesTab_displaysEmptyStateWhenNoRules` - Empty state when no heuristic rules
 - `heuristicRulesTab_showsAddButtonInTopBar` - Add button present for heuristic rules
 - `heuristicRulesTab_displaysHeuristicRules` - Heuristic rules display correctly
@@ -71,7 +73,7 @@ Tests with large datasets:
 - `allPatternsTab_handlesLargePatternList` - Handles 50+ rules without crashing
 - `allPatternsTab_lazyColumnKeysPreventFlicker` - LazyColumn keys prevent UI flicker
 
-### 10. Edge Cases (7 tests)
+### 10. Edge Cases (6 tests)
 Tests boundary conditions and error scenarios:
 - `allDetectionsScreen_handlesVeryLongPatternName` - Long pattern names (200+ chars) handled gracefully
 - `allDetectionsScreen_handlesVeryLongPattern` - Very long pattern strings handled
@@ -142,19 +144,18 @@ fun customRulesTab_displaysCustomRules() = runTest {
 
 ### Run All Tests
 ```bash
-./gradlew connectedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.AllDetectionsScreenTest
+./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.AllDetectionsScreenTest
 ```
 
 ### Run Specific Test
 ```bash
-./gradlew connectedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.AllDetectionsScreenTest#customRulesTab_displaysCustomRules
+./gradlew connectedSideloadDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.AllDetectionsScreenTest#customRulesTab_displaysCustomRules
 ```
 
 ### Run Tests by Category
-```bash
-# Run only search tests
-./gradlew connectedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.flockyou.ui.screens.AllDetectionsScreenTest -Pandroid.testInstrumentationRunnerArguments.annotation=com.flockyou.SearchTests
-```
+The tests carry no category annotations (there is no `com.flockyou.SearchTests`), so a category cannot be selected with the `annotation` runner argument. Run the individual methods of a category with the `class=...#method` form above.
+
+`connectedAndroidTest` runs every flavor (`sideload`, `system`, `oem`); use `connectedSystemDebugAndroidTest` / `connectedOemDebugAndroidTest` for the other flavors.
 
 ## Test Data
 
@@ -196,15 +197,15 @@ Behavioral detection rules with conditions:
 
 ## Related Files
 
-- **Implementation**: `/app/src/main/java/com/flockyou/ui/screens/AllDetectionsScreen.kt`
-- **View Model**: `/app/src/main/java/com/flockyou/ui/screens/RuleSettingsViewModel.kt`
-- **Data Models**: `/app/src/main/java/com/flockyou/data/RuleAndNotificationSettings.kt`
+- **Implementation**: `/app/src/main/java/com/flockyou/ui/screens/AllDetectionsScreen.kt` (scaffold, tabs, Categories tab), `AllDetectionsPatternsTab.kt`, `AllDetectionsRulesTabs.kt`, `AllDetectionsRuleSheets.kt`
+- **View Model**: `RuleSettingsViewModel` in `/app/src/main/java/com/flockyou/ui/screens/RuleSettingsScreen.kt`
+- **Data Models / Repository**: `/app/src/main/java/com/flockyou/data/RuleAndNotificationSettings.kt`
 - **Test Data Factory**: `/app/src/androidTest/java/com/flockyou/utils/TestDataFactory.kt`
 - **Test Helpers**: `/app/src/androidTest/java/com/flockyou/utils/TestHelpers.kt`
 
 ## Test Statistics
 
-- **Total Tests**: 47
+- **Total Tests**: 44
 - **Setup/Teardown**: 2 methods
 - **Test Categories**: 10
 - **Lines of Code**: ~980
