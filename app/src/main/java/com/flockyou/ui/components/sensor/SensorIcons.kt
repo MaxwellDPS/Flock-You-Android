@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SettingsInputAntenna
 import androidx.compose.material.icons.filled.SignalCellular4Bar
 import androidx.compose.material.icons.filled.SignalCellularAlt
+import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.SignalCellularOff
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Speed
@@ -126,6 +127,8 @@ fun CellularMonitor.AnomalyType.icon(): ImageVector = when (this) {
     CellularMonitor.AnomalyType.CELL_BARRING_ANOMALY -> Icons.Filled.Construction
     CellularMonitor.AnomalyType.NETWORK_SCAN_FINDING -> Icons.AutoMirrored.Filled.ManageSearch
     CellularMonitor.AnomalyType.SUSPICIOUS_EMERGENCY_ALERT -> Icons.Filled.Emergency
+    CellularMonitor.AnomalyType.NEIGHBOUR_LIST_COLLAPSE -> Icons.Filled.SignalCellularOff
+    CellularMonitor.AnomalyType.TIMING_ADVANCE_NEAR_ZERO -> Icons.Filled.NearMe
 }
 
 // endregion

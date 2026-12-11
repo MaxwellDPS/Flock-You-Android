@@ -393,7 +393,8 @@ class DetectionBatcher @Inject constructor() {
             // Cellular Methods
             DetectionMethod.CELL_ENCRYPTION_DOWNGRADE, DetectionMethod.CELL_SUSPICIOUS_NETWORK,
             DetectionMethod.CELL_TOWER_CHANGE, DetectionMethod.CELL_RAPID_SWITCHING,
-            DetectionMethod.CELL_SIGNAL_ANOMALY, DetectionMethod.CELL_LAC_TAC_ANOMALY -> "CELLULAR"
+            DetectionMethod.CELL_SIGNAL_ANOMALY, DetectionMethod.CELL_LAC_TAC_ANOMALY,
+            DetectionMethod.CELL_NEIGHBOUR_COLLAPSE, DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO -> "CELLULAR"
 
             // GNSS Methods
             DetectionMethod.GNSS_SPOOFING, DetectionMethod.GNSS_JAMMING,

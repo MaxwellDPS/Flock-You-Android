@@ -174,6 +174,98 @@ object DetectionConstants {
 
         /** IMSI catcher score threshold for LOW severity */
         const val IMSI_LOW_THRESHOLD = 30
+
+        // ---- Neighbour list collapse and timing advance (service/CellularNeighbourWatch.kt) ----
+        // Two weak, public-API heuristics. Every value below errs towards staying quiet on
+        // phones and places where the observation is normal; none replaces or loosens an
+        // existing cellular threshold.
+
+        /**
+         * Oldest CellInfo that still counts as a fresh observation. Cell info is delivered
+         * from a cache that is not guaranteed to be current (TelephonyManager.getAllCellInfo:
+         * "latest cached results, which may not be current"); its age comes from
+         * CellInfo.getTimestampMillis(). 30 s matches the location staleness limit.
+         */
+        const val RADIO_SAMPLE_MAX_AGE_MS = 30_000L
+
+        /** A pause this long between fresh samples (screen off, doze) restarts a streak. */
+        const val RADIO_SAMPLE_MAX_GAP_MS = 5 * 60_000L
+
+        /**
+         * Serving-cell floor for the neighbour rule (dBm). Losing neighbours together with
+         * signal (edge of coverage, tunnel, lift, garage) is normal, so only a strong serving
+         * cell counts. The same floor applies to learning: a phone may stop measuring
+         * neighbours while the serving cell is strong (3GPP TS 36.304 measurement rules), so
+         * the expectation has to be learned at comparable strength. -95 is the value of the
+         * fork that proposed the rule.
+         */
+        const val NEIGHBOUR_STRONG_SIGNAL_DBM = -95
+
+        /** A sample "has neighbours" from this count; one lone neighbour flickers too much. */
+        const val NEIGHBOUR_USUAL_MIN_COUNT = 2
+
+        /**
+         * Rolling record of strong-signal samples used to learn whether THIS phone reports
+         * neighbours at all. Many modems never do, or only with the screen on. 20 samples is
+         * a few minutes of callbacks; 10 are needed before anything is expected.
+         */
+        const val NEIGHBOUR_LEARN_WINDOW = 20
+        const val NEIGHBOUR_LEARN_MIN_SAMPLES = 10
+
+        /**
+         * Share of the record that must show neighbours (percent). 70 is a clear majority: a
+         * list that flickers between full and empty sits near 50 and never qualifies.
+         */
+        const val NEIGHBOUR_LEARN_MAJORITY_PERCENT = 70
+
+        /** Consecutive fresh empty-list samples, and the time they must span, for a collapse. */
+        const val NEIGHBOUR_COLLAPSE_MIN_SAMPLES = 3
+        const val NEIGHBOUR_COLLAPSE_MIN_DURATION_MS = 30_000L
+
+        /**
+         * After a change of serving cell the list is legitimately empty until the modem has
+         * measured the new surroundings. Empty lists are not judged (or learned) for this long.
+         */
+        const val NEIGHBOUR_HANDOVER_SETTLE_MS = 60_000L
+
+        /**
+         * LTE timing advance at or below this is "practically next to the cell". One step is
+         * 16 Ts of round trip, about 78 m of distance, so 1 means within roughly 150 m.
+         * Range 0..1282 per CellSignalStrengthLte.getTimingAdvance().
+         */
+        const val TIMING_ADVANCE_NEAR_MAX = 1
+        const val TIMING_ADVANCE_LTE_MAX = 1282
+
+        /** Serving-cell floor for the timing advance rule (dBm); a cell that close is strong. */
+        const val TIMING_ADVANCE_STRONG_SIGNAL_DBM = -90
+
+        /**
+         * Larger timing advance values that must have been seen in this session before a
+         * near-zero one is believed: some modems report 0 for "not measured".
+         */
+        const val TIMING_ADVANCE_MIN_FAR_SAMPLES = 3
+
+        /** Consecutive fresh near-zero samples on one cell, and the time they must span. */
+        const val TIMING_ADVANCE_MIN_SAMPLES = 3
+        const val TIMING_ADVANCE_MIN_DURATION_MS = 30_000L
+
+        /**
+         * Points added to the IMSI catcher score while a rule holds. Below the 20 of a
+         * "suspiciously strong signal": each is a weak hint with ordinary explanations.
+         */
+        const val NEIGHBOUR_COLLAPSE_SCORE = 15
+        const val TIMING_ADVANCE_NEAR_SCORE = 10
+
+        /**
+         * Highest score when these rules are the only reason for a report (top of MEDIUM).
+         * Both together are still capped: standing next to a real cell gives timing advance
+         * 0 and can empty the neighbour list at the same time.
+         */
+        const val RADIO_RULES_ALONE_MAX_SCORE = IMSI_HIGH_THRESHOLD - 1
+
+        /** Fresh samples and session time before "this phone gives no data" is logged. */
+        const val RADIO_NO_DATA_MIN_SAMPLES = 30
+        const val RADIO_NO_DATA_MIN_SPAN_MS = 10 * 60_000L
     }
 
     // ==================== GNSS PROTOCOL ====================

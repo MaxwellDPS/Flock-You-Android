@@ -387,6 +387,15 @@ class CellularMonitor(
     )
     internal val stationaryCellChanges = java.util.concurrent.CopyOnWriteArrayList<StationaryCellChangeEvent>()
     internal val maxStationaryCellChangeHistory = 20
+    // Neighbour list collapse / timing advance near zero (CellularMonitorRadioWatch.kt)
+    internal val radioWatch = CellularNeighbourWatch()
+    @Volatile internal var neighbourCollapseRuleEnabled = true
+    @Volatile internal var timingAdvanceRuleEnabled = true
+    @Volatile internal var pendingNeighbourCollapseReport = false
+    @Volatile internal var pendingTimingAdvanceReport = false
+    /** Registered for normal cellular service; null until the first ServiceState arrives. */
+    @Volatile internal var normalCellularService: Boolean? = null
+
     internal val stationaryChangeWindowMs = 300_000L // 5 minute window for pattern analysis
     internal val quickReturnThresholdMs = 60_000L // If we return to original cell within 1 minute, likely network optimization
 
@@ -409,7 +418,12 @@ class CellularMonitor(
         val signalStrength: Int, // dBm
         val networkType: Int,
         val latitude: Double?,
-        val longitude: Double?
+        val longitude: Double?,
+        // Inputs of the neighbour / timing advance rules (CellularNeighbourWatch). Null when
+        // not known, e.g. for snapshots replayed from a capture.
+        val neighbourCount: Int? = null,   // non-serving cells of the serving technology
+        val timingAdvance: Int? = null,    // LTE only, 0..1282
+        val cellInfoAgeMs: Long? = null    // age of the CellInfo when the snapshot was taken
     )
     
     /** This snapshot as a scan-capture event at capture time [t] (ms since recording start). */
@@ -633,6 +647,11 @@ class CellularMonitor(
             "The cell tower's location area code changed without actually changing towers. This is technically unusual and can indicate network manipulation."),
         STATIONARY_CELL_CHANGE("Cell Changed While Stationary", 15, "🚫", true,
             "Your phone switched towers even though you weren't moving. Single occurrences are often normal (network load balancing), but repeated changes are suspicious."),
+        // Weak signals from public APIs (CellularNeighbourWatch); never above MEDIUM on their own
+        NEIGHBOUR_LIST_COLLAPSE("Neighbour Cells Disappeared", 15, "📡", true,
+            "Your phone normally sees several nearby cells but now reports none, although the cell it is using is strong. Fake cell towers often announce no neighbours so that phones stay on them. This can also be normal right next to a real tower or indoors."),
+        TIMING_ADVANCE_NEAR_ZERO("Cell Unusually Close", 10, "📏", true,
+            "The cell your phone is using is strong and reports a distance of at most about 150 metres, and it is not a cell this phone knows. That fits a portable cell placed close by. It can also be normal indoors or with a small cell nearby."),
 
         // ---- Privileged (system / OEM build) sources, raised by service/telephony/OemTelephonyMonitor.
         // These carry their own severity; they are not scored by the IMSI heuristics above.
@@ -1013,6 +1032,7 @@ class CellularMonitor(
 
         // Clear stationary cell change tracking
         stationaryCellChanges.clear()
+        resetRadioWatch()
 
         // Clear status and radio details
         _cellStatus.value = null
@@ -1049,7 +1069,12 @@ class CellularMonitor(
             try {
                 val callback = object : TelephonyCallback(),
                     TelephonyCallback.CellInfoListener,
+                    TelephonyCallback.ServiceStateListener,
                     TelephonyCallback.DisplayInfoListener {
+                    override fun onServiceStateChanged(serviceState: ServiceState) {
+                        onServiceStateForRadioWatch(serviceState)
+                    }
+
                     override fun onCellInfoChanged(cellInfo: MutableList<CellInfo>) {
                         processCellInfoChange(cellInfo)
                     }
@@ -1082,9 +1107,17 @@ class CellularMonitor(
                 override fun onCellInfoChanged(cellInfo: MutableList<CellInfo>?) {
                     cellInfo?.let { processCellInfoChange(it) }
                 }
+
+                @Deprecated("Deprecated in API 31")
+                override fun onServiceStateChanged(serviceState: ServiceState?) {
+                    onServiceStateForRadioWatch(serviceState)
+                }
             }
             @Suppress("DEPRECATION")
-            telephonyManager.listen(listener, PhoneStateListener.LISTEN_CELL_INFO)
+            telephonyManager.listen(
+                listener,
+                PhoneStateListener.LISTEN_CELL_INFO or PhoneStateListener.LISTEN_SERVICE_STATE
+            )
             phoneStateListener = listener
         }
     }
@@ -1110,7 +1143,12 @@ class CellularMonitor(
         if (!isMonitoring) return
 
         publishCellInfoReport(cellInfoList)
-        val snapshot = extractCellSnapshot(cellInfoList) ?: return
+        val snapshot = extractCellSnapshot(cellInfoList) ?: run {
+            // No registered cell (airplane mode, no SIM, no coverage): earlier neighbour and
+            // timing advance observations no longer describe the situation
+            resetRadioWatch()
+            return
+        }
         // Scan capture tap (capture/ScanCaptureRecorder): one volatile read when not recording
         com.flockyou.capture.CaptureTaps.recorder?.record { t -> snapshot.toCaptureEvent(t) }
         processSnapshot(snapshot)
@@ -1179,6 +1217,9 @@ class CellularMonitor(
 
         // Update current status
         updateCellStatus(snapshot)
+
+        // Neighbour list / timing advance rules; their verdict is read by the analysis below
+        feedRadioWatch(snapshot)
         
         // Sighting history (user location per cell over time); nothing on disk in ephemeral mode
         recordSightingIfDue(snapshot)
@@ -1281,6 +1322,8 @@ class CellularMonitor(
             AnomalyType.SIGNAL_SPIKE -> DetectionMethod.CELL_SIGNAL_ANOMALY
             AnomalyType.LAC_TAC_ANOMALY -> DetectionMethod.CELL_LAC_TAC_ANOMALY
             AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA -> DetectionMethod.CELL_TOWER_CHANGE
+            AnomalyType.NEIGHBOUR_LIST_COLLAPSE -> DetectionMethod.CELL_NEIGHBOUR_COLLAPSE
+            AnomalyType.TIMING_ADVANCE_NEAR_ZERO -> DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO
             AnomalyType.MODEM_NULL_CIPHER -> DetectionMethod.CELL_MODEM_NULL_CIPHER
             AnomalyType.IDENTIFIER_DISCLOSURE -> DetectionMethod.CELL_IDENTIFIER_DISCLOSURE
             AnomalyType.REGISTRATION_REJECT -> DetectionMethod.CELL_REGISTRATION_REJECT

@@ -125,6 +125,10 @@ internal fun CellularMonitor.extractCellSnapshot(cellInfoList: List<CellInfo>): 
 
     // PCI / ARFCN / band / RSRP etc. of the same cell, for the status, tower and event records
     servingRadio = extractServingRadio(registeredCell, cellId)
+    val radio = readRadioInputs(
+        cellInfoList, registeredCell,
+        servingPlmn = if (mcc != null && mnc != null) mcc + mnc else null
+    )
 
     return CellSnapshot(
         timestamp = elapsedClock(), // interval math only (speed, switching rate); never displayed
@@ -136,7 +140,10 @@ internal fun CellularMonitor.extractCellSnapshot(cellInfoList: List<CellInfo>): 
         signalStrength = signalDbm,
         networkType = networkType,
         latitude = currentLatitude,
-        longitude = currentLongitude
+        longitude = currentLongitude,
+        neighbourCount = radio.neighbourCount,
+        timingAdvance = radio.timingAdvance,
+        cellInfoAgeMs = radio.infoAgeMs
     )
 }
 

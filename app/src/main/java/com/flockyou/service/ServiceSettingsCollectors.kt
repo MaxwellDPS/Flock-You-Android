@@ -186,6 +186,12 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 applyPersistedCellularEnabled(settings.enableCellularDetection)
             }
             isFirstEmission = false
+            // Neighbour-collapse / timing-advance rules follow their pattern toggles at the
+            // source, so a rule that is switched off adds nothing to the IMSI score either
+            cellularMonitor?.setRadioWatchRules(
+                neighbourCollapse = com.flockyou.data.CellularPattern.NEIGHBOUR_LIST_COLLAPSE in settings.enabledCellularPatterns,
+                timingAdvance = com.flockyou.data.CellularPattern.TIMING_ADVANCE_NEAR_ZERO in settings.enabledCellularPatterns
+            )
             // Opt-in WiFi Aware receiver for drone Remote ID follows its toggle at once
             updateRemoteIdNanScanner(settings)
             // Monitor-mode capture (OEM images with the sniffer daemon) follows its switch
