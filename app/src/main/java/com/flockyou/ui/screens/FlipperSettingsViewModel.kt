@@ -96,7 +96,8 @@ class FlipperSettingsViewModel @Inject constructor(
 
             // Debug: Log interesting devices
             if (name != null || hasSerialService) {
-                Log.d(TAG, "BLE device: name='$name' address=${device.address} rssi=${result.rssi} hasSerial=$hasSerialService")
+                // No names or addresses in the log: this scan sees every nearby device
+                Log.d(TAG, "BLE device: named=${name != null} hasSerial=$hasSerialService")
             }
 
             // Likely a Flipper: name starts with "Flipper" OR advertises the serial service.
@@ -112,7 +113,7 @@ class FlipperSettingsViewModel @Inject constructor(
             } else {
                 "$name (may be Flipper)"
             }
-            Log.i(TAG, "Found BLE device: $displayName (${device.address}) isFlipper=$isLikelyFlipper")
+            Log.i(TAG, "Found BLE device: isFlipper=$isLikelyFlipper")
 
             val newDevice = DiscoveredFlipperDevice(
                 name = displayName,
@@ -276,9 +277,9 @@ class FlipperSettingsViewModel @Inject constructor(
         Log.i(TAG, "Checking ${bondedDevices.size} bonded devices")
         for (device in bondedDevices) {
             val name = device.name
-            Log.d(TAG, "Bonded device: name='$name' address=${device.address}")
+            Log.d(TAG, "Bonded device: named=${!name.isNullOrEmpty()}")
             if (name?.startsWith("Flipper", ignoreCase = true) == true) {
-                Log.i(TAG, "Found bonded Flipper: $name (${device.address})")
+                Log.i(TAG, "Found bonded Flipper")
                 val newDevice = DiscoveredFlipperDevice(
                     name = name,
                     address = device.address,
@@ -334,7 +335,7 @@ class FlipperSettingsViewModel @Inject constructor(
 
             // Save the device address
             settingsRepository.setSavedBluetoothAddress(device.address)
-            Log.i(TAG, "Saved Flipper Bluetooth address: ${device.address}")
+            Log.i(TAG, "Saved Flipper Bluetooth address")
 
             // Connect to the selected device
             enableForManualConnect()
