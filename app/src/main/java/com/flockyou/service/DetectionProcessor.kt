@@ -988,8 +988,11 @@ internal fun ScanningService.alertUserOfCorrelation(correlation: com.flockyou.ai
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("correlation_id", correlation.id)
         }
+        // One notification per correlation type, replaced in place: a new alert of the same
+        // type updates it (and its deep link) instead of stacking another one
+        val notificationId = com.flockyou.util.NotificationIds.correlationAlert(correlation.correlationType.ordinal)
         val pendingIntent = PendingIntent.getActivity(
-            this, correlation.hashCode(), intent,
+            this, notificationId, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -1014,7 +1017,7 @@ internal fun ScanningService.alertUserOfCorrelation(correlation: com.flockyou.ai
             .setSilent(!audible)
             .build()
 
-        notificationManager.notify(correlation.id.hashCode(), notification)
+        notificationManager.notify(notificationId, notification)
         if (vibrateNow) {
             vibrateForAlert(com.flockyou.data.AlertPolicy.vibrationPattern(notifSettings, ThreatLevel.CRITICAL))
         }

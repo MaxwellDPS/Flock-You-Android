@@ -75,12 +75,9 @@ class CrossDomainAnalyzer @Inject constructor(
     // several rows per device at different places never exist.
     private val sightingHistory = DeviceSightingHistory(maxAgeMs = CLEANUP_AGE_MS)
 
-    // Correlation ids already alerted on, so a persisting pattern alerts once (bounded)
-    private val alertedCorrelationIds = java.util.Collections.newSetFromMap(
-        object : java.util.LinkedHashMap<String, Boolean>() {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?) = size > 500
-        }
-    )
+    // Which correlations were already alerted on, so a persisting or slowly changing
+    // pattern alerts once (rule and numbers: CorrelationAlertGate)
+    private val alertGate = CorrelationAlertGate()
 
     init {
         // Initialize detection storage by protocol
@@ -140,11 +137,12 @@ class CrossDomainAnalyzer @Inject constructor(
     val hasSightingHistory: Boolean get() = sightingHistory.size > 0
 
     /**
-     * True the first time a given correlation id is offered, false afterwards, so the service
-     * alerts once per persisting correlation instead of on every analysis pass.
+     * True when [threat] is a pattern the user has not been alerted to yet, false for one that
+     * persists or only changed members since its alert, so the service alerts once per pattern
+     * instead of on every analysis pass. See [CorrelationAlertGate] for the rule.
      */
-    fun shouldAlertForCorrelation(correlationId: String): Boolean =
-        synchronized(alertedCorrelationIds) { alertedCorrelationIds.add(correlationId) }
+    fun shouldAlertForCorrelation(threat: CorrelatedThreat): Boolean =
+        alertGate.shouldAlert(threat.toAlertCandidate())
 
     /**
      * Analyze recent detections for cross-domain correlations.
@@ -1030,7 +1028,7 @@ class CrossDomainAnalyzer @Inject constructor(
     fun clear() {
         recentDetections.values.forEach { list -> synchronized(list) { list.clear() } }
         sightingHistory.clear()
-        synchronized(alertedCorrelationIds) { alertedCorrelationIds.clear() }
+        alertGate.clear()
         _correlatedThreats.value = emptyList()
     }
 
