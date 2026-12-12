@@ -411,6 +411,20 @@ internal fun ScanningService.logError(subsystem: String, code: Int, message: Str
 }
 
 /**
+ * The condition behind the [subsystem] errors with one of [codes] is over: take them out of
+ * the error log (see [withoutResolved]). Other entries stay until the user clears them.
+ */
+internal fun ScanningService.resolveErrors(subsystem: String, codes: Set<Int>) {
+    var changed = false
+    errorLog.update { current ->
+        val next = current.withoutResolved(subsystem, codes)
+        changed = next.size != current.size
+        if (changed) next else current
+    }
+    if (changed) broadcastErrorLog()
+}
+
+/**
  * Start or stop cellular monitoring when the enableCellular scan setting flips while scanning.
  */
 internal fun ScanningService.applyCellularEnabledChange(wasEnabled: Boolean, isEnabled: Boolean) {
