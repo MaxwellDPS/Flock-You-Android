@@ -2,8 +2,6 @@
 
 package com.flockyou.ui.screens
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -89,17 +87,11 @@ fun HomeScreen(
         { route -> if (route.isEnabled()) onNavigate(route) }
     }
     val exportDebugInfo: () -> Unit = {
-        val debugInfo = viewModel.exportAllDebugInfo()
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.debug_export_subject))
-            putExtra(Intent.EXTRA_TEXT, debugInfo)
-        }
-        try {
-            context.startActivity(Intent.createChooser(shareIntent, "Export Debug Info"))
-        } catch (e: ActivityNotFoundException) {
-            scope.launch { snackbarHostState.showSnackbar("No app can share the debug export") }
-        }
+        // As a file: megabytes of EXTRA_TEXT crash startActivity (DebugExportShare)
+        val shared = com.flockyou.export.DebugExportShare.share(
+            context, viewModel.exportAllDebugInfo(), context.getString(R.string.debug_export_subject)
+        )
+        if (!shared) scope.launch { snackbarHostState.showSnackbar("No app can share the debug export") }
     }
 
     Scaffold(

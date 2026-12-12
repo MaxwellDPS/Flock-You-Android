@@ -131,4 +131,50 @@ class VehicleWifiRulesTest {
         assertTrue(generic.corroborated)
         assertTrue(generic.supportedBeyondName)
     }
+
+    // ==================== Police / emergency vehicle ====================
+    // SSIDs follow the shape of ones a drive recorded on Cradlepoint routers (stored LOW, no alert).
+
+    @Test
+    fun `agency name on a fleet router OUI is a corroborated emergency vehicle in the HIGH band`() {
+        for (ssid in listOf("CALFIRE_AVL", "CITYFD_EMS", "Engine-MDT", "County Sheriff 12", "PD-204")) {
+            val verdict = VehicleWifiRules.emergencyVehicleVerdict(ssid, cradlepointMac, spreadMeters = 0.0)
+            assertTrue("$ssid should match", verdict != null && verdict.corroborated)
+            assertEquals(VehicleWifiRules.EMERGENCY_VEHICLE_CORROBORATED_SCORE, verdict!!.threatScore)
+            assertTrue(verdict.threatScore in 70..89)
+            assertEquals(com.flockyou.data.model.DeviceType.POLICE_VEHICLE, verdict.toPattern().deviceType)
+        }
+    }
+
+    @Test
+    fun `agency name that travelled with the user is corroborated without a fleet OUI`() {
+        val verdict = VehicleWifiRules.emergencyVehicleVerdict("MEDIC12", globalMac, spreadMeters = 1500.0)!!
+        assertTrue(verdict.corroborated)
+    }
+
+    @Test
+    fun `agency name alone is MEDIUM on a burned-in MAC and LOW on a randomized one`() {
+        val fixed = VehicleWifiRules.emergencyVehicleVerdict("CITYFD_EMS", globalMac, spreadMeters = 0.0)!!
+        assertFalse(fixed.corroborated)
+        assertTrue(fixed.threatScore in 50..69)
+        val phone = VehicleWifiRules.emergencyVehicleVerdict("CITYFD_EMS", randomizedMac, spreadMeters = 0.0)!!
+        assertFalse(phone.corroborated)
+        assertTrue(phone.threatScore in 30..49)
+    }
+
+    @Test
+    fun `words that only contain an agency token are not emergency vehicles`() {
+        for (ssid in listOf("SYSTEMS", "NETGEAR-Systems", "PoliceVan", "FBI Surveillance Van", "Fireplace",
+            "HOME-AVLON", "Smith Family", "", "IBR600C-0b3")) {
+            assertNull("$ssid should not match", VehicleWifiRules.emergencyVehicleVerdict(ssid, cradlepointMac, 0.0))
+        }
+    }
+
+    @Test
+    fun `Cradlepoint AER default SSID is a fleet router default name`() {
+        assertTrue(VehicleWifiRules.isFleetRouterDefaultSsid("AER2200-1a2"))
+        assertTrue(VehicleWifiRules.isFleetRouterDefaultSsid("AER1600-0ff-5g"))
+        assertTrue(VehicleWifiRules.isFleetRouterDefaultSsid("IBR1100-1a2-5g"))
+        assertFalse(VehicleWifiRules.isFleetRouterDefaultSsid("AERO-guest"))
+    }
 }

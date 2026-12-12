@@ -76,6 +76,53 @@ class WifiFollowingScorerTest {
         val analysis = WifiFollowingScorer.analyze(sightings, trackingDurationMs)
         assertFalse(WifiFollowingScorer.shouldReport(analysis, minDistance))
     }
+
+    // ==================== Car hotspots in traffic (drive: 132 false followers) ====================
+
+    @Test
+    fun `car infotainment hotspot names from the drive are recognised`() {
+        for (ssid in listOf("MBUX 12345", "myGMC 4821", "Porsche_WLAN", "My VW 0031", "Kia_3F2A",
+            "TeslaWiFi", "Hotspot4412", "Audi_MMI_9911")) {
+            assertTrue("$ssid", WifiFollowingScorer.isCarHotspotSsid(ssid))
+        }
+        for (ssid in listOf("garage-ap", "NETGEAR42", "Fordham-Guest", "xfinitywifi", "IBR900-a1b", "", "unit42")) {
+            assertFalse("$ssid", WifiFollowingScorer.isCarHotspotSsid(ssid))
+        }
+        assertFalse(WifiFollowingScorer.isCarHotspotSsid(null))
+    }
+
+    @Test
+    fun `car hotspot sharing 15 minutes of road is held back, an unnamed network is still reported`() {
+        val sightings = followingCar()
+        val analysis = WifiFollowingScorer.analyze(sightings, trackingDurationMs)
+        assertFalse(WifiFollowingScorer.shouldReport(analysis, minDistance, "myGMC 4821", sightings))
+        assertTrue(WifiFollowingScorer.shouldReport(analysis, minDistance, "garage-ap", sightings))
+        assertTrue(WifiFollowingScorer.shouldReport(analysis, minDistance, null, sightings))
+    }
+
+    @Test
+    fun `car hotspot that stays 30 minutes is reported`() {
+        val long = followingCar().let { car ->
+            car + car.map { it.copy(
+                timestamp = it.timestamp + 16 * 60_000L,
+                latitude = it.latitude + 0.1, userLatitude = it.userLatitude!! + 0.1
+            ) }
+        }
+        assertTrue(WifiFollowingScorer.carHotspotPersists(long))
+        val analysis = WifiFollowingScorer.analyze(long, trackingDurationMs)
+        assertEquals(
+            WifiFollowingScorer.shouldReport(analysis, minDistance),
+            WifiFollowingScorer.shouldReport(analysis, minDistance, "myGMC 4821", long)
+        )
+    }
+
+    @Test
+    fun `car hotspot that separates and comes back is reported`() {
+        val car = followingCar()
+        val back = car.take(20) + car.drop(20).map { it.copy(timestamp = it.timestamp + 8 * 60_000L) }
+        assertFalse(WifiFollowingScorer.carHotspotPersists(car))
+        assertTrue(WifiFollowingScorer.carHotspotPersists(back))
+    }
 }
 
 class KeyedCooldownTest {

@@ -1,7 +1,6 @@
 package com.flockyou.ui.screens
 
 import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -347,11 +346,8 @@ internal fun RfDiagnosticsItem(
 
 /** Share the full debug export (moves to Settings > System > Developer in Phase 4). */
 internal fun shareRfDebugExport(context: Context, viewModel: MainViewModel) {
-    val debugInfo = viewModel.exportAllDebugInfo()
-    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.debug_export_subject))
-        putExtra(Intent.EXTRA_TEXT, debugInfo)
-    }
-    context.startActivity(Intent.createChooser(shareIntent, "Export debug info"))
+    // As a file: megabytes of EXTRA_TEXT crash startActivity (DebugExportShare)
+    com.flockyou.export.DebugExportShare.share(
+        context, viewModel.exportAllDebugInfo(), context.getString(R.string.debug_export_subject)
+    )
 }
