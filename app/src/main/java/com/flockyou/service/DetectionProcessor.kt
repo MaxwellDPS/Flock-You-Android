@@ -400,8 +400,10 @@ internal fun ScanningService.alertUser(
     if (quietedTracker) {
         // Warning level (release builds strip lower ones): the only way to see on a device
         // that the setting reached this process and held an alert back. Type only, no address.
-        Log.w("ScanningService", "Alert held back: quiet tracker ${detection.deviceType.name} (${detection.threatLevel.name})")
-        QuietedTrackerLedger.markQuieted(detection.id)
+        // Once per device per QuietedTrackerLedger.LOG_INTERVAL_MS: this runs for every sighting.
+        if (QuietedTrackerLedger.markQuieted(detection.id)) {
+            Log.w("ScanningService", "Alert held back: quiet tracker ${detection.deviceType.name} (${detection.threatLevel.name})")
+        }
     } else {
         QuietedTrackerLedger.takeIfQuieted(detection.id)
     }
