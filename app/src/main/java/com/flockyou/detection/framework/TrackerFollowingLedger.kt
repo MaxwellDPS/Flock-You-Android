@@ -70,7 +70,11 @@ class TrackerFollowingLedger(
         val timestamp: Long,
         val latitude: Double?,
         val longitude: Double?,
-        val rssi: Int
+        val rssi: Int,
+        /** Horizontal accuracy of the position fix in metres; null when not known. */
+        val accuracyMeters: Float? = null,
+        /** [DeviceMotionMonitor.lastMotionAtOrNull] at the time of the sighting. */
+        val lastMotionAt: Long? = null
     )
 
     /** What is known about the device behind one address. */
@@ -116,7 +120,9 @@ class TrackerFollowingLedger(
         rssi: Int,
         latitude: Double?,
         longitude: Double?,
-        now: Long
+        now: Long,
+        accuracyMeters: Float? = null,
+        lastMotionAt: Long? = null
     ): String = synchronized(lock) {
         val address = mac.trim().uppercase()
         val known = byMac[address]
@@ -140,7 +146,7 @@ class TrackerFollowingLedger(
         val segment = device.chain.first { it.mac == address }
         segment.lastSeen = maxOf(segment.lastSeen, now)
         segment.lastRssi = rssi
-        device.sightings.add(Sighting(address, now, latitude, longitude, rssi))
+        device.sightings.add(Sighting(address, now, latitude, longitude, rssi, accuracyMeters, lastMotionAt))
         prune(device, now)
         // An unlinked single address may now be confirmed as the successor of a silent one
         val owner = if (device.chain.size == 1) tryLinkToPredecessor(device, now) ?: device else device
@@ -152,6 +158,9 @@ class TrackerFollowingLedger(
         val device = byMac[mac.trim().uppercase()] ?: return null
         summarize(device)
     }
+
+    /** Summaries of every device in the ledger (diagnostics). */
+    fun summaries(): List<Summary> = synchronized(lock) { byMac.values.toSet().map { summarize(it) } }
 
     /** Device key for [mac], or null when unknown. */
     fun deviceKeyFor(mac: String): String? = synchronized(lock) { byMac[mac.trim().uppercase()]?.key }
@@ -287,6 +296,17 @@ class TrackerFollowingLedger(
  * place when it lies more than [radiusMeters] from every place counted so far and comes at
  * least [minIntervalMs] after the last counted place. The time spacing keeps one drive past a
  * device from counting a new "place" every 50 m.
+ *
+ * The distance must also exceed what the two position fixes could be wrong by: their reported
+ * horizontal accuracies are added to the radius (each capped at
+ * [MAX_ACCURACY_ALLOWANCE_METERS]). Without that, a phone lying indoors next to a tracker
+ * counted new "places" from position drift alone. Seen on a Pixel 9 Pro XL on a charger,
+ * 2026-12-12: GPS fix with 46 m accuracy, an AirTag in the room raised to
+ * CRITICAL / TRACKER_FOLLOWING. A fix without accuracy is treated as exact, as before.
+ *
+ * A stationary phone is not being followed: when the significant-motion sensor
+ * ([DeviceMotionMonitor]) has not fired since the last counted place, a sighting is a new
+ * place only beyond [STATIONARY_OVERRIDE_METERS]. Without the sensor this part does not apply.
  */
 object DistinctPlaces {
     /** Same as BleDetectionHandler.SAME_LOCATION_RADIUS_METERS. */
@@ -296,7 +316,35 @@ object DistinctPlaces {
 
     private const val EARTH_RADIUS_METERS = 6371000.0
 
-    data class Point(val timestamp: Long, val latitude: Double, val longitude: Double)
+    /**
+     * Most that the uncertainty of one fix adds to the distance a new place needs. Capped so a
+     * single very coarse fix (a cell-tower position, kilometres wide) cannot swallow real
+     * places around it: two fixes at the cap need [DEFAULT_RADIUS_METERS] + 200 m.
+     */
+    const val MAX_ACCURACY_ALLOWANCE_METERS = 100.0
+
+    /**
+     * While the motion sensor reports no movement since the last counted place, a sighting is
+     * a new place only beyond this distance. Indoor position drift stays far below it; a real
+     * journey the sensor somehow missed is well past it within the five-minute spacing, so
+     * following is not masked by a sensor that failed to fire.
+     */
+    const val STATIONARY_OVERRIDE_METERS = 500.0
+
+    /** [accuracyMeters]: horizontal accuracy of the fix; 0 when not known (the rule as it was). */
+    data class Point(
+        val timestamp: Long,
+        val latitude: Double,
+        val longitude: Double,
+        val accuracyMeters: Double = 0.0,
+        /**
+         * When the phone last really moved, as known at this fix
+         * ([DeviceMotionMonitor.lastMotionAtOrNull]); null when there is no motion sensor.
+         */
+        val lastMotionAt: Long? = null
+    ) {
+        internal val allowance: Double get() = accuracyMeters.coerceIn(0.0, MAX_ACCURACY_ALLOWANCE_METERS)
+    }
 
     /** The sightings of [sightings] (any order) that count as places, oldest first. */
     fun anchors(
@@ -306,7 +354,8 @@ object DistinctPlaces {
     ): List<TrackerFollowingLedger.Sighting> {
         val located = sightings.filter { it.latitude != null && it.longitude != null }.sortedBy { it.timestamp }
         val chosen = anchorIndices(
-            located.map { Point(it.timestamp, it.latitude!!, it.longitude!!) }, radiusMeters, minIntervalMs
+            located.map { Point(it.timestamp, it.latitude!!, it.longitude!!, it.accuracyMeters?.toDouble() ?: 0.0, it.lastMotionAt) },
+            radiusMeters, minIntervalMs
         )
         return chosen.map { located[it] }
     }
@@ -325,8 +374,13 @@ object DistinctPlaces {
             if (anchors.isEmpty()) { anchors.add(i); continue }
             val last = sorted[anchors.last()]
             if (p.timestamp - last.timestamp < minIntervalMs) continue
+            // A phone that has not moved since the last counted place is still at that place.
+            // Beyond STATIONARY_OVERRIDE_METERS the position is believed over the sensor.
+            val stationary = p.lastMotionAt != null && p.lastMotionAt <= last.timestamp
+            val needed = if (stationary) STATIONARY_OVERRIDE_METERS else radiusMeters
             val farFromAll = anchors.all { a ->
-                haversineMeters(sorted[a].latitude, sorted[a].longitude, p.latitude, p.longitude) > radiusMeters
+                haversineMeters(sorted[a].latitude, sorted[a].longitude, p.latitude, p.longitude) >
+                    maxOf(needed, radiusMeters) + sorted[a].allowance + p.allowance
             }
             if (farFromAll) anchors.add(i)
         }

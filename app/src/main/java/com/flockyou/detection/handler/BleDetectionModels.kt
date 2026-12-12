@@ -32,6 +32,10 @@ data class BleDetectionContext(
     val timestamp: Long = System.currentTimeMillis(),
     val latitude: Double? = null,
     val longitude: Double? = null,
+    /** Horizontal accuracy of the position fix in metres; null when not known. */
+    val locationAccuracyMeters: Float? = null,
+    /** When the phone last really moved (DeviceMotionMonitor); null when not known. */
+    val lastMotionAtMs: Long? = null,
     /** Hex of the Google Fast Pair (0xFE2C) service data, null when absent. */
     val fastPairServiceData: String? = null
 ) {
