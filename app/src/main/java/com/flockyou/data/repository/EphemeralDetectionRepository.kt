@@ -82,7 +82,8 @@ class EphemeralDetectionRepository @Inject constructor(
 
     fun getRecentDetections(sinceMillis: Long): Flow<List<Detection>> {
         return _detections.map { list ->
-            list.filter { it.timestamp >= sinceMillis }
+            // By last seen: a device first seen earlier and still present is recent
+            list.filter { DetectionUpsertPolicy.lastSeenAt(it) >= sinceMillis }
         }
     }
 
@@ -194,7 +195,8 @@ class EphemeralDetectionRepository @Inject constructor(
 
     suspend fun deleteOldDetections(beforeMillis: Long) = write {
         val current = _detections.value.toMutableList()
-        current.removeAll { it.timestamp < beforeMillis }
+        // By last seen, as the database delete: a device that is still being seen is kept
+        current.removeAll { DetectionUpsertPolicy.lastSeenAt(it) < beforeMillis }
         _detections.value = current
     }
 
@@ -255,9 +257,8 @@ class EphemeralDetectionRepository @Inject constructor(
             // Not for BLE sightings with an address: a shared UUID (e.g. every Tile's) is no identity
         val existingByServiceUuid = if (existingByMac == null && existingBySsid == null &&
             !com.flockyou.detection.framework.BleIdentityPolicy.requiresExactAddressMatch(detection)) {
-                detection.serviceUuids?.split(",")?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { uuid ->
-                    candidatesList.find { it.serviceUuids?.contains(uuid) == true }
-                }
+                // Same device type, seen within the window, and never on a family-wide UUID alone
+                DetectionUpsertPolicy.serviceUuidMatch(detection, candidatesList)
             } else null
 
             // 4. Try composite key match as fallback
