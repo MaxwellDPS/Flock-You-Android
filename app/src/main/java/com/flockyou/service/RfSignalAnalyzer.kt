@@ -146,12 +146,12 @@ class RfSignalAnalyzer(
             "B4:A3:82", "44:19:B6", "54:C4:15", "28:57:BE", // Hikvision
             "E0:50:8B", "3C:EF:8C", "4C:11:BF", "A0:BD:1D", // Dahua
             "00:80:F0", // Panasonic
-            "00:30:53", // Axis Communications
+            "00:30:53", // Basler (machine-vision cameras)
             "00:40:8C", // Axis Communications
             "AC:CC:8E", // Axis Communications
-            "00:04:7D", // Pelco
+            "00:04:7D", // Pelco (registered to its owner, Motorola Solutions)
             "9C:8E:CD", // Amcrest
-            "9C:28:B3", // Vivotek
+            // "9C:28:B3" was listed as Vivotek; it is Apple in the IEEE list (assets/oui.csv)
             "00:02:D1", // Vivotek
         )
 

@@ -302,8 +302,8 @@ internal fun RogueWifiMonitor.getManufacturerFromOui(oui: String): String {
         "C0:25:67" -> "Nexxt Solutions"
 
         // === Fleet/Surveillance vehicle equipment ===
-        "00:0E:8E", "00:11:75", "00:14:3E", "00:A0:D5" -> "Sierra Wireless (Fleet Router)"
-        "00:30:44", "00:10:8B", "EC:F4:51" -> "Cradlepoint (Fleet Router)"
+        "00:14:3E", "00:A0:D5" -> "Sierra Wireless (Fleet Router)" // IEEE oui.csv; 00:0E:8E is SparkLAN, 00:11:75 Intel
+        "00:30:44" -> "Cradlepoint (Fleet Router)" // IEEE oui.csv; EC:F4:51 is Arcadyan
         "00:40:9D" -> "Digi International (Fleet)"
         "00:0A:99" -> "CalAmp (Vehicle Tracking)" // IEEE oui.csv; 00:07:F9 is Sensaphone
 
@@ -317,7 +317,7 @@ internal fun RogueWifiMonitor.getManufacturerFromOui(oui: String): String {
         "D4:CA:6E" -> "u-blox (GPS/Cellular)"
 
         // === Nordic Semiconductor (used in body cameras, trackers) ===
-        "C0:A5:3E", "F0:5C:D5" -> "Nordic Semiconductor (BLE)"
+        "F4:CE:36" -> "Nordic Semiconductor (BLE)" // IEEE oui.csv; C0:A5:3E and F0:5C:D5 are Apple
 
         // === Common consumer electronics ===
         "B0:B9:8A" -> "Netgear"
