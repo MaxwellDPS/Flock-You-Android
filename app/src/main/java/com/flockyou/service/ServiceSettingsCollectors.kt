@@ -67,31 +67,39 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             val previousSettings = currentPrivacySettings
             currentPrivacySettings = settings
 
-            // Clear ephemeral data on service (re)start and whenever the mode is toggled.
-            // Not on every emission: any unrelated privacy-setting change used to wipe the
-            // whole in-memory detection list.
-            val ephemeralToggled = settings.ephemeralModeEnabled != previousSettings.ephemeralModeEnabled
-            // The stored settings could not be read before scanning started and the service
-            // ran memory-only to be safe: with the real value here, what was held back goes
-            // to the database after all (StoragePrivacyStartup.kt)
+            // What this emission means for storage (StoragePrivacyStartup.kt). The list in
+            // memory is dropped only when the mode is really switched, never because scanning
+            // (re)started: Stop/Start, the tile and the watchdog's own loop recovery used to
+            // wipe it here on the first emission. The one start-up case that needs a clear
+            // (mode switched off while scanning was stopped) is handled before scanning
+            // starts, in loadStoragePrivacyBeforeScanning().
             val heldBack = storagePrivacyAssumed
             storagePrivacyAssumed = false
+            val plan = planPrivacyEmission(
+                // After an unreadable start this instance's flag may still be the default
+                // while the process ran in ephemeral mode before (processLastEphemeral)
+                previousEphemeral = previousSettings.ephemeralModeEnabled || (heldBack && processLastEphemeral),
+                ephemeral = settings.ephemeralModeEnabled,
+                heldBack = heldBack
+            )
+            processLastEphemeral = settings.ephemeralModeEnabled
             if (heldBack) {
+                // The stored settings could not be read before scanning started and the
+                // service ran memory-only to be safe: with the real value here, what was
+                // held back goes to the database after all
                 cellularMonitor?.persistenceHeld = false
                 joinedNetworkMonitor?.setWritesHeld(false)
-                if (!settings.ephemeralModeEnabled) storeHeldBackDetections()
+                if (plan.storeHeldBack) storeHeldBackDetections()
             }
-            if ((isFirstEmission && settings.ephemeralModeEnabled) || (!isFirstEmission && ephemeralToggled)) {
-                ephemeralRepository.clearAll()
-                enrichedDataCache.clear() // Also clear enriched data for privacy
-                clearCellularSnapshots() // Cell info report, Shannon anomalies / statistics
+            if (plan.dropMemory) {
+                dropEphemeralSessionMemory(leavingEphemeral = !settings.ephemeralModeEnabled)
                 Log.d(TAG, "Ephemeral mode ${if (settings.ephemeralModeEnabled) "active - in-memory storage only" else "disabled - in-memory data cleared"}")
                 broadcastEphemeralDetections(force = true)
             }
             // Turned on while running: the app deletes the stored history when it writes the
             // setting, but a detection this process was storing at that moment lands after
             // that delete. Delete again from here, now that this process stores in memory.
-            if (ephemeralToggled && settings.ephemeralModeEnabled) {
+            if (plan.purgeStored) {
                 purgeStoredDetectionsForEphemeral()
                 captureController?.onEphemeralModeEnabled()
                 // Learned-place observations not yet written are dropped at the next flush
