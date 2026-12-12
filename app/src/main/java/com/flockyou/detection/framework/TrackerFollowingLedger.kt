@@ -70,7 +70,9 @@ class TrackerFollowingLedger(
         val timestamp: Long,
         val latitude: Double?,
         val longitude: Double?,
-        val rssi: Int
+        val rssi: Int,
+        /** Horizontal accuracy of the position fix in metres; null when not known. */
+        val accuracyMeters: Float? = null
     )
 
     /** What is known about the device behind one address. */
@@ -116,7 +118,8 @@ class TrackerFollowingLedger(
         rssi: Int,
         latitude: Double?,
         longitude: Double?,
-        now: Long
+        now: Long,
+        accuracyMeters: Float? = null
     ): String = synchronized(lock) {
         val address = mac.trim().uppercase()
         val known = byMac[address]
@@ -140,7 +143,7 @@ class TrackerFollowingLedger(
         val segment = device.chain.first { it.mac == address }
         segment.lastSeen = maxOf(segment.lastSeen, now)
         segment.lastRssi = rssi
-        device.sightings.add(Sighting(address, now, latitude, longitude, rssi))
+        device.sightings.add(Sighting(address, now, latitude, longitude, rssi, accuracyMeters))
         prune(device, now)
         // An unlinked single address may now be confirmed as the successor of a silent one
         val owner = if (device.chain.size == 1) tryLinkToPredecessor(device, now) ?: device else device
@@ -287,6 +290,13 @@ class TrackerFollowingLedger(
  * place when it lies more than [radiusMeters] from every place counted so far and comes at
  * least [minIntervalMs] after the last counted place. The time spacing keeps one drive past a
  * device from counting a new "place" every 50 m.
+ *
+ * The distance must also exceed what the two position fixes could be wrong by: their reported
+ * horizontal accuracies are added to the radius (each capped at
+ * [MAX_ACCURACY_ALLOWANCE_METERS]). Without that, a phone lying indoors next to a tracker
+ * counted new "places" from position drift alone. Seen on a Pixel 9 Pro XL on a charger,
+ * 2026-12-12: GPS fix with 46 m accuracy, an AirTag in the room raised to
+ * CRITICAL / TRACKER_FOLLOWING. A fix without accuracy is treated as exact, as before.
  */
 object DistinctPlaces {
     /** Same as BleDetectionHandler.SAME_LOCATION_RADIUS_METERS. */
@@ -296,7 +306,22 @@ object DistinctPlaces {
 
     private const val EARTH_RADIUS_METERS = 6371000.0
 
-    data class Point(val timestamp: Long, val latitude: Double, val longitude: Double)
+    /**
+     * Most that the uncertainty of one fix adds to the distance a new place needs. Capped so a
+     * single very coarse fix (a cell-tower position, kilometres wide) cannot swallow real
+     * places around it: two fixes at the cap need [DEFAULT_RADIUS_METERS] + 200 m.
+     */
+    const val MAX_ACCURACY_ALLOWANCE_METERS = 100.0
+
+    /** [accuracyMeters]: horizontal accuracy of the fix; 0 when not known (the rule as it was). */
+    data class Point(
+        val timestamp: Long,
+        val latitude: Double,
+        val longitude: Double,
+        val accuracyMeters: Double = 0.0
+    ) {
+        internal val allowance: Double get() = accuracyMeters.coerceIn(0.0, MAX_ACCURACY_ALLOWANCE_METERS)
+    }
 
     /** The sightings of [sightings] (any order) that count as places, oldest first. */
     fun anchors(
@@ -306,7 +331,8 @@ object DistinctPlaces {
     ): List<TrackerFollowingLedger.Sighting> {
         val located = sightings.filter { it.latitude != null && it.longitude != null }.sortedBy { it.timestamp }
         val chosen = anchorIndices(
-            located.map { Point(it.timestamp, it.latitude!!, it.longitude!!) }, radiusMeters, minIntervalMs
+            located.map { Point(it.timestamp, it.latitude!!, it.longitude!!, it.accuracyMeters?.toDouble() ?: 0.0) },
+            radiusMeters, minIntervalMs
         )
         return chosen.map { located[it] }
     }
@@ -326,7 +352,8 @@ object DistinctPlaces {
             val last = sorted[anchors.last()]
             if (p.timestamp - last.timestamp < minIntervalMs) continue
             val farFromAll = anchors.all { a ->
-                haversineMeters(sorted[a].latitude, sorted[a].longitude, p.latitude, p.longitude) > radiusMeters
+                haversineMeters(sorted[a].latitude, sorted[a].longitude, p.latitude, p.longitude) >
+                    radiusMeters + sorted[a].allowance + p.allowance
             }
             if (farFromAll) anchors.add(i)
         }

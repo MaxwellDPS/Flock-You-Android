@@ -879,6 +879,7 @@ internal fun ScanningService.processBleWithHandler(
         timestamp = System.currentTimeMillis(),
         latitude = currentLocation?.latitude,
         longitude = currentLocation?.longitude,
+        locationAccuracyMeters = currentLocation?.takeIf { it.hasAccuracy() }?.accuracy,
         fastPairServiceData = com.flockyou.detection.handler.BleDetectionHandler.fastPairServiceDataHex(scanResult.scanRecord)
     )
 
