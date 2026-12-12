@@ -435,8 +435,10 @@ internal fun ScanningService.alertUser(
     if (quietedTracker) {
         // Warning level (release builds strip lower ones): the only way to see on a device
         // that the setting reached this process and held an alert back. Type only, no address.
-        Log.w("ScanningService", "Alert held back: quiet tracker ${detection.deviceType.name} (${detection.threatLevel.name})")
-        QuietedTrackerLedger.markQuieted(detection.id)
+        // Once per device per QuietedTrackerLedger.LOG_INTERVAL_MS: this runs for every sighting.
+        if (QuietedTrackerLedger.markQuieted(detection.id)) {
+            Log.w("ScanningService", "Alert held back: quiet tracker ${detection.deviceType.name} (${detection.threatLevel.name})")
+        }
     } else {
         QuietedTrackerLedger.takeIfQuieted(detection.id)
     }
@@ -1023,8 +1025,11 @@ internal fun ScanningService.alertUserOfCorrelation(correlation: com.flockyou.ai
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("correlation_id", correlation.id)
         }
+        // One notification per correlation type, replaced in place: a new alert of the same
+        // type updates it (and its deep link) instead of stacking another one
+        val notificationId = com.flockyou.util.NotificationIds.correlationAlert(correlation.correlationType.ordinal)
         val pendingIntent = PendingIntent.getActivity(
-            this, correlation.hashCode(), intent,
+            this, notificationId, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -1049,7 +1054,7 @@ internal fun ScanningService.alertUserOfCorrelation(correlation: com.flockyou.ai
             .setSilent(!audible)
             .build()
 
-        notificationManager.notify(correlation.id.hashCode(), notification)
+        notificationManager.notify(notificationId, notification)
         if (vibrateNow) {
             vibrateForAlert(com.flockyou.data.AlertPolicy.vibrationPattern(notifSettings, ThreatLevel.CRITICAL))
         }

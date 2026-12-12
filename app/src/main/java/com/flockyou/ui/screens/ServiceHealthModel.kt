@@ -161,7 +161,8 @@ internal fun resolveSensorRow(
 ): HealthSensorRow {
     val health = detectorId?.let { detectorHealth[it] }
     val p = status?.presentation()
-    val hasError = health?.lastError != null
+    // A last error the detector has since recovered from is history, not an error
+    val hasError = health?.hasStandingError == true
 
     fun row(word: String, detail: String?, tone: StatusTone, running: Boolean, attention: Boolean) = HealthSensorRow(
         key = key, name = name, statusWord = word, detail = detail?.takeIf { it.isNotBlank() }, tone = tone,
@@ -284,7 +285,7 @@ internal fun healthErrorItems(
 ): List<HealthErrorItem> {
     val out = ArrayList<HealthErrorItem>()
     detectorHealth.entries
-        .filter { it.value.lastError != null }
+        .filter { it.value.hasStandingError }
         .sortedByDescending { it.value.lastErrorTime ?: 0L }
         .forEach { (id, health) ->
             out += HealthErrorItem(

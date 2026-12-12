@@ -111,13 +111,17 @@ internal fun ScanningService.startCorrelationAnalysisJob() {
                     if (result.correlatedThreats.isNotEmpty()) {
                         Log.i(TAG, "Correlation analysis found ${result.correlatedThreats.size} correlated threats")
 
-                        result.mostCriticalCorrelation?.let { critical ->
-                            // Stable ids: alert once per persisting correlation, not every pass
-                            if (critical.combinedThreatLevel == ThreatLevel.CRITICAL &&
-                                crossDomainAnalyzer.shouldAlertForCorrelation(critical.id)) {
-                                alertUserOfCorrelation(critical)
+                        // Every CRITICAL correlation is offered (strongest first), not only the
+                        // top one: a standing cluster must not hide a new IMSI-catcher combination.
+                        // The gate lets a persisting or churning pattern alert once, not every pass.
+                        result.correlatedThreats
+                            .filter { it.combinedThreatLevel == ThreatLevel.CRITICAL }
+                            .sortedByDescending { it.correlationScore }
+                            .forEach { critical ->
+                                if (crossDomainAnalyzer.shouldAlertForCorrelation(critical)) {
+                                    alertUserOfCorrelation(critical)
+                                }
                             }
-                        }
 
                         broadcastCorrelationResults(result)
                         // Quiet trackers: one that joined a correlation gets its held-back alert
@@ -404,6 +408,20 @@ internal fun ScanningService.logError(subsystem: String, code: Int, message: Str
     // Atomic: errors are logged concurrently from several scanner threads
     errorLog.update { current -> (listOf(error) + current).take(50) }
     broadcastErrorLog()
+}
+
+/**
+ * The condition behind the [subsystem] errors with one of [codes] is over: take them out of
+ * the error log (see [withoutResolved]). Other entries stay until the user clears them.
+ */
+internal fun ScanningService.resolveErrors(subsystem: String, codes: Set<Int>) {
+    var changed = false
+    errorLog.update { current ->
+        val next = current.withoutResolved(subsystem, codes)
+        changed = next.size != current.size
+        if (changed) next else current
+    }
+    if (changed) broadcastErrorLog()
 }
 
 /**

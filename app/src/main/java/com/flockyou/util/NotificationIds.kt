@@ -38,6 +38,12 @@ object NotificationIds {
 
     // Flipper detection notification group summary
     const val FLIPPER_DETECTION_SUMMARY = 6999
+
+    // Correlation alerts: one notification per correlation type (base + type ordinal),
+    // replaced in place by the next alert of that type
+    const val CORRELATION_ALERT_BASE = 7000
+
+    fun correlationAlert(typeOrdinal: Int): Int = CORRELATION_ALERT_BASE + typeOrdinal
 }
 
 /**
