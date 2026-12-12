@@ -1076,10 +1076,8 @@ EXPLANATION: user-friendly explanation
             .trim()
 
         // Parse FALSE_POSITIVE. Without a verdict the rule-based result stands.
-        val verdict = Regex("""FALSE_POSITIVE:\s*(YES|NO)""", RegexOption.IGNORE_CASE)
-            .find(cleaned)?.groupValues?.getOrNull(1)?.uppercase()
+        val isFp = FpVerdictParser.parse(cleaned)
             ?: return ruleBasedResult // no verdict at all: the reply is unusable
-        val isFp = verdict == "YES"
 
         // Parse CONFIDENCE. This is the model's confidence in ITS VERDICT, clamped to
         // 0..1 ("CONFIDENCE: 950" must not exceed 1).

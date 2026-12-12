@@ -85,7 +85,7 @@ class TestScenarioProvider @Inject constructor() {
                 // Tile Pro Tracker
                 MockBleDevice(
                     name = "Tile",
-                    macAddress = generateRandomMac("C0:A5:3E"),  // Nordic Semiconductor
+                    macAddress = generateRandomMac("F4:CE:36"),  // Nordic Semiconductor
                     rssi = -70,
                     serviceUuids = listOf(
                         "0000FEED-0000-1000-8000-00805F9B34FB"  // Tile service UUID

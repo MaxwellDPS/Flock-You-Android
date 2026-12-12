@@ -57,8 +57,55 @@ data class NukeResult(
     val settingsWiped: Boolean,
     val cacheWiped: Boolean,
     val errorMessage: String? = null,
-    val triggerSource: NukeTriggerSource
+    val triggerSource: NukeTriggerSource,
+    /** Requested steps that did not complete ([NukeOutcome] step names); empty on success. */
+    val failedSteps: List<String> = emptyList()
 )
+
+/**
+ * Decides whether a wipe counts as done. A wipe is successful only when every step the
+ * settings asked for succeeded; one successful step used to be enough, which reported a
+ * partial wipe as complete and cancelled the retries while requested data was still there.
+ */
+internal object NukeOutcome {
+    const val STEP_DATABASE = "database"
+    const val STEP_SETTINGS = "settings"
+    const val STEP_CACHE = "cache"
+
+    /** The requested steps that did not succeed, in wipe order. */
+    fun failedSteps(
+        settings: NukeSettings,
+        databaseWiped: Boolean,
+        settingsWiped: Boolean,
+        cacheWiped: Boolean
+    ): List<String> = buildList {
+        if (settings.wipeDatabase && !databaseWiped) add(STEP_DATABASE)
+        if (settings.wipeSettings && !settingsWiped) add(STEP_SETTINGS)
+        if (settings.wipeCache && !cacheWiped) add(STEP_CACHE)
+    }
+
+    /** True when something was requested and all of it was wiped. */
+    fun isSuccess(
+        settings: NukeSettings,
+        databaseWiped: Boolean,
+        settingsWiped: Boolean,
+        cacheWiped: Boolean
+    ): Boolean {
+        val requestedAny = settings.wipeDatabase || settings.wipeSettings || settings.wipeCache
+        return requestedAny && failedSteps(settings, databaseWiped, settingsWiped, cacheWiped).isEmpty()
+    }
+
+    /** Message for a failed wipe: names the steps that are left, keeps the exception text. */
+    fun errorMessage(settings: NukeSettings, failedSteps: List<String>, exceptionMessage: String?): String? {
+        val requestedAny = settings.wipeDatabase || settings.wipeSettings || settings.wipeCache
+        val summary = when {
+            !requestedAny -> "Nothing is selected to wipe"
+            failedSteps.isNotEmpty() -> "Wipe incomplete: ${failedSteps.joinToString(", ")} not wiped"
+            else -> null
+        }
+        return listOfNotNull(summary, exceptionMessage).joinToString(" - ").ifEmpty { null }
+    }
+}
 
 /**
  * Manages secure data destruction (nuke) operations.
@@ -89,6 +136,9 @@ class NukeManager @Inject constructor(
         // a separate :scanning process) has time to receive the broadcast, close
         // its database connections, and terminate properly.
         private const val NUKE_BROADCAST_DELAY_MS = 2000L
+
+        // Pause before the second attempt at steps that failed
+        private const val FAILED_STEP_RETRY_DELAY_MS = 500L
 
         // Additional delay after database close to ensure file handles are released
         private const val FILE_HANDLE_RELEASE_DELAY_MS = 200L
@@ -203,6 +253,23 @@ class NukeManager @Inject constructor(
                     cacheWiped = wipeCache(nukeSettings.secureWipe, nukeSettings.secureWipePasses)
                 }
 
+                // One more attempt at whatever is left (a file handle that had not been
+                // released yet, a file created while the wipe ran) before reporting failure
+                val firstPassFailures = NukeOutcome.failedSteps(nukeSettings, databaseWiped, settingsWiped, cacheWiped)
+                if (firstPassFailures.isNotEmpty()) {
+                    Log.e(TAG, "Wipe incomplete after first pass, retrying: $firstPassFailures")
+                    delay(FAILED_STEP_RETRY_DELAY_MS)
+                    if (NukeOutcome.STEP_DATABASE in firstPassFailures) {
+                        databaseWiped = wipeDatabase(nukeSettings.secureWipe, nukeSettings.secureWipePasses)
+                    }
+                    if (NukeOutcome.STEP_SETTINGS in firstPassFailures) {
+                        settingsWiped = wipeSettings(nukeSettings.secureWipe, nukeSettings.secureWipePasses)
+                    }
+                    if (NukeOutcome.STEP_CACHE in firstPassFailures) {
+                        cacheWiped = wipeCache(nukeSettings.secureWipe, nukeSettings.secureWipePasses)
+                    }
+                }
+
                 if (BuildConfig.DEBUG) {
                     Log.d(TAG, "NUKE COMPLETE - DB:$databaseWiped, Settings:$settingsWiped, Cache:$cacheWiped")
                 }
@@ -211,13 +278,18 @@ class NukeManager @Inject constructor(
                 errorMessage = e.message
             }
 
+            // Success means every requested step succeeded. A partial wipe is a failure: it
+            // is reported with the steps that are left, nothing below runs (pending work is
+            // not cancelled, the processes stay up) and the caller's retry path wipes again.
+            val failedSteps = NukeOutcome.failedSteps(nukeSettings, databaseWiped, settingsWiped, cacheWiped)
             val result = NukeResult(
-                success = databaseWiped || settingsWiped || cacheWiped,
+                success = NukeOutcome.isSuccess(nukeSettings, databaseWiped, settingsWiped, cacheWiped),
                 databaseWiped = databaseWiped,
                 settingsWiped = settingsWiped,
                 cacheWiped = cacheWiped,
-                errorMessage = errorMessage,
-                triggerSource = triggerSource
+                errorMessage = NukeOutcome.errorMessage(nukeSettings, failedSteps, errorMessage),
+                triggerSource = triggerSource,
+                failedSteps = failedSteps
             )
 
             if (result.success) {

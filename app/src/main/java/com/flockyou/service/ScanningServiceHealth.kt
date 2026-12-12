@@ -358,18 +358,13 @@ internal fun ScanningService.updateDetectorHealth(detectorName: String, transfor
     }
 }
 
+/**
+ * Start a scanning session (or the service) with clean failure / restart bookkeeping.
+ * Detectors that have already reported themselves running stay marked running (see
+ * [DetectorHealthInit.reset]), so a late call cannot hide them from the watchdog.
+ */
 internal fun ScanningService.initializeDetectorHealth() {
-    val initialHealth = mapOf(
-        DetectorHealthStatus.DETECTOR_BLE to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_BLE),
-        DetectorHealthStatus.DETECTOR_WIFI to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_WIFI),
-        DetectorHealthStatus.DETECTOR_ULTRASONIC to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_ULTRASONIC),
-        DetectorHealthStatus.DETECTOR_ROGUE_WIFI to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_ROGUE_WIFI),
-        DetectorHealthStatus.DETECTOR_RF_SIGNAL to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_RF_SIGNAL),
-        DetectorHealthStatus.DETECTOR_CELLULAR to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_CELLULAR),
-        DetectorHealthStatus.DETECTOR_GNSS to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_GNSS),
-        DetectorHealthStatus.DETECTOR_SATELLITE to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_SATELLITE)
-    )
-    detectorHealth.value = initialHealth
+    detectorHealth.update { current -> DetectorHealthInit.reset(current) }
     broadcastDetectorHealth()
 }
 

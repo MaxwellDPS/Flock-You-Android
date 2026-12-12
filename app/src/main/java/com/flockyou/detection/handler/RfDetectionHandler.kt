@@ -109,16 +109,16 @@ class RfDetectionHandler @Inject constructor() {
             "B4:A3:82", "44:19:B6", "54:C4:15", "28:57:BE",
             // Dahua
             "E0:50:8B", "3C:EF:8C", "4C:11:BF", "A0:BD:1D",
-            // Axis Communications
+            // Axis Communications; 00:30:53 is Basler (machine-vision cameras) in the IEEE list
             "00:40:8C", "AC:CC:8E", "00:30:53",
             // Panasonic
             "00:80:F0",
-            // Pelco
+            // Pelco (registered to its owner, Motorola Solutions)
             "00:04:7D",
             // Amcrest
             "9C:8E:CD",
-            // Vivotek
-            "9C:28:B3", "00:02:D1"
+            // Vivotek. "9C:28:B3" was listed too: it is Apple in the IEEE list (assets/oui.csv)
+            "00:02:D1"
         )
 
         // Drone manufacturer OUIs.

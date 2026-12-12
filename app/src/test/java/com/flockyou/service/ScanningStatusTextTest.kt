@@ -78,4 +78,13 @@ class ScanningStatusTextTest {
         // Off by default
         assertEquals("Detections: 3", ScanningStatusText.build(3, active, active, monitorCapturing = false))
     }
+
+    @Test
+    fun `battery saver notice comes before the counts and is off by default`() {
+        assertEquals(
+            "Battery saver on: location can pause with the screen off | Detections: 3",
+            ScanningStatusText.build(3, active, active, monitorCapturing = false, batterySaverOn = true)
+        )
+        assertEquals("Detections: 3", ScanningStatusText.build(3, active, active, monitorCapturing = false))
+    }
 }

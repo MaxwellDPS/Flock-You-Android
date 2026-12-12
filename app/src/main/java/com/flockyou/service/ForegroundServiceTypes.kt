@@ -38,20 +38,40 @@ internal object ForegroundServiceTypes {
     /**
      * Type masks to try, best first. Empty mask list never happens; [NONE] means "call the
      * untyped startForeground" (below Android 10).
+     *
+     * @param heldMask the types the service currently runs with (Service.getForegroundServiceType(),
+     *   [NONE] when it is not in the foreground). When the microphone is wanted and already
+     *   held, only masks that keep it are offered: see [keepHeldOnRefusal].
      */
-    fun attempts(sdkInt: Int, wantMicrophone: Boolean): List<Int> {
+    fun attempts(sdkInt: Int, wantMicrophone: Boolean, heldMask: Int = NONE): List<Int> {
         if (sdkInt < API_Q) return listOf(NONE)
         // The microphone type exists from Android 11
         val mic = wantMicrophone && sdkInt >= API_R
+        val keepHeld = keepHeldOnRefusal(sdkInt, wantMicrophone, heldMask)
         return buildList {
             if (mic) add(LOCATION or MICROPHONE)
-            add(LOCATION)
+            if (!keepHeld) add(LOCATION)
             if (sdkInt >= API_U) {
                 if (mic) add(SPECIAL_USE or MICROPHONE)
-                add(SPECIAL_USE)
+                if (!keepHeld) add(SPECIAL_USE)
             }
         }
     }
+
+    /**
+     * True when a refused re-promotion must leave the service as it is instead of falling
+     * back to a mask without the microphone.
+     *
+     * startForeground() replaces the types, and the microphone type can only be (re)started
+     * while the app is in an eligible state (visible, or exempt). A later start command that
+     * arrives while the app is in the background (restart alarm, job, sticky redelivery) is
+     * refused the microphone; falling back to `location` at that point would take the
+     * microphone away from a service that legitimately holds it and silence ultrasonic
+     * capture. The service is already in the foreground, so no new startForeground() call is
+     * owed for that start command.
+     */
+    fun keepHeldOnRefusal(sdkInt: Int, wantMicrophone: Boolean, heldMask: Int): Boolean =
+        sdkInt >= API_R && wantMicrophone && includesMicrophone(heldMask)
 
     fun includesMicrophone(mask: Int): Boolean = mask and MICROPHONE != 0
 }
