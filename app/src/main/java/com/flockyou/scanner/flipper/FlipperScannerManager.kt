@@ -788,7 +788,8 @@ class FlipperScannerManager @Inject constructor(
         )
         saveDetection(detection)
 
-        Log.w(TAG, "WIPS Alert: ${event.type.name} - ${event.description}")
+        // Type only: the description carries the SSID / BSSID involved
+        Log.w(TAG, "WIPS Alert: ${event.type.name}")
     }
 
     /** Stores [detection]; returns the row as stored (it keeps an existing row's id), null on failure. */
@@ -1144,7 +1145,7 @@ class FlipperScannerManager @Inject constructor(
 
             if (address != null) {
                 settingsRepository.addRecentDevice(address, name, type)
-                Log.d(TAG, "Saved connection to history: $name ($address)")
+                Log.d(TAG, "Saved connection to history")
             }
         }
     }
