@@ -29,7 +29,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.fragment.app.FragmentActivity
 import com.flockyou.R
 import com.flockyou.data.LockMethod
 import com.flockyou.data.SecuritySettings
@@ -38,6 +37,7 @@ import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.rememberReducedMotion
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
+import com.flockyou.util.findFragmentActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -545,9 +545,9 @@ private fun triggerBiometric(
     onSuccess: () -> Unit,
     onError: (String) -> Unit
 ) {
-    val activity = context as? FragmentActivity
+    val activity = context.findFragmentActivity()
     if (activity == null) {
-        Log.e(TAG, "Context is not a FragmentActivity")
+        Log.e(TAG, "No FragmentActivity behind the context")
         onError("Biometric authentication unavailable")
         return
     }
@@ -619,7 +619,7 @@ private fun triggerDeviceCredential(
     onSuccess: () -> Unit,
     onError: (String) -> Unit
 ) {
-    val activity = context as? FragmentActivity
+    val activity = context.findFragmentActivity()
     if (activity == null) {
         onError("Device screen lock unavailable")
         return
