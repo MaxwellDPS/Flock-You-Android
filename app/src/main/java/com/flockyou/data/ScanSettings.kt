@@ -85,6 +85,9 @@ enum class BatteryAdaptiveMode(
     }
 }
 
+/** Battery-adaptive throttling default: on, except on the always-on OEM build. */
+internal val DEFAULT_AUTO_BATTERY_ADAPTIVE: Boolean = !com.flockyou.BuildConfig.IS_OEM_BUILD
+
 data class ScanSettings(
     val wifiScanIntervalSeconds: Int = 25,   // Reduced from 35s for more frequent scanning
     val bleScanDurationSeconds: Int = 10,
@@ -105,7 +108,9 @@ data class ScanSettings(
     val cellularScanIntervalSeconds: Int = 3,    // Reduced from 5s for more frequent scanning
     // Battery-adaptive mode settings
     val batteryAdaptiveMode: String = "balanced",
-    val autoBatteryAdaptive: Boolean = true // When true, automatically adjust based on battery level
+    // When true, scanning slows down (and ultrasonic / RF switch off) as the battery drains.
+    // Off by default on the OEM build, whose scanner is meant to run unthrottled.
+    val autoBatteryAdaptive: Boolean = DEFAULT_AUTO_BATTERY_ADAPTIVE
 ) {
     /**
      * Get the current battery mode setting.
@@ -190,7 +195,7 @@ class ScanSettingsRepository @Inject constructor(
             satelliteScanIntervalSeconds = preferences[PreferencesKeys.SATELLITE_SCAN_INTERVAL] ?: 5,
             cellularScanIntervalSeconds = preferences[PreferencesKeys.CELLULAR_SCAN_INTERVAL] ?: 3,
             batteryAdaptiveMode = preferences[PreferencesKeys.BATTERY_ADAPTIVE_MODE] ?: "balanced",
-            autoBatteryAdaptive = preferences[PreferencesKeys.AUTO_BATTERY_ADAPTIVE] ?: true
+            autoBatteryAdaptive = preferences[PreferencesKeys.AUTO_BATTERY_ADAPTIVE] ?: DEFAULT_AUTO_BATTERY_ADAPTIVE
         )
     }
     

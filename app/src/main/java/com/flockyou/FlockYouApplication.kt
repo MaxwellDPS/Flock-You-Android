@@ -183,6 +183,8 @@ class FlockYouApplication : Application(), Configuration.Provider {
             } else {
                 Log.i(TAG, "OEM build, scanning stopped by user - not auto-starting")
             }
+            // Watch the :scanning process and restart it as soon as it dies
+            com.flockyou.service.OemScanSupervisor.start(this)
         }
     }
 
