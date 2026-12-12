@@ -103,6 +103,14 @@ class AppLockManager @Inject constructor(
     private val _isLocked = MutableStateFlow(true)
     val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
 
+    /**
+     * Set when the duress PIN has been entered, never cleared in this process. While set the
+     * app content stays covered by a neutral surface and nothing can unlock it; the wipe ends
+     * the process. See [DuressUnlockPolicy].
+     */
+    private val _duressHold = MutableStateFlow(false)
+    val duressHold: StateFlow<Boolean> = _duressHold.asStateFlow()
+
     private val _lastUnlockTime = MutableStateFlow(0L)
     val lastUnlockTime: StateFlow<Long> = _lastUnlockTime.asStateFlow()
 
@@ -420,11 +428,12 @@ class AppLockManager @Inject constructor(
             when (duressResult) {
                 is DuressCheckResult.DuressPin -> {
                     if (BuildConfig.DEBUG) Log.w(TAG, "DURESS PIN ENTERED - triggering emergency wipe")
-                    // The DuressAuthenticator handles the nuke trigger.
-                    // To an observer this must look exactly like a normal unlock.
+                    // The DuressAuthenticator handles the nuke trigger. The PIN is accepted
+                    // without an error, but the app is NOT unlocked: it stays locked and
+                    // covered until the wipe has run and the process is replaced, so the
+                    // real data is never on screen (see DuressUnlockPolicy).
                     clearFailedAttempts()
-                    _isLocked.value = false
-                    backgroundTime = 0L
+                    _duressHold.value = true
                     return PinVerificationResult.DuressTriggered
                 }
                 is DuressCheckResult.NormalPin -> {
@@ -435,8 +444,18 @@ class AppLockManager @Inject constructor(
                     Log.d(TAG, "PIN verified successfully (via duress check)")
                     return PinVerificationResult.Success
                 }
-                else -> {
-                    // Not duress, not normal - need to check if it's valid
+                is DuressCheckResult.InvalidPin -> {
+                    if (storedHash != null && storedSalt != null) {
+                        // The duress check has already compared the unlock PIN; deriving it
+                        // again would make a wrong PIN take longer than a right one
+                        recordFailedAttempt()
+                        failedAuthWatcher.recordFailedAttempt()
+                        Log.w(TAG, "PIN verification failed")
+                        return PinVerificationResult.InvalidPin
+                    }
+                }
+                is DuressCheckResult.NotEnabled -> {
+                    // No duress PIN in use: verify the unlock PIN below
                 }
             }
 
@@ -507,7 +526,8 @@ class AppLockManager @Inject constructor(
     suspend fun verifyPinAsync(pin: String): Boolean {
         return when (verifyPinWithResultAsync(pin)) {
             is PinVerificationResult.Success -> true
-            // The duress PIN must be indistinguishable from the real one for the caller
+            // The duress PIN is reported as accepted; the app is covered by the duress
+            // hold (MainActivity) before the caller can show anything
             is PinVerificationResult.DuressTriggered -> true
             else -> false
         }
@@ -555,6 +575,7 @@ class AppLockManager @Inject constructor(
      * Unlock the app.
      */
     fun unlock() {
+        if (!DuressUnlockPolicy.mayUncover(_duressHold.value)) return
         _isLocked.value = false
         _lastUnlockTime.value = System.currentTimeMillis()
         backgroundTime = 0L
@@ -627,6 +648,8 @@ class AppLockManager @Inject constructor(
     suspend fun onAppForegrounded() {
         val settings = securitySettingsRepository.settings.first()
 
+        if (_duressHold.value) return
+
         if (!settings.appLockEnabled || settings.lockMethod == LockMethod.NONE) {
             _isLocked.value = false
             // No app lock configured: opening the app is the only "authentication" there
@@ -656,6 +679,10 @@ class AppLockManager @Inject constructor(
      * Check if the lock screen should be shown.
      */
     suspend fun shouldShowLockScreen(): Boolean {
+        // Before the settings: the wipe deletes them, and "no lock configured" must not
+        // uncover the app while it runs
+        if (_duressHold.value) return true
+
         val settings = securitySettingsRepository.settings.first()
 
         if (!settings.appLockEnabled || settings.lockMethod == LockMethod.NONE) {
