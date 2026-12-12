@@ -34,12 +34,8 @@ class ServiceRestartReceiver : BroadcastReceiver() {
         private const val PREFS_NAME = "service_watchdog"
         private const val KEY_LAST_HEARTBEAT = "last_heartbeat"
         private const val KEY_RESTART_ATTEMPTS = "restart_attempts"
-        private const val KEY_LAST_RESTART_ATTEMPT = "last_restart_attempt"
-        private const val MAX_RESTART_ATTEMPTS = 10
-        // After this long without a restart attempt the attempt budget is refilled. Without it,
-        // ten failed starts (e.g. background-start restrictions while the screen was off) made
-        // the watchdog give up permanently until the user reopened the app.
-        private const val RESTART_ATTEMPTS_RESET_MS = 30 * 60 * 1000L
+        private const val KEY_RESTART_WINDOW_START = "restart_window_start"
+        private const val MAX_RESTART_ATTEMPTS = RestartAttemptBudget.MAX_ATTEMPTS
         private const val REQUEST_CODE_RESTART = 0
         private const val REQUEST_CODE_WATCHDOG = 1
         private const val REQUEST_CODE_HEARTBEAT = 2
@@ -298,27 +294,41 @@ class ServiceRestartReceiver : BroadcastReceiver() {
         }
 
         /**
-         * Increment restart attempt counter
+         * Count one restart attempt against [RestartAttemptBudget]; returns the attempt number
+         * within the current window.
          */
         private fun incrementRestartAttempts(context: Context): Int {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val now = System.currentTimeMillis()
-            val lastAttempt = prefs.getLong(KEY_LAST_RESTART_ATTEMPT, 0L)
-            // Refill the budget after a quiet period (also handles wall-clock jumps backwards)
-            val previous = if (now - lastAttempt > RESTART_ATTEMPTS_RESET_MS || now < lastAttempt) {
-                0
-            } else {
-                prefs.getInt(KEY_RESTART_ATTEMPTS, 0)
-            }
-            val attempts = previous + 1
+            val state = RestartAttemptBudget.next(
+                RestartAttemptBudget.State(
+                    attempts = prefs.getInt(KEY_RESTART_ATTEMPTS, 0),
+                    windowStartMs = prefs.getLong(KEY_RESTART_WINDOW_START, 0L)
+                ),
+                System.currentTimeMillis()
+            )
             prefs.edit()
-                .putInt(KEY_RESTART_ATTEMPTS, attempts)
-                .putLong(KEY_LAST_RESTART_ATTEMPT, now)
+                .putInt(KEY_RESTART_ATTEMPTS, state.attempts)
+                .putLong(KEY_RESTART_WINDOW_START, state.windowStartMs)
                 .apply()
-            return attempts
+            return state.attempts
+        }
+
+        /**
+         * Ask the receiver (in the :scanning process) to bring the service back right now.
+         * Safe to call from any process: the receiver itself decides, from the enabled flag
+         * and the service state it reads in its own process, whether a restart is wanted.
+         */
+        fun requestRestartNow(context: Context) {
+            try {
+                context.sendBroadcast(
+                    Intent(context, ServiceRestartReceiver::class.java).setAction(ACTION_RESTART)
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to request service restart", e)
+            }
         }
     }
-    
+
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
         Log.d(TAG, "Received broadcast: $action")
@@ -368,8 +378,9 @@ class ServiceRestartReceiver : BroadcastReceiver() {
         val attempts = incrementRestartAttempts(context)
 
         if (attempts > MAX_RESTART_ATTEMPTS) {
-            Log.e(TAG, "Max restart attempts ($MAX_RESTART_ATTEMPTS) exceeded, giving up")
-            // Do not stop silently: the user has to bring scanning back
+            // The budget refills RestartAttemptBudget.WINDOW_MS after the window's first
+            // attempt and the heartbeat keeps firing, so this is a pause, not a final stop.
+            Log.e(TAG, "Restart budget ($MAX_RESTART_ATTEMPTS) used up; pausing restarts until it refills")
             BackgroundRestartSupport.notifyScanningStopped(context)
             return
         }

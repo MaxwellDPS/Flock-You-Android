@@ -229,6 +229,8 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `service/ScanningServiceFeatureHooks.kt` | 92 | Detector creation/teardown and per-feature lifecycle hooks |
 | `service/ScanningServiceScanResults.kt` | 389 | BLE and WiFi scan-result processing, seen-device tracking, learned-signature checks |
 | `service/ScanningServiceHealth.kt` | 423 | Watchdog, detector health, periodic jobs |
+| `service/OemScanSupervisor.kt` | ~95 | OEM build, main process: binding (no auto-create) that watches the `:scanning` process and requests a restart when it dies |
+| `service/RestartAttemptBudget.kt` | ~30 | Restart attempts of the service watchdog: 10 per 30-minute window counted from the first attempt, so it always refills |
 | `service/ScanningServicePlatform.kt` | 328 | Wake lock, foreground notification and service type, wipe handling, battery state |
 | `service/ScanningServiceConnection.kt` | 1,169 | Client-side connection used by the UI process: binding, messaging, cross-process state sync |
 | `service/WifiScanController.kt` | 647 | WiFi scan request pacing (throttle budget, idle pause, monitor-mode hold-back); pure logic |
