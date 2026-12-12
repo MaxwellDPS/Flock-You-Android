@@ -18,6 +18,12 @@ internal object ScanningStatusText {
      */
     const val ACTIVE_CONFIRM_NOTICE = "Active confirm on: this phone can send a WiFi frame"
 
+    /**
+     * Shown while the system battery saver is on. Battery saver can switch location off while
+     * the screen is off, whatever exemptions the app holds, so scanning loses its position fixes.
+     */
+    const val BATTERY_SAVER_NOTICE = "Battery saver on: location can pause with the screen off"
+
     private const val SEPARATOR = " | "
 
     /**
@@ -35,11 +41,13 @@ internal object ScanningStatusText {
         monitorCapturing: Boolean,
         /** USB sniffer boards that are capturing right now (EspSnifferSubsystem.kt). */
         snifferBoards: Int = 0,
-        activeConfirmOn: Boolean = false
+        activeConfirmOn: Boolean = false,
+        batterySaverOn: Boolean = false
     ): String {
         val parts = mutableListOf<String>()
         if (activeConfirmOn) parts.add(ACTIVE_CONFIRM_NOTICE)
         if (monitorCapturing) parts.add(MONITOR_MODE_NOTICE)
+        if (batterySaverOn) parts.add(BATTERY_SAVER_NOTICE)
         parts.add("Detections: $detectionCount")
         if (snifferBoards > 0) parts.add(if (snifferBoards == 1) "USB sniffer board on" else "$snifferBoards USB sniffer boards on")
 
