@@ -901,6 +901,12 @@ class ScanningService : Service() {
 
         scanJob?.cancel()
 
+        // Fresh detector health for this scanning session. Must come before anything below
+        // starts a subsystem: resetting it afterwards cleared the "running" flag that
+        // cellular, satellite and rogue-WiFi monitoring had just reported, and the watchdog
+        // skips detectors that are not marked running.
+        initializeDetectorHealth()
+
         // Install the broadcast / privacy / scan / notification / detection settings
         // collectors (ServiceSettingsCollectors.kt). They also start the subsystems that are
         // gated on settings: ultrasonic, RF and GNSS.
@@ -976,8 +982,8 @@ class ScanningService : Service() {
         // loading and this point in the code). This ensures ultrasonic starts even if
         // settings are already enabled when the service restarts.
 
-        // Initialize and start detector health monitoring
-        initializeDetectorHealth()
+        // Start detector health monitoring (the health map was reset at the top, before any
+        // subsystem registered as running)
         startHealthCheckJob()
 
         // Start periodic throttle cache cleanup for deduplicator
