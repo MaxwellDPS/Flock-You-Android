@@ -78,7 +78,11 @@ class ExportManager @Inject constructor(
         val detections = if (privacy.ephemeralModeEnabled) {
             serviceConnection.ephemeralDetections.value
         } else {
-            repository.getAllDetectionsSnapshot()
+            // Plus what the service holds in memory although the mode is off (database unavailable)
+            com.flockyou.ui.screens.mergeDetectionStores(
+                repository.getAllDetectionsSnapshot(),
+                serviceConnection.ephemeralDetections.value
+            )
         }
         Snapshot(detections, privacy.ephemeralModeEnabled, privacy.storeLocationWithDetections)
     }

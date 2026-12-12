@@ -167,8 +167,22 @@ object ScanningServiceIpc {
     // Client -> service: wipe the in-memory WiFi / RF anomaly and event lists (quick wipe)
     const val MSG_CLEAR_WIFI_RF_ANOMALIES = 40
     const val KEY_DETECTION_JSON = "detection_json"
-    // Service -> client: in-memory detections (ephemeral mode / database unavailable)
-    const val MSG_EPHEMERAL_DETECTIONS = 136
+    // 136 was MSG_EPHEMERAL_DETECTIONS: the whole in-memory list in one capped message.
+    // Replaced by MSG_EPHEMERAL_SYNC; the number is not reused.
+    // Service -> client: one chunk of an in-memory detection list transfer (ephemeral mode /
+    // database unavailable). Snapshots and deltas, see EphemeralSync.kt; keys in EphemeralSyncWire.
+    const val MSG_EPHEMERAL_SYNC = 170
+    // Client -> service: send the in-memory list again as a snapshot (a transfer was damaged).
+    // Carries EphemeralSyncWire.KEY_HELD_EPOCH / KEY_HELD_REVISION, as MSG_REQUEST_STATE does.
+    const val MSG_REQUEST_EPHEMERAL_SNAPSHOT = 70
+    // Client -> service: the client has nothing on screen (KEY_CLIENT_VISIBLE false) and wants no
+    // pushes until it asks for the state again (IpcClientVisibility.kt).
+    const val MSG_CLIENT_VISIBILITY = 71
+    const val KEY_CLIENT_VISIBLE = "client_visible"
+    // Client -> service: the sightings held in memory for one detection (KEY_DETECTION_ID);
+    // answered with MSG_SIGHTING_SERIES (keys in SightingSeriesWire).
+    const val MSG_REQUEST_SIGHTING_SERIES = 72
+    const val MSG_SIGHTING_SERIES = 171
     // Service -> client: reply to MSG_REQUEST_ENRICHED_DATA
     const val MSG_ENRICHED_DATA = 137
     // Service -> client: Home flags (mic FGS refused, DB available, high-activity devices,
@@ -201,7 +215,6 @@ object ScanningServiceIpc {
     const val KEY_SEEN_DEVICE_TIMEOUT = "seen_device_timeout"    // minutes
 
     const val KEY_DETECTION_ID = "detection_id"
-    const val KEY_EPHEMERAL_DETECTIONS_JSON = "ephemeral_detections_json"
     const val KEY_CORRELATED_THREATS_JSON = "correlated_threats_json"
     const val KEY_ENRICHED_DATA_JSON = "enriched_data_json"
     const val KEY_ENRICHED_DATA_CLASS = "enriched_data_class"
@@ -399,8 +412,11 @@ object ScanningServiceIpc {
                     MSG_CORRELATION_RESULTS -> {
                         connection.updateCorrelatedThreats(msg.data?.getString(KEY_CORRELATED_THREATS_JSON))
                     }
-                    MSG_EPHEMERAL_DETECTIONS -> {
-                        connection.updateEphemeralDetections(msg.data?.getString(KEY_EPHEMERAL_DETECTIONS_JSON))
+                    MSG_EPHEMERAL_SYNC -> {
+                        connection.onEphemeralSyncChunk(msg.data)
+                    }
+                    MSG_SIGHTING_SERIES -> {
+                        connection.deliverSightingSeries(msg.data)
                     }
                     MSG_ENRICHED_DATA -> {
                         val bundle = msg.data ?: return
